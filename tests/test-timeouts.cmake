@@ -47,6 +47,7 @@ set(MDBX_TEST_TIMEOUTS
   "commit-write-error-gh0321=30"
   "compact-copy-pipe-gh0309=30"
   "compacting-copy-hang-gh0171=30"
+  "contract-measure=30"
   "control-char-names-gh0072=30"
   "copy-create-direct-gh0331=30"
   "copy-create-mode-gh0331=30"
