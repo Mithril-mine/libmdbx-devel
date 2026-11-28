@@ -100,9 +100,23 @@ static bool probe(mdbx::txn txn, mdbx::map_handle dbi, mdbx::cursor::move_operat
   auto seek_result = seeker.move(op, pair.key, pair.value, false);
   auto scan_result =
       scanner.fullscan([cmp, &pair](const mdbx::pair &scan) -> bool { return cmp(scan, pair); }, scan_backward);
-  if (seek_result.done == scan_result &&
-      (!scan_result ||
-       seeker.is_same_position(scanner, op < mdbx::cursor::multi_exactkey_value_lesser_than && is_multi)))
+  /* The found/not-found verdicts must agree, and on a match the returned
+   * pair must be the matched record itself, not just a cursor parked at the
+   * same position: the reported Mithril-mine/libmdbx#378 has the exact same
+   * position with a stale first-multi-value in the returned data of the
+   * ..._GREATER_* operations. */
+  const bool same_done = (seek_result.done == scan_result);
+  /* The returned pair must satisfy the operation's predicate (checking the
+   * byte-equality with the scanner's record would over-constrain the
+   * KEY_* operations, whose value at the matched key is not pinned by the
+   * contract), and the position must be the matched one: the reported
+   * Mithril-mine/libmdbx#378 has the exact same position with a returned
+   * pair that violates the relation - a stale first-multi-value in the
+   * returned data of the ..._GREATER_* operations. */
+  const bool returned_satisfies = scan_result && cmp(mdbx::pair(seek_result.key, seek_result.value), pair);
+  const bool same_position =
+      scan_result && seeker.is_same_position(scanner, op < mdbx::cursor::multi_exactkey_value_lesser_than && is_multi);
+  if (same_done && (!scan_result || (returned_satisfies && same_position)))
     return true;
 
   std::cerr << std::endl;
