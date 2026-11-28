@@ -34,13 +34,9 @@ API_C = os.path.join(ROOT, "tests", "api.c")
 
 # The sanctioned direct inclusions of library sources within the gtest
 # units, keyed by the path under tests/ (POSIX slashes). The issue-test and
-# API-corpus entries shrink as the #519 stages land; the durability-corpus
-# and framework entries are the stage-6 items.
+# API-corpus entries shrink as the #519 stages land; the framework entry is
+# the last item (the durability units left in the stage 7).
 SANCTIONED = {
-    "ut/durability/crash-storm.c++": {"src/essentials.h"},
-    "ut/durability/crash-windows.c++": {"src/essentials.h"},
-    "ut/durability/dead-owner.c++": {"src/essentials.h"},
-    "ut/durability/lock-events.c++": {"src/essentials.h"},
     "framework/base.h++": {"src/essentials.h", "src/osal/osal.h", "src/options.h"},
 }
 
