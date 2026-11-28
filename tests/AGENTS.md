@@ -452,6 +452,12 @@ skipped the unit is not evidence. Registered does not mean executed.
   the live encoders (`pages2pv()` etc.) instead of hard-coding a constant
   with a duplicated rationale. It is format-dependent by nature: a format
   change revisits it in the same PR.
+- **Needle and fixture buffers are caller-owned storage**: a helper that
+  forms an `MDBX_val` from its own by-value parameter leaves the val
+  pointing into the dead frame, and the call reads a garbage key/value. The
+  caller owns the key/value buffers for the whole call and passes them by
+  reference (observed as a dangling-key read in the crafted-meta tests,
+  issue Mithril-mine/libmdbx#378).
 - **The baseline is real**: the corpus snapshots a genuinely committed meta
   page of a freshly created database as its positive control, so a
   silently broken crafting path fails the control case first.
