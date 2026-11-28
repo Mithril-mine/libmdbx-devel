@@ -998,22 +998,16 @@ add_ut(reverse_insertions SOURCE ut/txn/reverse_insertions.c++)
         set_tests_properties(windows-mmap-extent PROPERTIES LABELS "ut;ut.durability")
         add_ut(windows-lck-race SOURCE ut/durability/windows-lck-race.c++)
         set_tests_properties(windows-lck-race PROPERTIES LABELS "ut;ut.durability")
-          # NO_PCH: the white-box essentials.h include (the resolved
-          # MDBX_LOCKING for the strand-modes skip) clashes with the shared
-          # precompiled header; it pulls config-cmake.h, which defines
-          # MDBX_PROBES in the probes build, so no compile definition is
-          # added here (a redefinition under -Werror, the same as the
-          # lock-events block below).
-          add_ut(crash-windows SOURCE ut/durability/crash-windows.c++ NO_PCH)
+          add_ut(crash-windows SOURCE ut/durability/crash-windows.c++)
           set_tests_properties(crash-windows PROPERTIES LABELS "ut;ut.durability")
           if(MDBX_PROBES)
             set_property(TEST crash-windows APPEND PROPERTY
               ENVIRONMENT "MDBX_PROBES=1")
           endif()
-          # The dead-writer recovery matrix: the white-box include of
-          # src/essentials.h (to learn the resolved MDBX_LOCKING, as opposed
-          # to the AUTO cmake value) requires the NO_PCH setup.
-          add_ut(dead-owner SOURCE ut/durability/dead-owner.c++ NO_PCH)
+          # The dead-writer recovery matrix: the locking flavor is read at
+          # runtime through mdbx_tst_config_locking_scheme() (issue #519
+          # stage 7 - no config includes).
+          add_ut(dead-owner SOURCE ut/durability/dead-owner.c++)
           set_tests_properties(dead-owner PROPERTIES LABELS "ut;ut.durability")
           # The lck-less read-only guarantees matrix (#564 cluster E1, the
           # #401 documented state): POSIX-only (the chmod(2) technique on the
@@ -1022,12 +1016,10 @@ add_ut(reverse_insertions SOURCE ut/txn/reverse_insertions.c++)
           set_tests_properties(lck-less PROPERTIES LABELS "ut;ut.durability")
           # The lock-events smoke (the #562 follow-up): the call-time ordering
           # capture of the write-lock lifecycle via the ipclock_* probe sites,
-          # with the same fork-based multi-process choreography (hence NO_PCH).
-          # The MDBX_PROBES macro comes from config-cmake.h (pulled by
-          # essentials.h), so no compile definition is added here (unlike the
-          # crash-windows block above); the ENVIRONMENT activates the registry
-          # at runtime.
-          add_ut(lock-events SOURCE ut/durability/lock-events.c++ NO_PCH)
+          # with the same fork-based multi-process choreography; the probe
+          # availability is read at runtime (mdbx_tst_probes_active(), the
+          # ENVIRONMENT below activates the registry).
+          add_ut(lock-events SOURCE ut/durability/lock-events.c++)
           set_tests_properties(lock-events PROPERTIES LABELS "ut;ut.durability")
           if(MDBX_PROBES)
             set_property(TEST lock-events APPEND PROPERTY

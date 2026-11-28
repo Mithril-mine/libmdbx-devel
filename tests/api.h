@@ -827,6 +827,40 @@ LIBMDBX_API int mdbx_tst_probes_active(void);
 LIBMDBX_API int mdbx_tst_probe_ctl(const char *request, char *reply, size_t capacity);
 
 /* ------------------------------------------------------------------------ */
+/* The resolved locking-scheme constants (issue #519 stage 7).
+ *
+ * The durability characterizations select their scenario legs by the locking
+ * flavor the build resolved; the values mirror the internal MDBX_LOCKING_*
+ * family (pinned in tests/api.c), the resolved flavor itself is read at
+ * runtime through mdbx_tst_config_locking_scheme(). */
+
+/** \brief The mirror of the internal `MDBX_LOCKING_POSIX1988`.
+ * Pinned to the internal value by a STATIC_ASSERT in tests/api.c.
+ * \ingroup c_testing */
+#define MDBX_TST_LOCKING_POSIX1988 1988
+
+/** \brief The mirror of the internal `MDBX_LOCKING_POSIX2001`.
+ * Pinned to the internal value by a STATIC_ASSERT in tests/api.c.
+ * \ingroup c_testing */
+#define MDBX_TST_LOCKING_POSIX2001 2001
+
+/** \brief The mirror of the internal `MDBX_LOCKING_POSIX2008` (the robust
+ * mutexes).
+ * Pinned to the internal value by a STATIC_ASSERT in tests/api.c.
+ * \ingroup c_testing */
+#define MDBX_TST_LOCKING_POSIX2008 2008
+
+/** \brief The mirror of the internal `MDBX_LOCKING_SYSV`.
+ * Pinned to the internal value by a STATIC_ASSERT in tests/api.c.
+ * \ingroup c_testing */
+#define MDBX_TST_LOCKING_SYSV 5
+
+/** \brief The mirror of the internal `MDBX_LOCKING_WIN32FILES`.
+ * Pinned to the internal value by a STATIC_ASSERT in tests/api.c.
+ * \ingroup c_testing */
+#define MDBX_TST_LOCKING_WIN32FILES (-1)
+
+/* ------------------------------------------------------------------------ */
 /* The on-disk meta format (issue #519 stage 5).
  *
  * The meta_validate reject-branch corpus and the crafted-meta regressions

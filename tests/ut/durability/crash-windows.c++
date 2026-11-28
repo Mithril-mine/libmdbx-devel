@@ -32,8 +32,6 @@
 /// The white-box include of the internals is required to learn the build's
 /// resolved MDBX_LOCKING (the same as dead-owner.c++ does), hence the
 /// NO_PCH registration.
-#include "../../../src/essentials.h"
-
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
@@ -222,10 +220,11 @@ void run_crash_window(bool writemap, const char *kill_rule, unsigned kill_at, bo
    * cannot work in: a newly added locking mode falls through to the honest
    * run-or-fail, never to a silent skip (the dead-owner.c++ corpus carries
    * the strand characterization for these modes). */
-#if MDBX_LOCKING == MDBX_LOCKING_POSIX1988 || MDBX_LOCKING == MDBX_LOCKING_POSIX2001 ||                                \
-    MDBX_LOCKING == MDBX_LOCKING_WIN32FILES
-  GTEST_SKIP() << "SKIPPED: the dead-owner recovery is unavailable with this locking mode (see #565)";
-#endif
+  const int locking = mdbx_tst_config_locking_scheme();
+  if (locking == MDBX_TST_LOCKING_POSIX1988 || locking == MDBX_TST_LOCKING_POSIX2001 ||
+      locking == MDBX_TST_LOCKING_WIN32FILES) {
+    GTEST_SKIP() << "SKIPPED: the dead-owner recovery is unavailable with this locking mode (see #565)";
+  }
   /* The WRITEMAP fork-kill scenarios wedge the Valgrind-instrumented
    * process: after the victim's death the parent's recovery reopen spins
    * at 100% CPU for hours issuing nothing but the rt_sigprocmask/gettid

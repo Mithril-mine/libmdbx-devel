@@ -91,6 +91,16 @@ STATIC_ASSERT_MSG(sizeof(enum MDBX_tst_meta_geo_field) == sizeof(unsigned), "met
 STATIC_ASSERT_MSG(sizeof(enum MDBX_tst_meta_tree) == sizeof(unsigned), "meta tree selector");
 STATIC_ASSERT_MSG(sizeof(enum MDBX_tst_meta_tree_field) == sizeof(unsigned), "meta tree field selector");
 
+/* The locking-scheme mirrors (issue #519 stage 7): the values must stay in
+ * sync with the internal MDBX_LOCKING_* family - a drift here is a build
+ * break, not a silent test skew. The resolved flavor is read at runtime
+ * through mdbx_tst_config_locking_scheme(). */
+STATIC_ASSERT_MSG(MDBX_TST_LOCKING_POSIX1988 == MDBX_LOCKING_POSIX1988, "locking posix1988");
+STATIC_ASSERT_MSG(MDBX_TST_LOCKING_POSIX2001 == MDBX_LOCKING_POSIX2001, "locking posix2001");
+STATIC_ASSERT_MSG(MDBX_TST_LOCKING_POSIX2008 == MDBX_LOCKING_POSIX2008, "locking posix2008");
+STATIC_ASSERT_MSG(MDBX_TST_LOCKING_SYSV == MDBX_LOCKING_SYSV, "locking sysv");
+STATIC_ASSERT_MSG(MDBX_TST_LOCKING_WIN32FILES == MDBX_LOCKING_WIN32FILES, "locking win32files");
+
 /* The probe-bus mirrors (issue #519 stage 6): the kind values and the site
  * anchor layout must stay in sync with the live definitions - a drift here
  * is a build break, not a silent test skew. */
@@ -116,7 +126,6 @@ STATIC_ASSERT_MSG(offsetof(MDBX_tst_mprobe_site_t, rec) == offsetof(struct mprob
                   "expand against exactly this pinned layout and the forwards below - their "
                   "compilation at the call sites is the drift check");
 #endif /* MDBX_PROBES */
-
 /*----------------------------------------------------------------------------*/
 
 struct tst_walk_ctx {

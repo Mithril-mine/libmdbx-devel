@@ -41,17 +41,11 @@
 /// instrumentation plumbing itself, exercised nightly on the lock-2001 cell
 /// too.
 
-#include "../../src/essentials.h" /* the resolved MDBX_LOCKING; requires the NO_PCH setup */
-
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
 #include "../env-guard.h++"
 #include "../test-env.h++"
-
-#if defined(MDBX_PROBES)
-#include "../probe-ctl.h++"
-#endif /* MDBX_PROBES */
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -167,8 +161,6 @@ struct coord_dir_guard {
 
 /* --- the probe polls into the stderr event log ----------------------------- */
 
-#if defined(MDBX_PROBES)
-
 /* The snapshot of this process' ipclock_* sites. */
 struct lock_probe_snapshot {
   bool valid = false;
@@ -185,8 +177,10 @@ struct lock_probe_snapshot {
  * complement on both 32/64-bit platforms. */
 lock_probe_snapshot query_lock_probes() {
   lock_probe_snapshot snap;
+  if (!mdbx_tst_probes_active())
+    return snap; /* no probe-bus in this build: the snapshot stays invalid */
   char reply[1024];
-  if (mdbx_probe_ctl("query ipclock_*", reply, sizeof reply) != 0)
+  if (mdbx_tst_probe_ctl("query ipclock_*", reply, sizeof reply) != 0)
     return snap;
   snap.valid = true;
   for (char *line = strtok(reply, "\n"); line; line = strtok(nullptr, "\n")) {
@@ -228,12 +222,6 @@ void log_lock_events(const char *role, const char *phase, bool *recovered_seen) 
     write_all(STDERR_FILENO, line, static_cast<size_t>(n));
 }
 
-#else /* !MDBX_PROBES */
-
-inline void log_lock_events(const char *, const char *, bool *) {}
-
-#endif /* MDBX_PROBES */
-
 /* --- the forked participants ----------------------------------------------- */
 
 /* The forked writer: contends for the write lock in a bounded loop, polling
@@ -243,9 +231,8 @@ inline void log_lock_events(const char *, const char *, bool *) {}
  * "writer-status|<role>|<txns>|<recovered>". */
 void run_writer(const char *role, const char *ready_flag, const char *status_flag) {
   alarm(mdbx_tst_scaled_wait_seconds(kWatchdogSeconds));
-#if defined(MDBX_PROBES)
-  setenv("MDBX_PROBES", "1", 1); /* per-process probe activation, must precede the first site hit */
-#endif                           /* MDBX_PROBES */
+  if (mdbx_tst_probes_active())
+    setenv("MDBX_PROBES", "1", 1); /* per-process probe activation, must precede the first site hit */
   unsigned txns = 0;
   bool recovered_seen = false;
 
@@ -316,9 +303,8 @@ void run_writer(const char *role, const char *ready_flag, const char *status_fla
  * keep contending. */
 void run_victim() {
   alarm(mdbx_tst_scaled_wait_seconds(kVictimWatchdogSeconds));
-#if defined(MDBX_PROBES)
-  setenv("MDBX_PROBES", "1", 1); /* per-process probe activation, must precede the first site hit */
-#endif                           /* MDBX_PROBES */
+  if (mdbx_tst_probes_active())
+    setenv("MDBX_PROBES", "1", 1); /* per-process probe activation, must precede the first site hit */
   bool ready = false;
   for (unsigned spin = 0; spin < mdbx_tst_scaled_wait_seconds(kReadyDeadlineSeconds) * 1000u; ++spin) {
     if (coord_exists(kReadyA) && coord_exists(kReadyB)) {
@@ -384,9 +370,8 @@ TEST(lock_events, contention_capture) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
-#if defined(MDBX_PROBES)
-  setenv("MDBX_PROBES", "1", 1);
-#endif /* MDBX_PROBES */
+  if (mdbx_tst_probes_active())
+    setenv("MDBX_PROBES", "1", 1);
 
   /* The parent holds no environment while forking, so the children inherit
    * nothing to clean up (the tests/AGENTS.md hygiene rule). */
@@ -434,39 +419,41 @@ TEST(lock_events, contention_capture) {
   const bool a_exited = WIFEXITED(status_a) && WEXITSTATUS(status_a) == 0;
   const bool b_exited = WIFEXITED(status_b) && WEXITSTATUS(status_b) == 0;
 
-#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX1988
-  /* The documented #565 limitation: no dead-owner recovery, the surviving
-   * openers strand inside the C-library - the characterization row of
-   * dead-owner.c++ applies mid-contention too. The event log's silence
-   * after the writers' last unlock is the strand signature. */
-  const bool a_stranded = WIFSIGNALED(status_a) && (WTERMSIG(status_a) == SIGALRM || WTERMSIG(status_a) == SIGABRT);
-  const bool b_stranded = WIFSIGNALED(status_b) && (WTERMSIG(status_b) == SIGALRM || WTERMSIG(status_b) == SIGABRT);
-  EXPECT_TRUE(a_stranded && b_stranded) << "the writers must strand on the dead-owned lock, got " << a_stranded
-                                        << b_stranded << a_exited << b_exited;
-  EXPECT_FALSE(a_exited || b_exited) << "the writers must not complete past the dead holder";
-#else
-  /* The dead-owner recovery modes (robust POSIX-2008 mutexes, System V
-   * SEM_UNDO): both writers run to the closing transaction past the killed
-   * holder. */
-  EXPECT_TRUE(a_exited && b_exited) << "both writers must complete past the killed holder, got exits " << a_exited
-                                    << b_exited;
-  if (a_exited && b_exited) {
-    unsigned a_txns = 0, b_txns = 0;
-    bool a_recovered = false, b_recovered = false;
-    EXPECT_TRUE(parse_writer_status(kStatusA, a_txns, a_recovered)) << "writer-a summary missing";
-    EXPECT_TRUE(parse_writer_status(kStatusB, b_txns, b_recovered)) << "writer-b summary missing";
-    EXPECT_GE(a_txns, 1u) << "writer-a must have committed past the contention";
-    EXPECT_GE(b_txns, 1u) << "writer-b must have committed past the contention";
-#if defined(MDBX_PROBES) && MDBX_LOCKING == MDBX_LOCKING_POSIX2008
-    /* The first acquisition of the dead-owned mutex must report the
-     * dead-owner recovery (MDBX_RESULT_TRUE) - only the System V SEM_UNDO
-     * recovery is invisible at the probe level (no EOWNERDEAD there). */
-    EXPECT_TRUE(a_recovered || b_recovered) << "the first acquisition past the kill must report the dead-owner "
-                                               "recovery, got "
-                                            << a_recovered << b_recovered;
-#endif /* MDBX_PROBES && MDBX_LOCKING == MDBX_LOCKING_POSIX2008 */
+  /* The outcome is selected by the locking flavor the build resolved (the
+   * runtime accessor, no config includes): under the plain POSIX-2001
+   * mutexes and the POSIX-1988 named semaphores there is no dead-owner
+   * recovery (the documented #565 limitation - the characterization row of
+   * dead-owner.c++ applies mid-contention too; the event log's silence
+   * after the writers' last unlock is the strand signature), while the
+   * recovery modes (robust POSIX-2008 mutexes, System V SEM_UNDO) run both
+   * writers to the closing transaction past the killed holder. */
+  const int locking = mdbx_tst_config_locking_scheme();
+  if (locking == MDBX_TST_LOCKING_POSIX2001 || locking == MDBX_TST_LOCKING_POSIX1988) {
+    const bool a_stranded = WIFSIGNALED(status_a) && (WTERMSIG(status_a) == SIGALRM || WTERMSIG(status_a) == SIGABRT);
+    const bool b_stranded = WIFSIGNALED(status_b) && (WTERMSIG(status_b) == SIGALRM || WTERMSIG(status_b) == SIGABRT);
+    EXPECT_TRUE(a_stranded && b_stranded)
+        << "the writers must strand on the dead-owned lock, got " << a_stranded << b_stranded << a_exited << b_exited;
+    EXPECT_FALSE(a_exited || b_exited) << "the writers must not complete past the dead holder";
+  } else {
+    EXPECT_TRUE(a_exited && b_exited) << "both writers must complete past the killed holder, got exits " << a_exited
+                                      << b_exited;
+    if (a_exited && b_exited) {
+      unsigned a_txns = 0, b_txns = 0;
+      bool a_recovered = false, b_recovered = false;
+      EXPECT_TRUE(parse_writer_status(kStatusA, a_txns, a_recovered)) << "writer-a summary missing";
+      EXPECT_TRUE(parse_writer_status(kStatusB, b_txns, b_recovered)) << "writer-b summary missing";
+      EXPECT_GE(a_txns, 1u) << "writer-a must have committed past the contention";
+      EXPECT_GE(b_txns, 1u) << "writer-b must have committed past the contention";
+      if (mdbx_tst_probes_active() && locking == MDBX_TST_LOCKING_POSIX2008) {
+        /* The first acquisition of the dead-owned mutex must report the
+         * dead-owner recovery (MDBX_RESULT_TRUE) - only the System V SEM_UNDO
+         * recovery is invisible at the probe level (no EOWNERDEAD there). */
+        EXPECT_TRUE(a_recovered || b_recovered) << "the first acquisition past the kill must report the dead-owner "
+                                                   "recovery, got "
+                                                << a_recovered << b_recovered;
+      }
+    }
   }
-#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX1988 */
 
   /* The parent's verification: the recovered state is usable for reading and
    * writing, and the parent's own lock-lifecycle ops land in the event log
@@ -486,17 +473,17 @@ TEST(lock_events, contention_capture) {
   ASSERT_EQ(mdbx_env_close(env), MDBX_SUCCESS);
   log_lock_events("parent", "verified", nullptr);
 
-#if defined(MDBX_PROBES)
-  /* The instrumentation plumbing self-check: the sites fired by this
-   * process' own operations are registered and listable (the sites register
-   * lazily on the first fire, so the listing follows the parent's own
-   * transactions above). The forkswallow site is registered in whichever
-   * process actually swallows a forked child's failed unlock - an accident
-   * that only real incidents and a guard-bypassing reproduction hit - so it
-   * is not assertable here, only the swallow counter is polled. */
-  char reply[2048];
-  ASSERT_EQ(mdbx_probe_ctl("list", reply, sizeof reply), 0);
-  EXPECT_NE(strstr(reply, "ipclock_lock_result"), nullptr) << reply;
-  EXPECT_NE(strstr(reply, "ipclock_unlock_result"), nullptr) << reply;
-#endif /* MDBX_PROBES */
+  if (mdbx_tst_probes_active()) {
+    /* The instrumentation plumbing self-check: the sites fired by this
+     * process' own operations are registered and listable (the sites register
+     * lazily on the first fire, so the listing follows the parent's own
+     * transactions above). The forkswallow site is registered in whichever
+     * process actually swallows a forked child's failed unlock - an accident
+     * that only real incidents and a guard-bypassing reproduction hit - so it
+     * is not assertable here, only the swallow counter is polled. */
+    char reply[2048];
+    ASSERT_EQ(mdbx_tst_probe_ctl("list", reply, sizeof reply), 0);
+    EXPECT_NE(strstr(reply, "ipclock_lock_result"), nullptr) << reply;
+    EXPECT_NE(strstr(reply, "ipclock_unlock_result"), nullptr) << reply;
+  }
 }

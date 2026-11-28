@@ -21,8 +21,6 @@
 /// MDBX_LOCKING (the resolved constant, as opposed to the AUTO cmake value).
 /// POSIX-only at the fork level, like the crash-windows corpus.
 
-#include "../../../src/essentials.h"
-
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
@@ -170,26 +168,25 @@ TEST(dead_owner, surviving_opener_after_writer_death) {
   ASSERT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL) << "the victim must die by SIGKILL";
 
   const attempt_outcome outcome = run_attempt();
-#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001
-  /* The documented #565 limitation: plain (non-robust) process-shared
-   * mutexes have no dead-owner recovery - the surviving processes strand:
-   * the attempt either hangs inside the C-library until the watchdog, or is
-   * aborted by the C-library's own assert on the dead PI-mutex owner.
-   * CHARACTERIZATION ROW: flip this expectation to attempt_succeeded when
-   * the dead-owner repair protocol lands. */
-  EXPECT_TRUE(outcome == attempt_stranded || outcome == attempt_aborted)
-      << "POSIX-2001 must strand (see #565), got outcome " << outcome;
-#elif MDBX_LOCKING == MDBX_LOCKING_POSIX1988
-  /* The POSIX-1988 named semaphores cannot detect a dead owner either
-   * (the Solaris/Haiku legacy mode): the attempt strands. */
-  EXPECT_TRUE(outcome == attempt_stranded || outcome == attempt_aborted)
-      << "POSIX-1988 must strand, got outcome " << outcome;
-#else
-  /* Robust mutexes (POSIX-2008) and the System V semaphores (SEM_UNDO)
-   * provide the dead-owner recovery: the survivor acquires the lock. */
-  EXPECT_EQ(outcome, attempt_succeeded) << "the surviving opener must recover from a dead writer, got outcome "
-                                        << outcome;
-#endif
+  /* The outcome is selected by the locking flavor the build resolved (the
+   * runtime accessor, no config includes): the plain POSIX-2001 mutexes and
+   * the POSIX-1988 named semaphores cannot detect a dead owner (the
+   * documented #565 limitation - the survivors strand inside the C-library
+   * until the watchdog or die on its assert; the CHARACTERIZATION ROW flips
+   * to attempt_succeeded when the dead-owner repair protocol lands), while
+   * the robust POSIX-2008 mutexes and the System V semaphores (SEM_UNDO)
+   * recover: the survivor acquires the lock. */
+  const int locking = mdbx_tst_config_locking_scheme();
+  if (locking == MDBX_TST_LOCKING_POSIX2001) {
+    EXPECT_TRUE(outcome == attempt_stranded || outcome == attempt_aborted)
+        << "POSIX-2001 must strand (see #565), got outcome " << outcome;
+  } else if (locking == MDBX_TST_LOCKING_POSIX1988) {
+    EXPECT_TRUE(outcome == attempt_stranded || outcome == attempt_aborted)
+        << "POSIX-1988 must strand, got outcome " << outcome;
+  } else {
+    EXPECT_EQ(outcome, attempt_succeeded)
+        << "the surviving opener must recover from a dead writer, got outcome " << outcome;
+  }
 
   mdbx_env_close(env);
 }
