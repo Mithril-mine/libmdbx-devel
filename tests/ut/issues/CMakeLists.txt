@@ -76,6 +76,7 @@ if(TARGET issue_gh0315)
 endif()
 add_issue_test(gh0318 SOURCE "issue_gh0318.c++")
 add_issue_test(gh0319 SOURCE "issue_gh0319.c++")
+add_issue_test(gh0378 SOURCE "issue_gh0378.c++")
 if(NOT WIN32 AND NOT APPLE)
   # the pwrite-family wrapping requires the GNU ld --wrap feature
   add_issue_test(gh0321 SOURCE "issue_gh0321.c++" LIBRARY mdbx-static)
