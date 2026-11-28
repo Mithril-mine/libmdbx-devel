@@ -122,6 +122,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed negating `INT64_MIN` (formal undefined behavior) in the scroll and readahead heuristics ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
 
  - Wrong results and API behavior:
+    - Fixed `mdbx_cursor_get()` returning a stale value for the `MDBX_TO_*_GREATER_*` DUPSORT operations ([Mithril-mine/libmdbx#378](https://github.com/Mithril-mine/libmdbx/issues/378)).
     - Fixed `mdbx_env_defrag()` reporting success and no obstacles when stuck at an unmovable page ([#550](https://github.com/Mithril-mine/libmdbx-devel/issues/550)).
     - Fixed `mdbx_env_defrag()` ignoring the time limit when the shrink goal is unreachable ([#550](https://github.com/Mithril-mine/libmdbx-devel/issues/550)).
     - Fixed `mdbx_env_defrag()` stopping with an error while data pages could still move to free pages ([#600](https://github.com/Mithril-mine/libmdbx-devel/issues/600)).
@@ -251,6 +252,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 
 ### Appreciations:
 
+ - [azhmur](https://github.com/azhmur) for reporting the `mdbx_cursor_get()` defect with the `MDBX_TO_*_GREATER_*` operations on DUPSORT tables, with a reproducer and the fix suggestion.
  - [Andrea Lanfranchi](https://github.com/AndreaLanfranchi) for extensive bug reporting and assistance with fixing most of the issues below.
  - [Omar Gylyjov](https://github.com/dahiAbi) for reporting and fixing the Android database-open failure.
  - [wangkaiyi](https://github.com/wangkaiyi) for reporting the compacting-copy hang.
