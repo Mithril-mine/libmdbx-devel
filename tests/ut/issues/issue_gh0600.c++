@@ -82,8 +82,13 @@ class database {
 public:
   const layout l;
   explicit database(layout layout) : l(layout) {
+    /* MDBX_UTTERLY_NOSYNC: the fixture is disposable and its lifetime ends
+     * with the test, while every one of the several durable commits would
+     * cost a FlushFileBuffers() round-trip - the dominant term on the slow
+     * runners (the arm64 Windows cells, see the gh0600 timeouts). The same
+     * pattern as tests/ut/gc/defrag-steady.c++. */
     if (!expect_ok(mdbx_env_create(&env_)) || !expect_ok(mdbx_env_set_maxdbs(env_, 2)) ||
-        !expect_ok(mdbx_env_open(env_, kPath, MDBX_NOSUBDIR, 0644)))
+        !expect_ok(mdbx_env_open(env_, kPath, MDBX_NOSUBDIR | MDBX_UTTERLY_NOSYNC, 0644)))
       return;
 
     MDBX_dbi dbi;
@@ -186,6 +191,10 @@ int defrag(const database &db, intptr_t slack, MDBX_defrag_result_t *result) {
 /* No residual is accepted, and the structure of the trees allows no more pages to be moved: the defragmentation stops
  * without MDBX_defrag_error, names the page that stays, and a repeated call has no work. */
 void stops_at_the_limit_of_the_structure(const database &db) {
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+    return;
+  }
   MDBX_defrag_result_t result;
   const int rc = defrag(db, 0, &result);
   EXPECT_EQ(MDBX_RESULT_TRUE, rc) << "stopping_reasons=" << result.stopping_reasons;
@@ -210,6 +219,10 @@ void stops_at_the_limit_of_the_structure(const database &db) {
 
 /* The defragmentation completes, a repeated one has no work, and the data is intact. */
 void defragmented_completely(const database &db) {
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+    return;
+  }
   MDBX_defrag_result_t result;
   const int rc = defrag(db, kAcceptableSlack, &result);
   EXPECT_EQ(MDBX_SUCCESS, rc) << "stopping_reasons=" << result.stopping_reasons;

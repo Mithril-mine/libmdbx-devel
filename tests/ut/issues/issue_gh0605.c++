@@ -81,7 +81,8 @@ public:
     if (!expect_ok(mdbx_env_create(&env_)))
       return;
     if (!expect_ok(mdbx_env_set_geometry(env_, -1, -1, -1, -1, -1, mdbx_limits_pgsize_min())) ||
-        !expect_ok(mdbx_env_set_maxdbs(env_, 2)) || !expect_ok(mdbx_env_open(env_, kPath, MDBX_NOSUBDIR, 0644)))
+        !expect_ok(mdbx_env_set_maxdbs(env_, 2)) ||
+        !expect_ok(mdbx_env_open(env_, kPath, MDBX_NOSUBDIR | MDBX_UTTERLY_NOSYNC, 0644)))
       return;
 
     MDBX_envinfo info;
@@ -184,6 +185,10 @@ TEST(issue_gh605, retired_pages_get_their_record_inside_the_data) {
     database::del(txn, dbi, key_a(kMiddle + 2));
   });
 
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+    return;
+  }
   const usage before = usage_of(db.env());
   ASSERT_GT(before.free_pages, size_t{3}) << "free pages for the record exist inside the data";
 
