@@ -129,6 +129,7 @@ A maintenance release of the stable line: backported fixes for data safety, corr
     - Fixed cloning a read transaction crashing on cleanup or reading recycled pages; fails cleanly now ([#128](https://github.com/Mithril-mine/libmdbx-devel/issues/128), [#148](https://github.com/Mithril-mine/libmdbx-devel/issues/148)) (backport).
 
  - Wrong results and API behavior:
+    - Fixed `mdbx_cursor_get()` returning a stale value for the `MDBX_TO_*_GREATER_*` DUPSORT operations ([Mithril-mine/libmdbx#378](https://github.com/Mithril-mine/libmdbx/issues/378)) (backport).
     - Fixed large transactions growing the datafile with `MDBX_ENABLE_BIGFOOT` disabled ([#605](https://github.com/Mithril-mine/libmdbx-devel/issues/605)) (backport).
     - Fixed `mdbx_env_defrag()` stalling while free pages lie between the shrink goal edge and the data ([#589](https://github.com/Mithril-mine/libmdbx-devel/issues/589)) (backport).
     - Fixed a writer crashing with `SIGBUS` while another thread of its process starts a read transaction ([#592](https://github.com/Mithril-mine/libmdbx-devel/issues/592)) (backport).
@@ -253,6 +254,7 @@ A maintenance release of the stable line: backported fixes for data safety, corr
 ### Appreciations:
 
  - [SSE4](https://github.com/SSE4) for reporting and fixing the writer crash on a concurrent start of a read transaction.
+ - [azhmur](https://github.com/azhmur) for reporting the `mdbx_cursor_get()` defect with the `MDBX_TO_*_GREATER_*` operations on DUPSORT tables, with a reproducer and the fix suggestion.
  - [Andrea Lanfranchi](https://github.com/AndreaLanfranchi) for bug reporting and assistance with fixing ones.
 
 --------------------------------------------------------------------------------
