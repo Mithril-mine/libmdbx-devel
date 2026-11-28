@@ -112,7 +112,9 @@ Canonical policy: [skynet/git-history-policy.md](skynet/git-history-policy.md).
 
 - Work only inside your own worktree/workset; never modify anything outside
   it — other agents' worktrees, foreign session directories, or the main
-  checkout's working files.
+  checkout's working files. Repository-wide maintenance (`git gc`,
+  `git prune`, reflog expiry) reaches every agent's objects: an agent does
+  not run it.
 - A worktree/workset you create lives **inside the session's main directory** —
   not alongside it or anywhere else.
 - When the work is finished, clean up everything: remove the temporary
