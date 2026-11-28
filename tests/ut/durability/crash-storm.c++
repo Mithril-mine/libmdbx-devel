@@ -52,9 +52,6 @@
 /// clamped to 4..8), CRASH_STORM_ROUNDS (default 2). POSIX-only (fork),
 /// like the crash-windows corpus; requires the probe-bus build (MDBX_PROBES).
 
-/// The white-box include of the internals is required to learn the build's
-/// resolved MDBX_LOCKING (the same as dead-owner.c++ does), hence the
-/// NO_PCH registration.
 #include "mdbx.h"
 #include <gtest/gtest.h>
 

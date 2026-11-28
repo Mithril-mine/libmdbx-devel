@@ -17,8 +17,6 @@
 /// the surviving processes must either recover or - for the modes without
 /// dead-owner recovery - strand in the documented way (issue #565).
 ///
-/// The white-box include of the internals is required to learn the build's
-/// MDBX_LOCKING (the resolved constant, as opposed to the AUTO cmake value).
 /// POSIX-only at the fork level, like the crash-windows corpus.
 
 #include "mdbx.h"

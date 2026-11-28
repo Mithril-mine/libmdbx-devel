@@ -29,9 +29,6 @@
 /// for non-Windows targets only (the multi-actor Windows coverage stays with
 /// the mdbx_test framework's --inject-writefault smoke scenarios).
 
-/// The white-box include of the internals is required to learn the build's
-/// resolved MDBX_LOCKING (the same as dead-owner.c++ does), hence the
-/// NO_PCH registration.
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
