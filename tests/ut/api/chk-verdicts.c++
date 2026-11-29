@@ -15,6 +15,7 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../env-guard.h++"
 
 #include <atomic>
@@ -355,10 +356,7 @@ MDBX_env *open_chk_env(const std::string &path) {
 
 TEST(chk_verdicts, clean_database_has_no_problems) {
   const env_files_guard guard({"chk-verdicts-clean.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string path = "chk-verdicts-clean.mdbx";
   create_subtable_db(path);
 
@@ -381,10 +379,7 @@ TEST(chk_verdicts, clean_database_has_no_problems) {
 
 TEST(chk_verdicts, page_listed_in_two_gc_records) {
   const env_files_guard guard({"chk-verdicts-gc.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string path = "chk-verdicts-gc.mdbx";
   ASSERT_TRUE(create_gc_db(path));
 
@@ -420,10 +415,7 @@ TEST(chk_verdicts, page_listed_in_two_gc_records) {
 
 TEST(chk_verdicts, subtable_root_beyond_geometry) {
   const env_files_guard guard({"chk-verdicts-root.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string path = "chk-verdicts-root.mdbx";
   create_subtable_db(path);
   const uint32_t pagesize = probe_pagesize(path);
@@ -455,10 +447,7 @@ TEST(chk_verdicts, subtable_root_beyond_geometry) {
 
 TEST(chk_verdicts, subtable_height_mismatch) {
   const env_files_guard guard({"chk-verdicts-height.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string path = "chk-verdicts-height.mdbx";
   create_subtable_db(path);
   const uint32_t pagesize = probe_pagesize(path);

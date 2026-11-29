@@ -15,9 +15,9 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
-#include "../env-guard.h++"
 #include "../../support/scoped-env.h++"
 #include "../../support/timeout-skip.h++"
+#include "../env-guard.h++"
 
 #include <cstdint>
 #include <cstdio>
