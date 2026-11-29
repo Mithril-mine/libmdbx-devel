@@ -605,6 +605,9 @@ int main() { return 0; }
       set(UT_TEST_ENV_INCLUDE_DIR "${CMAKE_CURRENT_LIST_DIR}/../tests/ut")
       add_library(mdbx_test_env OBJECT "${UT_TEST_ENV_SOURCE}")
       target_include_directories(mdbx_test_env PUBLIC "${UT_TEST_ENV_INCLUDE_DIR}")
+      # The repo root for the public mdbx.h (the testing API tail declares
+      # mdbx_tst_running_on_valgrind, used by test-env.h++).
+      target_include_directories(mdbx_test_env PUBLIC "${CMAKE_CURRENT_LIST_DIR}/..")
       target_link_libraries(mdbx_test_env PUBLIC ${UT_LIBRARIES})
       if(MDBX_BUILD_CXX AND MDBX_CXX_STANDARD)
         set_target_properties(mdbx_test_env PROPERTIES CXX_STANDARD ${MDBX_CXX_STANDARD}

@@ -32,13 +32,12 @@ ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(HER
 API_H = os.path.join(ROOT, "tests", "api.h")
 API_C = os.path.join(ROOT, "tests", "api.c")
 
-# The sanctioned direct inclusions of library sources within the gtest
-# units, keyed by the path under tests/ (POSIX slashes). The issue-test and
-# API-corpus entries shrink as the #519 stages land; the framework entry is
-# the last item (the durability units left in the stage 7).
-SANCTIONED = {
-    "framework/base.h++": {"src/essentials.h", "src/osal/osal.h", "src/options.h"},
-}
+# The sanctioned direct inclusions of library sources within the test
+# units, keyed by the path under tests/ (POSIX slashes). The #519 campaign
+# is complete - nothing is sanctioned anymore: neither the gtest units, nor
+# the scenario framework (the latter consumes the testing API and the public
+# headers only). The map stays as the guard against future regressions.
+SANCTIONED = {}
 
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s+"([^"]*)"', re.M)
 MIRROR_RE = re.compile(r'^#\s*define\s+(MDBX_TST_[A-Za-z0-9_]+)', re.M)

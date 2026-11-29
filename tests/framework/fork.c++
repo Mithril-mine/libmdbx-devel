@@ -127,7 +127,7 @@ bool testcase_smoke4fork::run() {
 #ifdef __SANITIZE_ADDRESS__
     const bool commit_txn_to_avoid_memleak = true;
 #else
-    const bool commit_txn_to_avoid_memleak = !RUNNING_ON_VALGRIND && flipcoin();
+    const bool commit_txn_to_avoid_memleak = !mdbx_tst_running_on_valgrind() && flipcoin();
 #endif
     if (commit_txn_to_avoid_memleak && txn_guard)
       txn_end(false);

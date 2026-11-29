@@ -129,15 +129,21 @@ MDBX_NORETURN void usage(void) {
 
 void actor_params::set_defaults(const std::string &tmpdir) {
   pathname_log = "";
-  loglevel =
-#if MDBX_DEBUG < 1
-      logging::verbose;
-#elif MDBX_DEBUG > 1
-      logging::trace;
-#elif IS_WINDOWS || defined(__APPLE__)
-      logging::verbose;
+  /* The default verbosity from the build's MDBX_DEBUG level, read at runtime
+   * through the testing API: the levels above 1 give the full trace, the
+   * plain debug build logs at the debug level, otherwise verbose - and the
+   * Windows/Apple consoles get the sparser verbose instead of debug spam. */
+  const int debug_level = mdbx_tst_config_debug();
+  if (debug_level < 1)
+    loglevel = logging::verbose;
+  else if (debug_level > 1)
+    loglevel = logging::trace;
+#if IS_WINDOWS || defined(__APPLE__)
+  else
+    loglevel = logging::verbose;
 #else
-      logging::debug;
+  else
+    loglevel = logging::debug;
 #endif
 
   pathname_db = tmpdir + "mdbx-test.db";
@@ -241,24 +247,27 @@ void cleanup() {
 
 static void fixup4qemu(actor_params &params) {
 #ifdef MDBX_SAFE4QEMU
-#if MDBX_WORDBITS == 32
-  intptr_t safe4qemu_limit = size_t(512) << 20 /* 512 megabytes */;
+  /* A runtime check of the build's word width (the testing API accessor):
+   * a width difference is a runtime check, not a compile-time cut. */
+  if (mdbx_tst_config_word_bits() == 32) {
+    intptr_t safe4qemu_limit = size_t(512) << 20 /* 512 megabytes */;
 #if defined(__SANITIZE_ADDRESS__)
-  safe4qemu_limit >>= 1;
-#else
-  if (RUNNING_ON_VALGRIND)
     safe4qemu_limit >>= 1;
+#else
+    if (mdbx_tst_running_on_valgrind())
+      safe4qemu_limit >>= 1;
 #endif /* __SANITIZE_ADDRESS__ */
 
-  if (params.size_lower > safe4qemu_limit || params.size_now > safe4qemu_limit || params.size_upper > safe4qemu_limit) {
-    params.size_upper = std::min(params.size_upper, safe4qemu_limit);
-    params.size_now = std::min(params.size_now, params.size_upper);
-    params.size_lower = std::min(params.size_lower, params.size_now);
-    log_notice("workaround: for conformance 32-bit build with "
-               "QEMU/ASAN/Valgrind database size reduced to %zu megabytes",
-               safe4qemu_limit >> 20);
+    if (params.size_lower > safe4qemu_limit || params.size_now > safe4qemu_limit ||
+        params.size_upper > safe4qemu_limit) {
+      params.size_upper = std::min(params.size_upper, safe4qemu_limit);
+      params.size_now = std::min(params.size_now, params.size_upper);
+      params.size_lower = std::min(params.size_lower, params.size_now);
+      log_notice("workaround: for conformance 32-bit build with "
+                 "QEMU/ASAN/Valgrind database size reduced to %zu megabytes",
+                 safe4qemu_limit >> 20);
+    }
   }
-#endif /* MDBX_WORDBITS == 32 */
 
 #if defined(__alpha__) || defined(__alpha) || defined(__sparc__) || defined(__sparc) || defined(__sparc64__) ||        \
     defined(__sparc64)

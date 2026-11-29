@@ -861,6 +861,58 @@ LIBMDBX_API int mdbx_tst_probe_ctl(const char *request, char *reply, size_t capa
 #define MDBX_TST_LOCKING_WIN32FILES (-1)
 
 /* ------------------------------------------------------------------------ */
+/* The scenario framework seam (issue #519, the framework's tails).
+ *
+ * The CLI-driven scenario framework (tests/framework/, mdbx_test) drives the
+ * very build it tests: the resolved config knobs, the OSAL primitives and
+ * the return-code classification come from these mirrors and forwards
+ * instead of the engine headers (tests/AGENTS.md §8). */
+
+/** \brief The mirror of the internal `MDBX_IS_ERROR()` classification: an
+ * error, as opposed to the MDBX_RESULT_TRUE/FALSE informational results.
+ * Pinned to the live definition by a STATIC_ASSERT in tests/api.c.
+ * \ingroup c_testing */
+#define MDBX_TST_IS_ERROR(rc) ((rc) != MDBX_RESULT_TRUE && (rc) != MDBX_RESULT_FALSE)
+
+/** \brief The mirror of the internal `MAIN_DBI`: the handle of the default
+ * (main) DB. Pinned to the live definition by a STATIC_ASSERT in tests/api.c.
+ * \ingroup c_testing */
+#define MDBX_TST_MAIN_DBI 1
+
+/** \brief Forwards the live osal_getpid(): the actor logging prefixes carry
+ * the same process identity the engine's OSAL provides.
+ * \ingroup c_testing */
+LIBMDBX_API mdbx_pid_t mdbx_tst_osal_getpid(void);
+
+/** \brief Forwards the live osal_yield(): the engine OSAL's scheduling hint.
+ * \ingroup c_testing */
+LIBMDBX_API bool mdbx_tst_osal_yield(void);
+
+/** \brief Reports whether the process runs under Valgrind.
+ *
+ * The runtime client request, accurate regardless of the build's
+ * MDBX_ENABLE_MEMCHECK: a plain false when the valgrind headers are not
+ * installed. The single shared detection for the gtest environment and the
+ * scenario framework (moved here from tests/ut/test-env, one source of
+ * truth).
+ * \ingroup c_testing */
+LIBMDBX_API bool mdbx_tst_running_on_valgrind(void);
+
+/** \brief Reports the build's MDBX_DEBUG level (the compile-time knob).
+ *
+ * The scenario framework picks its default logging verbosity from it at
+ * runtime, instead of a compile-time cut against the engine headers.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_config_debug(void);
+
+/** \brief Reports the build's MDBX_WORDBITS (32 or 64).
+ *
+ * The runtime check of the build's word width: per the engine rules a width
+ * difference is a runtime check, never a compile-time cut.
+ * \ingroup c_testing */
+LIBMDBX_API unsigned mdbx_tst_config_word_bits(void);
+
+/* ------------------------------------------------------------------------ */
 /* The on-disk meta format (issue #519 stage 5).
  *
  * The meta_validate reject-branch corpus and the crafted-meta regressions
