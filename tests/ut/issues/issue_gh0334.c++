@@ -222,7 +222,7 @@ TEST(mapsize_fail_ro_gh0334, read_only_size_stays_within_mapping) {
   /* CTest passes the path of this executable, since executable_dir() falls back to "." where /proc/self/exe is
    * missing (e.g. FreeBSD); a direct run without it looks next to the running executable */
   const char *const self = std::getenv("MDBX_TEST_GH334_SELF");
-  std::string child = tool_runner::executable_dir() + "/mapsize_fail_ro_gh0334";
+  std::string child = tool_runner::executable_dir() + "/t_mapsize-fail-ro-gh0334";
 #if defined(_WIN32)
   child += ".exe";
 #endif
