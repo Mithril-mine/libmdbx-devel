@@ -25,45 +25,45 @@ set(MDBX_BUILD_MCP_MEMORY OFF CACHE BOOL "Build MCP shared-graph-memory" FORCE)
 
 add_subdirectory(${LIBMDBX_SOURCE_DIR} mdbx-sdk)
 
-add_executable(t_ftok_key_gh0080 ftok-key-gh0080.c)
-target_include_directories(ftok-key-gh0080 PRIVATE ${LIBMDBX_SOURCE_DIR})
-target_link_libraries(ftok-key-gh0080 PRIVATE mdbx-static)
-add_test(NAME t_ftok_key_gh0080 COMMAND t_ftok_key_gh0080)
+add_executable(t_ftok-key-gh0080 ftok-key-gh0080.c)
+target_include_directories(t_ftok-key-gh0080 PRIVATE ${LIBMDBX_SOURCE_DIR})
+target_link_libraries(t_ftok-key-gh0080 PRIVATE mdbx-static)
+add_test(NAME ftok-key-gh0080 COMMAND t_ftok-key-gh0080)
 
 # Regression test for the ftok() key collision defect: a colliding
 # open of a live database must be refused instead of reclaiming (removing) the
 # live semaphore set. The collision is injected via the ftok_key_collide FAULT
 # site, so the probe-bus must be active at run time (MDBX_PROBES=1).
-add_executable(t_ftok_collision_gh0080 ftok-collision-gh0080.c)
-target_include_directories(ftok-collision-gh0080 PRIVATE ${LIBMDBX_SOURCE_DIR})
-target_link_libraries(ftok-collision-gh0080 PRIVATE mdbx-static)
-add_test(NAME t_ftok_collision_gh0080 COMMAND t_ftok_collision_gh0080)
+add_executable(t_ftok-collision-gh0080 ftok-collision-gh0080.c)
+target_include_directories(t_ftok-collision-gh0080 PRIVATE ${LIBMDBX_SOURCE_DIR})
+target_link_libraries(t_ftok-collision-gh0080 PRIVATE mdbx-static)
+add_test(NAME ftok-collision-gh0080 COMMAND t_ftok-collision-gh0080)
 set_tests_properties(ftok-collision-gh0080 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
 
 # Regression test for the reclaim path of the same defect: reopening a database
 # whose semaphore set was left behind by a crashed owner must reclaim the stale
 # set and succeed (otherwise a legitimate reopen would be a denial of service).
-add_executable(t_lock_reclaim_gh0080 lock-reclaim-gh0080.c)
-target_include_directories(lock-reclaim-gh0080 PRIVATE ${LIBMDBX_SOURCE_DIR})
-target_link_libraries(lock-reclaim-gh0080 PRIVATE mdbx-static)
-add_test(NAME t_lock_reclaim_gh0080 COMMAND t_lock_reclaim_gh0080)
+add_executable(t_lock-reclaim-gh0080 lock-reclaim-gh0080.c)
+target_include_directories(t_lock-reclaim-gh0080 PRIVATE ${LIBMDBX_SOURCE_DIR})
+target_link_libraries(t_lock-reclaim-gh0080 PRIVATE mdbx-static)
+add_test(NAME lock-reclaim-gh0080 COMMAND t_lock-reclaim-gh0080)
 set_tests_properties(lock-reclaim-gh0080 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
 
 # Regression test for issue #159: a database that is open but idle, whose last
 # semop() owner process is dead, must not lose its semaphore set to a colliding
 # open of another database. The signature-based ownership check (not the owner
 # pid) is what protects it, so the probe-bus must be active at run time.
-add_executable(t_idle_holder_gh0159 idle-holder-gh0159.c)
-target_include_directories(idle-holder-gh0159 PRIVATE ${LIBMDBX_SOURCE_DIR})
-target_link_libraries(idle-holder-gh0159 PRIVATE mdbx-static)
-add_test(NAME t_idle_holder_gh0159 COMMAND t_idle_holder_gh0159)
+add_executable(t_idle-holder-gh0159 idle-holder-gh0159.c)
+target_include_directories(t_idle-holder-gh0159 PRIVATE ${LIBMDBX_SOURCE_DIR})
+target_link_libraries(t_idle-holder-gh0159 PRIVATE mdbx-static)
+add_test(NAME idle-holder-gh0159 COMMAND t_idle-holder-gh0159)
 set_tests_properties(idle-holder-gh0159 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
 
 # Regression test for issue 323: a signal delivered to a thread that waits for
 # the write lock must not interrupt semop() into a fatal environment. The same
 # source is built by tests/special-builds/locking-posix1988 for sem_wait().
-add_executable(t_eintr_restart_gh0323 eintr-restart-gh0323.c)
-target_include_directories(eintr-restart-gh0323 PRIVATE ${LIBMDBX_SOURCE_DIR})
-target_link_libraries(eintr-restart-gh0323 PRIVATE mdbx-static)
-add_test(NAME t_eintr_restart_gh0323 COMMAND t_eintr_restart_gh0323)
+add_executable(t_eintr-restart-gh0323 eintr-restart-gh0323.c)
+target_include_directories(t_eintr-restart-gh0323 PRIVATE ${LIBMDBX_SOURCE_DIR})
+target_link_libraries(t_eintr-restart-gh0323 PRIVATE mdbx-static)
+add_test(NAME eintr-restart-gh0323 COMMAND t_eintr-restart-gh0323)
 set_tests_properties(eintr-restart-gh0323 PROPERTIES TIMEOUT 60)

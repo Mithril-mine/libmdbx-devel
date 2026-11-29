@@ -25,8 +25,8 @@ add_subdirectory(${LIBMDBX_SOURCE_DIR} mdbx-sdk)
 # Regression test for issue 323: a signal delivered to a thread that waits for
 # the write lock must not interrupt sem_wait() into a fatal environment. The
 # source is shared with tests/special-builds/locking-sysv, which covers semop().
-add_executable(t_eintr_restart_gh0323 ../locking-sysv/eintr-restart-gh0323.c)
-target_include_directories(eintr-restart-gh0323 PRIVATE ${LIBMDBX_SOURCE_DIR})
-target_link_libraries(eintr-restart-gh0323 PRIVATE mdbx-static)
-add_test(NAME t_eintr_restart_gh0323 COMMAND t_eintr_restart_gh0323)
+add_executable(t_eintr-restart-gh0323 ../locking-sysv/eintr-restart-gh0323.c)
+target_include_directories(t_eintr-restart-gh0323 PRIVATE ${LIBMDBX_SOURCE_DIR})
+target_link_libraries(t_eintr-restart-gh0323 PRIVATE mdbx-static)
+add_test(NAME eintr-restart-gh0323 COMMAND t_eintr-restart-gh0323)
 set_tests_properties(eintr-restart-gh0323 PROPERTIES TIMEOUT 60)
