@@ -142,7 +142,7 @@ void output_nocheckloglevel_ap(const logging::loglevel priority, const char *for
 
   fprintf(stdout, "[ %02d%02d%02d-%02d:%02d:%02d.%06d_%05lu %-10s %.4s ] %s" /* TODO */, tm.tm_year - 100,
           tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, chrono::fractional2us(now.fractional),
-          (long)osal_getpid(), prefix_buf, level2str(priority), suffix_ptr);
+          (long)mdbx_tst_osal_getpid(), prefix_buf, level2str(priority), suffix_ptr);
 
   va_list ones;
   memset(&ones, 0, sizeof(ones)) /* zap MSVC and other goofy compilers */;
@@ -175,7 +175,8 @@ void output_nocheckloglevel_ap(const logging::loglevel priority, const char *for
   if (same_or_higher(priority, error)) {
     if (flow)
       flow = stderr;
-    fprintf(stderr, "[ %05lu %-10s %.4s ] %s", (long)osal_getpid(), prefix_buf, level2str(priority), suffix_ptr);
+    fprintf(stderr, "[ %05lu %-10s %.4s ] %s", (long)mdbx_tst_osal_getpid(), prefix_buf, level2str(priority),
+            suffix_ptr);
     vfprintf(stderr, format, ones);
     va_end(ones);
   }

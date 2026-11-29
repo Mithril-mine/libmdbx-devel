@@ -66,6 +66,8 @@
 
 #include <gtest/gtest.h>
 
+#include "mdbx.h" /* the testing API tail: mdbx_tst_running_on_valgrind() */
+
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -162,19 +164,13 @@ static inline unsigned mdbx_tst_timeout_scale() {
  * times the x42 Valgrind factor, exactly as mdbx_scale_dir_test_timeouts()
  * composes them for the CTest TIMEOUTs.
  *
- * The Valgrind detection is a FUNCTION defined in tests/ut/test-env.c++ - NOT
- * the RUNNING_ON_VALGRIND macro. The macro belongs to the library's preface.h,
- * whose no-op stubs (non-ENABLE_MEMCHECK builds) collide with the real
- * valgrind.h definitions, and this header must stay free of any library
- * headers: it is included by every gtest test (directly, or through the
- * shared PCH - which is optional, -DMDBX_ENABLE_PCH=OFF is a supported
- * configuration) and is also compiled standalone (test-env.c++) without the
- * library sources. Every consumer includes this header explicitly; the
- * runtime client request is just as accurate for a wall-clock budget. */
-bool mdbx_tst_running_on_valgrind();
-
-/* [[maybe_unused]] and no library macros: this header is also compiled
- * standalone (tests/ut/test-env.c++) without the library's preface.h. */
+ * The Valgrind detection (mdbx_tst_running_on_valgrind) is declared by the
+ * testing API (the mdbx.h tail, implemented in tests/api.c) - a FUNCTION, not
+ * the RUNNING_ON_VALGRIND macro: the macro belongs to the library's preface.h
+ * and is the plain 0 in the non-ENABLE_MEMCHECK builds, while the runtime
+ * client request is accurate for the wall-clock budgets regardless of the
+ * build config. The public mdbx.h is included above for that declaration -
+ * the engine sources stay out of reach. */
 [[maybe_unused]] static inline unsigned mdbx_tst_scaled_wait_seconds(unsigned native_seconds) {
   return native_seconds * mdbx_tst_timeout_scale() * (mdbx_tst_running_on_valgrind() ? 42u : 1u);
 }

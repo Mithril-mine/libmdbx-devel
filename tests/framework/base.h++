@@ -21,7 +21,29 @@
 
 #pragma once
 
-#include "../../src/essentials.h"
+/* The framework is a consumer of the public library API and of the testing
+ * API (the mdbx.h tail), not of the engine headers: the config knobs and the
+ * OSAL primitives come from the testing API at runtime, the platform and
+ * compiler idioms are defined locally below (tests/AGENTS.md §8). */
+
+#if defined(_WIN32) || defined(_WIN64)
+#define IS_WINDOWS 1
+#else
+#define IS_WINDOWS 0
+#endif
+
+/* The same guards the engine's preface uses before the first windows.h - the
+ * public mdbx.h includes it bare (for the Win32 types), so these must be set
+ * before the first public-header inclusion, or the min/max macros wreck the
+ * C++ standard headers. */
+#if IS_WINDOWS
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#endif
 
 #ifdef _MSC_VER
 #pragma warning(push, 1)
@@ -34,21 +56,20 @@
                                    is not guaranteed. Specify /EHsc */
 #endif                          /* _MSC_VER (warnings) */
 
-#ifndef IS_WINDOWS
-#error IS_WINDOWS?
-#endif
-
 #if IS_WINDOWS
-/* If you wish to build your application for a previous Windows platform,
- * include WinSDKVer.h and set the _WIN32_WINNT macro to the platform you
- * wish to support before including SDKDDKVer.h.
- *
- * TODO: #define _WIN32_WINNT WIN32_MUSTDIE */
+/* The _WIN32_WINNT floor must be set before SDKDDKVer.h: the mingw's
+ * sdkddkver.h defaults it to WS03 (0x0502), which hides the Vista+ API
+ * declarations the framework uses (e.g. QueryFullProcessImageNameA). The
+ * Windows 7 is the oldest platform the framework's scenarios target. */
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
 #include <SDKDDKVer.h>
 #endif /* WINDOWS */
 
 #include <errno.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,18 +105,107 @@
 #include <unordered_set>
 #include <vector>
 
-#define MDBX_INTERNAL
-#define xMDBX_TOOLS /* Avoid using internal ASSERT() */
+/* The public API (the C header carries the testing API tail, the C++ wrapper
+ * sits on top of it) and, on Windows, the OS headers - the framework
+ * previously got them transitively through the engine headers; the same
+ * window-include set as the engine's preface keeps that status quo (HANDLE,
+ * OVERLAPPED, CRITICAL_SECTION, YieldProcessor, INVALID_HANDLE_VALUE,
+ * NTSTATUS, timeBeginPeriod) without the min/max macro pollution. */
+#include "../../mdbx.h"
 #include "../../mdbx.h++"
-#include "../../src/osal/osal.h"
+#if IS_WINDOWS
+#include <mmsystem.h>
+#include <windows.h>
+#include <winnt.h>
+#include <winternl.h>
+#endif
 
-#include "../../src/options.h"
+/* The compiler/platform idioms the framework uses in its own code. Defined
+ * locally instead of including the engine's preface: these are generic
+ * compiler idioms, not the library's logic, and the framework compiles
+ * against the public headers only. */
+#if defined(__GNUC__) || defined(__clang__)
+#define likely(cond) __builtin_expect(!!(cond), 1)
+#define unlikely(cond) __builtin_expect(!!(cond), 0)
+#else
+#define likely(cond) (cond)
+#define unlikely(cond) (cond)
+#endif
+#define ARRAY_LENGTH(array) (sizeof(array) / sizeof(array[0]))
+/* The byte-order macros: GCC/clang provide them, the rest (MSVC) not - the
+ * fallback mirrors the engine's preface ladder in miniature, enough for the
+ * platforms the framework runs on. */
+#if !defined(__BYTE_ORDER__) && defined(__BYTE_ORDER) && defined(__LITTLE_ENDIAN) && defined(__BIG_ENDIAN)
+#define __ORDER_LITTLE_ENDIAN__ __LITTLE_ENDIAN
+#define __ORDER_BIG_ENDIAN__ __BIG_ENDIAN
+#define __BYTE_ORDER__ __BYTE_ORDER
+#endif
+#if !defined(__BYTE_ORDER__) && defined(_BYTE_ORDER) && defined(_LITTLE_ENDIAN) && defined(_BIG_ENDIAN)
+#define __ORDER_LITTLE_ENDIAN__ _LITTLE_ENDIAN
+#define __ORDER_BIG_ENDIAN__ _BIG_ENDIAN
+#define __BYTE_ORDER__ _BYTE_ORDER
+#endif
+#if !defined(__BYTE_ORDER__)
+#define __ORDER_LITTLE_ENDIAN__ 1234
+#define __ORDER_BIG_ENDIAN__ 4321
+#if defined(__LITTLE_ENDIAN__) || defined(_M_IX86) || defined(_M_X64) || defined(_M_ARM) || defined(_M_ARM64) ||       \
+    defined(__e2k__) || defined(__ia32__) || defined(__CYGWIN__) || IS_WINDOWS
+#define __BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__
+#elif defined(__BIG_ENDIAN__) || defined(__MIPSEB__) || defined(__s390x__) || defined(__sparc__)
+#define __BYTE_ORDER__ __ORDER_BIG_ENDIAN__
+#else
+#error "Unsupported byte order."
+#endif
+#endif
+/* The MDBX_MAYBE_UNUSED comes from the public mdbx.h - no local definition. */
+#if defined(__GNUC__) || defined(__clang__)
+#define __GNUC_PREREQ(maj, min) ((__GNUC__ << 16) + __GNUC_MINOR__ >= ((maj) << 16) + (min))
+#else
+#define __GNUC_PREREQ(maj, min) (0)
+#endif
+#if defined(__GNUC__)
+#define __anonymous_struct_extension__ __extension__
+#else
+#define __anonymous_struct_extension__
+#endif
+/* The Windows SDK's specstrings_strict.h provides its own __fallthrough. */
+#ifndef __fallthrough
+#if defined(__cplusplus) && __cplusplus >= 201703L
+#define __fallthrough [[fallthrough]]
+#elif defined(__GNUC__) || defined(__clang__)
+#if !defined(__clang__) && __GNUC_PREREQ(7, 0)
+#define __fallthrough __attribute__((__fallthrough__))
+#else
+#define __fallthrough
+#endif
+#else
+#define __fallthrough
+#endif
+#endif
+#if defined(__GNUC__) && !defined(__clang__)
+#define __hot __attribute__((__hot__))
+#else
+#define __hot
+#endif
+#if defined(_MSC_VER)
+#define MDBX_SUPPRESS_GOOFY_MSVC_ANALYZER(warn_id) __pragma(warning(suppress : warn_id))
+#else
+#define MDBX_SUPPRESS_GOOFY_MSVC_ANALYZER(warn_id)
+#endif
 
 #ifdef _MSC_VER
 #pragma warning(pop)
 #pragma warning(disable : 4201) /* nonstandard extension used: nameless                                                \
                                    struct/union */
 #pragma warning(disable : 4127) /* conditional expression is constant */
+#pragma warning(disable : 4702) /* unreachable code - the exit()-terminated                                            \
+                                   legs of the framework end with a return */
+#ifndef __thread
+#define __thread __declspec(thread) /* the GCC spelling, same as the engine's preface shim */
+#endif
+#ifndef strcasecmp
+#define strcasecmp _stricmp /* the POSIX name, same as the engine's osal shim */
+#endif
 #if _MSC_VER < 1900
 #pragma warning(disable : 4510) /* default constructor could                                                           \
                                    not be generated */

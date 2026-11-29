@@ -17,124 +17,121 @@
 #if !IS_WINDOWS
 
 #include <pthread.h>
+#include <semaphore.h>
 #include <signal.h>
+#include <sys/ipc.h>
 #include <sys/mman.h>
+#include <sys/sem.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
-#ifndef MDBX_LOCKING
-#error "Oops, MDBX_LOCKING is undefined!"
-#endif
-
-#if defined(__APPLE__) && (MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008)
+/* The pthread_barrier is missing on the platforms below - the stub provides
+ * it (the barrier is used at runtime by the POSIX-2001/2008 flavor). */
+#if defined(__APPLE__) || (defined(__ANDROID_API__) && __ANDROID_API__ < 24)
 #include "stub/pthread_barrier.c"
-#endif /* __APPLE__ && MDBX_LOCKING >= MDBX_LOCKING_POSIX2001 */
+#endif /* Apple || old Android */
 
-#if defined(__ANDROID_API__) && __ANDROID_API__ < 24 &&                                                                \
-    (MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008)
-#include "stub/pthread_barrier.c"
-#endif /* __ANDROID_API__ < 24 && MDBX_LOCKING >= MDBX_LOCKING_POSIX2001 */
-
-#if MDBX_LOCKING == MDBX_LOCKING_SYSV
-#include <sys/ipc.h>
-#include <sys/sem.h>
-#endif /* MDBX_LOCKING == MDBX_LOCKING_SYSV */
-
-#if MDBX_LOCKING == MDBX_LOCKING_POSIX1988
-#include <semaphore.h>
 MDBX_MAYBE_UNUSED static inline int atomic_decrement(std::atomic_int *p) { return std::atomic_fetch_sub(p, 1) - 1; }
-#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX1988 */
 
-#if MDBX_LOCKING == MDBX_LOCKING_SYSV
+#ifndef __ANDROID_API__
 static int ipc;
 static pid_t ipc_overlord_pid;
 static void ipc_remove(void) {
   if (ipc_overlord_pid == getpid())
     semctl(ipc, 0, IPC_RMID, nullptr);
 }
+#endif /* !__ANDROID_API__ */
 
-#else
+/* The actor barrier/events plumbing in shared memory. One layout carries all
+ * the flavors: the SysV one uses no shared struct at all (a SysV semaphore
+ * set instead), the POSIX-2001/2008 one uses the barrier/mutex/cond-events,
+ * the POSIX-1988 one - the countdown/sema barrier and the sem-events. Which
+ * member is live is decided at runtime from the flavor of the linked
+ * library (read through the testing API), identically in the overlord and
+ * every actor process. */
+union shared_event_t {
+  pthread_cond_t cond;
+  sem_t sem;
+};
 struct shared_t {
-#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
   pthread_barrier_t barrier;
   pthread_mutex_t mutex;
+  std::atomic_int countdown;
+  sem_t sema;
   size_t count;
   std::atomic<size_t> ready;
-  pthread_cond_t events[1];
-#elif MDBX_LOCKING == MDBX_LOCKING_POSIX1988
-  struct {
-    std::atomic_int countdown;
-    sem_t sema;
-  } barrier;
-  size_t count;
-  std::atomic<size_t> ready;
-  sem_t events[1];
-#else
-#error "FIXME"
-#endif /* MDBX_LOCKING */
+  shared_event_t events[1];
 };
 static shared_t *shared;
-#endif /* MDBX_LOCKING != MDBX_LOCKING_SYSV */
 
 void osal_wait4barrier(void) {
-#if MDBX_LOCKING == MDBX_LOCKING_SYSV
-  struct sembuf op;
-  op.sem_num = 0;
-  op.sem_op = -1;
-  op.sem_flg = IPC_NOWAIT;
-  if (semop(ipc, &op, 1))
-    failure_perror("semop(dec)", errno);
-  op.sem_op = 0;
-  op.sem_flg = 0;
-  if (semop(ipc, &op, 1))
-    failure_perror("semop(wait)", errno);
-#elif MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
-  assert(shared != nullptr && shared != MAP_FAILED);
-  int err = pthread_barrier_wait(&shared->barrier);
-  if (err != 0 && err != PTHREAD_BARRIER_SERIAL_THREAD)
-    failure_perror("pthread_barrier_wait(shared)", err);
-#elif MDBX_LOCKING == MDBX_LOCKING_POSIX1988
-  assert(shared != nullptr && shared != MAP_FAILED);
-  int err = (atomic_decrement(&shared->barrier.countdown) > 0 && sem_wait(&shared->barrier.sema)) ? errno : 0;
-  if (err != 0)
-    failure_perror("sem_wait(shared)", err);
-  if (sem_post(&shared->barrier.sema))
-    failure_perror("sem_post(shared)", errno);
+  const int flavor = mdbx_tst_config_locking_scheme();
+  if (flavor == MDBX_TST_LOCKING_SYSV) {
+#ifndef __ANDROID_API__
+    struct sembuf op;
+    op.sem_num = 0;
+    op.sem_op = -1;
+    op.sem_flg = IPC_NOWAIT;
+    if (semop(ipc, &op, 1))
+      failure_perror("semop(dec)", errno);
+    op.sem_op = 0;
+    op.sem_flg = 0;
+    if (semop(ipc, &op, 1))
+      failure_perror("semop(wait)", errno);
 #else
-#error "FIXME"
-#endif /* MDBX_LOCKING */
+    failure("osal_wait4barrier: the SysV flavor is unavailable on Android");
+#endif /* !__ANDROID_API__ */
+  } else if (flavor == MDBX_TST_LOCKING_POSIX2001 || flavor == MDBX_TST_LOCKING_POSIX2008) {
+    assert(shared != nullptr && shared != MAP_FAILED);
+    int err = pthread_barrier_wait(&shared->barrier);
+    if (err != 0 && err != PTHREAD_BARRIER_SERIAL_THREAD)
+      failure_perror("pthread_barrier_wait(shared)", err);
+  } else if (flavor == MDBX_TST_LOCKING_POSIX1988) {
+    assert(shared != nullptr && shared != MAP_FAILED);
+    int err = (atomic_decrement(&shared->countdown) > 0 && sem_wait(&shared->sema)) ? errno : 0;
+    if (err != 0)
+      failure_perror("sem_wait(shared)", err);
+    if (sem_post(&shared->sema))
+      failure_perror("sem_post(shared)", errno);
+  } else {
+    failure("osal_wait4barrier: unsupported locking flavor %d", flavor);
+  }
 
-#if MDBX_LOCKING != MDBX_LOCKING_SYSV
-  /* Report readiness to the overlord (which does NOT participate in the
-   * barrier anymore): exactly `need` actors bump this counter, one per actor,
-   * so `shared->ready == need` is the "everyone is at the start line" point. */
-  assert(shared != nullptr && shared != MAP_FAILED);
-  shared->ready.fetch_add(1, std::memory_order_release);
-#endif
+  if (flavor != MDBX_TST_LOCKING_SYSV) {
+    /* Report readiness to the overlord (which does NOT participate in the
+     * barrier anymore): exactly `need` actors bump this counter, one per actor,
+     * so `shared->ready == need` is the "everyone is at the start line" point. */
+    assert(shared != nullptr && shared != MAP_FAILED);
+    shared->ready.fetch_add(1, std::memory_order_release);
+  }
 }
 
 /* Wait until all `need` actors have passed the start barrier, bounded by the
  * --timeout deadline (chrono::infinite() = wait forever). Returns false if the
  * deadline passed first, true when everyone is ready. */
 bool osal_wait4ready(size_t need, uint64_t deadline_fixedpoint) {
-#if MDBX_LOCKING == MDBX_LOCKING_SYSV
-  /* SysV IPC has no shared struct: the barrier semaphore (#0) is initialized
-   * to `need` and every actor decrements it (with IPC_NOWAIT) before waiting,
-   * so its value reaches exactly 0 once ALL actors have arrived. */
-  (void)need;
-  while (true) {
-    int value = semctl(ipc, 0, GETVAL);
-    if (value < 0)
-      failure_perror("semctl(GETVAL)", errno);
-    if (value == 0)
-      return true;
-    if (chrono::now_monotonic().fixedpoint >= deadline_fixedpoint)
-      return false;
-    osal_udelay(10000);
-  }
+  if (mdbx_tst_config_locking_scheme() == MDBX_TST_LOCKING_SYSV) {
+#ifndef __ANDROID_API__
+    /* SysV IPC has no shared struct: the barrier semaphore (#0) is initialized
+     * to `need` and every actor decrements it (with IPC_NOWAIT) before waiting,
+     * so its value reaches exactly 0 once ALL actors have arrived. */
+    (void)need;
+    while (true) {
+      int value = semctl(ipc, 0, GETVAL);
+      if (value < 0)
+        failure_perror("semctl(GETVAL)", errno);
+      if (value == 0)
+        return true;
+      if (chrono::now_monotonic().fixedpoint >= deadline_fixedpoint)
+        return false;
+      osal_udelay(10000);
+    }
 #else
+    failure("osal_wait4ready: the SysV flavor is unavailable on Android");
+#endif /* !__ANDROID_API__ */
+  }
   assert(shared != nullptr && shared != MAP_FAILED);
   while (shared->ready.load(std::memory_order_acquire) < need) {
     if (chrono::now_monotonic().fixedpoint >= deadline_fixedpoint)
@@ -142,159 +139,185 @@ bool osal_wait4ready(size_t need, uint64_t deadline_fixedpoint) {
     osal_udelay(10000);
   }
   return true;
-#endif
 }
 
 void osal_setup(const std::vector<actor_config> &actors) {
-#if MDBX_LOCKING == MDBX_LOCKING_SYSV
-  if (ipc_overlord_pid)
-    failure("ipc already created by %ld pid", (long)ipc_overlord_pid);
-  ipc_overlord_pid = getpid();
+  const int flavor = mdbx_tst_config_locking_scheme();
+  if (flavor == MDBX_TST_LOCKING_SYSV) {
+#ifndef __ANDROID_API__
+    if (ipc_overlord_pid)
+      failure("ipc already created by %ld pid", (long)ipc_overlord_pid);
+    ipc_overlord_pid = getpid();
 #ifndef SEM_A
 #define SEM_A S_IRUSR
 #endif
 #ifndef SEM_R
 #define SEM_R S_IWUSR
 #endif
-  ipc = semget(IPC_PRIVATE, actors.size() + 2, IPC_CREAT | SEM_A | SEM_R);
-  if (ipc < 0)
-    failure_perror("semget(IPC_PRIVATE, shared_sems)", errno);
-  if (atexit(ipc_remove))
-    failure_perror("atexit(ipc_remove)", errno);
-  if (semctl(ipc, 0, SETVAL, (int)actors.size()))
-    failure_perror("semctl(SETVAL.0, shared_sems)", errno);
-  for (size_t i = 1; i < actors.size() + 2; ++i)
-    if (semctl(ipc, i, SETVAL, 1))
-      failure_perror("semctl(SETVAL.N, shared_sems)", errno);
+    ipc = semget(IPC_PRIVATE, actors.size() + 2, IPC_CREAT | SEM_A | SEM_R);
+    if (ipc < 0)
+      failure_perror("semget(IPC_PRIVATE, shared_sems)", errno);
+    if (atexit(ipc_remove))
+      failure_perror("atexit(ipc_remove)", errno);
+    if (semctl(ipc, 0, SETVAL, (int)actors.size()))
+      failure_perror("semctl(SETVAL.0, shared_sems)", errno);
+    for (size_t i = 1; i < actors.size() + 2; ++i)
+      if (semctl(ipc, i, SETVAL, 1))
+        failure_perror("semctl(SETVAL.N, shared_sems)", errno);
 #else
-  assert(shared == nullptr);
-  shared =
-      (shared_t *)mmap(nullptr, sizeof(shared_t) + actors.size() * sizeof(shared->events[0]), PROT_READ | PROT_WRITE,
-                       MAP_SHARED | MAP_ANONYMOUS
+    failure("osal_setup: the SysV flavor is unavailable on Android");
+#endif /* !__ANDROID_API__ */
+  } else {
+    assert(shared == nullptr);
+    shared =
+        (shared_t *)mmap(nullptr, sizeof(shared_t) + actors.size() * sizeof(shared->events[0]), PROT_READ | PROT_WRITE,
+                         MAP_SHARED | MAP_ANONYMOUS
 #ifdef MAP_HASSEMAPHORE
-                           | MAP_HASSEMAPHORE
+                             | MAP_HASSEMAPHORE
 #endif
-                       ,
-                       -1, 0);
-  if (MAP_FAILED == (void *)shared)
-    failure_perror("mmap(shared)", errno);
+                         ,
+                         -1, 0);
+    if (MAP_FAILED == (void *)shared)
+      failure_perror("mmap(shared)", errno);
 
-  shared->count = actors.size() + 1;
-  shared->ready = 0;
+    shared->count = actors.size() + 1;
+    shared->ready = 0;
 
-#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
-  pthread_barrierattr_t barrierattr;
-  int err = pthread_barrierattr_init(&barrierattr);
-  if (err)
-    failure_perror("pthread_barrierattr_init()", err);
-  err = pthread_barrierattr_setpshared(&barrierattr, PTHREAD_PROCESS_SHARED);
-  if (err)
-    failure_perror("pthread_barrierattr_setpshared()", err);
+    if (flavor == MDBX_TST_LOCKING_POSIX2001 || flavor == MDBX_TST_LOCKING_POSIX2008) {
+      pthread_barrierattr_t barrierattr;
+      int err = pthread_barrierattr_init(&barrierattr);
+      if (err)
+        failure_perror("pthread_barrierattr_init()", err);
+      err = pthread_barrierattr_setpshared(&barrierattr, PTHREAD_PROCESS_SHARED);
+      if (err)
+        failure_perror("pthread_barrierattr_setpshared()", err);
 
-  err = pthread_barrier_init(&shared->barrier, &barrierattr, unsigned(actors.size()));
-  if (err)
-    failure_perror("pthread_barrier_init(shared)", err);
-  pthread_barrierattr_destroy(&barrierattr);
+      err = pthread_barrier_init(&shared->barrier, &barrierattr, unsigned(actors.size()));
+      if (err)
+        failure_perror("pthread_barrier_init(shared)", err);
+      pthread_barrierattr_destroy(&barrierattr);
 
-  pthread_mutexattr_t mutexattr;
-  err = pthread_mutexattr_init(&mutexattr);
-  if (err)
-    failure_perror("pthread_mutexattr_init()", err);
-  err = pthread_mutexattr_setpshared(&mutexattr, PTHREAD_PROCESS_SHARED);
-  if (err)
-    failure_perror("pthread_mutexattr_setpshared()", err);
+      pthread_mutexattr_t mutexattr;
+      err = pthread_mutexattr_init(&mutexattr);
+      if (err)
+        failure_perror("pthread_mutexattr_init()", err);
+      err = pthread_mutexattr_setpshared(&mutexattr, PTHREAD_PROCESS_SHARED);
+      if (err)
+        failure_perror("pthread_mutexattr_setpshared()", err);
 
-  pthread_condattr_t condattr;
-  err = pthread_condattr_init(&condattr);
-  if (err)
-    failure_perror("pthread_condattr_init()", err);
-  err = pthread_condattr_setpshared(&condattr, PTHREAD_PROCESS_SHARED);
-  if (err)
-    failure_perror("pthread_condattr_setpshared()", err);
+      pthread_condattr_t condattr;
+      err = pthread_condattr_init(&condattr);
+      if (err)
+        failure_perror("pthread_condattr_init()", err);
+      err = pthread_condattr_setpshared(&condattr, PTHREAD_PROCESS_SHARED);
+      if (err)
+        failure_perror("pthread_condattr_setpshared()", err);
 
-  err = pthread_mutex_init(&shared->mutex, &mutexattr);
-  if (err)
-    failure_perror("pthread_mutex_init(shared)", err);
+      err = pthread_mutex_init(&shared->mutex, &mutexattr);
+      if (err)
+        failure_perror("pthread_mutex_init(shared)", err);
 
-  for (size_t i = 0; i < shared->count; ++i) {
-    pthread_cond_t *event = &shared->events[i];
-    err = pthread_cond_init(event, &condattr);
-    if (err)
-      failure_perror("pthread_cond_init(shared)", err);
-    log_trace("osal_setup: event(shared pthread_cond) %" PRIuPTR " -> %p", i, __Wpedantic_format_voidptr(event));
+      for (size_t i = 0; i < shared->count; ++i) {
+        pthread_cond_t *event = &shared->events[i].cond;
+        err = pthread_cond_init(event, &condattr);
+        if (err)
+          failure_perror("pthread_cond_init(shared)", err);
+        log_trace("osal_setup: event(shared pthread_cond) %" PRIuPTR " -> %p", i, (void *)event);
+      }
+      pthread_condattr_destroy(&condattr);
+      pthread_mutexattr_destroy(&mutexattr);
+    } else if (flavor == MDBX_TST_LOCKING_POSIX1988) {
+      /* Apple deprecates the unnamed POSIX semaphores (sem_init); the leg is
+       * dead there in practice (the flavor resolves to the robust mutexes or
+       * the SysV semaphores), so the deprecation is silenced locally. */
+#if defined(__APPLE__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#endif
+      shared->countdown = unsigned(actors.size());
+      if (sem_init(&shared->sema, true, 1))
+        failure_perror("sem_init(shared.barrier)", errno);
+      for (size_t i = 0; i < shared->count; ++i) {
+        sem_t *event = &shared->events[i].sem;
+        if (sem_init(event, true, 0))
+          failure_perror("sem_init(shared.event)", errno);
+        log_trace("osal_setup: event(shared sem_init) %" PRIuPTR " -> %p", i, (void *)event);
+      }
+#if defined(__APPLE__)
+#pragma clang diagnostic pop
+#endif
+    } else {
+      failure("osal_setup: unsupported locking flavor %d", flavor);
+    }
   }
-  pthread_condattr_destroy(&condattr);
-  pthread_mutexattr_destroy(&mutexattr);
-#elif MDBX_LOCKING == MDBX_LOCKING_POSIX1988
-  shared->barrier.countdown = unsigned(actors.size());
-  if (sem_init(&shared->barrier.sema, true, 1))
-    failure_perror("sem_init(shared.barrier)", errno);
-  for (size_t i = 0; i < shared->count; ++i) {
-    sem_t *event = &shared->events[i];
-    if (sem_init(event, true, 0))
-      failure_perror("sem_init(shared.event)", errno);
-    log_trace("osal_setup: event(shared sem_init) %" PRIuPTR " -> %p", i, __Wpedantic_format_voidptr(event));
-  }
-#else
-#error "FIXME"
-#endif /* MDBX_LOCKING */
-#endif /* MDBX_LOCKING != MDBX_LOCKING_SYSV */
 }
 
 void osal_broadcast(unsigned id) {
   log_trace("osal_broadcast: event %u", id);
-#if MDBX_LOCKING == MDBX_LOCKING_SYSV
-  if (semctl(ipc, id + 1, SETVAL, 0))
-    failure_perror("semctl(SETVAL)", errno);
+  const int flavor = mdbx_tst_config_locking_scheme();
+  if (flavor == MDBX_TST_LOCKING_SYSV) {
+#ifndef __ANDROID_API__
+    if (semctl(ipc, id + 1, SETVAL, 0))
+      failure_perror("semctl(SETVAL)", errno);
 #else
-  assert(shared != nullptr && shared != MAP_FAILED);
-  if (id >= shared->count)
-    failure("osal_broadcast: id > limit");
-#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
-  int err = pthread_cond_broadcast(shared->events + id);
-  if (err)
-    failure_perror("pthread_cond_broadcast(shared)", err);
-#elif MDBX_LOCKING == MDBX_LOCKING_POSIX1988
-  if (sem_post(shared->events + id))
-    failure_perror("sem_post(shared)", errno);
-#else
-#error "FIXME"
-#endif /* MDBX_LOCKING */
-#endif /* MDBX_LOCKING != MDBX_LOCKING_SYSV */
+    failure("osal_broadcast: the SysV flavor is unavailable on Android");
+#endif /* !__ANDROID_API__ */
+  } else {
+    assert(shared != nullptr && shared != MAP_FAILED);
+    if (id >= shared->count)
+      failure("osal_broadcast: id > limit");
+    if (flavor == MDBX_TST_LOCKING_POSIX2001 || flavor == MDBX_TST_LOCKING_POSIX2008) {
+      int err = pthread_cond_broadcast(&shared->events[id].cond);
+      if (err)
+        failure_perror("pthread_cond_broadcast(shared)", err);
+    } else if (flavor == MDBX_TST_LOCKING_POSIX1988) {
+      if (sem_post(&shared->events[id].sem))
+        failure_perror("sem_post(shared)", errno);
+    } else {
+      failure("osal_broadcast: unsupported locking flavor %d", flavor);
+    }
+  }
 }
 
 int osal_waitfor(unsigned id) {
   log_trace("osal_waitfor: event %u", id);
-#if MDBX_LOCKING == MDBX_LOCKING_SYSV
-  struct sembuf op;
-  memset(&op, 0, sizeof(op));
-  op.sem_num = (short)(id + 1);
-  int rc = semop(ipc, &op, 1) ? errno : MDBX_SUCCESS;
+  int rc;
+  const int flavor = mdbx_tst_config_locking_scheme();
+  if (flavor == MDBX_TST_LOCKING_SYSV) {
+#ifndef __ANDROID_API__
+    struct sembuf op;
+    memset(&op, 0, sizeof(op));
+    op.sem_num = (short)(id + 1);
+    rc = semop(ipc, &op, 1) ? errno : MDBX_SUCCESS;
 #else
-  assert(shared != nullptr && shared != MAP_FAILED);
-  if (id >= shared->count)
-    failure("osal_waitfor: id > limit");
+    failure("osal_waitfor: the SysV flavor is unavailable on Android");
+#endif /* !__ANDROID_API__ */
+  } else {
+    assert(shared != nullptr && shared != MAP_FAILED);
+    if (id >= shared->count)
+      failure("osal_waitfor: id > limit");
 
-#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
-  int rc = pthread_mutex_lock(&shared->mutex);
-  if (rc != 0)
-    failure_perror("pthread_mutex_lock(shared)", rc);
+    if (flavor == MDBX_TST_LOCKING_POSIX2001 || flavor == MDBX_TST_LOCKING_POSIX2008) {
+      rc = pthread_mutex_lock(&shared->mutex);
+      if (rc != 0)
+        failure_perror("pthread_mutex_lock(shared)", rc);
 
-  rc = pthread_cond_wait(shared->events + id, &shared->mutex);
-  if (rc && rc != EINTR)
-    failure_perror("pthread_cond_wait(shared)", rc);
+      rc = pthread_cond_wait(&shared->events[id].cond, &shared->mutex);
+      if (rc && rc != EINTR)
+        failure_perror("pthread_cond_wait(shared)", rc);
 
-  rc = pthread_mutex_unlock(&shared->mutex);
-  if (rc != 0)
-    failure_perror("pthread_mutex_unlock(shared)", rc);
-#elif MDBX_LOCKING == MDBX_LOCKING_POSIX1988
-  int rc = sem_wait(shared->events + id) ? errno : 0;
-  if (rc == 0 && sem_post(shared->events + id))
-    failure_perror("sem_post(shared)", errno);
-#else
-#error "FIXME"
-#endif /* MDBX_LOCKING */
-#endif /* MDBX_LOCKING != MDBX_LOCKING_SYSV */
+      rc = pthread_mutex_unlock(&shared->mutex);
+      if (rc != 0)
+        failure_perror("pthread_mutex_unlock(shared)", rc);
+    } else if (flavor == MDBX_TST_LOCKING_POSIX1988) {
+      rc = sem_wait(&shared->events[id].sem) ? errno : 0;
+      if (rc == 0 && sem_post(&shared->events[id].sem))
+        failure_perror("sem_post(shared)", errno);
+    } else {
+      failure("osal_waitfor: unsupported locking flavor %d", flavor);
+      rc = 0;
+    }
+  }
 
   return (rc == 0) ? true : false;
 }
@@ -457,7 +480,7 @@ actor_status osal_actor_info(const mdbx_pid_t pid) { return children_at(pid); }
 static void wait_actors(unsigned timeout) {
   for (auto &pair : children_snapshot())
     if (pair.second <= as_running) {
-      osal_yield();
+      mdbx_tst_osal_yield();
       mdbx_pid_t pid = 0;
       osal_actor_poll(pid, timeout);
       if (!pid)
@@ -471,7 +494,7 @@ void osal_killall_actors(void) {
 
   wait_actors(0);
   for (auto &pair : children_snapshot()) {
-    osal_yield();
+    mdbx_tst_osal_yield();
     kill(pair.first, SIGTERM);
   }
 

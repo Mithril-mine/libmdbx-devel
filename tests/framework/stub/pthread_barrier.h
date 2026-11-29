@@ -46,9 +46,18 @@ extern "C" {
 #endif
 
 /* Using the stub_ prefix avoids errors in a modern Android SDKs, where pthread_barrierattr_t and pthread_barrier_t
- * are always declared independently of __ANDROID_API__, but there may be no corresponding API functions. */
+ * are always declared independently of __ANDROID_API__, but there may be no corresponding API functions.
+ * The functions are renamed as well: their bionic declarations are visible at every API level (with the
+ * availability attributes only) and conflict with the declarations and definitions of the stub. */
 #define pthread_barrierattr_t stub_pthread_barrierattr_t
 #define pthread_barrier_t stub_pthread_barrier_t
+#define pthread_barrierattr_init stub_pthread_barrierattr_init
+#define pthread_barrierattr_destroy stub_pthread_barrierattr_destroy
+#define pthread_barrierattr_getpshared stub_pthread_barrierattr_getpshared
+#define pthread_barrierattr_setpshared stub_pthread_barrierattr_setpshared
+#define pthread_barrier_init stub_pthread_barrier_init
+#define pthread_barrier_destroy stub_pthread_barrier_destroy
+#define pthread_barrier_wait stub_pthread_barrier_wait
 
 typedef struct {
   pthread_mutexattr_t mattr;
