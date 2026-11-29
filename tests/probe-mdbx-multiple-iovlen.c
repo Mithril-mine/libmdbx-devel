@@ -13,7 +13,7 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2015-2026
 
 /* REGRESSION REPRODUCER (the standalone diagnostic, registered as the
- * probe_multiple_iovlen ctest entry).
+ * probe-multiple-iovlen ctest entry).
  *
  * Plain-C reproducer of the fixed MDBX_MULTIPLE batch-insert defect:
  * when mdbx_put(MDBX_NOOVERWRITE | MDBX_MULTIPLE) hits an already existing
