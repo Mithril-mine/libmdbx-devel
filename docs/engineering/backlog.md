@@ -82,10 +82,33 @@ Documentation debts:
   (the former coverage and tech-debt inventories) or documents present only in
   a side branch. **Needs owner decision** — retarget or delete; then a
   mechanical fix.
+- **Backport audit for `stable` and `lts/0.13`** — **Ready** (mechanical). Of the 74 CRITICAL and IMPORTANT issues
+  closed by 2026-11-04, 31 had no commit on `stable` naming them and 50 none on `lts/0.13`; the backport batches
+  since then were not reconciled with that list. The rule of 2026-11-04: `stable` gets a fix when the bug exists in
+  0.14; `lts/0.13` only for data loss, corruption or security, and only where the code exists there.
 - [CONTRIBUTING.md](../../CONTRIBUTING.md) prescribes Conventional Commits
   (`feat:`/`fix:`/…), while the actual history uses `area: full sentence.`
   subjects and types beyond that list. Aligning the document with the real
   style is the owner's call. **Needs owner decision.**
+
+### 2.4 API contracts — stage 1; a continuing direction
+
+- **Cursor contract** — the `contract/cursor` branch (2026-11-14, on a master of that week) holds the draft with all
+  438 cases and a measuring program; only the `MDBX_SET` family is measured: 20 keep, 11 change, 9 ask, and eleven
+  disagreements between `mdbx.h` and the code are listed (relative moves after a reset, the meaning of
+  `mdbx_cursor_eof()`, the state after a delete, the `MDBX_APPEND` error code, the parent's cursors during a nested
+  transaction, the "after, excluding" actions of a new cursor, among others). **Ready** — rebase onto master and
+  re-measure the family: cursor fixes landed since ([#305](https://github.com/Mithril-mine/libmdbx-devel/issues/305), [#378](https://github.com/Mithril-mine/libmdbx-devel/issues/378)) may have moved rows.
+  **Needs owner decision** — the change and ask rows and the disagreements, on the re-measured table.
+  **Ready after the decisions** — documentation in `mdbx.h` and regression tests for the family, then the next
+  families measured one by one (about 400 cases remain; mechanical work suited to delegation).
+- **Failure-model contract** — which errors end a transaction or an environment. Not started. **Awaits design.**
+- **API contract** — the fifteen minor deviations were fixed ([#319](https://github.com/Mithril-mine/libmdbx-devel/issues/319)); the rest follows the cursor method.
+  **Ready** once the cursor contract has settled the method.
+- **The C++ wrappers contract** — with the internal interfaces of stage 3 ([#135](https://github.com/Mithril-mine/libmdbx-devel/issues/135)). **Awaits design.**
+- **Review rule (proposal of 2026-11-04)** — a CRITICAL fix, or any fix in cursor, transaction or error-path
+  state, gets two independent reviews and a fuzz or stress run before merge. **Needs owner decision** — whether it
+  becomes the standing rule.
 
 ## 3. Next: the test environment — owner's project
 
@@ -149,6 +172,8 @@ and [#649](https://github.com/Mithril-mine/libmdbx-devel/pull/649) merged, on
 | [#424](https://github.com/Mithril-mine/libmdbx-devel/issues/424), stage 2 | Scope confirmation: the per-transaction mapped-base pointer and the cursor-stack correction. | Confirm the scope at stage-2 opening; the cursor-stack part may grow the estimate. |
 | [#397](https://github.com/Mithril-mine/libmdbx-devel/issues/397), stage 4 or 3 | Stage assignment: the batch API or the stage-3 cursor dispatching? | Assign at the stage-3 design; the dispatch point decides the shape. |
 | [#135](https://github.com/Mithril-mine/libmdbx-devel/issues/135), stage 3 | The RAII/lifetime and safe-close design for the C++ wrappers. | Design together with the stage-3 PIMPL/internal-API work. |
+| The cursor contract (`contract/cursor`) | The 11 change and 9 ask rows of the `MDBX_SET` family and the eleven disagreements between `mdbx.h` and the code. | Re-measure on current master first; then one rule for every change row: when nothing is found at or after the key, the cursor is past the end. |
+| The review rule of 2026-11-04 | Two independent reviews and a fuzz or stress run for a CRITICAL fix or a change in cursor, transaction or error-path state — a standing rule? | Adopt it; it is also a workable definition of the engine's core functionality for the two-reviewer rule. |
 | [#398](https://github.com/Mithril-mine/libmdbx-devel/issues/398), design, outside the stages | Interruptible lock waits and lock-event notifications: the design and a stage slot. | No slot in the current stage; revisit at stage 4. |
 
 ## 6. Later stages

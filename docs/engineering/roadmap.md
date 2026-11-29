@@ -41,6 +41,16 @@ cannot cover it; stochastic tests and generating algorithms stand beside them.
   `tree-search.c`, `txn-ro.c`, `dml.c`, `cursor-setup.c`, `api-cold.c`, `api-extra.c`, `api-misc.c`, `chk-report.c` and others), the internal PCH for
   `src/internals.h` consumers ([#195](https://github.com/Mithril-mine/libmdbx-devel/issues/195)), the test-corpus refactoring
   ([#655](https://github.com/Mithril-mine/libmdbx-devel/issues/655), [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656)).
+*Contracts*: a contract states, for every operation and every outcome, what the user can observe afterwards and which
+calls are allowed from there — written next to the operation in `mdbx.h` and enforced by a regression test. Three are
+named: the cursor position, the failure model (which errors end a transaction or an environment) and the API; the C++
+wrappers need their own. The method was proposed on 2026-11-13 and serves all of them: today's behaviour is measured at
+run time, each case is marked keep / change / ask, the owner decides the change and ask cases, then the table becomes
+documentation and the measuring programs become tests. The pointer-lifetime contract ([#388](https://github.com/Mithril-mine/libmdbx-devel/issues/388)) already
+follows this pattern. The cursor contract is the largest: 438 cases are drafted on the `contract/cursor` branch and the
+`MDBX_SET` family (40 cases) is measured — 20 keep, 11 change, 9 ask — with eleven disagreements between `mdbx.h` and the
+code listed for the owner. The contracts are the specification that the engine refactoring of stage 2 must preserve and
+the source of the internal interfaces of stage 3.
 
 ### Stage 2 — Refactoring and putting the house in order
 
@@ -121,6 +131,9 @@ The owner's order of 2026-11-29, to be done before returning to the stage-1 plan
 The hypervisor move is the key point: a very large and long job that opens new capabilities. The "hot" items that do not require the transition are done first,
 and afterwards the work — the stage-1 plan of coverage and test infrastructure — continues with the new resources.
 
+The API contracts of stage 1 continue as a direction of their own (the owner, 2026-11-29). Where that work sits
+relative to the three steps is the owner's call; its state and the agent's proposal are in `backlog.md`.
+
 ## 4. What the roadmap does not decide
 
 What gets built — features, options, the API, the ABI, the on-disk format, the architecture, a new stage — is proposed by an agent, never decided (`AGENTS.md`,
@@ -134,6 +147,8 @@ Direction). The API, the ABI and the on-disk format are contracts: none of them 
   which the owner marked for reading on 2026-11-29.
 - The project state survey of 2026-11-29 — the issue and PR inventory, the test inventory, the stage-2 baseline metrics.
 - The per-module line coverage on Linux from the weekly CI coverage run of 2026-11-29.
+- The contract proposals of a project contributor: the cursor contract method (2026-11-13) and the open-issue triage
+  with its fixing, review and backport rules (2026-11-04). The bug list of the latter is closed since; its rules stand.
 
 ## 6. How this document changes
 
