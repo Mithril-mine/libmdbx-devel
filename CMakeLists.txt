@@ -322,6 +322,12 @@ if(NOT ((DEFINED BUILD_TESTING AND NOT BUILD_TESTING) OR (DEFINED MDBX_ENABLE_TE
   option(MDBX_ENABLE_TESTS "Build MDBX tests" ${BUILD_TESTING})
 endif()
 
+# The examples build with the tests: ON in the amalgamated sources (the
+# dist gate compiles and runs them as the extra control level), OFF for
+# the development builds by default to save the build time and the
+# artifacts; opt-in via -DMDBX_BUILD_EXAMPLES=ON.
+option(MDBX_BUILD_EXAMPLES "Build MDBX examples" ${MDBX_AMALGAMATED_SOURCE})
+
 #> dist-cutoff-begin
 # Opt-in acceleration for the test and example binaries: shared precompiled
 # headers (see cmake/pch.cmake). Disabled via -DMDBX_ENABLE_PCH=OFF when a
@@ -1755,7 +1761,9 @@ add_definitions(-DMDBX_CONFIG_H="${CMAKE_CURRENT_BINARY_DIR}/config-cmake.h")
 # ######################################################################################################################
 
 if(MDBX_ENABLE_TESTS)
-  add_subdirectory(examples)
+  if(MDBX_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+  endif()
   #> dist-cutoff-begin
   include(cmake/testing.cmake)
   if(NOT MDBX_AMALGAMATED_SOURCE AND NOT_SUBPROJECT)
