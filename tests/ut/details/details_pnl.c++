@@ -37,7 +37,7 @@
 
 namespace {
 
-TEST(details_pnl, intersect) {
+TEST(pnl, intersect) {
   /* C++ has no compound literals (ISO C++ forbids them), so the items are
    * named arrays; the two-page `ab` list serves most of the cases. */
   static const uint32_t ab[] = {4, 3};
@@ -70,7 +70,7 @@ TEST(details_pnl, intersect) {
   EXPECT_FALSE(mdbx_tst_pnl_intersect(b, a));
 }
 
-TEST(details_pnl, check_full) {
+TEST(pnl, check_full) {
   static const uint32_t descending[] = {12, 11, 6};
   static const uint32_t duplicated[] = {12, 11, 6, 6};
   static const uint32_t out_of_order[] = {11, 12, 6};
@@ -93,7 +93,7 @@ TEST(details_pnl, check_full) {
   EXPECT_TRUE(mdbx_tst_pnl_check_lite(a, 1 << 20));
 }
 
-TEST(details_pnl, merge) {
+TEST(pnl, merge) {
   /* pnl_merge() reports the duplicate-page detection by shrinking the
    * resulting length: pnl_merge_inner() sets a flag (not a counter, which is
    * cheaper) when an equal pair of items is seen, i.e. the same page is

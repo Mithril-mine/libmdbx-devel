@@ -142,7 +142,7 @@ int doit() {
   return 0;
 }
 
-TEST(ut_early_close_dbi, all) {
+TEST(early_close_dbi, all) {
   const env_files_guard guard({"test-early_close_dbi"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

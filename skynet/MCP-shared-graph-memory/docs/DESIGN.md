@@ -152,7 +152,7 @@ coverage/ci_jobs/test_metrics, traces, ADR, CBM-мост, `version_info`.
 
 Проверка «реального покрытия тестами и белых пятен» на живой БД:
 
-- **`tools/gcov_to_coverage.py`**: прогон `mdbx_test` (smoke_basic) с gcov →
+- **`tools/gcov_to_coverage.py`**: прогон `mdbx_test` (smoke-basic) с gcov →
   `.gcda` → `gcov -b` → {file: covered_lines} → карта → символы + **блоки**.
   Загрузка: `coverage:{test}` (символы) + `coverage_blocks:{test}:{sym}`
   (блочная детализация). Результат: 47 файлов, 508 символов, 812

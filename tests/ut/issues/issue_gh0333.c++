@@ -20,7 +20,9 @@
 
 #if !defined(_WIN32)
 
-TEST(issue_gh0333, failed_suspension_resumes_each_thread_once) { GTEST_SKIP() << "Windows only: src/lck-windows.c"; }
+TEST(remap_suspend_failure_gh0333, failed_suspension_resumes_each_thread_once) {
+  GTEST_SKIP() << "Windows only: src/lck-windows.c";
+}
 
 #else /* _WIN32 */
 
@@ -106,7 +108,7 @@ DWORD WINAPI reader(LPVOID arg) {
 
 } // namespace
 
-TEST(issue_gh0333, failed_suspension_resumes_each_thread_once) {
+TEST(remap_suspend_failure_gh0333, failed_suspension_resumes_each_thread_once) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
@@ -118,8 +120,8 @@ TEST(issue_gh0333, failed_suspension_resumes_each_thread_once) {
   char exe[MAX_PATH];
   const DWORD n = GetModuleFileNameA(nullptr, exe, MAX_PATH);
   ASSERT_TRUE(n > 0 && n < MAX_PATH) << "GetModuleFileNameA() failed: " << GetLastError();
-  std::string cmdline =
-      "\"" + std::string(exe) + "\" --gtest_filter=issue_gh0333.DISABLED_child --gtest_also_run_disabled_tests";
+  std::string cmdline = "\"" + std::string(exe) +
+                        "\" --gtest_filter=remap_suspend_failure_gh0333.DISABLED_child --gtest_also_run_disabled_tests";
   ASSERT_TRUE(SetEnvironmentVariableA(kChildVar, "1"));
   STARTUPINFOA si{};
   si.cb = sizeof(si);
@@ -153,10 +155,10 @@ TEST(issue_gh0333, failed_suspension_resumes_each_thread_once) {
 }
 
 /* The child: a remap fails while suspending the reader threads, with strict handle checks on. */
-TEST(issue_gh0333, DISABLED_child) {
+TEST(remap_suspend_failure_gh0333, DISABLED_child) {
   char flag[8];
   if (GetEnvironmentVariableA(kChildVar, flag, sizeof(flag)) == 0)
-    GTEST_SKIP() << "run by issue_gh0333.failed_suspension_resumes_each_thread_once only";
+    GTEST_SKIP() << "run by remap_suspend_failure_gh0333.failed_suspension_resumes_each_thread_once only";
   if (!enable_strict_handle_checks())
     child_exit(kNoStrictHandleChecks);
 

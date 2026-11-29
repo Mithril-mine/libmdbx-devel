@@ -116,7 +116,7 @@ env_ptr open_env(const std::string &db, intptr_t pagesize = -1) {
   if (mdbx_env_create(&env) != MDBX_SUCCESS)
     return env_ptr();
   env_ptr owner(env);
-  /* A modest 256 MiB upper bound (the issue_gh0058/59/71/72 idiom): the
+  /* A modest 256 MiB upper bound (the overwrite_live_dest_gh0058/59/71/72 idiom): the
    * default ~8 GiB geometry cannot be mapped in the ASan/Valgrind cells
    * (check_mmap_limit()), and the dump/load/stat round-trips under test
    * hold only 3000 tiny records. */
@@ -176,7 +176,7 @@ bool create_table(const std::string &db, const char *name, intptr_t pagesize, ui
 
 } // namespace
 
-TEST(issue_gh0312, load_s_with_purge_keeps_other_tables) {
+TEST(load_flags_restore_gh0312, load_s_with_purge_keeps_other_tables) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -207,7 +207,7 @@ TEST(issue_gh0312, load_s_with_purge_keeps_other_tables) {
 
 /* `-T -s T` loads a headerless dump: the forced table is created even without
    a header, and `-p` purges it rather than the main table that holds A and B. */
-TEST(issue_gh0312, load_T_mode_forced_table) {
+TEST(load_flags_restore_gh0312, load_T_mode_forced_table) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -223,7 +223,7 @@ TEST(issue_gh0312, load_T_mode_forced_table) {
   EXPECT_EQ(1, entries(db, "B"));
 }
 
-TEST(issue_gh0312, load_n_skips_existing_keys_and_goes_on) {
+TEST(load_flags_restore_gh0312, load_n_skips_existing_keys_and_goes_on) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -237,7 +237,7 @@ TEST(issue_gh0312, load_n_skips_existing_keys_and_goes_on) {
   EXPECT_EQ(5, entries(db, nullptr)) << "`mdbx_load -N` must skip the existing key and load the rest";
 }
 
-TEST(issue_gh0312, load_r_skips_a_bad_record_and_goes_on) {
+TEST(load_flags_restore_gh0312, load_r_skips_a_bad_record_and_goes_on) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -252,7 +252,7 @@ TEST(issue_gh0312, load_r_skips_a_bad_record_and_goes_on) {
   EXPECT_EQ(2, entries(db, nullptr)) << "`mdbx_load -r` must skip the bad record and load the rest";
 }
 
-TEST(issue_gh0312, load_p_restores_the_sequence) {
+TEST(load_flags_restore_gh0312, load_p_restores_the_sequence) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -274,7 +274,7 @@ TEST(issue_gh0312, load_p_restores_the_sequence) {
   EXPECT_EQ(100u, sequence_of(db2, "S"));
 }
 
-TEST(issue_gh0312, load_b_accepts_an_unchanged_batch) {
+TEST(load_flags_restore_gh0312, load_b_accepts_an_unchanged_batch) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -285,13 +285,13 @@ TEST(issue_gh0312, load_b_accepts_an_unchanged_batch) {
   /* the hand-written dump carries no geometry line, so the tool would create
    * the database with the default ~8 GiB upper: a modest explicit bound keeps
    * the ASan/Valgrind cells (check_mmap_limit) and low-RAM runners away from
-   * the MDBX_TOO_LARGE refusal (the issue_gh0058/59/71/72 idiom) */
+   * the MDBX_TOO_LARGE refusal (the overwrite_live_dest_gh0058/59/71/72 idiom) */
   ASSERT_EQ(0, load({"-G", "-1:1048576:-1:-1:-1"}, dump, db));
   EXPECT_EQ(0, load({"-b", "1"}, dump, db)) << "a batch that changes nothing is not an error";
   EXPECT_EQ(2, entries(db, nullptr));
 }
 
-TEST(issue_gh0312, dump_load_keeps_empty_and_long_table_names) {
+TEST(load_flags_restore_gh0312, dump_load_keeps_empty_and_long_table_names) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -315,7 +315,7 @@ TEST(issue_gh0312, dump_load_keeps_empty_and_long_table_names) {
   EXPECT_EQ(1, entries(long_dst, name.c_str())) << "the long table name must be restored in full";
 }
 
-TEST(issue_gh0312, dump_of_a_damaged_table_is_not_complete) {
+TEST(load_flags_restore_gh0312, dump_of_a_damaged_table_is_not_complete) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -362,7 +362,7 @@ TEST(issue_gh0312, dump_of_a_damaged_table_is_not_complete) {
   EXPECT_NE(0, load({}, dump, restored)) << "loading a truncated dump must fail";
 }
 
-TEST(issue_gh0312, load_of_a_dump_truncated_inside_a_header_fails) {
+TEST(load_flags_restore_gh0312, load_of_a_dump_truncated_inside_a_header_fails) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -384,7 +384,7 @@ TEST(issue_gh0312, load_of_a_dump_truncated_inside_a_header_fails) {
   }
 }
 
-TEST(issue_gh0312, stat_f_accepts_an_empty_gc) {
+TEST(load_flags_restore_gh0312, stat_f_accepts_an_empty_gc) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

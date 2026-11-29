@@ -65,7 +65,7 @@ static void accumulate_loose(MDBX_txn *txn, MDBX_dbi dbi, size_t base, size_t co
   mdbx_cursor_close(cur);
 }
 
-TEST(issue_gh0067, loose_count_stays_consistent_on_alloc_failure) {
+TEST(nested_loose_count_gh0067, loose_count_stays_consistent_on_alloc_failure) {
   /* SUSPENDED: under the probe instrumentation the GC shape varies by
    * platform (macOS absorbs the loose pages; ASAN trips a use-after-free
    * in the loose-chain walk; arm64-debug exceeds any sane budget). The

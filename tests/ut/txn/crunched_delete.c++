@@ -426,7 +426,7 @@ int doit() {
   return EXIT_SUCCESS;
 }
 
-TEST(ut_crunched_delete, all) {
+TEST(crunched_delete, all) {
   const env_files_guard guard({"test-crunched-del"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

@@ -42,7 +42,7 @@ static void put_key(MDBX_txn *txn, MDBX_dbi dbi, const std::string &key) {
   ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key_val, &val_val, MDBX_UPSERT));
 }
 
-TEST(issue_gh0106, rename_after_aborted_write) {
+TEST(dbi_rename_stale_gh0106, rename_after_aborted_write) {
   const env_files_guard guard({"issue106.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

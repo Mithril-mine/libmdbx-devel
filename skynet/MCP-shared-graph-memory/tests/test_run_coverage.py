@@ -25,7 +25,7 @@ import run_coverage as r  # noqa: E402
 #     Test   #2: c++_api
 #     ...
 #     Test   #99: txn
-#     Test #100: crash_safety
+#     Test #100: crash-safety
 CTEST_N_SAMPLE = (
     "Internal ctest changing into directory: /build\n"
     "Test project /build\n"
@@ -33,7 +33,7 @@ CTEST_N_SAMPLE = (
     "  Test   #2: c++_api\n"
     "  Test   #3: mdbx_ex_01-hello\n"
     "  Test  #99: txn\n"
-    "  Test #100: crash_safety\n"
+    "  Test #100: crash-safety\n"
     "  Test #101: buffers\n"
     "Total Tests: 6\n"
 )
@@ -42,7 +42,7 @@ PADDED_LINES = [
     "  Test   #1: c_api",
     "  Test   #2: c++_api",
     "  Test  #99: txn",
-    "  Test #100: crash_safety",
+    "  Test #100: crash-safety",
 ]
 
 
@@ -72,13 +72,13 @@ def test_ctest_list_parses_padded_test_numbers(monkeypatch, tmp_path):
     assert calls["cmd"][:2] == ["ctest", "--test-dir"]
     assert calls["cmd"][2] == str(tmp_path)
     assert tests == ["c_api", "c++_api", "mdbx_ex_01-hello",
-                     "txn", "crash_safety", "buffers"]
+                     "txn", "crash-safety", "buffers"]
 
 
 @pytest.mark.parametrize("line,expected", [
     ("  Test   #1: c_api", "c_api"),
     ("  Test  #99: txn", "txn"),
-    ("  Test #100: crash_safety", "crash_safety"),
+    ("  Test #100: crash-safety", "crash-safety"),
 ])
 def test_ctest_line_regex_matches_padded_numbers(line, expected):
     """Прямая проверка regex: выровненные номера матчатся, имя не теряется."""

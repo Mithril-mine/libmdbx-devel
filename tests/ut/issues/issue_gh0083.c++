@@ -252,7 +252,7 @@ static int craft_shared_page(const std::string &testdb, uint32_t pagesize) {
   return 1;
 }
 
-TEST(issue_gh0083, duplicated_page_across_gc_records_rejected) {
+TEST(gc_duplicate_page_gh0083, duplicated_page_across_gc_records_rejected) {
   const env_files_guard guard({"issue83.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

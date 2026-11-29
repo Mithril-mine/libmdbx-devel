@@ -20,7 +20,7 @@
 
 #include <string>
 
-TEST(issue_gh0026, all) {
+TEST(u16string_length_gh0026, all) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

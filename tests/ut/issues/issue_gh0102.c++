@@ -33,7 +33,7 @@
 // commit() of a transaction that had an error; defrag() threw
 // MDBX_LAGGARD_READER instead of reporting it in the result.
 
-TEST(issue_gh0102, thread_register_returns_false_when_already_registered) {
+TEST(non_error_results_gh0102, thread_register_returns_false_when_already_registered) {
   const env_files_guard guard({"issue102.mdbx", "issue102b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -56,7 +56,7 @@ TEST(issue_gh0102, thread_register_returns_false_when_already_registered) {
   mdbx::env::remove(testdb);
 }
 
-TEST(issue_gh0102, non_error_results_do_not_throw) {
+TEST(non_error_results_gh0102, non_error_results_do_not_throw) {
   const env_files_guard guard({"issue102.mdbx", "issue102b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

@@ -60,7 +60,7 @@
 
 namespace {
 
-const char *const kTestPath = "issue_gh0201_locking2001.mdbx";
+const char *const kTestPath = "locking2001_recovery_gh0201.mdbx";
 
 static void cleanup(const char *path) {
   std::string lck = std::string(path) + MDBX_LOCK_SUFFIX;
@@ -253,7 +253,7 @@ static owner_probe probe_opaque_owner(const void *bytes, const size_t size, cons
 
 } // namespace
 
-TEST(issue_gh0201_locking2001, B1_wrt_serializes_writers) {
+TEST(locking2001_recovery_gh0201, B1_wrt_serializes_writers) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -303,7 +303,7 @@ TEST(issue_gh0201_locking2001, B1_wrt_serializes_writers) {
   cleanup(kTestPath);
 }
 
-TEST(issue_gh0201_locking2001, B2_rdt_does_not_block_readers) {
+TEST(locking2001_recovery_gh0201, B2_rdt_does_not_block_readers) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -359,7 +359,7 @@ TEST(issue_gh0201_locking2001, B2_rdt_does_not_block_readers) {
   cleanup(kTestPath);
 }
 
-TEST(issue_gh0201_locking2001, B3_process_swarm) {
+TEST(locking2001_recovery_gh0201, B3_process_swarm) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -489,14 +489,14 @@ static int kill_owner_and_trylock(const char *path, const bool writer) {
                " killed_pid=" + std::to_string(killed_pid));
   /* Диагностика всегда печатается в stderr (не только gtest-trace) — это
    * ключевая информация при разборе 2001. */
-  std::fprintf(stderr, "issue_gh0201 C2 probe: before=%d after=%d killed_pid=%u\n", (int)probe_before, (int)probe_after,
-               (unsigned)killed_pid);
+  std::fprintf(stderr, "locking2001_recovery_gh0201 C2 probe: before=%d after=%d killed_pid=%u\n", (int)probe_before,
+               (int)probe_after, (unsigned)killed_pid);
 
   mdbx_env_close(env);
   return rc;
 }
 
-TEST(issue_gh0201_locking2001, C1_kill_owner_wrt_recovered) {
+TEST(locking2001_recovery_gh0201, C1_kill_owner_wrt_recovered) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -511,7 +511,7 @@ TEST(issue_gh0201_locking2001, C1_kill_owner_wrt_recovered) {
   cleanup(kTestPath);
 }
 
-TEST(issue_gh0201_locking2001, C1_kill_owner_rdt_recovered) {
+TEST(locking2001_recovery_gh0201, C1_kill_owner_rdt_recovered) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

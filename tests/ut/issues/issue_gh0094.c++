@@ -50,7 +50,7 @@ static std::string hex_of(const buffer &b) {
   return out;
 }
 
-TEST(issue_gh0094, append_transcoders_produce_before_relocating) {
+TEST(buffer_self_storage_gh0094, append_transcoders_produce_before_relocating) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -89,7 +89,7 @@ TEST(issue_gh0094, append_transcoders_produce_before_relocating) {
       << "append_base64 of the buffer's own bytes must not read freed storage";
 }
 
-TEST(issue_gh0095, move_assign_reference_into_own_storage) {
+TEST(buffer_self_storage_gh0094, move_assign_reference_into_own_storage) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -121,7 +121,7 @@ static void check_self_append(const char *name, const buffer &input, const buffe
       << name << " of the buffer's own bytes must not read freed storage";
 }
 
-TEST(issue_gh0094, append_base58_and_decoded_of_itself) {
+TEST(buffer_self_storage_gh0094, append_base58_and_decoded_of_itself) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -135,7 +135,7 @@ TEST(issue_gh0094, append_base58_and_decoded_of_itself) {
   check_self_append("append_decoded_base64", b64, buffer(bin), [](buffer &b) { b.append_decoded_base64(b); });
 }
 
-TEST(issue_gh0094, append_and_add_header_from_own_head_or_tail_room) {
+TEST(buffer_self_storage_gh0094, append_and_add_header_from_own_head_or_tail_room) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -167,7 +167,7 @@ TEST(issue_gh0094, append_and_add_header_from_own_head_or_tail_room) {
   EXPECT_EQ(0, memcmp(h.byte_ptr() + 100, src.data(), 100));
 }
 
-TEST(issue_gh0095, move_assign_reference_into_own_storage_keeps_storage) {
+TEST(buffer_self_storage_gh0094, move_assign_reference_into_own_storage_keeps_storage) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -191,7 +191,7 @@ TEST(issue_gh0095, move_assign_reference_into_own_storage_keeps_storage) {
   EXPECT_EQ(storage, a.data()) << "the storage must be kept, without reallocation";
 }
 
-TEST(issue_gh0094, append_and_add_header_from_content_into_tailroom) {
+TEST(buffer_self_storage_gh0094, append_and_add_header_from_content_into_tailroom) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -215,7 +215,7 @@ TEST(issue_gh0094, append_and_add_header_from_content_into_tailroom) {
       << "add_header() from the own content and tailroom";
 }
 
-TEST(issue_gh0094, append_transcoders_from_own_tailroom) {
+TEST(buffer_self_storage_gh0094, append_transcoders_from_own_tailroom) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

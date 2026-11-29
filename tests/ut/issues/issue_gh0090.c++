@@ -47,7 +47,7 @@ static std::string dump_all(mdbx::txn &txn, mdbx::map_handle map) {
   return out;
 }
 
-TEST(issue_gh0090, erase_literal_binds_to_key_not_bool) {
+TEST(erase_literal_overload_gh0090, erase_literal_binds_to_key_not_bool) {
   const env_files_guard guard({"issue90.mdbx", "issue90b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -103,7 +103,7 @@ static void fill_map(mdbx::txn &txn, mdbx::map_handle map) {
       txn.upsert(map, mdbx::slice(k), mdbx::slice(v));
 }
 
-TEST(issue_gh0090, erase_c_string_key_and_slice_value) {
+TEST(erase_literal_overload_gh0090, erase_c_string_key_and_slice_value) {
   const env_files_guard guard({"issue90.mdbx", "issue90b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

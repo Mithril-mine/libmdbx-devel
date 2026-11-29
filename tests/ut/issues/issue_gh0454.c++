@@ -109,7 +109,7 @@ bool craft_height(const char *path, uint32_t pagesize) {
 
 } // namespace
 
-TEST(issue_gh0454, crafted_dupset_height_returns_corrupted) {
+TEST(dupset_height_seek_gh0454, crafted_dupset_height_returns_corrupted) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

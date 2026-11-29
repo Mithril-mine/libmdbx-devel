@@ -43,7 +43,7 @@
 // count is bounded there; the strict msync bound applies to Linux and to the
 // Windows-with-AVOID_MSYNC path that the fix preserves.
 
-TEST(issue_gh0065, writemap_nosync_commits_do_not_flush_whole_mapping) {
+TEST(writemap_nosync_flush_gh0065, writemap_nosync_commits_do_not_flush_whole_mapping) {
   const env_files_guard guard({"issue65.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

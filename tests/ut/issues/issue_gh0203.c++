@@ -89,7 +89,7 @@ static void retire_overflow_page(MDBX_txn *txn, MDBX_dbi dbi, const char *key) {
   ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &tinyval, MDBX_UPSERT));
 }
 
-TEST(issue_gh0203, page_kill_write_error_breaks_the_transaction) {
+TEST(stub_write_errors_gh0203, page_kill_write_error_breaks_the_transaction) {
   const env_files_guard guard({"issue203-prefault.mdbx", "issue203-kill.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -152,7 +152,7 @@ TEST(issue_gh0203, page_kill_write_error_breaks_the_transaction) {
   std::remove(kDbKill);
 }
 
-TEST(issue_gh0203, prefault_write_error_breaks_the_transaction) {
+TEST(stub_write_errors_gh0203, prefault_write_error_breaks_the_transaction) {
   const env_files_guard guard({"issue203-prefault.mdbx", "issue203-kill.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

@@ -62,7 +62,7 @@ int probe_value(const char *reply) {
   return fields[5];
 }
 
-TEST(issue_gh0325, oldest_reader_scan_is_bounded_under_reader_churn) {
+TEST(oldest_reader_scan_gh0325, oldest_reader_scan_is_bounded_under_reader_churn) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

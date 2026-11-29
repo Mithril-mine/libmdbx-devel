@@ -34,7 +34,7 @@ static int get(MDBX_txn *txn, MDBX_dbi dbi) {
   return mdbx_get(txn, dbi, &key, &val);
 }
 
-TEST(ut_nested_drop_abort, all) {
+TEST(nested_drop_abort, all) {
   const env_files_guard guard({"nested_drop_abort"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

@@ -74,7 +74,7 @@ size_t site_seen(const char *site) {
  * is asserted via the txn_nested_geo_undo probe site, deterministically on
  * every platform. Requires the probe-bus (MDBX_PROBES=ON build and
  * MDBX_PROBES=1 at run time). */
-TEST(issue_gh0448, failed_nested_begin_keeps_parent_geometry) {
+TEST(nested_begin_geo_undo_gh0448, failed_nested_begin_keeps_parent_geometry) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

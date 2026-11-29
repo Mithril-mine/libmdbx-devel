@@ -35,7 +35,7 @@
 // errors that do not change the transaction state, so the destructor still
 // aborts the broken transaction.
 
-TEST(issue_gh0089, checkpoint_badtxn_keeps_handle) {
+TEST(checkpoint_keeps_handle_gh0089, checkpoint_badtxn_keeps_handle) {
   const env_files_guard guard({"issue89.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

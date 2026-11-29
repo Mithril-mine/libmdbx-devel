@@ -95,7 +95,7 @@ bool testcase_smoke4fork::run() {
    * failfast) it SIGKILLs every actor and its whole process group, but a deep
    * fork child created at exactly that moment can miss the group kill and
    * outlive the run as an orphaned process holding the DB lock (which stalled
-   * smoke_fault_chk after a hard-aborted smoke_fault). Make every fork-scenario
+   * smoke-fault-chk after a hard-aborted smoke-fault). Make every fork-scenario
    * process terminate on parent death: PR_SET_PDEATHSIG (SIGKILL, immediate,
    * uncatchable) on Linux, plus a portable kill(ppid, 0) probe as a fallback
    * for macOS/BSD. In normal flow a parent never exits while its fork children

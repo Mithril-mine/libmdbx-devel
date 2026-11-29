@@ -94,7 +94,7 @@ static bool at(MDBX_cursor *mc, const char *key_str, const char *data_str) {
   return mdbx_cursor_get(mc, &key, &data, MDBX_GET_BOTH) == MDBX_SUCCESS;
 }
 
-TEST(issue_gh0086, same_key_duplicates_distance_is_positive) {
+TEST(estimate_distance_sign_gh0086, same_key_duplicates_distance_is_positive) {
   const env_files_guard guard({"issue86.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

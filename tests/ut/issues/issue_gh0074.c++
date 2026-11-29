@@ -155,7 +155,7 @@ static bool craft_cyclic_root(const std::string &testdb) {
   return true;
 }
 
-TEST(issue_gh0074, cyclic_branch_rejected_on_drop) {
+TEST(cyclic_branch_drop_gh0074, cyclic_branch_rejected_on_drop) {
   const env_files_guard guard({"issue74.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

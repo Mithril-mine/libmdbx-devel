@@ -84,7 +84,7 @@ void check_copy_modes(unsigned source_mode, unsigned expected, unsigned chmod_to
 
 } // namespace
 
-TEST(issue_gh0331, copy_group_access_follows_source) {
+TEST(copy_create_mode_gh0331, copy_group_access_follows_source) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }

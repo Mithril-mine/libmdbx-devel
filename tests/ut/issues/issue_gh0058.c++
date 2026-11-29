@@ -59,7 +59,7 @@ static int exists(const char *path) {
   return stat(path, &st) == 0;
 }
 
-TEST(issue_gh0058, copy_overwrite_must_not_delete_live_destination) {
+TEST(overwrite_live_dest_gh0058, copy_overwrite_must_not_delete_live_destination) {
   /* the directory itself is removed at the end of the test; nothing to guard:
      the files live inside and the test already cleans them up */
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {

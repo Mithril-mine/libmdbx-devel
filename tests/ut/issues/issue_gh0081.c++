@@ -60,7 +60,7 @@ static void read_raw(std::fstream &f, std::streamoff off, void *data, size_t siz
   ASSERT_TRUE(f.good());
 }
 
-TEST(issue_gh0081, poisoned_cached_oldest_reclamped) {
+TEST(cached_oldest_clamp_gh0081, poisoned_cached_oldest_reclamped) {
   const env_files_guard guard({"issue81.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

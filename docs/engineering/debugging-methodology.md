@@ -158,7 +158,7 @@ golden-section retry в `osal-mmap.c` мёртв):
   а без `ENABLE_MEMCHECK` детект compile-time нулевой и retry мёртв.
   Примеры задают разумный upper явно (см. `examples/common/common.h++`).
 - WRITEMAP-сценарии fork/kill-recovery (crash-windows/crash-storm) и
-  много-поточный churn из gh0317 заклинивают сам valgrind: процесс крутит
+  много-поточный churn из env-open-contention-gh0317 заклинивают сам valgrind: процесс крутит
   100% CPU в шторме `rt_sigprocmask`/`gettid` (обёртка syscalls vg) без
   единого клиентски-осмысленного вызова — вне libmdbx, поэтому эти
   сценарии скипаются по runtime-детекту `mdbx_tst_running_on_valgrind()`
@@ -403,8 +403,8 @@ locking, overlapped I/O):
 [`architecture.md`](../en/deep-dive/architecture.md) (инварианты рефакторинга).*
 ## 4. Опыт верификационной кампании (2026-11, issue #485)
 
-- **Изоляция многопоточных сценариев в fork-ребёнке** (issue_gh0324/
-  issue_gh0317): падение сценария не должно терминировать весь тестовый
+- **Изоляция многопоточных сценариев в fork-ребёнке** (fork-mutex-child-gh0324/
+  env-open-contention-gh0317): падение сценария не должно терминировать весь тестовый
   бинарник (joinable std::threads → std::terminate), а висящий ребёнок
   ограничивается родительским watchdog, который снимает стеки ребёнка
   (macOS `sample`, Linux `/proc/*/task/*/syscall`+`wchan`) **до** SIGKILL —

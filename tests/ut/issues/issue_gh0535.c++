@@ -73,13 +73,13 @@ struct capture_file {
   }
 };
 
-TEST(issue_gh0535, open_without_logger_is_quiet) {
-  const env_files_guard guard({"issue_gh0535"});
+TEST(open_stderr_quiet_gh0535, open_without_logger_is_quiet) {
+  const env_files_guard guard({"open_stderr_quiet_gh0535"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
   }
-  const char *path = "issue_gh0535";
+  const char *path = "open_stderr_quiet_gh0535";
 
   /* Create the database before capturing: the reproduction opens an existing
    * one, and the creation-time messages (if any) are out of the issue's scope. */
@@ -91,7 +91,7 @@ TEST(issue_gh0535, open_without_logger_is_quiet) {
   fflush(stderr);
   const int saved_fd = sgm_dup(sgm_fileno(stderr));
   ASSERT_GE(saved_fd, 0);
-  capture_file capture("issue_gh0535-stderr.tmp");
+  capture_file capture("open_stderr_quiet_gh0535-stderr.tmp");
   capture.file = fopen(capture.path, "w+");
   ASSERT_NE(capture.file, nullptr);
   ASSERT_EQ(sgm_fileno(stderr), sgm_dup2(sgm_fileno(capture.file), sgm_fileno(stderr)));

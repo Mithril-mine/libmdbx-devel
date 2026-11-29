@@ -17,7 +17,7 @@
   units run where GoogleTest is usable at the requested C++ standard (C++17+);
   the old-standard cells register them as skips, so the pnl/rkl/txl engine
   branches and the format-corpus regressions (incl. the 32-bit
-  crafted_meta_v023) are not covered there until a plain-C fallback for those
+  crafted-meta-v023) are not covered there until a plain-C fallback for those
   cells is decided on; the plain-C units (the probes) keep running.
 - `tests/ut/env-guard.h++` — the `env_files_guard` RAII helper and the
   `env_handle_guard` / `txn_handle_guard` scoped-ownership helpers (see the
@@ -26,7 +26,7 @@
   `TIMEOUT` registry (see the "Test timeouts" section below).
 - `tests/ut/tools/cleanup-tool.c++` — `te_cleanup_tool`: FIXTURES_CLEANUP
   driver for the chained smoke scenarios and the `--scan` enforcement mode.
-- `tests/ut/tools/golden_runner.py` — the `ut_tools_*` golden characterization
+- `tests/ut/tools/golden_runner.py` — the `golden-*` golden characterization
   runner. Golden files may carry line markers for environment-dependent log
   lines: a line `...` matches zero or more consecutive actual lines, a line
   `~ TEXT` matches exactly one actual line where each `...` in TEXT stands
@@ -48,6 +48,18 @@
   `tests/ut/issues/CMakeLists.txt` (mind the gates used there:
   `if(WIN32)/else()`, `if(MDBX_PROBES)`, `if(MDBX_BUILD_TOOLS)`, `NO_PCH`,
   etc.).
+- **The naming scheme of the accounting units** (the ctest test name and
+  the GoogleTest suite): the ctest name is the kebab-case slug of the
+  scenario (`dead-owner`, `pnl`, `weak-checkpoint-open-gh0182`); the
+  suite is the same slug in snake_case (a mechanical `-`→`_` mapping);
+  issue regressions append the issue number at the end
+  (`<slug>-ghNNNN`, legs `<base>-<leg>-ghNNNN`). No area prefixes in the
+  names — the directory and the `ut.<area>` label carry the placement.
+  The CMake target/executable is `t_` + the suite (`t_pnl`,
+  `t_weak-checkpoint-open-gh0182`) — every test executable carries the
+  single `t_` prefix. The source FILE names keep the legacy form until
+  the #656 consolidation renames them once; until then the old→new
+  table of #655 is the mapping from a red cell to its source.
 - Keep the registration lists ordered and flat: unconditional tests go into
   the primary section in strict numeric order; gated tests go into the few
   dedicated `if()` blocks (`if(WIN32)/else()`, `if(MDBX_PROBES)`,
@@ -56,6 +68,12 @@
   existing block instead of opening a new top-level one. Every test file
   must have exactly one registration — after merges, check for orphans in
   both directions (files without registration and vice versa).
+
+- **Interim mapping (until #656 renames the files)**: the source-file
+  names keep the legacy form, so a red cell name does not yet match its
+  file. The complete old→new table lives in issue #655 and in the rename
+  PR body; `git grep <new-slug>` in `tests/ut/issues/CMakeLists.txt`
+  finds the registration and its file.
 
 ## 3. Tests must exercise the real code — no simulacra (MANDATORY)
 
@@ -114,12 +132,13 @@ leave nothing behind on success either. This is enforced, not encouraged.
   later tests consume the files of earlier ones): wire each chain with CTest
   fixtures — `FIXTURES_SETUP` on the producer, `FIXTURES_REQUIRED` on the
   consumers, and a `<chain>_cleanup` test with `FIXTURES_CLEANUP` driven by
-  `te_cleanup_tool` (see `smoke-long`, `smoke-quick`, `smoke_fault`,
-  `dupsort_writemap`, `uniq_nested`, `singleprocess` and the `t1` chains in
+  `t_cleanup-tool` (see `smoke-long`, `smoke-quick` fixtures and the
+  `smoke-fault`, `dupsort-writemap`, `uniq-nested`, `smoke-sp-*`,
+  `smoke-t1-*` tests in
   `tests/CMakeLists.txt`).
 - **Enforcement**: `te_cleanup_tool --scan` recursively walks the build tree
   and fails listing any leftover database file. It runs as the
-  `test_hygiene_check` ctest test (`ctest -L hygiene`) — invoke it **after**
+  `hygiene-scan` ctest test (`ctest -L hygiene`) — invoke it **after**
   the whole corpus, never in parallel with the tests. If it goes red, the
   culprit test is missing its guard or its cleanup arguments.
 
@@ -160,8 +179,7 @@ builds — are covered by the configure-time platform scale (see the
 manifest values. A runaway test must burn its timeout budget, not the CI
 cell's.
 
-- **gtest-family tests** (`add_gtest()`/`add_ut()`/`add_issue_test()`) and
-  the `extra_*` tests (`add_extra_test()`): add a `"name=seconds"` entry to
+- **gtest-family tests** (`add_gtest()`/`add_ut()`): add a `"name=seconds"` entry to
   the [`tests/test-timeouts.cmake`](test-timeouts.cmake) manifest (kept
   sorted). The helpers resolve the timeout from the manifest automatically
   and **fail the configure step** when an entry is missing, so a new test
@@ -169,7 +187,7 @@ cell's.
   helper still wins over the manifest — use it only with a good reason.
 - **Directly registered tests** (plain `add_test()` in `tests/CMakeLists.txt`
   and `examples/CMakeLists.txt` — the smoke chains and their cleanups,
-  `ut_tools_*`, `test_hygiene_check`, the examples): set the `TIMEOUT`
+  `golden-*`, `hygiene-scan`, the examples): set the `TIMEOUT`
   property explicitly at the registration site.
 - Values are rounded up to a 30s boundary (the floor for tests running well
   under a second); update an entry when a test or a *reference*
@@ -277,24 +295,24 @@ with fault injection (the probe-bus/MPROBE family).
        have to be included into common headers and/or handled separately
        during the amalgamation.
   (Legacy white-box units and their staged rework are tracked in issue
-  #519 - no permanent exceptions: `details_scan4seq`, `details_troika_fsm`,
-  `details_gc_dense_solve`, `details_gc_store_retired` (the latter via the
+  #519 - no permanent exceptions: `scan4seq`, `troika-fsm`,
+  `gc-dense-solve`, `gc-store-retired` (the latter via the
   `gc-store-retired.h` multi-instance pattern: gc-put.c includes it for
   the REAL instance, tests/api.c - for the instrumented one with the
-  stub-renamed callees), the stage-3 issue tests `gh0017`, `gh0079`,
-  `gh0081`, `gh0201` (the lck/tree layout offsets, the reader-refresh
+  stub-renamed callees), the stage-3 issue tests `subtree-root-corrupt-gh0017`, `rdt-length-clamp-gh0079`,
+  `cached-oldest-clamp-gh0081`, `locking2001-recovery-gh0201` (the lck/tree layout offsets, the reader-refresh
   signature and the opaque write-lock bytes are exposed through the
   computed accessors and the locking-scheme accessor; the NO_PCH flags
   of these four are dropped) and the stage-4 algorithm selftests
-  `details_pnl`/`details_rkl` (the pnl/rkl/txl engines through the thin
+  `pnl`/`rkl` (the pnl/rkl/txl engines through the thin
   forwards, the opaque instance handles and the narrow corruption
   accessors; the file-static `rkl_resize()`/`extend_solid()` (un-hidden
   as `rkl_extend_solid()`)/`txl_reserve()` are un-hidden through the
   engine headers) and the stage-5 meta-format corpus
-  `meta_validate_corpus`/`crafted_meta_v023`/`crafted_meta_v039` (the
+  `meta-validate-corpus`/`crafted-meta-v023`/`crafted-meta-v039` (the
   live `meta_validate()` through the `mdbx_tst_meta_validate()`
   behavioral seam and the layout-accessor family; `details-anchors.h`
-  is gone), the stage-6 `probes`/`probes_ipc` units (the probe sites
+  is gone), the stage-6 `probes`/`probes-ipc` units (the probe sites
   placed through the `MDBX_TST_MPROBE_*` fire macros, the evaluators and
   the control bus through the testing API) and the stage-7 durability
   corpus (the locking flavor read at runtime through
@@ -523,7 +541,7 @@ case.
   host-width legs are proven (§9, §11);
 - real library code, no simulacra, no `src/` inclusion outside the testing
   API (§3, §8);
-- hygiene guards on every `TEST()` that creates files; `test_hygiene_check`
+- hygiene guards on every `TEST()` that creates files; `hygiene-scan`
   green afterwards (§4);
 - the manifest entry is present and the list stays sorted; in-test budgets
   are scaled (§6);

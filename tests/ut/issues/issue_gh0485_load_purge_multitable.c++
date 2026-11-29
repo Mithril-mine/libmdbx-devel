@@ -71,7 +71,7 @@ TEST(issue_gh0485, load_purge_multitable_dump) {
     ASSERT_EQ(sizeof(dump) - 1, fwrite(dump, 1, sizeof(dump) - 1, file));
     ASSERT_EQ(0, fclose(file));
   }
-  /* the issue_gh0058/59/71/72 idiom: an explicit modest upper bound, since
+  /* the overwrite_live_dest_gh0058/59/71/72 idiom: an explicit modest upper bound, since
    * the default ~8 GiB geometry cannot be mapped in the ASan/Valgrind cells
    * (check_mmap_limit()) and the too-large-for-RAM upper is runner-dependent.
    * Only the source-creation load carries it: the `load -p` below must apply

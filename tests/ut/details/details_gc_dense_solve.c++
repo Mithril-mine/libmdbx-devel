@@ -168,7 +168,7 @@ static void tst_solve(const char *name, size_t left_slots, size_t left_volume, c
   }
 }
 
-TEST(details_gc_dense_solve, counterexample) {
+TEST(gc_dense_solve, counterexample) {
   tst_reset();
   /* 1) the wave-campaign counterexample: pre-fix this took 71,895,998
    * predicate invocations (~50s at -O2) before returning FALSE; the outcome
@@ -187,7 +187,7 @@ TEST(details_gc_dense_solve, counterexample) {
   }
 }
 
-TEST(details_gc_dense_solve, author_example) {
+TEST(gc_dense_solve, author_example) {
   tst_reset();
   /* 2) the author's own TRUE example (gc_solve_test, the pre-fix commented
    * code): a legit solve must stay found and cheap. */
@@ -201,7 +201,7 @@ TEST(details_gc_dense_solve, author_example) {
   }
 }
 
-TEST(details_gc_dense_solve, feasibility_shapes) {
+TEST(gc_dense_solve, feasibility_shapes) {
   tst_reset();
   /* 3) deep-but-feasible and boundary-infeasible shapes */
   {
@@ -220,7 +220,7 @@ TEST(details_gc_dense_solve, feasibility_shapes) {
   }
 }
 
-TEST(details_gc_dense_solve, oracle_corpus) {
+TEST(gc_dense_solve, oracle_corpus) {
   tst_reset();
   /* 4) the deterministic corpus vs the independent exact oracle: the
    * solver's verdict must match feasibility exactly (never false-negative:

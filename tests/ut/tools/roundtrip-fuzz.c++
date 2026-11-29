@@ -319,7 +319,7 @@ static std::vector<rec> generate_records(shape_id shape, unsigned seed) {
 static void create_db(const char *path, shape_id shape, const std::vector<rec> &recs) {
   MDBX_env *env = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  /* the issue_gh0058/59/71/72 idiom: an explicit modest upper bound, since
+  /* the overwrite_live_dest_gh0058/59/71/72 idiom: an explicit modest upper bound, since
    * the default ~8 GiB geometry cannot be mapped by the spawned tools in the
    * ASan/Valgrind cells; the dump carries it to mdbx_load as the geometry
    * line, so the reloaded databases inherit it and no -G override is needed */
@@ -567,7 +567,7 @@ static void run_roundtrip_test(shape_id shape, const char *prefix) {
 
 } // namespace
 
-TEST(tools_roundtrip, ints) {
+TEST(roundtrip_fuzz, ints) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -575,7 +575,7 @@ TEST(tools_roundtrip, ints) {
   run_roundtrip_test(shape_id::ints, "rtf-ints");
 }
 
-TEST(tools_roundtrip, strings) {
+TEST(roundtrip_fuzz, strings) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -583,7 +583,7 @@ TEST(tools_roundtrip, strings) {
   run_roundtrip_test(shape_id::strings, "rtf-strings");
 }
 
-TEST(tools_roundtrip, multis) {
+TEST(roundtrip_fuzz, multis) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -591,7 +591,7 @@ TEST(tools_roundtrip, multis) {
   run_roundtrip_test(shape_id::multis, "rtf-multis");
 }
 
-TEST(tools_roundtrip, dupfixed) {
+TEST(roundtrip_fuzz, dupfixed) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -599,7 +599,7 @@ TEST(tools_roundtrip, dupfixed) {
   run_roundtrip_test(shape_id::dupfixed, "rtf-dupfixed");
 }
 
-TEST(tools_roundtrip, overflow) {
+TEST(roundtrip_fuzz, overflow) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -607,7 +607,7 @@ TEST(tools_roundtrip, overflow) {
   run_roundtrip_test(shape_id::overflow, "rtf-overflow");
 }
 
-TEST(tools_roundtrip, empties) {
+TEST(roundtrip_fuzz, empties) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -615,7 +615,7 @@ TEST(tools_roundtrip, empties) {
   run_roundtrip_test(shape_id::empties, "rtf-empties");
 }
 
-TEST(tools_roundtrip, binary) {
+TEST(roundtrip_fuzz, binary) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

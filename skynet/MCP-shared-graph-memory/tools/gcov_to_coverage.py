@@ -9,7 +9,7 @@
 Использование:
   python3 tools/gcov_to_coverage.py --gcda-dir build/CMakeFiles/mdbx-static.dir/src \\
       --map tools/artifacts/codegraph-linux.json \\
-      --test-id smoke_basic --layer 0.15 --db <path> [--store-blocks]
+      --test-id smoke-basic --layer 0.15 --db <path> [--store-blocks]
 """
 
 import argparse

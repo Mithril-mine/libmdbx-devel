@@ -255,7 +255,7 @@ bool bounded_child_wait(pid_t pid, int &status, unsigned seconds) {
 
 /* Case 1: a read-write open against a without-lck holder must return MDBX_BUSY in a bounded time
  * instead of spinning forever. */
-TEST(issue_gh0317, open_bounded_against_without_lck_holder) {
+TEST(env_open_contention_gh0317, open_bounded_against_without_lck_holder) {
   const env_files_guard guard({kDbPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -314,7 +314,7 @@ TEST(issue_gh0317, open_bounded_against_without_lck_holder) {
  * The scenario runs in a forked child: a detected stall must not terminate the whole test binary
  * (joinable std::threads left behind by a failing gtest would std::terminate it), and a truly hung
  * child is bounded by the parent's watchdog, which samples the child before killing it. */
-TEST(issue_gh0317, two_threads_open_close_progress) {
+TEST(env_open_contention_gh0317, two_threads_open_close_progress) {
   const env_files_guard guard({kDbPath});
   /* The Valgrind-instrumented run wedges before making any progress: the
    * two churning threads and the forked children end up in the sampled
@@ -361,7 +361,7 @@ TEST(issue_gh0317, two_threads_open_close_progress) {
 
 /* Case 3: a first opener with MDBX_RDONLY|MDBX_NORDAHEAD must not make a later MDBX_ACCEDE writer
  * inherit MDBX_RDONLY. */
-TEST(issue_gh0317, accede_writer_is_not_readonly) {
+TEST(env_open_contention_gh0317, accede_writer_is_not_readonly) {
   const env_files_guard guard({kDbPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -414,7 +414,7 @@ TEST(issue_gh0317, accede_writer_is_not_readonly) {
 
 /* The in-process sibling (the same database opened twice in one process) is refused with MDBX_BUSY,
  * and the refusal does not damage the already-opened env. */
-TEST(issue_gh0317, sibling_open_refused_preserves_holder) {
+TEST(env_open_contention_gh0317, sibling_open_refused_preserves_holder) {
   const env_files_guard guard({kDbPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -448,7 +448,7 @@ TEST(issue_gh0317, sibling_open_refused_preserves_holder) {
 /* Without-lck readers coexist: a without-lck (e.g. on a read-only or inaccessible lock file) reader
  * does not conflict with anybody, and a subsequent reader - even one that gets the lock file -
  * opens as well (the without-lck mode is unsynchronized by its documented semantics). */
-TEST(issue_gh0317, lckless_readers_coexist) {
+TEST(env_open_contention_gh0317, lckless_readers_coexist) {
   const env_files_guard guard({kDbPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -504,7 +504,7 @@ TEST(issue_gh0317, lckless_readers_coexist) {
 
 /* An exclusive opener is refused while a without-lck sibling holds the data file, and the sibling
  * survives the refusal. */
-TEST(issue_gh0317, exclusive_refused_against_lckless_sibling) {
+TEST(env_open_contention_gh0317, exclusive_refused_against_lckless_sibling) {
   const env_files_guard guard({kDbPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -544,7 +544,7 @@ TEST(issue_gh0317, exclusive_refused_against_lckless_sibling) {
 
 /* The same datafile exposed through another pathname (a hardlink) with its own lck-file is refused
  * (one dxb-file must not be opened twice with different lock domains). */
-TEST(issue_gh0317, same_dxb_another_lck_refused) {
+TEST(env_open_contention_gh0317, same_dxb_another_lck_refused) {
   const char *const copy_path = "issue317-copy.mdbx";
   const env_files_guard guard({kDbPath, copy_path});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {

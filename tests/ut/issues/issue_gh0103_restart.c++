@@ -32,7 +32,7 @@ extern "C" int mdbx_probe_ctl(const char *request, char *reply, size_t reply_siz
 // transaction (debug). The out-of-memory is injected via the probe-bus
 // `alloc-fault`, so this requires MDBX_PROBES=ON and MDBX_PROBES=1.
 
-TEST(issue_gh0103, failed_restart_keeps_parent_usable) {
+TEST(nested_rollback_gh0103, failed_restart_keeps_parent_usable) {
   const env_files_guard guard({"issue103-restart.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

@@ -30,7 +30,7 @@
 // capacity` instead of `<=`, misclassifying an owned buffer whose data starts
 // at the very end of the silo as a non-owning reference.
 
-TEST(issue_gh0078, buffer_string_view_assignment_is_not_noexcept) {
+TEST(buffer_assign_noexcept_gh0078, buffer_string_view_assignment_is_not_noexcept) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -39,7 +39,7 @@ TEST(issue_gh0078, buffer_string_view_assignment_is_not_noexcept) {
                 "buffer::operator=(string_view) allocates, so it must be allowed to throw on out-of-memory");
 }
 
-TEST(issue_gh0078, buffer_string_view_assignment_roundtrip) {
+TEST(buffer_assign_noexcept_gh0078, buffer_string_view_assignment_roundtrip) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -52,7 +52,7 @@ TEST(issue_gh0078, buffer_string_view_assignment_roundtrip) {
   EXPECT_EQ(std::string(payload), std::string(b.char_ptr(), b.length()));
 }
 
-TEST(issue_gh0078, owned_buffer_reserve_keeps_freestanding) {
+TEST(buffer_assign_noexcept_gh0078, owned_buffer_reserve_keeps_freestanding) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -72,7 +72,7 @@ TEST(issue_gh0078, owned_buffer_reserve_keeps_freestanding) {
   EXPECT_GE(b.capacity(), initial_capacity);
 }
 
-TEST(issue_gh0078, owned_buffer_data_at_silo_end_is_freestanding) {
+TEST(buffer_assign_noexcept_gh0078, owned_buffer_data_at_silo_end_is_freestanding) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -92,7 +92,7 @@ TEST(issue_gh0078, owned_buffer_data_at_silo_end_is_freestanding) {
   EXPECT_EQ(mdbx::buffer<>::modality::allocated, b.content_modality());
 }
 
-TEST(issue_gh0078, inplace_buffer_data_at_storage_end_stays_inplace) {
+TEST(buffer_assign_noexcept_gh0078, inplace_buffer_data_at_storage_end_stays_inplace) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -115,23 +115,23 @@ TEST(issue_gh0078, inplace_buffer_data_at_storage_end_stays_inplace) {
 
 #else /* !(string_view available) */
 
-TEST(issue_gh0078, buffer_string_view_assignment_is_not_noexcept) {
+TEST(buffer_assign_noexcept_gh0078, buffer_string_view_assignment_is_not_noexcept) {
   GTEST_SKIP() << "requires <string_view> (C++17), disabled since the requested standard is older";
 }
 
-TEST(issue_gh0078, buffer_string_view_assignment_roundtrip) {
+TEST(buffer_assign_noexcept_gh0078, buffer_string_view_assignment_roundtrip) {
   GTEST_SKIP() << "requires <string_view> (C++17), disabled since the requested standard is older";
 }
 
-TEST(issue_gh0078, owned_buffer_reserve_keeps_freestanding) {
+TEST(buffer_assign_noexcept_gh0078, owned_buffer_reserve_keeps_freestanding) {
   GTEST_SKIP() << "requires <string_view> (C++17), disabled since the requested standard is older";
 }
 
-TEST(issue_gh0078, owned_buffer_data_at_silo_end_is_freestanding) {
+TEST(buffer_assign_noexcept_gh0078, owned_buffer_data_at_silo_end_is_freestanding) {
   GTEST_SKIP() << "requires <string_view> (C++17), disabled since the requested standard is older";
 }
 
-TEST(issue_gh0078, inplace_buffer_data_at_storage_end_stays_inplace) {
+TEST(buffer_assign_noexcept_gh0078, inplace_buffer_data_at_storage_end_stays_inplace) {
   GTEST_SKIP() << "requires <string_view> (C++17), disabled since the requested standard is older";
 }
 

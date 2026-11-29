@@ -45,7 +45,7 @@ static void remove_db(const char *path) {
   }
 }
 
-TEST(issue_gh0114, warmup_requires_opened_env) {
+TEST(warmup_gc_limit_gh0114, warmup_requires_opened_env) {
   const env_files_guard guard({"issue114.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -61,7 +61,7 @@ TEST(issue_gh0114, warmup_requires_opened_env) {
   mdbx_env_close(env);
 }
 
-TEST(issue_gh0114, gc_time_limit_keeps_rp_augment_limit) {
+TEST(warmup_gc_limit_gh0114, gc_time_limit_keeps_rp_augment_limit) {
   const env_files_guard guard({"issue114.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

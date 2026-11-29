@@ -44,7 +44,7 @@ static void remove_db(const char *path) {
   }
 }
 
-TEST(issue_gh0073, multiple_with_zero_element_size_is_rejected) {
+TEST(zero_element_size_gh0073, multiple_with_zero_element_size_is_rejected) {
   const env_files_guard guard({"issue73.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

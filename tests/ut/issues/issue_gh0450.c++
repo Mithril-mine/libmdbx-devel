@@ -46,7 +46,7 @@ long long file_size(const char *path) {
  * process, and no flock is held on a data file in the operational mode).
  * The copy must be rejected with MDBX_EINVAL by the file-identity check
  * before any lock or destructive step. */
-TEST(issue_gh0450, copy_onto_own_live_dxb_rejected) {
+TEST(copy_onto_self_gh0450, copy_onto_own_live_dxb_rejected) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

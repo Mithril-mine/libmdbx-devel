@@ -32,7 +32,7 @@
 
 #define check(rc) check_is(MDBX_SUCCESS, rc)
 
-TEST(ut_dbi_nested_txn, all) {
+TEST(dbi_nested_txn, all) {
   const env_files_guard guard({"./test-dbi-nested-txn"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

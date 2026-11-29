@@ -120,7 +120,7 @@ struct holder_child {
       /* The child waits for this file forever - a failure to create it is
        * reported immediately instead of the guaranteed deadline drift. */
       open_rc = MDBX_EIO;
-      fprintf(stderr, "issue_gh0338: cannot create the arm file %s\n", arm_path.c_str());
+      fprintf(stderr, "envinfo_mode_gh0338: cannot create the arm file %s\n", arm_path.c_str());
       return;
     }
     const auto ready_deadline =
@@ -198,7 +198,7 @@ holder_child spawn_holder(const char *tag, MDBX_env_flags_t flags) {
 } // namespace
 
 /* mi_mode must equal mdbx_env_get_flags() right after the open. */
-TEST(issue_gh0338, mi_mode_matches_get_flags_on_open) {
+TEST(envinfo_mode_gh0338, mi_mode_matches_get_flags_on_open) {
   db_remover guard;
   MDBX_env *env = open_env(MDBX_WRITEMAP);
   ASSERT_NE(env, nullptr);
@@ -207,7 +207,7 @@ TEST(issue_gh0338, mi_mode_matches_get_flags_on_open) {
 }
 
 /* Changeable flags set at open must be reported as well. */
-TEST(issue_gh0338, mi_mode_includes_changeable_flags) {
+TEST(envinfo_mode_gh0338, mi_mode_includes_changeable_flags) {
   db_remover guard;
   MDBX_env *env = open_env(MDBX_NOMEMINIT);
   ASSERT_NE(env, nullptr);
@@ -216,7 +216,7 @@ TEST(issue_gh0338, mi_mode_includes_changeable_flags) {
 }
 
 /* Runtime flag changes via mdbx_env_set_flags() must be reflected. */
-TEST(issue_gh0338, mi_mode_tracks_set_flags) {
+TEST(envinfo_mode_gh0338, mi_mode_tracks_set_flags) {
   db_remover guard;
   MDBX_env *env = open_env(MDBX_WRITEMAP);
   ASSERT_NE(env, nullptr);
@@ -234,7 +234,7 @@ TEST(issue_gh0338, mi_mode_tracks_set_flags) {
  * directions; the change must be published to the lock file, so that a
  * later process with MDBX_WRITEMAP is refused at open exactly as if the
  * lazy mode was set at open (the original complaint of the issue). */
-TEST(issue_gh0338, set_flags_sync_mode_switch_when_alone) {
+TEST(envinfo_mode_gh0338, set_flags_sync_mode_switch_when_alone) {
   db_remover guard;
 #if !defined(_WIN32)
   /* The holder is forked before the parent's environment is opened (the
@@ -274,7 +274,7 @@ TEST(issue_gh0338, set_flags_sync_mode_switch_when_alone) {
  * mode mixing refused at mdbx_env_open() must be refused as well, in both
  * directions; MDBX_NOMETASYNC stays changeable since it takes no part in
  * the rigorous conditions. */
-TEST(issue_gh0338, set_flags_refuses_switch_with_other_process) {
+TEST(envinfo_mode_gh0338, set_flags_refuses_switch_with_other_process) {
 #if !defined(_WIN32)
   db_remover guard;
   /* Both holders are forked before any environment is opened (the fork
@@ -309,7 +309,7 @@ TEST(issue_gh0338, set_flags_refuses_switch_with_other_process) {
 
 /* MDBX_NOMETASYNC does not participate in the rigorous conditions and must
  * stay runtime-changeable, with the change published to the lock file. */
-TEST(issue_gh0338, set_flags_allows_nometasync_toggle) {
+TEST(envinfo_mode_gh0338, set_flags_allows_nometasync_toggle) {
   db_remover guard;
   MDBX_env *env = open_env(kDurable);
   ASSERT_NE(env, nullptr);
@@ -327,7 +327,7 @@ TEST(issue_gh0338, set_flags_allows_nometasync_toggle) {
 }
 
 /* The sync mode is freely selectable before mdbx_env_open(). */
-TEST(issue_gh0338, set_flags_sync_mode_before_open) {
+TEST(envinfo_mode_gh0338, set_flags_sync_mode_before_open) {
   db_remover guard;
   MDBX_env *env = nullptr;
   ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
