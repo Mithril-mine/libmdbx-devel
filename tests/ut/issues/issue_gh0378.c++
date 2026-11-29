@@ -41,7 +41,7 @@
 namespace {
 
 constexpr int kValueLength = 4;
-constexpr const char *const kDbPath = "issue_gh0378.mdbx";
+constexpr const char *const kDbPath = "dupsort_seek_value_gh0378.mdbx";
 constexpr const char *const kPairs[] = {"a1", "a3", "a5", "c2", "e4", "e6"};
 
 struct leg {
@@ -162,7 +162,7 @@ void check_legs(MDBX_db_flags_t flags) {
 
 } /* namespace */
 
-TEST(issue_gh0378, dupsort) {
+TEST(dupsort_seek_value_gh0378, dupsort) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -171,7 +171,7 @@ TEST(issue_gh0378, dupsort) {
   check_legs(MDBX_DUPSORT);
 }
 
-TEST(issue_gh0378, dupfixed) {
+TEST(dupsort_seek_value_gh0378, dupfixed) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

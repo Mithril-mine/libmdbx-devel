@@ -659,7 +659,7 @@ int doit() {
   return EXIT_SUCCESS;
 }
 
-TEST(ut_distance_scroll_distribute, all) {
+TEST(distance_scroll_distribute, all) {
   const env_files_guard guard({"test-distance-scroll"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

@@ -57,7 +57,7 @@ static void create_hostile_db(const char *path) {
   MDBX_env *env = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 8));
-  /* A modest 16 MiB upper bound (the issue_gh0058/59/71 idiom): the default
+  /* A modest 16 MiB upper bound (the overwrite_live_dest_gh0058/59/71 idiom): the default
    * ~8 GiB geometry cannot be mapped by the spawned tools in the ASan cells
    * (the sanitizer's shadow accounting), and the table-name sanitization
    * under test does not depend on the size. */
@@ -81,7 +81,7 @@ static int run_tool(const std::vector<std::string> &args, const char *stdout_fil
   return tool_runner::run(args, nullptr, stdout_file);
 }
 
-TEST(issue_gh0072, dump_refuses_control_char_table_name) {
+TEST(control_char_names_gh0072, dump_refuses_control_char_table_name) {
   const env_files_guard guard({"issue72.mdbx", "issue72-list.mdbx", "issue72-stat.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -96,7 +96,7 @@ TEST(issue_gh0072, dump_refuses_control_char_table_name) {
   remove_env(dbname);
 }
 
-TEST(issue_gh0072, dump_list_sanitizes_control_chars) {
+TEST(control_char_names_gh0072, dump_list_sanitizes_control_chars) {
   const env_files_guard guard({"issue72.mdbx", "issue72-list.mdbx", "issue72-stat.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -120,7 +120,7 @@ TEST(issue_gh0072, dump_list_sanitizes_control_chars) {
   remove_env(dbname);
 }
 
-TEST(issue_gh0072, stat_sanitizes_control_chars) {
+TEST(control_char_names_gh0072, stat_sanitizes_control_chars) {
   const env_files_guard guard({"issue72.mdbx", "issue72-list.mdbx", "issue72-stat.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -144,7 +144,7 @@ TEST(issue_gh0072, stat_sanitizes_control_chars) {
   remove_env(dbname);
 }
 
-TEST(issue_gh0072, load_rejects_control_char_name) {
+TEST(control_char_names_gh0072, load_rejects_control_char_name) {
   const env_files_guard guard({"issue72.mdbx", "issue72-list.mdbx", "issue72-stat.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

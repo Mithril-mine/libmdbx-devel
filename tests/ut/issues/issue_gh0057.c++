@@ -43,7 +43,7 @@ static void write_u16_le(uint8_t *p, uint16_t v) {
   p[1] = uint8_t(v >> 8);
 }
 
-TEST(issue_gh0057, node_offset_below_upper_rejected) {
+TEST(node_offset_upper_gh0057, node_offset_below_upper_rejected) {
   const env_files_guard guard({"issue57.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

@@ -175,7 +175,7 @@ void read_all(MDBX_env *env) {
 
 /* Child process of read_only_size_stays_within_mapping: raises the upper bound and grows the database to about twice
  * the read-only mapping (each value takes five pages). The parent owns the database files. */
-TEST(issue_gh0334, DISABLED_grow_database) {
+TEST(mapsize_fail_ro_gh0334, DISABLED_grow_database) {
   const char *const spawned = std::getenv(kChildVar);
   if (!spawned || !*spawned) {
     GTEST_SKIP() << "runs only as the child process of read_only_size_stays_within_mapping";
@@ -205,7 +205,7 @@ TEST(issue_gh0334, DISABLED_grow_database) {
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
 }
 
-TEST(issue_gh0334, read_only_size_stays_within_mapping) {
+TEST(mapsize_fail_ro_gh0334, read_only_size_stays_within_mapping) {
   const env_files_guard guard({kPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -222,7 +222,7 @@ TEST(issue_gh0334, read_only_size_stays_within_mapping) {
   /* CTest passes the path of this executable, since executable_dir() falls back to "." where /proc/self/exe is
    * missing (e.g. FreeBSD); a direct run without it looks next to the running executable */
   const char *const self = std::getenv("MDBX_TEST_GH334_SELF");
-  std::string child = tool_runner::executable_dir() + "/issue_gh0334";
+  std::string child = tool_runner::executable_dir() + "/mapsize_fail_ro_gh0334";
 #if defined(_WIN32)
   child += ".exe";
 #endif
@@ -230,7 +230,7 @@ TEST(issue_gh0334, read_only_size_stays_within_mapping) {
     child = self;
   {
     const child_var_scope child_var;
-    ASSERT_EQ(0, tool_runner::run({child, "--gtest_filter=issue_gh0334.DISABLED_grow_database",
+    ASSERT_EQ(0, tool_runner::run({child, "--gtest_filter=mapsize_fail_ro_gh0334.DISABLED_grow_database",
                                    "--gtest_also_run_disabled_tests", "--gtest_brief=1"}))
         << "the child process failed to grow the database";
   }

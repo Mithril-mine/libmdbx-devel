@@ -125,7 +125,7 @@ void copy_and_verify(MDBX_env *src, int err, const char *what) {
 
 } // namespace
 
-TEST(issue_gh0327, copy_survives_a_failure_after_a_partial_copy_file_range) {
+TEST(copy_range_fallback_gh0327, copy_survives_a_failure_after_a_partial_copy_file_range) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }

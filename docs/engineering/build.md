@@ -266,26 +266,35 @@ Sanitizer env defaults: `ASAN_OPTIONS=log_path=asan.log:poison_history_size=42`,
 
 ### 6.5 CTest integration (`tests/CMakeLists.txt`, `tests/ut/issues/CMakeLists.txt`)
 
-- Helper `add_simple_test(name, SOURCE, LIBRARY, TIMEOUT, DEPEND, DLLPATH, DISABLED)` →
-  `add_executable(test_extra_<name>)` + `add_test(extra_<name> ...)` (skipped when
-  cross-compiling without emulator). `add_extra_test` = `add_simple_test TARGET_PREFIX test_extra_`.
+- The single registration helper is `add_ut(name, SOURCE, ...)` — a thin
+  wrapper over `add_gtest` with `PREFIX t_` (cmake/testing.cmake): it builds
+  the `t_<name>` target and registers the CTest entry named `<name>`, a bare
+  slug in kebab-case, e.g. target `t_weak-checkpoint-open-gh0182` → ctest
+  `weak-checkpoint-open-gh0182`. The former `add_simple_test`/`add_extra_test`
+  helpers (the `te_`/`extra_`/`ut_` target prefixes) are removed.
 - Registered unit tests — `tests/ut/<area>/` (areas: `api`, `cursor`, `cxx`,
-  `dbi`, `details`, `env`, `gc`, `txn`, `issues`; layout с TASK-36 C2): напр.
-  `upsert_alldups`, `dupfix_addodd`, `details_rkl` (details),
-  `global_init` (api), `cursor_closing`,
-  `doubtless_positioning`, `distance_scroll_distribute` (cursor), `dbi_nested_txn`
-  (dbi, UNIX), `rename_dbi`, `nested_drop_abort`, `early_close_dbi`,
-  `maindb_ordinal`, `dupfix_multiple` (dbi), `crunched_delete`,
-  `reverse_insertions` (txn), `hex_base64_base58` (api); C++ ones (when
-  `MDBX_BUILD_CXX`) и long `TIMEOUT 10800`. Каждый тест несёт root-метку `ut` +
-  метку области (`ut.api|cxx|details|env|dbi|txn|cursor|gc|issues`) — выбор по
+  `dbi`, `details`, `env`, `gc`, `txn`, `issues`), e.g. `upsert-alldups`,
+  `dupfix-addodd`, `rkl` (details), `global-init` (api), `cursor-closing`,
+  `doubtless-positioning`, `distance-scroll-distribute` (cursor),
+  `dbi-nested-txn` (dbi, UNIX), `rename-dbi`, `nested-drop-abort`,
+  `early-close-dbi`, `maindb-ordinal`, `dupfix-multiple` (dbi),
+  `crunched-delete`, `reverse-insertions` (txn), `hex-base64-base58` (api);
+  C++ ones (when `MDBX_BUILD_CXX`) and long `TIMEOUT 10800`. Every test
+  carries the root label `ut` + the area label
+  (`ut.api|cxx|details|env|dbi|txn|cursor|gc|issues`) — selection via
   `tests/select-tests.sh`.
-- Framework-based CTest scenarios (mdbx_test): `smoke` (`--duration=5m --loglevel=notice
-  --prng-seed=$seed --progress --console=no --pathname=smoke.db --dont-cleanup-after basic`)
-  followed by `smoke_chk` (`mdbx_chk -nvv`), `smoke_chk_copy`, `smoke_copy_asis`
-  (`mdbx_copy -f`), `smoke_copy_compactify` (`mdbx_copy -f -c`); `dupsort_writemap`
-  (`--mode=+writemap --table=+data.fixed --keygen.split=29 --datalen=rnd`) + chk tests;
-  `uniq_nested` (`--mode=-writemap,-nosync-safe,-lifo`) + chk tests.
+- Framework-based CTest scenarios (mdbx_test): the quick chain `smoke-basic`
+  (`--duration 100 --pathname=smoke.db --dont-cleanup-after basic`) →
+  `smoke-writemap` (the no-writemap, no-lifo variant over the same DB) →
+  `smoke-chk` (`mdbx_chk -vvn`), `smoke-chk-copy` → `smoke-cleanup`
+  (the `t_cleanup-tool` fixture cleanup); the fault-injection `smoke-fault`
+  chain; the single-process `smoke-sp-*` and `smoke-t1-*` chains; and the
+  long scenarios `smoke-long` (`--duration=5m`) with `smoke-long-chk`,
+  `smoke-long-chk-copy`, `smoke-long-copy-asis` (`mdbx_copy -f`),
+  `smoke-long-copy-compactify` (`mdbx_copy -f -c`); `dupsort-writemap`
+  (`--mode=+writemap --table=+data.fixed --keygen.split=29 --datalen=rnd`)
+  + chk/cleanup tests; `uniq-nested` (`--mode=-writemap,-nosync-safe,-lifo`)
+  + chk/cleanup tests.
 
 ### 6.6 Shared test-env object and the gtest PCH (`cmake/testing.cmake`)
 
@@ -311,12 +320,13 @@ Two build-time optimisations keep the ~120 single-TU gtest binaries cheap to bui
     would default to `-fPIC` and GCC rejects a PIC/PIE-mismatched PCH under
     `-Werror`). A target with extra flags (the `MDBX_PROBES` ones) simply falls
     back to a normal compile — clean, no `-Winvalid-pch` error.
-  - `mdbx.h` / `mdbx.h++` are **not** in the PCH: the white-box tests
-    (`issue_gh0017/0065/0067`) include `src/essentials.h` + `internals.h`, which
-    redefine macros the public header also defines; baking `mdbx.h` into the PCH
-    would collide under `-Werror`. Each test includes the libmdbx header it needs.
-  - Plain-C tests (`add_simple_test`/`add_extra_test`) and the `mdbx_test`
-    framework do not use the PCH.
+  - `mdbx.h` / `mdbx.h++` **are** in the PCH: since the issue #519 stage
+    reworks no test includes the library internals — the white-box access
+    goes through the testing API (`tests/api.{h,c}`), so the macro collisions
+    (e.g. `MDBX_DEPRECATED`) that once kept the public headers out of the
+    PCH are gone.
+  - The `mdbx_test` framework and the other non-gtest binaries do not use
+    the PCH.
 
 ### 6.7 Per AGENTS.md rules
 

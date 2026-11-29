@@ -146,7 +146,7 @@ void run_case(const layout &l) {
 
 /* A table of one-page records, every second one deleted: the list of the free pages of the GC is long, and the pages it
  * occupies above the data must not block the walk. */
-TEST(issue_gh0619, the_gc_free_list_does_not_block_the_walk) {
+TEST(gc_list_walk_gh0619, the_gc_free_list_does_not_block_the_walk) {
   /* The rows of the issue: 1800 records give 900 free pages and a list of 15 pages at 256 bytes, which is more than a
    * run of the free pages found in the table; 3000 records do the same with a longer list. */
   run_case({256, 1800});

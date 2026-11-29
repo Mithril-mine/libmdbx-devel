@@ -140,7 +140,7 @@ std::string check_copy(const char *path) {
 
 } // namespace
 
-TEST(issue_gh0337, renew_txn_restarts_an_ousted_parked_copy) {
+TEST(copy_renew_ousted_gh0337, renew_txn_restarts_an_ousted_parked_copy) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }

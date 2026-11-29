@@ -57,9 +57,9 @@ jobs:
     - name: build
       shell: bash
       run: |
-        cmake --build @ci-probes --target ut_probes ut_probes_ipc issue_gh0103_restart issue_gh0104_clone issue_gh0327 issue_gh0332 issue_gh0333 issue_gh0337 issue_gh0331_direct issue_gh0334_remap -j 4
+        cmake --build @ci-probes --target t_probes t_probes_ipc t_nested_rollback_restart_gh0103 t_txn_park_clone_gh0104 t_copy_range_fallback_gh0327 t_reader_lock_failure_gh0332 t_remap_suspend_failure_gh0333 t_copy_renew_ousted_gh0337 t_copy_create_direct_gh0331 t_mapsize_fail_remap_gh0334 -j 4
 
     - name: test
       shell: bash
       run: |
-        ctest --test-dir @ci-probes -R '^probes(_ipc)?$|^gh0103_restart$|^gh0104_clone$|^gh0327$|^gh0332$|^gh0333$|^gh0337$|^gh0331_direct$|^gh0334_remap$' --output-on-failure --schedule-random -j 4
+        ctest --test-dir @ci-probes -R '^probes$|^probes-ipc$|^nested-rollback-restart-gh0103$|^txn-park-clone-gh0104$|^copy-range-fallback-gh0327$|^reader-lock-failure-gh0332$|^remap-suspend-failure-gh0333$|^copy-renew-ousted-gh0337$|^copy-create-direct-gh0331$|^mapsize-fail-remap-gh0334$' --output-on-failure --schedule-random -j 4

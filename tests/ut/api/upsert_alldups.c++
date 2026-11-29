@@ -63,7 +63,7 @@ static int put(MDBX_txn *txn, MDBX_dbi dbi, const char *k, const char *v, MDBX_p
   return mdbx_put(txn, dbi, &key, &data, flags);
 }
 
-TEST(ut_upsert_alldups, all) {
+TEST(upsert_alldups, all) {
   /* the environment is a directory one at "." (./mdbx.dat + ./mdbx.lck),
    * mdbx_env_delete(".") removes exactly those two files */
   const env_files_guard guard({"."});

@@ -60,7 +60,7 @@ static void mkdb(const char *path) {
   mdbx_env_close(env);
 }
 
-TEST(issue_gh0059, failed_second_open_must_not_drop_first_handle_locks) {
+TEST(second_open_locks_gh0059, failed_second_open_must_not_drop_first_handle_locks) {
   const env_files_guard guard({"issue_gh59"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

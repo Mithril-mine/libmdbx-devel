@@ -37,7 +37,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-TEST(ut_dupfix_addodd, all) {
+TEST(dupfix_addodd, all) {
   const env_files_guard guard({"./test-dupfix-addodd"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

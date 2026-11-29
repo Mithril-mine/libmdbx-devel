@@ -73,7 +73,7 @@ std::string key_of(int i) {
 
 } // namespace
 
-TEST(issue_gh0309, compacting_copy_to_pipe_keeps_all_records) {
+TEST(compact_copy_pipe_gh0309, compacting_copy_to_pipe_keeps_all_records) {
   const env_files_guard guard({"issue309-src.mdbx", "issue309-copy.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

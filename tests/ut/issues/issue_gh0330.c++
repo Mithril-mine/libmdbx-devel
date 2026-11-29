@@ -179,7 +179,7 @@ int copy_to_ramfs() {
 
 } // namespace
 
-TEST(issue_gh0330, copy_to_a_filesystem_without_fallocate) {
+TEST(copy_no_fallocate_gh0330, copy_to_a_filesystem_without_fallocate) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }

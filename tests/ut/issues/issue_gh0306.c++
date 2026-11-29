@@ -53,7 +53,7 @@ struct txn_ptr {
   }
 };
 
-TEST(issue_gh0306, defrag_inside_dirty_write_txn_commits_moved_pages) {
+TEST(defrag_dirty_txn_gh0306, defrag_inside_dirty_write_txn_commits_moved_pages) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

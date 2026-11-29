@@ -30,7 +30,7 @@
 // negative on `key > bias`, so `key == bias` fell into the negative branch,
 // the exponent wrapped to all-ones and the "too large" branch fired.
 
-TEST(issue_gh0087, zero_roundtrips) {
+TEST(json_int_zero_gh0087, zero_roundtrips) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

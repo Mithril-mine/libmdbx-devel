@@ -22,7 +22,7 @@
 
 #include "../test-env.h++"
 
-TEST(issue_gh0010, all) {
+TEST(nested_spill_abort_gh0010, all) {
   const env_files_guard guard({"issue10"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

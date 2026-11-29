@@ -141,14 +141,14 @@ void tree_case(bool nested) {
 
 // The tests reproduce the defect on the unmodified devel; enabled here
 // since the fix lands together with them.
-TEST(issue_gh0304, tree_case_same_transaction) { tree_case(false); }
+TEST(stale_subtree_record_gh0304, tree_case_same_transaction) { tree_case(false); }
 
-TEST(issue_gh0304, tree_case_nested_writer) { tree_case(true); }
+TEST(stale_subtree_record_gh0304, tree_case_nested_writer) { tree_case(true); }
 
 /* Sub-page: a cursor positioned on A, then a plain mdbx_put() adds a value to
    A, then the cursor deletes twice — the stale item count must not drop the
    just-put value. */
-TEST(issue_gh0304, subpage_case) {
+TEST(stale_subtree_record_gh0304, subpage_case) {
   db_remover guard;
   MDBX_env *env = open_env();
   ASSERT_NE(env, nullptr);

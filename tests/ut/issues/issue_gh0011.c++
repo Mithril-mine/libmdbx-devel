@@ -58,7 +58,7 @@ static void nest(mdbx::txn &parent, int depth, char *vbuf) {
     child.commit();
 }
 
-TEST(issue_gh0011, all) {
+TEST(txn_lifecycle_stress_gh0011, all) {
   const env_files_guard guard({"issue11"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

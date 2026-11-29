@@ -99,7 +99,7 @@ static long file_size(const char *path) {
   return size;
 }
 
-TEST(issue_gh0112, copy_does_not_delete_locked_destination) {
+TEST(copy_dest_safety_gh0112, copy_does_not_delete_locked_destination) {
   const env_files_guard guard({"issue112-src.mdbx", "issue112-dest.mdbx", "issue112-src2.mdbx", "issue112-dest2.mdbx",
                                "issue112-src3.mdbx", "issue112-dest3.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
@@ -140,7 +140,7 @@ TEST(issue_gh0112, copy_does_not_delete_locked_destination) {
 #endif
 }
 
-TEST(issue_gh0112, copy_overwrite_truncates_old_content) {
+TEST(copy_dest_safety_gh0112, copy_overwrite_truncates_old_content) {
   const env_files_guard guard({"issue112-src.mdbx", "issue112-dest.mdbx", "issue112-src2.mdbx", "issue112-dest2.mdbx",
                                "issue112-src3.mdbx", "issue112-dest3.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
@@ -183,7 +183,7 @@ TEST(issue_gh0112, copy_overwrite_truncates_old_content) {
   remove_db(testdb);
 }
 
-TEST(issue_gh0112, rejected_copy_keeps_destination) {
+TEST(copy_dest_safety_gh0112, rejected_copy_keeps_destination) {
   const env_files_guard guard({"issue112-src.mdbx", "issue112-dest.mdbx", "issue112-src2.mdbx", "issue112-dest2.mdbx",
                                "issue112-src3.mdbx", "issue112-dest3.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {

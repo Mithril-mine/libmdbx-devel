@@ -60,7 +60,7 @@
 //      rejected with MDBX_BUSY via the constant body lock, not a raw winerror.
 //
 // Portability: runs on every platform; invariant 1 is Windows-only (guarded),
-// invariants 2-3 hold on POSIX too (sanity). Following the issue_gh0154
+// invariants 2-3 hold on POSIX too (sanity). Following the resize_with_reader_gh0154
 // precedent, the Windows semantics are exercised by the Windows CI cells.
 
 namespace {
@@ -125,7 +125,7 @@ static MDBX_dbi open_dbi(MDBX_env *env) {
   return dbi;
 }
 
-TEST(issue_gh0179, exclusive_durable_keeps_the_fast_iopath) {
+TEST(exclusive_durable_iopath_gh0179, exclusive_durable_keeps_the_fast_iopath) {
   const env_files_guard guard({"issue179.mdbx", "issue179.mdbx.link"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -183,7 +183,7 @@ TEST(issue_gh0179, exclusive_durable_keeps_the_fast_iopath) {
   cleanup(kDbPath);
 }
 
-TEST(issue_gh0179, second_exclusive_open_returns_busy) {
+TEST(exclusive_durable_iopath_gh0179, second_exclusive_open_returns_busy) {
   const env_files_guard guard({"issue179.mdbx", "issue179.mdbx.link"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -227,7 +227,7 @@ TEST(issue_gh0179, second_exclusive_open_returns_busy) {
   cleanup(kDbPath);
 }
 
-TEST(issue_gh0179, weakened_txns_work_under_exclusive_durable_env) {
+TEST(exclusive_durable_iopath_gh0179, weakened_txns_work_under_exclusive_durable_env) {
   const env_files_guard guard({"issue179.mdbx", "issue179.mdbx.link"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -334,7 +334,7 @@ TEST(issue_gh0179, weakened_txns_work_under_exclusive_durable_env) {
   cleanup(kDbPath);
 }
 
-TEST(issue_gh0179, exclusive_geometry_changes_work_under_constant_locks) {
+TEST(exclusive_durable_iopath_gh0179, exclusive_geometry_changes_work_under_constant_locks) {
   const env_files_guard guard({"issue179.mdbx", "issue179.mdbx.link"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -376,7 +376,7 @@ TEST(issue_gh0179, exclusive_geometry_changes_work_under_constant_locks) {
  * rather than surfacing the raw winerror. On POSIX per-process fcntl locks do
  * not conflict with themselves, so this case is Windows-only (the behavior
  * there matches master, where the unshareable data file rejected it). */
-TEST(issue_gh0179, exclusive_via_hardlink_is_rejected_with_busy) {
+TEST(exclusive_durable_iopath_gh0179, exclusive_via_hardlink_is_rejected_with_busy) {
   const env_files_guard guard({"issue179.mdbx", "issue179.mdbx.link"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

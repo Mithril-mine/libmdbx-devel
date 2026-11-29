@@ -33,7 +33,7 @@
 // 2. mdbx_ratio2digits() with precision <= 0 returned its result with one
 //    uninitialized trailing byte.
 
-TEST(issue_gh0117, writemap_dirty_space_is_not_doubled) {
+TEST(writemap_dirty_counters_gh0117, writemap_dirty_space_is_not_doubled) {
   const env_files_guard guard({"issue117.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -86,7 +86,7 @@ TEST(issue_gh0117, writemap_dirty_space_is_not_doubled) {
   remove(testdb);
 }
 
-TEST(issue_gh0117, ratio2digits_zero_precision_has_no_stray_byte) {
+TEST(writemap_dirty_counters_gh0117, ratio2digits_zero_precision_has_no_stray_byte) {
   const env_files_guard guard({"issue117.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

@@ -97,7 +97,7 @@ ptrdiff_t naive_distance(MDBX_cursor *mc, unsigned k1, unsigned j1, unsigned k2,
 
 } // namespace
 
-TEST(issue_gh0453, distance_fulldepth_nested_dupset) {
+TEST(distance_fulldepth_dupset_gh0453, distance_fulldepth_nested_dupset) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

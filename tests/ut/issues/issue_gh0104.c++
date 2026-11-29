@@ -31,7 +31,7 @@
 // process; and txn_ro_unpark() returned success on failure paths after having
 // finished the transaction, hiding the problem from the caller.
 
-TEST(issue_gh0104, park_broken_read_then_abort_is_safe) {
+TEST(txn_park_gh0104, park_broken_read_then_abort_is_safe) {
   const env_files_guard guard({"issue104.mdbx", "issue104b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -61,7 +61,7 @@ TEST(issue_gh0104, park_broken_read_then_abort_is_safe) {
   remove(testdb);
 }
 
-TEST(issue_gh0104, unpark_broken_read_reports_bad_txn) {
+TEST(txn_park_gh0104, unpark_broken_read_reports_bad_txn) {
   const env_files_guard guard({"issue104.mdbx", "issue104b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

@@ -29,7 +29,7 @@ void fill(mdbx::txn_managed &txn, mdbx::map_handle map, size_t count = 1000) {
 }
 } // namespace
 
-TEST(ut_cursor_api, navigation_and_estimate) {
+TEST(cursor_api, navigation_and_estimate) {
   const env_files_guard guard({"test-cursor-api"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -69,7 +69,7 @@ TEST(ut_cursor_api, navigation_and_estimate) {
   mdbx::env::remove(testdb);
 }
 
-TEST(ut_cursor_api, count_multivalue) {
+TEST(cursor_api, count_multivalue) {
   const env_files_guard guard({"test-cursor-api"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -93,7 +93,7 @@ TEST(ut_cursor_api, count_multivalue) {
   mdbx::env::remove(testdb);
 }
 
-TEST(ut_map_ops, lifecycle) {
+TEST(map_ops, lifecycle) {
   const env_files_guard guard({"test-cursor-api"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

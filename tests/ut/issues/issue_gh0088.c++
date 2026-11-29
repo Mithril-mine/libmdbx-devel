@@ -54,7 +54,7 @@ static int stop_visitor(void *ctx, const MDBX_txn *txn, uint64_t span_txnid, siz
   return MDBX_RESULT_TRUE;
 }
 
-TEST(issue_gh0088, gc_info_stops_on_visitor_return) {
+TEST(gc_info_visitor_gh0088, gc_info_stops_on_visitor_return) {
   const env_files_guard guard({"issue88.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

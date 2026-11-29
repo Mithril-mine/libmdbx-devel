@@ -762,7 +762,7 @@ int doit() {
   return EXIT_SUCCESS;
 }
 
-TEST(ut_bunches_removal, all) {
+TEST(bunches_removal, all) {
   const env_files_guard guard({"test-bunches-removal"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

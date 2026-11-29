@@ -164,16 +164,16 @@ void pair_scenario(MDBX_cursor_op miss_op, bool nested_values) {
 
 } // namespace
 
-TEST(issue_gh0305, pair_equal_miss_then_next_dup) { pair_scenario(MDBX_TO_PAIR_EQUAL, false); }
+TEST(pair_equal_miss_gh0305, pair_equal_miss_then_next_dup) { pair_scenario(MDBX_TO_PAIR_EQUAL, false); }
 
-TEST(issue_gh0305, exact_equal_miss_then_next_dup) { pair_scenario(MDBX_TO_EXACT_KEY_VALUE_EQUAL, false); }
+TEST(pair_equal_miss_gh0305, exact_equal_miss_then_next_dup) { pair_scenario(MDBX_TO_EXACT_KEY_VALUE_EQUAL, false); }
 
-TEST(issue_gh0305, pair_equal_miss_nested_values) { pair_scenario(MDBX_TO_PAIR_EQUAL, true); }
+TEST(pair_equal_miss_gh0305, pair_equal_miss_nested_values) { pair_scenario(MDBX_TO_PAIR_EQUAL, true); }
 
 /* The sibling #301: after deleting a key's last multi-value the repeated
  * delete is a no-op MDBX_SUCCESS and GET_CURRENT returns the next record,
  * without any corruption of the table. */
-TEST(issue_gh0305, second_del_after_last_multivalue) {
+TEST(pair_equal_miss_gh0305, second_del_after_last_multivalue) {
   db_remover guard;
   MDBX_env *env = open_env();
   ASSERT_NE(env, nullptr);
@@ -235,7 +235,7 @@ TEST(issue_gh0305, second_del_after_last_multivalue) {
 /* The report's entry-count corruption scenario (A=3 short values, B=200 long,
  * C=3): two consecutive deletes of the last multi-values of A, then commit —
  * the committed table must keep exactly the surviving values. */
-TEST(issue_gh0305, second_del_entry_counts) {
+TEST(pair_equal_miss_gh0305, second_del_entry_counts) {
   db_remover guard;
   MDBX_env *env = open_env();
   ASSERT_NE(env, nullptr);

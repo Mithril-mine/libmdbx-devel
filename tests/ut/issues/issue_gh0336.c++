@@ -92,8 +92,8 @@ struct holder {
     char exe[MAX_PATH];
     const DWORD n = GetModuleFileNameA(nullptr, exe, MAX_PATH);
     ASSERT_TRUE(n > 0 && n < MAX_PATH) << "GetModuleFileNameA() failed: " << GetLastError();
-    std::string cmdline =
-        "\"" + std::string(exe) + "\" --gtest_filter=issue_gh0336.DISABLED_holder --gtest_also_run_disabled_tests";
+    std::string cmdline = "\"" + std::string(exe) +
+                          "\" --gtest_filter=env_delete_unused_gh0336.DISABLED_holder --gtest_also_run_disabled_tests";
     const std::string arg = std::to_string(self) + " " + std::to_string(hold_ms);
     ASSERT_TRUE(SetEnvironmentVariableA(kHolderVar, arg.c_str()));
     STARTUPINFOA si{};
@@ -139,7 +139,7 @@ struct holder {
 
 } // namespace
 
-TEST(issue_gh0336, delete_modes_for_unused_databases) {
+TEST(env_delete_unused_gh0336, delete_modes_for_unused_databases) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
@@ -206,10 +206,10 @@ TEST(issue_gh0336, delete_modes_for_unused_databases) {
 }
 
 /* The holder: opens the environment, signals "ready", waits for "stop" or the given time, closes. */
-TEST(issue_gh0336, DISABLED_holder) {
+TEST(env_delete_unused_gh0336, DISABLED_holder) {
   char arg[64];
   if (GetEnvironmentVariableA(kHolderVar, arg, sizeof(arg)) == 0)
-    GTEST_SKIP() << "run by issue_gh0336.delete_modes_for_unused_databases only";
+    GTEST_SKIP() << "run by env_delete_unused_gh0336.delete_modes_for_unused_databases only";
   unsigned long parent = 0, hold_ms = 0;
   ASSERT_EQ(sscanf(arg, "%lu %lu", &parent, &hold_ms), 2) << arg;
   const HANDLE ready = OpenEventA(EVENT_MODIFY_STATE, FALSE, event_name("ready", parent).c_str());

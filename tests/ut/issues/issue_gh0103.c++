@@ -32,7 +32,7 @@
 // parent could no longer commit and its changes were lost; page lists leaked;
 // debug builds aborted on the ro-nested assertion.
 
-TEST(issue_gh0103, nested_write_rollback_keeps_running) {
+TEST(nested_rollback_gh0103, nested_write_rollback_keeps_running) {
   const env_files_guard guard({"issue103.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

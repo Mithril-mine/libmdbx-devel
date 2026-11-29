@@ -142,7 +142,7 @@ struct child_guard {
 
 } // namespace
 
-TEST(issue_gh0328, killed_writer_does_not_block_other_processes) {
+TEST(killed_writer_recovery_gh0328, killed_writer_does_not_block_other_processes) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }

@@ -271,7 +271,7 @@ ETW, LTTng, Frida, Detours, strace, Lever и др.); возможности ра
 
 - **Гипотеза:** последовательность tail→grow→HSR→MAP_FULL корректна; после
   увеличения upper запись возобновляется; рост кратен growth_step.
-- **Пробел:** нужны сценарии пределов (частично issue_gh0023).
+- **Пробел:** нужны сценарии пределов (частично try-insert-bool-gh0023).
 - **Каналы:**
   - `MPROBE_COLLECT` на `dxb::grow` (old/new, cause) → статистика роста;
   - `MPROBE_WATCH` → факт порядка фаз (tail→grow→HSR→MAP_FULL), срабатывание HSR;
@@ -409,10 +409,10 @@ Probe-bus не требует внешних трассировщиков/биб
 
 ### 10.3. Таргеты
 
-- `extra_probes` — самопроверка in-process контроля (реестр, счётчики, arm/
-  disarm, fault, alloc-fault, mode); CTest: `ctest -R '^extra_probes$'`.
-- `extra_probes_ipc` — файловое IPC round-trip (cmd/rep); CTest:
-  `ctest -R '^extra_probes_ipc$'`.
+- `probes` — самопроверка in-process контроля (реестр, счётчики, arm/
+  disarm, fault, alloc-fault, mode); CTest: `ctest -R '^probes$'`.
+- `probes-ipc` — файловое IPC round-trip (cmd/rep); CTest:
+  `ctest -R '^probes-ipc$'`.
 
 ### 10.4. CI
 
@@ -437,16 +437,16 @@ Probe-bus не требует внешних трассировщиков/биб
 ## Глава 12. Статус внедрения (чек-лист)
 
 - [x] Документ-синтез (главы 9–12) — черновик;
-- [x] CMake: `MDBX_PROBES` (dist-cutoff), самопроверки `probes`/`probes_ipc`;
-- [x] Локальный прогон (Linux, Debug+Release): `extra_probes` PASS,
-      `extra_probes_ipc` PASS, dist-вырезка чистая (grep по dist пуст);
+- [x] CMake: `MDBX_PROBES` (dist-cutoff), самопроверки `probes`/`probes-ipc`;
+- [x] Локальный прогон (Linux, Debug+Release): `probes` PASS,
+      `probes-ipc` PASS, dist-вырезка чистая (grep по dist пуст);
 - [x] GitHub `ci-probes.yml` (linux/windows/macos) — новая клетка;
 - [ ] Решение по SourceCraft-интеграции (после пересмотра политики CI).
 
 ## Глава 13. Пилот coverage-аттестации (B68-P3, 2026-10-01)
 
-Пилотное применение probe-bus к трём тестам (`details_rkl`, `get_cached`,
-`bunches_removal`) для достижения «100% по функционалу тестов».
+Пилотное применение probe-bus к трём тестам (`rkl`, `get-cached`,
+`bunches-removal`) для достижения «100% по функционалу тестов».
 
 ### 13.1. Классификация непокрытых строк
 
@@ -482,10 +482,10 @@ Probe-bus не требует внешних трассировщиков/биб
 
 | Тест / модуль | Было | Стало | Примечания |
 | --- | --- | --- | --- |
-| `details_rkl` → rkl.c | 92.9% | **100% достижимых** (X: rkl_check bsearch-out-of-range, solid_float_low) | R/F/D/C закрыты |
-| `details_rkl` → txl.c | 89.3% | **100% достижимых** (X: txl_reserve early-return) | R/F закрыты |
-| `get_cached` → api-get-cached.c | 67.65% | **~100% детерминированно-достижимых** | defer: elev-петля (collapse), стохастика case2, X: legacy-экспорт |
-| `bunches_removal` → gc-get/gc-put.c | ~44% | in-scope функции основными ветками | defer: fault-сайты/реклайм-состояния — отдельная задача |
+| `rkl` → rkl.c | 92.9% | **100% достижимых** (X: rkl_check bsearch-out-of-range, solid_float_low) | R/F/D/C закрыты |
+| `rkl` → txl.c | 89.3% | **100% достижимых** (X: txl_reserve early-return) | R/F закрыты |
+| `get-cached` → api-get-cached.c | 67.65% | **~100% детерминированно-достижимых** | defer: elev-петля (collapse), стохастика case2, X: legacy-экспорт |
+| `bunches-removal` → gc-get/gc-put.c | ~44% | in-scope функции основными ветками | defer: fault-сайты/реклайм-состояния — отдельная задача |
 
 ### 13.5. Правила пилота (закрепляются)
 
@@ -544,7 +544,7 @@ shared-graph-memory: `proc:verification:methodology-effectiveness`,
 - **Односторонние «сталл»-детекторы в многопоточных сценариях** — ложные
   срабатывания на загруженных runner'ах; сценарий изолировать в
   fork-ребёнка со стековой диагностикой и родительским watchdog
-  (паттерн issue_gh0324/issue_gh0317);
+  (паттерн fork-mutex-child-gh0324/env-open-contention-gh0317);
 - **Литеральные формулировки фикса без сверки со смежным кодом** — «bound
   by m3->top» вместо «top+stash» (root-split-cursor-stack-shift-bound): формулировку кампании сверять
   с аналогичными местами до коммита.

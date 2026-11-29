@@ -267,7 +267,7 @@ static unsigned long dive_total(void) {
   return n_dives[0] + n_dives[1] + n_dives[2] + n_dives[3] + n_dives[4] + n_dives_exact;
 }
 
-TEST(details_scan4seq, exhaustive) {
+TEST(scan4seq, exhaustive) {
   scan4seq_reset();
   memset(scratch, 0xAA, sizeof(scratch)); /* poison: junk lanes must never be selected */
   run_exhaustive();
@@ -275,13 +275,13 @@ TEST(details_scan4seq, exhaustive) {
   EXPECT_EQ(0u, dive_total()) << "the exhaustive sweep must agree with the references";
 }
 
-TEST(details_scan4seq, longseq) {
+TEST(scan4seq, longseq) {
   scan4seq_reset();
   run_longseq();
   EXPECT_EQ(0u, dive_total()) << "the long-sequence spot checks must agree with the references";
 }
 
-TEST(details_scan4seq, exact_long) {
+TEST(scan4seq, exact_long) {
   scan4seq_reset();
   run_exact_long();
   EXPECT_EQ(0u, dive_total()) << "the exact-length long checks must agree with the references";

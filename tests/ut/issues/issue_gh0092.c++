@@ -33,7 +33,7 @@
 // now refuses to commit()/abort() a parent while a child is live, like
 // checkpoint() already does.
 
-TEST(issue_gh0092, commit_abort_with_live_child_is_rejected) {
+TEST(nested_child_refusal_gh0092, commit_abort_with_live_child_is_rejected) {
   const env_files_guard guard({"issue92.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

@@ -20,7 +20,7 @@
 
 #include <utility>
 
-TEST(issue_gh0024, all) {
+TEST(buffer_move_assign_gh0024, all) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

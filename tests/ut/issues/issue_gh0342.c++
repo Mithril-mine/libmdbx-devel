@@ -80,7 +80,7 @@ uint64_t spill_count(MDBX_env *env, MDBX_txn *txn) {
 
 } // namespace
 
-TEST(issue_gh0342, grandchild_finds_pages_spilled_for_the_child) {
+TEST(nested_spill_lookup_gh0342, grandchild_finds_pages_spilled_for_the_child) {
   const env_files_guard guard({"issue342.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

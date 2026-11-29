@@ -75,7 +75,7 @@ std::string alt_lck_path() { return std::string("issue345.lck"); }
 
 } // namespace
 
-TEST(issue_gh0345, just_delete_both_files) {
+TEST(env_delete_orphan_gh0345, just_delete_both_files) {
   remove_both();
   make_db();
   EXPECT_EQ(mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE), MDBX_SUCCESS);
@@ -83,14 +83,14 @@ TEST(issue_gh0345, just_delete_both_files) {
   remove_both();
 }
 
-TEST(issue_gh0345, just_delete_nothing) {
+TEST(env_delete_orphan_gh0345, just_delete_nothing) {
   remove_both();
   EXPECT_EQ(mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE), MDBX_RESULT_TRUE);
   EXPECT_FALSE(lck_exists());
 }
 
 /* The defect itself: the data file is gone, its lock file is not. */
-TEST(issue_gh0345, just_delete_orphan_lock) {
+TEST(env_delete_orphan_gh0345, just_delete_orphan_lock) {
   remove_both();
   make_db();
   ASSERT_EQ(std::remove(kDb), 0);
@@ -103,7 +103,7 @@ TEST(issue_gh0345, just_delete_orphan_lock) {
 /* An orphan data-file lock next to an alternative lock file: the delete must
    report MDBX_DUPLICATED_LCK and keep both the orphan `-lck` and the
    alternative lock file, not purge the orphan despite the alternative. */
-TEST(issue_gh0345, orphan_lock_with_alternative_lck) {
+TEST(env_delete_orphan_gh0345, orphan_lock_with_alternative_lck) {
   remove_both();
   const std::string alt = alt_lck_path();
   std::remove(alt.c_str());
@@ -120,7 +120,7 @@ TEST(issue_gh0345, orphan_lock_with_alternative_lck) {
   remove_both();
 }
 
-TEST(issue_gh0345, unrelated_lock_file_untouched) {
+TEST(env_delete_orphan_gh0345, unrelated_lock_file_untouched) {
   remove_both();
   const std::string alt = alt_lck_path();
   FILE *f = fopen(alt.c_str(), "wb");
@@ -134,7 +134,7 @@ TEST(issue_gh0345, unrelated_lock_file_untouched) {
 }
 
 /* Missing paths of other shapes are still "nothing found". */
-TEST(issue_gh0345, missing_paths) {
+TEST(env_delete_orphan_gh0345, missing_paths) {
 #ifdef _WIN32
   static const char *const shapes[] = {"missing\\", "missing\\.", "m1\\m2\\.."};
   const char sep = '\\';
@@ -148,7 +148,7 @@ TEST(issue_gh0345, missing_paths) {
   }
 }
 
-TEST(issue_gh0345, ensure_unused_orphan_lock) {
+TEST(env_delete_orphan_gh0345, ensure_unused_orphan_lock) {
   remove_both();
   make_db();
   ASSERT_EQ(std::remove(kDb), 0);
@@ -173,7 +173,7 @@ static bool wait_byte(int fd, char *out) {
    refuse with an error and keep the files: both present (control) and with the
    data file unlinked under the live environment (only its lock file left).
    The fork() handshake below uses timeouts: no failure may hang the test. */
-TEST(issue_gh0345, ensure_unused_in_use) {
+TEST(env_delete_orphan_gh0345, ensure_unused_in_use) {
   for (int unlink_data = 0; unlink_data < 2; ++unlink_data) {
     remove_both();
     make_db();
