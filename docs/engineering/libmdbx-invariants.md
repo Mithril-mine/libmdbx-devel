@@ -103,19 +103,24 @@ page state machine, GC/читатели, курсорная машина) — в
 состояния и правило «одного сравнения» fastpath/slowpath — в комментарии
 перед `enum cursor_state` в `src/cursor.h` (зафиксировано `STATIC_ASSERT`).
 
-**Опорная таблица исходов** (аудит 2026-11, `MDBX_DUPSORT`):
+**Опорная таблица исходов** (синхронизирована с измерением
+[_cursor-mechanics.md_](cursor-mechanics.md) §5, `MDBX_DUPSORT`; состояния
+`Xa`/`Xb`/`Xv` определены там же, §4):
 
 | Команда | Неудачный исход | Состояние | `GET_CURRENT` | `del` |
 |---|---|---|---|---|
-| `SET`/`SET_KEY` absent | `MDBX_NOTFOUND` | всё запрещено | `ENODATA` | `ENODATA` |
-| `GET_BOTH`/`GET_BOTH_RANGE` miss | `MDBX_NOTFOUND` | всё запрещено | `ENODATA` | `ENODATA` |
-| `SET_RANGE`/`UPPERBOUND`/`LOWERBOUND` past-end | `NOTFOUND`/`RESULT_TRUE` | `z_eof_soft` на последней строке таблицы | читает последнюю строку | `ENODATA` |
-| `TO_KEY_EQUAL` miss | `MDBX_NOTFOUND` | `z_eof_soft` на последней строке таблицы | читает последнюю строку | удаляет её |
-| `TO_PAIR_EQUAL`/`TO_EXACT_KEY_VALUE_EQUAL` miss | `MDBX_NOTFOUND` | единое past-the-tail внутреннего курсора | `NOTFOUND` | `ENODATA` |
+| `SET`/`SET_KEY` absent (есть больший) | `MDBX_NOTFOUND` | `H` (hollow, стек тёплый) | `ENODATA` | `ENODATA` |
+| `SET`/`SET_KEY` absent (за концом) | `MDBX_NOTFOUND` | `Xa`/`Xb` по классу якоря | `NOTFOUND` / читает последнюю | `Xb`: удаляет последнюю |
+| `GET_BOTH` miss (мультиключ) | `MDBX_NOTFOUND` | `H` | `ENODATA` | `ENODATA` |
+| `GET_BOTH_RANGE` miss (значение не найдено) | `MDBX_NOTFOUND` | `H` | `ENODATA` | `ENODATA` |
+| `SET_RANGE`/`UPPERBOUND`/`LOWERBOUND` past-end | `NOTFOUND`/`RESULT_TRUE` | `Xa` (якорь на правом листе) / `Xb` (без якоря, чужой лист) | `NOTFOUND` (`Xa`) / читает последнюю (`Xb`) | `Xb`: удаляет последнюю; `Xa`: `ENODATA` |
+| `TO_KEY_EQUAL` miss | `MDBX_NOTFOUND` | `R` на соседнем большем ключе (натяжение с R3 — [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674)) | читает его | удаляет его |
+| `TO_PAIR_EQUAL`/`TO_EXACT_KEY_VALUE_EQUAL` miss | `MDBX_NOTFOUND` | единое past-the-tail внутреннего курсора (`Vx`) | `NOTFOUND` | `ENODATA` |
 | `TO_PAIR_GREATER/LESSER_*` miss | `MDBX_SUCCESS` | соседняя запись | читает её | удаляет её |
 
-Любое изменение таблицы исходов — с прогоном позиционного аудита и обновлением
-золотых/регрессионных тестов.
+Любое изменение таблицы исходов — с прогоном позиционного аудита, обновлением
+inline golden-дайджестов фаз измерителя `mechanics-measure` и таблиц
+[cursor-mechanics.md](cursor-mechanics.md) §5.
 
 ## 6. Модульные риски (matrix HIGH/MED/LOW)
 

@@ -842,6 +842,12 @@ else()
         add_gtest_unit(t_cxx-txn transcoders-matrix SUITE ut_transcoders_matrix LABELS "ut;ut.cxx")
         add_gtest_unit(t_cursor-ops cursor-api SUITE cursor_api LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav multi-page-nav SUITE ut_multi_page_nav LABELS "ut;ut.cursor")
+        # standalone, not merged into t_cursor-ops/t_cursor-nav: the measuring
+        # harness must be runnable in isolation to reproduce the CM| log and to
+        # re-pin the committed golden phase digests (docs/engineering/
+        # cursor-mechanics.md §9)
+        add_ut(mechanics-measure SOURCE ut/cursor/mechanics-measure.c++)
+        set_tests_properties(mechanics-measure PROPERTIES LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav key-comparators SUITE ut_key_comparators LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav foliage-nav SUITE ut_foliage_nav LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav foliage-dupfix SUITE ut_foliage_dupfix LABELS "ut;ut.cursor")
