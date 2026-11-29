@@ -711,7 +711,9 @@ else()
           # MDBX_BUNCHES_SEED; probe_prepare always fills to >=42 entries and
           # deeper B-trees add no extra line coverage). No full variant needed.
           ENVIRONMENT "MDBX_BUNCHES_DEEP=1")
-        add_ut(get-cached SOURCE ut/api/get_cached.c++)
+        add_ut(get-cached SOURCE ut/api/get-cached/get-cached.c++ ut/api/get-cached/trivia.c++
+                        ut/api/get-cached/stairway.c++ ut/api/get-cached/multithread.c++
+                        ut/api/get-cached/error-paths.c++)
         if(MDBX_PROBES)
           # C++ test TUs (public mdbx.h++) do not see the internal config-cmake.h
           # define; propagate MDBX_PROBES for the probe-bus guards (probe-ctl.h++,
