@@ -89,7 +89,7 @@ static bool check_eq(uint64_t v, uint64_t expect, const char *fn, unsigned line)
 #define CHECK_FALSE(T) CHECK_BOOL(T, false)
 #define CHECK_EQ(T, EXPECT) check_eq((T), (EXPECT), __func__, __LINE__)
 
-TEST(details_rkl, trivia) {
+TEST(rkl, trivia) {
   tst_reset();
   size_t couple_size = 0;
   unsigned word_bits = 0;
@@ -326,7 +326,7 @@ static unsigned getenv_uint(const char *name, unsigned fallback) {
   return (unsigned)parsed;
 }
 
-TEST(details_rkl, stochastic) {
+TEST(rkl, stochastic) {
   tst_reset();
   prng_state = (uint64_t)time(nullptr);
   printf("prng-seed %" PRIu64 "\n", prng_state);
@@ -515,7 +515,7 @@ static size_t prng_word(void) {
  * подробандивает редко или вообще не задевает (mdbx_tst_rkl_merge/destructive_merge,
  * mdbx_tst_rkl_find, mdbx_tst_rkl_reserve, resize-shrink, ENOMEM-path, mdbx_tst_rkl_check error-branches).
  * Быстрые — выполняются всегда; полный набор — под управлением MDBX_RKL_EDGES. */
-TEST(details_rkl, edge_cases_full) {
+TEST(rkl, edge_cases_full) {
   tst_reset();
   if (getenv_uint("MDBX_RKL_EDGES", 1) == 0) {
     GTEST_SKIP() << "SKIPPED by MDBX_RKL_EDGES";
@@ -587,7 +587,7 @@ TEST(details_rkl, edge_cases_full) {
 }
 
 /* Базовый набор edge-кейсов: дёшево, выполняется всегда. */
-TEST(details_rkl, edge_cases_basic) {
+TEST(rkl, edge_cases_basic) {
   tst_reset();
   MDBX_tst_rkl_t a;
 
@@ -616,7 +616,7 @@ TEST(details_rkl, edge_cases_basic) {
 
 /* Дополнительные edge-кейсы (группа B): rare paths, добивают хвостовые ветки
  * find/merge/push/hole и destructive_move с внешним буфером. */
-TEST(details_rkl, edge_cases_full2) {
+TEST(rkl, edge_cases_full2) {
   tst_reset();
   if (getenv_uint("MDBX_RKL_EDGES", 1) == 0) {
     GTEST_SKIP() << "SKIPPED by MDBX_RKL_EDGES";
@@ -745,7 +745,7 @@ TEST(details_rkl, edge_cases_full2) {
   mdbx_tst_rkl_destroy(&a);
 }
 
-TEST(details_rkl, stochastic_hole) {
+TEST(rkl, stochastic_hole) {
   tst_reset();
   prng_state = (uint64_t)time(nullptr);
   const size_t hole_probes = getenv_uint("MDBX_RKL_HOLE_PROBES", 24 * 24 * 24);
@@ -805,7 +805,7 @@ static tst_probe_env_setup tst_probe_env_setup_instance;
 
 /* Классы непокрытых веток rkl.c/txl.c (инвентарь: docs/engineering/
  * coverage-pilot-inventory.md). Каждый кейс изолирован (arm/disarm/reset). */
-TEST(details_rkl, edge_cases_probes) {
+TEST(rkl, edge_cases_probes) {
   tst_reset();
   if (!mdbx_tst_probes_active()) {
     GTEST_SKIP() << "the probe-bus is not compiled in: these cases cannot work";

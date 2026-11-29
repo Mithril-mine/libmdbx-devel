@@ -93,7 +93,7 @@ static intptr_t stress_upper_size() {
 // B-trees are reached with far fewer items, and the pagesize axis itself is
 // exercised).
 namespace {
-class DupfixMultiple : public ::testing::TestWithParam<intptr_t> {
+class dupfix_multiple : public ::testing::TestWithParam<intptr_t> {
 protected:
   std::string dbname;
   mdbx::env_managed env;
@@ -145,7 +145,7 @@ protected:
 
 //--------------------------------------------------------------------------------------------------------------
 
-TEST_P(DupfixMultiple, ordering) {
+TEST_P(dupfix_multiple, ordering) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -203,7 +203,7 @@ TEST_P(DupfixMultiple, ordering) {
 
 //--------------------------------------------------------------------------------------------------------------
 
-TEST_P(DupfixMultiple, batch_read) {
+TEST_P(dupfix_multiple, batch_read) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -290,7 +290,7 @@ TEST_P(DupfixMultiple, batch_read) {
 
 //--------------------------------------------------------------------------------------------------------------
 
-TEST_P(DupfixMultiple, multiple_put) {
+TEST_P(dupfix_multiple, multiple_put) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -388,7 +388,7 @@ TEST_P(DupfixMultiple, multiple_put) {
 
 //--------------------------------------------------------------------------------------------------------------
 
-TEST_P(DupfixMultiple, erase_and_conversion) {
+TEST_P(dupfix_multiple, erase_and_conversion) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -458,7 +458,7 @@ TEST_P(DupfixMultiple, erase_and_conversion) {
 
 //--------------------------------------------------------------------------------------------------------------
 
-TEST_P(DupfixMultiple, stress_model) {
+TEST_P(dupfix_multiple, stress_model) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -579,7 +579,7 @@ static size_t probe_hits(const char *tag) {
 
 /* Self-asserted coverage: every watched dupfix/multiple branch of the engine
  * must be hit by the scenario above (the probe-bus WATCH channel). */
-TEST_P(DupfixMultiple, probe_watch) {
+TEST_P(dupfix_multiple, probe_watch) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -640,7 +640,7 @@ TEST_P(DupfixMultiple, probe_watch) {
 
 //--------------------------------------------------------------------------------------------------------------
 
-INSTANTIATE_TEST_SUITE_P(pagesize, DupfixMultiple, ::testing::Values(0, 512),
+INSTANTIATE_TEST_SUITE_P(pagesize, dupfix_multiple, ::testing::Values(0, 512),
                          [](const ::testing::TestParamInfo<intptr_t> &info) {
                            return info.param ? "ps" + std::to_string(info.param) : std::string("default");
                          });

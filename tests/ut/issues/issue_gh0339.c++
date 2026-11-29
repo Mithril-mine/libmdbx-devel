@@ -36,7 +36,7 @@ constexpr long kTenPercent = 10;
 
 } // namespace
 
-TEST(issue_gh0339, sanity) {
+TEST(sysraminfo_memunit_gh0339, sanity) {
   intptr_t page_size = -1, total_pages = -1, avail_pages = -1;
   ASSERT_EQ(mdbx_get_sysraminfo(&page_size, &total_pages, &avail_pages), MDBX_SUCCESS);
   EXPECT_GT(page_size, 0);
@@ -46,7 +46,7 @@ TEST(issue_gh0339, sanity) {
   EXPECT_LE(avail_pages, total_pages);
 }
 
-TEST(issue_gh0339, partial_outputs) {
+TEST(sysraminfo_memunit_gh0339, partial_outputs) {
   intptr_t page_size = -1, total_pages = -1, avail_pages = -1;
   ASSERT_EQ(mdbx_get_sysraminfo(&page_size, nullptr, nullptr), MDBX_SUCCESS);
   EXPECT_GT(page_size, 0);
@@ -61,7 +61,7 @@ TEST(issue_gh0339, partial_outputs) {
    from /proc/meminfo independently of sysinfo(). Not all POSIX systems provide
    _SC_PHYS_PAGES (e.g. macOS does not). */
 #if defined(_SC_PHYS_PAGES)
-TEST(issue_gh0339, total_crosscheck) {
+TEST(sysraminfo_memunit_gh0339, total_crosscheck) {
   const long phys_pages = sysconf(_SC_PHYS_PAGES);
   ASSERT_GT(phys_pages, 0);
   intptr_t page_size = -1, total_pages = -1;

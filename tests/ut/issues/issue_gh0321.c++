@@ -100,7 +100,7 @@ ssize_t __wrap_pwritev64(int fd, const struct iovec *iov, int count, off_t offse
 }
 } /* extern "C" */
 
-TEST(issue_gh0321, commit_reports_write_error_without_heap_corruption) {
+TEST(commit_write_error_gh0321, commit_reports_write_error_without_heap_corruption) {
 #if !defined(MDBX_TEST_PWRITE_WRAP)
   GTEST_SKIP() << "SKIPPED: the GNU ld --wrap feature is unavailable on this platform/linker";
 #else

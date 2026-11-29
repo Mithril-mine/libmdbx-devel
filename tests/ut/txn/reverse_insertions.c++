@@ -139,7 +139,7 @@ static void logger_nofmt(MDBX_log_level_t loglevel, const char *function, int li
   fflush(stdout);
 }
 
-TEST(ut_reverse_insertions, all) {
+TEST(reverse_insertions, all) {
   const env_files_guard guard({"test-revins"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

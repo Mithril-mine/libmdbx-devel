@@ -1389,7 +1389,7 @@ static std::string cached_db_name() {
   return (name && *name) ? std::string(name) : std::string("test-get-cached");
 }
 
-TEST(ut_get_cached, all) {
+TEST(get_cached, all) {
   const env_files_guard guard({cached_db_name().c_str()});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

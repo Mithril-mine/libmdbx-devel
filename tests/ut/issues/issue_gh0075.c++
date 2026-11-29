@@ -156,7 +156,7 @@ static constexpr size_t tall_item_count = 200;
 /* 5 64-byte items fit in a single leaf page: height == 1, branch_pages == 0. */
 static constexpr size_t shallow_item_count = 5;
 
-TEST(issue_gh0075, zero_leaf_pages_rejected) {
+TEST(estimate_zero_pages_gh0075, zero_leaf_pages_rejected) {
   const env_files_guard guard(
       {"issue75-leaf.mdbx", "issue75-height.mdbx", "issue75-branch.mdbx", "issue75-branchspur.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
@@ -170,7 +170,7 @@ TEST(issue_gh0075, zero_leaf_pages_rejected) {
   mdbx::env::remove(testdb);
 }
 
-TEST(issue_gh0075, zero_height_with_valid_root_rejected) {
+TEST(estimate_zero_pages_gh0075, zero_height_with_valid_root_rejected) {
   const env_files_guard guard(
       {"issue75-leaf.mdbx", "issue75-height.mdbx", "issue75-branch.mdbx", "issue75-branchspur.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
@@ -184,7 +184,7 @@ TEST(issue_gh0075, zero_height_with_valid_root_rejected) {
   mdbx::env::remove(testdb);
 }
 
-TEST(issue_gh0075, zero_branch_pages_tall_tree_rejected) {
+TEST(estimate_zero_pages_gh0075, zero_branch_pages_tall_tree_rejected) {
   const env_files_guard guard(
       {"issue75-leaf.mdbx", "issue75-height.mdbx", "issue75-branch.mdbx", "issue75-branchspur.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
@@ -198,7 +198,7 @@ TEST(issue_gh0075, zero_branch_pages_tall_tree_rejected) {
   mdbx::env::remove(testdb);
 }
 
-TEST(issue_gh0075, spurious_branch_pages_shallow_tree_rejected) {
+TEST(estimate_zero_pages_gh0075, spurious_branch_pages_shallow_tree_rejected) {
   const env_files_guard guard(
       {"issue75-leaf.mdbx", "issue75-height.mdbx", "issue75-branch.mdbx", "issue75-branchspur.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {

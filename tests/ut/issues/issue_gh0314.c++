@@ -140,7 +140,7 @@ int run_chk(MDBX_env *env, MDBX_chk_severity_t verbosity, int at) {
 
 } // namespace
 
-TEST(issue_gh0314, chk_survives_a_failing_callback) {
+TEST(chk_callback_error_gh0314, chk_survives_a_failing_callback) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -189,7 +189,7 @@ TEST(issue_gh0314, chk_survives_a_failing_callback) {
 /* Declining (MDBX_RESULT_TRUE from scope_push) any of the scopes, in turn:
  * mdbx_env_chk() must report MDBX_PROBLEM, account the refusal as a problem,
  * keep the entered/left scopes balanced and produce no phantom issues. */
-TEST(issue_gh0314, chk_accounts_a_declined_scope) {
+TEST(chk_callback_error_gh0314, chk_accounts_a_declined_scope) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -231,7 +231,7 @@ TEST(issue_gh0314, chk_accounts_a_declined_scope) {
 
 /* Declining the GC-scope: without the GC data the used/GC pages mismatch
  * checks must be skipped (no phantom issues), the refusal must be accounted. */
-TEST(issue_gh0314, chk_declined_gc_scope_has_no_phantom_problems) {
+TEST(chk_callback_error_gh0314, chk_declined_gc_scope_has_no_phantom_problems) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -268,7 +268,7 @@ TEST(issue_gh0314, chk_declined_gc_scope_has_no_phantom_problems) {
 
 /* Declining the B-Trees traversal scope: the GC and KV stages must be skipped
  * (the tree_problems seeding), with the refusal accounted. */
-TEST(issue_gh0314, chk_declined_tree_scope_skips_gc_and_kv) {
+TEST(chk_callback_error_gh0314, chk_declined_tree_scope_skips_gc_and_kv) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -292,7 +292,7 @@ TEST(issue_gh0314, chk_declined_tree_scope_skips_gc_and_kv) {
 /* Declining the meta-scope: without the meta data none of the checks could be
  * performed, so the check must stop with MDBX_PROBLEM (no cascade of issues
  * from the sections operating on absent data). */
-TEST(issue_gh0314, chk_declined_meta_scope_stops_the_check) {
+TEST(chk_callback_error_gh0314, chk_declined_meta_scope_stops_the_check) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

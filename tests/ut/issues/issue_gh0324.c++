@@ -134,7 +134,7 @@ bool child_exits(pid_t pid, int &status) {
 
 } // namespace
 
-TEST(issue_gh0324, fork_while_another_thread_opens_and_closes) {
+TEST(fork_mutex_child_gh0324, fork_while_another_thread_opens_and_closes) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
@@ -323,7 +323,7 @@ int join_scenario() {
 /* The fork handler must not wait for debug_lock while it holds rthc_mutex: a logger callback (which runs under
  * debug_lock) joins a thread that used libmdbx, whose exit needs rthc_mutex, while a third thread forks. Run in a
  * child process, which counts as deadlocked after 15 seconds. */
-TEST(issue_gh0324, fork_while_a_logger_joins_a_thread) {
+TEST(fork_mutex_child_gh0324, fork_while_a_logger_joins_a_thread) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }

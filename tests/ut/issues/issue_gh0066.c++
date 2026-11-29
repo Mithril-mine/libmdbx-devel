@@ -51,7 +51,7 @@ static uint64_t decode_key(const slice &key) {
   return k;
 }
 
-TEST(issue_gh0066, append_builds_ordered_tree) {
+TEST(append_positioning_gh0066, append_builds_ordered_tree) {
   const env_files_guard guard({"issue66.mdbx", "issue66b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -117,7 +117,7 @@ TEST(issue_gh0066, append_builds_ordered_tree) {
   mdbx::env::remove(testdb);
 }
 
-TEST(issue_gh0066, append_to_empty_and_exact_match) {
+TEST(append_positioning_gh0066, append_to_empty_and_exact_match) {
   const env_files_guard guard({"issue66.mdbx", "issue66b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

@@ -128,9 +128,9 @@
   health.json). TASK-38 расширит до событий + уведомлений.
 - Failure → диагностика: какой job, категория (compile/test/lint/infra/deps),
   связь с коммитом, история (flaky?).
-- Известные флайки: ARM64 `smoke_t1_hill`/`smoke_sp_nested` (TASK-31) — НЕ
+- Известные флайки: ARM64 `smoke-t1-hill`/`smoke-sp-nested` (TASK-31) — НЕ
   перезапускать вслепую: классифицировать, исключать/чинить адресно. macOS
-  `smoke_fault` больше не в списке: watchdog-поток оверлорда покрывает фазу
+  `smoke-fault` больше не в списке: watchdog-поток оверлорда покрывает фазу
   setup/barrier (TASK-43), тест возвращён в full-scope.
 - Эскалация: main/devel красный >15 мин → координатор; 3+ падений одного теста
   за неделю → issue с меткой flaky.

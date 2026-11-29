@@ -143,7 +143,7 @@ void rewrite_boot() {
 
 } // namespace
 
-TEST(issue_gh0182, preopen_modes_weak_checkpoint) {
+TEST(weak_checkpoint_open_gh0182, preopen_modes_weak_checkpoint) {
   const env_files_guard guard({"issue182.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -181,7 +181,7 @@ TEST(issue_gh0182, preopen_modes_weak_checkpoint) {
   EXPECT_GT(info.mi_recent_txnid, 0u) << "the weak same-boot checkpoint txid must be reported";
 }
 
-TEST(issue_gh0182, readonly_open_weak_checkpoint_reports_recovery_needed) {
+TEST(weak_checkpoint_open_gh0182, readonly_open_weak_checkpoint_reports_recovery_needed) {
   const env_files_guard guard({"issue182.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -202,7 +202,7 @@ TEST(issue_gh0182, readonly_open_weak_checkpoint_reports_recovery_needed) {
   EXPECT_EQ(MDBX_WANNA_RECOVERY, rc) << "read-only open must refuse and require recovery";
 }
 
-TEST(issue_gh0182, readonly_open_other_boot_rolls_back_and_succeeds) {
+TEST(weak_checkpoint_open_gh0182, readonly_open_other_boot_rolls_back_and_succeeds) {
   const env_files_guard guard({"issue182.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -277,7 +277,7 @@ TEST(issue_gh0182, readonly_open_other_boot_rolls_back_and_succeeds) {
   EXPECT_EQ(MDBX_SUCCESS, mdbx_preopen_snapinfo(kTestPath, &info, sizeof(info)));
 }
 
-TEST(issue_gh0182, writable_open_same_boot_promotes_weak_to_steady) {
+TEST(weak_checkpoint_open_gh0182, writable_open_same_boot_promotes_weak_to_steady) {
   const env_files_guard guard({"issue182.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -310,7 +310,7 @@ TEST(issue_gh0182, writable_open_same_boot_promotes_weak_to_steady) {
  * must never silently roll back to the older steady checkpoint. They drive
  * the probe-bus fault injection through the testing API and self-skip when
  * the build has no probes compiled in. */
-TEST(issue_gh0182, lckless_ro_exclusive_weak_requires_recovery) {
+TEST(weak_checkpoint_open_gh0182, lckless_ro_exclusive_weak_requires_recovery) {
 #ifdef _WIN32
   /* The probe-injected without-lck mode on Windows leaves the datafile
    * mapped at teardown (error 32 on the guard's delete) and the
@@ -360,7 +360,7 @@ TEST(issue_gh0182, lckless_ro_exclusive_weak_requires_recovery) {
   ASSERT_EQ(0, mdbx_tst_probe_ctl("fault lck_setup_eacces none", reply, sizeof reply));
 }
 
-TEST(issue_gh0182, lckless_ro_weak_never_rolls_back_to_older_steady) {
+TEST(weak_checkpoint_open_gh0182, lckless_ro_weak_never_rolls_back_to_older_steady) {
 #ifdef _WIN32
   GTEST_SKIP() << "the injected lckless scenarios are POSIX-flavored";
 #endif

@@ -61,7 +61,7 @@ uint64_t grow_mapping(MDBX_env *env, MDBX_txn *txn, MDBX_dbi dbi, std::vector<ch
 
 } // namespace
 
-TEST(issue_gh0592, stale_grow_request_keeps_the_mapping) {
+TEST(stale_grow_request_gh0592, stale_grow_request_keeps_the_mapping) {
   const env_files_guard guard({kPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

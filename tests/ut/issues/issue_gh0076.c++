@@ -142,7 +142,7 @@ static bool patch_first_gc_record(std::vector<uint8_t> &buf, size_t pagesize, ui
   return true;
 }
 
-TEST(issue_gh0076, chk_survives_over_limit_gc_count) {
+TEST(gc_count_clamp_gh0076, chk_survives_over_limit_gc_count) {
   const env_files_guard guard({"issue76.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

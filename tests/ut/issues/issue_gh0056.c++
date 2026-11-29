@@ -30,7 +30,7 @@
 // the same DBI then walked the cursor list into the dead stack frame: hang on
 // Linux -O2 (self-referential next), stack-use-after-return/access-violation
 // under (address)sanitizers, or silently corrupted state on other layouts.
-TEST(issue_gh0056, aliased_old_new_buffers) {
+TEST(replace_alias_cursor_gh0056, aliased_old_new_buffers) {
   const env_files_guard guard({"issue56.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

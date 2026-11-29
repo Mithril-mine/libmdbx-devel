@@ -88,18 +88,18 @@ void fill(const char *path, int a_values, int a_len, int b_values, int b_len, MD
 /* A single key: after the deletion of its last multi-value the second delete
  * has no next record to settle on, so it must report MDBX_ENODATA and keep
  * the remaining values intact. */
-TEST(issue_gh0301, second_delete_single_key) {
+TEST(repeated_delete_tail_gh0301, second_delete_single_key) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
   }
-  const env_files_guard guard{"issue_gh0301-one.mdbx"};
+  const env_files_guard guard{"repeated_delete_tail_gh0301-one.mdbx"};
   MDBX_env *env = nullptr;
   MDBX_txn *txn = nullptr;
   MDBX_dbi dbi;
   env_handle_guard env_g{&env};
   txn_handle_guard txn_g{&txn};
-  fill("issue_gh0301-one.mdbx", 3, 20, 0, 0, &env, &dbi);
+  fill("repeated_delete_tail_gh0301-one.mdbx", 3, 20, 0, 0, &env, &dbi);
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
   MDBX_cursor *cursor = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
@@ -121,18 +121,18 @@ TEST(issue_gh0301, second_delete_single_key) {
 
 /* Two keys: the second delete settles on the next key and removes its first
  * (only) value, while the target key keeps the rest of its own values. */
-TEST(issue_gh0301, second_delete_advances_to_next_key) {
+TEST(repeated_delete_tail_gh0301, second_delete_advances_to_next_key) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
   }
-  const env_files_guard guard{"issue_gh0301-two.mdbx"};
+  const env_files_guard guard{"repeated_delete_tail_gh0301-two.mdbx"};
   MDBX_env *env = nullptr;
   MDBX_txn *txn = nullptr;
   MDBX_dbi dbi;
   env_handle_guard env_g{&env};
   txn_handle_guard txn_g{&txn};
-  fill("issue_gh0301-two.mdbx", 3, 20, 1, 20, &env, &dbi);
+  fill("repeated_delete_tail_gh0301-two.mdbx", 3, 20, 1, 20, &env, &dbi);
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
   MDBX_cursor *cursor = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
@@ -156,18 +156,18 @@ TEST(issue_gh0301, second_delete_advances_to_next_key) {
 
 /* MDBX_GET_CURRENT and MDBX_NEXT must return the same record after the
  * deletion of the last multi-value (mdbx.h promises them to agree). */
-TEST(issue_gh0301, get_current_matches_next_after_last_dup_delete) {
+TEST(repeated_delete_tail_gh0301, get_current_matches_next_after_last_dup_delete) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
   }
-  const env_files_guard guard{"issue_gh0301-gc.mdbx"};
+  const env_files_guard guard{"repeated_delete_tail_gh0301-gc.mdbx"};
   MDBX_env *env = nullptr;
   MDBX_txn *txn = nullptr;
   MDBX_dbi dbi;
   env_handle_guard env_g{&env};
   txn_handle_guard txn_g{&txn};
-  fill("issue_gh0301-gc.mdbx", 2, 20, 1, 20, &env, &dbi);
+  fill("repeated_delete_tail_gh0301-gc.mdbx", 2, 20, 1, 20, &env, &dbi);
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
   MDBX_cursor *cursor = nullptr, *clone = mdbx_cursor_create(nullptr);
   ASSERT_NE(nullptr, clone);
@@ -195,7 +195,7 @@ TEST(issue_gh0301, get_current_matches_next_after_last_dup_delete) {
 /* Crash-only smoke for the shapes of the report with many values per key:
  * the double delete must not corrupt memory nor crash, whatever the
  * (independently tracked, see #388) value-loss defect family does. */
-TEST(issue_gh0301, no_crash_on_heavy_shapes) {
+TEST(repeated_delete_tail_gh0301, no_crash_on_heavy_shapes) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -205,8 +205,8 @@ TEST(issue_gh0301, no_crash_on_heavy_shapes) {
   } shapes[] = {{200, 100, 200, 100}, {3, 20, 200, 100}, {200, 100, 1, 20}, {200, 100, 3, 20}};
   for (const auto &shape : shapes) {
     char path[64];
-    snprintf(path, sizeof(path), "issue_gh0301-h%dx%dx%dx%d.mdbx", shape.a_values, shape.a_len, shape.b_values,
-             shape.b_len);
+    snprintf(path, sizeof(path), "repeated_delete_tail_gh0301-h%dx%dx%dx%d.mdbx", shape.a_values, shape.a_len,
+             shape.b_values, shape.b_len);
     const env_files_guard guard{path};
     MDBX_env *env = nullptr;
     MDBX_txn *txn = nullptr;

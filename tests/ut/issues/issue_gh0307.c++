@@ -109,7 +109,7 @@ void verify_names(const std::string &db) {
       << "the aborted rename must not persist the new name";
 }
 
-TEST(issue_gh0307, top_level_rename_abort) {
+TEST(rename_abort_restore_gh0307, top_level_rename_abort) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -138,7 +138,7 @@ TEST(issue_gh0307, top_level_rename_abort) {
   verify_names(db);
 }
 
-TEST(issue_gh0307, nested_rename_abort_parent_commit) {
+TEST(rename_abort_restore_gh0307, nested_rename_abort_parent_commit) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -167,7 +167,7 @@ TEST(issue_gh0307, nested_rename_abort_parent_commit) {
   verify_names(db);
 }
 
-TEST(issue_gh0307, rename_commit_is_unchanged) {
+TEST(rename_abort_restore_gh0307, rename_commit_is_unchanged) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -213,7 +213,7 @@ void verify_two_names(const std::string &db, const char *present, const char *ab
       << "the absent name must not resolve after the aborted renames";
 }
 
-TEST(issue_gh0307, top_level_double_rename_abort) {
+TEST(rename_abort_restore_gh0307, top_level_double_rename_abort) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -240,7 +240,7 @@ TEST(issue_gh0307, top_level_double_rename_abort) {
   verify_two_names(db, "t", "v");
 }
 
-TEST(issue_gh0307, nested_rename_commit_parent_abort) {
+TEST(rename_abort_restore_gh0307, nested_rename_commit_parent_abort) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -269,7 +269,7 @@ TEST(issue_gh0307, nested_rename_commit_parent_abort) {
   verify_two_names(db, "t", "u");
 }
 
-TEST(issue_gh0307, create_rename_abort_recreate) {
+TEST(rename_abort_restore_gh0307, create_rename_abort_recreate) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -372,7 +372,7 @@ static void drop_in_nested_scenario(const std::string &db, bool parent_commit) {
   mdbx_txn_abort(txn.release());
 }
 
-TEST(issue_gh0307, pp7_nested_drop_commit_then_parent_commit) {
+TEST(rename_abort_restore_gh0307, pp7_nested_drop_commit_then_parent_commit) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -382,7 +382,7 @@ TEST(issue_gh0307, pp7_nested_drop_commit_then_parent_commit) {
   drop_in_nested_scenario(db, true);
 }
 
-TEST(issue_gh0307, pp8_nested_drop_commit_then_parent_abort) {
+TEST(rename_abort_restore_gh0307, pp8_nested_drop_commit_then_parent_abort) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -396,7 +396,7 @@ TEST(issue_gh0307, pp8_nested_drop_commit_then_parent_abort) {
  * dbi_update(nested, true) в nested_join() разряжает и SLAIN-слот, и
  * undo-цепочку (передачей родителю); затем abort родителя откатывает
  * и переименование (undo применяется), и удаление (tree rollback). */
-TEST(issue_gh0307, pp9_nested_drop_and_rename_commit_parent_abort) {
+TEST(rename_abort_restore_gh0307, pp9_nested_drop_and_rename_commit_parent_abort) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

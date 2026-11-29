@@ -110,7 +110,7 @@ static void run_nested(MDBX_env *env) {
   puts("nested: parent commit succeeded");
 }
 
-TEST(ut_rename_dbi, all) {
+TEST(rename_dbi, all) {
   const env_files_guard guard({"rename_repro"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

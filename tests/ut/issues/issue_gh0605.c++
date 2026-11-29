@@ -152,7 +152,7 @@ public:
 
 } // namespace
 
-TEST(issue_gh605, retired_pages_get_their_record_inside_the_data) {
+TEST(retired_pages_reserve_gh0605, retired_pages_get_their_record_inside_the_data) {
   const env_files_guard guard({kPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

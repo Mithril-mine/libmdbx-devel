@@ -193,7 +193,7 @@ jobs:
               ;;
           esac
           # A change touching tests/ extends the fast scope with the
-          # hygiene label (test_hygiene_check) for this run (issue-backed:
+          # hygiene label (hygiene-scan) for this run (issue-backed:
           # the check guards against leftover database files in the build
           # directory, see tests/CMakeLists.txt). */
           tests_changed() {

@@ -33,7 +33,7 @@ using buffer = mdbx::buffer<>;
 // slice) throws for user memory and an empty slice, and extract()/replace()
 // return a buffer that lost the caller's allocator.
 
-TEST(issue_gh0099, reserve_keeps_capacity_and_headroom) {
+TEST(buffer_alloc_contract_gh0099, reserve_keeps_capacity_and_headroom) {
   const env_files_guard guard({"issue99.mdbx", "issue99b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -51,7 +51,7 @@ TEST(issue_gh0099, reserve_keeps_capacity_and_headroom) {
   EXPECT_EQ(0, memcmp(b.data(), "payload", 7)) << "reserve(size) must keep the data";
 }
 
-TEST(issue_gh0099, reseve_with_headroom_does_not_trip_assertion) {
+TEST(buffer_alloc_contract_gh0099, reseve_with_headroom_does_not_trip_assertion) {
   const env_files_guard guard({"issue99.mdbx", "issue99b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -65,7 +65,7 @@ TEST(issue_gh0099, reseve_with_headroom_does_not_trip_assertion) {
   EXPECT_EQ(0, memcmp(h.data(), "payload", 7)) << "the data must survive a reserve";
 }
 
-TEST(issue_gh0099, buffer_from_txn_accepts_user_memory_and_empty_slice) {
+TEST(buffer_alloc_contract_gh0099, buffer_from_txn_accepts_user_memory_and_empty_slice) {
   const env_files_guard guard({"issue99.mdbx", "issue99b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -96,7 +96,7 @@ TEST(issue_gh0099, buffer_from_txn_accepts_user_memory_and_empty_slice) {
   mdbx::env::remove(testdb);
 }
 
-TEST(issue_gh0099, extract_returns_buffer_with_caller_allocator) {
+TEST(buffer_alloc_contract_gh0099, extract_returns_buffer_with_caller_allocator) {
   const env_files_guard guard({"issue99.mdbx", "issue99b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

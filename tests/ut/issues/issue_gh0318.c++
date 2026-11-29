@@ -47,7 +47,7 @@ struct db_remover {
 
 /* The flags-to-options conversion must take the MDBX_NOSTICKYTHREADS bit as it is,
    regardless of the other bits set alongside. */
-TEST(issue_gh0318, options_from_flags) {
+TEST(options_flags_roundtrip_gh0318, options_from_flags) {
   EXPECT_TRUE(mdbx::env::operate_options(MDBX_NOSTICKYTHREADS).no_sticky_threads);
   EXPECT_TRUE(mdbx::env::operate_options(both_flags()).no_sticky_threads);
   EXPECT_TRUE(mdbx::env::operate_options(both_flags()).exclusive);
@@ -56,7 +56,7 @@ TEST(issue_gh0318, options_from_flags) {
 }
 
 /* The forward and reverse conversions must be symmetric. */
-TEST(issue_gh0318, roundtrip_make_flags) {
+TEST(options_flags_roundtrip_gh0318, roundtrip_make_flags) {
   mdbx::env::operate_parameters params;
   params.mode = mdbx::env::mode::write_file_io;
   params.options = mdbx::env::operate_options(both_flags());
@@ -67,7 +67,7 @@ TEST(issue_gh0318, roundtrip_make_flags) {
 
 /* End-to-end: an environment opened with the converted options must accept a read
    transaction on the thread that holds the write transaction. */
-TEST(issue_gh0318, read_on_writer_thread) {
+TEST(options_flags_roundtrip_gh0318, read_on_writer_thread) {
   static const char *const path = "issue318.mdbx";
   db_remover guard(path);
   mdbx::env::operate_parameters params;

@@ -17,7 +17,7 @@
 /// with exactly the committed state and no leaked uncommitted rows.
 ///
 /// POSIX: fork() + raise(SIGKILL). Windows: re-exec of the same gtest binary
-/// into the disabled ut_crash_safety.crashed_child test, which dies via
+/// into the disabled crash_safety.crashed_child test, which dies via
 /// TerminateProcess().
 
 #include "../env-guard.h++"
@@ -209,7 +209,7 @@ static void run_mdbx_chk_best_effort(const std::string &path) {
   /* mdbx_chk not found; coverage is provided by the recovery checks above */
 }
 
-TEST(ut_crash_safety, kill_mid_txn_recovers) {
+TEST(crash_safety, kill_mid_txn_recovers) {
   const std::string path = "test-crash-safety-" + std::to_string(current_pid());
   const env_files_guard guard({path.c_str()});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
@@ -281,7 +281,7 @@ static const char *getenv_cstr(const char *name) {
   return value;
 }
 
-TEST(ut_crash_safety, DISABLED_crashed_child) {
+TEST(crash_safety, DISABLED_crashed_child) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

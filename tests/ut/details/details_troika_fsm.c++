@@ -41,6 +41,6 @@
 
 /*-----------------------------------------------------------------------------*/
 
-TEST(details_troika_fsm, troika_verify_fsm) { EXPECT_TRUE(mdbx_tst_troika_verify_fsm()); }
+TEST(troika_fsm, troika_verify_fsm) { EXPECT_TRUE(mdbx_tst_troika_verify_fsm()); }
 
-TEST(details_troika_fsm, pv2pages_verify) { EXPECT_TRUE(mdbx_tst_pv2pages_verify()); }
+TEST(troika_fsm, pv2pages_verify) { EXPECT_TRUE(mdbx_tst_pv2pages_verify()); }

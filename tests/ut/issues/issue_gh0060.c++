@@ -34,7 +34,7 @@
 #include <optional>
 #include <thread>
 
-TEST(issue_gh0060, dtor_on_foreign_thread_must_not_terminate) {
+TEST(managed_dtor_lifetime_gh0060, dtor_on_foreign_thread_must_not_terminate) {
   const env_files_guard guard({"issue60.mdbx", "issue60b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -66,7 +66,7 @@ TEST(issue_gh0060, dtor_on_foreign_thread_must_not_terminate) {
   std::puts("RESULT: no terminate on foreign-thread destruction");
 }
 
-TEST(issue_gh0060, close_busy_keeps_handle_alive) {
+TEST(managed_dtor_lifetime_gh0060, close_busy_keeps_handle_alive) {
   const env_files_guard guard({"issue60.mdbx", "issue60b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -102,12 +102,12 @@ TEST(issue_gh0060, close_busy_keeps_handle_alive) {
 
 #else /* !(optional available) */
 
-TEST(issue_gh0060, dtor_on_foreign_thread_must_not_terminate) {
+TEST(managed_dtor_lifetime_gh0060, dtor_on_foreign_thread_must_not_terminate) {
   const env_files_guard guard({"issue60.mdbx", "issue60b.mdbx"});
   GTEST_SKIP() << "requires <optional> (C++17), disabled since the requested standard is older";
 }
 
-TEST(issue_gh0060, close_busy_keeps_handle_alive) {
+TEST(managed_dtor_lifetime_gh0060, close_busy_keeps_handle_alive) {
   const env_files_guard guard({"issue60.mdbx", "issue60b.mdbx"});
   GTEST_SKIP() << "requires <optional> (C++17), disabled since the requested standard is older";
 }

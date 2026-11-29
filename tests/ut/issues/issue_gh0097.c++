@@ -35,7 +35,7 @@
 // and set_sync_period__seconds_double() converting out-of-range values with
 // UB. The read-transaction cases are exercised here.
 
-TEST(issue_gh0097, getters_usable_inside_read_transaction) {
+TEST(txn_read_contract_gh0097, getters_usable_inside_read_transaction) {
   const env_files_guard guard({"issue97.mdbx", "issue97b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -77,7 +77,7 @@ TEST(issue_gh0097, getters_usable_inside_read_transaction) {
   mdbx::env::remove(testdb);
 }
 
-TEST(issue_gh0097, sync_period_double_rejects_out_of_range) {
+TEST(txn_read_contract_gh0097, sync_period_double_rejects_out_of_range) {
   const env_files_guard guard({"issue97.mdbx", "issue97b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

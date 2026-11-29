@@ -447,7 +447,7 @@ it) instead of running the whole corpus for a routine change:
 ```sh
 ctest --test-dir $B -j 4 --output-on-failure -L 'ut\.' -LE 'ut\.heavy|chk'   # the fast unit scope
 ctest --test-dir $B -j 4 -L 'ut\.cxx'                                         # one area: api cxx dbi txn cursor gc env details issues tools durability
-ctest --test-dir $B -R '^txn-dataops$'                                        # one unit; an issue regression is issue_ghNNNN, a tool's golden run ut_tools_<tool>
+ctest --test-dir $B -R '^txn-dataops$'                                        # one unit; an issue regression is <slug>-ghNNNN, a tool's golden run golden-<tool>
 tests/select-tests.sh --base <remote>/<branch>                                # changed paths -> the ctest -L line (printed; the default base origin/devel is often absent)
 ctest --test-dir $B -L hygiene                                                # leftovers scan and testing-API lint: after the corpus, never alongside it
 ```
@@ -635,7 +635,7 @@ checklist (tests)"):
   host-width legs are proven;
 - [ ] real library code, no simulacra, no `src/` inclusion outside the testing
   API;
-- [ ] hygiene guards cover every exit path; `test_hygiene_check` is green;
+- [ ] hygiene guards cover every exit path; `hygiene-scan` is green;
 - [ ] timeout entry present, manifest sorted, in-test budgets scaled;
 - [ ] the unit is order-independent and visible in the intended CI scope
   (`ctest -N -L '<label>'`).

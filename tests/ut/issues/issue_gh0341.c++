@@ -101,7 +101,7 @@ int build_checking() {
 
 } // namespace
 
-TEST(issue_gh0341, enumerate_tables_while_handles_change) {
+TEST(enumerate_tables_race_gh0341, enumerate_tables_while_handles_change) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
@@ -182,7 +182,7 @@ TEST(issue_gh0341, enumerate_tables_while_handles_change) {
   EXPECT_EQ(wrong_handle.load(), 0) << "enumerations that reported another handle for the committed table";
 }
 
-TEST(issue_gh0341, audit_with_named_table) {
+TEST(enumerate_tables_race_gh0341, audit_with_named_table) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }

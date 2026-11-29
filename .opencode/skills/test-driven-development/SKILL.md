@@ -57,10 +57,10 @@ Test quality rules (adapted):
 - Assert on **real behavior**, not mocks. For libmdbx: use real DBs in `--pathname` dirs,
   real CRUD via the public API, then validate with `mdbx_chk`.
 - Prefer testing through the public API (`mdbx.h`/`mdbx.h++`); for genuinely internal data
-  structures use the white-box pattern: include the module source directly
-  (e.g. `tests/ut/details_rkl.c` does `#include "../../src/rkl.c"` + `txl.c`), or include an
-  internal header (like `tests/ut/issues/issue_gh0017.c` uses `essentials.h` for the ABI-layout
-  check). See `../../../docs/engineering/test-coverage.md` for the coverage map.
+  structures use the white-box seam of the testing API (`tests/api.{h,c}`) — e.g. the
+  `rkl` and `pnl` units drive the internal rkl/txl/pnl engines through its mirror, and
+  `subtree-root-corrupt-gh0017` reads internal layout offsets the same way.
+  See `../../../docs/engineering/test-coverage.md` for the coverage map.
 
 ### Verify RED — watch it fail
 
