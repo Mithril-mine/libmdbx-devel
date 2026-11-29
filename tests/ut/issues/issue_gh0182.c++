@@ -23,13 +23,6 @@
 
 #include "../test-env.h++"
 
-#if defined(MDBX_PROBES)
-/* The probe-bus control entry point (src/logging_and_debug.h). Declared here
- * instead of including the internal C headers, whose macros (MDBX_DEPRECATED
- * etc.) clash with the public mdbx.h++ already included above. */
-extern "C" int mdbx_probe_ctl(const char *request, char *reply, size_t reply_size);
-#endif
-
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -310,12 +303,13 @@ TEST(issue_gh0182, writable_open_same_boot_promotes_weak_to_steady) {
   EXPECT_EQ(MDBX_SUCCESS, mdbx_preopen_snapinfo(kTestPath, &info, sizeof(info)));
 }
 
-#if defined(MDBX_PROBES)
 /* The two lckless scenarios of issue #215: a database ending with a weak
  * checkpoint of the current boot is reopened without a lock file. The verdict
  * must not depend on the lock file being present (a boot-id match means the
  * data is live; read-only cannot steady-sync, so recovery is required) - it
- * must never silently roll back to the older steady checkpoint. */
+ * must never silently roll back to the older steady checkpoint. They drive
+ * the probe-bus fault injection through the testing API and self-skip when
+ * the build has no probes compiled in. */
 TEST(issue_gh0182, lckless_ro_exclusive_weak_requires_recovery) {
 #ifdef _WIN32
   /* The probe-injected without-lck mode on Windows leaves the datafile
@@ -324,6 +318,11 @@ TEST(issue_gh0182, lckless_ro_exclusive_weak_requires_recovery) {
    * Windows-specific session; see issue #485 tails. */
   GTEST_SKIP() << "the injected lckless scenarios are POSIX-flavored";
 #endif
+
+  if (!mdbx_tst_probes_active()) {
+    GTEST_SKIP() << "the probe-bus is not compiled in: these cases cannot work";
+    return;
+  }
 
   const env_files_guard guard({"issue182.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
@@ -341,10 +340,10 @@ TEST(issue_gh0182, lckless_ro_exclusive_weak_requires_recovery) {
    * open runs in lckless mode, regardless of the filesystem/permissions
    * (instead of a fragile read-only lock file). */
   char reply[256];
-  ASSERT_EQ(0, mdbx_probe_ctl("fault lck_setup_eacces none", reply, sizeof reply));
+  ASSERT_EQ(0, mdbx_tst_probe_ctl("fault lck_setup_eacces none", reply, sizeof reply));
   char cmd[128];
   std::snprintf(cmd, sizeof cmd, "fault lck_setup_eacces %d", (int)MDBX_EACCESS);
-  ASSERT_EQ(0, mdbx_probe_ctl(cmd, reply, sizeof reply));
+  ASSERT_EQ(0, mdbx_tst_probe_ctl(cmd, reply, sizeof reply));
 
   /* Read-only exclusive open of a weak same-boot checkpoint: the data is live
    * (boot-id match) but steady-sync is impossible in read-only mode, so the
@@ -358,13 +357,18 @@ TEST(issue_gh0182, lckless_ro_exclusive_weak_requires_recovery) {
   EXPECT_EQ(MDBX_WANNA_RECOVERY, rc)
       << "lckless read-only exclusive open of a weak same-boot checkpoint must require recovery";
 
-  ASSERT_EQ(0, mdbx_probe_ctl("fault lck_setup_eacces none", reply, sizeof reply));
+  ASSERT_EQ(0, mdbx_tst_probe_ctl("fault lck_setup_eacces none", reply, sizeof reply));
 }
 
 TEST(issue_gh0182, lckless_ro_weak_never_rolls_back_to_older_steady) {
 #ifdef _WIN32
   GTEST_SKIP() << "the injected lckless scenarios are POSIX-flavored";
 #endif
+
+  if (!mdbx_tst_probes_active()) {
+    GTEST_SKIP() << "the probe-bus is not compiled in: these cases cannot work";
+    return;
+  }
 
   const env_files_guard guard({"issue182.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
@@ -379,10 +383,10 @@ TEST(issue_gh0182, lckless_ro_weak_never_rolls_back_to_older_steady) {
   }
 
   char reply[256];
-  ASSERT_EQ(0, mdbx_probe_ctl("fault lck_setup_eacces none", reply, sizeof reply));
+  ASSERT_EQ(0, mdbx_tst_probe_ctl("fault lck_setup_eacces none", reply, sizeof reply));
   char cmd[128];
   std::snprintf(cmd, sizeof cmd, "fault lck_setup_eacces %d", (int)MDBX_EACCESS);
-  ASSERT_EQ(0, mdbx_probe_ctl(cmd, reply, sizeof reply));
+  ASSERT_EQ(0, mdbx_tst_probe_ctl(cmd, reply, sizeof reply));
 
   /* Read-only cooperative open in lckless mode: the weak same-boot checkpoint
    * must not be silently abandoned for the older steady one - the open must
@@ -396,6 +400,5 @@ TEST(issue_gh0182, lckless_ro_weak_never_rolls_back_to_older_steady) {
   EXPECT_NE(MDBX_SUCCESS, rc)
       << "lckless read-only open of a weak same-boot checkpoint must not roll back to an older steady one";
 
-  ASSERT_EQ(0, mdbx_probe_ctl("fault lck_setup_eacces none", reply, sizeof reply));
+  ASSERT_EQ(0, mdbx_tst_probe_ctl("fault lck_setup_eacces none", reply, sizeof reply));
 }
-#endif /* MDBX_PROBES */

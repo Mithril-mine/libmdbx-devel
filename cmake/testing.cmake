@@ -779,10 +779,10 @@ int main() { return 0; }
       # Reuse the shared precompiled header. Called after the standard and
       # include dirs are set so the flags match the anchor and the PCH is reused.
       # The ut_apply_pch macro is a no-op unless CMake >= 3.16 built the anchor.
-      # NO_PCH opts a target out: the white-box tests include src/internals.h,
-      # whose osal.h redefines snprintf (the ntdll fallback in WITHOUT_MSVC_CRT
-      # builds) and other macros that clash with the already-parsed std headers
-      # baked into the PCH.
+      # NO_PCH opts a target out: an escape hatch for a TU whose includes clash
+      # with the headers already parsed into the PCH (historically: the
+      # white-box tests including src/internals.h, whose osal.h redefined
+      # snprintf and other macros - gone with the issue #519 rework).
       if(NOT params_NO_PCH)
         ut_apply_pch(${target})
       endif()

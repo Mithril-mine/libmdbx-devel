@@ -61,7 +61,7 @@ add_issue_test(gh0170 SOURCE "issue_gh0170.c++")
 add_issue_test(gh0173 SOURCE "issue_gh0173.c++")
 add_issue_test(gh0176 SOURCE "issue_gh0176.c++")
 add_issue_test(gh0179 SOURCE "issue_gh0179.c++")
-add_issue_test(gh0182 SOURCE "issue_gh0182.c++" NO_PCH)
+add_issue_test(gh0182 SOURCE "issue_gh0182.c++")
 add_issue_test(gh0301 SOURCE "issue_gh0301.c++")
 add_issue_test(gh0304 SOURCE "issue_gh0304.c++")
 add_issue_test(gh0305 SOURCE "issue_gh0305.c++")
@@ -199,15 +199,10 @@ if(MDBX_PROBES)
   set_tests_properties(gh0104_clone PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
   add_issue_test(gh0203 SOURCE "issue_gh0203.c++")
   set_tests_properties(gh0203 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
-  # gh0182 also carries the probe-bus lckless tests of issue #215 (they use
-  # mdbx_probe_ctl to force the lck-open failure): the C++ TU does not see the
-  # internal config-cmake.h define by itself, so propagate MDBX_PROBES and
-  # activate the registry at runtime.
-  if(TARGET issue_gh0182)
-    # no target without GoogleTest (the requested C++ standard below
-    # its minimum)
-    target_compile_definitions(issue_gh0182 PRIVATE MDBX_PROBES)
-  endif()
+  # gh0182 also carries the lckless tests of issue #215 (the issue #485
+  # tails): they drive the probe-bus through the testing API and self-skip
+  # at runtime when the build has no probes (tests/AGENTS.md §8); the
+  # environment still activates the registry for the probe-bus builds.
   set_tests_properties(gh0182 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
   add_issue_test(gh0322 SOURCE "issue_gh0322.c++")
   if(TARGET issue_gh0322)
