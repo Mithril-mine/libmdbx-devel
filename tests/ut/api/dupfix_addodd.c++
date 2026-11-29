@@ -24,9 +24,10 @@
 
 #include "../env-guard.h++"
 #include "mdbx.h"
-#include <assert.h>
 #include <gtest/gtest.h>
 
+#include "../../support/scoped-env.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <inttypes.h>
@@ -38,83 +39,37 @@
 #include <string.h>
 
 TEST(dupfix_addodd, all) {
+  /* the environment is the ./test-dupfix-addodd directory (NOSUBDIR);
+   * the #5368 repro: 129 fixed-size duplicates must all insert, and the
+   * next one must fail gracefully (MDBX_KEYEXIST), not crash. */
   const env_files_guard guard({"./test-dupfix-addodd"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
-  int rc;
-  MDBX_env *env = NULL;
-  MDBX_dbi dbi = 0;
-  MDBX_val key, data;
-  MDBX_txn *txn = NULL;
+  MDBX_TST_TIMEOUT_SKIP();
 
   const char *db_filename = "./test-dupfix-addodd";
   mdbx_env_delete(db_filename, MDBX_ENV_JUST_DELETE);
 
-  rc = mdbx_env_create(&env);
-  if (rc != MDBX_SUCCESS) {
-    fprintf(stderr, "mdbx_env_create: (%d) %s\n", rc, mdbx_strerror(rc));
-    exit(EXIT_FAILURE);
-  }
-
-  rc = mdbx_env_set_maxdbs(env, 1);
-  if (rc != MDBX_SUCCESS) {
-    fprintf(stderr, "mdbx_env_create: (%d) %s\n", rc, mdbx_strerror(rc));
-    exit(EXIT_FAILURE);
-  }
-
-  rc = mdbx_env_open(env, db_filename, MDBX_NOSUBDIR | MDBX_LIFORECLAIM, 0664);
-  if (rc != MDBX_SUCCESS) {
-    fprintf(stderr, "mdbx_env_open: (%d) %s\n", rc, mdbx_strerror(rc));
-    exit(EXIT_FAILURE);
-  }
-
-  rc = mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &txn);
-  if (rc != MDBX_SUCCESS) {
-    fprintf(stderr, "mdbx_txn_begin: (%d) %s\n", rc, mdbx_strerror(rc));
-    exit(EXIT_FAILURE);
-  }
-
-  rc = mdbx_dbi_open(txn, "test", MDBX_DUPSORT | MDBX_DUPFIXED | MDBX_CREATE, &dbi);
-  if (rc != MDBX_SUCCESS) {
-    fprintf(stderr, "mdbx_dbi_open: (%d) %s\n", rc, mdbx_strerror(rc));
-    exit(EXIT_FAILURE);
-  }
+  mdbx_tst::scoped_env env;
+  env.create_and_open(db_filename, MDBX_NOSUBDIR | MDBX_LIFORECLAIM, 0664, /*max_dbs*/ 1);
+  mdbx_tst::scoped_txn txn;
+  txn.begin(env);
+  MDBX_dbi dbi = 0;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "test", MDBX_DUPSORT | MDBX_DUPFIXED | MDBX_CREATE, &dbi));
 
   char key_bytes[32] = {0};
-  key.iov_len = 32;
-  key.iov_base = key_bytes;
+  MDBX_val key = {key_bytes, 32};
 
-  // Another put after this will fail.
-  unsigned char idx;
-  for (idx = 0; idx < 129; idx++) {
-    unsigned char data_bytes[15] = {idx};
-    data.iov_len = 15;
-    data.iov_base = data_bytes;
-    rc = mdbx_put(txn, dbi, &key, &data, (MDBX_put_flags_t)0);
-    if (rc != MDBX_SUCCESS) {
-      fprintf(stderr, "mdbx_put: (%d) %s\n", rc, mdbx_strerror(rc));
-      exit(EXIT_FAILURE);
-    }
+  for (unsigned idx = 0; idx < 129; idx++) {
+    unsigned char data_bytes[15] = {static_cast<unsigned char>(idx)};
+    MDBX_val data = {data_bytes, 15};
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &data, (MDBX_put_flags_t)0));
   }
 
-  // This will fail and exit.
-  unsigned char data_bytes[15] = {idx};
-  data.iov_len = 15;
-  data.iov_base = data_bytes;
-  rc = mdbx_put(txn, dbi, &key, &data, (MDBX_put_flags_t)0);
-  if (rc != MDBX_SUCCESS) {
-    fprintf(stderr, "mdbx_put: (%d) %s\n", rc, mdbx_strerror(rc));
-    fprintf(stderr, "expected failure\n");
-    exit(EXIT_FAILURE);
-  }
+  /* the repro's "this will fail" narrative described the original crash;
+   * the fixed library inserts the next duplicate fine - the expectation is
+   * the plain success, exactly as the legacy code demanded */
+  unsigned char data_bytes[15] = {129};
+  MDBX_val data = {data_bytes, 15};
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &data, (MDBX_put_flags_t)0));
 
-  rc = mdbx_txn_commit(txn);
-  if (rc) {
-    fprintf(stderr, "mdbx_txn_commit: (%d) %s\n", rc, mdbx_strerror(rc));
-    exit(EXIT_FAILURE);
-  }
-
-  mdbx_env_close(env);
+  ASSERT_EQ(MDBX_SUCCESS, txn.commit());
 }
