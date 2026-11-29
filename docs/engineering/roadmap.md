@@ -1,7 +1,7 @@
 # Roadmap
 
 This document states the long-term direction of the project and the sequence of the nearest work. The direction is the owner's decision; an agent proposes
-changes to it through a pull request, never decides. The operational plan — the currently actionable items — lives in `backlog.md`. State as of 2026-11-29.
+changes to it through a pull request, never decides. The operational plan — the currently actionable items — lives in `backlog.md`. State as of 2026-11-30.
 
 ## 1. Why this document exists
 
@@ -40,7 +40,7 @@ cannot cover it; stochastic tests and generating algorithms stand beside them.
   (`audit.c`, `coherency.c`, `dpl.c`, `gc-get.c`, `histogram.c`, `node.c`, `page-get.c`, `page-ops.c`, `refund.c`, `rthc.c`, `spill.c`, `tree-ops.c`,
   `tree-search.c`, `txn-ro.c`, `dml.c`, `cursor-setup.c`, `api-cold.c`, `api-extra.c`, `api-misc.c`, `chk-report.c` and others), the internal PCH for
   `src/internals.h` consumers ([#195](https://github.com/Mithril-mine/libmdbx-devel/issues/195)), the test-corpus refactoring
-  ([#655](https://github.com/Mithril-mine/libmdbx-devel/issues/655), [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656)).
+  ([#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656); the uniform naming of the test units, [#655](https://github.com/Mithril-mine/libmdbx-devel/issues/655), landed on 2026-11-29).
 *Contracts*: a contract states, for every operation and every outcome, what the user can observe afterwards and which
 calls are allowed from there — written next to the operation in `mdbx.h` and enforced by a regression test. Three are
 named: the cursor position, the failure model (which errors end a transaction or an environment) and the API; the C++
@@ -49,7 +49,9 @@ run time, each case is marked keep / change / ask, the owner decides the change 
 documentation and the measuring programs become tests. The pointer-lifetime contract ([#388](https://github.com/Mithril-mine/libmdbx-devel/issues/388)) already
 follows this pattern. The cursor contract is the largest: 438 cases are drafted on the `contract/cursor` branch and the
 `MDBX_SET` family (40 cases) is measured — 20 keep, 11 change, 9 ask — with eleven disagreements between `mdbx.h` and the
-code listed for the owner. The contracts are the specification that the engine refactoring of stage 2 must preserve and
+code listed for the owner. A follow-up measures the full operation matrix — 37 cursor operations against 30
+starting states — and describes the mechanics as eight laws with transition tables; it is in review as
+[#665](https://github.com/Mithril-mine/libmdbx-devel/pull/665). The contracts are the specification that the engine refactoring of stage 2 must preserve and
 the source of the internal interfaces of stage 3.
 
 ### Stage 2 — Refactoring and putting the house in order
@@ -156,4 +158,4 @@ Direction). The API, the ABI and the on-disk format are contracts: none of them 
 - The stage numbering and order are permanent — other documents reference the stages by number and name.
 - A change of direction — reordering, adding or replacing a stage — is the owner's decision; an agent proposes it through a pull request.
 
-First edition, 2026-11-29.
+First edition, 2026-11-29; refreshed 2026-11-30.
