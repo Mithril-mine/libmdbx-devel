@@ -20,7 +20,7 @@
 
 #if !defined(_WIN32)
 
-TEST(issue_gh0332, failed_reader_lock_does_not_block_other_threads) {
+TEST(reader_lock_failure_gh0332, failed_reader_lock_does_not_block_other_threads) {
   GTEST_SKIP() << "Windows only: src/lck-windows.c";
 }
 
@@ -85,7 +85,7 @@ DWORD WINAPI other_reader(LPVOID arg) {
 
 } // namespace
 
-TEST(issue_gh0332, failed_reader_lock_does_not_block_other_threads) {
+TEST(reader_lock_failure_gh0332, failed_reader_lock_does_not_block_other_threads) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
@@ -97,8 +97,8 @@ TEST(issue_gh0332, failed_reader_lock_does_not_block_other_threads) {
   char exe[MAX_PATH];
   const DWORD n = GetModuleFileNameA(nullptr, exe, MAX_PATH);
   ASSERT_TRUE(n > 0 && n < MAX_PATH) << "GetModuleFileNameA() failed: " << GetLastError();
-  std::string cmdline =
-      "\"" + std::string(exe) + "\" --gtest_filter=issue_gh0332.DISABLED_child --gtest_also_run_disabled_tests";
+  std::string cmdline = "\"" + std::string(exe) +
+                        "\" --gtest_filter=reader_lock_failure_gh0332.DISABLED_child --gtest_also_run_disabled_tests";
   ASSERT_TRUE(SetEnvironmentVariableA(kChildVar, "1"));
   STARTUPINFOA si{};
   si.cb = sizeof(si);
@@ -131,10 +131,10 @@ TEST(issue_gh0332, failed_reader_lock_does_not_block_other_threads) {
 }
 
 /* The child: a reader-table lock fails in this thread, then another thread must start a read transaction. */
-TEST(issue_gh0332, DISABLED_child) {
+TEST(reader_lock_failure_gh0332, DISABLED_child) {
   char flag[8];
   if (GetEnvironmentVariableA(kChildVar, flag, sizeof(flag)) == 0)
-    GTEST_SKIP() << "run by issue_gh0332.failed_reader_lock_does_not_block_other_threads only";
+    GTEST_SKIP() << "run by reader_lock_failure_gh0332.failed_reader_lock_does_not_block_other_threads only";
 
   MDBX_env *env = nullptr;
   ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);

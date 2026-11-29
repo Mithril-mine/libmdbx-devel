@@ -46,7 +46,7 @@ static void nofmt_logger(MDBX_log_level_t log_level, const char *function, int l
     memcpy(received_msg, msg, length);
 }
 
-TEST(issue_gh0116, nofmt_logger_receives_truncated_bounded_message) {
+TEST(nofmt_log_truncation_gh0116, nofmt_logger_receives_truncated_bounded_message) {
   const env_files_guard guard({"issue116-notadb.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

@@ -242,7 +242,7 @@ int doit() {
   return EXIT_SUCCESS;
 }
 
-TEST(ut_hex_base64_base58, all) {
+TEST(hex_base64_base58, all) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

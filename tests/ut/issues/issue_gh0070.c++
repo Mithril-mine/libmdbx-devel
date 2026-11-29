@@ -55,7 +55,7 @@ static void create_dumpable_db(const char *path, size_t count) {
   MDBX_env *env = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 8));
-  /* the issue_gh0072 idiom: an explicit modest upper bound, since the
+  /* the control_char_names_gh0072 idiom: an explicit modest upper bound, since the
    * default ~8 GiB geometry cannot be mapped by the spawned tools in the
    * ASan cells (check_mmap_limit()) and is runner-RAM-dependent */
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 16 << 20, -1, -1, -1));
@@ -81,7 +81,7 @@ static int run_tool(const std::vector<std::string> &args, const char *stdin_file
   return tool_runner::run(args, stdin_file, stdout_file);
 }
 
-TEST(issue_gh0070, truncated_dump_is_rejected) {
+TEST(dump_truncation_gh0070, truncated_dump_is_rejected) {
   const env_files_guard guard({"issue70.mdbx", "issue70b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -136,7 +136,7 @@ TEST(issue_gh0070, truncated_dump_is_rejected) {
   remove_env(dbname);
 }
 
-TEST(issue_gh0070, dump_reports_write_errors) {
+TEST(dump_truncation_gh0070, dump_reports_write_errors) {
   const env_files_guard guard({"issue70.mdbx", "issue70b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

@@ -145,7 +145,7 @@ def run_emulator_tests(cell, build_dir, scope) -> int:
         print("error: adb chmod failed", file=sys.stderr)
         return 1
 
-    # Quick-smoke replay (mirrors tests/CMakeLists.txt smoke_basic/smoke_chk,
+    # Quick-smoke replay (mirrors tests/CMakeLists.txt smoke-basic/smoke-chk,
     # tuned down for the emulator: shorter duration, repeat=2, bounded timeout).
     smoke = [
         "./mdbx_test", "--duration=60", "--table=+data.integer", "--keygen.split=29",
@@ -153,9 +153,9 @@ def run_emulator_tests(cell, build_dir, scope) -> int:
         "--mode=+nosync-safe", "--repeat=2", "--timeout=300",
         "--pathname=smoke.db", "--dont-cleanup-after", "basic",
     ]
-    scenarios = [("smoke_basic", smoke)]
+    scenarios = [("smoke-basic", smoke)]
     if mdbx_chk:
-        scenarios.append(("smoke_chk", ["./mdbx_chk", "-vvn", "smoke.db"]))
+        scenarios.append(("smoke-chk", ["./mdbx_chk", "-vvn", "smoke.db"]))
 
     per_test = []
     rc_final = 0
@@ -331,7 +331,7 @@ def main() -> int:
         by_label = False
     else:
         # Fast tier: select by CTest labels (smoke-t1|ut.*|hygiene minus
-        # ut.heavy). The hygiene label (test_hygiene_check) runs
+        # ut.heavy). The hygiene label (hygiene-scan) runs
         # unconditionally: it costs a fraction of a second and guards against
         # leftover database files in the build directory on every CI cell,
         # not only on the master pushes (see issue #417 and the

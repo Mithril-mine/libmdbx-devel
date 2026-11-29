@@ -33,7 +33,7 @@ using buffer = mdbx::buffer<>;
 // buffer(std::to_string(..)) copies, append(basic_string_view) appends the
 // raw bytes, slice(std::span) points at the span data.
 
-TEST(issue_gh0100, documented_templates_compile_and_work) {
+TEST(templates_compile_gh0100, documented_templates_compile_and_work) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -60,7 +60,7 @@ TEST(issue_gh0100, documented_templates_compile_and_work) {
 #endif
 }
 
-TEST(issue_gh0100, experimental_filesystem_selector) {
+TEST(templates_compile_gh0100, experimental_filesystem_selector) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

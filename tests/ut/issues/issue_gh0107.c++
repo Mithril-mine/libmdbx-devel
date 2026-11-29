@@ -45,7 +45,7 @@ static void put_key(MDBX_txn *txn, MDBX_dbi dbi, const std::string &key) {
   ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key_val, &val_val, MDBX_UPSERT));
 }
 
-TEST(issue_gh0107, pseudo_names_and_recreate) {
+TEST(open_names_flags_gh0107, pseudo_names_and_recreate) {
   const env_files_guard guard({"issue107.mdbx", "issue107b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -107,7 +107,7 @@ TEST(issue_gh0107, pseudo_names_and_recreate) {
   mdbx::env::remove(testdb);
 }
 
-TEST(issue_gh0107, open_dropped_table_by_another_process) {
+TEST(open_names_flags_gh0107, open_dropped_table_by_another_process) {
   const env_files_guard guard({"issue107.mdbx", "issue107b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

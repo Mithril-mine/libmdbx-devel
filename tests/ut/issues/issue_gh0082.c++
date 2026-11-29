@@ -163,7 +163,7 @@ static bool craft_shared_leaf(const std::string &testdb) {
   return true;
 }
 
-TEST(issue_gh0082, defrag_rejects_shared_page) {
+TEST(defrag_shared_page_gh0082, defrag_rejects_shared_page) {
   const env_files_guard guard({"issue82.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

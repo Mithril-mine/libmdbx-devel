@@ -163,7 +163,7 @@ static int reopen_with_validation(const std::string &testdb) {
   return rc;
 }
 
-TEST(issue_gh0063, main_tree_height_rejected) {
+TEST(tree_height_bounds_gh0063, main_tree_height_rejected) {
   const env_files_guard guard({"issue63main.mdbx", "issue63gc.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -179,7 +179,7 @@ TEST(issue_gh0063, main_tree_height_rejected) {
   mdbx::env::remove(testdb);
 }
 
-TEST(issue_gh0063, gc_tree_height_rejected) {
+TEST(tree_height_bounds_gh0063, gc_tree_height_rejected) {
   const env_files_guard guard({"issue63main.mdbx", "issue63gc.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

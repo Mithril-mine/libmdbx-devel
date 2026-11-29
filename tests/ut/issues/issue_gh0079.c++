@@ -80,7 +80,7 @@ static MDBX_env *create_open_env(const std::string &testdb, const std::string &l
   return env;
 }
 
-TEST(issue_gh0079, oversized_rdt_length_clamped) {
+TEST(rdt_length_clamp_gh0079, oversized_rdt_length_clamped) {
   const env_files_guard guard({"issue79.mdbx", "issue79-envinfo.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -103,7 +103,7 @@ TEST(issue_gh0079, oversized_rdt_length_clamped) {
   std::remove(lck_path.c_str());
 }
 
-TEST(issue_gh0079, env_info_clamps_rdt_length) {
+TEST(rdt_length_clamp_gh0079, env_info_clamps_rdt_length) {
   const env_files_guard guard({"issue79.mdbx", "issue79-envinfo.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

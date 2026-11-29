@@ -19,13 +19,13 @@
 
 #include "../test-env.h++"
 
-TEST(issue_gh0023, all) {
-  const env_files_guard guard({"issue_gh0023"});
+TEST(try_insert_bool_gh0023, all) {
+  const env_files_guard guard({"try_insert_bool_gh0023"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
   }
-  mdbx::path testdb = "issue_gh0023";
+  mdbx::path testdb = "try_insert_bool_gh0023";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
   auto txn = env.start_write();

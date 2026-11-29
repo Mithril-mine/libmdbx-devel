@@ -95,7 +95,7 @@ int delete_range(MDBX_txn *txn, MDBX_dbi dbi, MDBX_val *from, MDBX_cursor_op fro
 
 /* Item 1 of 3: a failed range delete must make the transaction
  * uncommittable, since a partial cut cannot be undone. */
-TEST(issue_gh0311, pp1_failed_range_delete_makes_txn_uncommittable) {
+TEST(range_delete_semantics_gh0311, pp1_failed_range_delete_makes_txn_uncommittable) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -153,7 +153,7 @@ TEST(issue_gh0311, pp1_failed_range_delete_makes_txn_uncommittable) {
 
 /* Item 2 of 3: a range delete that covers every item must keep the
  * table's sequence. */
-TEST(issue_gh0311, pp2_range_delete_all_keeps_sequence) {
+TEST(range_delete_semantics_gh0311, pp2_range_delete_all_keeps_sequence) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -197,7 +197,7 @@ TEST(issue_gh0311, pp2_range_delete_all_keeps_sequence) {
 /* pp10: mdbx_drop() для MAIN_DBI отказывает, пока в MAIN есть именованные
  * таблицы: их записи — N_TREE-узлы, их удаление оставляет страницы таблиц
  * потерянными. Явный дроп каждой таблицы работает и не оставляет утечки. */
-TEST(issue_gh0311, pp10_drop_main_with_named_tables_refused) {
+TEST(range_delete_semantics_gh0311, pp10_drop_main_with_named_tables_refused) {
   const std::string db = "issue0311m.mdbx";
   const env_files_guard guard({db.c_str()});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {

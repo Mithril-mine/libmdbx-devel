@@ -201,7 +201,7 @@ bool drain_output(int fd, double deadline_seconds, std::string &collected) {
   }
 }
 
-/* EINTR-safe bounded waitpid, the issue_gh0328 pattern with a deadline. */
+/* EINTR-safe bounded waitpid, the killed_writer_recovery_gh0328 pattern with a deadline. */
 bool reap_child(pid_t pid, int &status, double deadline_seconds) {
   const double deadline = monotonic_seconds() + deadline_seconds;
   for (;;) {

@@ -915,16 +915,8 @@ int main() { return 0; }
   endfunction(add_gtest)
 
   function(add_ut name)
-    add_gtest(${name} PREFIX "ut_" LABELS "ut" ${ARGN})
+    add_gtest(${name} PREFIX "t_" LABELS "ut" ${ARGN})
   endfunction(add_ut)
-
-  function(add_long_test name)
-    add_gtest(${name} PREFIX "lt_" DISABLED ${ARGN})
-  endfunction(add_long_test)
-
-  function(add_perf_test name)
-    add_gtest(${name} PREFIX "pt_" DISABLED ${ARGN})
-  endfunction(add_perf_test)
 
 endif(BUILD_TESTING)
 

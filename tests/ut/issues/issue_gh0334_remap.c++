@@ -130,7 +130,7 @@ public:
 
 } // namespace
 
-TEST(issue_gh0334_remap, failed_remap_keeps_size_within_mapping) {
+TEST(mapsize_fail_remap_gh0334, failed_remap_keeps_size_within_mapping) {
   const env_files_guard guard({kPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

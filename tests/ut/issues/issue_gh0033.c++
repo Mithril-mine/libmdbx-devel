@@ -24,7 +24,7 @@
 #pragma warning(disable : 4702) /* unreachable code */
 #endif
 
-TEST(issue_gh0033, all) {
+TEST(distribute_invalid_args_gh0033, all) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

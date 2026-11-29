@@ -50,7 +50,7 @@
 // than mi_dxb_fsize (the real file size). This file pins that gap, data
 // readability during the gap, the gap's durability across a close/reopen, and
 // its convergence on a later commit. The explicit-resize size invariants
-// (scenario C of #173) are hardened directly in issue_gh0154.c++.
+// (scenario C of #173) are hardened directly in resize_with_reader_gh0154.c++.
 //
 // Portability: on POSIX read transactions never take `remap_lock` and resizes
 // go through a blocking fastmutex, so there is nothing to defer and no
@@ -147,7 +147,7 @@ bool open_env(MDBX_env **out_env, MDBX_dbi *out_dbi, const char *path = kTestPat
   mdbx_env_set_geometry(env, 256 << 10, -1, 64 << 20, 64 << 10, 64 << 10, -1);
   /* issue #170: disable the shrink-attempt throttling, this test relies on the
    * deferred shrink being applied by the very next commit after the reader is
-   * gone (see issue_gh0170 for the throttling behavior itself). */
+   * gone (see shrink_retry_option_gh0170 for the throttling behavior itself). */
   mdbx_env_set_option(env, MDBX_opt_shrink_retry_period, 0);
   if (mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
     mdbx_env_close(env);
@@ -192,7 +192,7 @@ bool fetch_info(MDBX_env *env, MDBX_envinfo &info) {
 
 } // namespace
 
-TEST(issue_gh0173, deferred_shrink_logical_lt_physical_then_converges) {
+TEST(deferred_shrink_converge_gh0173, deferred_shrink_logical_lt_physical_then_converges) {
   const env_files_guard guard({"issue173.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -313,7 +313,7 @@ TEST(issue_gh0173, deferred_shrink_logical_lt_physical_then_converges) {
   env_remove(kTestPath);
 }
 #else
-TEST(issue_gh0173, deferred_shrink_logical_lt_physical_is_windows_only) {
+TEST(deferred_shrink_converge_gh0173, deferred_shrink_logical_lt_physical_is_windows_only) {
   const env_files_guard guard({"issue173.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

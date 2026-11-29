@@ -101,7 +101,7 @@ std::string read_file(const char *path) {
 
 } // namespace
 
-TEST(issue_gh0310, copy_at_fd_limit_keeps_existing_destination) {
+TEST(copy_fd_limit_gh0310, copy_at_fd_limit_keeps_existing_destination) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

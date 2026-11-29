@@ -30,7 +30,7 @@
 // mdbx::error::what() returned a null pointer, which crashes a typical C++
 // error handler formatting the message.
 
-TEST(issue_gh0096, backlog_depleted_has_message) {
+TEST(backlog_error_message_gh0096, backlog_depleted_has_message) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

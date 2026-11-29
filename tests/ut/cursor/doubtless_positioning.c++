@@ -271,7 +271,7 @@ int doit() {
   return EXIT_SUCCESS;
 }
 
-TEST(ut_doubtless_positioning, all) {
+TEST(doubtless_positioning, all) {
   const env_files_guard guard({"test-posi"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

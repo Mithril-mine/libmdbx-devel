@@ -270,7 +270,7 @@ void run_mode(mode m) {
 
 } // namespace
 
-TEST(issue_gh0329, fork_while_another_thread_holds_env_locks) {
+TEST(fork_env_locks_gh0329, fork_while_another_thread_holds_env_locks) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
@@ -376,7 +376,7 @@ int join_scenario() {
 
 } // namespace
 
-TEST(issue_gh0329, fork_while_a_logger_under_remap_lock_joins_a_thread) {
+TEST(fork_env_locks_gh0329, fork_while_a_logger_under_remap_lock_joins_a_thread) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }

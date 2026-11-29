@@ -31,13 +31,13 @@ static void die(const char *what, int rc) {
   exit(2);
 }
 
-TEST(issue_gh0017, all) {
-  const env_files_guard guard({"issue_gh0017"});
+TEST(subtree_root_corrupt_gh0017, all) {
+  const env_files_guard guard({"subtree_root_corrupt_gh0017"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
   }
-  const char *path = "issue_gh0017";
+  const char *path = "subtree_root_corrupt_gh0017";
   mdbx_env_delete(path, MDBX_ENV_JUST_DELETE);
   int rc;
   MDBX_env *env = NULL;

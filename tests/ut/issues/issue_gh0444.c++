@@ -28,7 +28,7 @@ const char kDupsortDbPath[] = "issue0444-dupsort.mdbx";
 
 } // namespace
 
-TEST(issue_gh0444, plain_same_size_empty_replace) {
+TEST(zero_length_replace_gh0444, plain_same_size_empty_replace) {
   const env_files_guard guard({kPlainDbPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -57,7 +57,7 @@ TEST(issue_gh0444, plain_same_size_empty_replace) {
   env_owner.release();
 }
 
-TEST(issue_gh0444, z_inner_same_size_empty_replace) {
+TEST(zero_length_replace_gh0444, z_inner_same_size_empty_replace) {
   const env_files_guard guard({"issue0444-dupsort.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

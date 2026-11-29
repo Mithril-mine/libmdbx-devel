@@ -45,7 +45,7 @@ static void *reader_thread(void *arg) {
   return NULL;
 }
 
-TEST(issue_gh0016, all) {
+TEST(rthc_lckless_dtor_gh0016, all) {
   const env_files_guard guard({"issue_gh16.norm.db"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

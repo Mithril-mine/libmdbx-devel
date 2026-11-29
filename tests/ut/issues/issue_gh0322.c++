@@ -77,7 +77,7 @@ void put_some(MDBX_env *env) {
 
 /* Item 1: a failed pre-sync of data pages must make the environment fatal,
  * so a retry cannot sign a steady meta over the lost pages. */
-TEST(issue_gh0322, pp1_failed_presync_marks_env_fatal) {
+TEST(flush_error_fatal_gh0322, pp1_failed_presync_marks_env_fatal) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -107,7 +107,7 @@ TEST(issue_gh0322, pp1_failed_presync_marks_env_fatal) {
 
 /* Item 2: a failed flush of the meta pages must make the environment fatal,
  * so a retry cannot record a meta page as synced when it was not. */
-TEST(issue_gh0322, pp2_failed_meta_sync_marks_env_fatal) {
+TEST(flush_error_fatal_gh0322, pp2_failed_meta_sync_marks_env_fatal) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

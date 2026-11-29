@@ -239,7 +239,7 @@ struct child_var_scope {
 
 } // namespace
 
-TEST(issue_gh0315, geometry_keeps_mapping_of_read_txn_in_calling_thread) {
+TEST(geometry_mapping_gh0315, geometry_keeps_mapping_of_read_txn_in_calling_thread) {
   const env_files_guard guard({"issue315-read.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -248,7 +248,7 @@ TEST(issue_gh0315, geometry_keeps_mapping_of_read_txn_in_calling_thread) {
   resize_under_read_txn("issue315-read.mdbx", false);
 }
 
-TEST(issue_gh0315, geometry_keeps_mapping_of_parked_read_txn) {
+TEST(geometry_mapping_gh0315, geometry_keeps_mapping_of_parked_read_txn) {
   const env_files_guard guard({"issue315-parked.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -257,7 +257,7 @@ TEST(issue_gh0315, geometry_keeps_mapping_of_parked_read_txn) {
   resize_under_read_txn("issue315-parked.mdbx", true);
 }
 
-TEST(issue_gh0315, geometry_keeps_mapping_of_write_txn_in_calling_thread) {
+TEST(geometry_mapping_gh0315, geometry_keeps_mapping_of_write_txn_in_calling_thread) {
   const env_files_guard guard({"issue315-write.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -288,7 +288,7 @@ TEST(issue_gh0315, geometry_keeps_mapping_of_write_txn_in_calling_thread) {
 
 /* Checks the shrink chain end-to-end: a committing transaction must truncate the oversized datafile down to
  * the used size, without moving the mapping base and without harming the data. */
-TEST(issue_gh0315, commit_shrinks_file) {
+TEST(geometry_mapping_gh0315, commit_shrinks_file) {
   const env_files_guard guard({"issue315-shrink.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -344,7 +344,7 @@ TEST(issue_gh0315, commit_shrinks_file) {
 /* The shrink alongside a parked reader: the committing transactions must succeed on every platform, the file
  * gets truncated (in place on POSIX even while the reader is parked; deferred until the reader is gone on
  * Windows, where the parked reader holds the remap-lock shared), and the parked reader survives on POSIX. */
-TEST(issue_gh0315, commit_shrink_with_parked_reader) {
+TEST(geometry_mapping_gh0315, commit_shrink_with_parked_reader) {
   const env_files_guard guard({"issue315-shrink-parked.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -395,7 +395,7 @@ TEST(issue_gh0315, commit_shrink_with_parked_reader) {
 
 /* Child process of warmup_stays_within_mapping: raises the upper bound and grows the database to about twice the
  * mapping of the parent (each value takes five pages). The parent owns the database files. */
-TEST(issue_gh0315, DISABLED_grow_database) {
+TEST(geometry_mapping_gh0315, DISABLED_grow_database) {
   const char *const spawned = std::getenv(kChildVar);
   if (!spawned || !*spawned) {
     GTEST_SKIP() << "runs only as the child process of warmup_stays_within_mapping";
@@ -425,7 +425,7 @@ TEST(issue_gh0315, DISABLED_grow_database) {
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
 }
 
-TEST(issue_gh0315, warmup_stays_within_mapping) {
+TEST(geometry_mapping_gh0315, warmup_stays_within_mapping) {
   const env_files_guard guard({kGrowPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -439,7 +439,7 @@ TEST(issue_gh0315, warmup_stays_within_mapping) {
   /* CTest passes the path of this executable, since executable_dir() falls back to "." where /proc/self/exe is
    * missing (e.g. FreeBSD); a direct run without it looks next to the running executable */
   const char *const self = std::getenv("MDBX_TEST_GH315_SELF");
-  std::string child = tool_runner::executable_dir() + "/issue_gh0315";
+  std::string child = tool_runner::executable_dir() + "/geometry_mapping_gh0315";
 #if defined(_WIN32)
   child += ".exe";
 #endif
@@ -447,7 +447,7 @@ TEST(issue_gh0315, warmup_stays_within_mapping) {
     child = self;
   {
     const child_var_scope child_var;
-    ASSERT_EQ(0, tool_runner::run({child, "--gtest_filter=issue_gh0315.DISABLED_grow_database",
+    ASSERT_EQ(0, tool_runner::run({child, "--gtest_filter=geometry_mapping_gh0315.DISABLED_grow_database",
                                    "--gtest_also_run_disabled_tests", "--gtest_brief=1"}))
         << "the child process failed to grow the database";
   }

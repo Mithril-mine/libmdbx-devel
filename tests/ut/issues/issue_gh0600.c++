@@ -241,7 +241,7 @@ void defragmented_completely(const database &db) {
 
 } // namespace
 
-TEST(issue_gh600, page_moves_into_free_slot_above_goal_edge) {
+TEST(defrag_goal_edge_gh0600, page_moves_into_free_slot_above_goal_edge) {
   const env_files_guard guard({kPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -252,7 +252,7 @@ TEST(issue_gh600, page_moves_into_free_slot_above_goal_edge) {
   defragmented_completely(db);
 }
 
-TEST(issue_gh600, large_page_moves_into_free_slot_above_goal_edge) {
+TEST(defrag_goal_edge_gh0600, large_page_moves_into_free_slot_above_goal_edge) {
   const env_files_guard guard({kPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -263,7 +263,7 @@ TEST(issue_gh600, large_page_moves_into_free_slot_above_goal_edge) {
   defragmented_completely(db);
 }
 
-TEST(issue_gh600, large_pages_are_not_an_error) {
+TEST(defrag_goal_edge_gh0600, large_pages_are_not_an_error) {
   const env_files_guard guard({kPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -277,7 +277,7 @@ TEST(issue_gh600, large_pages_are_not_an_error) {
   stops_at_the_limit_of_the_structure(db);
 }
 
-TEST(issue_gh600, no_free_page_for_parents_is_not_an_error) {
+TEST(defrag_goal_edge_gh0600, no_free_page_for_parents_is_not_an_error) {
   const env_files_guard guard({kPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -291,7 +291,7 @@ TEST(issue_gh600, no_free_page_for_parents_is_not_an_error) {
   stops_at_the_limit_of_the_structure(db);
 }
 
-TEST(issue_gh600, large_pages_do_not_make_endless_cycles) {
+TEST(defrag_goal_edge_gh0600, large_pages_do_not_make_endless_cycles) {
   const env_files_guard guard({kPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

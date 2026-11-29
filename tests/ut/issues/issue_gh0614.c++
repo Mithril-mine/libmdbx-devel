@@ -282,7 +282,7 @@ bool verify_records(MDBX_env *env, MDBX_dbi dbi) {
 
 } // namespace
 
-TEST(issue_gh614, defragmentation_does_not_repeat_its_cycles) {
+TEST(defrag_no_progress_gh0614, defragmentation_does_not_repeat_its_cycles) {
   const env_files_guard guard({kPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -300,7 +300,7 @@ TEST(issue_gh614, defragmentation_does_not_repeat_its_cycles) {
   ASSERT_TRUE(verify_records(env, dbi));
 }
 
-TEST(issue_gh614, defragmentation_under_a_time_limit_does_not_repeat_its_cycles) {
+TEST(defrag_no_progress_gh0614, defragmentation_under_a_time_limit_does_not_repeat_its_cycles) {
   const env_files_guard guard({kPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -321,7 +321,7 @@ TEST(issue_gh614, defragmentation_under_a_time_limit_does_not_repeat_its_cycles)
   ASSERT_TRUE(verify_records(env, dbi));
 }
 
-TEST(issue_gh614, hundreds_of_cycles_in_one_call) {
+TEST(defrag_no_progress_gh0614, hundreds_of_cycles_in_one_call) {
   const env_files_guard guard({kPath});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

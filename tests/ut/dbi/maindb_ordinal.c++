@@ -65,7 +65,7 @@ static int doit() {
 #endif /* __cpp_lib_string_view >= 201606L */
 }
 
-TEST(ut_maindb_ordinal, all) {
+TEST(maindb_ordinal, all) {
   const env_files_guard guard({"test-maindb-ordinal"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

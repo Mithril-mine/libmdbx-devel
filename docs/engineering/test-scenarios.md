@@ -154,7 +154,8 @@ mdbx::<подсистема>::<фаза>::<событие>
 
 ### SC-3. Спилл: лимиты, LRU, страницы под курсорами
 
-**Область:** spill, dpl. Дыра: только issue_gh0010/0011; нет прямых сценариев LRU/приоритетов.
+**Область:** spill, dpl. Дыра: только nested-spill-abort-gh0010/
+txn-lifecycle-stress-gh0011; нет прямых сценариев LRU/приоритетов.
 
 **Сценарий:**
 1. Установить маленький `txn_dp_limit` (через `mdbx_env_set_option`), включить спилл.
@@ -366,7 +367,7 @@ mdbx::<подсистема>::<фаза>::<событие>
 ### SC-13. Массовые операции: bunch-delete и get_batch
 
 **Область:** c_crud/c_cursors (bunch_delete, delete_range, get_batch). Частично покрыто
-(bunches_removal, cursor-batch); нужно расширение кодами ошибок и edge-случаями.
+(bunches-removal, cursor-batch); нужно расширение кодами ошибок и edge-случаями.
 
 **Сценарий:**
 1. `mdbx_cursor_bunch_delete` по типам таблиц: обычная, dupsort, dupfix; действия
@@ -385,7 +386,7 @@ mdbx::<подсистема>::<фаза>::<событие>
 
 ### SC-14. Исчерпание места: MDBX_MAP_FULL и рост
 
-**Область:** dxb (рост), HSR, MAP_FULL. Дыра: частично issue_gh0023; нужны сценарии пределов.
+**Область:** dxb (рост), HSR, MAP_FULL. Дыра: частично try-insert-bool-gh0023; нужны сценарии пределов.
 
 **Сценарий:**
 1. Установить маленькую геометрию (upper близко к now). Писать до исчерпания.
@@ -642,7 +643,7 @@ mdbx::<подсистема>::<фаза>::<событие>
 
 ### SC-27. Семантика put/del по матрице (single vs multi-value)
 
-**Область:** c_crud. Дыра: тестов матрицы нет; есть точечные (upsert_alldups, dupfix_multiple).
+**Область:** c_crud. Дыра: тестов матрицы нет; есть точечные (upsert-alldups, dupfix-multiple).
 
 **Сценарий:**
 1. Для обычной таблицы пройти всю матрицу put: `MDBX_NOOVERWRITE` (вставка / `MDBX_KEYEXIST`
@@ -685,7 +686,7 @@ mdbx::<подсистема>::<фаза>::<событие>
 > priority: TASK-5 (rare put flags: reserve/append/samelength) — тест может быть написан раньше
 > остальных.
 
-**Область:** c_crud (reserve, append fast-path). Частично покрыто (reverse_insertions, batch).
+**Область:** c_crud (reserve, append fast-path). Частично покрыто (reverse-insertions, batch).
 
 **Сценарий:**
 1. `MDBX_RESERVE` + `mdbx_put`: вернуть указатель на зарезервированные данные, заполнить,
@@ -809,13 +810,13 @@ WATCH-пробники как самоутверждение покрытия); 
 
 ### SC-36. scan, distribute, scroll: крайние случаи
 
-**Область:** c_cursors (scan/distribute/scroll). Частично covered distance_scroll_distribute;
+**Область:** c_cursors (scan/distribute/scroll). Частично covered distance-scroll-distribute;
 расширить пустыми таблицами и eof.
 
 **Сценарий:**
 1. `mdbx_cursor_scan[_from]` на пустой таблице / после последней записи / с фильтром-колбэком
    (stop/continue/abort).
-2. `mdbx_cursor_distribute` с пустым вектором (issue_gh0033 — уже есть), большим числом
+2. `mdbx_cursor_distribute` с пустым вектором (distribute-invalid-args-gh0033 — уже есть), большим числом
    курсоров-«доноров», пересекающимися диапазонами.
 3. `scroll`/`distance` при hard-eof, между разными таблицами (ошибка), одинаковые позиции.
 
@@ -1188,7 +1189,7 @@ WATCH-пробники как самоутверждение покрытия); 
 ### SC-57. Режимы без lock-файла и WSL1
 
 **Область:** c_opening (exclusive/lck-less), platform. `[platform: как указано]`. Дыра: частично
-issue_gh0016.
+rthc-lckless-dtor-gh0016.
 
 **Сценарий:**
 1. `MDBX_EXCLUSIVE`/без-LCK режим в одном процессе: сериализация сохраняется,

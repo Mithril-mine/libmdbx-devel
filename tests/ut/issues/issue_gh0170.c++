@@ -24,8 +24,8 @@
 // (rate-limiting of datafile-shrink attempts). The option itself is
 // cross-platform (it is stored in the per-process env->options), while the
 // throttling it controls only matters on Windows, where a shrink requires
-// un-mapping the file — see issue_gh0170_throttle.c++ for the Windows-only
-// behavior test and issue_gh0173.c++ for the deferred-shrink scenarios.
+// un-mapping the file — see shrink_retry_throttle_gh0170.c++ for the Windows-only
+// behavior test and deferred_shrink_converge_gh0173.c++ for the deferred-shrink scenarios.
 
 namespace {
 
@@ -53,7 +53,7 @@ uint64_t get_period(MDBX_env *env) {
 
 } // namespace
 
-TEST(issue_gh0170, shrink_retry_period_defaults_to_5_seconds) {
+TEST(shrink_retry_option_gh0170, shrink_retry_period_defaults_to_5_seconds) {
   const env_files_guard guard({"issue170-opt.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -66,7 +66,7 @@ TEST(issue_gh0170, shrink_retry_period_defaults_to_5_seconds) {
   mdbx_env_close(env);
 }
 
-TEST(issue_gh0170, shrink_retry_period_roundtrips) {
+TEST(shrink_retry_option_gh0170, shrink_retry_period_roundtrips) {
   const env_files_guard guard({"issue170-opt.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -96,7 +96,7 @@ TEST(issue_gh0170, shrink_retry_period_roundtrips) {
   mdbx_env_close(env);
 }
 
-TEST(issue_gh0170, shrink_retry_period_settable_after_open_but_not_readonly) {
+TEST(shrink_retry_option_gh0170, shrink_retry_period_settable_after_open_but_not_readonly) {
   const env_files_guard guard({"issue170-opt.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

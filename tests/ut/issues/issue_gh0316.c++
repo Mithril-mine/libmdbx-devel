@@ -185,7 +185,7 @@ int scan_count(void *context, MDBX_val *, MDBX_val *, void *) noexcept {
 
 /* The core regression: park and unpark must refuse a read transaction
  * without a reader slot, the transaction must stay usable. */
-TEST(issue_gh0316, park_unpark_eperm) {
+TEST(lckless_ro_txn_gh0316, park_unpark_eperm) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -222,7 +222,7 @@ TEST(issue_gh0316, park_unpark_eperm) {
 /* A throttled copy parks the read transaction internally; in without-lck
  * mode the park is refused and the throttling silently skipped: the copy
  * proceeds and the caller's transaction stays untouched. */
-TEST(issue_gh0316, copy_throttle_mvcc_unthrottled) {
+TEST(lckless_ro_txn_gh0316, copy_throttle_mvcc_unthrottled) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -260,7 +260,7 @@ TEST(issue_gh0316, copy_throttle_mvcc_unthrottled) {
 
 /* The API sweep for a read-only transaction in without-lck mode: transaction
  * operations, env information/operations and the write refusals. */
-TEST(issue_gh0316, withoutlck_ro_txn_and_env_ops) {
+TEST(lckless_ro_txn_gh0316, withoutlck_ro_txn_and_env_ops) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -314,7 +314,7 @@ TEST(issue_gh0316, withoutlck_ro_txn_and_env_ops) {
 
 /* The cursor sweep for a read-only transaction in without-lck mode:
  * positioning over the plain and the dupsort/fixed tables. */
-TEST(issue_gh0316, withoutlck_ro_cursor_ops) {
+TEST(lckless_ro_txn_gh0316, withoutlck_ro_cursor_ops) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -411,7 +411,7 @@ TEST(issue_gh0316, withoutlck_ro_cursor_ops) {
 /* Several read-only transactions of the same without-lck environment coexist
  * (no reader slots, no coordination needed), the cursors may be moved between
  * them. */
-TEST(issue_gh0316, withoutlck_ro_multi_txn) {
+TEST(lckless_ro_txn_gh0316, withoutlck_ro_multi_txn) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

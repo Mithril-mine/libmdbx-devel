@@ -89,7 +89,7 @@ static MDBX_env *open_env(const char *path, MDBX_dbi *dbi_out) {
   return env;
 }
 
-TEST(issue_gh0085, scroll_with_unlimited_deepness_is_safe) {
+TEST(deepness_clamp_gh0085, scroll_with_unlimited_deepness_is_safe) {
   const env_files_guard guard({"issue85.mdbx", "issue85b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -122,7 +122,7 @@ TEST(issue_gh0085, scroll_with_unlimited_deepness_is_safe) {
   remove_db(testdb);
 }
 
-TEST(issue_gh0085, distance_with_unlimited_deepness_is_safe) {
+TEST(deepness_clamp_gh0085, distance_with_unlimited_deepness_is_safe) {
   const env_files_guard guard({"issue85.mdbx", "issue85b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

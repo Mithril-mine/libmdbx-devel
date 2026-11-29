@@ -33,7 +33,7 @@ extern "C" int mdbx_probe_ctl(const char *request, char *reply, size_t reply_siz
 // datafile-shrink attempts.
 //
 // Scenario: a long-lived reader holds the remap-lock shared, so every implicit
-// shrink is deferred (issue #154, covered by issue_gh0173.c++). Without the
+// shrink is deferred (issue #154, covered by deferred_shrink_converge_gh0173.c++). Without the
 // throttling, EVERY commit that meets the shrink predicate would pay the
 // expensive dxb_resize() path (suspending local threads and try-acquiring the
 // exclusive remap-lock) just to defer again. With MDBX_opt_shrink_retry_period
@@ -133,7 +133,7 @@ bool commit_put(MDBX_env *env, MDBX_dbi dbi, const char *key) {
 
 } // namespace
 
-TEST(issue_gh0170_throttle, doomed_shrink_attempts_are_rate_limited) {
+TEST(shrink_retry_throttle_gh0170, doomed_shrink_attempts_are_rate_limited) {
   const env_files_guard guard({"issue170-throttle.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -199,7 +199,7 @@ TEST(issue_gh0170_throttle, doomed_shrink_attempts_are_rate_limited) {
   env_remove(kTestPath);
 }
 #else
-TEST(issue_gh0170_throttle, windows_only) {
+TEST(shrink_retry_throttle_gh0170, windows_only) {
   const env_files_guard guard({"issue170-throttle.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

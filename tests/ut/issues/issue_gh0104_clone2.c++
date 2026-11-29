@@ -84,7 +84,7 @@ MDBX_env *open_env(const char *dbname, MDBX_dbi *dbi) {
 
 } // namespace
 
-TEST(issue_gh0104, clone_of_ousted_parked_origin) {
+TEST(txn_park_gh0104, clone_of_ousted_parked_origin) {
   const env_files_guard guard({"issue104-clone2.mdbx", "issue104-clone2a.mdbx", "issue104-clone2b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -135,7 +135,7 @@ TEST(issue_gh0104, clone_of_ousted_parked_origin) {
   remove_db("issue104-clone2.mdbx");
 }
 
-TEST(issue_gh0104, clone_into_foreign_or_origin_handle) {
+TEST(txn_park_gh0104, clone_into_foreign_or_origin_handle) {
   const env_files_guard guard({"issue104-clone2.mdbx", "issue104-clone2a.mdbx", "issue104-clone2b.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

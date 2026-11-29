@@ -31,8 +31,8 @@ add_subdirectory(${LIBMDBX_SOURCE_DIR} mdbx-sdk)
 
 # Regression test for issue 320: a failed fallocate() must be reported by
 # osal_fsetsize() (EIO, ENOSPC), while "not supported" is still ignored.
-add_executable(issue_gh0320 issue_gh0320.c)
-target_include_directories(issue_gh0320 PRIVATE ${LIBMDBX_SOURCE_DIR})
-target_link_libraries(issue_gh0320 PRIVATE mdbx-static)
-add_test(NAME issue_gh0320 COMMAND issue_gh0320)
-set_tests_properties(issue_gh0320 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
+add_executable(t_fallocate_copy_gh0320 fallocate-copy-gh0320.c)
+target_include_directories(fallocate-copy-gh0320 PRIVATE ${LIBMDBX_SOURCE_DIR})
+target_link_libraries(fallocate-copy-gh0320 PRIVATE mdbx-static)
+add_test(NAME t_fallocate_copy_gh0320 COMMAND t_fallocate_copy_gh0320)
+set_tests_properties(fallocate-copy-gh0320 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")

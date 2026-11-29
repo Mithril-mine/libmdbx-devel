@@ -59,7 +59,7 @@ void must_put(MDBX_txn *txn, MDBX_dbi dbi, const char *key, const char *value) {
   ASSERT_EQ(mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
 }
 
-TEST(issue_gh0326, failed_nested_commit_restores_parent_cursors) {
+TEST(nested_fail_cursors_gh0326, failed_nested_commit_restores_parent_cursors) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

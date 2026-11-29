@@ -179,7 +179,7 @@ static void cleanup(const std::string &db) {
 }
 } // namespace
 
-TEST(issue_gh0176, nested_offset_below_upper_rejected_by_validation) {
+TEST(subpage_offset_upper_gh0176, nested_offset_below_upper_rejected_by_validation) {
   const env_files_guard guard({"issue176.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -205,7 +205,7 @@ TEST(issue_gh0176, nested_offset_below_upper_rejected_by_validation) {
   cleanup(db.testdb);
 }
 
-TEST(issue_gh0176, inflated_nested_upper_rejected_on_normal_path) {
+TEST(subpage_offset_upper_gh0176, inflated_nested_upper_rejected_on_normal_path) {
   const env_files_guard guard({"issue176.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -224,7 +224,7 @@ TEST(issue_gh0176, inflated_nested_upper_rejected_on_normal_path) {
   cleanup(db.testdb);
 }
 
-TEST(issue_gh0176, valid_dupsort_database_still_works) {
+TEST(subpage_offset_upper_gh0176, valid_dupsort_database_still_works) {
   const env_files_guard guard({"issue176.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

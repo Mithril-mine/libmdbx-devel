@@ -432,29 +432,29 @@ LIBMDBX_API int mdbx_tst_config_locking_scheme(void);
 /** \brief The offset of the subtable root field inside a `tree_t` record.
  *
  * Computed via `offsetof()` from the live definition, so a layout drift
- * is impossible by construction (the gh0017 corruption diagnostic writes
- * through this offset).
+ * is impossible by construction (the subtree-root-corrupt-gh0017
+ * diagnostic writes through this offset).
  * \ingroup c_testing */
 LIBMDBX_API size_t mdbx_tst_tree_offset_root(void);
 
 /** \brief The offset of `rdt_length` inside the lock file's `lck_t`.
  *
- * Computed via `offsetof()` from the live definition (the gh0079
- * corruption diagnostic writes through this offset).
+ * Computed via `offsetof()` from the live definition (the
+ * rdt-length-clamp-gh0079 diagnostic writes through this offset).
  * \ingroup c_testing */
 LIBMDBX_API size_t mdbx_tst_lck_offset_rdt_length(void);
 
 /** \brief The offset of `cached_oldest_txnid` inside the lock file's `lck_t`.
  *
- * Computed via `offsetof()` from the live definition (the gh0081
- * corruption diagnostic writes through this offset).
+ * Computed via `offsetof()` from the live definition (the
+ * cached-oldest-clamp-gh0081 diagnostic writes through this offset).
  * \ingroup c_testing */
 LIBMDBX_API size_t mdbx_tst_lck_offset_cached_oldest_txnid(void);
 
 /** \brief The offset of `rdt_refresh_flag` inside the lock file's `lck_t`.
  *
- * Computed via `offsetof()` from the live definition (the gh0081
- * corruption diagnostic writes through this offset).
+ * Computed via `offsetof()` from the live definition (the
+ * cached-oldest-clamp-gh0081 diagnostic writes through this offset).
  * \ingroup c_testing */
 LIBMDBX_API size_t mdbx_tst_lck_offset_rdt_refresh_flag(void);
 

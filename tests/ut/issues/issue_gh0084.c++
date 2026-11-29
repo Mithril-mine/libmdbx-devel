@@ -169,7 +169,7 @@ static void check_distribute(MDBX_cursor *begin, MDBX_cursor *end, MDBX_cursor *
       << "distribute(nullptr, end) {c0,end}: end must reach the range end";
 }
 
-TEST(issue_gh0084, subpage_dups_scroll_distance) {
+TEST(dup_cursor_fulldepth_gh0084, subpage_dups_scroll_distance) {
   const env_files_guard guard({"issue84a.mdbx", "issue84b.mdbx", "issue84c.mdbx", "issue84d.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -206,7 +206,7 @@ TEST(issue_gh0084, subpage_dups_scroll_distance) {
   env_remove(testdb);
 }
 
-TEST(issue_gh0084, subpage_dups_distribute) {
+TEST(dup_cursor_fulldepth_gh0084, subpage_dups_distribute) {
   const env_files_guard guard({"issue84a.mdbx", "issue84b.mdbx", "issue84c.mdbx", "issue84d.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -244,7 +244,7 @@ TEST(issue_gh0084, subpage_dups_distribute) {
   env_remove(testdb);
 }
 
-TEST(issue_gh0084, nested_tree_scroll_distance) {
+TEST(dup_cursor_fulldepth_gh0084, nested_tree_scroll_distance) {
   const env_files_guard guard({"issue84a.mdbx", "issue84b.mdbx", "issue84c.mdbx", "issue84d.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -297,7 +297,7 @@ TEST(issue_gh0084, nested_tree_scroll_distance) {
   env_remove(testdb);
 }
 
-TEST(issue_gh0084, nested_tree_distribute) {
+TEST(dup_cursor_fulldepth_gh0084, nested_tree_distribute) {
   const env_files_guard guard({"issue84a.mdbx", "issue84b.mdbx", "issue84c.mdbx", "issue84d.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";

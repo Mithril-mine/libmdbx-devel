@@ -34,7 +34,7 @@ using buffer = mdbx::buffer<>;
 // hex/base58/base64 of a string_view or MDBX_val encoded the object instead
 // of the data.
 
-TEST(issue_gh0101, slice_bool_is_null_aware) {
+TEST(overload_resolution_gh0101, slice_bool_is_null_aware) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -45,7 +45,7 @@ TEST(issue_gh0101, slice_bool_is_null_aware) {
   EXPECT_TRUE(v) << "a non-empty slice must be true";
 }
 
-TEST(issue_gh0101, buffer_with_integer_length_copies) {
+TEST(overload_resolution_gh0101, buffer_with_integer_length_copies) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -63,7 +63,7 @@ TEST(issue_gh0101, buffer_with_integer_length_copies) {
   EXPECT_FALSE(a.is_reference());
 }
 
-TEST(issue_gh0101, hex_of_string_like_encodes_data) {
+TEST(overload_resolution_gh0101, hex_of_string_like_encodes_data) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -87,7 +87,7 @@ static_assert(!can_assign_int_int<buffer>::value, "assign(0, 42) must not compil
 static_assert(std::is_constructible<buffer, std::nullptr_t, int>::value, "buffer(nullptr, 0) must compile");
 static_assert(std::is_constructible<buffer, char *, int>::value, "buffer(char *, int) must compile");
 
-TEST(issue_gh0101, buffer_nullptr_must_be_empty_or_rejected) {
+TEST(overload_resolution_gh0101, buffer_nullptr_must_be_empty_or_rejected) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -128,7 +128,7 @@ struct both_chars {
   operator const char *() && { return "rvalue"; }
 };
 
-TEST(issue_gh0101, buffer_from_class_converting_to_chars) {
+TEST(overload_resolution_gh0101, buffer_from_class_converting_to_chars) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -168,7 +168,7 @@ public:
   void assign_to(buffer &b) const { b.assign(*this, 3); }
 };
 
-TEST(issue_gh0101, buffer_from_private_conversion) {
+TEST(overload_resolution_gh0101, buffer_from_private_conversion) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -187,7 +187,7 @@ TEST(issue_gh0101, buffer_from_private_conversion) {
  * `buffer(nullptr, N)` guard added by #140 does), while the zero-length
  * spellings stay valid. The MDBX_RESERVE blank form is only reachable through
  * the explicit slice::blank_for_put_reserve() factory. */
-TEST(issue_gh0101, null_pointer_with_nonzero_length_is_rejected) {
+TEST(overload_resolution_gh0101, null_pointer_with_nonzero_length_is_rejected) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -219,7 +219,7 @@ TEST(issue_gh0101, null_pointer_with_nonzero_length_is_rejected) {
 
 /* Issue #142: the MDBX_RESERVE blank form is spelled explicitly and stays
  * usable. */
-TEST(issue_gh0101, slice_reserve_factory) {
+TEST(overload_resolution_gh0101, slice_reserve_factory) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -240,7 +240,7 @@ TEST(issue_gh0101, slice_reserve_factory) {
       << "blank_for_put_reserve() must validate the length against MDBX_MAXDATASIZE";
 }
 
-TEST(issue_gh0101, invalidated_slice_can_rebind) {
+TEST(overload_resolution_gh0101, invalidated_slice_can_rebind) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -255,7 +255,7 @@ TEST(issue_gh0101, invalidated_slice_can_rebind) {
 
 /* Issue #144: try_as_pod() reports a length mismatch as nullopt instead of
  * throwing, while as_pod() keeps the throwing behavior for exact sizes. */
-TEST(issue_gh0101, slice_try_as_pod) {
+TEST(overload_resolution_gh0101, slice_try_as_pod) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

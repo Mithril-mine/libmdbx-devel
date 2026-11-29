@@ -26,4 +26,4 @@
 
 /*-----------------------------------------------------------------------------*/
 
-TEST(details_gc_store_retired, growth_corruption) { EXPECT_EQ(0, mdbx_tst_gc_store_retired_cases()); }
+TEST(gc_store_retired, growth_corruption) { EXPECT_EQ(0, mdbx_tst_gc_store_retired_cases()); }

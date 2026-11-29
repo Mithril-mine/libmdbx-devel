@@ -218,7 +218,7 @@ int foreign_reader_child() {
 
 } // namespace
 
-TEST(issue_gh0217, foreign_read_process_skips_shrink) {
+TEST(shrink_throttle_scope_gh0217, foreign_read_process_skips_shrink) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
@@ -246,11 +246,11 @@ TEST(issue_gh0217, foreign_read_process_skips_shrink) {
    * reader-table slot). */
   std::string child = tool_runner::executable_dir();
   child += '/';
-  child += "issue_gh0217";
+  child += "shrink_throttle_scope_gh0217";
 #ifdef _WIN32
   child += ".exe";
 #endif
-  std::string filter = "--gtest_filter=issue_gh0217.foreign_read_process_skips_shrink";
+  std::string filter = "--gtest_filter=shrink_throttle_scope_gh0217.foreign_read_process_skips_shrink";
   /* Release-file handshake: the child holds the reader while this file
    * EXISTS; the parent removes it after the deferred-shrink check. An
    * inherited environment variable is not usable as the signal: a Windows
@@ -314,7 +314,7 @@ TEST(issue_gh0217, foreign_read_process_skips_shrink) {
 }
 
 #else
-TEST(issue_gh0217, windows_only) {
+TEST(shrink_throttle_scope_gh0217, windows_only) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;

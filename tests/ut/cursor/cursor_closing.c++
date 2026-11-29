@@ -431,7 +431,7 @@ int doit() {
   }
 }
 
-TEST(ut_cursor_closing, all) {
+TEST(cursor_closing, all) {
   const env_files_guard guard({"test-cursor-closing"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
