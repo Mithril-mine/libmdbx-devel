@@ -50,6 +50,7 @@ Anything else → `FATAL_ERROR "The set of libmdbx source code files is incomple
 | --- | --- | --- |
 | `MDBX_FORCE_BUILD_AS_MAIN_PROJECT` | OFF | Full control even as subdirectory |
 | `MDBX_ENABLE_TESTS` | `${BUILD_TESTING}` | Build tests (`include(CTest)`) |
+| `MDBX_BUILD_EXAMPLES` | `${MDBX_AMALGAMATED_SOURCE}` | Build the examples with the tests: ON in the amalgamated sources (the dist gate runs them as an extra control level), OFF for the development builds by default |
 | `MDBX_BUILD_CXX` | ON if C++11+ | Build C++ API |
 | `MDBX_BUILD_TOOLS` | ON (OFF on iOS) | Build `mdbx_chk/copy/drop/dump/load/stat/defrag` |
 | `MDBX_BUILD_SHARED_LIBRARY` | platform | Shared vs static; `mdbx-static` naming logic (~line 1234) |
