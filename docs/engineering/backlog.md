@@ -55,16 +55,16 @@ tracker yet: no open issue mentions 0.15.1 (tracker search, 2026-11-29).
 
 ### 2.3 Work that does not need the new environment — stage 1
 
-Coverage-pipeline defects (agent proposals; no issues filed):
+Coverage-pipeline defects (filed 2026-11-29; **Ready** — tooling under `skynet/` and the CI workflows):
 
-- the Windows report converter writes only the executed lines and never emits
-  the `DA:<line>,0` records, so every downstream consumer reads the Windows
+- [#660](https://github.com/Mithril-mine/libmdbx-devel/issues660) — the Windows report converter writes only the executed lines and never
+  emits the `DA:<line>,0` records, so every downstream consumer reads the Windows
   report as fully covered — the last one reached codecov.io with a green
   upload step;
-- the coverage map is taken from a single test executable: 33 of the 82
-  engine modules are missing from the map, so the Windows numbers are partial;
-- the mingw coverage cell produces an empty report while running 48 tests;
-  only the "codecov guard" step stopped an empty upload.
+- [#661](https://github.com/Mithril-mine/libmdbx-devel/issues661) — the coverage map is taken from a single test executable: 33 of the
+  82 engine modules are missing from the map, so the Windows numbers are partial;
+- [#662](https://github.com/Mithril-mine/libmdbx-devel/issues662) — the mingw coverage cell produces an empty report while running 48
+  tests; only the "codecov guard" step stopped an empty upload.
 
 Documentation debts:
 
