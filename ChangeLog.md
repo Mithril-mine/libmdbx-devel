@@ -90,6 +90,7 @@ Known defects deliberately left unfixed (their fixes require file-identity bookk
     - Fixed `mdbx_txn_park()`/`unpark()` crashing without a reader slot; now `MDBX_EPERM` ([#316](https://github.com/Mithril-mine/libmdbx-devel/issues/316)) (backport).
 
  - Wrong results and API behavior:
+    - Fixed `mdbx_cursor_get()` returning a stale value for the `MDBX_TO_*_GREATER_*` DUPSORT operations ([Mithril-mine/libmdbx#378](https://github.com/Mithril-mine/libmdbx/issues/378)) (backport).
     - Fixed MDBX_opt_sync_bytes silently truncating the threshold page count to 32 bits ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)) (backport).
     - Fixed 32-bit wrap of the geometry-from-db byte values on 32-bit hosts ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)) (backport).
     - Fixed the legacy mdbx_txn_release_all_cursors() symbol missing from the shared library ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)) (backport).
@@ -209,6 +210,7 @@ Known defects deliberately left unfixed (their fixes require file-identity bookk
  - [Weixie Cui](https://github.com/cuiweixie) for bug fixing through many pull-requests.
  - https://github.com/box4wangjing for typos fixing.
  - [Andrea Lanfranchi](https://github.com/AndreaLanfranchi) for bugs reporting and assistant fix ones.
+ - [azhmur](https://github.com/azhmur) for reporting the `mdbx_cursor_get()` defect with the `MDBX_TO_*_GREATER_*` operations on DUPSORT tables, with a reproducer and the fix suggestion.
 
 --------------------------------------------------------------------------------
 
