@@ -2358,6 +2358,13 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
           MDBX_cursor *const mx = &mc->subcur->cursor;
           csr = cursor_seek(mx, &save_data, nullptr, MDBX_SET_RANGE);
           rc = csr.err;
+          /* copy the found value back after any successful nested seek, not
+           * only on the exact match: ops without further moves (the
+           * ..._GREATER_OR_EQUAL ones) would otherwise return the stale
+           * first multi-value of the key while positioned at the found one
+           * (issue #378) */
+          if (rc == MDBX_SUCCESS)
+            *data = save_data;
           if (csr.exact) {
             cASSERT(mc, csr.err == MDBX_SUCCESS);
             if (op == MDBX_TO_EXACT_KEY_VALUE_LESSER_THAN)
@@ -2411,6 +2418,15 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
           MDBX_cursor *const mx = &mc->subcur->cursor;
           csr = cursor_seek(mx, &save_data, nullptr, MDBX_SET_RANGE);
           rc = csr.err;
+          /* the seek wrote the found value into save_data, but the user's
+           * *data still holds the first multi-value from the outer seek:
+           * copy it back after any successful nested seek, not only on the
+           * exact match - ops without further moves (the
+           * ..._GREATER_OR_EQUAL ones) would otherwise return the stale
+           * first multi-value while positioned at the found one (issue
+           * #378) */
+          if (rc == MDBX_SUCCESS)
+            *data = save_data;
           if (csr.exact) {
             cASSERT(mc, csr.err == MDBX_SUCCESS);
             if (op == MDBX_TO_PAIR_LESSER_THAN)
