@@ -15,6 +15,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - Added a bilingual [documentation site](https://libmdbx.dqdkfa.ru) with a ~50-example textbook and a refined API reference.
  - Added the man page for `mdbx_defrag`, updated the other man pages and every `-h` option.
  - Added `mdbx_preopen_snapinfo_ex()` with an explicit mode of processing weak checkpoints ([#182](https://github.com/Mithril-mine/libmdbx-devel/issues/182)).
+ - Added the `MDBX_BUILD_EXAMPLES` build option; the amalgamated builds exercise the examples by default, dev builds skip them.
  - Added the `MDBX_AVOID_FTOK` build option to avoid System V IPC key collisions ([#80](https://github.com/Mithril-mine/libmdbx-devel/issues/80)).
  - Added the `MDBX_opt_shrink_retry_period` option to rate-limit futile datafile-shrink attempts ([#170](https://github.com/Mithril-mine/libmdbx-devel/issues/170)).
  - Added the non-throwing `slice::try_as_pod<T>()`, empty on a size mismatch ([#144](https://github.com/Mithril-mine/libmdbx-devel/issues/144)).
