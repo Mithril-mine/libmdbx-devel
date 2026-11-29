@@ -186,7 +186,7 @@ bool testcase_jitter::run() {
     }
     if (flipcoin()) {
       uint64_t unused;
-      err = mdbx_dbi_sequence(txn_guard.get(), MAIN_DBI, &unused, mode_readonly() ? 0 : 1);
+      err = mdbx_dbi_sequence(txn_guard.get(), MDBX_TST_MAIN_DBI, &unused, mode_readonly() ? 0 : 1);
       if (err)
         failure_perror("mdbx_dbi_sequence()", err);
     }
@@ -197,7 +197,7 @@ bool testcase_jitter::run() {
       char took_buffer[42];
       jitter_delay();
       err = mdbx_env_defrag(db_guard.get(), 0, 0, 0, 0, -1, 0, nullptr, nullptr, &defrag_result);
-      if (MDBX_IS_ERROR(err) && err != MDBX_LAGGARD_READER)
+      if (MDBX_TST_IS_ERROR(err) && err != MDBX_LAGGARD_READER)
         failure_perror("mdbx_env_defrag", err);
       else
         log_notice("Defragmentation %s: shrinked %zi pages, %u passes, %zu pages moved, stopping reasons bits 0x%x,"

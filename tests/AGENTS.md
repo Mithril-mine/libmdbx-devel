@@ -299,8 +299,16 @@ with fault injection (the probe-bus/MPROBE family).
   the control bus through the testing API) and the stage-7 durability
   corpus (the locking flavor read at runtime through
   `mdbx_tst_config_locking_scheme()` and the `MDBX_TST_LOCKING_*` value
-  mirrors; the NO_PCH setups dropped) already use the API; the remaining
-  one - the framework's `base.h++` - is being reworked last.)
+  mirrors; the NO_PCH setups dropped) all use the API - and so does the
+  scenario framework: its `base.h++` includes the public headers only,
+  the resolved config knobs (`MDBX_LOCKING`, `MDBX_DEBUG`,
+  `MDBX_WORDBITS`) are read at runtime through the accessors, the OSAL
+  primitives and the return-code classification through the forwards and
+  the pinned mirrors (`mdbx_tst_osal_getpid()`/`mdbx_tst_osal_yield()`/
+  `mdbx_tst_running_on_valgrind()`, `MDBX_TST_IS_ERROR`,
+  `MDBX_TST_MAIN_DBI`), and the compiler/platform idioms are defined
+  locally. Nothing under `tests/` includes `src/` anymore except
+  `tests/api.c`.)
 - the wiring is gated by `MDBX_ENABLE_TESTS`: the exact value comes from
   the CMake config (`src/config.h.in`, `#cmakedefine01`), the default for
   config-less development builds from `src/options.h` - and both snippets

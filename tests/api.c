@@ -101,6 +101,16 @@ STATIC_ASSERT_MSG(MDBX_TST_LOCKING_POSIX2008 == MDBX_LOCKING_POSIX2008, "locking
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_SYSV == MDBX_LOCKING_SYSV, "locking sysv");
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_WIN32FILES == MDBX_LOCKING_WIN32FILES, "locking win32files");
 
+/* The framework-seam mirrors (issue #519, the framework's tails): the
+ * classification must stay in sync with the live definition - a drift here
+ * is a build break, not a silent test skew. */
+STATIC_ASSERT_MSG(MDBX_TST_IS_ERROR(MDBX_RESULT_TRUE) == MDBX_IS_ERROR(MDBX_RESULT_TRUE) &&
+                      MDBX_TST_IS_ERROR(MDBX_RESULT_FALSE) == MDBX_IS_ERROR(MDBX_RESULT_FALSE) &&
+                      MDBX_TST_IS_ERROR(MDBX_SUCCESS) == MDBX_IS_ERROR(MDBX_SUCCESS) &&
+                      MDBX_TST_IS_ERROR(MDBX_ENODATA) == MDBX_IS_ERROR(MDBX_ENODATA),
+                  "the MDBX_TST_IS_ERROR mirror must match the live classification");
+STATIC_ASSERT_MSG(MDBX_TST_MAIN_DBI == MAIN_DBI, "the main DBI mirror");
+
 /* The probe-bus mirrors (issue #519 stage 6): the kind values and the site
  * anchor layout must stay in sync with the live definitions - a drift here
  * is a build break, not a silent test skew. */
@@ -886,6 +896,29 @@ __cold int mdbx_tst_probe_ctl(const char *request, char *reply, size_t capacity)
   return MDBX_ENOSYS;
 #endif /* MDBX_PROBES */
 }
+
+__cold int mdbx_tst_config_debug(void) { return MDBX_DEBUG; }
+
+__cold unsigned mdbx_tst_config_word_bits(void) { return (unsigned)MDBX_WORDBITS; }
+
+__cold mdbx_pid_t mdbx_tst_osal_getpid(void) { return osal_getpid(); }
+
+__cold bool mdbx_tst_osal_yield(void) { return osal_yield(); }
+
+/* The runtime client request is accurate regardless of the build's
+ * MDBX_ENABLE_MEMCHECK - unlike the engine's RUNNING_ON_VALGRIND macro,
+ * which is the plain 0 in the non-memcheck builds. A plain false when the
+ * valgrind headers are not installed. */
+#if defined(__has_include)
+#if __has_include(<valgrind/valgrind.h>)
+#include <valgrind/valgrind.h>
+__cold bool mdbx_tst_running_on_valgrind(void) { return RUNNING_ON_VALGRIND != 0; }
+#else
+__cold bool mdbx_tst_running_on_valgrind(void) { return false; }
+#endif
+#else
+__cold bool mdbx_tst_running_on_valgrind(void) { return false; }
+#endif
 
 /* ------------------------------------------------------------------------ */
 /* The on-disk meta format (issue #519 stage 5): the meta_validate behavioral
