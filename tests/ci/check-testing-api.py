@@ -32,10 +32,12 @@ ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(HER
 API_H = os.path.join(ROOT, "tests", "api.h")
 API_C = os.path.join(ROOT, "tests", "api.c")
 
-# The sanctioned direct inclusions of library sources within the gtest
+# The sanctioned direct inclusions of library sources within the test
 # units, keyed by the path under tests/ (POSIX slashes). The issue-test and
-# API-corpus entries shrink as the #519 stages land; the framework entry is
-# the last item (the durability units left in the stage 7).
+# API-corpus entries of the #519 campaign are gone (every stage landed -
+# nothing under tests/ut/ includes src/ anymore); the framework entry is
+# permanent: the CLI-driven scenario driver compiles against the engine
+# configuration headers by design (tests/AGENTS.md §8).
 SANCTIONED = {
     "framework/base.h++": {"src/essentials.h", "src/osal/osal.h", "src/options.h"},
 }

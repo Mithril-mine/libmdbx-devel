@@ -259,14 +259,15 @@ with fault injection (the probe-bus/MPROBE family).
   the declarations;
 - as this API grows, the monolithic `tests/api.c` will be split into
   per-area parts in the `tests/api/` directory;
-- **no direct `#include` from `src/**` in tests**: neither tests nor the
-  framework `#include` anything from `src/` - not the implementation code
-  (`src/*.c`) and not the headers. The single exception is `tests/api.c`,
-  the implementation of the testing API: it may `#include` **headers**
-  from `src/` (`internals.h` and the per-area engine headers such as
-  `pnl.h`/`rkl.h`/`txl.h`) - never `.c` files. Every other access to the
-  internals goes through the testing API extensions. Three reasons, in
-  short:
+- **no direct `#include` from `src/**` in tests**: no test unit
+  `#include`s anything from `src/` - not the implementation code
+  (`src/*.c`) and not the headers. The sanctioned consumers are
+  `tests/api.c`, the implementation of the testing API - it may
+  `#include` **headers** from `src/` (`internals.h` and the per-area
+  engine headers such as `pnl.h`/`rkl.h`/`txl.h`) - never `.c` files -
+  and the scenario framework `tests/framework/` (see the dedicated
+  bullet below). Every other access to the internals goes through the
+  testing API extensions. Three reasons, in short:
     1. a direct `#include` couples the test to the internal scope and
        makes the planned refactorings harder (every include site must be
        re-accounted when the internals move);
@@ -276,8 +277,9 @@ with fault injection (the probe-bus/MPROBE family).
     3. it forces fragmenting the code into separate include files that
        have to be included into common headers and/or handled separately
        during the amalgamation.
-  (Legacy white-box units and their staged rework are tracked in issue
-  #519 - no permanent exceptions: `details_scan4seq`, `details_troika_fsm`,
+  (Legacy white-box units and their staged rework were tracked in issue
+  #519 - no permanent exceptions among the test units: `details_scan4seq`,
+  `details_troika_fsm`,
   `details_gc_dense_solve`, `details_gc_store_retired` (the latter via the
   `gc-store-retired.h` multi-instance pattern: gc-put.c includes it for
   the REAL instance, tests/api.c - for the instrumented one with the
@@ -299,8 +301,19 @@ with fault injection (the probe-bus/MPROBE family).
   the control bus through the testing API) and the stage-7 durability
   corpus (the locking flavor read at runtime through
   `mdbx_tst_config_locking_scheme()` and the `MDBX_TST_LOCKING_*` value
-  mirrors; the NO_PCH setups dropped) already use the API; the remaining
-  one - the framework's `base.h++` - is being reworked last.)
+  mirrors; the NO_PCH setups dropped) all use the API now - the campaign
+  is complete, nothing under `tests/ut/` includes `src/` anymore.)
+- **the scenario framework `tests/framework/` (`mdbx_test`) is a
+  permanent sanctioned consumer of `src/` headers** (`base.h++` includes
+  `src/essentials.h`, `src/osal/osal.h`, `src/options.h`): the framework
+  is the CLI-driven scenario driver - it reproduces arbitrary scenarios
+  and interleavings from its command line, as opposed to the fixed
+  checks of the gtest units - and is deliberately NOT converted to
+  GoogleTest. It compiles against the same engine configuration the
+  library itself is built with (`MDBX_LOCKING`, `MDBX_WORDBITS`,
+  `MDBX_DEBUG`, `osal_getpid()`); a dev-mirror header would only
+  re-state those macros and drift. The lint
+  (`tests/ci/check-testing-api.py`) pins exactly this list.
 - the wiring is gated by `MDBX_ENABLE_TESTS`: the exact value comes from
   the CMake config (`src/config.h.in`, `#cmakedefine01`), the default for
   config-less development builds from `src/options.h` - and both snippets
