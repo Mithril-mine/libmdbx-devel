@@ -24,12 +24,8 @@
 /// Keep this header free of any project-local define that is not set for every
 /// consumer: REUSE_FROM requires the compile flags of all reusing targets to
 /// match the anchor target exactly, so a per-target macro (e.g. MDBX_PROBES)
-/// must NOT appear here. The libmdbx public headers (mdbx.h / mdbx.h++) are
-/// deliberately NOT precompiled: a few white-box tests include the internal
-/// src/essentials.h + internals.h instead, which redefine macros (e.g.
-/// MDBX_DEPRECATED) that the public mdbx.h also defines, so baking mdbx.h into
-/// the PCH would collide with them under -Werror. Each test includes the
-/// libmdbx header it needs directly. Adding a header that is only needed by a
+/// must NOT appear here (a target carrying extra compile definitions simply
+/// falls back to a normal compile). Adding a header that is only needed by a
 /// few tests is counterproductive — it would be parsed for all of them; include
 /// such a header directly in the tests that need it.
 
@@ -38,6 +34,13 @@
 /* GoogleTest and the shared test environment (runtime limiter, CI popup
  * suppression). test-env.h++ already includes <gtest/gtest.h>. */
 #include "test-env.h++"
+
+/* The libmdbx public APIs: virtually every test includes one of them, and no
+ * test includes the library internals since the issue #519 rework - the macro
+ * collisions (MDBX_DEPRECATED and friends) that kept these headers out of the
+ * PCH are gone. */
+#include "mdbx.h"
+#include "mdbx.h++"
 
 /* The common part of the standard library used across the tests. */
 #include <algorithm>
