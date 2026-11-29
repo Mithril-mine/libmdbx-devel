@@ -935,8 +935,8 @@ add_ut(reverse-insertions SOURCE ut/txn/reverse_insertions.c++)
       # (probe не использует DLL-крутч тестового фреймворка).
       target_link_libraries(t_probe-multiple-iovlen PRIVATE mdbx-static)
       target_include_directories(t_probe-multiple-iovlen PRIVATE ${PROJECT_SOURCE_DIR})
-      add_test(NAME probe_multiple_iovlen COMMAND $<TARGET_FILE:t_probe-multiple-iovlen>)
-      set_tests_properties(probe_multiple_iovlen PROPERTIES LABELS "ut;ut.api" TIMEOUT 60)
+      add_test(NAME probe-multiple-iovlen COMMAND $<TARGET_FILE:t_probe-multiple-iovlen>)
+      set_tests_properties(probe-multiple-iovlen PROPERTIES LABELS "ut;ut.api" TIMEOUT 60)
     endif()
   endif()
 

@@ -19,6 +19,10 @@
 #
 # Keep the list sorted; update the value when a test or a configuration
 # grows slower (the CI trend data lives in the cell-metrics artifacts).
+# Some entries belong to units that only certain configurations register
+# (the Windows-only, the tools/probes-gated, the special-builds ones): a
+# given configuration carries entries it does not register - that is
+# expected, the gate above only fails on a MISSING entry.
 set(MDBX_TEST_TIMEOUTS
   "api-contract-gh0319=690"
   "append-positioning-gh0066=30"
