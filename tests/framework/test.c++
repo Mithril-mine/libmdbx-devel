@@ -96,7 +96,7 @@ int testcase::hsr_callback(const MDBX_env *env, const MDBX_txn *txn, mdbx_pid_t 
   MDBX_envinfo info;
   int rc = mdbx_env_info_ex(env, txn, &info, sizeof(info));
   if (rc == MDBX_OUSTED && env) {
-    log_notice("retry mdbx_env_info_ex() without txn #% " PRIaTXN " since it is ousted", mdbx_txn_id(txn));
+    log_notice("retry mdbx_env_info_ex() without txn #% " PRIi64 " since it is ousted", mdbx_txn_id(txn));
     rc = mdbx_env_info_ex(env, nullptr, &info, sizeof(info));
   }
   if (rc != MDBX_SUCCESS)
@@ -104,7 +104,7 @@ int testcase::hsr_callback(const MDBX_env *env, const MDBX_txn *txn, mdbx_pid_t 
 
   if (self->should_continue(true) &&
       (space > size_t(info.mi_geo.grow) * 2 || info.mi_geo.current >= info.mi_geo.upper)) {
-    osal_yield();
+    mdbx_tst_osal_yield();
     if (retry > 0)
       osal_udelay(retry * size_t(100));
     return MDBX_RESULT_FALSE /* retry / wait until reader done */;
@@ -314,12 +314,12 @@ int testcase::checkpoint() {
 
   MDBX_commit_latency latency;
   int err = mdbx_txn_checkpoint(txn_guard.get(), MDBX_TXN_NOWEAKING, &latency);
-  if (unlikely(MDBX_IS_ERROR(err)) && (err != MDBX_MAP_FULL || !config.params.ignore_dbfull))
+  if (unlikely(MDBX_TST_IS_ERROR(err)) && (err != MDBX_MAP_FULL || !config.params.ignore_dbfull))
     failure_perror("mdbx_txn_checkpoint()", err);
 
   if (need_speculum_assign) {
     need_speculum_assign = false;
-    if (unlikely(MDBX_IS_ERROR(err))) {
+    if (unlikely(MDBX_TST_IS_ERROR(err))) {
       speculum = std::move(speculum_committed_copy);
       /* coverity[RESOURCE_LEAK] */
       txn_guard.release();
@@ -327,7 +327,7 @@ int testcase::checkpoint() {
       speculum_committed = std::move(speculum_copy);
   }
 
-  log_trace("<< txn_checkpoint: %s", MDBX_IS_ERROR(err) ? "failed" : (err ? "empty" : "commited"));
+  log_trace("<< txn_checkpoint: %s", MDBX_TST_IS_ERROR(err) ? "failed" : (err ? "empty" : "commited"));
   return (err == MDBX_RESULT_TRUE) ? MDBX_SUCCESS : err;
 }
 
@@ -478,7 +478,7 @@ void testcase::txn_inject_writefault(MDBX_txn *txn) {
         (MDBX_txn_flags_t(mdbx_txn_flags(txn)) & MDBX_TXN_RDONLY) == 0) {
       log_verbose("== txn_inject_writefault(): got %u nops or more, inject FAULT", config.params.inject_writefaultn);
       log_flush();
-      if (RUNNING_ON_VALGRIND) {
+      if (mdbx_tst_running_on_valgrind()) {
         /* The hard kill (SIGKILL/TerminateProcess) mimics the writer's crash,
          * but Valgrind performs the leak-check for the killed process too and
          * then reports the killed transaction's dirty pages and the rest of
@@ -975,7 +975,7 @@ bool test_execute(const actor_config &config) {
 #ifdef _MSC_VER
   __try {
 #endif
-    return execute_thunk(&config, osal_getpid());
+    return execute_thunk(&config, mdbx_tst_osal_getpid());
 #ifdef _MSC_VER
   } __except (seh_filter(GetExceptionInformation(), stderr)) {
     fprintf(stderr, "Exception\n");
@@ -1700,7 +1700,7 @@ bool testcase::txn_probe_parking() {
 
   const bool autorestart = flipcoin();
   err = mdbx_txn_unpark(txn_guard.get(), autorestart);
-  if (MDBX_IS_ERROR(err)) {
+  if (MDBX_TST_IS_ERROR(err)) {
     if (err != MDBX_OUSTED || autorestart)
       failure("mdbx_txn_unpark(autounpark=%s, autorestart=%s), err %d", autounpark ? "true" : "false",
               autorestart ? "true" : "false", err);
@@ -1726,7 +1726,7 @@ bool testcase::txn_refresh() {
   const auto txnid = mdbx_txn_id(txn_guard.get());
   while (true) {
     int err = mdbx_txn_refresh(txn_guard.get());
-    if (MDBX_IS_ERROR(err))
+    if (MDBX_TST_IS_ERROR(err))
       failure("mdbx_txn_refresh(), err %d", err);
 
     if (err == MDBX_SUCCESS) {

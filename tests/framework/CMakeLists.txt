@@ -58,6 +58,17 @@ endif()
 add_executable(mdbx_test ${LIBMDBX_TEST_SOURCES})
 target_compile_definitions(mdbx_test PRIVATE MDBX_BUILD_TEST=1 MDBX_BUILD_CXX=1)
 
+if(ANDROID)
+  # The actor barrier/events plumbing uses the SysV semaphores, and bionic
+  # hides the sys/sem.h declarations for a target API below their
+  # introduction level (API 26) in the strict availability mode - the
+  # default for C++ compilations. The weak-references mode restores them
+  # and matches the engine's own compilation, where the same sys/sem.h API
+  # builds fine at the same android-21 level. The CI runs the scenarios on
+  # an API-30 emulator, where the weak references resolve normally.
+  target_compile_definitions(mdbx_test PRIVATE __ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__)
+endif()
+
 if(MDBX_CXX_STANDARD)
   set_target_properties(mdbx_test PROPERTIES CXX_STANDARD ${MDBX_CXX_STANDARD} CXX_STANDARD_REQUIRED ON)
 endif()

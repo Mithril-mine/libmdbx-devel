@@ -201,7 +201,7 @@ void jitter_delay(bool extra) {
       atomic_thread_fence(std::memory_order_seq_cst);
       cpu_relax();
       if (dice > 1) {
-        osal_yield();
+        mdbx_tst_osal_yield();
         cpu_relax();
         if (dice > 2) {
           size_t us = prng32() & (extra ? 0xffff /* 656 ms */ : 0x3ff /* 1 ms */);

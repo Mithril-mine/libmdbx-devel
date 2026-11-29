@@ -180,10 +180,10 @@ int testcase_nested::checkpoint() {
   const auto txnid = mdbx_txn_id(txn_guard.get());
   MDBX_commit_latency latency;
   int err = mdbx_txn_checkpoint(txn_guard.get(), MDBX_TXN_NOWEAKING, &latency);
-  if (unlikely(MDBX_IS_ERROR(err)) && (err != MDBX_MAP_FULL || !config.params.ignore_dbfull))
+  if (unlikely(MDBX_TST_IS_ERROR(err)) && (err != MDBX_MAP_FULL || !config.params.ignore_dbfull))
     failure_perror("mdbx_txn_checkpoint()", err);
 
-  if (MDBX_IS_ERROR(err)) {
+  if (MDBX_TST_IS_ERROR(err)) {
     log_verbose("checkpoint-%s level#%zu txn #%" PRIu64 ", serial %" PRIu64 " <- %" PRIu64, "failed", stack.size(),
                 txnid, serial, std::get<1>(stack.top()));
     /* coverity[RESOURCE_LEAK] */
@@ -201,7 +201,7 @@ int testcase_nested::checkpoint() {
     std::get<3>(stack.top()) = speculum;
   }
 
-  log_trace("<< txn_checkpoint: %s", MDBX_IS_ERROR(err) ? "failed" : (err ? "empty" : "commited"));
+  log_trace("<< txn_checkpoint: %s", MDBX_TST_IS_ERROR(err) ? "failed" : (err ? "empty" : "commited"));
   return (err == MDBX_RESULT_TRUE) ? MDBX_SUCCESS : err;
 }
 
