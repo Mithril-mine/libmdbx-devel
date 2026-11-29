@@ -163,15 +163,13 @@ static inline unsigned mdbx_tst_timeout_scale() {
  * composes them for the CTest TIMEOUTs.
  *
  * The Valgrind detection is a FUNCTION defined in tests/ut/test-env.c++ - NOT
- * the RUNNING_ON_VALGRIND macro. The macro belongs to the library's
- * preface.h, whose no-op stubs (non-ENABLE_MEMCHECK builds) collide with the
- * real valgrind.h definitions: this header is included by every gtest test
- * (directly, or through the shared PCH - which is optional,
- * -DMDBX_ENABLE_PCH=OFF is a supported configuration), covering the
- * white-box TUs that pull preface.h later and the public-header-only TUs
- * that never do - leaking valgrind.h from here breaks one side or the
- * other (observed as "VALGRIND_CHECK_MEM_IS_ADDRESSABLE was not declared"
- * in the issue tests). Every consumer includes this header explicitly; the
+ * the RUNNING_ON_VALGRIND macro. The macro belongs to the library's preface.h,
+ * whose no-op stubs (non-ENABLE_MEMCHECK builds) collide with the real
+ * valgrind.h definitions, and this header must stay free of any library
+ * headers: it is included by every gtest test (directly, or through the
+ * shared PCH - which is optional, -DMDBX_ENABLE_PCH=OFF is a supported
+ * configuration) and is also compiled standalone (test-env.c++) without the
+ * library sources. Every consumer includes this header explicitly; the
  * runtime client request is just as accurate for a wall-clock budget. */
 bool mdbx_tst_running_on_valgrind();
 
