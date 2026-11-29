@@ -25,8 +25,8 @@
  *
  * which expands to exactly the historical shape and keeps the GTEST_SHUFFLE
  * deterministic-skip behavior unchanged. */
-#define MDBX_TST_TIMEOUT_SKIP()                                                                                 \
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {                                                                      \
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";                                                                 \
-    return;                                                                                                     \
+#define MDBX_TST_TIMEOUT_SKIP()                                                                                        \
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {                                                                             \
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";                                                                        \
+    return;                                                                                                            \
   }
