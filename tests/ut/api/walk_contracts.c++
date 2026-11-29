@@ -16,6 +16,8 @@
 #include <gtest/gtest.h>
 
 #include "../env-guard.h++"
+#include "../../support/scoped-env.h++"
+#include "../../support/timeout-skip.h++"
 
 #include <cstdint>
 #include <cstdio>
@@ -50,16 +52,6 @@ const char *kDb = "walk-contracts.mdbx";
 static uint32_t be32(unsigned v) {
   return ((v & 0xffu) << 24) | ((v & 0xff00u) << 8) | ((v >> 8) & 0xff00u) | ((v >> 24) & 0xffu);
 }
-
-struct env_ptr {
-  MDBX_env *env = nullptr;
-  ~env_ptr() {
-    if (env)
-      mdbx_env_close(env);
-  }
-  MDBX_env **operator&() { return &env; }
-  MDBX_env *get() const { return env; }
-};
 
 struct table_snapshot {
   std::string name;
@@ -105,10 +97,8 @@ const table_snapshot *find(const std::vector<table_snapshot> &tables, const std:
 
 /* Builds the shape-rich database on the given path (see the file comment);
  * reports the actual page size via the out parameter. */
-static void build_shape_db(const char *path, env_ptr &env, uint32_t &ps) {
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env.get(), 4));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env.get(), path, MDBX_NOSUBDIR, 0644));
+static void build_shape_db(const char *path, mdbx_tst::scoped_env &env, uint32_t &ps) {
+  env.create_and_open(path, MDBX_NOSUBDIR, 0644, /*max_dbs*/ 4);
 
   MDBX_envinfo info;
   std::memset(&info, 0, sizeof info);
@@ -191,12 +181,9 @@ static void build_shape_db(const char *path, env_ptr &env, uint32_t &ps) {
 } // namespace
 
 TEST(walk_contracts, shape_accounting_exact) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
-  env_ptr env;
+  mdbx_tst::scoped_env env;
   uint32_t ps = 0;
   build_shape_db(kDb, env, ps);
   (void)ps;
@@ -240,12 +227,9 @@ TEST(walk_contracts, shape_accounting_exact) {
 }
 
 TEST(walk_contracts, raw_visitor_byte_accounting) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
-  env_ptr env;
+  mdbx_tst::scoped_env env;
   uint32_t ps = 0;
   build_shape_db(kDb, env, ps);
 
