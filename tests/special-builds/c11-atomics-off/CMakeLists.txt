@@ -31,8 +31,8 @@ find_package(Threads REQUIRED)
 # atomic loads must apply the acquire fence after the read (and the emulated
 # stores the release fence before the write), otherwise a reader can observe
 # a published sequence number with a stale payload on weakly-ordered CPUs.
-add_executable(t_publication_gh0361 publication-gh0361.c)
-target_include_directories(publication-gh0361 PRIVATE ${LIBMDBX_SOURCE_DIR}/src)
-target_link_libraries(publication-gh0361 PRIVATE mdbx-static Threads::Threads)
-add_test(NAME t_publication_gh0361 COMMAND t_publication_gh0361)
+add_executable(t_publication-gh0361 publication-gh0361.c)
+target_include_directories(t_publication-gh0361 PRIVATE ${LIBMDBX_SOURCE_DIR}/src)
+target_link_libraries(t_publication-gh0361 PRIVATE mdbx-static Threads::Threads)
+add_test(NAME publication-gh0361 COMMAND t_publication-gh0361)
 set_tests_properties(publication-gh0361 PROPERTIES TIMEOUT 120)

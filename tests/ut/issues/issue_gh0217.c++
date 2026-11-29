@@ -246,7 +246,7 @@ TEST(shrink_throttle_scope_gh0217, foreign_read_process_skips_shrink) {
    * reader-table slot). */
   std::string child = tool_runner::executable_dir();
   child += '/';
-  child += "shrink_throttle_scope_gh0217";
+  child += "t_shrink-throttle-scope-gh0217";
 #ifdef _WIN32
   child += ".exe";
 #endif
