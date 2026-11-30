@@ -23,6 +23,8 @@
 #include <unordered_set>
 #include <vector>
 
+namespace {
+
 template <typename buffer> bool case1() {
   try {
     bool ok = true;
@@ -127,6 +129,8 @@ int doit() {
     return EXIT_FAILURE;
   }
 }
+
+} // namespace
 
 TEST(ut_buffers, all) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
