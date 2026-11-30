@@ -245,6 +245,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - Resource leaks:
     - Fixed four transaction error paths leaking table handles or promoting wrong geometry values ([#105](https://github.com/Mithril-mine/libmdbx-devel/issues/105)).
     - Fixed a memory leak on a zero-length table name.
+    - Fixed a failed open with System V locking leaking a semaphore set and blocking later opens.
 
  - Minor:
     - Fixed `mdbx_strerror()` having no message for `MDBX_BACKLOG_DEPLETED`, crashing error handlers ([#96](https://github.com/Mithril-mine/libmdbx-devel/issues/96)).
