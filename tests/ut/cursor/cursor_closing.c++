@@ -27,6 +27,8 @@
 #include <thread>
 #endif
 
+namespace {
+
 #if defined(ENABLE_MEMCHECK) || defined(MDBX_CI)
 #if MDBX_DEBUG > 0 || !defined(NDEBUG)
 #define RELIEF_FACTOR 16
@@ -445,3 +447,5 @@ TEST(cursor_closing, all) {
     FAIL();
   }
 }
+
+} // namespace

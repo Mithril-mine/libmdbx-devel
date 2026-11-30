@@ -15,6 +15,8 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/scoped-env.h++"
+#include "../../support/timeout-skip.h++"
 #include "../env-guard.h++"
 
 #include <cstdint>
@@ -50,16 +52,6 @@ namespace {
 
 constexpr unsigned kDups = 8;
 const char *const kDb = "delete-after-tail.mdbx";
-
-struct env_ptr {
-  MDBX_env *env = nullptr;
-  ~env_ptr() {
-    if (env)
-      mdbx_env_close(env);
-  }
-  MDBX_env **operator&() { return &env; }
-  MDBX_env *get() const { return env; }
-};
 
 struct txn_ptr {
   MDBX_txn *txn = nullptr;
@@ -146,15 +138,10 @@ void must_put(MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val &key, const MDBX_val &
 } // namespace
 
 TEST(delete_after_tail, dupsort_contract) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 8), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx_tst::scoped_env env;
+  env.create_and_open(kDb, MDBX_NOSUBDIR, 0644, 8);
 
   /* one table per axis, five keys x kDups duplicates each */
   {
