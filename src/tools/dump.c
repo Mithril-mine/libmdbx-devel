@@ -500,10 +500,12 @@ int main(int argc, char *argv[]) {
   fflush(stdout);
   if (ferror(stdout)) {
     /* The dump stream swallowed a write error earlier, so the output is
-     * incomplete; report it instead of pretending a successful dump. */
+     * incomplete; report it instead of pretending a successful dump. The
+     * normal enumeration ends with MDBX_NOTFOUND - the output error wins
+     * there too, or the switch below would turn it into a success. */
     if (!quiet)
       fprintf(stderr, "%s: failed to write dump output\n", prog);
-    if (err == MDBX_SUCCESS)
+    if (err == MDBX_SUCCESS || err == MDBX_NOTFOUND)
       err = MDBX_EIO;
   }
 
