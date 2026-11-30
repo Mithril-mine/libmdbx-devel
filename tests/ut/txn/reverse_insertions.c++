@@ -18,12 +18,16 @@
 
 #include "../test-env.h++"
 
+#include "../../support/timeout-skip.h++"
+
 #include <cstdint>
 #include <iostream>
 #include <random>
 #include <set>
 #include <unordered_set>
 #include <vector>
+
+namespace {
 
 mdbx::path db_filename = "test-revins";
 
@@ -141,10 +145,7 @@ static void logger_nofmt(MDBX_log_level_t loglevel, const char *function, int li
 
 TEST(reverse_insertions, all) {
   const env_files_guard guard({"test-revins"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx_setup_debug_nofmt(MDBX_LOG_NOTICE, MDBX_DBG_ASSERT, logger_nofmt, log_buffer, sizeof(log_buffer));
   try {
     ASSERT_EQ(EXIT_SUCCESS, doit());
@@ -153,3 +154,5 @@ TEST(reverse_insertions, all) {
     FAIL();
   }
 }
+
+} // namespace
