@@ -18,6 +18,8 @@
 
 #include "../test-env.h++"
 
+namespace {
+
 /// SC-69 (test-coverage-gaps.md): tree-search comparator branches.
 /// cursor_to_search_branch() выбирает специализированные циклы поиска по
 /// типу ключа: ordinal (INTEGERKEY, 4/8 байт), lexical/reverse/lenfast
@@ -245,3 +247,5 @@ TEST(ut_key_comparators, custom_comparator) {
     mdbx_txn_abort(txn);
   }
 }
+
+} // namespace
