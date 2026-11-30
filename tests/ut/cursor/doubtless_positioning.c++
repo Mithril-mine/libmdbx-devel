@@ -23,6 +23,8 @@
 #include <iostream>
 #include <random>
 
+namespace {
+
 static ::std::ostream &operator<<(::std::ostream &out, const mdbx::cursor::move_operation op) {
   static const char *const str[] = {"FIRST",
                                     "FIRST_DUP",
@@ -284,3 +286,5 @@ TEST(doubtless_positioning, all) {
     FAIL();
   }
 }
+
+} // namespace

@@ -15,6 +15,8 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/scoped-env.h++"
+#include "../../support/timeout-skip.h++"
 #include "../env-guard.h++"
 
 #include <cstdint>
@@ -50,16 +52,6 @@ namespace {
 
 constexpr unsigned kKeys = 10, kDups = 5;
 const char *kDb = "delete-range.mdbx";
-
-struct env_ptr {
-  MDBX_env *env = nullptr;
-  ~env_ptr() {
-    if (env)
-      mdbx_env_close(env);
-  }
-  MDBX_env **operator&() { return &env; }
-  MDBX_env *get() const { return env; }
-};
 
 struct txn_ptr {
   MDBX_txn *txn = nullptr;
@@ -164,10 +156,7 @@ model_t model_drop_range(model_t m, unsigned k1, unsigned v1, unsigned k2, unsig
 } // namespace
 
 TEST(delete_range_contracts, dupsort_axes) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* DUPSORT = 0x04, DUPSORT|DUPFIXED = 0x14: one database file per axis */
   const env_files_guard guard({kDb, "dr-00000004.mdbx", "dr-00000014.mdbx"});
   const MDBX_db_flags_t axes[] = {MDBX_DUPSORT, static_cast<MDBX_db_flags_t>(MDBX_DUPSORT | MDBX_DUPFIXED)};
@@ -180,10 +169,8 @@ TEST(delete_range_contracts, dupsort_axes) {
     const std::string dbpath = std::string(dbname) + ".mdbx";
     mdbx_env_delete(dbpath.c_str(), MDBX_ENV_JUST_DELETE);
 
-    env_ptr env;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env.get(), 4));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env.get(), dbpath.c_str(), MDBX_NOSUBDIR, 0644));
+    mdbx_tst::scoped_env env;
+    env.create_and_open(dbpath.c_str(), MDBX_NOSUBDIR, 0644, 4);
 
     auto refill = [&](MDBX_dbi *dbi) {
       txn_ptr txn;
@@ -373,15 +360,10 @@ TEST(delete_range_contracts, dupsort_axes) {
 }
 
 TEST(delete_range_contracts, bunch_actions) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
-  env_ptr env;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env.get(), 2));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env.get(), kDb, MDBX_NOSUBDIR, 0644));
+  mdbx_tst::scoped_env env;
+  env.create_and_open(kDb, MDBX_NOSUBDIR, 0644, 2);
 
   auto refill = [&](MDBX_dbi *dbi) {
     txn_ptr txn;
