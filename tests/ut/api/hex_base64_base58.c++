@@ -23,6 +23,8 @@
 #include <functional>
 #include <random>
 
+namespace {
+
 using buffer = mdbx::default_buffer;
 
 std::default_random_engine prng(42);
@@ -241,6 +243,8 @@ int doit() {
   std::cout << "OK\n";
   return EXIT_SUCCESS;
 }
+
+} // namespace
 
 TEST(hex_base64_base58, all) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {

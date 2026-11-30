@@ -918,6 +918,134 @@ int main() { return 0; }
     add_gtest(${name} PREFIX "t_" LABELS "ut" ${ARGN})
   endfunction(add_ut)
 
+  # Creates a MERGED multi-unit gtest binary: one executable linking several
+  # unit sources, without registering any ctest entry itself - the per-unit
+  # entries are registered by add_gtest_unit() with per-suite --gtest_filter
+  # arguments. The standalone machinery that carries over: the test-env
+  # object, the link libraries, the PCH, and the LIBRARY/DEPEND/
+  # INCLUDE_DIRECTORY knobs. Not replicated (none of the merged sources
+  # includes library sources): the MSVC C11-atomics flag branch and the
+  # DLLCRUTCH DLL-path collection of add_gtest(); revisit if a merged source
+  # ever does.
+  function(add_gtest_merged binary)
+    set(options NO_PCH)
+    set(multiValueArgs SOURCES LIBRARY INCLUDE_DIRECTORY DEPEND)
+    cmake_parse_arguments(params "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
+
+    if(params_UNPARSED_ARGUMENTS)
+      message(FATAL_ERROR "Unknown keywords given to add_gtest_merged(): \"${params_UNPARSED_ARGUMENTS}\".")
+    endif()
+
+    if(NOT GTEST_FOUND)
+      # No GoogleTest: the merged binary is not built at all; the per-unit
+      # entries are registered as skip stubs by add_gtest_unit().
+      return()
+    endif()
+
+    set(target "${binary}")
+    if(UT_TEST_ENV_OBJECT)
+      add_executable(${target} ${params_SOURCES} ${UT_TEST_ENV_OBJECT})
+      target_include_directories(${target} PRIVATE ${UT_TEST_ENV_INCLUDE_DIR})
+    else()
+      add_executable(${target} ${params_SOURCES})
+    endif()
+    set_target_properties(${target} PROPERTIES SKIP_BUILD_RPATH FALSE BUILD_WITH_INSTALL_RPATH FALSE)
+
+    if(params_DEPEND)
+      add_dependencies(${target} ${params_DEPEND})
+    endif()
+
+    target_link_libraries(${target} ${UT_LIBRARIES})
+
+    if(NOT params_LIBRARY AND DEFINED TOOL_MDBX_LIB)
+      set(params_LIBRARY ${TOOL_MDBX_LIB})
+    endif()
+
+    if(params_LIBRARY)
+      target_link_libraries(${target} ${params_LIBRARY})
+    endif()
+
+    if(MDBX_BUILD_CXX AND MDBX_CXX_STANDARD)
+      set_target_properties(${target} PROPERTIES CXX_STANDARD ${MDBX_CXX_STANDARD} CXX_STANDARD_REQUIRED ON)
+    endif()
+
+    if(params_INCLUDE_DIRECTORY)
+      set_target_properties(${target} PROPERTIES INCLUDE_DIRECTORIES ${params_INCLUDE_DIRECTORY})
+    endif()
+
+    if(NOT params_NO_PCH)
+      ut_apply_pch(${target})
+    endif()
+  endfunction(add_gtest_merged)
+
+  # Registers one unit's ctest entry on a MERGED multi-unit gtest binary:
+  # the entry runs the binary with --gtest_filter=<suite>.* where the suite
+  # comes from the SUITE argument (the ut_* prefixed and the bare slug
+  # families coexist across the section, and a mismatched filter would
+  # silently select no tests - the SUITE-vs-TEST() agreement is enforced by
+  # the tests/ci/check-testing-api.py lint). The manifest timeout (the
+  # configure fails when the entry is missing), the ASAN/SCALE env appends,
+  # the labels and the Windows ut-dlls fixture are applied per unit exactly
+  # as add_gtest() would for a standalone binary; without GoogleTest (or
+  # when the merged binary is not built at the requested standard) the
+  # entry becomes the same skip stub add_gtest() registers, with the same
+  # skip reason.
+  function(add_gtest_unit binary name)
+    set(oneValueArgs TIMEOUT SUITE)
+    set(multiValueArgs LABELS)
+    cmake_parse_arguments(params "" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
+
+    if(params_UNPARSED_ARGUMENTS)
+      message(FATAL_ERROR "Unknown keywords given to add_gtest_unit(): \"${params_UNPARSED_ARGUMENTS}\".")
+    endif()
+
+    string(REPLACE "-" "_" suite "${name}")
+    if(params_SUITE)
+      set(suite "${params_SUITE}")
+    endif()
+    if(TARGET ${binary})
+      add_test(NAME ${name} COMMAND $<TARGET_FILE:${binary}> --gtest_filter=${suite}.*)
+      if(MDBX_TESTS_ASAN_OPTIONS)
+        set_property(TEST ${name} APPEND PROPERTY
+          ENVIRONMENT "${MDBX_TESTS_ASAN_OPTIONS}")
+      endif()
+      if(params_LABELS)
+        set_tests_properties(${name} PROPERTIES LABELS "${params_LABELS}")
+      endif()
+      if(UT_DLL_COPY_TEST)
+        set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED ut-dlls)
+      endif()
+      mdbx_resolve_test_timeout(${name} params_TIMEOUT)
+      if(MEMORYCHECK_COMMAND OR CMAKE_MEMORYCHECK_COMMAND)
+        math(EXPR params_TIMEOUT "${params_TIMEOUT} * 42")
+        set_tests_properties(${name} PROPERTIES TIMEOUT ${params_TIMEOUT} MDBX_TIMEOUT_SCALED4MEMCHECK TRUE)
+      else()
+        set_tests_properties(${name} PROPERTIES TIMEOUT ${params_TIMEOUT})
+      endif()
+      mdbx_test_timeout_scale_factor(mdbx_gtest_scale)
+      set_property(TEST ${name} APPEND PROPERTY
+        ENVIRONMENT "MDBX_TEST_TIMEOUT_SCALE=${mdbx_gtest_scale}")
+    else()
+      # The same skip reasons as add_gtest(): the target is absent either
+      # because GoogleTest is unavailable, or because it requires a newer
+      # C++ standard than the one requested - the stub reports which one.
+      if(GTEST_MIN_CXX_STANDARD)
+        set(gtest_skip_reason
+            "GoogleTest requires C++${GTEST_MIN_CXX_STANDARD}, but C++${MDBX_CXX_STANDARD} was requested")
+      else()
+        set(gtest_skip_reason "GoogleTest is not available")
+      endif()
+      add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -E echo "SKIPPED: ${name}: ${gtest_skip_reason}")
+      set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 0)
+      mdbx_resolve_test_timeout(${name} params_TIMEOUT)
+      set_tests_properties(${name} PROPERTIES TIMEOUT ${params_TIMEOUT})
+      if(params_LABELS)
+        set_tests_properties(${name} PROPERTIES LABELS "${params_LABELS}")
+      endif()
+      unset(gtest_skip_reason)
+    endif()
+  endfunction(add_gtest_unit)
+
 endif(BUILD_TESTING)
 
 cmake_policy(POP)
