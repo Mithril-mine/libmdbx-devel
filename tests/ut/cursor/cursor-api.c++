@@ -18,6 +18,8 @@
 
 #include "../test-env.h++"
 
+#include "../../support/timeout-skip.h++"
+
 namespace {
 void fill(mdbx::txn_managed &txn, mdbx::map_handle map, size_t count = 1000) {
   for (size_t i = 0; i < count; ++i) {
@@ -31,10 +33,7 @@ void fill(mdbx::txn_managed &txn, mdbx::map_handle map, size_t count = 1000) {
 
 TEST(cursor_api, navigation_and_estimate) {
   const env_files_guard guard({"test-cursor-api"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-cursor-api";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
@@ -71,10 +70,7 @@ TEST(cursor_api, navigation_and_estimate) {
 
 TEST(cursor_api, count_multivalue) {
   const env_files_guard guard({"test-cursor-api"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-cursor-api";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
@@ -93,12 +89,9 @@ TEST(cursor_api, count_multivalue) {
   mdbx::env::remove(testdb);
 }
 
-TEST(map_ops, lifecycle) {
+TEST(cursor_api, map_ops_lifecycle) {
   const env_files_guard guard({"test-cursor-api"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-cursor-api";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
