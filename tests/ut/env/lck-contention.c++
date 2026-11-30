@@ -27,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -226,4 +227,36 @@ TEST(ut_lck_contention, exclusive_rejected_while_open) {
       << "child exit=" << (WIFEXITED(status) ? WEXITSTATUS(status) : -1);
   mdbx_env_close(env);
   mdbx_env_delete(testdb, MDBX_ENV_JUST_DELETE);
+}
+/// System V IPC locking: an open that fails after it created the semaphore set
+/// must remove the set. A leftover set stays in the kernel until a reboot and
+/// carries no libmdbx signature, so every next open of the same database sees
+/// a foreign set under its key and fails with ENOLCK.
+///
+/// The failure is induced by a read-only open of a 0400 data file: the set is
+/// created with the mode of the file, so its initialization by the owner
+/// (semctl SETALL, which needs the alter permission) fails with EACCES.
+TEST(ut_lck_contention, sysv_failed_open_removes_semaphores) {
+  const env_files_guard guard({"test-lck-sysv-failed-open"});
+  if (mdbx_tst_config_locking_scheme() != MDBX_TST_LOCKING_SYSV)
+    GTEST_SKIP() << "the System V IPC locking only, this build uses " << mdbx_tst_config_locking_scheme();
+  if (geteuid() == 0)
+    GTEST_SKIP() << "root bypasses the semaphore permissions, so the induced open does not fail";
+  const char *testdb = "test-lck-sysv-failed-open";
+
+  const auto open_close = [testdb](MDBX_env_flags_t flags) {
+    MDBX_env *env = NULL;
+    int rc = mdbx_env_create(&env);
+    if (rc == MDBX_SUCCESS) {
+      rc = mdbx_env_open(env, testdb, flags | MDBX_NOSUBDIR, 0644);
+      mdbx_env_close(env);
+    }
+    return rc;
+  };
+
+  ASSERT_EQ(MDBX_SUCCESS, open_close(MDBX_ENV_DEFAULTS));
+  ASSERT_EQ(0, chmod(testdb, 0400));
+  EXPECT_EQ(EACCES, open_close(MDBX_RDONLY));
+  ASSERT_EQ(0, chmod(testdb, 0600));
+  EXPECT_EQ(MDBX_SUCCESS, open_close(MDBX_RDONLY));
 }
