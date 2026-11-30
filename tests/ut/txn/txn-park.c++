@@ -18,6 +18,8 @@
 
 #include "../test-env.h++"
 
+#include "../../support/timeout-skip.h++"
+
 namespace {
 mdbx::env_managed make_env(const char *name) {
   const mdbx::path testdb = name;
@@ -36,10 +38,7 @@ void seed(mdbx::txn_managed &txn, mdbx::map_handle map) {
 
 TEST(ut_txn_park, park_unpark_roundtrip) {
   const env_files_guard guard({"test-txn-park"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   auto env = make_env("test-txn-park");
   {
     auto w = env.start_write();
@@ -66,10 +65,7 @@ TEST(ut_txn_park, park_unpark_roundtrip) {
 
 TEST(ut_txn_park, autounpark) {
   const env_files_guard guard({"test-txn-park"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   auto env = make_env("test-txn-park");
   {
     auto w = env.start_write();
@@ -90,10 +86,7 @@ TEST(ut_txn_park, autounpark) {
 
 TEST(ut_txn_park, write_txn_cannot_park) {
   const env_files_guard guard({"test-txn-park"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   auto env = make_env("test-txn-park");
   auto w = env.start_write();
   EXPECT_THROW(w.park_reading(), std::invalid_argument) << "parking a write txn must report MDBX_EINVAL";

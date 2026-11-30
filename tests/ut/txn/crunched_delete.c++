@@ -18,10 +18,14 @@
 
 #include "../test-env.h++"
 
+#include "../../support/timeout-skip.h++"
+
 #include <array>
 #include <iostream>
 #include <random>
 #include <vector>
+
+namespace {
 
 #if defined(ENABLE_MEMCHECK) || defined(MDBX_CI)
 #if MDBX_DEBUG > 0 || !defined(NDEBUG)
@@ -428,10 +432,7 @@ int doit() {
 
 TEST(crunched_delete, all) {
   const env_files_guard guard({"test-crunched-del"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx_setup_debug_nofmt(MDBX_LOG_NOTICE, MDBX_DBG_ASSERT, logger_nofmt, log_buffer, sizeof(log_buffer));
   try {
     ASSERT_EQ(EXIT_SUCCESS, doit());
@@ -440,3 +441,5 @@ TEST(crunched_delete, all) {
     FAIL();
   }
 }
+
+} // namespace
