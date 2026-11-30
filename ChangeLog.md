@@ -253,6 +253,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 
 ### Appreciations:
 
+ - [AskAlexSharov](https://github.com/AskAlexSharov) for fixing the System V locking semaphore-set leak on a failed open.
  - [azhmur](https://github.com/azhmur) for reporting the `mdbx_cursor_get()` defect with the `MDBX_TO_*_GREATER_*` operations on DUPSORT tables, with a reproducer and the fix suggestion.
  - [Andrea Lanfranchi](https://github.com/AndreaLanfranchi) for extensive bug reporting and assistance with fixing most of the issues below.
  - [Omar Gylyjov](https://github.com/dahiAbi) for reporting and fixing the Android database-open failure.
