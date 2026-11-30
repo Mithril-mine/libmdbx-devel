@@ -219,6 +219,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed tool loggers crashing on a null format and `mdbx_load` ctype calls on high-bit bytes ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
     - Fixed `mdbx_copy` options not clustering and SIGINT/SIGTERM being silently swallowed ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
     - Fixed `mdbx_chk` exiting with 3 instead of the documented interrupted code on a signal ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
+    - Fixed `mdbx_dump` reporting success on a failed write of the dump output.
 
  - C++ API:
     - Fixed binding a non-owning handle from an owning temporary leaking it; now a compile error ([#77](https://github.com/Mithril-mine/libmdbx-devel/issues/77), [#121](https://github.com/Mithril-mine/libmdbx-devel/issues/121)).
