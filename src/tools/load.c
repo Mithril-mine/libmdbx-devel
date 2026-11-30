@@ -121,14 +121,15 @@ static int badend(void) {
  * isprint(), so a raw control byte is always a malformed line. */
 #define LINE_SENTINEL '\x01'
 
-/* fgets() stops at an embedded NUL byte and hides the tail of the physical
- * line from every strlen()-based consumer, silently swallowing it (load-nul-byte-silent-truncation):
- * a dump line " \0JUNK" loaded as the empty value with the rest dropped,
- * and `database=na\0me` created the table `na`. To make the exact amount
- * read by fgets() recoverable, the untouched buffer tail is pre-filled with
- * the sentinel byte (line_sentinel_fill()); every fetched fragment is then
- * verified to be NUL-free and to end exactly at the terminator written by
- * fgets() itself (line_fetched_length()). */
+/* An embedded NUL byte hides the tail of the physical line from every
+ * strlen()-based consumer, silently swallowing it (load-nul-byte-silent-truncation):
+ * fgets() fetches such a line whole, but the strlen()-style accounting saw
+ * only the prefix, so a dump line " \0JUNK" loaded as the empty value with
+ * the rest dropped, and `database=na\0me` created the table `na`. To make
+ * the exact amount read by fgets() recoverable, the untouched buffer tail
+ * is pre-filled with the sentinel byte (line_sentinel_fill()); every
+ * fetched fragment is then verified to be NUL-free and to end exactly at
+ * the terminator written by fgets() itself (line_fetched_length()). */
 static void line_sentinel_fill(char *line, size_t capacity, size_t from) {
   memset(line + from, LINE_SENTINEL, capacity - from);
 }
@@ -141,7 +142,7 @@ static int line_fetched_length(const char *line, size_t capacity, size_t *fetche
   /* no sentinel left: fgets() filled the whole buffer, the line continues */
   const size_t len = (sentinel == nullptr) ? capacity - 1 : (size_t)(sentinel - line) - 1;
   if (unlikely(memchr(line, 0, len) != nullptr))
-    /* an embedded NUL: fgets() stopped at it, the line tail is untrusted */
+    /* an embedded NUL: a raw control byte inside the fetched line, malformed */
     goto badline;
   if (unlikely(sentinel != nullptr && line[len] != 0))
     /* not the fgets() terminator: a raw control byte mimics the sentinel */
