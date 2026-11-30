@@ -20,6 +20,8 @@
 
 #include <string>
 
+namespace {
+
 static std::string to_std_string(const mdbx::slice &s) {
   return s.as_string<char, std::char_traits<char>, std::allocator<char>>();
 }
@@ -145,3 +147,5 @@ TEST(ut_cache_get, open_for_recovery) {
   recovered.close();
   mdbx::env::remove(testdb);
 }
+
+} // namespace

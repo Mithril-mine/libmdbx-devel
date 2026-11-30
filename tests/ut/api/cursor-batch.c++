@@ -21,6 +21,8 @@
 #include <cstdio>
 #include <string>
 
+namespace {
+
 static std::string to_std_string(const mdbx::slice &s) {
   return s.as_string<char, std::char_traits<char>, std::allocator<char>>();
 }
@@ -167,3 +169,5 @@ TEST(ut_cursor_batch, ignore_key_order) {
   env.close();
   mdbx::env::remove(testdb);
 }
+
+} // namespace

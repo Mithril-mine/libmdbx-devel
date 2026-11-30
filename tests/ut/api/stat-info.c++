@@ -20,6 +20,8 @@
 
 #include <string>
 
+namespace {
+
 TEST(ut_stat_info, sysraminfo) {
   const env_files_guard guard({"test-stat-info"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
@@ -155,3 +157,5 @@ TEST(ut_stat_info, debug_and_threads) {
   env.close();
   mdbx::env::remove(testdb);
 }
+
+} // namespace

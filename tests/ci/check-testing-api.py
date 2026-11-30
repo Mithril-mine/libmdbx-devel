@@ -119,11 +119,73 @@ def check_sanctioned_includes():
     return problems
 
 
+def _cmake_call_bodies(text, name):
+    """The argument bodies of every `name(...)` call: balanced-paren scan."""
+    for m in re.finditer(r'\b%s\(' % re.escape(name), text):
+        depth, i = 1, m.end()
+        while depth and i < len(text):
+            if text[i] == '(':
+                depth += 1
+            elif text[i] == ')':
+                depth -= 1
+            i += 1
+        yield text[m.end():i - 1]
+
+
+TEST_SUITE_RE = re.compile(r'^TEST(?:_[A-Z]+)?\(\s*([A-Za-z0-9_]+)\s*,', re.M)
+
+
+def check_merged_suites():
+    """The SUITE of every add_gtest_unit() matches a TEST() suite of its
+    merged binary's sources, and every source suite has an entry: a mismatched
+    --gtest_filter selects no tests while the ctest entry stays green."""
+    problems = []
+    with open(os.path.join(ROOT, "tests", "CMakeLists.txt"), encoding="utf-8") as f:
+        text = f.read()
+    # Comments name the functions too (e.g. "via add_gtest_unit()"): drop
+    # their content before the paren scan.
+    text = re.sub(r'#[^\n]*', '', text)
+    sources_by_binary = {}
+    for body in _cmake_call_bodies(text, "add_gtest_merged"):
+        tokens = body.split()
+        if "SOURCES" in tokens:
+            sources_by_binary[tokens[0]] = tokens[tokens.index("SOURCES") + 1:]
+    suites_by_binary = {}
+    for body in _cmake_call_bodies(text, "add_gtest_unit"):
+        tokens = body.split()
+        if len(tokens) < 2:
+            problems.append("tests/CMakeLists.txt: add_gtest_unit() without a unit name")
+            continue
+        binary, name = tokens[0], tokens[1]
+        suite = tokens[tokens.index("SUITE") + 1] if "SUITE" in tokens else name.replace("-", "_")
+        suites_by_binary.setdefault(binary, set()).add(suite)
+    for binary, sources in sources_by_binary.items():
+        file_suites = {}
+        for rel in sources:
+            with open(os.path.join(ROOT, "tests", rel), encoding="utf-8", errors="replace") as f:
+                file_suites[rel] = {m.group(1) for m in TEST_SUITE_RE.finditer(f.read())}
+        registered = suites_by_binary.get(binary, set())
+        for rel, suites in sorted(file_suites.items()):
+            if len(suites) != 1:
+                problems.append("{}: {} gtest suites in one merged source {}: {}"
+                                .format(binary, len(suites), rel, sorted(suites)))
+            elif suites & registered == set():
+                problems.append("{}: suite {} of {} has no add_gtest_unit() entry - "
+                                "the --gtest_filter would select nothing"
+                                .format(binary, next(iter(suites)), rel))
+        orphaned = registered - set().union(*file_suites.values()) if file_suites else registered
+        for suite in sorted(orphaned):
+            problems.append("{}: add_gtest_unit() SUITE {} matches no TEST() suite "
+                            "in the merged sources".format(binary, suite))
+    return problems
+
+
 def main():
     mirrors, problems = check_mirror_pins()
     types, type_problems = check_type_pins()
     problems += type_problems
     problems += check_sanctioned_includes()
+    problems += check_merged_suites()
     if problems:
         print("testing-API regulation violations (tests/AGENTS.md §8, issue #519):")
         for item in problems:
