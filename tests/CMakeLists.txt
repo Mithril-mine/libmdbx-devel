@@ -666,8 +666,30 @@ else()
         set_tests_properties(txn PROPERTIES LABELS "ut;ut.txn")
         add_ut(crash-safety SOURCE ut/txn/crash_safety.c++)
         set_tests_properties(crash-safety PROPERTIES LABELS "ut;ut.txn")
-        add_ut(buffers SOURCE ut/api/buffers.c++)
-        set_tests_properties(buffers PROPERTIES LABELS "ut;ut.api")
+        # The api-section merged binaries: one executable per cluster, and
+        # the per-unit ctest entries run it with --gtest_filter=<suite>.*
+        # via add_gtest_unit(). Every merged source keeps its file-scope
+        # content in an anonymous namespace (the link-clash class of the
+        # consolidation); a source added to a cluster must be wrapped the
+        # same way. The SUITE argument states the gtest suite of the unit -
+        # the ut_* prefixed and the bare slug families coexist, and a
+        # mismatched filter would silently select no tests (the agreement
+        # is enforced by the tests/ci/check-testing-api.py lint).
+        # Three api units stay standalone to keep their availability
+        # bit-for-bit: upsert-alldups and dupfix-addodd are registered
+        # under the if(UNIX) gate, and merging them into the always-built
+        # clusters would create them on Windows; walk-contracts is a
+        # C-API-only unit registered in the pre-gate region below, and
+        # merging it would drop its cxx-off and pre-std17 Windows
+        # compile coverage.
+        add_gtest_merged(t_api-surface SOURCES
+            ut/api/buffers.c++ ut/api/hex_base64_base58.c++ ut/api/value2key.c++
+            ut/api/parameters.c++ ut/api/env-params.c++ ut/api/env-maintenance.c++
+            ut/api/tables-and-chk.c++ ut/api/stat-info.c++ ut/api/copy-ops.c++
+            ut/api/managed-lifecycle.c++ ut/api/test-env-selftest.c++
+            ut/api/cursor_contracts.c++ ut/api/fluent-params.c++
+            ut/api/chk-verdicts.c++ ut/api/transforms.c++)
+        add_gtest_unit(t_api-surface buffers SUITE ut_buffers LABELS "ut;ut.api")
         add_ut(bunches-removal SOURCE ut/gc/bunches_removal.c++)
         add_ut(gc-retire SOURCE ut/gc/gc-retire.c++)
         set_tests_properties(gc-retire PROPERTIES LABELS "ut;ut.gc")
@@ -692,10 +714,12 @@ else()
         set_tests_properties(buffer-clone-silo PROPERTIES LABELS "ut;ut.cxx")
         add_ut(raii-lifecycles SOURCE ut/cxx/raii-lifecycles.c++)
         set_tests_properties(raii-lifecycles PROPERTIES LABELS "ut;ut.cxx")
-        add_ut(defrag-cycle SOURCE ut/api/defrag-cycle.c++)
-        set_tests_properties(defrag-cycle PROPERTIES LABELS "ut;ut.api")
-        add_ut(defrag-contract SOURCE ut/api/defrag-contract.c++)
-        set_tests_properties(defrag-contract PROPERTIES LABELS "ut;ut.api;ut.gc")
+        # The gc-cluster merged binary (the t_api-surface scheme).
+        add_gtest_merged(t_api-gc SOURCES
+            ut/api/defrag-cycle.c++ ut/api/defrag-contract.c++
+            ut/api/defrag-cursors.c++)
+        add_gtest_unit(t_api-gc defrag-cycle SUITE ut_defrag_cycle LABELS "ut;ut.api")
+        add_gtest_unit(t_api-gc defrag-contract SUITE defrag_contract LABELS "ut;ut.api;ut.gc")
         if(MDBX_PROBES)
           if(TARGET t_bunches-removal)
             # no target without GoogleTest (the requested C++ standard below
@@ -754,30 +778,24 @@ else()
         endif()
 add_ut(reverse-insertions SOURCE ut/txn/reverse_insertions.c++)
         set_tests_properties(reverse-insertions PROPERTIES LABELS "ut;ut.txn")
-        add_ut(parameters SOURCE ut/api/parameters.c++)
-        set_tests_properties(parameters PROPERTIES LABELS "ut;ut.api")
-        add_ut(tables-and-chk SOURCE ut/api/tables-and-chk.c++)
-        set_tests_properties(tables-and-chk PROPERTIES LABELS "ut;ut.api")
-        add_ut(chk-verdicts SOURCE ut/api/chk-verdicts.c++)
-        set_tests_properties(chk-verdicts PROPERTIES LABELS "ut;ut.api;ut.gc")
-        add_ut(stat-info SOURCE ut/api/stat-info.c++)
-        set_tests_properties(stat-info PROPERTIES LABELS "ut;ut.api;ut.gc")
-        add_ut(cursor-batch SOURCE ut/api/cursor-batch.c++)
-        set_tests_properties(cursor-batch PROPERTIES LABELS "ut;ut.api;ut.cursor")
-        add_ut(cache-get SOURCE ut/api/cache-get.c++)
-        set_tests_properties(cache-get PROPERTIES LABELS "ut;ut.api;ut.txn")
-        add_ut(transforms SOURCE ut/api/transforms.c++)
-        set_tests_properties(transforms PROPERTIES LABELS "ut;ut.api;ut.cxx")
-        add_ut(defrag-cursors SOURCE ut/api/defrag-cursors.c++)
-        set_tests_properties(defrag-cursors PROPERTIES LABELS "ut;ut.api;ut.cursor")
+        add_gtest_unit(t_api-surface parameters SUITE ut_parameters LABELS "ut;ut.api")
+        add_gtest_unit(t_api-surface tables-and-chk SUITE ut_tables_and_chk LABELS "ut;ut.api")
+        add_gtest_unit(t_api-surface chk-verdicts SUITE chk_verdicts LABELS "ut;ut.api;ut.gc")
+        add_gtest_unit(t_api-surface stat-info SUITE ut_stat_info LABELS "ut;ut.api;ut.gc")
+        # The cached-cluster merged binary (the t_api-surface scheme).
+        add_gtest_merged(t_api-cached SOURCES
+            ut/api/cache-get.c++ ut/api/cursor-batch.c++)
+        add_gtest_unit(t_api-cached cursor-batch SUITE ut_cursor_batch LABELS "ut;ut.api;ut.cursor")
+        add_gtest_unit(t_api-cached cache-get SUITE ut_cache_get LABELS "ut;ut.api;ut.txn")
+        add_gtest_unit(t_api-surface transforms SUITE ut_transforms LABELS "ut;ut.api;ut.cxx")
+        add_gtest_unit(t_api-gc defrag-cursors SUITE ut_defrag_cursors LABELS "ut;ut.api;ut.cursor")
         add_ut(slice-view SOURCE ut/cxx/slice-view.c++)
         set_tests_properties(slice-view PROPERTIES LABELS "ut;ut.cxx")
         add_ut(buffer-extra SOURCE ut/cxx/buffer-extra.c++)
         set_tests_properties(buffer-extra PROPERTIES LABELS "ut;ut.cxx")
         add_ut(txn-metadata SOURCE ut/cxx/txn-metadata.c++)
         set_tests_properties(txn-metadata PROPERTIES LABELS "ut;ut.cxx;ut.txn")
-        add_ut(env-params SOURCE ut/api/env-params.c++)
-        set_tests_properties(env-params PROPERTIES LABELS "ut;ut.api")
+        add_gtest_unit(t_api-surface env-params SUITE ut_env_params LABELS "ut;ut.api")
         add_ut(slice-pod SOURCE ut/cxx/slice-pod.c++)
         set_tests_properties(slice-pod PROPERTIES LABELS "ut;ut.cxx")
         add_ut(txn-dataops SOURCE ut/txn/txn-dataops.c++)
@@ -798,14 +816,12 @@ add_ut(reverse-insertions SOURCE ut/txn/reverse_insertions.c++)
         set_tests_properties(txn-park PROPERTIES LABELS "ut;ut.txn")
         add_ut(multivalue-nav SOURCE ut/cursor/multivalue-nav.c++)
         set_tests_properties(multivalue-nav PROPERTIES LABELS "ut;ut.cursor")
-        add_ut(env-maintenance SOURCE ut/api/env-maintenance.c++)
-        set_tests_properties(env-maintenance PROPERTIES LABELS "ut;ut.api;ut.env")
+        add_gtest_unit(t_api-surface env-maintenance SUITE ut_env_maintenance LABELS "ut;ut.api;ut.env")
         add_ut(put-flags SOURCE ut/cxx/put-flags.c++)
         set_tests_properties(put-flags PROPERTIES LABELS "ut;ut.cxx;ut.txn;ut.dbi")
         add_ut(estimate SOURCE ut/cxx/estimate.c++)
         set_tests_properties(estimate PROPERTIES LABELS "ut;ut.cxx;ut.cursor")
-        add_ut(value2key SOURCE ut/api/value2key.c++)
-        set_tests_properties(value2key PROPERTIES LABELS "ut;ut.api;ut.cxx")
+        add_gtest_unit(t_api-surface value2key SUITE ut_value2key LABELS "ut;ut.api;ut.cxx")
         add_ut(dbi-defer SOURCE ut/dbi/dbi-defer.c++)
         set_tests_properties(dbi-defer PROPERTIES LABELS "ut;ut.dbi")
         add_ut(cursor-multis SOURCE ut/cursor/cursor-multis.c++)
@@ -814,16 +830,11 @@ add_ut(reverse-insertions SOURCE ut/txn/reverse_insertions.c++)
         set_tests_properties(delete-after-tail PROPERTIES LABELS "ut;ut.cursor;ut.dbi")
         add_ut(delete-range-contracts SOURCE ut/cursor/delete_range_contracts.c++)
         set_tests_properties(delete-range-contracts PROPERTIES LABELS "ut;ut.cursor;ut.dbi")
-        add_ut(cursor-contracts SOURCE ut/api/cursor_contracts.c++)
-        set_tests_properties(cursor-contracts PROPERTIES LABELS "ut;ut.api;ut.cursor")
-        add_ut(fluent-params SOURCE ut/api/fluent-params.c++)
-        set_tests_properties(fluent-params PROPERTIES LABELS "ut;ut.api;ut.env")
-        add_ut(copy-ops SOURCE ut/api/copy-ops.c++)
-        set_tests_properties(copy-ops PROPERTIES LABELS "ut;ut.api;ut.env")
-        add_ut(managed-lifecycle SOURCE ut/api/managed-lifecycle.c++)
-        set_tests_properties(managed-lifecycle PROPERTIES LABELS "ut;ut.api;ut.cxx")
-        add_ut(test-env-selftest SOURCE ut/api/test-env-selftest.c++)
-        set_tests_properties(test-env-selftest PROPERTIES LABELS "ut;ut.api")
+        add_gtest_unit(t_api-surface cursor-contracts SUITE cursor_contracts LABELS "ut;ut.api;ut.cursor")
+        add_gtest_unit(t_api-surface fluent-params SUITE ut_fluent_params LABELS "ut;ut.api;ut.env")
+        add_gtest_unit(t_api-surface copy-ops SUITE ut_copy_ops LABELS "ut;ut.api;ut.env")
+        add_gtest_unit(t_api-surface managed-lifecycle SUITE ut_managed_lifecycle LABELS "ut;ut.api;ut.cxx")
+        add_gtest_unit(t_api-surface test-env-selftest SUITE test_env_selftest LABELS "ut;ut.api")
         add_ut(put-matrix SOURCE ut/cxx/put-matrix.c++)
         set_tests_properties(put-matrix PROPERTIES LABELS "ut;ut.cxx;ut.txn;ut.dbi")
         add_ut(get-ex SOURCE ut/cxx/get-ex.c++)
@@ -874,8 +885,7 @@ add_ut(reverse-insertions SOURCE ut/txn/reverse_insertions.c++)
           endif()
         endif()
       endif()
-      add_ut(hex-base64-base58 SOURCE ut/api/hex_base64_base58.c++)
-      set_tests_properties(hex-base64-base58 PROPERTIES LABELS "ut;ut.api")
+      add_gtest_unit(t_api-surface hex-base64-base58 SUITE hex_base64_base58 LABELS "ut;ut.api")
     endif()
   endif()
 

@@ -18,6 +18,8 @@
 
 #include "../test-env.h++"
 
+namespace {
+
 TEST(ut_env_params, geometry_value_types) {
   const env_files_guard guard({"test-env-params"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
@@ -185,3 +187,5 @@ TEST(ut_env_params, env_roundtrip) {
   env.close();
   mdbx::env::remove(testdb);
 }
+
+} // namespace

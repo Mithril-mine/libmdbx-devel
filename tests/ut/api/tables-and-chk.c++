@@ -22,6 +22,8 @@
 #include <string>
 #include <vector>
 
+namespace {
+
 TEST(ut_tables_and_chk, enumerate_tables) {
   const env_files_guard guard({"test-tables-and-chk"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
@@ -111,3 +113,5 @@ TEST(ut_tables_and_chk, env_chk) {
   }
   mdbx::env::remove(testdb);
 }
+
+} // namespace
