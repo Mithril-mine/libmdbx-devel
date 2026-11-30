@@ -18,9 +18,18 @@
 
 #include "../test-env.h++"
 
+#include "../../support/timeout-skip.h++"
+
 #include MDBX_CONFIG_H
 
 #include <iostream>
+
+#if defined(__cpp_lib_latch) && __cpp_lib_latch >= 201907L
+#include <latch>
+#include <thread>
+#endif
+
+namespace {
 
 #if defined(ENABLE_MEMCHECK) || defined(MDBX_CI)
 #if MDBX_DEBUG > 0 || !defined(NDEBUG)
@@ -41,9 +50,6 @@
 TEST(ut_txn, all) { GTEST_SKIP() << "no C++20 std::thread and/or std::latch"; }
 
 #else
-
-#include <latch>
-#include <thread>
 
 bool case0_trivia_sticky_threads(const mdbx::path &path, bool nested = false) {
   mdbx::env_managed::create_parameters createParameters;
@@ -590,10 +596,7 @@ static void logger_nofmt(MDBX_log_level_t loglevel, const char *function, int li
 
 TEST(ut_txn, all) {
   const env_files_guard guard({"test-txn"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx_setup_debug_nofmt(MDBX_LOG_VERBOSE, MDBX_DBG_ASSERT, logger_nofmt, log_buffer, sizeof(log_buffer));
   try {
     ASSERT_EQ(EXIT_SUCCESS, doit());
@@ -604,3 +607,5 @@ TEST(ut_txn, all) {
 }
 
 #endif /* __cpp_lib_latch */
+
+} // namespace
