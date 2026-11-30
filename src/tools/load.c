@@ -451,25 +451,35 @@ __hot static int readline(MDBX_val *out, MDBX_val *buf, bool *concise) {
   char *line = buf->iov_base;
   line[0] = (char)c;
   line[1] = 0;
+  /* The sentinel fill and the reads go in bounded fragments: the per-line
+   * cost stays proportional to the bytes actually read, never to the
+   * capacity a previous huge line retained (a whole-capacity fill here
+   * would make every short line pay for the longest one seen, and the
+   * give-it-back dance would churn reallocs on alternating long/short
+   * lines; spotted in the mdbx-go integration review). Every fragment is
+   * validated by line_fetched_length() exactly like a whole line, so
+   * embedded NULs are still detected. */
+  const size_t kLoadReadFragment = 65536;
+  size_t len = 1;
+  size_t room = (buf->iov_len > 2) ? buf->iov_len - 2 : 0;
   if (c != '\n') {
-    line_sentinel_fill(line, buf->iov_len, 1);
+    if (room > kLoadReadFragment)
+      room = kLoadReadFragment;
+    line_sentinel_fill(line, room + 2, 1);
     errno = 0;
-    if (fgets(line + 1, (int)buf->iov_len - 1, stdin) == nullptr)
+    if (fgets(line + 1, (int)(room + 1), stdin) == nullptr)
       return errno ? errno : EOF;
   }
   lineno++;
 
-  size_t len;
-  if (c == '\n') {
-    len = 1;
-  } else {
-    int err = line_fetched_length(line, buf->iov_len, &len);
+  if (c != '\n') {
+    const int err = line_fetched_length(line, room + 2, &len);
     if (unlikely(err != MDBX_SUCCESS))
       return err;
   }
-  if (len > 0) {
+  while (len > 0 && line[len - 1] != '\n') {
     /* Is buffer too short? */
-    while (line[len - 1] != '\n') {
+    if (len + 1 >= buf->iov_len) {
       /* double buffer size */
       line = osal_realloc(buf->iov_base, buf->iov_len * 2);
       if (!line) {
@@ -479,18 +489,21 @@ __hot static int readline(MDBX_val *out, MDBX_val *buf, bool *concise) {
       }
       buf->iov_base = line;
       buf->iov_len *= 2;
-      line_sentinel_fill(line, buf->iov_len, len);
-
-      /* continue read line */
-      errno = 0;
-      if (fgets(line + len, (int)(buf->iov_len - len), stdin) == nullptr)
-        return errno ? errno : EOF;
-      size_t more;
-      const int err = line_fetched_length(line + len, buf->iov_len - len, &more);
-      if (unlikely(err != MDBX_SUCCESS))
-        return err;
-      len += more;
     }
+    /* continue the line with the next bounded fragment */
+    const size_t avail = buf->iov_len - len - 1;
+    const size_t chunk = (avail < kLoadReadFragment) ? avail : kLoadReadFragment;
+    line_sentinel_fill(line + len, chunk + 1, 0);
+    errno = 0;
+    if (fgets(line + len, (int)(chunk + 1), stdin) == nullptr)
+      return errno ? errno : EOF;
+    size_t more;
+    const int err = line_fetched_length(line + len, chunk + 1, &more);
+    if (unlikely(err != MDBX_SUCCESS))
+      return err;
+    len += more;
+  }
+  if (len > 0) {
     /* strip '\n' at the end */
     line[--len] = '\0';
   }
