@@ -668,15 +668,24 @@ else()
             ut/cursor/foliage-nav.c++ ut/cursor/foliage-dupfix.c++
             ut/cursor/multivalue-nav.c++)
         add_gtest_unit(t_cursor-nav doubtless-positioning SUITE doubtless_positioning LABELS "ut;ut.cursor;ut.heavy")
-        add_ut(crunched-delete SOURCE ut/txn/crunched_delete.c++)
-        set_tests_properties(crunched-delete PROPERTIES LABELS "ut;ut.txn;ut.heavy")
+        # The txn-section merged binary (the t_api-surface scheme of issue
+        # #656): the per-unit ctest entries run it with
+        # --gtest_filter=<suite>.* via add_gtest_unit(). In every merged
+        # source all non-TEST file-scope definitions sit in an anonymous
+        # namespace (three sources wrap their TEST bodies too); the SUITE
+        # argument states the gtest suite of the unit. crash-safety stays
+        # standalone: a unit that forks or self-execs kills its whole
+        # binary, so it must not share one with the core.
+        add_gtest_merged(t_txn-core SOURCES
+            ut/txn/crunched_delete.c++ ut/txn/txn.c++ ut/txn/txn-dataops.c++
+            ut/txn/txn-park.c++ ut/txn/reverse_insertions.c++)
+        add_gtest_unit(t_txn-core crunched-delete SUITE crunched_delete LABELS "ut;ut.txn;ut.heavy")
         add_gtest_unit(t_cursor-nav distance-scroll-distribute SUITE distance_scroll_distribute LABELS "ut;ut.cursor;ut.heavy")
         add_ut(dbi SOURCE ut/dbi/dbi.c++)
         set_tests_properties(dbi PROPERTIES LABELS "ut;ut.dbi")
         add_ut(open SOURCE ut/env/open.c++)
         set_tests_properties(open PROPERTIES LABELS "ut;ut.env;ut.txn")
-        add_ut(txn SOURCE ut/txn/txn.c++)
-        set_tests_properties(txn PROPERTIES LABELS "ut;ut.txn")
+        add_gtest_unit(t_txn-core txn SUITE ut_txn LABELS "ut;ut.txn")
         add_ut(crash-safety SOURCE ut/txn/crash_safety.c++)
         set_tests_properties(crash-safety PROPERTIES LABELS "ut;ut.txn")
         # The api-section merged binaries: one executable per cluster, and
@@ -789,8 +798,7 @@ else()
           set_property(TEST get-cached-full APPEND PROPERTY
               ENVIRONMENT "MDBX_PROBES=1;MDBX_GET_CACHED_DBNAME=test-get-cached-full;MDBX_GET_CACHED_TABLES=4;MDBX_GET_CACHED_DEEP=5;MDBX_GET_CACHED_ORDERS=5;MDBX_GET_CACHED_TIMEOUT_SEC=3600;MDBX_GET_CACHED_CASE2_TIMEOUT_SEC=20;MDBX_GET_CACHED_THREADS=0")
         endif()
-add_ut(reverse-insertions SOURCE ut/txn/reverse_insertions.c++)
-        set_tests_properties(reverse-insertions PROPERTIES LABELS "ut;ut.txn")
+        add_gtest_unit(t_txn-core reverse-insertions SUITE reverse_insertions LABELS "ut;ut.txn")
         add_gtest_unit(t_api-surface parameters SUITE ut_parameters LABELS "ut;ut.api")
         add_gtest_unit(t_api-surface tables-and-chk SUITE ut_tables_and_chk LABELS "ut;ut.api")
         add_gtest_unit(t_api-surface chk-verdicts SUITE chk_verdicts LABELS "ut;ut.api;ut.gc")
@@ -811,17 +819,15 @@ add_ut(reverse-insertions SOURCE ut/txn/reverse_insertions.c++)
         add_gtest_unit(t_api-surface env-params SUITE ut_env_params LABELS "ut;ut.api")
         add_ut(slice-pod SOURCE ut/cxx/slice-pod.c++)
         set_tests_properties(slice-pod PROPERTIES LABELS "ut;ut.cxx")
-        add_ut(txn-dataops SOURCE ut/txn/txn-dataops.c++)
+        add_gtest_unit(t_txn-core txn-dataops SUITE ut_txn_dataops LABELS "ut;ut.txn")
         add_ut(transcoders-matrix SOURCE ut/cxx/transcoders-matrix.c++)
         set_tests_properties(transcoders-matrix PROPERTIES LABELS "ut;ut.cxx")
-        set_tests_properties(txn-dataops PROPERTIES LABELS "ut;ut.txn")
         add_gtest_unit(t_cursor-ops cursor-api SUITE cursor_api LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav multi-page-nav SUITE ut_multi_page_nav LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav key-comparators SUITE ut_key_comparators LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav foliage-nav SUITE ut_foliage_nav LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav foliage-dupfix SUITE ut_foliage_dupfix LABELS "ut;ut.cursor")
-        add_ut(txn-park SOURCE ut/txn/txn-park.c++)
-        set_tests_properties(txn-park PROPERTIES LABELS "ut;ut.txn")
+        add_gtest_unit(t_txn-core txn-park SUITE ut_txn_park LABELS "ut;ut.txn")
         add_gtest_unit(t_cursor-nav multivalue-nav SUITE ut_multivalue_nav LABELS "ut;ut.cursor")
         add_gtest_unit(t_api-surface env-maintenance SUITE ut_env_maintenance LABELS "ut;ut.api;ut.env")
         add_ut(put-flags SOURCE ut/cxx/put-flags.c++)
