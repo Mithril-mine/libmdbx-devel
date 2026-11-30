@@ -189,6 +189,22 @@ def run(argv, cwd=None, env=None, capture=False):
     return result.returncode
 
 
+def semaphore_set_keys() -> set[str]:
+    """The kernel semaphore-set IDs from ipcs(1), as a set of the semid
+    strings; an empty set when ipcs(1) is unavailable (the guard is for the
+    Linux lock-sysv cells)."""
+    result = run(["ipcs", "-s"], capture=True)
+    if result.returncode != 0:
+        if shutil.which("ipcs"):
+            # ipcs(1) present but failing: the cell would run unguarded, so
+            # the blind spot stays visible in the log.
+            print("==> WARNING: ipcs(1) failed, the kernel semaphore-set leak guard is disabled",
+                  file=sys.stderr)
+        return set()
+    return {line.split()[1] for line in result.stdout.splitlines()
+            if line.startswith("0x")}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Infra v3 single-cell runner")
     parser.add_argument("cell", help="registry cell id (tests/ci/config.json)")
@@ -385,6 +401,15 @@ def main() -> int:
         if ctest_exclude:
             ctest_cmd += ["-E", ctest_exclude]
 
+    # The kernel semaphore-set leak guard for the System V locking cells: a
+    # test that acquires a semaphore set with IPC_CREAT|IPC_EXCL and loses it
+    # on an error path poisons every later open of that database until reboot
+    # (the set carries no libmdbx signature, so the next open sees a foreign
+    # set under its key). Snapshot the sets before the ctest and fail the
+    # cell on any newly created one after it. No-ops without ipcs(1).
+    leak_guard = "lock-sysv" in cell["id"] and shutil.which("ipcs") is not None
+    semaphores_before = semaphore_set_keys() if leak_guard else None
+
     print(f"==> ctest: {' '.join(ctest_cmd)}")
     start = time_ns()
     result = run(ctest_cmd, cwd=build_dir, env=env, capture=True)
@@ -392,6 +417,15 @@ def main() -> int:
     print(result.stdout, end="")
     if result.stderr:
         print(result.stderr, file=sys.stderr)
+
+    if leak_guard:
+        leaked = sorted(semaphore_set_keys() - semaphores_before)
+        if leaked:
+            print(f"==> cell {cell['id']} FAILED: leaked kernel semaphore sets: "
+                  + ", ".join("semid " + semid for semid in leaked), file=sys.stderr)
+            for semid in leaked:
+                run(["ipcs", "-i", semid])  # the diagnostics of each leak
+            result.returncode = 1
 
     # --- metrics (codex C4) -------------------------------------------------
     per_test = []
