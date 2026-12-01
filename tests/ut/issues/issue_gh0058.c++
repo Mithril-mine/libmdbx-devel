@@ -17,41 +17,56 @@
  * The destination is not created by this call; it belongs to another live
  * environment. The failure happens before any write, so the file must
  * survive. */
-#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define CHK(expr)                                                                                                      \
-  do {                                                                                                                 \
-    int err_ = (expr);                                                                                                 \
-    if (err_ != MDBX_SUCCESS) {                                                                                        \
-      fprintf(stderr, "%s:%d: %s -> %s (%d)\n", __FILE__, __LINE__, #expr, mdbx_strerror(err_), err_);                 \
-      exit(2);                                                                                                         \
-    }                                                                                                                  \
-  } while (0)
+namespace {
 
-static void mkdb(const char *path, const char *tag) {
+static bool mkdb(const char *path, const char *tag) {
   MDBX_env *env = NULL;
-  CHK(mdbx_env_create(&env));
+  if (!mdbx_tst_expect_ok(mdbx_env_create(&env), "mdbx_env_create"))
+    return false;
   mdbx_env_set_geometry(env, -1, -1, 16 << 20, -1, -1, -1);
-  CHK(mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644));
+  if (!mdbx_tst_expect_ok(mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644), "mdbx_env_open")) {
+    mdbx_env_close(env);
+    return false;
+  }
   MDBX_txn *txn = NULL;
-  CHK(mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &txn));
+  if (!mdbx_tst_expect_ok(mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &txn), "mdbx_txn_begin")) {
+    mdbx_env_close(env);
+    return false;
+  }
   MDBX_dbi dbi;
-  CHK(mdbx_dbi_open(txn, NULL, (MDBX_db_flags_t)0, &dbi));
+  if (!mdbx_tst_expect_ok(mdbx_dbi_open(txn, NULL, (MDBX_db_flags_t)0, &dbi), "mdbx_dbi_open")) {
+    /* abort BEFORE the close: the write txn is the basal txn, the close
+     * destroys it - the reverse order would use the freed handle */
+    mdbx_txn_abort(txn);
+    mdbx_env_close(env);
+    return false;
+  }
   MDBX_val key = {.iov_base = (void *)"k", .iov_len = 1};
   MDBX_val value = {.iov_base = (void *)tag, .iov_len = strlen(tag)};
-  CHK(mdbx_put(txn, dbi, &key, &value, (MDBX_put_flags_t)0));
-  CHK(mdbx_txn_commit(txn));
+  if (!mdbx_tst_expect_ok(mdbx_put(txn, dbi, &key, &value, (MDBX_put_flags_t)0), "mdbx_put")) {
+    mdbx_txn_abort(txn);
+    mdbx_env_close(env);
+    return false;
+  }
+  if (!mdbx_tst_expect_ok(mdbx_txn_commit(txn), "mdbx_txn_commit")) {
+    mdbx_env_close(env);
+    return false;
+  }
   mdbx_env_close(env);
+  return true;
 }
 
 static int exists(const char *path) {
@@ -62,10 +77,7 @@ static int exists(const char *path) {
 TEST(overwrite_live_dest_gh0058, copy_overwrite_must_not_delete_live_destination) {
   /* the directory itself is removed at the end of the test; nothing to guard:
      the files live inside and the test already cleans them up */
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *dir = "issue_gh58";
   char src_db[512], dst_db[512], lck[600];
   snprintf(src_db, sizeof(src_db), "%s/src.db", dir);
@@ -85,18 +97,18 @@ TEST(overwrite_live_dest_gh0058, copy_overwrite_must_not_delete_live_destination
     FAIL();
     return;
   }
-  mkdb(src_db, "source");
-  mkdb(dst_db, "PRECIOUS-DESTINATION");
+  ASSERT_TRUE(mkdb(src_db, "source")) << "mkdb(src_db)";
+  ASSERT_TRUE(mkdb(dst_db, "PRECIOUS-DESTINATION")) << "mkdb(dst_db)";
 
   /* another live holder of the destination */
   MDBX_env *live = NULL;
-  CHK(mdbx_env_create(&live));
-  CHK(mdbx_env_open(live, dst_db, MDBX_NOSUBDIR, 0644));
+  MDBX_TST_CHECK(mdbx_env_create(&live), "mdbx_env_create(live)");
+  MDBX_TST_CHECK(mdbx_env_open(live, dst_db, MDBX_NOSUBDIR, 0644), "mdbx_env_open(live)");
 
   /* the copy source, opened read-only */
   MDBX_env *src = NULL;
-  CHK(mdbx_env_create(&src));
-  CHK(mdbx_env_open(src, src_db, MDBX_NOSUBDIR | MDBX_RDONLY, 0644));
+  MDBX_TST_CHECK(mdbx_env_create(&src), "mdbx_env_create(src)");
+  MDBX_TST_CHECK(mdbx_env_open(src, src_db, MDBX_NOSUBDIR | MDBX_RDONLY, 0644), "mdbx_env_open(src)");
 
   int rc = mdbx_env_copy(src, dst_db, MDBX_CP_OVERWRITE);
   printf("mdbx_env_copy(MDBX_CP_OVERWRITE): %s (%d)\n", mdbx_strerror(rc), rc);
@@ -110,9 +122,9 @@ TEST(overwrite_live_dest_gh0058, copy_overwrite_must_not_delete_live_destination
   if (rc != MDBX_SUCCESS) {
     /* the live holder must still be able to read its value */
     MDBX_txn *txn = NULL;
-    CHK(mdbx_txn_begin(live, NULL, MDBX_TXN_RDONLY, &txn));
+    MDBX_TST_CHECK(mdbx_txn_begin(live, NULL, MDBX_TXN_RDONLY, &txn), "mdbx_txn_begin(live)");
     MDBX_dbi dbi;
-    CHK(mdbx_dbi_open(txn, NULL, (MDBX_db_flags_t)0, &dbi));
+    MDBX_TST_CHECK(mdbx_dbi_open(txn, NULL, (MDBX_db_flags_t)0, &dbi), "mdbx_dbi_open(live)");
     MDBX_val key = {.iov_base = (void *)"k", .iov_len = 1};
     MDBX_val value = {.iov_base = NULL, .iov_len = 0};
     rc = mdbx_get(txn, dbi, &key, &value);
@@ -134,3 +146,5 @@ TEST(overwrite_live_dest_gh0058, copy_overwrite_must_not_delete_live_destination
   rmdir(dir);
   printf("RESULT: destination survived, holder still readable\n");
 }
+
+} // namespace

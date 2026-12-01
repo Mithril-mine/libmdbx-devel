@@ -13,10 +13,11 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cerrno>
@@ -75,10 +76,7 @@ std::string key_of(int i) {
 
 TEST(compact_copy_pipe_gh0309, compacting_copy_to_pipe_keeps_all_records) {
   const env_files_guard guard({"issue309-src.mdbx", "issue309-copy.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const db_remover cleanup;
 
   MDBX_env *env = nullptr;

@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstddef>
@@ -23,6 +24,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -46,10 +49,7 @@ static void remove_db(const char *path) {
 
 TEST(zero_element_size_gh0073, multiple_with_zero_element_size_is_rejected) {
   const env_files_guard guard({"issue73.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue73.mdbx";
   remove_db(testdb);
 
@@ -83,3 +83,5 @@ TEST(zero_element_size_gh0073, multiple_with_zero_element_size_is_rejected) {
   mdbx_env_close(env);
   remove_db(testdb);
 }
+
+} // namespace

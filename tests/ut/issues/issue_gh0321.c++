@@ -15,13 +15,13 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
-#include "../../support/env-guard.h++"
-
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <string>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 namespace {
@@ -104,10 +104,7 @@ TEST(commit_write_error_gh0321, commit_reports_write_error_without_heap_corrupti
 #if !defined(MDBX_TEST_PWRITE_WRAP)
   GTEST_SKIP() << "SKIPPED: the GNU ld --wrap feature is unavailable on this platform/linker";
 #else
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0321.mdbx";
   const env_files_guard guard({db.c_str()});
   env_ptr env;

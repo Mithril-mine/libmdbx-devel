@@ -12,9 +12,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdio>
@@ -127,10 +128,7 @@ static MDBX_dbi open_dbi(MDBX_env *env) {
 
 TEST(exclusive_durable_iopath_gh0179, exclusive_durable_keeps_the_fast_iopath) {
   const env_files_guard guard({"issue179.mdbx", "issue179.mdbx.link"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   cleanup(kDbPath);
 
   MDBX_env *env = open_env(kDbPath, MDBX_EXCLUSIVE | MDBX_SYNC_DURABLE);
@@ -185,10 +183,7 @@ TEST(exclusive_durable_iopath_gh0179, exclusive_durable_keeps_the_fast_iopath) {
 
 TEST(exclusive_durable_iopath_gh0179, second_exclusive_open_returns_busy) {
   const env_files_guard guard({"issue179.mdbx", "issue179.mdbx.link"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   cleanup(kDbPath);
 
   MDBX_env *first = open_env(kDbPath, MDBX_EXCLUSIVE | MDBX_SYNC_DURABLE);
@@ -229,10 +224,7 @@ TEST(exclusive_durable_iopath_gh0179, second_exclusive_open_returns_busy) {
 
 TEST(exclusive_durable_iopath_gh0179, weakened_txns_work_under_exclusive_durable_env) {
   const env_files_guard guard({"issue179.mdbx", "issue179.mdbx.link"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   cleanup(kDbPath);
 
   /* An env opened MDBX_EXCLUSIVE|MDBX_SYNC_DURABLE must accept transactions
@@ -336,10 +328,7 @@ TEST(exclusive_durable_iopath_gh0179, weakened_txns_work_under_exclusive_durable
 
 TEST(exclusive_durable_iopath_gh0179, exclusive_geometry_changes_work_under_constant_locks) {
   const env_files_guard guard({"issue179.mdbx", "issue179.mdbx.link"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   cleanup(kDbPath);
 
   /* Exercise file growth (resize via SetEndOfFile through lazy_fd) and bulk
@@ -378,10 +367,7 @@ TEST(exclusive_durable_iopath_gh0179, exclusive_geometry_changes_work_under_cons
  * there matches master, where the unshareable data file rejected it). */
 TEST(exclusive_durable_iopath_gh0179, exclusive_via_hardlink_is_rejected_with_busy) {
   const env_files_guard guard({"issue179.mdbx", "issue179.mdbx.link"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   cleanup(kDbPath);
   const std::string link = std::string(kDbPath) + ".link";
   std::remove(link.c_str());

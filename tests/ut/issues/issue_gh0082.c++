@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
@@ -23,6 +24,8 @@
 #include <cstring>
 #include <fstream>
 #include <vector>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -165,10 +168,7 @@ static bool craft_shared_leaf(const std::string &testdb) {
 
 TEST(defrag_shared_page_gh0082, defrag_rejects_shared_page) {
   const env_files_guard guard({"issue82.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue82.mdbx";
   ASSERT_TRUE(create_base_db(testdb));
   ASSERT_TRUE(craft_shared_leaf(testdb)) << "must be able to craft the shared-leaf tree";
@@ -189,3 +189,5 @@ TEST(defrag_shared_page_gh0082, defrag_rejects_shared_page) {
   mdbx_env_close(env);
   mdbx::env::remove(testdb);
 }
+
+} // namespace

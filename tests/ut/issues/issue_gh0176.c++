@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
@@ -181,10 +182,7 @@ static void cleanup(const std::string &db) {
 
 TEST(subpage_offset_upper_gh0176, nested_offset_below_upper_rejected_by_validation) {
   const env_files_guard guard({"issue176.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   DupsortDb db;
   ASSERT_TRUE(db.create()) << "must create a two-dup DUPSORT database";
   ASSERT_NE(0u, db.sub_off) << "N_DUP sub-page not found";
@@ -207,10 +205,7 @@ TEST(subpage_offset_upper_gh0176, nested_offset_below_upper_rejected_by_validati
 
 TEST(subpage_offset_upper_gh0176, inflated_nested_upper_rejected_on_normal_path) {
   const env_files_guard guard({"issue176.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   DupsortDb db;
   ASSERT_TRUE(db.create()) << "must create a two-dup DUPSORT database";
   ASSERT_NE(0u, db.sub_off) << "N_DUP sub-page not found";
@@ -226,10 +221,7 @@ TEST(subpage_offset_upper_gh0176, inflated_nested_upper_rejected_on_normal_path)
 
 TEST(subpage_offset_upper_gh0176, valid_dupsort_database_still_works) {
   const env_files_guard guard({"issue176.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   DupsortDb db;
   ASSERT_TRUE(db.create()) << "must create a two-dup DUPSORT database";
   ASSERT_NE(0u, db.sub_off) << "N_DUP sub-page not found";

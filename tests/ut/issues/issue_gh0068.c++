@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstddef>
@@ -23,6 +24,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -118,10 +121,7 @@ static MDBX_cursor *positioned_cursor(MDBX_env *env, MDBX_dbi dbi, MDBX_txn **tx
 TEST(count_legacy_size_gh0068, legacy_size_does_not_write_past_buffer) {
   const env_files_guard guard(
       {"issue68-full.mdbx", "issue68-heap.mdbx", "issue68-invalid.mdbx", "issue68-legacy.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue68-legacy.mdbx";
   remove_db(testdb);
   MDBX_dbi dbi = 0;
@@ -159,10 +159,7 @@ TEST(count_legacy_size_gh0068, legacy_size_does_not_write_past_buffer) {
 TEST(count_legacy_size_gh0068, exact_heap_buffer_is_not_overflowed) {
   const env_files_guard guard(
       {"issue68-full.mdbx", "issue68-heap.mdbx", "issue68-invalid.mdbx", "issue68-legacy.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue68-heap.mdbx";
   remove_db(testdb);
   MDBX_dbi dbi = 0;
@@ -195,10 +192,7 @@ TEST(count_legacy_size_gh0068, exact_heap_buffer_is_not_overflowed) {
 TEST(count_legacy_size_gh0068, full_size_fills_all_fields_within_buffer) {
   const env_files_guard guard(
       {"issue68-full.mdbx", "issue68-heap.mdbx", "issue68-invalid.mdbx", "issue68-legacy.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue68-full.mdbx";
   remove_db(testdb);
   MDBX_dbi dbi = 0;
@@ -229,10 +223,7 @@ TEST(count_legacy_size_gh0068, full_size_fills_all_fields_within_buffer) {
 TEST(count_legacy_size_gh0068, invalid_bytes_are_rejected) {
   const env_files_guard guard(
       {"issue68-full.mdbx", "issue68-heap.mdbx", "issue68-invalid.mdbx", "issue68-legacy.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue68-invalid.mdbx";
   remove_db(testdb);
   MDBX_dbi dbi = 0;
@@ -257,3 +248,5 @@ TEST(count_legacy_size_gh0068, invalid_bytes_are_rejected) {
   mdbx_env_close(env);
   remove_db(testdb);
 }
+
+} // namespace

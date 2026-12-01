@@ -12,14 +12,17 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -34,10 +37,7 @@
 
 TEST(nested_rollback_gh0103, nested_write_rollback_keeps_running) {
   const env_files_guard guard({"issue103.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue103.mdbx";
   remove(testdb);
 
@@ -81,3 +81,5 @@ TEST(nested_rollback_gh0103, nested_write_rollback_keeps_running) {
   w_owner.release();
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(w)) << "the parent must commit";
 }
+
+} // namespace

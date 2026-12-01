@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <atomic>
@@ -194,10 +195,7 @@ bool fetch_info(MDBX_env *env, MDBX_envinfo &info) {
 
 TEST(deferred_shrink_converge_gh0173, deferred_shrink_logical_lt_physical_then_converges) {
   const env_files_guard guard({"issue173.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   env_remove(kTestPath);
   MDBX_env *env = nullptr;
   MDBX_dbi dbi = 0;
@@ -315,10 +313,7 @@ TEST(deferred_shrink_converge_gh0173, deferred_shrink_logical_lt_physical_then_c
 #else
 TEST(deferred_shrink_converge_gh0173, deferred_shrink_logical_lt_physical_is_windows_only) {
   const env_files_guard guard({"issue173.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* On POSIX read transactions never take remap_lock, so a shrink attempted
    * while a reader is open goes through a blocking fastmutex and is applied
    * immediately; there is no deferral and therefore no "logical < physical"

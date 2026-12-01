@@ -12,11 +12,12 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include "tool_runner.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstddef>
@@ -27,6 +28,8 @@
 #include <fstream>
 #include <string>
 #include <vector>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -83,10 +86,7 @@ static int run_tool(const std::vector<std::string> &args, const char *stdout_fil
 
 TEST(control_char_names_gh0072, dump_refuses_control_char_table_name) {
   const env_files_guard guard({"issue72.mdbx", "issue72-list.mdbx", "issue72-stat.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const dbname = "issue72.mdbx";
   remove_env(dbname);
   create_hostile_db(dbname);
@@ -98,10 +98,7 @@ TEST(control_char_names_gh0072, dump_refuses_control_char_table_name) {
 
 TEST(control_char_names_gh0072, dump_list_sanitizes_control_chars) {
   const env_files_guard guard({"issue72.mdbx", "issue72-list.mdbx", "issue72-stat.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const dbname = "issue72-list.mdbx";
   const char *const outname = "issue72-list.txt";
   remove_env(dbname);
@@ -122,10 +119,7 @@ TEST(control_char_names_gh0072, dump_list_sanitizes_control_chars) {
 
 TEST(control_char_names_gh0072, stat_sanitizes_control_chars) {
   const env_files_guard guard({"issue72.mdbx", "issue72-list.mdbx", "issue72-stat.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const dbname = "issue72-stat.mdbx";
   const char *const outname = "issue72-stat.txt";
   remove_env(dbname);
@@ -146,10 +140,7 @@ TEST(control_char_names_gh0072, stat_sanitizes_control_chars) {
 
 TEST(control_char_names_gh0072, load_rejects_control_char_name) {
   const env_files_guard guard({"issue72.mdbx", "issue72-list.mdbx", "issue72-stat.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const dumpname = "issue72.dump";
   const char *const loadname = "issue72.load";
   remove_env(loadname);
@@ -178,3 +169,5 @@ TEST(control_char_names_gh0072, load_rejects_control_char_name) {
   remove(dumpname);
   remove_env(loadname);
 }
+
+} // namespace

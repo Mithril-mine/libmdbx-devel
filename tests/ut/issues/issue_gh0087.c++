@@ -15,10 +15,13 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -31,10 +34,7 @@
 // the exponent wrapped to all-ones and the "too large" branch fired.
 
 TEST(json_int_zero_gh0087, zero_roundtrips) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const int64_t vals[] = {0, 1, -1, 42, -42, INT64_MAX, INT64_MIN};
   for (const int64_t expected : vals) {
     const uint64_t key = mdbx_key_from_jsonInteger(expected);
@@ -45,3 +45,5 @@ TEST(json_int_zero_gh0087, zero_roundtrips) {
     EXPECT_EQ(expected, actual) << "jsonInteger " << expected << " round-trip";
   }
 }
+
+} // namespace

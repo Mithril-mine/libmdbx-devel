@@ -13,21 +13,21 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
 /* nested child spills, then is aborted -> spilled.list leaks. */
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
+
+namespace {
 
 TEST(nested_spill_abort_gh0010, all) {
   const env_files_guard guard({"issue10"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "issue10";
   mdbx::env::remove(testdb);
   mdbx::env_managed::create_parameters cp;
@@ -53,3 +53,5 @@ TEST(nested_spill_abort_gh0010, all) {
   }
   c.abort();
 }
+
+} // namespace

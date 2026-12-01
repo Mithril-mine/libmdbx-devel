@@ -12,14 +12,17 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -33,10 +36,7 @@
 
 TEST(lookup_scan_results_gh0098, get_equal_or_great_exact_on_multimap) {
   const env_files_guard guard({"issue98.mdbx", "issue98b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue98.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -75,10 +75,7 @@ TEST(lookup_scan_results_gh0098, get_equal_or_great_exact_on_multimap) {
 
 TEST(lookup_scan_results_gh0098, scan_and_batch_on_empty_and_end) {
   const env_files_guard guard({"issue98.mdbx", "issue98b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue98b.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -143,3 +140,5 @@ TEST(lookup_scan_results_gh0098, scan_and_batch_on_empty_and_end) {
   env.close();
   mdbx::env::remove(testdb);
 }
+
+} // namespace

@@ -16,6 +16,7 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cerrno>
@@ -102,10 +103,7 @@ std::string read_file(const char *path) {
 } // namespace
 
 TEST(copy_fd_limit_gh0310, copy_at_fd_limit_keeps_existing_destination) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const db_remover cleanup;
 
   MDBX_env *env = nullptr;

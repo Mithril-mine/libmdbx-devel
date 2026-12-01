@@ -12,14 +12,17 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -33,10 +36,7 @@
 
 TEST(txn_park_gh0104, park_broken_read_then_abort_is_safe) {
   const env_files_guard guard({"issue104.mdbx", "issue104b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue104.mdbx";
   remove(testdb);
 
@@ -63,10 +63,7 @@ TEST(txn_park_gh0104, park_broken_read_then_abort_is_safe) {
 
 TEST(txn_park_gh0104, unpark_broken_read_reports_bad_txn) {
   const env_files_guard guard({"issue104.mdbx", "issue104b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue104b.mdbx";
   remove(testdb);
 
@@ -88,3 +85,5 @@ TEST(txn_park_gh0104, unpark_broken_read_reports_bad_txn) {
   mdbx_env_close(env);
   remove(testdb);
 }
+
+} // namespace

@@ -13,6 +13,8 @@
 
 #include <cstdint>
 
+namespace {
+
 /* Regression for the defect sync-bytes-threshold-truncation of the verification campaign
  * (https://github.com/Mithril-mine/libmdbx-devel/issues/485):
  * mdbx_env_set_option(MDBX_opt_sync_bytes) validated the byte value only
@@ -23,7 +25,7 @@
  * requested multi-terabyte autosync threshold silently became "sync at
  * every write", and the get/set round trip diverged. */
 
-TEST(issue_gh0485, sync_bytes_over_range_is_rejected) {
+TEST(sync_bytes_threshold_gh0485, sync_bytes_over_range_is_rejected) {
   const env_files_guard guard({"issue485_syncbytes.mdbx"});
 
   MDBX_env *env = nullptr;
@@ -80,3 +82,5 @@ TEST(issue_gh0485, sync_bytes_over_range_is_rejected) {
   EXPECT_GT(value, 0u);
   EXPECT_LE(value, last_fit);
 }
+
+} // namespace

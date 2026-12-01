@@ -25,9 +25,10 @@
 // block the pages below: the commit stores the GC list anew, and the free pages above are cut off with the tail. So the
 // walk goes on, the pages move into the free slots, and the datafile shrinks.
 
-#include "../../support/env-guard.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
@@ -113,10 +114,7 @@ void run_case(const layout &l) {
     return;
   }
   const env_files_guard guard({kPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   MDBX_env *env = open_environment(l);
   env_handle_guard env_owner(&env);

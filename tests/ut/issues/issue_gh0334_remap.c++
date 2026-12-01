@@ -13,10 +13,11 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "../../support/env-guard.h++"
 #include "../probe-ctl.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cerrno>
@@ -132,10 +133,7 @@ public:
 
 TEST(mapsize_fail_remap_gh0334, failed_remap_keeps_size_within_mapping) {
   const env_files_guard guard({kPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 #if defined(_WIN32)
   GTEST_SKIP() << "Windows has its own osal_mresize() without these syscalls";
 #else

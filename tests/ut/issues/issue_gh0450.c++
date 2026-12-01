@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 
 #include <cstdio>
 #include <cstring>
@@ -47,10 +48,7 @@ long long file_size(const char *path) {
  * The copy must be rejected with MDBX_EINVAL by the file-identity check
  * before any lock or destructive step. */
 TEST(copy_onto_self_gh0450, copy_onto_own_live_dxb_rejected) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 #ifdef _WIN32
   /* the legacy multi-open is a POSIX-only mode */
 #else

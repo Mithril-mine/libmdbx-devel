@@ -15,10 +15,13 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -31,10 +34,7 @@
 // error handler formatting the message.
 
 TEST(backlog_error_message_gh0096, backlog_depleted_has_message) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   EXPECT_NE(nullptr, mdbx_liberr2str(MDBX_BACKLOG_DEPLETED)) << "a libmdbx-specific code must have a message";
   const char *const str = mdbx_strerror(MDBX_BACKLOG_DEPLETED);
   EXPECT_NE(nullptr, str);
@@ -43,3 +43,5 @@ TEST(backlog_error_message_gh0096, backlog_depleted_has_message) {
     EXPECT_NE(nullptr, strstr(str, "BACKLOG_DEPLETED")) << "the message must name the code";
   }
 }
+
+} // namespace

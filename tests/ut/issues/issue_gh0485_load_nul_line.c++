@@ -16,6 +16,8 @@
 #include <string>
 #include <vector>
 
+namespace {
+
 /* Regression for the defect load-nul-byte-silent-truncation of the verification campaign
  * (https://github.com/Mithril-mine/libmdbx-devel/issues/485):
  * fgets() stops at an embedded NUL byte, so the strlen()-based line readers
@@ -41,7 +43,7 @@ static void write_dump(const char *path, const std::vector<char> &content) {
   ASSERT_EQ(0, fclose(file));
 }
 
-TEST(issue_gh0485, load_rejects_nul_inside_line) {
+TEST(load_nul_line_gh0485, load_rejects_nul_inside_line) {
   const env_files_guard guard({"issue485_nul.mdbx"});
   const char *const dbname = "issue485_nul.mdbx";
   const char *const dumpname = "issue485_nul.dump";
@@ -68,3 +70,5 @@ TEST(issue_gh0485, load_rejects_nul_inside_line) {
   remove(dumpname);
   remove_env(dbname);
 }
+
+} // namespace

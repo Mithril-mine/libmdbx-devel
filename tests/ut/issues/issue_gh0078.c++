@@ -15,10 +15,13 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <string>
 #include <utility>
+
+namespace {
 
 #if defined(__cpp_lib_string_view) && __cpp_lib_string_view >= 201606L
 
@@ -31,19 +34,13 @@
 // at the very end of the silo as a non-owning reference.
 
 TEST(buffer_assign_noexcept_gh0078, buffer_string_view_assignment_is_not_noexcept) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   static_assert(!noexcept(std::declval<mdbx::buffer<> &>() = std::declval<const std::string_view &>()),
                 "buffer::operator=(string_view) allocates, so it must be allowed to throw on out-of-memory");
 }
 
 TEST(buffer_assign_noexcept_gh0078, buffer_string_view_assignment_roundtrip) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::buffer<> b;
   std::string_view payload("hello, world");
   b = payload;
@@ -53,10 +50,7 @@ TEST(buffer_assign_noexcept_gh0078, buffer_string_view_assignment_roundtrip) {
 }
 
 TEST(buffer_assign_noexcept_gh0078, owned_buffer_reserve_keeps_freestanding) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* an owned buffer whose payload is moved around the silo (reserve a
    * headroom) keeps owning its allocation: capacity(), headroom() and
    * content_modality() must stay consistent with is_freestanding() */
@@ -73,10 +67,7 @@ TEST(buffer_assign_noexcept_gh0078, owned_buffer_reserve_keeps_freestanding) {
 }
 
 TEST(buffer_assign_noexcept_gh0078, owned_buffer_data_at_silo_end_is_freestanding) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* the `<=` boundary itself: an allocated buffer filled exactly to capacity,
    * then emptied from the front, has data_offset == capacity */
   mdbx::buffer<> b;
@@ -93,10 +84,7 @@ TEST(buffer_assign_noexcept_gh0078, owned_buffer_data_at_silo_end_is_freestandin
 }
 
 TEST(buffer_assign_noexcept_gh0078, inplace_buffer_data_at_storage_end_stays_inplace) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* the same boundary for the inplace storage: an empty payload at its very end
    * is still inplace, so a move yields an owned buffer, not a reference into
    * the moved-from object */
@@ -136,3 +124,5 @@ TEST(buffer_assign_noexcept_gh0078, inplace_buffer_data_at_storage_end_stays_inp
 }
 
 #endif /* __cpp_lib_string_view >= 201606L */
+
+} // namespace

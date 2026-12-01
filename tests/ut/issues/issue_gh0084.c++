@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
@@ -23,6 +24,8 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -171,10 +174,7 @@ static void check_distribute(MDBX_cursor *begin, MDBX_cursor *end, MDBX_cursor *
 
 TEST(dup_cursor_fulldepth_gh0084, subpage_dups_scroll_distance) {
   const env_files_guard guard({"issue84a.mdbx", "issue84b.mdbx", "issue84c.mdbx", "issue84d.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue84a.mdbx";
   env_remove(testdb);
   MDBX_env *env = nullptr;
@@ -208,10 +208,7 @@ TEST(dup_cursor_fulldepth_gh0084, subpage_dups_scroll_distance) {
 
 TEST(dup_cursor_fulldepth_gh0084, subpage_dups_distribute) {
   const env_files_guard guard({"issue84a.mdbx", "issue84b.mdbx", "issue84c.mdbx", "issue84d.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue84b.mdbx";
   env_remove(testdb);
   MDBX_env *env = nullptr;
@@ -246,10 +243,7 @@ TEST(dup_cursor_fulldepth_gh0084, subpage_dups_distribute) {
 
 TEST(dup_cursor_fulldepth_gh0084, nested_tree_scroll_distance) {
   const env_files_guard guard({"issue84a.mdbx", "issue84b.mdbx", "issue84c.mdbx", "issue84d.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue84c.mdbx";
   env_remove(testdb);
   MDBX_env *env = nullptr;
@@ -299,10 +293,7 @@ TEST(dup_cursor_fulldepth_gh0084, nested_tree_scroll_distance) {
 
 TEST(dup_cursor_fulldepth_gh0084, nested_tree_distribute) {
   const env_files_guard guard({"issue84a.mdbx", "issue84b.mdbx", "issue84c.mdbx", "issue84d.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue84d.mdbx";
   env_remove(testdb);
   MDBX_env *env = nullptr;
@@ -341,3 +332,5 @@ TEST(dup_cursor_fulldepth_gh0084, nested_tree_distribute) {
   mdbx_env_close(env);
   env_remove(testdb);
 }
+
+} // namespace

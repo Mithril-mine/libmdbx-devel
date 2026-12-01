@@ -12,11 +12,12 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include "tool_runner.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstddef>
@@ -27,6 +28,8 @@
 #include <fstream>
 #include <string>
 #include <vector>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -83,10 +86,7 @@ static int run_tool(const std::vector<std::string> &args, const char *stdin_file
 
 TEST(dump_truncation_gh0070, truncated_dump_is_rejected) {
   const env_files_guard guard({"issue70.mdbx", "issue70b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const dbname = "issue70.mdbx";
   const char *const dumpname = "issue70.dump";
   const char *const truncname = "issue70.trunc.dump";
@@ -138,10 +138,7 @@ TEST(dump_truncation_gh0070, truncated_dump_is_rejected) {
 
 TEST(dump_truncation_gh0070, dump_reports_write_errors) {
   const env_files_guard guard({"issue70.mdbx", "issue70b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   std::ifstream probe("/dev/full");
   if (!probe.good())
     GTEST_SKIP() << "no /dev/full (non-POSIX host)";
@@ -155,3 +152,5 @@ TEST(dump_truncation_gh0070, dump_reports_write_errors) {
 
   remove_env(dbname);
 }
+
+} // namespace

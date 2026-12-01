@@ -15,7 +15,6 @@
 /* transaction-lifecycle stress: multi-level nested write txns with
  * mixed commit/abort at each level, plus RO reset/renew/park/unpark cycles.
  * Non-writemap so nested txns are allowed. */
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <chrono>
 #include <cstdio>
@@ -24,7 +23,11 @@
 #include <exception>
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
+
+namespace {
 
 static MDBX_dbi dbi;
 static unsigned r;
@@ -60,10 +63,7 @@ static void nest(mdbx::txn &parent, int depth, char *vbuf) {
 
 TEST(txn_lifecycle_stress_gh0011, all) {
   const env_files_guard guard({"issue11"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "issue11";
   mdbx::env::remove(testdb);
   size_t seed = size_t(std::chrono::high_resolution_clock::now().time_since_epoch().count());
@@ -134,3 +134,5 @@ TEST(txn_lifecycle_stress_gh0011, all) {
 
   EXPECT_TRUE(ok);
 }
+
+} // namespace

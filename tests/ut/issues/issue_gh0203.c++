@@ -12,9 +12,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdio>
@@ -91,10 +92,7 @@ static void retire_overflow_page(MDBX_txn *txn, MDBX_dbi dbi, const char *key) {
 
 TEST(stub_write_errors_gh0203, page_kill_write_error_breaks_the_transaction) {
   const env_files_guard guard({"issue203-prefault.mdbx", "issue203-kill.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   std::remove(kDbKill);
 
   MDBX_env *env = nullptr;
@@ -154,10 +152,7 @@ TEST(stub_write_errors_gh0203, page_kill_write_error_breaks_the_transaction) {
 
 TEST(stub_write_errors_gh0203, prefault_write_error_breaks_the_transaction) {
   const env_files_guard guard({"issue203-prefault.mdbx", "issue203-kill.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   std::remove(kDbPrefault);
 
   MDBX_env *env = nullptr;
