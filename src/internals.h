@@ -516,9 +516,9 @@ struct MDBX_env {
   mdbx_atomic_uint32_t *dbi_seqs; /* array of dbi sequence numbers */
   unsigned maxgc_large1page;      /* Number of pgno_t fit in a single large page */
   unsigned maxgc_per_branch;
-  mdbx_pid_t registered_reader_pid; /* have liveness lock in reader table */
-  void *userctx;                    /* User-settable context */
-  MDBX_hsr_func hsr_callback;       /* Callback for kicking laggard readers */
+  mdbx_pid_t registered_livepid; /* have liveness lock (process working with DB) */
+  void *userctx;                 /* User-settable context */
+  MDBX_hsr_func hsr_callback;    /* Callback for kicking laggard readers */
   size_t madv_threshold;
 
   struct {

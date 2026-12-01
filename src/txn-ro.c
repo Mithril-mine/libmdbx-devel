@@ -16,7 +16,7 @@ MDBX_MAYBE_UNUSED static inline bool is_ro_txn(MDBX_txn *txn) {
 
 static __noinline int ro_slot_mismatch_pid(MDBX_txn *txn, const mdbx_pid_t snap_slot_pid) {
   mdbx_pid_t current_pid = osal_getpid();
-  if (current_pid == txn->env->registered_reader_pid)
+  if (current_pid == txn->env->registered_livepid)
     ERROR("readonly-transaction %p mvcc %" PRIu64 " was unexpectedly ousted (expectd pid %zu, seen %zu)",
           __Wpedantic_format_voidptr(txn), txn->txnid, (size_t)current_pid, (size_t)snap_slot_pid);
   else
@@ -28,7 +28,7 @@ static __noinline int ro_slot_mismatch_pid(MDBX_txn *txn, const mdbx_pid_t snap_
 
 static inline int ro_slot_checkpid(MDBX_txn *txn) {
   const mdbx_pid_t snap_slot_pid = ro_slot_pid(txn->ro.slot);
-  if (likely(snap_slot_pid == txn->env->registered_reader_pid)) {
+  if (likely(snap_slot_pid == txn->env->registered_livepid)) {
     tASSERT0(txn, snap_slot_pid == osal_getpid());
     if ((txn->flags & MDBX_TXN_FINISHED) == 0)
       tASSERT0(txn, ro_slot_tid(txn->ro.slot) == ((txn->env->flags & MDBX_NOSTICKYTHREADS) ? 0 : osal_thread_self()) ||
@@ -50,8 +50,8 @@ static int ro_slot_alloc(MDBX_txn *txn) {
     reader_slot_t *slot = thread_rthc_get(env->me_txkey);
     if (likely(slot)) {
       const mdbx_pid_t snap_slot_pid = ro_slot_pid(slot);
-      tASSERT1(txn, env->registered_reader_pid == osal_getpid());
-      if (likely(snap_slot_pid == env->registered_reader_pid && ro_slot_txnid(slot) >= SAFE64_INVALID_THRESHOLD)) {
+      tASSERT1(txn, env->registered_livepid == osal_getpid());
+      if (likely(snap_slot_pid == env->registered_livepid && ro_slot_txnid(slot) >= SAFE64_INVALID_THRESHOLD)) {
         tASSERT1(txn, ro_slot_tid(slot) == ((env->flags & MDBX_NOSTICKYTHREADS) ? 0 : osal_thread_self()));
         txn->ro.slot = slot;
         return MDBX_SUCCESS;

@@ -122,27 +122,33 @@ MDBX_INTERNAL int windows_seize_exclusive(MDBX_env *env);
 MDBX_INTERNAL int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offset, off_t len);
 #endif /* Windows */
 
-/// \brief Sets alive-flag of reader presence (indicative lock) for PID of
-///   the current process. The function does no more than needed for
-///   the correct working of lck_rpid_check() in other processes.
-/// \return Error code or zero on success
-MDBX_INTERNAL int lck_rpid_set(MDBX_env *env);
-
-/// \brief Resets alive-flag of reader presence (indicative lock)
+/// \brief Sets alive-flag of the process working with DB (indicative lock)
 ///   for PID of the current process. The function does no more than needed
-///   for the correct working of lck_rpid_check() in other processes.
+///   for the correct working of lck_livepid_check() in other processes.
 /// \return Error code or zero on success
-MDBX_INTERNAL int lck_rpid_clear(MDBX_env *env);
+MDBX_INTERNAL int lck_livepid_set(MDBX_env *env);
 
-/// \brief Checks for reading process status with the given pid with help of
-///   alive-flag of presence (indicative lock) or using another way.
+/// \brief Resets alive-flag of the process working with DB (indicative lock)
+///   for PID of the current process. The function does no more than needed
+///   for the correct working of lck_livepid_check() in other processes.
+/// \return Error code or zero on success
+MDBX_INTERNAL int lck_livepid_clear(MDBX_env *env);
+
+/// \brief Checks the status of the process with the given pid with help of
+///   alive-flag of working with DB (indicative lock) or using another way.
 /// \return
-///   MDBX_RESULT_TRUE (-1) - if the reader process with the given PID is alive
-///     and working with DB (indicative lock is present).
-///   MDBX_RESULT_FALSE (0) - if the reader process with the given PID is absent
-///     or not working with DB (indicative lock is not present).
+///   MDBX_RESULT_TRUE (-1) - if the process with the given PID should be
+///     treated as alive and working with DB: the lck-file byte is present
+///     (POSIX) or the pid is running (Windows, where there is no byte).
+///   MDBX_RESULT_FALSE (0) - if the process with the given PID is absent
+///     or not working with DB (the indication is not present).
 ///   Otherwise (not 0 and not -1) - error code.
-MDBX_INTERNAL int lck_rpid_check(MDBX_env *env, uint32_t pid);
+/// \note The indication means "this pid has the DB open", which is coarser
+///   than the old "has a registered reader slot": a slot left by a dead
+///   process whose pid was re-used by a live opener is reported live and
+///   will not be reclaimed until that opener closes. This is safe (a live
+///   slot is never reclaimed) but delays the GC.
+MDBX_INTERNAL int lck_livepid_check(MDBX_env *env, uint32_t pid);
 
 /// \brief Decides whether an attempt to shrink the database file should be made right now.
 ///   On Windows the shrinking requires un-mapping the file, which is doomed while another process keeps the file

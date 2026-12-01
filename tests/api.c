@@ -607,6 +607,12 @@ __cold ptrdiff_t mdbx_tst_lck_wrt_lock_bytes(const MDBX_env *env, void *buf, siz
 #endif /* MDBX_LOCKING > 0 */
 }
 
+__cold int mdbx_tst_lck_livepid_check(const MDBX_env *env, uint32_t pid) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+  return lck_livepid_check((MDBX_env *)env, pid);
+}
+
 __cold int mdbx_tst_env_mapping(const MDBX_env *env, void **base, size_t *limit, size_t *current) {
   if (unlikely(!env))
     return MDBX_EINVAL;

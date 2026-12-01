@@ -143,6 +143,8 @@ set(MDBX_TEST_TIMEOUTS
   "killed-writer-recovery-gh0328=30"
   "lck-contention=30"
   "lck-less=60"
+  "lck-livepid=30"
+  "lck-livepid-legacy=30"
   "lckless-ro-txn-gh0316=30"
   "load-flags-restore-gh0312=90"
   "load-nul-line-gh0485=30"

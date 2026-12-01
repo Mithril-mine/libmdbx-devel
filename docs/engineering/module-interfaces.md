@@ -63,7 +63,7 @@ internals.h ◄── каждый модуль src/*.c
 | `dpl.h` | `txn_dpl_alloc/free/reserve/sort/search/intersect` |
 | `dml.h` | `dml_alloc/sort/search/append/free` (defrag arcs) |
 | `rthc.h` | `rthc_ctor/dtor/register/remove/lock/unlock/thread_dtor`, `workaround_glibc_bug21031` |
-| `lck.h` | `lck_setup/init/destroy/seize/downgrade/upgrade/rdt_lock/unlock/txn_lock/unlock/rpid_set/clear/check` |
+| `lck.h` | `lck_setup/init/destroy/seize/downgrade/upgrade/rdt_lock/unlock/txn_lock/unlock/livepid_set/clear/check` |
 | `osal.h` | `osal_*` (память, mmap, файлы, потоки, barrier) |
 | `comparators.h` | `cmp_uint32/64`, `cmp_uint`, align2/unaligned варианты |
 | `cogs.h` | `pv2pages`, `pages2pv`, лимиты `BRANCH_NODE_MAX/LEAF_NODE_MAX` |

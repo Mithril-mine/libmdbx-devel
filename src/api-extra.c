@@ -88,10 +88,10 @@ __cold int mdbx_thread_register(const MDBX_env *env) {
   eASSERT0(env, (env->flags & (MDBX_NOSTICKYTHREADS | ENV_TXKEY)) == ENV_TXKEY);
   reader_slot_t *slot = thread_rthc_get(env->me_txkey);
   if (unlikely(slot != nullptr)) {
-    eASSERT0(env, atomic_load_pid(&slot->pid, mo_Relaxed) == env->registered_reader_pid);
-    eASSERT1(env, env->registered_reader_pid == osal_getpid());
+    eASSERT0(env, atomic_load_pid(&slot->pid, mo_Relaxed) == env->registered_livepid);
+    eASSERT1(env, env->registered_livepid == osal_getpid());
     eASSERT1(env, slot->tid.weak == osal_thread_self());
-    if (unlikely(atomic_load_pid(&slot->pid, mo_Relaxed) != env->registered_reader_pid))
+    if (unlikely(atomic_load_pid(&slot->pid, mo_Relaxed) != env->registered_livepid))
       return LOG_IFERR(MDBX_BAD_RSLOT);
     return MDBX_RESULT_TRUE /* already registered */;
   }
@@ -117,8 +117,8 @@ __cold int mdbx_thread_unregister(const MDBX_env *env) {
   if (unlikely(slot == nullptr))
     return MDBX_RESULT_TRUE /* not registered */;
 
-  eASSERT0(env, atomic_load_pid(&slot->pid, mo_Relaxed) == env->registered_reader_pid);
-  if (unlikely(atomic_load_pid(&slot->pid, mo_Relaxed) != env->registered_reader_pid ||
+  eASSERT0(env, atomic_load_pid(&slot->pid, mo_Relaxed) == env->registered_livepid);
+  if (unlikely(atomic_load_pid(&slot->pid, mo_Relaxed) != env->registered_livepid ||
                slot->tid.weak != osal_thread_self()))
     return LOG_IFERR(MDBX_BAD_RSLOT);
 

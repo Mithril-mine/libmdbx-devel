@@ -483,6 +483,14 @@ LIBMDBX_API uint32_t mdbx_tst_lck_refresh_none(void);
  * \ingroup c_testing */
 LIBMDBX_API ptrdiff_t mdbx_tst_lck_wrt_lock_bytes(const MDBX_env *env, void *buf, size_t cap);
 
+/** \brief Probes the process-liveness byte of the lock file for the given
+ * pid (the internal \ref lck_livepid_check wrapper for testing).
+ * \param env  The environment whose lock file to probe.
+ * \param pid  The process id to check.
+ * \return MDBX_RESULT_TRUE (alive), MDBX_RESULT_FALSE (dead), or an error.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_lck_livepid_check(const MDBX_env *env, uint32_t pid);
+
 /* ------------------------------------------------------------------------ */
 /* The pnl/rkl/txl algorithm engines (issue #519 stage 4).
  *

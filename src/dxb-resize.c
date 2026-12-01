@@ -222,7 +222,7 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
         const reader_slot_t *const own = thread_rthc_get(env->me_txkey);
         const size_t snap_nreaders = rdt_count(env, lck);
         for (size_t i = 0; i < snap_nreaders; ++i) {
-          if (lck->rdt[i].pid.weak == (size_t)env->registered_reader_pid &&
+          if (lck->rdt[i].pid.weak == (size_t)env->registered_livepid &&
               (&lck->rdt[i] != own || safe64_read(&lck->rdt[i].txnid) < SAFE64_INVALID_THRESHOLD)) {
             /* the base address of the mapping can't be changed since the other
              * reader thread from this process may start reading at any time,

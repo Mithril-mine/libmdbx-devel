@@ -26,17 +26,17 @@
  * Остальной функционал реализуется отдельно посредством файловых блокировок:
  *  - Первоначальный захват БД в режиме exclusive/shared и последующий перевод
  *    в операционный режим, функции lck_seize() и lck_downgrade().
- *  - Проверка присутствие процессов-читателей,
- *    т.е. функции lck_rpid_set(), lck_rpid_clear() и lck_rpid_check().
+ *  - Проверка присутствия процессов, работающих с БД,
+ *    т.е. функции lck_livepid_set(), lck_livepid_clear() и lck_livepid_check().
  *
  * Для блокировки файлов используется fcntl(F_SETLK), так как:
  *  - lockf() оперирует только эксклюзивной блокировкой и требует
  *    открытия файла в RW-режиме.
  *  - flock() не гарантирует атомарности при смене блокировок
  *    и оперирует только всем файлом целиком.
- *  - Для контроля процессов-читателей используются однобайтовые
+ *  - Для контроля процессов, работающих с БД, используются однобайтовые
  *    range-блокировки lck-файла посредством fcntl(F_SETLK). При этом
- *    в качестве позиции используется pid процесса-читателя.
+ *    в качестве позиции используется pid процесса.
  *  - Для первоначального захвата и shared/exclusive выполняется блокировка
  *    основного файла БД и при успехе lck-файла.
  *
@@ -60,7 +60,7 @@
  * ОПЕРАЦИОННЫЙ режим с lck-файлом:
  *   = F_RDLCK блокировка первого байта lck-файла, другие процессы не могут
  *     получить F_WRLCK и таким образом видят что БД используется.
- *   + F_WRLCK блокировка pid-байта в clk-файле после первой транзакции чтения.
+ *   + F_WRLCK блокировка pid-байта в clk-файле после открытия БД.
  *   + для НЕ-эксклюзивного режима блокировка pid-байта в dxb-файле
  *     посредством F_RDLCK или F_WRLCK, в зависимости от MDBX_RDONLY.
  *   + для ЭКСКЛЮЗИВНОГО режима блокировка pid-байта всего dxb-файла
@@ -122,8 +122,8 @@ int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offse
     if (rc != -1) {
       if (cmd == op_getlk) {
         ASSERT(lock_op.l_pid != getpid());
-        /* Checks reader by pid. Returns:
-         *   MDBX_RESULT_TRUE   - if pid is live (reader holds a lock).
+        /* Checks liveness of a process working with DB, by pid. Returns:
+         *   MDBX_RESULT_TRUE   - if pid is live (the process holds a lock).
          *   MDBX_RESULT_FALSE  - if pid is dead (a lock could be placed). */
         return (lock_op.l_type == F_UNLCK) ? MDBX_RESULT_FALSE : MDBX_RESULT_TRUE;
       }
@@ -184,7 +184,7 @@ int osal_lockfile(mdbx_filehandle_t fd, bool wait) {
   return osal_is_sharing_violation_error(rc) ? MDBX_BUSY : rc;
 }
 
-int lck_rpid_set(MDBX_env *env) {
+int lck_livepid_set(MDBX_env *env) {
   ASSERT(env->lck_mmap.fd != INVALID_HANDLE_VALUE);
   ASSERT(env->pid > 0);
   if (unlikely(osal_getpid() != env->pid))
@@ -193,13 +193,13 @@ int lck_rpid_set(MDBX_env *env) {
   return osal_is_sharing_violation_error(rc) ? MDBX_BUSY : rc;
 }
 
-int lck_rpid_clear(MDBX_env *env) {
+int lck_livepid_clear(MDBX_env *env) {
   ASSERT(env->lck_mmap.fd != INVALID_HANDLE_VALUE);
   ASSERT(env->pid > 0);
   return lck_op(env->lck_mmap.fd, op_setlk, F_UNLCK, env->pid, 1);
 }
 
-int lck_rpid_check(MDBX_env *env, uint32_t pid) {
+int lck_livepid_check(MDBX_env *env, uint32_t pid) {
   ASSERT(env->lck_mmap.fd != INVALID_HANDLE_VALUE);
   ASSERT(pid > 0);
   return lck_op(env->lck_mmap.fd, op_getlk, F_WRLCK, pid, 1);
@@ -566,8 +566,8 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
     if (op_setlk == F_SETLK && inprocess_neighbor && rc == MDBX_SUCCESS) {
       /* restore file-locks */
       rc = lck_op(inprocess_neighbor->lck_mmap.fd, F_SETLKW, F_RDLCK, 0, 1);
-      if (rc == MDBX_SUCCESS && inprocess_neighbor->registered_reader_pid)
-        rc = lck_rpid_set(inprocess_neighbor);
+      if (rc == MDBX_SUCCESS && inprocess_neighbor->registered_livepid)
+        rc = lck_livepid_set(inprocess_neighbor);
     }
   }
 
@@ -732,7 +732,7 @@ MDBX_INTERNAL int lck_ftok(int fd, const char *pathname, mdbx_ftok_t *ft) {
 }
 #endif /* MDBX_LOCKING == MDBX_LOCKING_SYSV */
 
-__cold int lck_init(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_flag) {
+__cold static int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_flag) {
 #if MDBX_LOCKING == MDBX_LOCKING_SYSV
   int rc = -1, semid = -1;
   /* don't initialize semaphores twice */
@@ -900,6 +900,29 @@ bailout:
 #else
 #error "FIXME"
 #endif /* MDBX_LOCKING > 0 */
+}
+
+/* The liveness byte is taken here at DB open, for every opener regardless
+ * of whether it will read or write, and released on close by rthc_drown()
+ * (the semantics and its coarseness - see lck_livepid_check() in lck.h). */
+__cold int lck_init(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_flag) {
+  int rc = lck_init_flavor(env, inprocess_neighbor, global_uniqueness_flag);
+  /* The liveness byte is taken unconditionally: for the classic per-process
+   * F_SETLK (chosen one-shot by choice_fcntl()) a second hold of the same
+   * byte is idempotent (a self-replace), so even concurrent opens under
+   * MDBX_DBG_LEGACY_MULTIOPEN cannot leave the process without it. Under
+   * OFD locks a sibling's second F_SETLK would self-conflict with
+   * MDBX_BUSY — the normal (non-legacy) configuration refuses duplicate
+   * envs before reaching here, so the path is unreachable there; the only
+   * escape is the flag switched on after the one-shot choice has already
+   * selected OFD, and then the open fails with MDBX_BUSY exactly as the
+   * pre-change reader registration did. */
+  if (likely(rc == MDBX_SUCCESS)) {
+    rc = lck_livepid_set(env);
+    if (likely(rc == MDBX_SUCCESS))
+      env->registered_livepid = env->pid;
+  }
+  return rc;
 }
 
 __cold static int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const int err) {

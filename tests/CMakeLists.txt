@@ -750,6 +750,16 @@ else()
         if(NOT WIN32)
           add_ut(lck-contention SOURCE ut/env/lck-contention.c++)
           set_tests_properties(lck-contention PROPERTIES LABELS "ut;ut.env")
+          # The lck-livepid units are two standalone binaries, not a merged
+          # one: the legacy one enables MDBX_DBG_LEGACY_MULTIOPEN before its
+          # process' first open, for the classic/OFD locking is chosen
+          # one-shot by choice_fcntl() and cannot be switched later - a
+          # merged binary would share the process and the choice with the
+          # default-flags suite.
+          add_ut(lck-livepid SOURCE ut/env/lck-livepid.c++)
+          set_tests_properties(lck-livepid PROPERTIES LABELS "ut;ut.env")
+          add_ut(lck-livepid-legacy SOURCE ut/env/lck-livepid-legacy.c++)
+          set_tests_properties(lck-livepid-legacy PROPERTIES LABELS "ut;ut.env")
         endif()
         # The cxx-section merged binaries (the t_api-surface scheme of
         # issue #656): one executable per cluster, the per-unit ctest entries
