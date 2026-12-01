@@ -16,7 +16,7 @@
 #include <cstdio>
 #include <gtest/gtest.h>
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "../test-env.h++"
 
 #ifdef _MSC_VER

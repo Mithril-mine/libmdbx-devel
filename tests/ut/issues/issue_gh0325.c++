@@ -28,7 +28,7 @@
 #include <thread>
 #include <vector>
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "../probe-ctl.h++"
 #include "../test-env.h++"
 

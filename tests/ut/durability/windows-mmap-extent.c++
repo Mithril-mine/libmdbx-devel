@@ -54,7 +54,7 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 
 #include <cstdio>
 #include <cstring>
