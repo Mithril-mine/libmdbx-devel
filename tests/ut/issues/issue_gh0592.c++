@@ -29,7 +29,7 @@
 // On Windows such a request is already a no-op in osal_mresize() (it never lowers the mapping without the un-map
 // permission), so there the test pins the contract without detecting the old behavior.
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "../test-env.h++"
 #include <gtest/gtest.h>
 

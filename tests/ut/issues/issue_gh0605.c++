@@ -24,7 +24,7 @@
 // key ranges; one range is retired by a single transaction while a run of three free pages exists inside the data,
 // and records that are never deleted keep the pages of the GC away from the end of the datafile.
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include <gtest/gtest.h>
 
 #include <cstdint>

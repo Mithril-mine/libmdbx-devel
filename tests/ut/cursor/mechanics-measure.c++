@@ -35,7 +35,7 @@
 //                                       (split/merge/rebalance/empty-tree/nested-txn/txn-end);
 // based on the contract-measure.c++ measuring program by Alkoyd (branch contract/cursor).
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 
 #include <cstdio>
 #include <cstring>

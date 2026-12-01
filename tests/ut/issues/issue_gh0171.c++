@@ -12,7 +12,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "mdbx.h"
 /* The deadlines scale through the shared mdbx_tst_scaled_wait_seconds()
  * (tests/ut/test-env.h++, included below, which also provides the

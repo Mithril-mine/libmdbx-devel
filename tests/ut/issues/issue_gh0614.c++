@@ -45,7 +45,7 @@
 // needs about 130 cycles. Every cycle moves pages closer to the beginning, so every one of them makes progress: the
 // call must go on to its goal, and the stall detection must not stop it on the way.
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include <gtest/gtest.h>
 
 #include "../test-env.h++"

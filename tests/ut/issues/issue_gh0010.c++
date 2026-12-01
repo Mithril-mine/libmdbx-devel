@@ -13,7 +13,7 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
 /* nested child spills, then is aborted -> spilled.list leaks. */
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <cstdio>
 #include <cstdlib>

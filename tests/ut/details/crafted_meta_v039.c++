@@ -34,8 +34,8 @@
  * on-disk-format knowledge stay inside the testing API, and the crafted
  * meta's verdict is observed through the live mdbx_tst_meta_validate(). */
 
+#include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
-#include "../env-guard.h++"
 #include <gtest/gtest.h>
 
 #include <stdint.h>

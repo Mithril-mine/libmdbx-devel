@@ -20,7 +20,7 @@
 // the middle of the call would have to force a durable checkpoint each time, so the datafile is truncated only at the
 // end of the call; the cycles themselves keep the non-sync mode of the environment.
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
