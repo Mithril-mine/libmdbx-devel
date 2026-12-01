@@ -625,10 +625,14 @@ else()
     add_ut(global-init SOURCE ut/api/global_init.c++ LIBRARY mdbx-static)
     set_tests_properties(global-init PROPERTIES LABELS "ut;ut.api;ut.env")
 
-    add_ut(rename-dbi SOURCE ut/dbi/rename_dbi.c++)
-    set_tests_properties(rename-dbi PROPERTIES LABELS "ut;ut.dbi")
-    add_ut(nested-drop-abort SOURCE ut/dbi/nested_drop_abort.c++)
-    set_tests_properties(nested-drop-abort PROPERTIES LABELS "ut;ut.dbi;ut.txn")
+    # The dbi pre-gate pair merged into one binary (the t_api-surface
+    # scheme of issue #656): the region sits outside the MDBX_BUILD_CXX
+    # gate exactly as the two standalone registrations did, keeping the
+    # cxx-off and pre-std17 Windows compile coverage.
+    add_gtest_merged(t_dbi-capi SOURCES
+        ut/dbi/rename_dbi.c++ ut/dbi/nested_drop_abort.c++)
+    add_gtest_unit(t_dbi-capi rename-dbi SUITE rename_dbi LABELS "ut;ut.dbi")
+    add_gtest_unit(t_dbi-capi nested-drop-abort SUITE nested_drop_abort LABELS "ut;ut.dbi;ut.txn")
     if(MDBX_BUILD_CXX)
       if(NOT WIN32 OR NOT MDBX_CXX_STANDARD LESS 17)
         # The cursor-section merged binaries (the t_api-surface scheme of
@@ -642,10 +646,17 @@ else()
             ut/cursor/cursor-multis.c++ ut/cursor/delete_after_tail.c++
             ut/cursor/delete_range_contracts.c++)
         add_gtest_unit(t_cursor-ops cursor-closing SUITE cursor_closing LABELS "ut;ut.cursor;ut.heavy")
-        add_ut(early-close-dbi SOURCE ut/dbi/early_close_dbi.c++)
-        set_tests_properties(early-close-dbi PROPERTIES LABELS "ut;ut.dbi;ut.env")
-        add_ut(maindb-ordinal SOURCE ut/dbi/maindb_ordinal.c++)
-        set_tests_properties(maindb-ordinal PROPERTIES LABELS "ut;ut.dbi")
+        # The dbi-core merged binary (the t_cursor-ops scheme): the four
+        # C++-API dbi units share one executable, the per-unit ctest entries
+        # keep their names/labels/timeouts. dupfix-multiple stays standalone
+        # (it carries the MDBX_PROBES compile definition and TEST_P suites -
+        # the flag-compatibility rule), dbi-nested-txn stays standalone under
+        # its if(UNIX) gate.
+        add_gtest_merged(t_dbi-core SOURCES
+            ut/dbi/early_close_dbi.c++ ut/dbi/maindb_ordinal.c++
+            ut/dbi/dbi.c++ ut/dbi/dbi-defer.c++)
+        add_gtest_unit(t_dbi-core early-close-dbi SUITE early_close_dbi LABELS "ut;ut.dbi;ut.env")
+        add_gtest_unit(t_dbi-core maindb-ordinal SUITE maindb_ordinal LABELS "ut;ut.dbi")
         add_ut(dupfix-multiple SOURCE ut/dbi/dupfix_multiple.c++)
         set_tests_properties(dupfix-multiple PROPERTIES LABELS "ut;ut.dbi")
         if(MDBX_PROBES)
@@ -681,8 +692,7 @@ else()
             ut/txn/txn-park.c++ ut/txn/reverse_insertions.c++)
         add_gtest_unit(t_txn-core crunched-delete SUITE crunched_delete LABELS "ut;ut.txn;ut.heavy")
         add_gtest_unit(t_cursor-nav distance-scroll-distribute SUITE distance_scroll_distribute LABELS "ut;ut.cursor;ut.heavy")
-        add_ut(dbi SOURCE ut/dbi/dbi.c++)
-        set_tests_properties(dbi PROPERTIES LABELS "ut;ut.dbi")
+        add_gtest_unit(t_dbi-core dbi SUITE ut_dbi LABELS "ut;ut.dbi")
         add_ut(open SOURCE ut/env/open.c++)
         set_tests_properties(open PROPERTIES LABELS "ut;ut.env;ut.txn")
         add_gtest_unit(t_txn-core txn SUITE ut_txn LABELS "ut;ut.txn")
@@ -835,8 +845,7 @@ else()
         add_ut(estimate SOURCE ut/cxx/estimate.c++)
         set_tests_properties(estimate PROPERTIES LABELS "ut;ut.cxx;ut.cursor")
         add_gtest_unit(t_api-surface value2key SUITE ut_value2key LABELS "ut;ut.api;ut.cxx")
-        add_ut(dbi-defer SOURCE ut/dbi/dbi-defer.c++)
-        set_tests_properties(dbi-defer PROPERTIES LABELS "ut;ut.dbi")
+        add_gtest_unit(t_dbi-core dbi-defer SUITE ut_dbi_defer LABELS "ut;ut.dbi")
         add_gtest_unit(t_cursor-ops cursor-multis SUITE ut_cursor_multis LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-ops delete-after-tail SUITE delete_after_tail LABELS "ut;ut.cursor;ut.dbi")
         add_gtest_unit(t_cursor-ops delete-range-contracts SUITE delete_range_contracts LABELS "ut;ut.cursor;ut.dbi")

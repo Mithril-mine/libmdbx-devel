@@ -40,38 +40,25 @@ Observed with MDBX_DEBUG=1:
 
 #include "../test-env.h++"
 
+#include "../../support/check.h++"
+#include "../../support/scoped-env.h++"
+#include "../../support/timeout-skip.h++"
+
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
-static void check(int rc, const char *op) {
-  if (rc != MDBX_SUCCESS && rc != MDBX_RESULT_TRUE) {
-    fprintf(stderr, "%s: %d: %s\n", op, rc, mdbx_strerror(rc));
-    exit(2);
-  }
-}
+namespace {
 
-static void cleanup(const char *path) { check(mdbx_env_delete(path, MDBX_ENV_JUST_DELETE), "mdbx_env_delete"); }
-
-static MDBX_env *open_env(const char *path) {
-  MDBX_env *env = NULL;
-  check(mdbx_env_create(&env), "mdbx_env_create");
-  check(mdbx_env_set_maxdbs(env, 16), "mdbx_env_set_maxdbs");
-  check(mdbx_env_open(env, path, MDBX_NOSUBDIR, 0660), "mdbx_env_open");
-  return env;
-}
-
-static MDBX_dbi create_put_rename(MDBX_txn *txn) {
+static void create_put_rename(MDBX_txn *txn) {
   MDBX_dbi dbi = 0;
   MDBX_val key = {(void *)"k", 1};
   MDBX_val val = {(void *)"v", 1};
   int rc = mdbx_dbi_open(txn, "t", (MDBX_db_flags_t)0, &dbi);
   if (rc != MDBX_NOTFOUND)
-    check(rc, "mdbx_dbi_open t without MDBX_CREATE");
-  check(mdbx_dbi_open(txn, "t", MDBX_CREATE, &dbi), "mdbx_dbi_open t with MDBX_CREATE");
-  check(mdbx_put(txn, dbi, &key, &val, (MDBX_put_flags_t)0), "mdbx_put t/k");
-  check(mdbx_dbi_rename(txn, dbi, "u"), "mdbx_dbi_rename t -> u");
-  return dbi;
+    MDBX_TST_CHECK(rc, "mdbx_dbi_open t without MDBX_CREATE");
+  MDBX_TST_CHECK(mdbx_dbi_open(txn, "t", MDBX_CREATE, &dbi), "mdbx_dbi_open t with MDBX_CREATE");
+  MDBX_TST_CHECK(mdbx_put(txn, dbi, &key, &val, (MDBX_put_flags_t)0), "mdbx_put t/k");
+  MDBX_TST_CHECK(mdbx_dbi_rename(txn, dbi, "u"), "mdbx_dbi_rename t -> u");
 }
 
 static void reopen_old_name(MDBX_txn *txn) {
@@ -80,52 +67,55 @@ static void reopen_old_name(MDBX_txn *txn) {
   if (rc == MDBX_NOTFOUND)
     puts("reopen old name: MDBX_NOTFOUND");
   else
-    check(rc, "mdbx_dbi_open old name");
+    MDBX_TST_CHECK(rc, "mdbx_dbi_open old name");
 }
 
 static void run_top(MDBX_env *env) {
   MDBX_txn *txn = NULL;
-  check(mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &txn), "mdbx_txn_begin top");
-  (void)create_put_rename(txn);
+  MDBX_TST_CHECK(mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &txn), "mdbx_txn_begin top");
+  create_put_rename(txn);
   reopen_old_name(txn);
   puts("top: rename succeeded; committing");
   fflush(stdout);
-  check(mdbx_txn_commit(txn), "mdbx_txn_commit top");
+  MDBX_TST_CHECK(mdbx_txn_commit(txn), "mdbx_txn_commit top");
   puts("top: commit succeeded");
 }
 
 static void run_nested(MDBX_env *env) {
   MDBX_txn *parent = NULL;
   MDBX_txn *child = NULL;
-  check(mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &parent), "mdbx_txn_begin parent");
-  check(mdbx_txn_begin(env, parent, (MDBX_txn_flags_t)0, &child), "mdbx_txn_begin child");
-  (void)create_put_rename(child);
+  MDBX_TST_CHECK(mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &parent), "mdbx_txn_begin parent");
+  MDBX_TST_CHECK(mdbx_txn_begin(env, parent, (MDBX_txn_flags_t)0, &child), "mdbx_txn_begin child");
+  create_put_rename(child);
   reopen_old_name(child);
   puts("nested: rename succeeded; committing child");
   fflush(stdout);
-  check(mdbx_txn_commit(child), "mdbx_txn_commit child");
+  MDBX_TST_CHECK(mdbx_txn_commit(child), "mdbx_txn_commit child");
   puts("nested: child commit succeeded; committing parent");
   fflush(stdout);
-  check(mdbx_txn_commit(parent), "mdbx_txn_commit parent");
+  MDBX_TST_CHECK(mdbx_txn_commit(parent), "mdbx_txn_commit parent");
   puts("nested: parent commit succeeded");
 }
 
 TEST(rename_dbi, all) {
   const env_files_guard guard({"rename_repro"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *path = "rename_repro";
-  cleanup(path);
+  MDBX_TST_CHECK(mdbx_env_delete(path, MDBX_ENV_JUST_DELETE), "mdbx_env_delete");
 
-  MDBX_env *env = open_env(path);
-  run_top(env);
-  check(mdbx_env_close(env), "mdbx_env_close");
-  cleanup(path);
+  {
+    mdbx_tst::scoped_env env;
+    env.create_and_open(path, MDBX_NOSUBDIR, 0660, 16);
+    run_top(env);
+  }
+  MDBX_TST_CHECK(mdbx_env_delete(path, MDBX_ENV_JUST_DELETE), "mdbx_env_delete");
 
-  env = open_env(path);
-  run_nested(env);
-  check(mdbx_env_close(env), "mdbx_env_close");
-  cleanup(path);
+  {
+    mdbx_tst::scoped_env env;
+    env.create_and_open(path, MDBX_NOSUBDIR, 0660, 16);
+    run_nested(env);
+  }
+  MDBX_TST_CHECK(mdbx_env_delete(path, MDBX_ENV_JUST_DELETE), "mdbx_env_delete");
 }
+
+} // namespace
