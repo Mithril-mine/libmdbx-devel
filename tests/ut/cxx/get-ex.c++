@@ -18,6 +18,8 @@
 
 #include "../test-env.h++"
 
+#include "../../support/timeout-skip.h++"
+
 namespace {
 mdbx::env_managed make_env(const char *name) {
   const mdbx::path testdb = name;
@@ -28,10 +30,7 @@ mdbx::env_managed make_env(const char *name) {
 
 TEST(ut_get_ex, values_count_for_dupsort) {
   const env_files_guard guard({"test-get-ex"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   auto env = make_env("test-get-ex");
   auto txn = env.start_write();
   auto multi = txn.create_map("multi", mdbx::key_mode::usual, mdbx::value_mode::multi);
@@ -61,10 +60,7 @@ TEST(ut_get_ex, values_count_for_dupsort) {
 
 TEST(ut_get_ex, values_count_for_single_value_table) {
   const env_files_guard guard({"test-get-ex"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   auto env = make_env("test-get-ex");
   auto txn = env.start_write();
   auto table = txn.create_map("table");

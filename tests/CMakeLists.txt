@@ -736,16 +736,22 @@ else()
           add_ut(lck-contention SOURCE ut/env/lck-contention.c++)
           set_tests_properties(lck-contention PROPERTIES LABELS "ut;ut.env")
         endif()
-        add_ut(commit-latency SOURCE ut/cxx/commit-latency.c++)
-        set_tests_properties(commit-latency PROPERTIES LABELS "ut;ut.cxx")
-        add_ut(key-from SOURCE ut/cxx/key-from.c++)
-        set_tests_properties(key-from PROPERTIES LABELS "ut;ut.cxx")
-        add_ut(exceptions SOURCE ut/cxx/exceptions.c++)
-        set_tests_properties(exceptions PROPERTIES LABELS "ut;ut.cxx")
-        add_ut(buffer-clone-silo SOURCE ut/cxx/buffer-clone-silo.c++)
-        set_tests_properties(buffer-clone-silo PROPERTIES LABELS "ut;ut.cxx")
-        add_ut(raii-lifecycles SOURCE ut/cxx/raii-lifecycles.c++)
-        set_tests_properties(raii-lifecycles PROPERTIES LABELS "ut;ut.cxx")
+        # The cxx-section merged binaries (the t_api-surface scheme of
+        # issue #656): one executable per cluster, the per-unit ctest entries
+        # run it with --gtest_filter=<suite>.* via add_gtest_unit(). In every
+        # merged source all non-TEST file-scope definitions sit in an
+        # anonymous namespace; the SUITE argument states the gtest suite of
+        # the unit. t_cxx-txn carries the env/txn-backed units (including
+        # the transcoders matrix, whose error-mapping case opens an env),
+        # t_cxx-slice below - the five purely in-memory ones.
+        add_gtest_merged(t_cxx-txn SOURCES
+            ut/cxx/commit-latency.c++ ut/cxx/exceptions.c++
+            ut/cxx/raii-lifecycles.c++ ut/cxx/txn-metadata.c++
+            ut/cxx/transcoders-matrix.c++ ut/cxx/put-flags.c++
+            ut/cxx/estimate.c++ ut/cxx/put-matrix.c++ ut/cxx/get-ex.c++)
+        add_gtest_unit(t_cxx-txn commit-latency SUITE ut_commit_latency LABELS "ut;ut.cxx")
+        add_gtest_unit(t_cxx-txn exceptions SUITE ut_exceptions LABELS "ut;ut.cxx")
+        add_gtest_unit(t_cxx-txn raii-lifecycles SUITE ut_raii_lifecycles LABELS "ut;ut.cxx")
         # The gc-cluster merged binary (the t_api-surface scheme).
         add_gtest_merged(t_api-gc SOURCES
             ut/api/defrag-cycle.c++ ut/api/defrag-contract.c++
@@ -820,18 +826,20 @@ else()
         add_gtest_unit(t_api-cached cache-get SUITE ut_cache_get LABELS "ut;ut.api;ut.txn")
         add_gtest_unit(t_api-surface transforms SUITE ut_transforms LABELS "ut;ut.api;ut.cxx")
         add_gtest_unit(t_api-gc defrag-cursors SUITE ut_defrag_cursors LABELS "ut;ut.api;ut.cursor")
-        add_ut(slice-view SOURCE ut/cxx/slice-view.c++)
-        set_tests_properties(slice-view PROPERTIES LABELS "ut;ut.cxx")
-        add_ut(buffer-extra SOURCE ut/cxx/buffer-extra.c++)
-        set_tests_properties(buffer-extra PROPERTIES LABELS "ut;ut.cxx")
-        add_ut(txn-metadata SOURCE ut/cxx/txn-metadata.c++)
-        set_tests_properties(txn-metadata PROPERTIES LABELS "ut;ut.cxx;ut.txn")
+        # The slice-cluster merged binary (the t_cxx-txn scheme above):
+        # the five purely in-memory units, no env is opened by any of them.
+        add_gtest_merged(t_cxx-slice SOURCES
+            ut/cxx/slice-view.c++ ut/cxx/buffer-extra.c++ ut/cxx/slice-pod.c++
+            ut/cxx/buffer-clone-silo.c++ ut/cxx/key-from.c++)
+        add_gtest_unit(t_cxx-slice slice-view SUITE ut_slice_view LABELS "ut;ut.cxx")
+        add_gtest_unit(t_cxx-slice key-from SUITE ut_key_from LABELS "ut;ut.cxx")
+        add_gtest_unit(t_cxx-slice buffer-clone-silo SUITE ut_buffer_clone_silo LABELS "ut;ut.cxx")
+        add_gtest_unit(t_cxx-slice buffer-extra SUITE ut_buffer_extra LABELS "ut;ut.cxx")
+        add_gtest_unit(t_cxx-txn txn-metadata SUITE ut_txn_metadata LABELS "ut;ut.cxx;ut.txn")
         add_gtest_unit(t_api-surface env-params SUITE ut_env_params LABELS "ut;ut.api")
-        add_ut(slice-pod SOURCE ut/cxx/slice-pod.c++)
-        set_tests_properties(slice-pod PROPERTIES LABELS "ut;ut.cxx")
+        add_gtest_unit(t_cxx-slice slice-pod SUITE ut_slice_pod LABELS "ut;ut.cxx")
         add_gtest_unit(t_txn-core txn-dataops SUITE ut_txn_dataops LABELS "ut;ut.txn")
-        add_ut(transcoders-matrix SOURCE ut/cxx/transcoders-matrix.c++)
-        set_tests_properties(transcoders-matrix PROPERTIES LABELS "ut;ut.cxx")
+        add_gtest_unit(t_cxx-txn transcoders-matrix SUITE ut_transcoders_matrix LABELS "ut;ut.cxx")
         add_gtest_unit(t_cursor-ops cursor-api SUITE cursor_api LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav multi-page-nav SUITE ut_multi_page_nav LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav key-comparators SUITE ut_key_comparators LABELS "ut;ut.cursor")
@@ -840,10 +848,8 @@ else()
         add_gtest_unit(t_txn-core txn-park SUITE ut_txn_park LABELS "ut;ut.txn")
         add_gtest_unit(t_cursor-nav multivalue-nav SUITE ut_multivalue_nav LABELS "ut;ut.cursor")
         add_gtest_unit(t_api-surface env-maintenance SUITE ut_env_maintenance LABELS "ut;ut.api;ut.env")
-        add_ut(put-flags SOURCE ut/cxx/put-flags.c++)
-        set_tests_properties(put-flags PROPERTIES LABELS "ut;ut.cxx;ut.txn;ut.dbi")
-        add_ut(estimate SOURCE ut/cxx/estimate.c++)
-        set_tests_properties(estimate PROPERTIES LABELS "ut;ut.cxx;ut.cursor")
+        add_gtest_unit(t_cxx-txn put-flags SUITE ut_put_flags LABELS "ut;ut.cxx;ut.txn;ut.dbi")
+        add_gtest_unit(t_cxx-txn estimate SUITE ut_estimate LABELS "ut;ut.cxx;ut.cursor")
         add_gtest_unit(t_api-surface value2key SUITE ut_value2key LABELS "ut;ut.api;ut.cxx")
         add_gtest_unit(t_dbi-core dbi-defer SUITE ut_dbi_defer LABELS "ut;ut.dbi")
         add_gtest_unit(t_cursor-ops cursor-multis SUITE ut_cursor_multis LABELS "ut;ut.cursor")
@@ -854,10 +860,8 @@ else()
         add_gtest_unit(t_api-surface copy-ops SUITE ut_copy_ops LABELS "ut;ut.api;ut.env")
         add_gtest_unit(t_api-surface managed-lifecycle SUITE ut_managed_lifecycle LABELS "ut;ut.api;ut.cxx")
         add_gtest_unit(t_api-surface test-env-selftest SUITE test_env_selftest LABELS "ut;ut.api")
-        add_ut(put-matrix SOURCE ut/cxx/put-matrix.c++)
-        set_tests_properties(put-matrix PROPERTIES LABELS "ut;ut.cxx;ut.txn;ut.dbi")
-        add_ut(get-ex SOURCE ut/cxx/get-ex.c++)
-        set_tests_properties(get-ex PROPERTIES LABELS "ut;ut.cxx;ut.txn")
+        add_gtest_unit(t_cxx-txn put-matrix SUITE ut_put_matrix LABELS "ut;ut.cxx;ut.txn;ut.dbi")
+        add_gtest_unit(t_cxx-txn get-ex SUITE ut_get_ex LABELS "ut;ut.cxx;ut.txn")
         add_subdirectory(ut/issues)
         add_subdirectory(ut/durability)
         # The durability program (issue #564): the crash-window matrix kills a

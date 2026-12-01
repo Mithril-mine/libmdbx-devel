@@ -18,6 +18,10 @@
 
 #include "../test-env.h++"
 
+#include "../../support/timeout-skip.h++"
+
+namespace {
+
 /// SC-72 (test-coverage-gaps.md): хвосты C++ decl_buffer/decl_transcoders —
 /// MDBX_commit_latency::operator= (вложенные анонимные структуры, C-only
 /// компилируются только в C++-сборке), buffer::append_base58/base64 и
@@ -25,10 +29,7 @@
 
 TEST(ut_commit_latency, commit_latency_assign) {
   const env_files_guard guard({"test-gap-cla"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-gap-cla";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
@@ -59,10 +60,7 @@ TEST(ut_commit_latency, commit_latency_assign) {
 
 TEST(ut_commit_latency, base58_base64_roundtrip) {
   const env_files_guard guard({"test-gap-cla"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   // данные с разными паттернами байт (нули, границы, повторения)
   const std::string payloads[] = {
       std::string("\x00\x01\x02", 3), // ведущие нули
@@ -101,10 +99,7 @@ TEST(ut_commit_latency, base58_base64_roundtrip) {
 
 TEST(ut_commit_latency, hex_append_paths) {
   const env_files_guard guard({"test-gap-cla"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string payload = "\x01\x23\x45\x67\x89\xab\xcd\xef";
   mdbx::slice src(payload);
   // lowercase / uppercase / wrap_width
@@ -118,3 +113,5 @@ TEST(ut_commit_latency, hex_append_paths) {
   auto dec = mdbx::buffer().append_decoded_hex(up);
   EXPECT_EQ(mdbx::slice(dec), src);
 }
+
+} // namespace

@@ -17,11 +17,12 @@
 
 #include "../test-env.h++"
 
+#include "../../support/timeout-skip.h++"
+
+namespace {
+
 TEST(ut_slice_view, iterators_and_front_back) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::slice s("Hello");
   size_t count = 0;
   for (mdbx::byte b : s) {
@@ -36,10 +37,7 @@ TEST(ut_slice_view, iterators_and_front_back) {
 }
 
 TEST(ut_slice_view, substr_and_middle) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::slice s("Hello, world!");
   EXPECT_EQ(s.substr(0, 5), mdbx::slice("Hello"));
   EXPECT_EQ(s.substr(7, 5), mdbx::slice("world"));
@@ -56,10 +54,7 @@ TEST(ut_slice_view, substr_and_middle) {
 }
 
 TEST(ut_slice_view, find_family) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::slice s("Hello, world!");
   EXPECT_EQ(s.find(mdbx::slice("world")), 7u);
   EXPECT_EQ(s.find(mdbx::slice("world"), 8), mdbx::slice::npos);
@@ -86,10 +81,7 @@ TEST(ut_slice_view, find_family) {
 }
 
 TEST(ut_slice_view, remove_prefix_suffix_and_at) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::slice s("Hello, world!");
   s.remove_prefix(7);
   EXPECT_EQ(s, mdbx::slice("world!"));
@@ -110,10 +102,7 @@ TEST(ut_slice_view, remove_prefix_suffix_and_at) {
 }
 
 TEST(ut_slice_view, prefix_suffix) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::slice s("Hello, world!");
   EXPECT_TRUE(s.starts_with(mdbx::slice("Hello")));
   EXPECT_FALSE(s.starts_with(mdbx::slice("World")));
@@ -124,10 +113,7 @@ TEST(ut_slice_view, prefix_suffix) {
 }
 
 TEST(ut_slice_view, invalid_sentinel_flows_freely) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* The deliberately-corrupted INVALID() sentinel is a legit state: it must
    * flow through the whole assignment/copy/move machinery without exceptions
    * and assert-failures (its null + max length is accepted by the internal
@@ -155,10 +141,7 @@ TEST(ut_slice_view, invalid_sentinel_flows_freely) {
 }
 
 TEST(ut_slice_view, assign_exception_safety) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   static const char data[] = "Hello";
   mdbx::slice s(data);
   /* an oversize length must throw and leave the slice unchanged */
@@ -184,3 +167,5 @@ TEST(ut_slice_view, assign_exception_safety) {
   EXPECT_NO_THROW(s.assign(::std::string_view("xyz")));
   EXPECT_EQ(s, mdbx::slice("xyz"));
 }
+
+} // namespace
