@@ -23,6 +23,7 @@
  */
 
 #include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 #include <gtest/gtest.h>
 
@@ -47,6 +48,8 @@ static int sgm_dup(int fd) { return dup(fd); }
 static int sgm_dup2(int old_fd, int new_fd) { return dup2(old_fd, new_fd); }
 static void sgm_close(int fd) { close(fd); }
 #endif
+
+namespace {
 
 static int open_close_writemap(const char *path) {
   MDBX_env *env = nullptr;
@@ -75,10 +78,7 @@ struct capture_file {
 
 TEST(open_stderr_quiet_gh0535, open_without_logger_is_quiet) {
   const env_files_guard guard({"open_stderr_quiet_gh0535"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *path = "open_stderr_quiet_gh0535";
 
   /* Create the database before capturing: the reproduction opens an existing
@@ -122,3 +122,5 @@ TEST(open_stderr_quiet_gh0535, open_without_logger_is_quiet) {
   EXPECT_EQ(nullptr, strstr(buffer, "empty file")) << printed << " bytes:\n" << buffer;
 #endif
 }
+
+} // namespace

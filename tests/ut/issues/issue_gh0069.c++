@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstddef>
@@ -103,10 +104,7 @@ static bool populate_gc(MDBX_env *env) {
 
 TEST(gc_handle_guard_gh0069, free_dbi_drop_is_rejected_and_gc_survives) {
   const env_files_guard guard({"issue69.mdbx", "issue308.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue69.mdbx";
   remove_db(testdb);
 
@@ -164,10 +162,7 @@ struct txn_aborter {
 
 TEST(gc_handle_guard_gh0069, gc_open_with_create_is_rejected) {
   const env_files_guard guard({"issue69.mdbx", "issue308.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const db_remover cleanup("issue308.mdbx");
   char kb[] = "key", vb[] = "value";
   {

@@ -12,7 +12,6 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
@@ -21,6 +20,8 @@
 #pragma warning(disable : 4702)
 #endif
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <array>
@@ -145,10 +146,7 @@ void rewrite_boot() {
 
 TEST(weak_checkpoint_open_gh0182, preopen_modes_weak_checkpoint) {
   const env_files_guard guard({"issue182.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   const auto boot = make_weak_checkpoint_db();
   if (boot == std::array<uint8_t, 16>{}) {
@@ -183,10 +181,7 @@ TEST(weak_checkpoint_open_gh0182, preopen_modes_weak_checkpoint) {
 
 TEST(weak_checkpoint_open_gh0182, readonly_open_weak_checkpoint_reports_recovery_needed) {
   const env_files_guard guard({"issue182.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   auto boot = make_weak_checkpoint_db();
   if (boot == std::array<uint8_t, 16>{}) {
@@ -204,10 +199,7 @@ TEST(weak_checkpoint_open_gh0182, readonly_open_weak_checkpoint_reports_recovery
 
 TEST(weak_checkpoint_open_gh0182, readonly_open_other_boot_rolls_back_and_succeeds) {
   const env_files_guard guard({"issue182.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   auto boot = make_weak_checkpoint_db();
   if (boot == std::array<uint8_t, 16>{}) {
@@ -279,10 +271,7 @@ TEST(weak_checkpoint_open_gh0182, readonly_open_other_boot_rolls_back_and_succee
 
 TEST(weak_checkpoint_open_gh0182, writable_open_same_boot_promotes_weak_to_steady) {
   const env_files_guard guard({"issue182.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   auto boot = make_weak_checkpoint_db();
   if (boot == std::array<uint8_t, 16>{}) {
@@ -325,10 +314,7 @@ TEST(weak_checkpoint_open_gh0182, lckless_ro_exclusive_weak_requires_recovery) {
   }
 
   const env_files_guard guard({"issue182.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   const auto boot = make_weak_checkpoint_db();
   if (boot == std::array<uint8_t, 16>{}) {
@@ -371,10 +357,7 @@ TEST(weak_checkpoint_open_gh0182, lckless_ro_weak_never_rolls_back_to_older_stea
   }
 
   const env_files_guard guard({"issue182.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   const auto boot = make_weak_checkpoint_db();
   if (boot == std::array<uint8_t, 16>{}) {

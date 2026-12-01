@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstring>
@@ -55,10 +56,7 @@ uint64_t get_period(MDBX_env *env) {
 
 TEST(shrink_retry_option_gh0170, shrink_retry_period_defaults_to_5_seconds) {
   const env_files_guard guard({"issue170-opt.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   MDBX_env *env = create_env();
   ASSERT_NE(nullptr, env);
   /* the documented default: 5 seconds in 1/65536 units */
@@ -68,10 +66,7 @@ TEST(shrink_retry_option_gh0170, shrink_retry_period_defaults_to_5_seconds) {
 
 TEST(shrink_retry_option_gh0170, shrink_retry_period_roundtrips) {
   const env_files_guard guard({"issue170-opt.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   MDBX_env *env = create_env();
   ASSERT_NE(nullptr, env);
 
@@ -98,10 +93,7 @@ TEST(shrink_retry_option_gh0170, shrink_retry_period_roundtrips) {
 
 TEST(shrink_retry_option_gh0170, shrink_retry_period_settable_after_open_but_not_readonly) {
   const env_files_guard guard({"issue170-opt.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   env_remove(kTestPath);
   MDBX_env *env = create_env();
   ASSERT_NE(nullptr, env);

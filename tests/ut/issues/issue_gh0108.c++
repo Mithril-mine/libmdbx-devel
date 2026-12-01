@@ -12,14 +12,17 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdio>
 #include <string>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -41,10 +44,7 @@ static void put_key(MDBX_txn *txn, MDBX_dbi dbi, const std::string &key) {
 
 TEST(stat_summary_scan_gh0108, stat_ex_summary_not_shrinking_after_table_use) {
   const env_files_guard guard({"issue108.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue108.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -95,3 +95,5 @@ TEST(stat_summary_scan_gh0108, stat_ex_summary_not_shrinking_after_table_use) {
   mdbx_env_close(env);
   mdbx::env::remove(testdb);
 }
+
+} // namespace

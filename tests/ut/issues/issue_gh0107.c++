@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdio>
@@ -24,6 +25,8 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -47,10 +50,7 @@ static void put_key(MDBX_txn *txn, MDBX_dbi dbi, const std::string &key) {
 
 TEST(open_names_flags_gh0107, pseudo_names_and_recreate) {
   const env_files_guard guard({"issue107.mdbx", "issue107b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue107.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -109,10 +109,7 @@ TEST(open_names_flags_gh0107, pseudo_names_and_recreate) {
 
 TEST(open_names_flags_gh0107, open_dropped_table_by_another_process) {
   const env_files_guard guard({"issue107.mdbx", "issue107b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue107b.mdbx";
   const std::string lck_path = testdb + "-lck";
   try {
@@ -195,3 +192,5 @@ TEST(open_names_flags_gh0107, open_dropped_table_by_another_process) {
   mdbx::env::remove(testdb);
   std::remove(lck_path.c_str());
 }
+
+} // namespace

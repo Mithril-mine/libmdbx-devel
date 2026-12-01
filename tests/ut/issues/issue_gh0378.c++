@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 
 #include <cstdio>
 #include <cstring>
@@ -163,19 +164,13 @@ void check_legs(MDBX_db_flags_t flags) {
 } /* namespace */
 
 TEST(dupsort_seek_value_gh0378, dupsort) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDbPath});
   check_legs(MDBX_DUPSORT);
 }
 
 TEST(dupsort_seek_value_gh0378, dupfixed) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDbPath});
   check_legs(MDBX_DUPSORT | MDBX_DUPFIXED);
 }

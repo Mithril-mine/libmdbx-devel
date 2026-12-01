@@ -15,10 +15,13 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -34,10 +37,7 @@ using buffer = mdbx::buffer<>;
 // raw bytes, slice(std::span) points at the span data.
 
 TEST(templates_compile_gh0100, documented_templates_compile_and_work) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* buffer(std::string&&): the removed const&& constructor let rvalue strings
    * use the lvalue one, which copies. */
   buffer a(std::to_string(42));
@@ -61,10 +61,7 @@ TEST(templates_compile_gh0100, documented_templates_compile_and_work) {
 }
 
 TEST(templates_compile_gh0100, experimental_filesystem_selector) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* This is a compile-time property: the branch must follow the macro that
    * the detection defines, not the misspelled old name. A wrong selection
    * either fails the build (C++17) or silently falls back mdbx::path to a
@@ -76,3 +73,5 @@ TEST(templates_compile_gh0100, experimental_filesystem_selector) {
   mdbx::path p("issue100");
   EXPECT_FALSE(p.empty());
 }
+
+} // namespace

@@ -12,14 +12,17 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdio>
 #include <cstring>
+
+namespace {
 
 extern "C" int mdbx_probe_ctl(const char *request, char *reply, size_t reply_size);
 
@@ -32,12 +35,9 @@ extern "C" int mdbx_probe_ctl(const char *request, char *reply, size_t reply_siz
 // transaction (debug). The out-of-memory is injected via the probe-bus
 // `alloc-fault`, so this requires MDBX_PROBES=ON and MDBX_PROBES=1.
 
-TEST(nested_rollback_gh0103, failed_restart_keeps_parent_usable) {
+TEST(nested_rollback_restart_gh0103, failed_restart_keeps_parent_usable) {
   const env_files_guard guard({"issue103-restart.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const dbname = "issue103-restart.mdbx";
   remove(dbname);
 
@@ -86,3 +86,5 @@ TEST(nested_rollback_gh0103, failed_restart_keeps_parent_usable) {
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
   remove(dbname);
 }
+
+} // namespace

@@ -55,9 +55,10 @@
   issue regressions append the issue number at the end
   (`<slug>-ghNNNN`, legs `<base>-<leg>-ghNNNN`). No area prefixes in the
   names — the directory and the `ut.<area>` label carry the placement.
-  The CMake target/executable is `t_` + the suite (`t_rkl`,
-  `t_weak-checkpoint-open-gh0182`) — every test executable carries the
-  single `t_` prefix. The source FILE names keep the legacy form until
+  The CMake target/executable is `t_` + the suite for a standalone unit
+  (`t_rkl`, `t_open-stderr-quiet-gh0535`); a unit merged into a cluster
+  (issue #656) shares the cluster's `t_<area>-*` target while its CTest
+  entry keeps the slug. The source FILE names keep the legacy form until
   the #656 consolidation renames them once; until then the old→new
   table of #655 is the mapping from a red cell to its source.
 - Keep the registration lists ordered and flat: unconditional tests go into
@@ -68,6 +69,18 @@
   existing block instead of opening a new top-level one. Every test file
   must have exactly one registration — after merges, check for orphans in
   both directions (files without registration and vice versa).
+- **Merged clusters run each unit in its own process** (the per-suite
+  `--gtest_filter`), so a unit may not rely on process-global state
+  surviving from a previous unit, and must restore any process-global
+  state it changes on all exit paths (ASSERT failures included — an
+  RAII guard, not a trailing restore): a dangling logger buffer, an
+  unset debug flag or an armed probe leaks into the next unit of the
+  same binary (the gh0116 stack-smash class). Note what is actually
+  enforced: the per-entry runs do not catch such leaks, and the
+  whole-binary coverage exists only where a whole-binary entry exists
+  (the `rkl-full` shape); the `t_issues-*` clusters have none, so their
+  whole-binary health is checked manually (as the #656 review did) —
+  adding per-cluster unfiltered entries is the owner's decision.
 
 - **Interim mapping (until #656 renames the files)**: the source-file
   names keep the legacy form, so a red cell name does not yet match its

@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 #include "tool_runner.h"
 
@@ -219,10 +220,7 @@ int foreign_reader_child() {
 } // namespace
 
 TEST(shrink_throttle_scope_gh0217, foreign_read_process_skips_shrink) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* NOTE: no env_files_guard here on purpose. This TEST body re-runs itself
    * as the foreign reader child (via MDBX_TEST_GH217_CHILD), and on Windows
    * a guard deleting a still-open/mapped database (left locked by a previous
@@ -315,10 +313,7 @@ TEST(shrink_throttle_scope_gh0217, foreign_read_process_skips_shrink) {
 
 #else
 TEST(shrink_throttle_scope_gh0217, windows_only) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* The Windows-only shrink-exclusivity gate does not exist on POSIX
    * (dxb_shrink_attempt_allowed() always allows), so there is nothing to test. */
   GTEST_SKIP() << "shrink-attempt throttling is Windows-only";

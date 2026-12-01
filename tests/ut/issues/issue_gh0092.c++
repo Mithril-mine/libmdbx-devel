@@ -12,15 +12,18 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -35,10 +38,7 @@
 
 TEST(nested_child_refusal_gh0092, commit_abort_with_live_child_is_rejected) {
   const env_files_guard guard({"issue92.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue92.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -72,3 +72,5 @@ TEST(nested_child_refusal_gh0092, commit_abort_with_live_child_is_rejected) {
   env.close();
   mdbx::env::remove(testdb);
 }
+
+} // namespace

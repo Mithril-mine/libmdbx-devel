@@ -12,11 +12,12 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include "tool_runner.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstddef>
@@ -26,6 +27,8 @@
 #include <fstream>
 #include <string>
 #include <vector>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -144,10 +147,7 @@ static bool patch_first_gc_record(std::vector<uint8_t> &buf, size_t pagesize, ui
 
 TEST(gc_count_clamp_gh0076, chk_survives_over_limit_gc_count) {
   const env_files_guard guard({"issue76.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue76.mdbx";
   ASSERT_TRUE(create_gc_db(testdb));
 
@@ -196,3 +196,5 @@ TEST(gc_count_clamp_gh0076, chk_survives_over_limit_gc_count) {
 
   mdbx::env::remove(testdb);
 }
+
+} // namespace

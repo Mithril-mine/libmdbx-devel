@@ -12,16 +12,19 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -82,10 +85,7 @@ static MDBX_env *create_open_env(const std::string &testdb, const std::string &l
 
 TEST(rdt_length_clamp_gh0079, oversized_rdt_length_clamped) {
   const env_files_guard guard({"issue79.mdbx", "issue79-envinfo.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue79.mdbx";
   const std::string lck_path = testdb + "-lck";
   MDBX_env *env = create_open_env(testdb, lck_path);
@@ -105,10 +105,7 @@ TEST(rdt_length_clamp_gh0079, oversized_rdt_length_clamped) {
 
 TEST(rdt_length_clamp_gh0079, env_info_clamps_rdt_length) {
   const env_files_guard guard({"issue79.mdbx", "issue79-envinfo.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue79-envinfo.mdbx";
   const std::string lck_path = testdb + "-lck";
   MDBX_env *env = create_open_env(testdb, lck_path);
@@ -129,3 +126,5 @@ TEST(rdt_length_clamp_gh0079, env_info_clamps_rdt_length) {
   mdbx::env::remove(testdb);
   std::remove(lck_path.c_str());
 }
+
+} // namespace

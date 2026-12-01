@@ -12,6 +12,8 @@
 #include <cstdlib>
 #include <dlfcn.h>
 
+namespace {
+
 /* Regression for the defect txn-release-all-cursors-export-gap of the verification campaign
  * (https://github.com/Mithril-mine/libmdbx-devel/issues/485):
  * mdbx_txn_release_all_cursors() — the legacy two-argument
@@ -36,3 +38,5 @@ TEST(issue_gh0485, release_cursors_exported) {
   EXPECT_NE(nullptr, legacy) << "the legacy inline API must have an exported fallback";
   EXPECT_NE(nullptr, extended) << "sanity: the _ex variant must be exported as well";
 }
+
+} // namespace

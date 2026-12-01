@@ -12,16 +12,19 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -62,10 +65,7 @@ static void read_raw(std::fstream &f, std::streamoff off, void *data, size_t siz
 
 TEST(cached_oldest_clamp_gh0081, poisoned_cached_oldest_reclamped) {
   const env_files_guard guard({"issue81.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue81.mdbx";
   const std::string lck_path = testdb + "-lck";
   try {
@@ -139,3 +139,5 @@ TEST(cached_oldest_clamp_gh0081, poisoned_cached_oldest_reclamped) {
   mdbx::env::remove(testdb);
   std::remove(lck_path.c_str());
 }
+
+} // namespace

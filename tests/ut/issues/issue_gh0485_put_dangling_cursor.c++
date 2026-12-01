@@ -5,6 +5,8 @@
 
 #include <cstdint>
 
+namespace {
+
 /* Regression for the defect cursor-put-current-dangling-registration of the verification campaign
  * (https://github.com/Mithril-mine/libmdbx-devel/issues/485):
  * mdbx_put(MDBX_CURRENT) pre-checked the new value's size on a multi-value
@@ -19,7 +21,7 @@
  * carries N_DUP, so the MDBX_CURRENT size-precheck branch is entered),
  * MDBX_ALLDUPS and MDBX_NOOVERWRITE both unset, and a 5-byte new value. */
 
-TEST(issue_gh0485, put_current_dangling_cursor) {
+TEST(put_current_dangling_gh0485, put_current_dangling_cursor) {
   const env_files_guard guard({"issue485_put.mdbx"});
 
   MDBX_env *env = nullptr;
@@ -69,3 +71,5 @@ TEST(issue_gh0485, put_current_dangling_cursor) {
   EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
   txn = nullptr;
 }
+
+} // namespace

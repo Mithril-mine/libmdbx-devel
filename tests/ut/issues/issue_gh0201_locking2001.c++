@@ -16,6 +16,7 @@
 
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <pthread.h>
@@ -254,10 +255,7 @@ static owner_probe probe_opaque_owner(const void *bytes, const size_t size, cons
 } // namespace
 
 TEST(locking2001_recovery_gh0201, B1_wrt_serializes_writers) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   cleanup(kTestPath);
 
   int held_fd[2], release_fd[2];
@@ -304,10 +302,7 @@ TEST(locking2001_recovery_gh0201, B1_wrt_serializes_writers) {
 }
 
 TEST(locking2001_recovery_gh0201, B2_rdt_does_not_block_readers) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   cleanup(kTestPath);
 
   int held_fd[2], release_fd[2];
@@ -360,10 +355,7 @@ TEST(locking2001_recovery_gh0201, B2_rdt_does_not_block_readers) {
 }
 
 TEST(locking2001_recovery_gh0201, B3_process_swarm) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   cleanup(kTestPath);
   MDBX_env *env = open_env(kTestPath);
   ASSERT_NE(nullptr, env);
@@ -497,10 +489,7 @@ static int kill_owner_and_trylock(const char *path, const bool writer) {
 }
 
 TEST(locking2001_recovery_gh0201, C1_kill_owner_wrt_recovered) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   if (!owner_death_recovery_supported()) {
     GTEST_SKIP() << "SKIPPED: the kill-owner recovery is POSIX2008-specific and unavailable on this scheme/platform";
     return;
@@ -512,10 +501,7 @@ TEST(locking2001_recovery_gh0201, C1_kill_owner_wrt_recovered) {
 }
 
 TEST(locking2001_recovery_gh0201, C1_kill_owner_rdt_recovered) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   if (!owner_death_recovery_supported()) {
     GTEST_SKIP() << "SKIPPED: the kill-owner recovery is POSIX2008-specific and unavailable on this scheme/platform";
     return;

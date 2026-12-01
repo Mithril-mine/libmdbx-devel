@@ -12,15 +12,18 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -35,10 +38,7 @@
 
 TEST(writemap_dirty_counters_gh0117, writemap_dirty_space_is_not_doubled) {
   const env_files_guard guard({"issue117.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue117.mdbx";
   remove(testdb);
 
@@ -88,10 +88,7 @@ TEST(writemap_dirty_counters_gh0117, writemap_dirty_space_is_not_doubled) {
 
 TEST(writemap_dirty_counters_gh0117, ratio2digits_zero_precision_has_no_stray_byte) {
   const env_files_guard guard({"issue117.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   char buf[64];
   memset(buf, 'Z', sizeof(buf));
   const char *const s = mdbx_ratio2digits(5, 1, 0, buf, sizeof(buf));
@@ -99,3 +96,5 @@ TEST(writemap_dirty_counters_gh0117, ratio2digits_zero_precision_has_no_stray_by
   EXPECT_EQ('5', s[0]);
   EXPECT_EQ('\0', s[1]) << "the string must be terminated right after the digits";
 }
+
+} // namespace

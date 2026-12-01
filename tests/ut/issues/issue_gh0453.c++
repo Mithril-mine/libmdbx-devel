@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 
 #include <climits>
 #include <cstddef>
@@ -98,10 +99,7 @@ ptrdiff_t naive_distance(MDBX_cursor *mc, unsigned k1, unsigned j1, unsigned k2,
 } // namespace
 
 TEST(distance_fulldepth_dupset_gh0453, distance_fulldepth_nested_dupset) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard files({"issue453.mdbx"});
   env_ptr env;
   ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);

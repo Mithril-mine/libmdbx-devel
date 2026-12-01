@@ -17,6 +17,7 @@
 #include "tool_runner.h"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
@@ -177,10 +178,7 @@ bool create_table(const std::string &db, const char *name, intptr_t pagesize, ui
 } // namespace
 
 TEST(load_flags_restore_gh0312, load_s_with_purge_keeps_other_tables) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-s.mdbx", ab = "issue312-s-ab.txt", plain = "issue312-s-plain.txt",
                     named = "issue312-s-named.txt";
   const files_remover cleanup{db, ab, plain, named};
@@ -208,10 +206,7 @@ TEST(load_flags_restore_gh0312, load_s_with_purge_keeps_other_tables) {
 /* `-T -s T` loads a headerless dump: the forced table is created even without
    a header, and `-p` purges it rather than the main table that holds A and B. */
 TEST(load_flags_restore_gh0312, load_T_mode_forced_table) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-t.mdbx", ab = "issue312-t-ab.txt", plain = "issue312-t.txt";
   const files_remover cleanup{db, ab, plain};
   ASSERT_TRUE(write_text(ab, dump_section("A", {"x"}) + dump_section("B", {"y"})));
@@ -224,10 +219,7 @@ TEST(load_flags_restore_gh0312, load_T_mode_forced_table) {
 }
 
 TEST(load_flags_restore_gh0312, load_n_skips_existing_keys_and_goes_on) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-n.mdbx", pre = "issue312-n-pre.txt", all = "issue312-n-all.txt";
   const files_remover cleanup{db, pre, all};
   ASSERT_TRUE(write_text(pre, dump_section(nullptr, {"b"})));
@@ -238,10 +230,7 @@ TEST(load_flags_restore_gh0312, load_n_skips_existing_keys_and_goes_on) {
 }
 
 TEST(load_flags_restore_gh0312, load_r_skips_a_bad_record_and_goes_on) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-r.mdbx", dump = "issue312-r.txt";
   const files_remover cleanup{db, dump};
   /* with 4 KiB pages a 3000-byte key is too long, so `-r` skips it with MDBX_BAD_VALSIZE; `-G` sets the page size
@@ -253,10 +242,7 @@ TEST(load_flags_restore_gh0312, load_r_skips_a_bad_record_and_goes_on) {
 }
 
 TEST(load_flags_restore_gh0312, load_p_restores_the_sequence) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-p.mdbx", first = "issue312-p-first.txt", second = "issue312-p-second.txt";
   const files_remover cleanup{db, first, second};
   ASSERT_TRUE(write_text(first, dump_section("S", {"p", "q"})));
@@ -275,10 +261,7 @@ TEST(load_flags_restore_gh0312, load_p_restores_the_sequence) {
 }
 
 TEST(load_flags_restore_gh0312, load_b_accepts_an_unchanged_batch) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-b.mdbx", dump = "issue312-b.txt";
   const files_remover cleanup{db, dump};
   ASSERT_TRUE(write_text(dump, dump_section(nullptr, {"a", "b"})));
@@ -292,10 +275,7 @@ TEST(load_flags_restore_gh0312, load_b_accepts_an_unchanged_batch) {
 }
 
 TEST(load_flags_restore_gh0312, dump_load_keeps_empty_and_long_table_names) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string empty_src = "issue312-e.mdbx", empty_dst = "issue312-e2.mdbx", empty_dump = "issue312-e.txt",
                     long_src = "issue312-l.mdbx", long_dst = "issue312-l2.mdbx", long_dump = "issue312-l.txt";
   const files_remover cleanup{empty_src, empty_dst, empty_dump, long_src, long_dst, long_dump};
@@ -316,10 +296,7 @@ TEST(load_flags_restore_gh0312, dump_load_keeps_empty_and_long_table_names) {
 }
 
 TEST(load_flags_restore_gh0312, dump_of_a_damaged_table_is_not_complete) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-d.mdbx", dump = "issue312-d.txt", restored = "issue312-d2.mdbx";
   const files_remover cleanup{db, dump, restored};
   {
@@ -363,10 +340,7 @@ TEST(load_flags_restore_gh0312, dump_of_a_damaged_table_is_not_complete) {
 }
 
 TEST(load_flags_restore_gh0312, load_of_a_dump_truncated_inside_a_header_fails) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-h.mdbx";
 
   { /* the next section's header cut mid-way: `database=Na` without a newline at EOF */
@@ -385,10 +359,7 @@ TEST(load_flags_restore_gh0312, load_of_a_dump_truncated_inside_a_header_fails) 
 }
 
 TEST(load_flags_restore_gh0312, stat_f_accepts_an_empty_gc) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-f.mdbx", dump = "issue312-f.txt", out = "issue312-f.out";
   const files_remover cleanup{db, dump, out};
   ASSERT_TRUE(write_text(dump, dump_section(nullptr, {"a"})));

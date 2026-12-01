@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <atomic>
@@ -135,10 +136,7 @@ bool commit_put(MDBX_env *env, MDBX_dbi dbi, const char *key) {
 
 TEST(shrink_retry_throttle_gh0170, doomed_shrink_attempts_are_rate_limited) {
   const env_files_guard guard({"issue170-throttle.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   env_remove(kTestPath);
 
   MDBX_env *env = nullptr;
@@ -201,10 +199,7 @@ TEST(shrink_retry_throttle_gh0170, doomed_shrink_attempts_are_rate_limited) {
 #else
 TEST(shrink_retry_throttle_gh0170, windows_only) {
   const env_files_guard guard({"issue170-throttle.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* The throttling/exclusivity gate is a Windows-only code path (on POSIX the
    * shrink never needs un-mapping and is never deferred); dxb_shrink_attempt_
    * allowed() is a no-op returning true there. */

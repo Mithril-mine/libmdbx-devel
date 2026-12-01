@@ -16,19 +16,19 @@
 #include <cstdio>
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <vector>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
 #endif
 
 TEST(distribute_invalid_args_gh0033, all) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   std::vector<mdbx::cursor> empty;
   mdbx::cursor from, to;
   try {
@@ -40,3 +40,5 @@ TEST(distribute_invalid_args_gh0033, all) {
     SUCCEED();
   }
 }
+
+} // namespace

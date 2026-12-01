@@ -59,7 +59,7 @@ unsigned find_subtree_records(uint8_t *file, size_t file_size, size_t meta_regio
 
 } // namespace
 
-TEST(issue_gh0485, depthmask_rejects_crafted_height) {
+TEST(depthmask_height_gh0485, depthmask_rejects_crafted_height) {
   const env_files_guard guard({"issue485_depthmask.mdbx"});
   const char *const dbname = "issue485_depthmask.mdbx";
 

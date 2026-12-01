@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 
 #include <cstdio>
 #include <cstring>
@@ -89,10 +90,7 @@ void fill(const char *path, int a_values, int a_len, int b_values, int b_len, MD
  * has no next record to settle on, so it must report MDBX_ENODATA and keep
  * the remaining values intact. */
 TEST(repeated_delete_tail_gh0301, second_delete_single_key) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard{"repeated_delete_tail_gh0301-one.mdbx"};
   MDBX_env *env = nullptr;
   MDBX_txn *txn = nullptr;
@@ -122,10 +120,7 @@ TEST(repeated_delete_tail_gh0301, second_delete_single_key) {
 /* Two keys: the second delete settles on the next key and removes its first
  * (only) value, while the target key keeps the rest of its own values. */
 TEST(repeated_delete_tail_gh0301, second_delete_advances_to_next_key) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard{"repeated_delete_tail_gh0301-two.mdbx"};
   MDBX_env *env = nullptr;
   MDBX_txn *txn = nullptr;
@@ -157,10 +152,7 @@ TEST(repeated_delete_tail_gh0301, second_delete_advances_to_next_key) {
 /* MDBX_GET_CURRENT and MDBX_NEXT must return the same record after the
  * deletion of the last multi-value (mdbx.h promises them to agree). */
 TEST(repeated_delete_tail_gh0301, get_current_matches_next_after_last_dup_delete) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard{"repeated_delete_tail_gh0301-gc.mdbx"};
   MDBX_env *env = nullptr;
   MDBX_txn *txn = nullptr;
@@ -196,10 +188,7 @@ TEST(repeated_delete_tail_gh0301, get_current_matches_next_after_last_dup_delete
  * the double delete must not corrupt memory nor crash, whatever the
  * (independently tracked, see #388) value-loss defect family does. */
 TEST(repeated_delete_tail_gh0301, no_crash_on_heavy_shapes) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const struct {
     int a_values, a_len, b_values, b_len;
   } shapes[] = {{200, 100, 200, 100}, {3, 20, 200, 100}, {200, 100, 1, 20}, {200, 100, 3, 20}};

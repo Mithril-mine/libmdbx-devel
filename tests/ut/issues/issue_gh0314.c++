@@ -16,6 +16,7 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdarg>
@@ -141,10 +142,7 @@ int run_chk(MDBX_env *env, MDBX_chk_severity_t verbosity, int at) {
 } // namespace
 
 TEST(chk_callback_error_gh0314, chk_survives_a_failing_callback) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const db_remover cleanup;
   MDBX_env *env = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
@@ -190,10 +188,7 @@ TEST(chk_callback_error_gh0314, chk_survives_a_failing_callback) {
  * mdbx_env_chk() must report MDBX_PROBLEM, account the refusal as a problem,
  * keep the entered/left scopes balanced and produce no phantom issues. */
 TEST(chk_callback_error_gh0314, chk_accounts_a_declined_scope) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const db_remover cleanup;
   MDBX_env *env = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
@@ -232,10 +227,7 @@ TEST(chk_callback_error_gh0314, chk_accounts_a_declined_scope) {
 /* Declining the GC-scope: without the GC data the used/GC pages mismatch
  * checks must be skipped (no phantom issues), the refusal must be accounted. */
 TEST(chk_callback_error_gh0314, chk_declined_gc_scope_has_no_phantom_problems) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const db_remover cleanup;
   MDBX_env *env = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
@@ -269,10 +261,7 @@ TEST(chk_callback_error_gh0314, chk_declined_gc_scope_has_no_phantom_problems) {
 /* Declining the B-Trees traversal scope: the GC and KV stages must be skipped
  * (the tree_problems seeding), with the refusal accounted. */
 TEST(chk_callback_error_gh0314, chk_declined_tree_scope_skips_gc_and_kv) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const db_remover cleanup;
   MDBX_env *env = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
@@ -293,10 +282,7 @@ TEST(chk_callback_error_gh0314, chk_declined_tree_scope_skips_gc_and_kv) {
  * performed, so the check must stop with MDBX_PROBLEM (no cascade of issues
  * from the sections operating on absent data). */
 TEST(chk_callback_error_gh0314, chk_declined_meta_scope_stops_the_check) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const db_remover cleanup;
   MDBX_env *env = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));

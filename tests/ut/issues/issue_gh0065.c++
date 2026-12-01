@@ -12,13 +12,16 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdio>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -45,10 +48,7 @@
 
 TEST(writemap_nosync_flush_gh0065, writemap_nosync_commits_do_not_flush_whole_mapping) {
   const env_files_guard guard({"issue65.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue65.mdbx";
   remove(testdb);
 
@@ -121,3 +121,5 @@ TEST(writemap_nosync_flush_gh0065, writemap_nosync_commits_do_not_flush_whole_ma
   EXPECT_EQ(N, count);
   remove(testdb);
 }
+
+} // namespace

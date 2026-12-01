@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
@@ -23,6 +24,8 @@
 #include <cstring>
 #include <fstream>
 #include <vector>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -45,10 +48,7 @@ static void write_u16_le(uint8_t *p, uint16_t v) {
 
 TEST(node_offset_upper_gh0057, node_offset_below_upper_rejected) {
   const env_files_guard guard({"issue57.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue57.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -121,3 +121,5 @@ TEST(node_offset_upper_gh0057, node_offset_below_upper_rejected) {
   mdbx_txn_abort(txn);
   mdbx_env_close(env);
 }
+
+} // namespace

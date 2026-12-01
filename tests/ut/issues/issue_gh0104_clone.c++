@@ -12,15 +12,18 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstdio>
 #include <thread>
+
+namespace {
 
 extern "C" int mdbx_probe_ctl(const char *request, char *reply, size_t reply_size);
 
@@ -35,12 +38,9 @@ extern "C" int mdbx_probe_ctl(const char *request, char *reply, size_t reply_siz
 // probe-bus FAULT site `txn_clone_recheck`, so this requires MDBX_PROBES=ON
 // and MDBX_PROBES=1.
 
-TEST(txn_park_gh0104, clone_bailout_after_publishing_the_snapshot) {
+TEST(txn_park_clone_gh0104, clone_bailout_after_publishing_the_snapshot) {
   const env_files_guard guard({"issue104-clone.mdbx", "issue104-clone-sticky.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const dbname = "issue104-clone.mdbx";
   remove(dbname);
 
@@ -117,12 +117,9 @@ static int count_parked_idle_slots(MDBX_env *env) {
   return count;
 }
 
-TEST(txn_park_gh0104, clone_bailout_of_parked_source_on_another_thread) {
+TEST(txn_park_clone_gh0104, clone_bailout_of_parked_source_on_another_thread) {
   const env_files_guard guard({"issue104-clone.mdbx", "issue104-clone-sticky.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* Default (sticky) threads: the clone uses the worker thread's own slot,
    * which must get back its thread id after the bailout. */
   const char *const dbname = "issue104-clone-sticky.mdbx";
@@ -171,3 +168,5 @@ TEST(txn_park_gh0104, clone_bailout_of_parked_source_on_another_thread) {
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
   remove(dbname);
 }
+
+} // namespace

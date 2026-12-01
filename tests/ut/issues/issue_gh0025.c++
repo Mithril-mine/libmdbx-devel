@@ -16,13 +16,13 @@
 #include <cstdio>
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
+namespace {
+
 TEST(buffer_empty_append_gh0025, all) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char payload[] = "0123456789";
   mdbx::default_buffer buf(mdbx::slice(payload), /*make_reference=*/true);
   EXPECT_TRUE(buf.is_reference());
@@ -33,3 +33,5 @@ TEST(buffer_empty_append_gh0025, all) {
   EXPECT_EQ(buf.length(), sizeof(payload));
   std::printf("result: %.*s (len=%zu)\n", int(buf.length()), buf.char_ptr(), buf.length());
 }
+
+} // namespace

@@ -31,6 +31,7 @@
 // bytes, every second record deleted.
 
 #include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -191,10 +192,7 @@ int defrag(const database &db, intptr_t slack, MDBX_defrag_result_t *result) {
 /* No residual is accepted, and the structure of the trees allows no more pages to be moved: the defragmentation stops
  * without MDBX_defrag_error, names the page that stays, and a repeated call has no work. */
 void stops_at_the_limit_of_the_structure(const database &db) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   MDBX_defrag_result_t result;
   const int rc = defrag(db, 0, &result);
   EXPECT_EQ(MDBX_RESULT_TRUE, rc) << "stopping_reasons=" << result.stopping_reasons;
@@ -219,10 +217,7 @@ void stops_at_the_limit_of_the_structure(const database &db) {
 
 /* The defragmentation completes, a repeated one has no work, and the data is intact. */
 void defragmented_completely(const database &db) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   MDBX_defrag_result_t result;
   const int rc = defrag(db, kAcceptableSlack, &result);
   EXPECT_EQ(MDBX_SUCCESS, rc) << "stopping_reasons=" << result.stopping_reasons;
@@ -243,10 +238,7 @@ void defragmented_completely(const database &db) {
 
 TEST(defrag_goal_edge_gh0600, page_moves_into_free_slot_above_goal_edge) {
   const env_files_guard guard({kPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   database db(make_layout(kRecords, 0, 0));
   ASSERT_NE(nullptr, db.env());
   defragmented_completely(db);
@@ -254,10 +246,7 @@ TEST(defrag_goal_edge_gh0600, page_moves_into_free_slot_above_goal_edge) {
 
 TEST(defrag_goal_edge_gh0600, large_page_moves_into_free_slot_above_goal_edge) {
   const env_files_guard guard({kPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   database db(make_layout(kRecords, /*large_every*/ 4, /*large_pages*/ 1));
   ASSERT_NE(nullptr, db.env());
   defragmented_completely(db);
@@ -265,10 +254,7 @@ TEST(defrag_goal_edge_gh0600, large_page_moves_into_free_slot_above_goal_edge) {
 
 TEST(defrag_goal_edge_gh0600, large_pages_are_not_an_error) {
   const env_files_guard guard({kPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* Every third record is a large page of six pages, and no residual is accepted. The large pages take the runs that
    * can be made for them, below the goal edge or between the goal edge and the data, and what stays is a limit of the
    * structure: the defragmentation used to report it as an error, or not to end at all. */
@@ -279,10 +265,7 @@ TEST(defrag_goal_edge_gh0600, large_pages_are_not_an_error) {
 
 TEST(defrag_goal_edge_gh0600, no_free_page_for_parents_is_not_an_error) {
   const env_files_guard guard({kPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   database db(make_layout(/*records*/ 40, 0, 0));
   ASSERT_NE(nullptr, db.env());
 
@@ -293,10 +276,7 @@ TEST(defrag_goal_edge_gh0600, no_free_page_for_parents_is_not_an_error) {
 
 TEST(defrag_goal_edge_gh0600, large_pages_do_not_make_endless_cycles) {
   const env_files_guard guard({kPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* Every third record is a large page of eight and a quarter pages, and no residual is accepted. The defragmentation
    * used to repeat idle cycles without end here: every page had a number below the goal edge, while free pages remained
    * in holes lower down, and the walk had nothing to stumble on. */
