@@ -18,6 +18,10 @@
 
 #include "../test-env.h++"
 
+#include "../../support/timeout-skip.h++"
+
+namespace {
+
 /// SC-75 (цель ≥90%): mdbx:: — все 35 классов исключений (ctor/dtor
 /// через error::throw_exception + что()), exception_thunk
 /// capture/rethrow, env::defrag C++-обёртки, envinfo/gc_info/cache_result
@@ -26,10 +30,7 @@
 
 TEST(ut_exceptions, all_exception_classes_via_throw) {
   const env_files_guard guard({"test-gap-cxx-defrag", "test-gap-cxx-structs", "test-gap-cxx-structs-copy"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   // Каждый класс исключений бросается через error::throw_exception(),
   // ловится как mdbx::exception, what() валиден, code() совпадает.
   // Механика: CASE_EXCEPTION(NAME, CODE) в src/mdbx.c++.
@@ -105,10 +106,7 @@ TEST(ut_exceptions, all_exception_classes_via_throw) {
 
 TEST(ut_exceptions, exception_thunk_capture_rethrow) {
   const env_files_guard guard({"test-gap-cxx-defrag", "test-gap-cxx-structs", "test-gap-cxx-structs-copy"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   // exception_thunk: capture → is_clean() → rethrow_captured()
   mdbx::exception_thunk thunk;
   EXPECT_TRUE(thunk.is_clean());
@@ -137,10 +135,7 @@ TEST(ut_exceptions, exception_thunk_capture_rethrow) {
 
 TEST(ut_exceptions, env_defrag_cxx_and_flags) {
   const env_files_guard guard({"test-gap-cxx-defrag", "test-gap-cxx-structs", "test-gap-cxx-structs-copy"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-gap-cxx-defrag";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
@@ -171,10 +166,7 @@ TEST(ut_exceptions, env_defrag_cxx_and_flags) {
 
 TEST(ut_exceptions, txn_clear_map_copy_and_structs) {
   const env_files_guard guard({"test-gap-cxx-defrag", "test-gap-cxx-structs", "test-gap-cxx-structs-copy"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-gap-cxx-structs";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
@@ -226,3 +218,5 @@ TEST(ut_exceptions, txn_clear_map_copy_and_structs) {
   mdbx::txn_managed::cache_result cache{};
   (void)cache;
 }
+
+} // namespace

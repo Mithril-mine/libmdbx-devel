@@ -18,12 +18,13 @@
 
 #include "../test-env.h++"
 
+#include "../../support/timeout-skip.h++"
+
+namespace {
+
 TEST(ut_txn_metadata, canary) {
   const env_files_guard guard({"test-txn-metadata"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-txn-metadata";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
@@ -51,10 +52,7 @@ TEST(ut_txn_metadata, canary) {
 
 TEST(ut_txn_metadata, sequence) {
   const env_files_guard guard({"test-txn-metadata"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-txn-metadata";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
@@ -80,10 +78,7 @@ TEST(ut_txn_metadata, sequence) {
 
 TEST(ut_txn_metadata, compare_keys_and_values) {
   const env_files_guard guard({"test-txn-metadata"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-txn-metadata";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
@@ -112,10 +107,7 @@ TEST(ut_txn_metadata, compare_keys_and_values) {
 }
 
 TEST(ut_txn_metadata, map_info_modes_from_flags) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   using info = mdbx::map_handle::info;
   const mdbx::map_handle::state state{};
 
@@ -150,10 +142,7 @@ TEST(ut_txn_metadata, map_info_modes_from_flags) {
 
 TEST(ut_txn_metadata, map_info_modes_of_created_tables) {
   const env_files_guard guard({"test-txn-metadata"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-txn-metadata";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
@@ -183,3 +172,5 @@ TEST(ut_txn_metadata, map_info_modes_of_created_tables) {
   env.close();
   mdbx::env::remove(testdb);
 }
+
+} // namespace
