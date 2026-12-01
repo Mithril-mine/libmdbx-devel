@@ -41,6 +41,8 @@
 #include <stdio.h>
 #include <string.h>
 
+namespace {
+
 /* stand-ins for the txn/env-derived values (4K pages) */
 static const size_t tst_ps = 4096;
 static const size_t tst_maxgc_large1page = (4096u - MDBX_TST_PAGEHDRSZ) / sizeof(uint32_t) - 1;
@@ -275,3 +277,5 @@ TEST(gc_dense_solve, oracle_corpus) {
   printf("cases=%zu ok=%zu failed=%zu\n", tst_cases, tst_ok, tst_failed);
   EXPECT_EQ(0u, tst_failed);
 }
+
+} // namespace

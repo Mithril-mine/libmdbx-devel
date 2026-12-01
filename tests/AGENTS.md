@@ -55,7 +55,7 @@
   issue regressions append the issue number at the end
   (`<slug>-ghNNNN`, legs `<base>-<leg>-ghNNNN`). No area prefixes in the
   names — the directory and the `ut.<area>` label carry the placement.
-  The CMake target/executable is `t_` + the suite (`t_pnl`,
+  The CMake target/executable is `t_` + the suite (`t_rkl`,
   `t_weak-checkpoint-open-gh0182`) — every test executable carries the
   single `t_` prefix. The source FILE names keep the legacy form until
   the #656 consolidation renames them once; until then the old→new

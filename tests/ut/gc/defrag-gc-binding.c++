@@ -16,6 +16,7 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <random>
@@ -86,10 +87,7 @@ static MDBX_dbi dbi_glob;
 /// defrag → последующие GC-транзакции: dense-упаковка на ready4reuse.
 TEST(ut_defrag_gc_binding, defrag_then_dense_gc_cycles) {
   const env_files_guard guard({"test-gap-dgc", "test-gap-dgc2"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "test-gap-dgc";
   mdbx_env_delete(testdb.c_str(), MDBX_ENV_JUST_DELETE);
   MDBX_env *env = nullptr;
@@ -136,10 +134,7 @@ TEST(ut_defrag_gc_binding, defrag_then_dense_gc_cycles) {
 /// (defrag_move_cost vs uncached) — повторный проход по окрестностям.
 TEST(ut_defrag_gc_binding, double_defrag_with_load) {
   const env_files_guard guard({"test-gap-dgc", "test-gap-dgc2"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "test-gap-dgc2";
   mdbx_env_delete(testdb.c_str(), MDBX_ENV_JUST_DELETE);
   MDBX_env *env = nullptr;

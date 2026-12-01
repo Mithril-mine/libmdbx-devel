@@ -33,6 +33,7 @@
  * bumped so the slot wins the troika latch (writing the same meta to all
  * three slots would clash the troika). */
 
+#include "../../support/timeout-skip.h++"
 #include "../env-guard.h++"
 #include <gtest/gtest.h>
 
@@ -73,10 +74,7 @@ TEST(crafted_meta_v636, rw_exclusive_grow_step_exact_2_32) {
   const uint16_t crafted_grow_pv = mdbx_tst_pages2pv(65536);
   EXPECT_NE(0x8101, crafted_grow_pv)
       << "pages2pv(65536) quantized to the 65792-page 0x8101, the exact 2^32 case is not exercised";
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   /* a real database at the 65536-byte page size, with an explicit generous
    * geometry (the platform defaults at this page size are tight) */

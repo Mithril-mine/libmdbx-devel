@@ -60,6 +60,7 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../env-guard.h++"
 #include "../test-env.h++"
 
@@ -549,10 +550,7 @@ TEST(windows_lck_race, DISABLED_opener) {
 
 TEST(windows_lck_race, restored_copy_two_opener_stress) {
   const env_files_guard files({kDb});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   unsigned iterations = kDefaultIterations;
   const char *const configured = std::getenv(kIterationsVar);

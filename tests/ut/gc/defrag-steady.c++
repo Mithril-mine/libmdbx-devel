@@ -24,6 +24,7 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstring>
@@ -127,10 +128,7 @@ void create_database(const char *path) {
  * a steady checkpoint behind, although the environment carries no durability promise of its own. */
 TEST(ut_defrag_steady, lazy_mode_call_truncates_at_the_end_and_keeps_the_durability) {
   const env_files_guard guard({kPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   /* the database is filled by a durable environment, so a steady checkpoint is written */
   create_database(kPath);
@@ -193,10 +191,7 @@ TEST(ut_defrag_steady, lazy_mode_call_truncates_at_the_end_and_keeps_the_durabil
 TEST(ut_defrag_steady, caller_transaction_with_relaxed_durability_defers_the_shrink) {
   const char *const path = "defrag-steady-caller.mdbx";
   const env_files_guard guard({path});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   create_database(path);
 
