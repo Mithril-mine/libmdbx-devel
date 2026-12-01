@@ -18,12 +18,12 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
-#include "../../support/env-guard.h++"
-
 #include <cstdio>
 #include <cstring>
 #include <string>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../probe-ctl.h++"
 #include "../test-env.h++"
 
@@ -78,10 +78,7 @@ void put_some(MDBX_env *env) {
 /* Item 1: a failed pre-sync of data pages must make the environment fatal,
  * so a retry cannot sign a steady meta over the lost pages. */
 TEST(flush_error_fatal_gh0322, pp1_failed_presync_marks_env_fatal) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0322a.mdbx";
   const env_files_guard guard({db.c_str()});
   env_ptr env;
@@ -108,10 +105,7 @@ TEST(flush_error_fatal_gh0322, pp1_failed_presync_marks_env_fatal) {
 /* Item 2: a failed flush of the meta pages must make the environment fatal,
  * so a retry cannot record a meta page as synced when it was not. */
 TEST(flush_error_fatal_gh0322, pp2_failed_meta_sync_marks_env_fatal) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0322c.mdbx";
   const env_files_guard guard({db.c_str()});
   env_ptr env;

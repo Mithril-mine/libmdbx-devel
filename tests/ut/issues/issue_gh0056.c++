@@ -17,7 +17,10 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -32,10 +35,7 @@
 // under (address)sanitizers, or silently corrupted state on other layouts.
 TEST(replace_alias_cursor_gh0056, aliased_old_new_buffers) {
   const env_files_guard guard({"issue56.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue56.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -72,3 +72,5 @@ TEST(replace_alias_cursor_gh0056, aliased_old_new_buffers) {
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
   mdbx_env_close(env);
 }
+
+} // namespace

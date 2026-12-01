@@ -19,6 +19,7 @@
 #include <cstring>
 #include <string>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 // Regression tests for https://github.com/Mithril-mine/libmdbx-devel/issues/388
@@ -83,10 +84,7 @@ size_t dupcount(MDBX_txn *txn, MDBX_dbi dbi, const char *k) {
 }
 
 TEST(dupset_reduce_set_gh0388, reduced_single_value) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   db_remover guard;
   MDBX_env *env = open_env();
   ASSERT_NE(env, nullptr);
@@ -141,10 +139,7 @@ TEST(dupset_reduce_set_gh0388, reduced_single_value) {
  * a fresh cursor must be able to MDBX_SET on the (still existing) key and
  * read its remaining value, incl. MDBX_LAST_DUP. */
 TEST(dupset_reduce_set_gh0388, reduced_to_single_value_set_works) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   db_remover guard;
   MDBX_env *env = open_env();
   ASSERT_NE(env, nullptr);

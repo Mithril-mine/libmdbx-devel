@@ -12,12 +12,15 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <cstdio>
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -25,10 +28,7 @@
 
 TEST(validation_flag_roundtrip_gh0030, all) {
   const env_files_guard guard({"issue30"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "issue30";
   mdbx::env::remove(testdb);
   mdbx::env::operate_parameters op(4);
@@ -41,3 +41,5 @@ TEST(validation_flag_roundtrip_gh0030, all) {
   EXPECT_NE(0u, raw & MDBX_VALIDATION);
   EXPECT_TRUE(env.get_options().enable_validation);
 }
+
+} // namespace

@@ -97,7 +97,8 @@ def check_sanctioned_includes():
     problems = []
     src_root = os.path.normpath(os.path.join(ROOT, "src"))
     tests_root = os.path.normpath(os.path.join(ROOT, "tests"))
-    scan_roots = [os.path.normpath(os.path.join(tests_root, "ut")), os.path.normpath(os.path.join(tests_root, "framework"))]
+    scan_roots = [os.path.normpath(os.path.join(tests_root, "ut")), os.path.normpath(os.path.join(tests_root, "framework")),
+                  os.path.normpath(os.path.join(tests_root, "support"))]
     for root in scan_roots:
         for dirpath, _, names in os.walk(root):
             for name in names:
@@ -140,31 +141,42 @@ def check_merged_suites():
     merged binary's sources, and every source suite has an entry: a mismatched
     --gtest_filter selects no tests while the ctest entry stays green."""
     problems = []
-    with open(os.path.join(ROOT, "tests", "CMakeLists.txt"), encoding="utf-8") as f:
-        text = f.read()
-    # Comments name the functions too (e.g. "via add_gtest_unit()"): drop
-    # their content before the paren scan.
-    text = re.sub(r'#[^\n]*', '', text)
+    # The registrations live in the main CMakeLists and in the issues
+    # subdirectory (its sources resolve relative to that directory).
+    layouts = [(os.path.join(ROOT, "tests", "CMakeLists.txt"), os.path.join(ROOT, "tests"),
+                "tests/CMakeLists.txt"),
+               (os.path.join(ROOT, "tests", "ut", "issues", "CMakeLists.txt"),
+                os.path.join(ROOT, "tests", "ut", "issues"), "tests/ut/issues/CMakeLists.txt")]
     sources_by_binary = {}
-    for body in _cmake_call_bodies(text, "add_gtest_merged"):
-        tokens = body.split()
-        if "SOURCES" in tokens:
-            sources_by_binary[tokens[0]] = tokens[tokens.index("SOURCES") + 1:]
     suites_by_binary = {}
-    for body in _cmake_call_bodies(text, "add_gtest_unit"):
-        tokens = body.split()
-        if len(tokens) < 2:
-            problems.append("tests/CMakeLists.txt: add_gtest_unit() without a unit name")
-            continue
-        binary, name = tokens[0], tokens[1]
-        suite = tokens[tokens.index("SUITE") + 1] if "SUITE" in tokens else name.replace("-", "_")
-        suites_by_binary.setdefault(binary, set()).add(suite)
+    for path, base, shown in layouts:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        # Comments name the functions too (e.g. "via add_gtest_unit()"): drop
+        # their content before the paren scan.
+        text = re.sub(r'#[^\n]*', '', text)
+        for body in _cmake_call_bodies(text, "add_gtest_merged"):
+            tokens = body.split()
+            if "SOURCES" in tokens:
+                # The sources may be quoted (the issues registrations style)
+                # or bare - strip the optional quotes.
+                sources_by_binary[tokens[0]] = [
+                    (base, r.strip('"')) for r in tokens[tokens.index("SOURCES") + 1:]]
+        for body in _cmake_call_bodies(text, "add_gtest_unit"):
+            tokens = body.split()
+            if len(tokens) < 2:
+                problems.append(shown + ": add_gtest_unit() without a unit name")
+                continue
+            binary, name = tokens[0], tokens[1]
+            suite = tokens[tokens.index("SUITE") + 1] if "SUITE" in tokens else name.replace("-", "_")
+            suites_by_binary.setdefault(binary, set()).add(suite)
     for binary, sources in sources_by_binary.items():
         file_suites = {}
-        for rel in sources:
-            with open(os.path.join(ROOT, "tests", rel), encoding="utf-8", errors="replace") as f:
+        for base, rel in sources:
+            with open(os.path.join(base, rel), encoding="utf-8", errors="replace") as f:
                 file_suites[rel] = {m.group(1) for m in TEST_SUITE_RE.finditer(f.read())}
         registered = suites_by_binary.get(binary, set())
+        suite_files = {}
         for rel, suites in sorted(file_suites.items()):
             if len(suites) != 1:
                 problems.append("{}: {} gtest suites in one merged source {}: {}"
@@ -173,6 +185,13 @@ def check_merged_suites():
                 problems.append("{}: suite {} of {} has no add_gtest_unit() entry - "
                                 "the --gtest_filter would select nothing"
                                 .format(binary, next(iter(suites)), rel))
+            for suite in suites:
+                suite_files.setdefault(suite, []).append(rel)
+        for suite, files in sorted(suite_files.items()):
+            if len(files) > 1:
+                problems.append("{}: gtest suite {} is defined by more than one merged source: {} - "
+                                "the entries of the later sources would select nothing"
+                                .format(binary, suite, files))
         orphaned = registered - set().union(*file_suites.values()) if file_suites else registered
         for suite in sorted(orphaned):
             problems.append("{}: add_gtest_unit() SUITE {} matches no TEST() suite "

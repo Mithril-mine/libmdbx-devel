@@ -13,12 +13,12 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
-#include "../../support/env-guard.h++"
-
 #include <cstdio>
 #include <cstring>
 #include <string>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 namespace {
@@ -54,10 +54,7 @@ struct txn_ptr {
 };
 
 TEST(defrag_dirty_txn_gh0306, defrag_inside_dirty_write_txn_commits_moved_pages) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0306.mdbx";
   const env_files_guard guard({db.c_str()});
   env_ptr env;

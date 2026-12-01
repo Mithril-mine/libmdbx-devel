@@ -32,6 +32,7 @@
 // within a bounded time on the unfixed code, so a regression fails the test instead of hanging the CI cell.
 
 #include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 #include <gtest/gtest.h>
 
@@ -257,10 +258,7 @@ bool bounded_child_wait(pid_t pid, int &status, unsigned seconds) {
  * instead of spinning forever. */
 TEST(env_open_contention_gh0317, open_bounded_against_without_lck_holder) {
   const env_files_guard guard({kDbPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   make_db(kDbPath);
   char lck_path[512];
   std::snprintf(lck_path, sizeof(lck_path), "%s-lck", kDbPath);
@@ -325,10 +323,7 @@ TEST(env_open_contention_gh0317, two_threads_open_close_progress) {
   if (mdbx_tst_running_on_valgrind()) {
     GTEST_SKIP() << "SKIPPED under Valgrind: the open/close churn wedges the instrumented process";
   }
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   {
     int fd = ::open(kDbPath, O_CREAT | O_WRONLY | O_TRUNC, 0644);
     ASSERT_NE(-1, fd);
@@ -363,10 +358,7 @@ TEST(env_open_contention_gh0317, two_threads_open_close_progress) {
  * inherit MDBX_RDONLY. */
 TEST(env_open_contention_gh0317, accede_writer_is_not_readonly) {
   const env_files_guard guard({kDbPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   make_db(kDbPath);
   int go[2], ack[2];
   ASSERT_NE(-1, pipe(go));
@@ -416,10 +408,7 @@ TEST(env_open_contention_gh0317, accede_writer_is_not_readonly) {
  * and the refusal does not damage the already-opened env. */
 TEST(env_open_contention_gh0317, sibling_open_refused_preserves_holder) {
   const env_files_guard guard({kDbPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   make_db(kDbPath);
   MDBX_env *env = nullptr;
   env_handle_guard env_owner(&env);
@@ -450,10 +439,7 @@ TEST(env_open_contention_gh0317, sibling_open_refused_preserves_holder) {
  * opens as well (the without-lck mode is unsynchronized by its documented semantics). */
 TEST(env_open_contention_gh0317, lckless_readers_coexist) {
   const env_files_guard guard({kDbPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* The without-lck mode is induced here by making the lock file unwritable
    * (chmod 0444), which root bypasses: under root the "lckless" reader
    * opens the lock file normally, and then the subsequent reader is refused
@@ -506,10 +492,7 @@ TEST(env_open_contention_gh0317, lckless_readers_coexist) {
  * survives the refusal. */
 TEST(env_open_contention_gh0317, exclusive_refused_against_lckless_sibling) {
   const env_files_guard guard({kDbPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   make_db(kDbPath);
   char lck_path[512];
   std::snprintf(lck_path, sizeof(lck_path), "%s-lck", kDbPath);
@@ -547,10 +530,7 @@ TEST(env_open_contention_gh0317, exclusive_refused_against_lckless_sibling) {
 TEST(env_open_contention_gh0317, same_dxb_another_lck_refused) {
   const char *const copy_path = "issue317-copy.mdbx";
   const env_files_guard guard({kDbPath, copy_path});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   make_db(kDbPath);
   ASSERT_EQ(0, ::link(kDbPath, copy_path)) << "hardlink: " << strerror(errno);
   MDBX_env *env = nullptr;

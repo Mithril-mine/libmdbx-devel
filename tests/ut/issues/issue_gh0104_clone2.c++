@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdio>
@@ -84,12 +85,9 @@ MDBX_env *open_env(const char *dbname, MDBX_dbi *dbi) {
 
 } // namespace
 
-TEST(txn_park_gh0104, clone_of_ousted_parked_origin) {
+TEST(txn_park_clone2_gh0104, clone_of_ousted_parked_origin) {
   const env_files_guard guard({"issue104-clone2.mdbx", "issue104-clone2a.mdbx", "issue104-clone2b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   MDBX_dbi dbi;
   MDBX_env *env = open_env("issue104-clone2.mdbx", &dbi);
   ASSERT_NE(nullptr, env);
@@ -135,12 +133,9 @@ TEST(txn_park_gh0104, clone_of_ousted_parked_origin) {
   remove_db("issue104-clone2.mdbx");
 }
 
-TEST(txn_park_gh0104, clone_into_foreign_or_origin_handle) {
+TEST(txn_park_clone2_gh0104, clone_into_foreign_or_origin_handle) {
   const env_files_guard guard({"issue104-clone2.mdbx", "issue104-clone2a.mdbx", "issue104-clone2b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   MDBX_dbi dbi1, dbi2;
   MDBX_env *env1 = open_env("issue104-clone2a.mdbx", &dbi1);
   ASSERT_NE(nullptr, env1);

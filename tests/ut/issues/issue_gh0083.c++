@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <atomic>
@@ -27,6 +28,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -254,10 +257,7 @@ static int craft_shared_page(const std::string &testdb, uint32_t pagesize) {
 
 TEST(gc_duplicate_page_gh0083, duplicated_page_across_gc_records_rejected) {
   const env_files_guard guard({"issue83.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue83.mdbx";
   env_remove(testdb.c_str());
   ASSERT_TRUE(create_gc_db(testdb)) << "must be able to create a GC with several records";
@@ -306,3 +306,5 @@ TEST(gc_duplicate_page_gh0083, duplicated_page_across_gc_records_rejected) {
 
   EXPECT_EQ(MDBX_PROBLEM, rc) << "a page listed by two GC records must be rejected, not double-allocated";
 }
+
+} // namespace

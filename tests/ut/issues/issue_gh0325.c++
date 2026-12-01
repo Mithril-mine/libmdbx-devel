@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../probe-ctl.h++"
 #include "../test-env.h++"
 
@@ -63,10 +64,7 @@ int probe_value(const char *reply) {
 }
 
 TEST(oldest_reader_scan_gh0325, oldest_reader_scan_is_bounded_under_reader_churn) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0325.mdbx";
   const env_files_guard guard({db.c_str()});
   env_ptr env;

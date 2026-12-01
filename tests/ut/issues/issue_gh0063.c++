@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
@@ -23,6 +24,8 @@
 #include <cstring>
 #include <fstream>
 #include <vector>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -165,10 +168,7 @@ static int reopen_with_validation(const std::string &testdb) {
 
 TEST(tree_height_bounds_gh0063, main_tree_height_rejected) {
   const env_files_guard guard({"issue63main.mdbx", "issue63gc.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue63main.mdbx";
   ASSERT_TRUE(create_base_db(testdb, /* retire_pages = */ false));
   // trees.main.height is at meta_t + 90; the GC tree of this database is
@@ -181,10 +181,7 @@ TEST(tree_height_bounds_gh0063, main_tree_height_rejected) {
 
 TEST(tree_height_bounds_gh0063, gc_tree_height_rejected) {
   const env_files_guard guard({"issue63main.mdbx", "issue63gc.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue63gc.mdbx";
   // Deleting all keys retires pages, so the GC (FreeDB) tree gets a valid
   // root and a real height; patching trees.gc.height (meta_t + 42) then
@@ -194,3 +191,5 @@ TEST(tree_height_bounds_gh0063, gc_tree_height_rejected) {
   EXPECT_EQ(MDBX_CORRUPTED, reopen_with_validation(testdb));
   mdbx::env::remove(testdb);
 }
+
+} // namespace

@@ -12,9 +12,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdio>
@@ -73,10 +74,7 @@ TEST(nested_loose_count_gh0067, loose_count_stays_consistent_on_alloc_failure) {
   if (getenv("MDBX_PROBES") != nullptr)
     GTEST_SKIP() << "suspended: the loose-chain shape varies under the probe instrumentation";
   const env_files_guard guard({"issue67-nested-loosen.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const dbname = "issue67-nested-loosen.mdbx";
   remove(dbname);
 

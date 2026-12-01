@@ -15,11 +15,14 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -51,10 +54,7 @@ static std::string hex_of(const buffer &b) {
 }
 
 TEST(buffer_self_storage_gh0094, append_transcoders_produce_before_relocating) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* A value long enough to allocate, shrunk so the next append with the
    * buffer's own bytes as the source must grow the storage again: the
    * reproducer from the issue, where the producer read the freed block. */
@@ -90,10 +90,7 @@ TEST(buffer_self_storage_gh0094, append_transcoders_produce_before_relocating) {
 }
 
 TEST(buffer_self_storage_gh0094, move_assign_reference_into_own_storage) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   buffer a;
   const std::string src(64, 'Q');
   a.assign(mdbx::slice(src.data(), src.size()));
@@ -122,10 +119,7 @@ static void check_self_append(const char *name, const buffer &input, const buffe
 }
 
 TEST(buffer_self_storage_gh0094, append_base58_and_decoded_of_itself) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string raw(150, 'A');
   const mdbx::slice bin(raw.data(), raw.size());
   const buffer hex = buffer::hex(bin), b58 = buffer::base58(bin), b64 = buffer::base64(bin);
@@ -136,10 +130,7 @@ TEST(buffer_self_storage_gh0094, append_base58_and_decoded_of_itself) {
 }
 
 TEST(buffer_self_storage_gh0094, append_and_add_header_from_own_head_or_tail_room) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* A source lying in the own storage, but outside the content, is not carried
    * over when the storage grows, so it must be copied out beforehand. */
   std::string src;
@@ -168,10 +159,7 @@ TEST(buffer_self_storage_gh0094, append_and_add_header_from_own_head_or_tail_roo
 }
 
 TEST(buffer_self_storage_gh0094, move_assign_reference_into_own_storage_keeps_storage) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* Such move-assign is noexcept for the legacy allocator, so it must not
    * allocate (out-of-memory would std::terminate), but move the bytes in place. */
   using legacy_buffer = mdbx::buffer<mdbx::legacy_allocator, mdbx::default_capacity_policy>;
@@ -192,10 +180,7 @@ TEST(buffer_self_storage_gh0094, move_assign_reference_into_own_storage_keeps_st
 }
 
 TEST(buffer_self_storage_gh0094, append_and_add_header_from_content_into_tailroom) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* A source that starts in the content and runs into the tailroom is not
    * wholly carried over when the storage grows, so it must be copied out too. */
   buffer a(0, mdbx::slice("ABCD"), 3);
@@ -216,10 +201,7 @@ TEST(buffer_self_storage_gh0094, append_and_add_header_from_content_into_tailroo
 }
 
 TEST(buffer_self_storage_gh0094, append_transcoders_from_own_tailroom) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* A source that runs from the content into the tailroom, with a result that
    * fits the tailroom: the producer wrote in place over source bytes it had
    * not read yet. */
@@ -253,3 +235,5 @@ TEST(buffer_self_storage_gh0094, append_transcoders_from_own_tailroom) {
     EXPECT_EQ(c.source.substr(0, 2) + str(expected), str(a)) << c.name;
   }
 }
+
+} // namespace

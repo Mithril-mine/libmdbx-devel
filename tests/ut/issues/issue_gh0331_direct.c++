@@ -122,7 +122,7 @@ void copy_and_verify(MDBX_env *src, MDBX_copy_flags_t flags, const char *what) {
 
 } // namespace
 
-TEST(copy_create_mode_gh0331, copy_to_new_path_without_direct_io) {
+TEST(copy_create_direct_gh0331, copy_to_new_path_without_direct_io) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }

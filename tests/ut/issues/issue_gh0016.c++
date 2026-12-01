@@ -14,43 +14,42 @@
 
 /* rthc_lckless.c — rthc_thread_dtor() dereferences a null lck_mmap.lck for any
  * lck-less environment registered in the same process. */
-#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <pthread.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define CHK(expr)                                                                                                      \
-  do {                                                                                                                 \
-    int err_ = (expr);                                                                                                 \
-    if (err_ != MDBX_SUCCESS) {                                                                                        \
-      fprintf(stderr, "%s:%d: %s -> %s (%d)\n", __FILE__, __LINE__, #expr, mdbx_strerror(err_), err_);                 \
-      exit(2);                                                                                                         \
-    }                                                                                                                  \
-  } while (0)
+namespace {
 
-static void *reader_thread(void *arg) {
-  (void)arg;
+/* The assertion cannot run from the pthread body (a gtest ASSERT records
+ * and returns only within the calling function, and gtest is not
+ * thread-safe beyond the main thread): the body reports its outcome
+ * through the return code, the TEST asserts it after the join - loudly,
+ * like the former exit(2) was. */
+static int reader_thread_body(MDBX_env *env) {
   MDBX_txn *txn = NULL;
   /* binds a reader slot -> thread_rthc_set() -> dtor will run at thread exit */
-  CHK(mdbx_txn_begin((MDBX_env *)arg, NULL, MDBX_TXN_RDONLY, &txn));
+  const int rc = mdbx_txn_begin(env, NULL, MDBX_TXN_RDONLY, &txn);
+  if (rc != MDBX_SUCCESS)
+    return rc;
   mdbx_txn_abort(txn);
-  return NULL;
+  return MDBX_SUCCESS;
 }
+
+static void *reader_thread(void *arg) { return (void *)(intptr_t)reader_thread_body((MDBX_env *)arg); }
 
 TEST(rthc_lckless_dtor_gh0016, all) {
   const env_files_guard guard({"issue_gh16.norm.db"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *dir = "issue_gh16";
   char rodb[512], normdb[512], buf[600];
   snprintf(rodb, sizeof(rodb), "%s/ro.db", dir);
@@ -75,11 +74,11 @@ TEST(rthc_lckless_dtor_gh0016, all) {
   /* 1. create the soon-to-be read-only DB normally, then close it */
   {
     MDBX_env *env = NULL;
-    CHK(mdbx_env_create(&env));
-    CHK(mdbx_env_open(env, rodb, MDBX_NOSUBDIR, 0664));
+    MDBX_TST_CHECK(mdbx_env_create(&env), "mdbx_env_create(rodb)");
+    MDBX_TST_CHECK(mdbx_env_open(env, rodb, MDBX_NOSUBDIR, 0664), "mdbx_env_open(rodb)");
     MDBX_txn *txn = NULL;
-    CHK(mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &txn));
-    CHK(mdbx_txn_commit(txn));
+    MDBX_TST_CHECK(mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &txn), "mdbx_txn_begin(rodb)");
+    MDBX_TST_CHECK(mdbx_txn_commit(txn), "mdbx_txn_commit(rodb)");
     mdbx_env_close(env);
   }
   /* Make the lck FILE itself read-only, keeping it present and the directory
@@ -94,12 +93,12 @@ TEST(rthc_lckless_dtor_gh0016, all) {
 
   /* 2. a normal env, whose reader thread will trigger the dtor */
   MDBX_env *normal_env = NULL;
-  CHK(mdbx_env_create(&normal_env));
-  CHK(mdbx_env_open(normal_env, normdb, MDBX_NOSUBDIR, 0664));
+  MDBX_TST_CHECK(mdbx_env_create(&normal_env), "mdbx_env_create(normal_env)");
+  MDBX_TST_CHECK(mdbx_env_open(normal_env, normdb, MDBX_NOSUBDIR, 0664), "mdbx_env_open(normdb)");
 
   /* 3. the lck-less env, registered in the same process */
   MDBX_env *lckless = NULL;
-  CHK(mdbx_env_create(&lckless));
+  MDBX_TST_CHECK(mdbx_env_create(&lckless), "mdbx_env_create(lckless)");
   int rc = mdbx_env_open(lckless, rodb, MDBX_NOSUBDIR | MDBX_RDONLY | MDBX_EXCLUSIVE, 0664);
   printf("lck-less env open -> %s (%d)\n", mdbx_strerror(rc), rc);
   if (rc != MDBX_SUCCESS) {
@@ -114,16 +113,19 @@ TEST(rthc_lckless_dtor_gh0016, all) {
   /* 4. thread takes a read txn on the normal env and exits ->
    *    rthc_thread_dtor() walks BOTH envs, including the lck-less one */
   pthread_t th;
+  void *thread_rc = NULL;
   if (pthread_create(&th, NULL, reader_thread, normal_env)) {
     FAIL();
     return;
   }
-  pthread_join(th, NULL);
+  pthread_join(th, &thread_rc);
+  ASSERT_EQ(MDBX_SUCCESS, (int)(intptr_t)thread_rc);
   if (pthread_create(&th, NULL, reader_thread, lckless)) {
     FAIL();
     return;
   }
-  pthread_join(th, NULL);
+  pthread_join(th, &thread_rc);
+  ASSERT_EQ(MDBX_SUCCESS, (int)(intptr_t)thread_rc);
   printf("reader thread joined (rthc_thread_dtor has run)\n");
 
   mdbx_env_close(lckless);
@@ -136,3 +138,5 @@ TEST(rthc_lckless_dtor_gh0016, all) {
   rmdir(dir);
   printf("RESULT: done\n");
 }
+
+} // namespace

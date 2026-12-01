@@ -1,7 +1,8 @@
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstring>
@@ -30,10 +31,7 @@ const char kDupsortDbPath[] = "issue0444-dupsort.mdbx";
 
 TEST(zero_length_replace_gh0444, plain_same_size_empty_replace) {
   const env_files_guard guard({kPlainDbPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   MDBX_env *env = nullptr;
   env_handle_guard env_owner(&env);
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
@@ -59,10 +57,7 @@ TEST(zero_length_replace_gh0444, plain_same_size_empty_replace) {
 
 TEST(zero_length_replace_gh0444, z_inner_same_size_empty_replace) {
   const env_files_guard guard({"issue0444-dupsort.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   MDBX_env *env = nullptr;
   env_handle_guard env_owner(&env);
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));

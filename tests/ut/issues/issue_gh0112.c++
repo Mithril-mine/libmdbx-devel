@@ -12,25 +12,28 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 
-#ifdef _MSC_VER
-#pragma warning(disable : 4702) /* unreachable code */
-#endif
-
 #if !defined(_WIN32)
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#endif
+
+namespace {
+
+#ifdef _MSC_VER
+#pragma warning(disable : 4702) /* unreachable code */
 #endif
 
 // Regression test for https://github.com/Mithril-mine/libmdbx-devel/issues/112
@@ -102,10 +105,7 @@ static long file_size(const char *path) {
 TEST(copy_dest_safety_gh0112, copy_does_not_delete_locked_destination) {
   const env_files_guard guard({"issue112-src.mdbx", "issue112-dest.mdbx", "issue112-src2.mdbx", "issue112-dest2.mdbx",
                                "issue112-src3.mdbx", "issue112-dest3.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 #if defined(_WIN32)
   GTEST_SKIP() << "POSIX flock semantics not present on Windows";
 #else
@@ -143,10 +143,7 @@ TEST(copy_dest_safety_gh0112, copy_does_not_delete_locked_destination) {
 TEST(copy_dest_safety_gh0112, copy_overwrite_truncates_old_content) {
   const env_files_guard guard({"issue112-src.mdbx", "issue112-dest.mdbx", "issue112-src2.mdbx", "issue112-dest2.mdbx",
                                "issue112-src3.mdbx", "issue112-dest3.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue112-src2.mdbx";
   const char *const dest = "issue112-dest2.mdbx";
   remove_db(testdb);
@@ -186,10 +183,7 @@ TEST(copy_dest_safety_gh0112, copy_overwrite_truncates_old_content) {
 TEST(copy_dest_safety_gh0112, rejected_copy_keeps_destination) {
   const env_files_guard guard({"issue112-src.mdbx", "issue112-dest.mdbx", "issue112-src2.mdbx", "issue112-dest2.mdbx",
                                "issue112-src3.mdbx", "issue112-dest3.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue112-src3.mdbx";
   const char *const dest = "issue112-dest3.mdbx";
   remove_db(testdb);
@@ -221,3 +215,5 @@ TEST(copy_dest_safety_gh0112, rejected_copy_keeps_destination) {
   remove_db(dest);
   remove_db(testdb);
 }
+
+} // namespace

@@ -12,14 +12,17 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <string>
 #include <type_traits>
+
+namespace {
 
 // Regression test for https://github.com/Mithril-mine/libmdbx-devel/issues/77
 // env::start_write()/start_read() return an owning txn_managed by value, but
@@ -33,10 +36,7 @@
 
 TEST(txn_slicing_gh0077, txn_slicing_from_managed_is_a_compile_error) {
   const env_files_guard guard({"issue77.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   static_assert(!std::is_constructible<mdbx::txn, mdbx::txn_managed>::value,
                 "rvalue txn_managed -> base txn must not compile");
   static_assert(!std::is_assignable<mdbx::txn &, mdbx::txn_managed>::value,
@@ -58,10 +58,7 @@ TEST(txn_slicing_gh0077, txn_slicing_from_managed_is_a_compile_error) {
 
 TEST(txn_slicing_gh0077, managed_writer_releases_the_writer_lock) {
   const env_files_guard guard({"issue77.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue77.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -82,3 +79,5 @@ TEST(txn_slicing_gh0077, managed_writer_releases_the_writer_lock) {
   env.close();
   mdbx::env::remove(testdb);
 }
+
+} // namespace

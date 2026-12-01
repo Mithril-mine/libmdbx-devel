@@ -12,14 +12,17 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -53,10 +56,7 @@ static uint64_t decode_key(const slice &key) {
 
 TEST(append_positioning_gh0066, append_builds_ordered_tree) {
   const env_files_guard guard({"issue66.mdbx", "issue66b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue66.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -119,10 +119,7 @@ TEST(append_positioning_gh0066, append_builds_ordered_tree) {
 
 TEST(append_positioning_gh0066, append_to_empty_and_exact_match) {
   const env_files_guard guard({"issue66.mdbx", "issue66b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue66b.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -153,3 +150,5 @@ TEST(append_positioning_gh0066, append_to_empty_and_exact_match) {
   env.close();
   mdbx::env::remove(testdb);
 }
+
+} // namespace

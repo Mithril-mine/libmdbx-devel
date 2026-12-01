@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 
 #include <cstdio>
 #include <cstdlib>
@@ -110,10 +111,7 @@ bool craft_height(const char *path, uint32_t pagesize) {
 } // namespace
 
 TEST(dupset_height_seek_gh0454, crafted_dupset_height_returns_corrupted) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const kDb = "issue454.mdbx";
   const env_files_guard files({kDb});
 

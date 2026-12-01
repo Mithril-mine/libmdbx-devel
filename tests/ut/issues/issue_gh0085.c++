@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstddef>
@@ -23,6 +24,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -91,10 +94,7 @@ static MDBX_env *open_env(const char *path, MDBX_dbi *dbi_out) {
 
 TEST(deepness_clamp_gh0085, scroll_with_unlimited_deepness_is_safe) {
   const env_files_guard guard({"issue85.mdbx", "issue85b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue85.mdbx";
   remove_db(testdb);
   MDBX_dbi dbi = 0;
@@ -124,10 +124,7 @@ TEST(deepness_clamp_gh0085, scroll_with_unlimited_deepness_is_safe) {
 
 TEST(deepness_clamp_gh0085, distance_with_unlimited_deepness_is_safe) {
   const env_files_guard guard({"issue85.mdbx", "issue85b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue85b.mdbx";
   remove_db(testdb);
   MDBX_dbi dbi = 0;
@@ -157,3 +154,5 @@ TEST(deepness_clamp_gh0085, distance_with_unlimited_deepness_is_safe) {
   mdbx_env_close(env);
   remove_db(testdb);
 }
+
+} // namespace

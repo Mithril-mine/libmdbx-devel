@@ -12,15 +12,18 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -47,10 +50,7 @@ static void remove_db(const char *path) {
 
 TEST(warmup_gc_limit_gh0114, warmup_requires_opened_env) {
   const env_files_guard guard({"issue114.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   MDBX_env *env = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
   ASSERT_NE(nullptr, env);
@@ -63,10 +63,7 @@ TEST(warmup_gc_limit_gh0114, warmup_requires_opened_env) {
 
 TEST(warmup_gc_limit_gh0114, gc_time_limit_keeps_rp_augment_limit) {
   const env_files_guard guard({"issue114.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue114.mdbx";
   remove_db(testdb);
 
@@ -96,3 +93,5 @@ TEST(warmup_gc_limit_gh0114, gc_time_limit_keeps_rp_augment_limit) {
   mdbx_env_close(env);
   remove_db(testdb);
 }
+
+} // namespace

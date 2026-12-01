@@ -13,9 +13,10 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "../../support/env-guard.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 #include "tool_runner.h"
 
@@ -207,10 +208,7 @@ TEST(mapsize_fail_ro_gh0334, DISABLED_grow_database) {
 
 TEST(mapsize_fail_ro_gh0334, read_only_size_stays_within_mapping) {
   const env_files_guard guard({kPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   ASSERT_NO_FATAL_FAILURE(create_database());
 
   MDBX_env *env = nullptr;

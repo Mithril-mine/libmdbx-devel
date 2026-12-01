@@ -12,14 +12,17 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -35,10 +38,7 @@ using buffer = mdbx::buffer<>;
 
 TEST(buffer_alloc_contract_gh0099, reserve_keeps_capacity_and_headroom) {
   const env_files_guard guard({"issue99.mdbx", "issue99b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   buffer b(mdbx::slice("payload"), false);
   b.reserve_tailroom(4096);
   const size_t capacity = b.capacity();
@@ -53,10 +53,7 @@ TEST(buffer_alloc_contract_gh0099, reserve_keeps_capacity_and_headroom) {
 
 TEST(buffer_alloc_contract_gh0099, reseve_with_headroom_does_not_trip_assertion) {
   const env_files_guard guard({"issue99.mdbx", "issue99b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   buffer h(mdbx::slice("payload"), false);
   h.reserve(32, 32);
   /* an ordinary reserve() over a buffer with headroom used to compute the old
@@ -67,10 +64,7 @@ TEST(buffer_alloc_contract_gh0099, reseve_with_headroom_does_not_trip_assertion)
 
 TEST(buffer_alloc_contract_gh0099, buffer_from_txn_accepts_user_memory_and_empty_slice) {
   const env_files_guard guard({"issue99.mdbx", "issue99b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue99.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -98,10 +92,7 @@ TEST(buffer_alloc_contract_gh0099, buffer_from_txn_accepts_user_memory_and_empty
 
 TEST(buffer_alloc_contract_gh0099, extract_returns_buffer_with_caller_allocator) {
   const env_files_guard guard({"issue99.mdbx", "issue99b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue99b.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -137,3 +128,5 @@ TEST(buffer_alloc_contract_gh0099, extract_returns_buffer_with_caller_allocator)
   env.close();
   mdbx::env::remove(testdb);
 }
+
+} // namespace

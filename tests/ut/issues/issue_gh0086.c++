@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstddef>
@@ -23,6 +24,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -96,10 +99,7 @@ static bool at(MDBX_cursor *mc, const char *key_str, const char *data_str) {
 
 TEST(estimate_distance_sign_gh0086, same_key_duplicates_distance_is_positive) {
   const env_files_guard guard({"issue86.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue86.mdbx";
   remove_db(testdb);
   MDBX_dbi dbi = 0;
@@ -127,3 +127,5 @@ TEST(estimate_distance_sign_gh0086, same_key_duplicates_distance_is_positive) {
   mdbx_env_close(env);
   remove_db(testdb);
 }
+
+} // namespace

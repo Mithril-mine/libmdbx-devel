@@ -12,16 +12,19 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -37,10 +40,7 @@
 
 TEST(txn_read_contract_gh0097, getters_usable_inside_read_transaction) {
   const env_files_guard guard({"issue97.mdbx", "issue97b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue97.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -79,10 +79,7 @@ TEST(txn_read_contract_gh0097, getters_usable_inside_read_transaction) {
 
 TEST(txn_read_contract_gh0097, sync_period_double_rejects_out_of_range) {
   const env_files_guard guard({"issue97.mdbx", "issue97b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue97b.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -98,3 +95,5 @@ TEST(txn_read_contract_gh0097, sync_period_double_rejects_out_of_range) {
   env.close();
   mdbx::env::remove(testdb);
 }
+
+} // namespace

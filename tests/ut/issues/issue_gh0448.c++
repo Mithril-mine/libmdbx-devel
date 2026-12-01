@@ -1,12 +1,12 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
-#include "../../support/env-guard.h++"
-
 #include <cstdio>
 #include <cstring>
 #include <string>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../probe-ctl.h++"
 #include "../test-env.h++"
 
@@ -75,10 +75,7 @@ size_t site_seen(const char *site) {
  * every platform. Requires the probe-bus (MDBX_PROBES=ON build and
  * MDBX_PROBES=1 at run time). */
 TEST(nested_begin_geo_undo_gh0448, failed_nested_begin_keeps_parent_geometry) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard files({"issue448.mdbx"});
   env_ptr env;
   ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);

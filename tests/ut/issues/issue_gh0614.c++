@@ -45,9 +45,10 @@
 // needs about 130 cycles. Every cycle moves pages closer to the beginning, so every one of them makes progress: the
 // call must go on to its goal, and the stall detection must not stop it on the way.
 
-#include "../../support/env-guard.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
@@ -284,10 +285,7 @@ bool verify_records(MDBX_env *env, MDBX_dbi dbi) {
 
 TEST(defrag_no_progress_gh0614, defragmentation_does_not_repeat_its_cycles) {
   const env_files_guard guard({kPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   MDBX_env *env = open_environment(kPath);
   env_handle_guard env_owner(&env);
@@ -302,10 +300,7 @@ TEST(defrag_no_progress_gh0614, defragmentation_does_not_repeat_its_cycles) {
 
 TEST(defrag_no_progress_gh0614, defragmentation_under_a_time_limit_does_not_repeat_its_cycles) {
   const env_files_guard guard({kPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   /* The oscillation of the sequence used to go on until the limit of time, cycle by cycle, although the batch was
    * left to the library. */
@@ -323,10 +318,7 @@ TEST(defrag_no_progress_gh0614, defragmentation_under_a_time_limit_does_not_repe
 
 TEST(defrag_no_progress_gh0614, hundreds_of_cycles_in_one_call) {
   const env_files_guard guard({kPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   MDBX_env *env = open_environment(kPath);
   env_handle_guard env_owner(&env);

@@ -17,6 +17,17 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+/* The bool-returning form of the same idiom for HELPER functions: reports
+ * the failure with the operation context (ADD_FAILURE works in a helper,
+ * an ASSERT would only leave it) and returns false - the caller decides
+ * how to unwind. */
+inline bool mdbx_tst_expect_ok(int rc, const char *op) {
+  if (rc == MDBX_SUCCESS || rc == MDBX_RESULT_TRUE)
+    return true;
+  ADD_FAILURE() << op << ": " << rc << ": " << mdbx_strerror(rc);
+  return false;
+}
+
 /* The gtest form of the former exit()-idiom check(expr, op): expanding
  * into the TEST body makes the assertion abort it (an ASSERT in a helper
  * function would only leave the helper), and a failed mdbx call must not

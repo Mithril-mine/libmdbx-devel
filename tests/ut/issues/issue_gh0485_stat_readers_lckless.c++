@@ -18,6 +18,8 @@
 #include <cstring>
 #include <string>
 
+namespace {
+
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
 #endif
@@ -120,3 +122,5 @@ TEST(issue_gh0485, stat_readers_absent_is_not_a_failure) {
   /* the defect: the informational outcome leaked into the exit code */
   EXPECT_EQ(0, rc) << "`Reader Table is absent` is informational, not a failure";
 }
+
+} // namespace

@@ -16,6 +16,8 @@
 #include <string>
 #include <vector>
 
+namespace {
+
 /* Regression for the defect load-purge-multitable-trailing-main of the verification campaign
  * (https://github.com/Mithril-mine/libmdbx-devel/issues/485):
  * `mdbx_load -p` ran mdbx_drop() on MAIN for the trailing section of every
@@ -40,7 +42,7 @@ static std::string read_file(const char *path) {
   return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
-TEST(issue_gh0485, load_purge_multitable_dump) {
+TEST(load_purge_multitable_gh0485, load_purge_multitable_dump) {
   const env_files_guard guard({"issue485_purge.mdbx", "issue485_purge_dst.mdbx"});
   const char *const dbname = "issue485_purge.mdbx";
   const char *const dstname = "issue485_purge_dst.mdbx";
@@ -93,3 +95,5 @@ TEST(issue_gh0485, load_purge_multitable_dump) {
   remove_env(dstname);
   remove_env(dbname);
 }
+
+} // namespace

@@ -25,6 +25,7 @@
 // and records that are never deleted keep the pages of the GC away from the end of the datafile.
 
 #include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -154,10 +155,7 @@ public:
 
 TEST(retired_pages_reserve_gh0605, retired_pages_get_their_record_inside_the_data) {
   const env_files_guard guard({kPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   database db;
   ASSERT_NE(nullptr, db.env());
 
@@ -185,10 +183,7 @@ TEST(retired_pages_reserve_gh0605, retired_pages_get_their_record_inside_the_dat
     database::del(txn, dbi, key_a(kMiddle + 2));
   });
 
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const usage before = usage_of(db.env());
   ASSERT_GT(before.free_pages, size_t{3}) << "free pages for the record exist inside the data";
 

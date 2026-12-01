@@ -16,15 +16,15 @@
 #include <cstdio>
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <string>
 
+namespace {
+
 TEST(u16string_length_gh0026, all) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   std::u16string s(u"abcd1234"); // 8 chars = 16 bytes
   bool ok = true;
 
@@ -67,3 +67,5 @@ TEST(u16string_length_gh0026, all) {
   std::printf("\nresult: %s\n", ok ? "SUCCESS" : "FAILURE");
   EXPECT_TRUE(ok);
 }
+
+} // namespace
