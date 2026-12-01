@@ -17,7 +17,7 @@
  * The destination is not created by this call; it belongs to another live
  * environment. The failure happens before any write, so the file must
  * survive. */
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 

@@ -15,7 +15,7 @@
 /* transaction-lifecycle stress: multi-level nested write txns with
  * mixed commit/abort at each level, plus RO reset/renew/park/unpark cycles.
  * Non-writemap so nested txns are allowed. */
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <chrono>
 #include <cstdio>

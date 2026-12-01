@@ -25,7 +25,7 @@
 // block the pages below: the commit stores the GC list anew, and the free pages above are cut off with the tail. So the
 // walk goes on, the pages move into the free slots, and the datafile shrinks.
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include <gtest/gtest.h>
 
 #include "../test-env.h++"

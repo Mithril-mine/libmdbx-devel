@@ -28,8 +28,8 @@
  * bumped so the slot wins the troika latch (writing the same meta to all
  * three slots would clash the troika). */
 
+#include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
-#include "../env-guard.h++"
 #include <gtest/gtest.h>
 
 #include <stdint.h>

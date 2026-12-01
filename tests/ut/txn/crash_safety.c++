@@ -20,7 +20,7 @@
 /// into the disabled crash_safety.crashed_child test, which dies via
 /// TerminateProcess().
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 

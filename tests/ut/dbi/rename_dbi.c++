@@ -34,7 +34,7 @@ Observed with MDBX_DEBUG=1:
         * nested: child commit succeeds, then parent commit asserts.
 */
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 

@@ -19,7 +19,7 @@
   branches and the format-corpus regressions (incl. the 32-bit
   crafted-meta-v023) are not covered there until a plain-C fallback for those
   cells is decided on; the plain-C units (the probes) keep running.
-- `tests/ut/env-guard.h++` — the `env_files_guard` RAII helper and the
+- `tests/support/env-guard.h++` — the `env_files_guard` RAII helper and the
   `env_handle_guard` / `txn_handle_guard` scoped-ownership helpers (see the
   "Test hygiene & cleanup" section below).
 - [`tests/test-timeouts.cmake`](test-timeouts.cmake) — the per-test CTest

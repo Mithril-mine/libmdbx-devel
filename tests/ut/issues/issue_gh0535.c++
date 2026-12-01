@@ -22,7 +22,7 @@
  * A library must stay silent on stderr unless a warning or an error occurs.
  */
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "../test-env.h++"
 #include <gtest/gtest.h>
 

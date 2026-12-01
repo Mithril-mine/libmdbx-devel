@@ -17,7 +17,7 @@
 /// координация через MDBX_NOSTICKYTHREADS + fork-дети. Цели: error-ветви
 /// захвата (lck-posix 63.9%, 362 блока), osal_lockfile-fallback.
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 

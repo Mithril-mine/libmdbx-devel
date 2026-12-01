@@ -22,7 +22,7 @@
  *
  * Regression: after the failed second open, a forked child probing with
  * MDBX_EXCLUSIVE|MDBX_RDONLY must still get MDBX_BUSY (locks intact). */
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
