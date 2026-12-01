@@ -17,6 +17,8 @@
 
 #include "../test-env.h++"
 
+#include "../../support/timeout-skip.h++"
+
 #include <cstring>
 
 /// SC-77 (цель ≥90%): decl_buffer хвосты — все 24 key_from* перегрузки
@@ -29,10 +31,7 @@ using buf = mdbx::buffer<>;
 } // namespace
 
 TEST(ut_buffer_clone_silo, key_from_all_overloads) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   // литеральный массив (make_reference=true по умолчанию)
   auto k_lit = buf::key_from("literal");
   EXPECT_EQ(k_lit.size(), 7u);
@@ -70,10 +69,7 @@ TEST(ut_buffer_clone_silo, key_from_all_overloads) {
 }
 
 TEST(ut_buffer_clone_silo, clone_and_silo_allocators) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   // buffer из строки: make_reference=false → собственное хранилище
   std::string src = "clone-source-payload";
   auto b1 = buf(src, /*make_reference=*/false);
@@ -95,10 +91,7 @@ TEST(ut_buffer_clone_silo, clone_and_silo_allocators) {
 }
 
 TEST(ut_buffer_clone_silo, allocation_aware_move_swap) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   // move-семантика buffer (allocation_aware_details::move)
   buf a("move-a-payload", false);
   buf b(std::move(a));
@@ -128,10 +121,7 @@ TEST(ut_buffer_clone_silo, allocation_aware_move_swap) {
 }
 
 TEST(ut_buffer_clone_silo, reference_forms_and_pointers) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   std::string src = "ref-forms-payload";
   // make_reference=true: держит указатель на исходное хранилище;
   // mutable byte_ptr()/char_ptr() требуют is_freestanding() — для
@@ -158,10 +148,7 @@ TEST(ut_buffer_clone_silo, reference_forms_and_pointers) {
 }
 
 TEST(ut_buffer_clone_silo, append_strided_sizes) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   // append_u16/u24/u32/u48/u64 по одному (SC-73 покрыл цепочку; здесь
   // каждый отдельный вызов с проверкой байтов)
   auto b = mdbx::buffer<>();
