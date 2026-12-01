@@ -7,13 +7,12 @@
 /// The software is provided "AS IS", without warranty of any kind, express or implied, including but not
 /// limited to the warranties of merchantability, fitness for a particular purpose and non infringement.
 /// In no event shall the authors or copyright holders be liable for any claim, damages or other liability,
-/// whether in an action of contract, tort or otherwise, arising from, out of or in connection with the
-/// software or the use or other dealings in the software.
+/// whether in an action of contract, tort or otherwise, arising from, out of or in connection with the software
+/// or the use or other dealings in the software.
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
 #include <stdio.h>
-#include <stdlib.h>
 
 #include "../env-guard.h++"
 #include "mdbx.h"
@@ -21,12 +20,11 @@
 
 #include "../test-env.h++"
 
-static void check(int rc, const char *op) {
-  if (rc != MDBX_SUCCESS) {
-    fprintf(stderr, "%s: %d (%s)\n", op, rc, mdbx_strerror(rc));
-    exit(1);
-  }
-}
+#include "../../support/check.h++"
+#include "../../support/scoped-env.h++"
+#include "../../support/timeout-skip.h++"
+
+namespace {
 
 static int get(MDBX_txn *txn, MDBX_dbi dbi) {
   MDBX_val key = {(void *)"k", 1};
@@ -36,31 +34,26 @@ static int get(MDBX_txn *txn, MDBX_dbi dbi) {
 
 TEST(nested_drop_abort, all) {
   const env_files_guard guard({"nested_drop_abort"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *dbfile = "nested_drop_abort";
-  MDBX_env *env;
   mdbx_env_delete(dbfile, MDBX_ENV_JUST_DELETE);
-  check(mdbx_env_create(&env), "env_create");
-  check(mdbx_env_set_maxdbs(env, 16), "set_maxdbs");
-  check(mdbx_env_open(env, dbfile, MDBX_NOSUBDIR, 0660), "env_open");
+  mdbx_tst::scoped_env env;
+  env.create_and_open(dbfile, MDBX_NOSUBDIR, 0660, 16);
 
   MDBX_txn *parent;
-  check(mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &parent), "begin parent");
+  MDBX_TST_CHECK(mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &parent), "begin parent");
 
   MDBX_dbi dbi;
-  check(mdbx_dbi_open(parent, "t", MDBX_CREATE, &dbi), "create t");
+  MDBX_TST_CHECK(mdbx_dbi_open(parent, "t", MDBX_CREATE, &dbi), "create t");
   MDBX_val key = {(void *)"k", 1};
   MDBX_val val = {(void *)"v", 1};
-  check(mdbx_put(parent, dbi, &key, &val, (MDBX_put_flags_t)0), "put");
-  check(get(parent, dbi), "get before child");
+  MDBX_TST_CHECK(mdbx_put(parent, dbi, &key, &val, (MDBX_put_flags_t)0), "put");
+  MDBX_TST_CHECK(get(parent, dbi), "get before child");
 
   MDBX_txn *child;
-  check(mdbx_txn_begin(env, parent, (MDBX_txn_flags_t)0, &child), "begin child");
-  check(mdbx_drop(child, dbi, true), "drop in child");
-  check(mdbx_txn_abort(child), "abort child");
+  MDBX_TST_CHECK(mdbx_txn_begin(env, parent, (MDBX_txn_flags_t)0, &child), "begin child");
+  MDBX_TST_CHECK(mdbx_drop(child, dbi, true), "drop in child");
+  MDBX_TST_CHECK(mdbx_txn_abort(child), "abort child");
 
   int old_rc = get(parent, dbi);
   MDBX_dbi reopened;
@@ -73,6 +66,7 @@ TEST(nested_drop_abort, all) {
   printf("reopen after child abort: %d (%s)\n", open_rc, mdbx_strerror(open_rc));
   printf("get through reopened DBI: %d (%s)\n", get_rc, mdbx_strerror(get_rc));
 
-  check(mdbx_txn_abort(parent), "abort parent");
-  check(mdbx_env_close(env), "env_close");
+  MDBX_TST_CHECK(mdbx_txn_abort(parent), "abort parent");
 }
+
+} // namespace
