@@ -20,6 +20,7 @@
  * by setting MDBX_PROBES=1 in the environment before the first probe fires
  * (a GoogleTest unit per tests/AGENTS.md §12, issue #519 stage 6). */
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include "mdbx.h"
@@ -45,10 +46,7 @@ void fire_sites(void) {
 } /* namespace */
 
 TEST(probes, bus_end_to_end) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* Activation is env-driven; the CI cell sets MDBX_PROBES=1. */
   const char *activated = getenv("MDBX_PROBES");
   ASSERT_NE(nullptr, activated) << "the probe-bus requires MDBX_PROBES=1 in the environment";

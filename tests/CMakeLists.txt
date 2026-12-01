@@ -542,23 +542,31 @@ else()
       add_ut(dbi-nested-txn SOURCE ut/dbi/dbi_nested_txn.c++)
       set_tests_properties(dbi-nested-txn PROPERTIES LABELS "ut;ut.dbi;ut.txn")
     endif()
-    add_ut(pnl SOURCE ut/details/details_pnl.c++)
-    set_tests_properties(pnl PROPERTIES LABELS "ut;ut.details;ut.gc")
+    # The details merged binaries (the t_api-surface scheme of issue #656):
+    # t_details-engines - the four pure white-box engines, t_details-meta-
+    # corpus below - the env-backed format-corpus family. The per-unit ctest
+    # entries keep their names/labels/timeouts. rkl stays standalone: the
+    # whole-binary ut.heavy rkl-full entry and its own MDBX_RKL_* env
+    # profile must not drag foreign suites into the full run; gc-store-
+    # retired stays standalone under its MDBX_ENABLE_BIGFOOT gate.
+    add_gtest_merged(t_details-engines SOURCES
+        ut/details/details_pnl.c++ ut/details/details_troika_fsm.c++
+        ut/details/details_gc_dense_solve.c++ ut/details/details_scan4seq.c++)
+    add_gtest_unit(t_details-engines pnl SUITE pnl LABELS "ut;ut.details;ut.gc")
     add_ut(rkl SOURCE ut/details/details_rkl.c++)
     set_tests_properties(rkl PROPERTIES LABELS "ut;ut.details;ut.gc")
-    add_ut(troika-fsm SOURCE ut/details/details_troika_fsm.c++)
-    set_tests_properties(troika-fsm PROPERTIES LABELS "ut;ut.details;ut.env")
-    add_ut(meta-validate-corpus SOURCE ut/details/meta_validate_corpus.c++)
-    set_tests_properties(meta-validate-corpus PROPERTIES LABELS "ut;ut.details;ut.env")
+    add_gtest_unit(t_details-engines troika-fsm SUITE troika_fsm LABELS "ut;ut.details;ut.env")
+    # The meta-corpus merged binary (the t_details-engines scheme above).
+    add_gtest_merged(t_details-meta-corpus SOURCES
+        ut/details/meta_validate_corpus.c++ ut/details/crafted_meta_v039.c++
+        ut/details/crafted_meta_v023.c++ ut/details/crafted_meta_v636.c++)
+    add_gtest_unit(t_details-meta-corpus meta-validate-corpus SUITE meta_validate_corpus LABELS "ut;ut.details;ut.env")
     # the #485 crafted-meta regression: crafted-meta-v039
-        add_ut(crafted-meta-v039 SOURCE ut/details/crafted_meta_v039.c++)
-        set_tests_properties(crafted-meta-v039 PROPERTIES LABELS "ut;ut.details;ut.cursor")
+        add_gtest_unit(t_details-meta-corpus crafted-meta-v039 SUITE crafted_meta_v039 LABELS "ut;ut.details;ut.cursor")
     # the #485 crafted-meta regression: crafted-meta-v023
-        add_ut(crafted-meta-v023 SOURCE ut/details/crafted_meta_v023.c++)
-        set_tests_properties(crafted-meta-v023 PROPERTIES LABELS "ut;ut.details;ut.env")
+        add_gtest_unit(t_details-meta-corpus crafted-meta-v023 SUITE crafted_meta_v023 LABELS "ut;ut.details;ut.env")
     # the #636 RW-leg crafted-meta regression: crafted-meta-v636
-        add_ut(crafted-meta-v636 SOURCE ut/details/crafted_meta_v636.c++)
-        set_tests_properties(crafted-meta-v636 PROPERTIES LABELS "ut;ut.details;ut.env")
+        add_gtest_unit(t_details-meta-corpus crafted-meta-v636 SUITE crafted_meta_v636 LABELS "ut;ut.details;ut.env")
     add_ut(walk-contracts SOURCE ut/api/walk_contracts.c++)
     set_tests_properties(walk-contracts PROPERTIES LABELS "ut;ut.api;ut.gc;ut.cursor")
     if(MDBX_ENABLE_BIGFOOT)
@@ -566,8 +574,7 @@ else()
       add_ut(gc-store-retired SOURCE ut/details/details_gc_store_retired.c++)
       set_tests_properties(gc-store-retired PROPERTIES LABELS "ut;ut.details;ut.gc")
     endif()
-    add_ut(gc-dense-solve SOURCE ut/details/details_gc_dense_solve.c++)
-    set_tests_properties(gc-dense-solve PROPERTIES LABELS "ut;ut.details;ut.gc")
+    add_gtest_unit(t_details-engines gc-dense-solve SUITE gc_dense_solve LABELS "ut;ut.details;ut.gc")
     set_property(TEST rkl APPEND PROPERTY
       # Routine profile: bounded stochastic scale + deterministic edge-cases
       # covers the same rkl/txl branches as the full stress at ~1.4s vs ~30s
@@ -595,12 +602,15 @@ else()
     # SIMD scan4seq differential (white-box: src/gc-scan4seq.h, extracted from
     # gc-get.c); exhaustive over all 2^16 descending lists over {1..16} plus
     # long-sequence spot checks; guards the whole SIMD family (issue #485).
-    add_ut(scan4seq SOURCE ut/details/details_scan4seq.c++)
-    set_tests_properties(scan4seq PROPERTIES LABELS "ut;ut.details;ut.gc")
+    add_gtest_unit(t_details-engines scan4seq SUITE scan4seq LABELS "ut;ut.details;ut.gc")
 
     if(MDBX_PROBES)
-      add_ut(probes SOURCE ut/details/probes.c++)
-      set_tests_properties(probes PROPERTIES LABELS "ut;ut.details")
+      # The probes merged binary (the t_details-engines scheme above):
+      # both probe units live under this same if(MDBX_PROBES) gate and the
+      # per-unit WIN32 DISABLED marks survive as the caller's properties.
+      add_gtest_merged(t_details-probes SOURCES
+          ut/details/probes.c++ ut/details/probes_ipc.c++)
+      add_gtest_unit(t_details-probes probes SUITE probes LABELS "ut;ut.details")
       if(WIN32)
         # The probe-page/IPC handshake hangs on Windows (the probe tests
         # never ran there before the probes-default change; needs a
@@ -613,8 +623,7 @@ else()
       # File-IPC round-trip: the driver writes requests to <dir>/cmd and
       # reads replies from <dir>/rep; the test creates and removes the
       # directory itself (the §4 hygiene).
-      add_ut(probes-ipc SOURCE ut/details/probes_ipc.c++)
-      set_tests_properties(probes-ipc PROPERTIES LABELS "ut;ut.details" TIMEOUT 120)
+      add_gtest_unit(t_details-probes probes-ipc SUITE probes_ipc LABELS "ut;ut.details" TIMEOUT 120)
       if(WIN32)
         set_tests_properties(probes-ipc PROPERTIES DISABLED TRUE)
       endif()
@@ -723,14 +732,20 @@ else()
             ut/api/chk-verdicts.c++ ut/api/transforms.c++)
         add_gtest_unit(t_api-surface buffers SUITE ut_buffers LABELS "ut;ut.api")
         add_ut(bunches-removal SOURCE ut/gc/bunches_removal.c++)
-        add_ut(gc-retire SOURCE ut/gc/gc-retire.c++)
-        set_tests_properties(gc-retire PROPERTIES LABELS "ut;ut.gc")
-        add_ut(gc-dense-packing SOURCE ut/gc/gc-dense-packing.c++)
-        set_tests_properties(gc-dense-packing PROPERTIES LABELS "ut;ut.gc")
-        add_ut(defrag-gc-binding SOURCE ut/gc/defrag-gc-binding.c++)
-        set_tests_properties(defrag-gc-binding PROPERTIES LABELS "ut;ut.gc")
-        add_ut(defrag-steady SOURCE ut/gc/defrag-steady.c++)
-        set_tests_properties(defrag-steady PROPERTIES LABELS "ut;ut.gc")
+        # The gc merged binaries (the t_api-surface scheme of issue #656):
+        # t_gc-reclaim - the env-backed reclaim cycles, t_gc-defrag below -
+        # the raw-C defrag runs. bunches-removal stays standalone: it
+        # carries the MDBX_PROBES compile definition (the
+        # flag-compatibility rule).
+        add_gtest_merged(t_gc-reclaim SOURCES
+            ut/gc/gc-retire.c++ ut/gc/gc-dense-packing.c++)
+        add_gtest_unit(t_gc-reclaim gc-retire SUITE ut_gc_retire LABELS "ut;ut.gc")
+        add_gtest_unit(t_gc-reclaim gc-dense-packing SUITE ut_gc_dense_packing LABELS "ut;ut.gc")
+        # The defrag merged binary (the t_gc-reclaim scheme above).
+        add_gtest_merged(t_gc-defrag SOURCES
+            ut/gc/defrag-gc-binding.c++ ut/gc/defrag-steady.c++)
+        add_gtest_unit(t_gc-defrag defrag-gc-binding SUITE ut_defrag_gc_binding LABELS "ut;ut.gc")
+        add_gtest_unit(t_gc-defrag defrag-steady SUITE ut_defrag_steady LABELS "ut;ut.gc")
         # POSIX-only: fork()/waitpid()/sys/wait.h (см. issue_gh0059 и пр.)
         if(NOT WIN32)
           add_ut(lck-contention SOURCE ut/env/lck-contention.c++)
@@ -869,24 +884,32 @@ else()
         add_gtest_unit(t_cxx-txn put-matrix SUITE ut_put_matrix LABELS "ut;ut.cxx;ut.txn;ut.dbi")
         add_gtest_unit(t_cxx-txn get-ex SUITE ut_get_ex LABELS "ut;ut.cxx;ut.txn")
         add_subdirectory(ut/issues)
-        add_subdirectory(ut/durability)
-        # The durability program (issue #564): the crash-window matrix kills a
-        # fork()-based victim at the armed probe-bus site of the commit
-        # pipeline, so the corpus is POSIX-only; the multi-actor Windows
-        # coverage stays with the mdbx_test framework's --inject-writefault
-        # smoke scenarios.
         if(NOT WIN32)
-        # The Windows-only reproducer/stress corpus (#549): the bodies gate
-        # themselves with #ifdef _WIN32 and skip elsewhere, so the non-Windows
-        # cells carry the skip evidence. The fork-based corpus above (the
-        # crash-window matrix, the dead-writer matrix, the lock-events smoke)
-        # is POSIX-only for the same reason in reverse.
-        add_ut(windows-mmap-extent SOURCE ut/durability/windows-mmap-extent.c++)
-        set_tests_properties(windows-mmap-extent PROPERTIES LABELS "ut;ut.durability")
-        add_ut(windows-lck-race SOURCE ut/durability/windows-lck-race.c++)
-        set_tests_properties(windows-lck-race PROPERTIES LABELS "ut;ut.durability")
-          add_ut(crash-windows SOURCE ut/durability/crash-windows.c++)
-          set_tests_properties(crash-windows PROPERTIES LABELS "ut;ut.durability")
+        # The Windows-only reproducer pair (#549) merged into its own
+        # platform cluster. The bodies gate themselves with #ifdef _WIN32
+        # and skip elsewhere, so the non-Windows cells carry the skip
+        # evidence; the registration stays in this same NOT WIN32 gate the
+        # two standalone registrations occupied (moving them to a Windows
+        # gate is a separate availability change, not a consolidation).
+        add_gtest_merged(t_durability-windows SOURCES
+            ut/durability/windows-mmap-extent.c++ ut/durability/windows-lck-race.c++)
+        add_gtest_unit(t_durability-windows windows-mmap-extent SUITE windows_mmap_extent LABELS "ut;ut.durability")
+        add_gtest_unit(t_durability-windows windows-lck-race SUITE windows_lck_race LABELS "ut;ut.durability")
+          # The crash-family merged binary (the t_api-surface scheme of
+          # issue #656): the fork-victim + probe-arming family shares one
+          # binary; lock-events joins it (the same fork+probe set). The
+          # dead-writer recovery pair below stays out of it: a crash/fault
+          # family must not share a binary with the plain recovery matrices.
+          add_gtest_merged(t_durability-crash SOURCES
+              ut/durability/crash-storm.c++ ut/durability/crash-windows.c++
+              ut/durability/lock-events.c++)
+          add_gtest_unit(t_durability-crash crash-storm SUITE crash_storm LABELS "ut;ut.durability")
+          if(MDBX_PROBES)
+            # APPEND: the exported MDBX_TEST_TIMEOUT_SCALE must survive (the
+            # crash-storm block of the former ut/durability/CMakeLists.txt).
+            set_property(TEST crash-storm APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
+          endif()
+          add_gtest_unit(t_durability-crash crash-windows SUITE crash_windows LABELS "ut;ut.durability")
           if(MDBX_PROBES)
             set_property(TEST crash-windows APPEND PROPERTY
               ENVIRONMENT "MDBX_PROBES=1")
@@ -894,20 +917,22 @@ else()
           # The dead-writer recovery matrix: the locking flavor is read at
           # runtime through mdbx_tst_config_locking_scheme() (issue #519
           # stage 7 - no config includes).
-          add_ut(dead-owner SOURCE ut/durability/dead-owner.c++)
-          set_tests_properties(dead-owner PROPERTIES LABELS "ut;ut.durability")
+          # The recovery merged binary (the t_durability-crash scheme
+          # above): the fork-based dead-writer matrix and the lck
+          # deprivation - no probe arming, kept out of the crash family.
+          add_gtest_merged(t_durability-recovery SOURCES
+              ut/durability/dead-owner.c++ ut/durability/lck-less.c++)
+          add_gtest_unit(t_durability-recovery dead-owner SUITE dead_owner LABELS "ut;ut.durability")
           # The lck-less read-only guarantees matrix (#564 cluster E1, the
           # #401 documented state): POSIX-only (the chmod(2) technique on the
           # lck file), root-gated in the test body.
-          add_ut(lck-less SOURCE ut/durability/lck-less.c++)
-          set_tests_properties(lck-less PROPERTIES LABELS "ut;ut.durability")
+          add_gtest_unit(t_durability-recovery lck-less SUITE lck_less LABELS "ut;ut.durability")
           # The lock-events smoke (the #562 follow-up): the call-time ordering
           # capture of the write-lock lifecycle via the ipclock_* probe sites,
           # with the same fork-based multi-process choreography; the probe
           # availability is read at runtime (mdbx_tst_probes_active(), the
           # ENVIRONMENT below activates the registry).
-          add_ut(lock-events SOURCE ut/durability/lock-events.c++)
-          set_tests_properties(lock-events PROPERTIES LABELS "ut;ut.durability")
+          add_gtest_unit(t_durability-crash lock-events SUITE lock_events LABELS "ut;ut.durability")
           if(MDBX_PROBES)
             set_property(TEST lock-events APPEND PROPERTY
               ENVIRONMENT "MDBX_PROBES=1")
@@ -942,8 +967,12 @@ else()
     # not the pre-fix 3 (EXIT_FAILURE_MDBX); the clean run of the same database
     # is the negative control (usage errors also exit 5). fork+exec of the
     # tool binary, so it requires both UNIX and the tools.
-    add_ut(chk-exit SOURCE ut/tools/chk-exit.c++)
-    set_tests_properties(chk-exit PROPERTIES LABELS "ut;ut.tools")
+    # The tools-CLI merged binary (the t_api-surface scheme of issue
+    # #656): both units fork+exec external tool binaries identified purely
+    # by environment variables, so the per-entry distinction holds.
+    add_gtest_merged(t_tools-cli SOURCES
+        ut/tools/chk-exit.c++ ut/tools/roundtrip-fuzz.c++)
+    add_gtest_unit(t_tools-cli chk-exit SUITE chk_exit LABELS "ut;ut.tools")
     set_property(TEST chk-exit APPEND PROPERTY ENVIRONMENT "MDBX_TOOL_CHK=$<TARGET_FILE:mdbx_chk>")
 
     # The deterministic dump/load/copy round-trip family (#552, SC-97): a
@@ -951,9 +980,12 @@ else()
     # databases, with the dump->load leg through real stdin/stdout pipes where
     # load-nul-byte-silent-truncation lived. POSIX-only (pipes and fork); the
     # tools are passed to the test via the environment, the gh0485 pattern.
-    add_ut(roundtrip-fuzz SOURCE ut/tools/roundtrip-fuzz.c++)
-    set_tests_properties(roundtrip-fuzz PROPERTIES LABELS "ut;ut.tools"
-                         ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>;MDBX_TOOL_COPY=$<TARGET_FILE:mdbx_copy>")
+    add_gtest_unit(t_tools-cli roundtrip-fuzz SUITE roundtrip_fuzz LABELS "ut;ut.tools")
+    # APPEND (not the parent's ENVIRONMENT overwriting set): the tool paths
+    # join the ASAN options and the timeout-scale factor add_gtest_unit
+    # appended, instead of dropping them.
+    set_property(TEST roundtrip-fuzz APPEND PROPERTY
+      ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>;MDBX_TOOL_COPY=$<TARGET_FILE:mdbx_copy>")
   endif()
 
   # MDBX_ATTRIBUTE_NO_SANITIZE_ADDRESS must pick a compiler-specific spelling
