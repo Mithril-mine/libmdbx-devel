@@ -18,6 +18,10 @@
 
 #include "../test-env.h++"
 
+#include "../../support/timeout-skip.h++"
+
+namespace {
+
 /// SC-68 (test-coverage-gaps.md): редкие жизненные циклы C++ RAII-обёрток —
 /// moved-from состояния, abort/commit в необычном порядке, cursor при
 /// закрытой транзакции. Покрывает ветви impl_env (51%), decl_env (25%),
@@ -25,10 +29,7 @@
 
 TEST(ut_raii_lifecycles, txn_abort_then_restart) {
   const env_files_guard guard({"test-gap-cxx-raii", "test-gap-cxx-raii-cur", "test-gap-cxx-raii-move"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-gap-cxx-raii";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
@@ -62,10 +63,7 @@ TEST(ut_raii_lifecycles, txn_abort_then_restart) {
 
 TEST(ut_raii_lifecycles, env_move_and_scope) {
   const env_files_guard guard({"test-gap-cxx-raii", "test-gap-cxx-raii-cur", "test-gap-cxx-raii-move"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-gap-cxx-raii-move";
   mdbx::env::remove(testdb);
   mdbx::env_managed env_first(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
@@ -93,10 +91,7 @@ TEST(ut_raii_lifecycles, env_move_and_scope) {
 
 TEST(ut_raii_lifecycles, cursor_outlives_txn_bounds) {
   const env_files_guard guard({"test-gap-cxx-raii", "test-gap-cxx-raii-cur", "test-gap-cxx-raii-move"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-gap-cxx-raii-cur";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
@@ -127,3 +122,5 @@ TEST(ut_raii_lifecycles, cursor_outlives_txn_bounds) {
     txn.abort();
   }
 }
+
+} // namespace

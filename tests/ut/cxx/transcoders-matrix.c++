@@ -18,13 +18,14 @@
 
 #include "../test-env.h++"
 
+#include "../../support/timeout-skip.h++"
+
+namespace {
+
 /// SC-63: decl_transcoders — полное покрытие типов C++ (buffer/slice round-trip).
 TEST(ut_transcoders_matrix, pod_and_views_roundtrip) {
   const env_files_guard guard({"test-gap-transcoders-err"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const uint64_t u64 = 0x1122334455667788ull;
   const uint32_t u32 = 0xdeadbeefu;
   const uint16_t u16 = 0xbeefu;
@@ -60,10 +61,7 @@ TEST(ut_transcoders_matrix, pod_and_views_roundtrip) {
 }
 
 TEST(ut_transcoders_matrix, envisage_result_length_64bit_safe) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* A slice of the maximal allowed length is enough to expose a 32-bit
    * wrap of the estimate arithmetic, both by the multiplier (Base58) and
    * by the wrapping addition (a small wrap_width). The slice's memory is
@@ -89,10 +87,7 @@ TEST(ut_transcoders_matrix, envisage_result_length_64bit_safe) {
 
 TEST(ut_transcoders_matrix, string_and_vector_modalities) {
   const env_files_guard guard({"test-gap-transcoders-err"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string str = "hello transcoder";
   mdbx::buffer from_str(mdbx::slice(str), /*make_reference=*/false);
   EXPECT_EQ(from_str.size(), str.size());
@@ -108,10 +103,7 @@ TEST(ut_transcoders_matrix, string_and_vector_modalities) {
 /// SC-64: decl_core — исключения ↔ коды C API.
 TEST(ut_transcoders_matrix, error_mapping) {
   const env_files_guard guard({"test-gap-transcoders-err"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-gap-transcoders-err";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
@@ -134,3 +126,5 @@ TEST(ut_transcoders_matrix, error_mapping) {
     txn.abort();
   }
 }
+
+} // namespace

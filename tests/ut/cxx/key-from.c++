@@ -17,6 +17,8 @@
 
 #include "../test-env.h++"
 
+#include "../../support/timeout-skip.h++"
+
 #include <cstring>
 
 /// SC-73 (цель ≥90%): C++ decl_transcoders/decl_buffer — key_from*
@@ -55,10 +57,7 @@ struct counter_producer {
 } // namespace
 
 TEST(ut_key_from, key_from_numeric_all) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   // u32/i32/u64/i64: ключ — big-endian представление
   auto ku32 = mdbx::buffer<>::key_from_u32(0x11223344u);
   EXPECT_EQ(ku32.size(), 4u);
@@ -102,10 +101,7 @@ TEST(ut_key_from, key_from_numeric_all) {
 }
 
 TEST(ut_key_from, append_u8_to_u64) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::buffer<> b;
   b.append_u8(0x11)
       .append_u16(0x2222)
@@ -119,10 +115,7 @@ TEST(ut_key_from, append_u8_to_u64) {
 }
 
 TEST(ut_key_from, append_producer_concepts) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   // ImmutableByteProducer
   pattern_producer imm{100, 'x'};
   mdbx::buffer<> b1;
@@ -155,10 +148,7 @@ TEST(ut_key_from, append_producer_concepts) {
 }
 
 TEST(ut_key_from, freestanding_reference) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   // buffer из строки: make_reference=true → reference (in-place если возможно)
   std::string src = "reference-test";
   auto ref = mdbx::buffer<>::key_from(src, /*make_reference=*/true);

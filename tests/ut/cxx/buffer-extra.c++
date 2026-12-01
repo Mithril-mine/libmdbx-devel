@@ -17,6 +17,8 @@
 
 #include "../test-env.h++"
 
+#include "../../support/timeout-skip.h++"
+
 namespace {
 /* An allocator whose copy constructor throws, to probe the conditional
  * noexcept of the allocator-aware constructions. */
@@ -39,10 +41,7 @@ bool operator!=(const throwing_copy_allocator<A> &, const throwing_copy_allocato
 } // namespace
 
 TEST(ut_buffer_extra, modality_transitions) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   using buffer = mdbx::buffer<>;
 
   buffer empty;
@@ -76,10 +75,7 @@ TEST(ut_buffer_extra, modality_transitions) {
 }
 
 TEST(ut_buffer_extra, clear_and_reserve_and_assign_reference_validation) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::buffer<> b(mdbx::slice("Hello"), mdbx::default_allocator());
   ASSERT_EQ(b.size(), 5u);
   /* clear_and_reserve(): an oversize capacity and an inverted headroom
@@ -100,10 +96,7 @@ TEST(ut_buffer_extra, clear_and_reserve_and_assign_reference_validation) {
 }
 
 TEST(ut_buffer_extra, buffer_pair_spec_alloc_noexcept) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   /* The allocator-aware constructor is noexcept exactly when copying the
    * allocator cannot throw. */
   using default_pair = mdbx::buffer_pair_spec<mdbx::default_allocator, mdbx::default_capacity_policy>;
@@ -117,10 +110,7 @@ TEST(ut_buffer_extra, buffer_pair_spec_alloc_noexcept) {
 }
 
 TEST(ut_buffer_extra, stl_members) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::buffer<> buf;
   EXPECT_EQ(buf.size(), 0u);
   buf.reserve(64);
@@ -147,10 +137,7 @@ TEST(ut_buffer_extra, stl_members) {
 }
 
 TEST(ut_buffer_extra, self_append_and_add_header) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::slice abc_payload("abc");
   mdbx::buffer<> buf(abc_payload, /*make_reference=*/false);
   const mdbx::slice view = buf;
