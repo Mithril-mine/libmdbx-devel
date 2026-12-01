@@ -16,7 +16,7 @@
  * u16 flags, u16 height, u32 dupfix_size, then pgno_t root. The offset is
  * provided by the testing API (mdbx_tst_tree_offset_root()), computed from
  * the live definition - see tests/AGENTS.md §8 and issue #519 stage 3. */
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include <gtest/gtest.h>
 
 #include "../test-env.h++"

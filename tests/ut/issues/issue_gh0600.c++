@@ -30,7 +30,7 @@
 // The layouts reach these states at every page size tried (256 bytes to 64 KiB): values of pagesize/22 or pagesize/11
 // bytes, every second record deleted.
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include <gtest/gtest.h>
 
 #include <cstdint>

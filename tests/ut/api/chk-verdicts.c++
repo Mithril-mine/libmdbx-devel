@@ -15,8 +15,8 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
-#include "../env-guard.h++"
 
 #include <atomic>
 #include <chrono>

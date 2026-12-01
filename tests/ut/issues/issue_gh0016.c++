@@ -14,7 +14,7 @@
 
 /* rthc_lckless.c — rthc_thread_dtor() dereferences a null lck_mmap.lck for any
  * lck-less environment registered in the same process. */
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 

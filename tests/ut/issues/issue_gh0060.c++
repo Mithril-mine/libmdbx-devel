@@ -20,7 +20,7 @@
  *     close()/abort() from implicitly-noexcept context, so an error there
  *     (e.g. MDBX_THREAD_MISMATCH from mdbx_txn_abort() on a foreign thread)
  *     ended the process with std::terminate instead of being recoverable. */
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <cstdio>
 #include <gtest/gtest.h>

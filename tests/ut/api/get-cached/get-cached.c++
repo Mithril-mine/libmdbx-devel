@@ -11,7 +11,7 @@
 /// software or the use or other dealings in the software.
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2015-2026
-#include "../../env-guard.h++"
+#include "../../../support/env-guard.h++"
 #include "../../probe-ctl.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>

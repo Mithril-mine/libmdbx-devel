@@ -37,7 +37,7 @@
 #include <windows.h>
 #endif /* _WIN32 */
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include <gtest/gtest.h>
 
 #include <cassert>

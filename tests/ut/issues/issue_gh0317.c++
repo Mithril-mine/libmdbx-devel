@@ -31,7 +31,7 @@
 // POSIX-only: the cases use fork(), file permissions and alarm() to bound a hung open. Every case fails
 // within a bounded time on the unfixed code, so a regression fails the test instead of hanging the CI cell.
 
-#include "../env-guard.h++"
+#include "../../support/env-guard.h++"
 #include "../test-env.h++"
 #include <gtest/gtest.h>
 
