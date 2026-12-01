@@ -270,8 +270,10 @@ Sanitizer env defaults: `ASAN_OPTIONS=log_path=asan.log:poison_history_size=42`,
 - The single registration helper is `add_ut(name, SOURCE, ...)` — a thin
   wrapper over `add_gtest` with `PREFIX t_` (cmake/testing.cmake): it builds
   the `t_<name>` target and registers the CTest entry named `<name>`, a bare
-  slug in kebab-case, e.g. target `t_weak-checkpoint-open-gh0182` → ctest
-  `weak-checkpoint-open-gh0182`. The former `add_simple_test`/`add_extra_test`
+  slug in kebab-case, e.g. target `t_open-stderr-quiet-gh0535` → ctest
+  `open-stderr-quiet-gh0535`. The units merged into a cluster (issue #656)
+  share the cluster's `t_issues-*`/`t_<area>-*` target, while the CTest
+  entries keep their slugs. The former `add_simple_test`/`add_extra_test`
   helpers (the `te_`/`extra_`/`ut_` target prefixes) are removed.
 - Registered unit tests — `tests/ut/<area>/` (areas: `api`, `cursor`, `cxx`,
   `dbi`, `details`, `env`, `gc`, `txn`, `issues`), e.g. `upsert-alldups`,

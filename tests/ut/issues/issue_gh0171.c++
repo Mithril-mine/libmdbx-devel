@@ -12,7 +12,6 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h"
 /* The deadlines scale through the shared mdbx_tst_scaled_wait_seconds()
  * (tests/ut/test-env.h++, included below, which also provides the
@@ -20,6 +19,8 @@
  * caveat handled in one place). */
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cerrno>
@@ -80,10 +81,7 @@ void fill_source(MDBX_env *env, size_t approx_bytes) {
 
 TEST(compacting_copy_hang_gh0171, compacting_copy_to_stalled_pipe_does_not_hang) {
   const env_files_guard guard({"issue171-src.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue171-src.mdbx";
   std::remove(testdb.c_str());
   std::remove((testdb + "-lck").c_str());

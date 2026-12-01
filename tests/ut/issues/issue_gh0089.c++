@@ -12,15 +12,18 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -37,10 +40,7 @@
 
 TEST(checkpoint_keeps_handle_gh0089, checkpoint_badtxn_keeps_handle) {
   const env_files_guard guard({"issue89.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue89.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -67,3 +67,5 @@ TEST(checkpoint_keeps_handle_gh0089, checkpoint_badtxn_keeps_handle) {
   env.close();
   mdbx::env::remove(testdb);
 }
+
+} // namespace

@@ -16,15 +16,15 @@
 #include <cstdio>
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <utility>
 
+namespace {
+
 TEST(buffer_move_assign_gh0024, all) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char payload[] = "external-payload";
   mdbx::default_buffer ref(mdbx::slice(payload), /*make_reference=*/true);
   mdbx::default_buffer dst;
@@ -33,3 +33,5 @@ TEST(buffer_move_assign_gh0024, all) {
   EXPECT_EQ(dst.length(), sizeof(payload) - 1);
   std::printf("moved: %zu bytes\n", dst.length());
 }
+
+} // namespace

@@ -12,15 +12,18 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -49,10 +52,7 @@ static std::string dump_all(mdbx::txn &txn, mdbx::map_handle map) {
 
 TEST(erase_literal_overload_gh0090, erase_literal_binds_to_key_not_bool) {
   const env_files_guard guard({"issue90.mdbx", "issue90b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue90.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -105,10 +105,7 @@ static void fill_map(mdbx::txn &txn, mdbx::map_handle map) {
 
 TEST(erase_literal_overload_gh0090, erase_c_string_key_and_slice_value) {
   const env_files_guard guard({"issue90.mdbx", "issue90b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue90b.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -147,3 +144,5 @@ TEST(erase_literal_overload_gh0090, erase_c_string_key_and_slice_value) {
   env.close();
   mdbx::env::remove(testdb);
 }
+
+} // namespace

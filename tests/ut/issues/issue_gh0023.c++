@@ -12,19 +12,19 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <cstdio>
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
+
+namespace {
 
 TEST(try_insert_bool_gh0023, all) {
   const env_files_guard guard({"try_insert_bool_gh0023"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::path testdb = "try_insert_bool_gh0023";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
@@ -40,3 +40,5 @@ TEST(try_insert_bool_gh0023, all) {
   env.close();
   mdbx::env::remove(testdb);
 }
+
+} // namespace

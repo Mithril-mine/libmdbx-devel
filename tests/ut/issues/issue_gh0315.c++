@@ -13,9 +13,10 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "../../support/env-guard.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 #include "tool_runner.h"
 
@@ -241,28 +242,19 @@ struct child_var_scope {
 
 TEST(geometry_mapping_gh0315, geometry_keeps_mapping_of_read_txn_in_calling_thread) {
   const env_files_guard guard({"issue315-read.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   resize_under_read_txn("issue315-read.mdbx", false);
 }
 
 TEST(geometry_mapping_gh0315, geometry_keeps_mapping_of_parked_read_txn) {
   const env_files_guard guard({"issue315-parked.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   resize_under_read_txn("issue315-parked.mdbx", true);
 }
 
 TEST(geometry_mapping_gh0315, geometry_keeps_mapping_of_write_txn_in_calling_thread) {
   const env_files_guard guard({"issue315-write.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   MDBX_env *env = nullptr;
   env_handle_guard env_owner(&env);
   ASSERT_NO_FATAL_FAILURE(open_env("issue315-write.mdbx", kUpper, &env));
@@ -290,10 +282,7 @@ TEST(geometry_mapping_gh0315, geometry_keeps_mapping_of_write_txn_in_calling_thr
  * the used size, without moving the mapping base and without harming the data. */
 TEST(geometry_mapping_gh0315, commit_shrinks_file) {
   const env_files_guard guard({"issue315-shrink.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   MDBX_env *env = nullptr;
   env_handle_guard env_owner(&env);
   ASSERT_NO_FATAL_FAILURE(open_env_fine("issue315-shrink.mdbx", kUpper, &env));
@@ -346,10 +335,7 @@ TEST(geometry_mapping_gh0315, commit_shrinks_file) {
  * Windows, where the parked reader holds the remap-lock shared), and the parked reader survives on POSIX. */
 TEST(geometry_mapping_gh0315, commit_shrink_with_parked_reader) {
   const env_files_guard guard({"issue315-shrink-parked.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   MDBX_env *env = nullptr;
   env_handle_guard env_owner(&env);
   ASSERT_NO_FATAL_FAILURE(open_env_fine("issue315-shrink-parked.mdbx", kUpper, &env));
@@ -427,10 +413,7 @@ TEST(geometry_mapping_gh0315, DISABLED_grow_database) {
 
 TEST(geometry_mapping_gh0315, warmup_stays_within_mapping) {
   const env_files_guard guard({kGrowPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   MDBX_env *env = nullptr;
   env_handle_guard env_owner(&env);
   ASSERT_NO_FATAL_FAILURE(open_env(kGrowPath, kUpper, &env));

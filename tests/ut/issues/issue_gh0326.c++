@@ -17,12 +17,12 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
-#include "../../support/env-guard.h++"
-
 #include <cstdio>
 #include <cstring>
 #include <string>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../probe-ctl.h++"
 #include "../test-env.h++"
 
@@ -60,10 +60,7 @@ void must_put(MDBX_txn *txn, MDBX_dbi dbi, const char *key, const char *value) {
 }
 
 TEST(nested_fail_cursors_gh0326, failed_nested_commit_restores_parent_cursors) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0326.mdbx";
   const env_files_guard guard({db.c_str()});
   env_ptr env;

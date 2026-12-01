@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
@@ -23,6 +24,8 @@
 #include <cstring>
 #include <fstream>
 #include <vector>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -159,10 +162,7 @@ static constexpr size_t shallow_item_count = 5;
 TEST(estimate_zero_pages_gh0075, zero_leaf_pages_rejected) {
   const env_files_guard guard(
       {"issue75-leaf.mdbx", "issue75-height.mdbx", "issue75-branch.mdbx", "issue75-branchspur.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue75-leaf.mdbx";
   ASSERT_TRUE(create_base_db(testdb, tall_item_count));
   ASSERT_TRUE(patch_main_field(testdb, tree_leaf_pages_off, [](uint8_t *p) { write_u32_le(p, 0); }));
@@ -173,10 +173,7 @@ TEST(estimate_zero_pages_gh0075, zero_leaf_pages_rejected) {
 TEST(estimate_zero_pages_gh0075, zero_height_with_valid_root_rejected) {
   const env_files_guard guard(
       {"issue75-leaf.mdbx", "issue75-height.mdbx", "issue75-branch.mdbx", "issue75-branchspur.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue75-height.mdbx";
   ASSERT_TRUE(create_base_db(testdb, tall_item_count));
   ASSERT_TRUE(patch_main_field(testdb, tree_height_off, [](uint8_t *p) { write_u16_le(p, 0); }));
@@ -187,10 +184,7 @@ TEST(estimate_zero_pages_gh0075, zero_height_with_valid_root_rejected) {
 TEST(estimate_zero_pages_gh0075, zero_branch_pages_tall_tree_rejected) {
   const env_files_guard guard(
       {"issue75-leaf.mdbx", "issue75-height.mdbx", "issue75-branch.mdbx", "issue75-branchspur.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue75-branch.mdbx";
   ASSERT_TRUE(create_base_db(testdb, tall_item_count));
   ASSERT_TRUE(patch_main_field(testdb, tree_branch_pages_off, [](uint8_t *p) { write_u32_le(p, 0); }));
@@ -201,13 +195,12 @@ TEST(estimate_zero_pages_gh0075, zero_branch_pages_tall_tree_rejected) {
 TEST(estimate_zero_pages_gh0075, spurious_branch_pages_shallow_tree_rejected) {
   const env_files_guard guard(
       {"issue75-leaf.mdbx", "issue75-height.mdbx", "issue75-branch.mdbx", "issue75-branchspur.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue75-branchspur.mdbx";
   ASSERT_TRUE(create_base_db(testdb, shallow_item_count));
   ASSERT_TRUE(patch_main_field(testdb, tree_branch_pages_off, [](uint8_t *p) { write_u32_le(p, 1); }));
   open_expect_corrupted(testdb, "a single-leaf tree with branch pages must be rejected");
   mdbx::env::remove(testdb);
 }
+
+} // namespace

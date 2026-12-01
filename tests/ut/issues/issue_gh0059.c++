@@ -22,50 +22,62 @@
  *
  * Regression: after the failed second open, a forked child probing with
  * MDBX_EXCLUSIVE|MDBX_RDONLY must still get MDBX_BUSY (locks intact). */
-#include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define CHK(expr)                                                                                                      \
-  do {                                                                                                                 \
-    int err_ = (expr);                                                                                                 \
-    if (err_ != MDBX_SUCCESS) {                                                                                        \
-      fprintf(stderr, "%s:%d: %s -> %s (%d)\n", __FILE__, __LINE__, #expr, mdbx_strerror(err_), err_);                 \
-      exit(2);                                                                                                         \
-    }                                                                                                                  \
-  } while (0)
+namespace {
 
-static void mkdb(const char *path) {
+static bool mkdb(const char *path) {
   MDBX_env *env = NULL;
-  CHK(mdbx_env_create(&env));
+  if (!mdbx_tst_expect_ok(mdbx_env_create(&env), "mdbx_env_create"))
+    return false;
   mdbx_env_set_geometry(env, -1, -1, 16 << 20, -1, -1, -1);
-  CHK(mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644));
+  if (!mdbx_tst_expect_ok(mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644), "mdbx_env_open")) {
+    mdbx_env_close(env);
+    return false;
+  }
   MDBX_txn *txn = NULL;
-  CHK(mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &txn));
+  if (!mdbx_tst_expect_ok(mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &txn), "mdbx_txn_begin")) {
+    mdbx_env_close(env);
+    return false;
+  }
   MDBX_dbi dbi;
-  CHK(mdbx_dbi_open(txn, NULL, (MDBX_db_flags_t)0, &dbi));
+  if (!mdbx_tst_expect_ok(mdbx_dbi_open(txn, NULL, (MDBX_db_flags_t)0, &dbi), "mdbx_dbi_open")) {
+    /* abort BEFORE the close: the write txn is the basal txn, the close
+     * destroys it - the reverse order would use the freed handle */
+    mdbx_txn_abort(txn);
+    mdbx_env_close(env);
+    return false;
+  }
   MDBX_val key = {.iov_base = (void *)"k", .iov_len = 1};
   MDBX_val value = {.iov_base = (void *)"v", .iov_len = 1};
-  CHK(mdbx_put(txn, dbi, &key, &value, (MDBX_put_flags_t)0));
-  CHK(mdbx_txn_commit(txn));
+  if (!mdbx_tst_expect_ok(mdbx_put(txn, dbi, &key, &value, (MDBX_put_flags_t)0), "mdbx_put")) {
+    mdbx_txn_abort(txn);
+    mdbx_env_close(env);
+    return false;
+  }
+  if (!mdbx_tst_expect_ok(mdbx_txn_commit(txn), "mdbx_txn_commit")) {
+    mdbx_env_close(env);
+    return false;
+  }
   mdbx_env_close(env);
+  return true;
 }
 
 TEST(second_open_locks_gh0059, failed_second_open_must_not_drop_first_handle_locks) {
   const env_files_guard guard({"issue_gh59"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *dir = "issue_gh59";
   char db[512], lck[600];
   snprintf(db, sizeof(db), "%s/env.db", dir);
@@ -79,17 +91,17 @@ TEST(second_open_locks_gh0059, failed_second_open_must_not_drop_first_handle_loc
     FAIL();
     return;
   }
-  mkdb(db);
+  ASSERT_TRUE(mkdb(db)) << "mkdb(db)";
 
   /* the live handle */
   MDBX_env *first = NULL;
-  CHK(mdbx_env_create(&first));
-  CHK(mdbx_env_open(first, db, MDBX_NOSUBDIR, 0644));
+  MDBX_TST_CHECK(mdbx_env_create(&first), "mdbx_env_create(first)");
+  MDBX_TST_CHECK(mdbx_env_open(first, db, MDBX_NOSUBDIR, 0644), "mdbx_env_open(first)");
 
   /* a second in-process open fails (BUSY on classic-fcntl, EAGAIN with OFD
    * locks) and must not disturb the first handle's locks */
   MDBX_env *second = NULL;
-  CHK(mdbx_env_create(&second));
+  MDBX_TST_CHECK(mdbx_env_create(&second), "mdbx_env_create(second)");
   int rc2 = mdbx_env_open(second, db, MDBX_NOSUBDIR, 0644);
   printf("second in-process open: %s (%d)\n", mdbx_strerror(rc2), rc2);
   EXPECT_NE(rc2, MDBX_SUCCESS);
@@ -132,3 +144,5 @@ TEST(second_open_locks_gh0059, failed_second_open_must_not_drop_first_handle_loc
   rmdir(dir);
   printf("RESULT: locks intact\n");
 }
+
+} // namespace

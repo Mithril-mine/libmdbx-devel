@@ -1,78 +1,188 @@
+# The issues corpus merged clusters (stage-4 of issue #656): the thematic
+# t_issues-* binaries built by add_gtest_merged(), the per-unit ctest entries
+# registered by add_gtest_unit() with --gtest_filter=<suite>.* keeping the
+# names, labels, manifest timeouts and the Windows ut-dlls fixture. The SUITE
+# argument states the gtest suite of the unit (the files that shared four
+# suite names renamed their suites to their slugs). The twelve standalone
+# units below keep their registration shapes: the compile-definition and
+# linkage specials, the self-exec children, and the unique-gate units -
+# merging them would break the flag-compatibility, linkage or platform rules
+# of the consolidation.
+
 # The primary corpus: unconditional tests in the strict issue-number order.
-add_ut(nested-spill-abort-gh0010 SOURCE "issue_gh0010.c++" LABELS "ut;ut.issues")
-add_ut(txn-lifecycle-stress-gh0011 SOURCE "issue_gh0011.c++" LABELS "ut;ut.issues")
-add_ut(subtree-root-corrupt-gh0017 SOURCE "issue_gh0017.c++" LABELS "ut;ut.issues")
-add_ut(try-insert-bool-gh0023 SOURCE "issue_gh0023.c++" LABELS "ut;ut.issues")
-add_ut(buffer-move-assign-gh0024 SOURCE "issue_gh0024.c++" LABELS "ut;ut.issues")
-add_ut(buffer-empty-append-gh0025 SOURCE "issue_gh0025.c++" LABELS "ut;ut.issues")
-add_ut(u16string-length-gh0026 SOURCE "issue_gh0026.c++" LABELS "ut;ut.issues")
-add_ut(safe-middle-overflow-gh0028 SOURCE "issue_gh0028.c++" LABELS "ut;ut.issues")
-add_ut(validation-flag-roundtrip-gh0030 SOURCE "issue_gh0030.c++" LABELS "ut;ut.issues")
-add_ut(distribute-invalid-args-gh0033 SOURCE "issue_gh0033.c++" LABELS "ut;ut.issues")
-add_ut(replace-alias-cursor-gh0056 SOURCE "issue_gh0056.c++" LABELS "ut;ut.issues")
-add_ut(node-offset-upper-gh0057 SOURCE "issue_gh0057.c++" LABELS "ut;ut.issues")
-add_ut(managed-dtor-lifetime-gh0060 SOURCE "issue_gh0060.c++" LABELS "ut;ut.issues")
-add_ut(tree-height-bounds-gh0063 SOURCE "issue_gh0063.c++" LABELS "ut;ut.issues")
-add_ut(empty-commit-noop-gh0064 SOURCE "issue_gh0064.c++" LABELS "ut;ut.issues")
-add_ut(writemap-nosync-flush-gh0065 SOURCE "issue_gh0065.c++" LABELS "ut;ut.issues")
-add_ut(append-positioning-gh0066 SOURCE "issue_gh0066.c++" LABELS "ut;ut.issues")
-add_ut(count-legacy-size-gh0068 SOURCE "issue_gh0068.c++" LABELS "ut;ut.issues")
-add_ut(gc-handle-guard-gh0069 SOURCE "issue_gh0069.c++" LABELS "ut;ut.issues")
-add_ut(zero-element-size-gh0073 SOURCE "issue_gh0073.c++" LABELS "ut;ut.issues")
-add_ut(cyclic-branch-drop-gh0074 SOURCE "issue_gh0074.c++" LABELS "ut;ut.issues")
-add_ut(estimate-zero-pages-gh0075 SOURCE "issue_gh0075.c++" LABELS "ut;ut.issues")
-add_ut(txn-slicing-gh0077 SOURCE "issue_gh0077.c++" LABELS "ut;ut.issues")
-add_ut(buffer-assign-noexcept-gh0078 SOURCE "issue_gh0078.c++" LABELS "ut;ut.issues")
-add_ut(rdt-length-clamp-gh0079 SOURCE "issue_gh0079.c++" LABELS "ut;ut.issues")
-add_ut(defrag-shared-page-gh0082 SOURCE "issue_gh0082.c++" LABELS "ut;ut.issues")
-add_ut(gc-duplicate-page-gh0083 SOURCE "issue_gh0083.c++" LABELS "ut;ut.issues")
-add_ut(dup-cursor-fulldepth-gh0084 SOURCE "issue_gh0084.c++" LABELS "ut;ut.issues")
-add_ut(deepness-clamp-gh0085 SOURCE "issue_gh0085.c++" LABELS "ut;ut.issues")
-add_ut(estimate-distance-sign-gh0086 SOURCE "issue_gh0086.c++" LABELS "ut;ut.issues")
-add_ut(json-int-zero-gh0087 SOURCE "issue_gh0087.c++" LABELS "ut;ut.issues")
-add_ut(gc-info-visitor-gh0088 SOURCE "issue_gh0088.c++" LABELS "ut;ut.issues")
-add_ut(checkpoint-keeps-handle-gh0089 SOURCE "issue_gh0089.c++" LABELS "ut;ut.issues")
-add_ut(erase-literal-overload-gh0090 SOURCE "issue_gh0090.c++" LABELS "ut;ut.issues")
-add_ut(nested-child-refusal-gh0092 SOURCE "issue_gh0092.c++" LABELS "ut;ut.issues")
-add_ut(chk-tables-reset-gh0093 SOURCE "issue_gh0093.c++" LABELS "ut;ut.issues")
-add_ut(buffer-self-storage-gh0094 SOURCE "issue_gh0094.c++" LABELS "ut;ut.issues")
-add_ut(backlog-error-message-gh0096 SOURCE "issue_gh0096.c++" LABELS "ut;ut.issues")
-add_ut(txn-read-contract-gh0097 SOURCE "issue_gh0097.c++" LABELS "ut;ut.issues")
-add_ut(lookup-scan-results-gh0098 SOURCE "issue_gh0098.c++" LABELS "ut;ut.issues")
-add_ut(buffer-alloc-contract-gh0099 SOURCE "issue_gh0099.c++" LABELS "ut;ut.issues")
-add_ut(templates-compile-gh0100 SOURCE "issue_gh0100.c++" LABELS "ut;ut.issues")
-add_ut(overload-resolution-gh0101 SOURCE "issue_gh0101.c++" LABELS "ut;ut.issues")
-add_ut(non-error-results-gh0102 SOURCE "issue_gh0102.c++" LABELS "ut;ut.issues")
-add_ut(nested-rollback-gh0103 SOURCE "issue_gh0103.c++" LABELS "ut;ut.issues")
-add_ut(txn-park-gh0104 SOURCE "issue_gh0104.c++" LABELS "ut;ut.issues")
-add_ut(txn-park-clone2-gh0104 SOURCE "issue_gh0104_clone2.c++" LABELS "ut;ut.issues")
-add_ut(dbi-rename-stale-gh0106 SOURCE "issue_gh0106.c++" LABELS "ut;ut.issues")
-add_ut(stat-summary-scan-gh0108 SOURCE "issue_gh0108.c++" LABELS "ut;ut.issues")
-add_ut(copy-dest-safety-gh0112 SOURCE "issue_gh0112.c++" LABELS "ut;ut.issues")
-add_ut(warmup-gc-limit-gh0114 SOURCE "issue_gh0114.c++" LABELS "ut;ut.issues")
-add_ut(nofmt-log-truncation-gh0116 SOURCE "issue_gh0116.c++" LABELS "ut;ut.issues")
-add_ut(writemap-dirty-counters-gh0117 SOURCE "issue_gh0117.c++" LABELS "ut;ut.issues")
-add_ut(resize-with-reader-gh0154 SOURCE "issue_gh0154.c++" LABELS "ut;ut.issues")
-add_ut(shrink-retry-option-gh0170 SOURCE "issue_gh0170.c++" LABELS "ut;ut.issues")
-add_ut(deferred-shrink-converge-gh0173 SOURCE "issue_gh0173.c++" LABELS "ut;ut.issues")
-add_ut(subpage-offset-upper-gh0176 SOURCE "issue_gh0176.c++" LABELS "ut;ut.issues")
-add_ut(exclusive-durable-iopath-gh0179 SOURCE "issue_gh0179.c++" LABELS "ut;ut.issues")
-add_ut(weak-checkpoint-open-gh0182 SOURCE "issue_gh0182.c++" LABELS "ut;ut.issues")
-add_ut(repeated-delete-tail-gh0301 SOURCE "issue_gh0301.c++" LABELS "ut;ut.issues")
-add_ut(stale-subtree-record-gh0304 SOURCE "issue_gh0304.c++" LABELS "ut;ut.issues")
-add_ut(pair-equal-miss-gh0305 SOURCE "issue_gh0305.c++" LABELS "ut;ut.issues")
-add_ut(defrag-dirty-txn-gh0306 SOURCE "issue_gh0306.c++" LABELS "ut;ut.issues")
-add_ut(rename-abort-restore-gh0307 SOURCE "issue_gh0307.c++" LABELS "ut;ut.issues")
-add_ut(range-delete-semantics-gh0311 SOURCE "issue_gh0311.c++" LABELS "ut;ut.issues")
-add_ut(chk-callback-error-gh0314 SOURCE "issue_gh0314.c++" LABELS "ut;ut.issues")
+# t_issues-txn: the thematic merged cluster (the t_api-surface scheme of issue #656).
+add_gtest_merged(t_issues-txn SOURCES
+        "issue_gh0010.c++"
+        "issue_gh0011.c++"
+        "issue_gh0064.c++"
+        "issue_gh0092.c++"
+        "issue_gh0103.c++"
+        "issue_gh0104.c++"
+        "issue_gh0104_clone2.c++"
+        "issue_gh0106.c++"
+        "issue_gh0307.c++"
+        "issue_gh0311.c++"
+        "issue_gh0341.c++"
+        "issue_gh0342.c++"
+        "issue_gh0444.c++")
+add_gtest_unit(t_issues-txn nested-spill-abort-gh0010 SUITE nested_spill_abort_gh0010 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn txn-lifecycle-stress-gh0011 SUITE txn_lifecycle_stress_gh0011 LABELS "ut;ut.issues")
+# t_issues-cursor-tree: the thematic merged cluster (the t_api-surface scheme of issue #656).
+add_gtest_merged(t_issues-cursor-tree SOURCES
+        "issue_gh0017.c++"
+        "issue_gh0056.c++"
+        "issue_gh0057.c++"
+        "issue_gh0063.c++"
+        "issue_gh0066.c++"
+        "issue_gh0073.c++"
+        "issue_gh0074.c++"
+        "issue_gh0075.c++"
+        "issue_gh0084.c++"
+        "issue_gh0085.c++"
+        "issue_gh0086.c++"
+        "issue_gh0176.c++"
+        "issue_gh0301.c++"
+        "issue_gh0304.c++"
+        "issue_gh0305.c++"
+        "issue_gh0378.c++"
+        "issue_gh0388.c++"
+        "issue_gh0453.c++"
+        "issue_gh0454.c++"
+        "issue_gh0485_put_dangling_cursor.c++"
+        "issue_gh0485_depthmask_height.c++")
+add_gtest_unit(t_issues-cursor-tree subtree-root-corrupt-gh0017 SUITE subtree_root_corrupt_gh0017 LABELS "ut;ut.issues")
+# t_issues-cxx-api: the thematic merged cluster (the t_api-surface scheme of issue #656).
+add_gtest_merged(t_issues-cxx-api SOURCES
+        "issue_gh0023.c++"
+        "issue_gh0024.c++"
+        "issue_gh0025.c++"
+        "issue_gh0026.c++"
+        "issue_gh0028.c++"
+        "issue_gh0030.c++"
+        "issue_gh0033.c++"
+        "issue_gh0060.c++"
+        "issue_gh0077.c++"
+        "issue_gh0078.c++"
+        "issue_gh0089.c++"
+        "issue_gh0090.c++"
+        "issue_gh0093.c++"
+        "issue_gh0094.c++"
+        "issue_gh0097.c++"
+        "issue_gh0098.c++"
+        "issue_gh0099.c++"
+        "issue_gh0100.c++"
+        "issue_gh0101.c++"
+        "issue_gh0102.c++"
+        "issue_gh0318.c++")
+add_gtest_unit(t_issues-cxx-api try-insert-bool-gh0023 SUITE try_insert_bool_gh0023 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api buffer-move-assign-gh0024 SUITE buffer_move_assign_gh0024 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api buffer-empty-append-gh0025 SUITE buffer_empty_append_gh0025 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api u16string-length-gh0026 SUITE u16string_length_gh0026 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api safe-middle-overflow-gh0028 SUITE safe_middle_overflow_gh0028 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api validation-flag-roundtrip-gh0030 SUITE validation_flag_roundtrip_gh0030 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api distribute-invalid-args-gh0033 SUITE distribute_invalid_args_gh0033 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree replace-alias-cursor-gh0056 SUITE replace_alias_cursor_gh0056 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree node-offset-upper-gh0057 SUITE node_offset_upper_gh0057 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api managed-dtor-lifetime-gh0060 SUITE managed_dtor_lifetime_gh0060 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree tree-height-bounds-gh0063 SUITE tree_height_bounds_gh0063 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn empty-commit-noop-gh0064 SUITE empty_commit_noop_gh0064 LABELS "ut;ut.issues")
+# t_issues-env-io: the thematic merged cluster (the t_api-surface scheme of issue #656).
+add_gtest_merged(t_issues-env-io SOURCES
+        "issue_gh0065.c++"
+        "issue_gh0079.c++"
+        "issue_gh0087.c++"
+        "issue_gh0096.c++"
+        "issue_gh0112.c++"
+        "issue_gh0116.c++"
+        "issue_gh0117.c++"
+        "issue_gh0154.c++"
+        "issue_gh0170.c++"
+        "issue_gh0173.c++"
+        "issue_gh0179.c++"
+        "issue_gh0182.c++"
+        "issue_gh0450.c++"
+        "issue_gh0485_sync_bytes_range.c++"
+        "issue_gh0485_open_damaged_meta0.c++"
+        "issue_gh0592.c++")
+add_gtest_unit(t_issues-env-io writemap-nosync-flush-gh0065 SUITE writemap_nosync_flush_gh0065 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree append-positioning-gh0066 SUITE append_positioning_gh0066 LABELS "ut;ut.issues")
+# t_issues-gc-defrag: the thematic merged cluster (the t_api-surface scheme of issue #656).
+add_gtest_merged(t_issues-gc-defrag SOURCES
+        "issue_gh0068.c++"
+        "issue_gh0069.c++"
+        "issue_gh0082.c++"
+        "issue_gh0083.c++"
+        "issue_gh0088.c++"
+        "issue_gh0108.c++"
+        "issue_gh0114.c++"
+        "issue_gh0306.c++"
+        "issue_gh0314.c++"
+        "issue_gh0600.c++"
+        "issue_gh0605.c++"
+        "issue_gh0614.c++"
+        "issue_gh0619.c++")
+add_gtest_unit(t_issues-gc-defrag count-legacy-size-gh0068 SUITE count_legacy_size_gh0068 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-gc-defrag gc-handle-guard-gh0069 SUITE gc_handle_guard_gh0069 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree zero-element-size-gh0073 SUITE zero_element_size_gh0073 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree cyclic-branch-drop-gh0074 SUITE cyclic_branch_drop_gh0074 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree estimate-zero-pages-gh0075 SUITE estimate_zero_pages_gh0075 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api txn-slicing-gh0077 SUITE txn_slicing_gh0077 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api buffer-assign-noexcept-gh0078 SUITE buffer_assign_noexcept_gh0078 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io rdt-length-clamp-gh0079 SUITE rdt_length_clamp_gh0079 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-gc-defrag defrag-shared-page-gh0082 SUITE defrag_shared_page_gh0082 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-gc-defrag gc-duplicate-page-gh0083 SUITE gc_duplicate_page_gh0083 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree dup-cursor-fulldepth-gh0084 SUITE dup_cursor_fulldepth_gh0084 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree deepness-clamp-gh0085 SUITE deepness_clamp_gh0085 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree estimate-distance-sign-gh0086 SUITE estimate_distance_sign_gh0086 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io json-int-zero-gh0087 SUITE json_int_zero_gh0087 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-gc-defrag gc-info-visitor-gh0088 SUITE gc_info_visitor_gh0088 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api checkpoint-keeps-handle-gh0089 SUITE checkpoint_keeps_handle_gh0089 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api erase-literal-overload-gh0090 SUITE erase_literal_overload_gh0090 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn nested-child-refusal-gh0092 SUITE nested_child_refusal_gh0092 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api chk-tables-reset-gh0093 SUITE chk_tables_reset_gh0093 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api buffer-self-storage-gh0094 SUITE buffer_self_storage_gh0094 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io backlog-error-message-gh0096 SUITE backlog_error_message_gh0096 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api txn-read-contract-gh0097 SUITE txn_read_contract_gh0097 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api lookup-scan-results-gh0098 SUITE lookup_scan_results_gh0098 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api buffer-alloc-contract-gh0099 SUITE buffer_alloc_contract_gh0099 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api templates-compile-gh0100 SUITE templates_compile_gh0100 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api overload-resolution-gh0101 SUITE overload_resolution_gh0101 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api non-error-results-gh0102 SUITE non_error_results_gh0102 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn nested-rollback-gh0103 SUITE nested_rollback_gh0103 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn txn-park-gh0104 SUITE txn_park_gh0104 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn txn-park-clone2-gh0104 SUITE txn_park_clone2_gh0104 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn dbi-rename-stale-gh0106 SUITE dbi_rename_stale_gh0106 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-gc-defrag stat-summary-scan-gh0108 SUITE stat_summary_scan_gh0108 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io copy-dest-safety-gh0112 SUITE copy_dest_safety_gh0112 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-gc-defrag warmup-gc-limit-gh0114 SUITE warmup_gc_limit_gh0114 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io nofmt-log-truncation-gh0116 SUITE nofmt_log_truncation_gh0116 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io writemap-dirty-counters-gh0117 SUITE writemap_dirty_counters_gh0117 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io resize-with-reader-gh0154 SUITE resize_with_reader_gh0154 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io shrink-retry-option-gh0170 SUITE shrink_retry_option_gh0170 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io deferred-shrink-converge-gh0173 SUITE deferred_shrink_converge_gh0173 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree subpage-offset-upper-gh0176 SUITE subpage_offset_upper_gh0176 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io exclusive-durable-iopath-gh0179 SUITE exclusive_durable_iopath_gh0179 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io weak-checkpoint-open-gh0182 SUITE weak_checkpoint_open_gh0182 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree repeated-delete-tail-gh0301 SUITE repeated_delete_tail_gh0301 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree stale-subtree-record-gh0304 SUITE stale_subtree_record_gh0304 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree pair-equal-miss-gh0305 SUITE pair_equal_miss_gh0305 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-gc-defrag defrag-dirty-txn-gh0306 SUITE defrag_dirty_txn_gh0306 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn rename-abort-restore-gh0307 SUITE rename_abort_restore_gh0307 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn range-delete-semantics-gh0311 SUITE range_delete_semantics_gh0311 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-gc-defrag chk-callback-error-gh0314 SUITE chk_callback_error_gh0314 LABELS "ut;ut.issues")
 add_ut(geometry-mapping-gh0315 SOURCE "issue_gh0315.c++" LABELS "ut;ut.issues")
 if(TARGET t_geometry-mapping-gh0315)
   # the test re-runs its own executable as a child process; no target without GoogleTest
   set_property(TEST geometry-mapping-gh0315 APPEND PROPERTY ENVIRONMENT "MDBX_TEST_GH315_SELF=$<TARGET_FILE:t_geometry-mapping-gh0315>")
 endif()
-add_ut(options-flags-roundtrip-gh0318 SOURCE "issue_gh0318.c++" LABELS "ut;ut.issues")
-add_ut(api-contract-gh0319 SOURCE "issue_gh0319.c++" LABELS "ut;ut.issues")
-add_ut(dupsort-seek-value-gh0378 SOURCE "issue_gh0378.c++" LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cxx-api options-flags-roundtrip-gh0318 SUITE options_flags_roundtrip_gh0318 LABELS "ut;ut.issues")
+# t_issues-fork: the thematic merged cluster (the t_api-surface scheme of issue #656).
+add_gtest_merged(t_issues-fork SOURCES
+        "issue_gh0319.c++"
+        "issue_gh0338.c++"
+        "issue_gh0345.c++")
+add_gtest_unit(t_issues-fork api-contract-gh0319 SUITE api_contract_gh0319 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree dupsort-seek-value-gh0378 SUITE dupsort_seek_value_gh0378 LABELS "ut;ut.issues")
 if(NOT WIN32 AND NOT APPLE)
   # the pwrite-family wrapping requires the GNU ld --wrap feature
   add_ut(commit-write-error-gh0321 SOURCE "issue_gh0321.c++" LIBRARY mdbx-static LABELS "ut;ut.issues")
@@ -89,19 +199,19 @@ if(TARGET t_mapsize-fail-ro-gh0334)
   # the test re-runs its own executable as a child process; no target without GoogleTest
   set_property(TEST mapsize-fail-ro-gh0334 APPEND PROPERTY ENVIRONMENT "MDBX_TEST_GH334_SELF=$<TARGET_FILE:t_mapsize-fail-ro-gh0334>")
 endif()
-add_ut(envinfo-mode-gh0338 SOURCE "issue_gh0338.c++" LABELS "ut;ut.issues")
-add_ut(enumerate-tables-race-gh0341 SOURCE "issue_gh0341.c++" LABELS "ut;ut.issues")
-add_ut(nested-spill-lookup-gh0342 SOURCE "issue_gh0342.c++" LABELS "ut;ut.issues")
-add_ut(env-delete-orphan-gh0345 SOURCE "issue_gh0345.c++" LABELS "ut;ut.issues")
-add_ut(dupset-reduce-set-gh0388 SOURCE "issue_gh0388.c++" LABELS "ut;ut.issues")
-add_ut(zero-length-replace-gh0444 SOURCE "issue_gh0444.c++" LABELS "ut;ut.issues")
-add_ut(copy-onto-self-gh0450 SOURCE "issue_gh0450.c++" LABELS "ut;ut.issues")
-add_ut(distance-fulldepth-dupset-gh0453 SOURCE "issue_gh0453.c++" LABELS "ut;ut.issues")
-add_ut(dupset-height-seek-gh0454 SOURCE "issue_gh0454.c++" LABELS "ut;ut.issues")
-add_ut(put-current-dangling-gh0485 SOURCE "issue_gh0485_put_dangling_cursor.c++" LABELS "ut;ut.issues")
-add_ut(sync-bytes-threshold-gh0485 SOURCE "issue_gh0485_sync_bytes_range.c++" LABELS "ut;ut.issues")
-add_ut(pagesize-probe-meta0-gh0485 SOURCE "issue_gh0485_open_damaged_meta0.c++" LABELS "ut;ut.issues")
-add_ut(depthmask-height-gh0485 SOURCE "issue_gh0485_depthmask_height.c++" LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-fork envinfo-mode-gh0338 SUITE envinfo_mode_gh0338 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn enumerate-tables-race-gh0341 SUITE enumerate_tables_race_gh0341 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn nested-spill-lookup-gh0342 SUITE nested_spill_lookup_gh0342 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-fork env-delete-orphan-gh0345 SUITE env_delete_orphan_gh0345 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree dupset-reduce-set-gh0388 SUITE dupset_reduce_set_gh0388 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn zero-length-replace-gh0444 SUITE zero_length_replace_gh0444 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io copy-onto-self-gh0450 SUITE copy_onto_self_gh0450 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree distance-fulldepth-dupset-gh0453 SUITE distance_fulldepth_dupset_gh0453 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree dupset-height-seek-gh0454 SUITE dupset_height_seek_gh0454 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree put-current-dangling-gh0485 SUITE put_current_dangling_gh0485 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io sync-bytes-threshold-gh0485 SUITE sync_bytes_threshold_gh0485 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io pagesize-probe-meta0-gh0485 SUITE pagesize_probe_meta0_gh0485 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree depthmask-height-gh0485 SUITE depthmask_height_gh0485 LABELS "ut;ut.issues")
 add_ut(open-stderr-quiet-gh0535 SOURCE "issue_gh0535.c++" LABELS "ut;ut.issues")
 if(TARGET t_open-stderr-quiet-gh0535)
   # the test distinguishes debug builds (they dump meta-page diagnostics at
@@ -109,17 +219,27 @@ if(TARGET t_open-stderr-quiet-gh0535)
   # ones, where a routine open must keep stderr completely quiet
   target_compile_definitions(t_open-stderr-quiet-gh0535 PRIVATE "MDBX_DEBUG_FOR_TEST=${MDBX_DEBUG}")
 endif()
-add_ut(stale-grow-request-gh0592 SOURCE "issue_gh0592.c++" LABELS "ut;ut.issues")
-add_ut(defrag-goal-edge-gh0600 SOURCE "issue_gh0600.c++" LABELS "ut;ut.issues")
-add_ut(retired-pages-reserve-gh0605 SOURCE "issue_gh0605.c++" LABELS "ut;ut.issues")
-add_ut(defrag-no-progress-gh0614 SOURCE "issue_gh0614.c++" LABELS "ut;ut.issues")
-add_ut(gc-list-walk-gh0619 SOURCE "issue_gh0619.c++" LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io stale-grow-request-gh0592 SUITE stale_grow_request_gh0592 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-gc-defrag defrag-goal-edge-gh0600 SUITE defrag_goal_edge_gh0600 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-gc-defrag retired-pages-reserve-gh0605 SUITE retired_pages_reserve_gh0605 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-gc-defrag defrag-no-progress-gh0614 SUITE defrag_no_progress_gh0614 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-gc-defrag gc-list-walk-gh0619 SUITE gc_list_walk_gh0619 LABELS "ut;ut.issues")
 
 # load-nul-byte-silent-truncation/load-purge-multitable-trailing-main of #485 need the dump/load tool binaries (the gh0070 pattern).
 if(MDBX_BUILD_TOOLS)
-  add_ut(load-nul-line-gh0485 SOURCE "issue_gh0485_load_nul_line.c++" LABELS "ut;ut.issues")
-  set_tests_properties(load-nul-line-gh0485 PROPERTIES ENVIRONMENT "MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>")
-  add_ut(load-purge-multitable-gh0485 SOURCE "issue_gh0485_load_purge_multitable.c++" LABELS "ut;ut.issues")
+  # t_issues-tools: the thematic merged cluster (the t_api-surface scheme of issue #656).
+  add_gtest_merged(t_issues-tools SOURCES
+      "issue_gh0070.c++"
+      "issue_gh0071.c++"
+      "issue_gh0072.c++"
+      "issue_gh0076.c++"
+      "issue_gh0312.c++"
+      "issue_gh0485_load_nul_line.c++"
+      "issue_gh0485_load_purge_multitable.c++")
+  add_gtest_unit(t_issues-tools load-nul-line-gh0485 SUITE load_nul_line_gh0485 LABELS "ut;ut.issues")
+  set_property(TEST load-nul-line-gh0485 APPEND PROPERTY
+    ENVIRONMENT "MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>")
+  add_gtest_unit(t_issues-tools load-purge-multitable-gh0485 SUITE load_purge_multitable_gh0485 LABELS "ut;ut.issues")
   set_tests_properties(
     load-purge-multitable-gh0485
     PROPERTIES ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>")
@@ -136,7 +256,8 @@ if(WIN32)
     # MDBX_PROBES=1 environment enables the probe-bus at runtime, not via a
     # per-target compile definition, so the PCH flags still match.
     add_ut(shrink-retry-throttle-gh0170 SOURCE "issue_gh0170_throttle.c++" LABELS "ut;ut.issues")
-    set_tests_properties(shrink-retry-throttle-gh0170 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
+    set_property(TEST shrink-retry-throttle-gh0170 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
   endif()
   # issue #217: the shrink throttle must not rate-limit non-doomed shrinks
   # (single-process / MDBX_EXCLUSIVE), and a shrink must be deferred while a
@@ -145,29 +266,49 @@ if(WIN32)
   add_ut(shrink-throttle-scope-gh0217 SOURCE "issue_gh0217.c++" LABELS "ut;ut.issues")
   add_ut(env-delete-unused-gh0336 SOURCE "issue_gh0336.c++" LABELS "ut;ut.issues")
 else()
-  add_ut(rthc-lckless-dtor-gh0016 SOURCE "issue_gh0016.c++" LABELS "ut;ut.issues")
-  add_ut(overwrite-live-dest-gh0058 SOURCE "issue_gh0058.c++" LABELS "ut;ut.issues")
-  add_ut(second-open-locks-gh0059 SOURCE "issue_gh0059.c++" LABELS "ut;ut.issues")
+  # t_issues-posix-env: the thematic merged cluster (the t_api-surface scheme of issue #656).
+  add_gtest_merged(t_issues-posix-env SOURCES
+      "issue_gh0016.c++"
+      "issue_gh0058.c++"
+      "issue_gh0081.c++"
+      "issue_gh0309.c++"
+      "issue_gh0310.c++"
+      "issue_gh0316.c++"
+      "issue_gh0331.c++"
+      "issue_gh0339.c++")
+  add_gtest_unit(t_issues-posix-env rthc-lckless-dtor-gh0016 SUITE rthc_lckless_dtor_gh0016 LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-posix-env overwrite-live-dest-gh0058 SUITE overwrite_live_dest_gh0058 LABELS "ut;ut.issues")
+  # t_issues-posix-fork: the thematic merged cluster (the t_api-surface scheme of issue #656).
+  add_gtest_merged(t_issues-posix-fork SOURCES
+      "issue_gh0059.c++"
+      "issue_gh0107.c++"
+      "issue_gh0171.c++"
+      "issue_gh0201_locking2001.c++"
+      "issue_gh0317.c++"
+      "issue_gh0324.c++"
+      "issue_gh0328.c++"
+      "issue_gh0329.c++")
+  add_gtest_unit(t_issues-posix-fork second-open-locks-gh0059 SUITE second_open_locks_gh0059 LABELS "ut;ut.issues")
   # On Windows the environment keeps the lower region of the lock file (up to rdt_length) byte-range locked while open,
   # so no second handle in the process can write there and cached_oldest_txnid is not externally tamper-able.
-  add_ut(cached-oldest-clamp-gh0081 SOURCE "issue_gh0081.c++" LABELS "ut;ut.issues")
-  add_ut(open-names-flags-gh0107 SOURCE "issue_gh0107.c++" LABELS "ut;ut.issues")
-  add_ut(compacting-copy-hang-gh0171 SOURCE "issue_gh0171.c++" LABELS "ut;ut.issues")
-  add_ut(locking2001-recovery-gh0201 SOURCE "issue_gh0201_locking2001.c++" LABELS "ut;ut.issues")
-  add_ut(compact-copy-pipe-gh0309 SOURCE "issue_gh0309.c++" LABELS "ut;ut.issues")
-  add_ut(copy-fd-limit-gh0310 SOURCE "issue_gh0310.c++" LABELS "ut;ut.issues")
-  add_ut(lckless-ro-txn-gh0316 SOURCE "issue_gh0316.c++" LABELS "ut;ut.issues")
-  add_ut(env-open-contention-gh0317 SOURCE "issue_gh0317.c++" LABELS "ut;ut.issues")
-  add_ut(fork-mutex-child-gh0324 SOURCE "issue_gh0324.c++" LABELS "ut;ut.issues")
-  add_ut(killed-writer-recovery-gh0328 SOURCE "issue_gh0328.c++" LABELS "ut;ut.issues")
-  add_ut(fork-env-locks-gh0329 SOURCE "issue_gh0329.c++" LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-posix-env cached-oldest-clamp-gh0081 SUITE cached_oldest_clamp_gh0081 LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-posix-fork open-names-flags-gh0107 SUITE open_names_flags_gh0107 LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-posix-fork compacting-copy-hang-gh0171 SUITE compacting_copy_hang_gh0171 LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-posix-fork locking2001-recovery-gh0201 SUITE locking2001_recovery_gh0201 LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-posix-env compact-copy-pipe-gh0309 SUITE compact_copy_pipe_gh0309 LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-posix-env copy-fd-limit-gh0310 SUITE copy_fd_limit_gh0310 LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-posix-env lckless-ro-txn-gh0316 SUITE lckless_ro_txn_gh0316 LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-posix-fork env-open-contention-gh0317 SUITE env_open_contention_gh0317 LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-posix-fork fork-mutex-child-gh0324 SUITE fork_mutex_child_gh0324 LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-posix-fork killed-writer-recovery-gh0328 SUITE killed_writer_recovery_gh0328 LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-posix-fork fork-env-locks-gh0329 SUITE fork_env_locks_gh0329 LABELS "ut;ut.issues")
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT MDBX_DISABLE_GNU_SOURCE)
     # mounts a ramfs in an unprivileged user namespace; without _GNU_SOURCE glibc
     # hides FALLOC_FL_KEEP_SIZE, so libmdbx keeps the posix_fallocate() path there
     add_ut(copy-no-fallocate-gh0330 SOURCE "issue_gh0330.c++" LABELS "ut;ut.issues")
   endif()
-  add_ut(copy-create-mode-gh0331 SOURCE "issue_gh0331.c++" LABELS "ut;ut.issues")
-  add_ut(sysraminfo-memunit-gh0339 SOURCE "issue_gh0339.c++" LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-posix-env copy-create-mode-gh0331 SUITE copy_create_mode_gh0331 LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-posix-env sysraminfo-memunit-gh0339 SUITE sysraminfo_memunit_gh0339 LABELS "ut;ut.issues")
   if(MDBX_BUILD_SHARED_LIBRARY)
     # txn-release-all-cursors-export-gap of #485: the legacy inline API must keep its exported
     # non-inline fallback in the shared library (dlsym-visible).
@@ -185,87 +326,95 @@ if(MDBX_PROBES)
     # table is reported absent; the informational outcome must not fail.
     # POSIX-only: both fault sites live in the POSIX osal.
     add_ut(stat-readers-lckless-gh0485 SOURCE "issue_gh0485_stat_readers_lckless.c++" LABELS "ut;ut.issues")
-    set_tests_properties(stat-readers-lckless-gh0485 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
+    set_property(TEST stat-readers-lckless-gh0485 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
   endif()
-  add_ut(nested-loose-count-gh0067 SOURCE "issue_gh0067.c++" LABELS "ut;ut.issues")
-  set_tests_properties(nested-loose-count-gh0067 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
-  add_ut(nested-rollback-restart-gh0103 SOURCE "issue_gh0103_restart.c++" LABELS "ut;ut.issues")
-  set_tests_properties(nested-rollback-restart-gh0103 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
-  add_ut(txn-park-clone-gh0104 SOURCE "issue_gh0104_clone.c++" LABELS "ut;ut.issues")
-  set_tests_properties(txn-park-clone-gh0104 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
-  add_ut(stub-write-errors-gh0203 SOURCE "issue_gh0203.c++" LABELS "ut;ut.issues")
-  set_tests_properties(stub-write-errors-gh0203 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
+  # t_issues-probes: the thematic merged cluster (the t_api-surface scheme of issue #656).
+  add_gtest_merged(t_issues-probes SOURCES
+      "issue_gh0067.c++"
+      "issue_gh0103_restart.c++"
+      "issue_gh0104_clone.c++"
+      "issue_gh0203.c++"
+      "issue_gh0327.c++"
+      "issue_gh0331_direct.c++"
+      "issue_gh0337.c++")
+  add_gtest_unit(t_issues-probes nested-loose-count-gh0067 SUITE nested_loose_count_gh0067 LABELS "ut;ut.issues")
+  set_property(TEST nested-loose-count-gh0067 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
+  add_gtest_unit(t_issues-probes nested-rollback-restart-gh0103 SUITE nested_rollback_restart_gh0103 LABELS "ut;ut.issues")
+  set_property(TEST nested-rollback-restart-gh0103 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
+  add_gtest_unit(t_issues-probes txn-park-clone-gh0104 SUITE txn_park_clone_gh0104 LABELS "ut;ut.issues")
+  set_property(TEST txn-park-clone-gh0104 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
+  add_gtest_unit(t_issues-probes stub-write-errors-gh0203 SUITE stub_write_errors_gh0203 LABELS "ut;ut.issues")
+  set_property(TEST stub-write-errors-gh0203 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
   # gh0182 also carries the lckless tests of issue #215 (the issue #485
   # tails): they drive the probe-bus through the testing API and self-skip
   # at runtime when the build has no probes (tests/AGENTS.md §8); the
   # environment still activates the registry for the probe-bus builds.
-  set_tests_properties(weak-checkpoint-open-gh0182 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
-  add_ut(flush-error-fatal-gh0322 SOURCE "issue_gh0322.c++" LABELS "ut;ut.issues")
-  if(TARGET t_flush-error-fatal-gh0322)
-    # no target without GoogleTest (the requested C++ standard below
-    # its minimum)
-    target_compile_definitions(t_flush-error-fatal-gh0322 PRIVATE MDBX_PROBES)
+  set_property(TEST weak-checkpoint-open-gh0182 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
+  # t_issues-probes-defs: the thematic merged cluster (the t_api-surface scheme of issue #656).
+  add_gtest_merged(t_issues-probes-defs SOURCES
+      "issue_gh0322.c++"
+      "issue_gh0325.c++"
+      "issue_gh0326.c++"
+      "issue_gh0334_remap.c++"
+      "issue_gh0448.c++")
+
+  # The five units drive the probe-bus through probe-ctl.h++, whose
+  # declarations gate on MDBX_PROBES: the definition moves to the merged
+  # target (the five standalone targets carried it individually).
+  if(TARGET t_issues-probes-defs)
+    target_compile_definitions(t_issues-probes-defs PRIVATE MDBX_PROBES)
   endif()
-  set_tests_properties(flush-error-fatal-gh0322 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
-  add_ut(oldest-reader-scan-gh0325 SOURCE "issue_gh0325.c++" LABELS "ut;ut.issues")
-  if(TARGET t_oldest-reader-scan-gh0325)
-    # no target without GoogleTest (the requested C++ standard below
-    # its minimum)
-    target_compile_definitions(t_oldest-reader-scan-gh0325 PRIVATE MDBX_PROBES)
-  endif()
-  set_tests_properties(oldest-reader-scan-gh0325 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
-  add_ut(nested-fail-cursors-gh0326 SOURCE "issue_gh0326.c++" LABELS "ut;ut.issues")
-  if(TARGET t_nested-fail-cursors-gh0326)
-    # no target without GoogleTest (the requested C++ standard below
-    # its minimum)
-    target_compile_definitions(t_nested-fail-cursors-gh0326 PRIVATE MDBX_PROBES)
-  endif()
-  set_tests_properties(nested-fail-cursors-gh0326 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
-  add_ut(copy-range-fallback-gh0327 SOURCE "issue_gh0327.c++" LABELS "ut;ut.issues")
-  set_tests_properties(copy-range-fallback-gh0327 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
-  add_ut(copy-create-direct-gh0331 SOURCE "issue_gh0331_direct.c++" LABELS "ut;ut.issues")
-  set_tests_properties(copy-create-direct-gh0331 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
+  add_gtest_unit(t_issues-probes-defs flush-error-fatal-gh0322 SUITE flush_error_fatal_gh0322 LABELS "ut;ut.issues")
+  set_property(TEST flush-error-fatal-gh0322 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
+  add_gtest_unit(t_issues-probes-defs oldest-reader-scan-gh0325 SUITE oldest_reader_scan_gh0325 LABELS "ut;ut.issues")
+  set_property(TEST oldest-reader-scan-gh0325 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
+  add_gtest_unit(t_issues-probes-defs nested-fail-cursors-gh0326 SUITE nested_fail_cursors_gh0326 LABELS "ut;ut.issues")
+  set_property(TEST nested-fail-cursors-gh0326 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
+  add_gtest_unit(t_issues-probes copy-range-fallback-gh0327 SUITE copy_range_fallback_gh0327 LABELS "ut;ut.issues")
+  set_property(TEST copy-range-fallback-gh0327 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
+  add_gtest_unit(t_issues-probes copy-create-direct-gh0331 SUITE copy_create_direct_gh0331 LABELS "ut;ut.issues")
+  set_property(TEST copy-create-direct-gh0331 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
   add_ut(reader-lock-failure-gh0332 SOURCE "issue_gh0332.c++" LABELS "ut;ut.issues")
-  set_tests_properties(reader-lock-failure-gh0332 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
+  set_property(TEST reader-lock-failure-gh0332 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
   add_ut(remap-suspend-failure-gh0333 SOURCE "issue_gh0333.c++" LABELS "ut;ut.issues")
-  set_tests_properties(remap-suspend-failure-gh0333 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
-  add_ut(mapsize-fail-remap-gh0334 SOURCE "issue_gh0334_remap.c++" LABELS "ut;ut.issues")
-  if(TARGET t_mapsize-fail-remap-gh0334)
-    # no target without GoogleTest (the requested C++ standard below
-    # its minimum)
-    target_compile_definitions(t_mapsize-fail-remap-gh0334 PRIVATE MDBX_PROBES)
-  endif()
-  set_tests_properties(mapsize-fail-remap-gh0334 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
-  add_ut(copy-renew-ousted-gh0337 SOURCE "issue_gh0337.c++" LABELS "ut;ut.issues")
-  set_tests_properties(copy-renew-ousted-gh0337 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
-  add_ut(nested-begin-geo-undo-gh0448 SOURCE "issue_gh0448.c++" LABELS "ut;ut.issues")
-  if(TARGET t_nested-begin-geo-undo-gh0448)
-    # no target without GoogleTest (the requested C++ standard below
-    # its minimum)
-    target_compile_definitions(t_nested-begin-geo-undo-gh0448 PRIVATE MDBX_PROBES)
-  endif()
-  set_tests_properties(nested-begin-geo-undo-gh0448 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
+  set_property(TEST remap-suspend-failure-gh0333 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
+  add_gtest_unit(t_issues-probes-defs mapsize-fail-remap-gh0334 SUITE mapsize_fail_remap_gh0334 LABELS "ut;ut.issues")
+  set_property(TEST mapsize-fail-remap-gh0334 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
+  add_gtest_unit(t_issues-probes copy-renew-ousted-gh0337 SUITE copy_renew_ousted_gh0337 LABELS "ut;ut.issues")
+  set_property(TEST copy-renew-ousted-gh0337 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
+  add_gtest_unit(t_issues-probes-defs nested-begin-geo-undo-gh0448 SUITE nested_begin_geo_undo_gh0448 LABELS "ut;ut.issues")
+  set_property(TEST nested-begin-geo-undo-gh0448 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
 endif()
 
 # Tests requiring the tools (MDBX_BUILD_TOOLS, the mdbx_dump/load/stat binaries).
 if(MDBX_BUILD_TOOLS)
-  add_ut(dump-truncation-gh0070 SOURCE "issue_gh0070.c++" LABELS "ut;ut.issues")
-  set_tests_properties(
-    dump-truncation-gh0070
-    PROPERTIES
-      ENVIRONMENT
-        "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>")
-  add_ut(dump-arg-order-gh0071 SOURCE "issue_gh0071.c++" LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-tools dump-truncation-gh0070 SUITE dump_truncation_gh0070 LABELS "ut;ut.issues")
+  set_property(TEST dump-truncation-gh0070 APPEND PROPERTY
+      ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>")
+  add_gtest_unit(t_issues-tools dump-arg-order-gh0071 SUITE dump_arg_order_gh0071 LABELS "ut;ut.issues")
   set_tests_properties(dump-arg-order-gh0071 PROPERTIES
                        ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>")
-  add_ut(control-char-names-gh0072 SOURCE "issue_gh0072.c++" LABELS "ut;ut.issues")
-  set_tests_properties(
-    control-char-names-gh0072
-    PROPERTIES
-      ENVIRONMENT
-        "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>;MDBX_TOOL_STAT=$<TARGET_FILE:mdbx_stat>")
-  add_ut(gc-count-clamp-gh0076 SOURCE "issue_gh0076.c++" LABELS "ut;ut.issues")
-  add_ut(load-flags-restore-gh0312 SOURCE "issue_gh0312.c++" LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-tools control-char-names-gh0072 SUITE control_char_names_gh0072 LABELS "ut;ut.issues")
+  set_property(TEST control-char-names-gh0072 APPEND PROPERTY
+      ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>;MDBX_TOOL_STAT=$<TARGET_FILE:mdbx_stat>")
+  add_gtest_unit(t_issues-tools gc-count-clamp-gh0076 SUITE gc_count_clamp_gh0076 LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-tools load-flags-restore-gh0312 SUITE load_flags_restore_gh0312 LABELS "ut;ut.issues")
 endif()
 
 # Scale the registered tests' TIMEOUTs by the platform/configuration factor

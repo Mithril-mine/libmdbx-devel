@@ -21,12 +21,12 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
-#include "../../support/env-guard.h++"
-
 #include <cstdio>
 #include <cstring>
 #include <string>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 namespace {
@@ -110,10 +110,7 @@ void verify_names(const std::string &db) {
 }
 
 TEST(rename_abort_restore_gh0307, top_level_rename_abort) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-a.mdbx";
   const env_files_guard guard({db.c_str()});
   env_ptr env;
@@ -139,10 +136,7 @@ TEST(rename_abort_restore_gh0307, top_level_rename_abort) {
 }
 
 TEST(rename_abort_restore_gh0307, nested_rename_abort_parent_commit) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-b.mdbx";
   const env_files_guard guard({db.c_str()});
   env_ptr env;
@@ -168,10 +162,7 @@ TEST(rename_abort_restore_gh0307, nested_rename_abort_parent_commit) {
 }
 
 TEST(rename_abort_restore_gh0307, rename_commit_is_unchanged) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-c.mdbx";
   const env_files_guard guard({db.c_str()});
   env_ptr env;
@@ -214,10 +205,7 @@ void verify_two_names(const std::string &db, const char *present, const char *ab
 }
 
 TEST(rename_abort_restore_gh0307, top_level_double_rename_abort) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-d.mdbx";
   const env_files_guard guard({db.c_str()});
   env_ptr env;
@@ -241,10 +229,7 @@ TEST(rename_abort_restore_gh0307, top_level_double_rename_abort) {
 }
 
 TEST(rename_abort_restore_gh0307, nested_rename_commit_parent_abort) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-e.mdbx";
   const env_files_guard guard({db.c_str()});
   env_ptr env;
@@ -270,10 +255,7 @@ TEST(rename_abort_restore_gh0307, nested_rename_commit_parent_abort) {
 }
 
 TEST(rename_abort_restore_gh0307, create_rename_abort_recreate) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-f.mdbx";
   const env_files_guard guard({db.c_str()});
   env_ptr env;
@@ -373,20 +355,14 @@ static void drop_in_nested_scenario(const std::string &db, bool parent_commit) {
 }
 
 TEST(rename_abort_restore_gh0307, pp7_nested_drop_commit_then_parent_commit) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307d.mdbx";
   const env_files_guard guard({db.c_str()});
   drop_in_nested_scenario(db, true);
 }
 
 TEST(rename_abort_restore_gh0307, pp8_nested_drop_commit_then_parent_abort) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307e.mdbx";
   const env_files_guard guard({db.c_str()});
   drop_in_nested_scenario(db, false);
@@ -397,10 +373,7 @@ TEST(rename_abort_restore_gh0307, pp8_nested_drop_commit_then_parent_abort) {
  * undo-цепочку (передачей родителю); затем abort родителя откатывает
  * и переименование (undo применяется), и удаление (tree rollback). */
 TEST(rename_abort_restore_gh0307, pp9_nested_drop_and_rename_commit_parent_abort) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307f.mdbx";
   const env_files_guard guard({db.c_str()});
   env_ptr env;

@@ -16,6 +16,7 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
@@ -186,10 +187,7 @@ int scan_count(void *context, MDBX_val *, MDBX_val *, void *) noexcept {
 /* The core regression: park and unpark must refuse a read transaction
  * without a reader slot, the transaction must stay usable. */
 TEST(lckless_ro_txn_gh0316, park_unpark_eperm) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const files_remover cleanup;
   MDBX_env *env = nullptr;
   MDBX_txn *txn = nullptr;
@@ -223,10 +221,7 @@ TEST(lckless_ro_txn_gh0316, park_unpark_eperm) {
  * mode the park is refused and the throttling silently skipped: the copy
  * proceeds and the caller's transaction stays untouched. */
 TEST(lckless_ro_txn_gh0316, copy_throttle_mvcc_unthrottled) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const files_remover cleanup;
   MDBX_env *env = nullptr;
   MDBX_txn *txn = nullptr;
@@ -261,10 +256,7 @@ TEST(lckless_ro_txn_gh0316, copy_throttle_mvcc_unthrottled) {
 /* The API sweep for a read-only transaction in without-lck mode: transaction
  * operations, env information/operations and the write refusals. */
 TEST(lckless_ro_txn_gh0316, withoutlck_ro_txn_and_env_ops) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const files_remover cleanup;
   MDBX_env *env = nullptr;
   MDBX_txn *txn = nullptr;
@@ -315,10 +307,7 @@ TEST(lckless_ro_txn_gh0316, withoutlck_ro_txn_and_env_ops) {
 /* The cursor sweep for a read-only transaction in without-lck mode:
  * positioning over the plain and the dupsort/fixed tables. */
 TEST(lckless_ro_txn_gh0316, withoutlck_ro_cursor_ops) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const files_remover cleanup;
   MDBX_env *env = nullptr;
   MDBX_txn *txn = nullptr;
@@ -412,10 +401,7 @@ TEST(lckless_ro_txn_gh0316, withoutlck_ro_cursor_ops) {
  * (no reader slots, no coordination needed), the cursors may be moved between
  * them. */
 TEST(lckless_ro_txn_gh0316, withoutlck_ro_multi_txn) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const files_remover cleanup;
   MDBX_env *env = nullptr;
   MDBX_txn *txn = nullptr;

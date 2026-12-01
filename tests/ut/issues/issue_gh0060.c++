@@ -20,11 +20,12 @@
  *     close()/abort() from implicitly-noexcept context, so an error there
  *     (e.g. MDBX_THREAD_MISMATCH from mdbx_txn_abort() on a foreign thread)
  *     ended the process with std::terminate instead of being recoverable. */
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <cstdio>
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 /* The RAII foreign-thread scenarios below need std::optional (C++17). Under
@@ -34,12 +35,11 @@
 #include <optional>
 #include <thread>
 
+namespace {
+
 TEST(managed_dtor_lifetime_gh0060, dtor_on_foreign_thread_must_not_terminate) {
   const env_files_guard guard({"issue60.mdbx", "issue60b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue60.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -68,10 +68,7 @@ TEST(managed_dtor_lifetime_gh0060, dtor_on_foreign_thread_must_not_terminate) {
 
 TEST(managed_dtor_lifetime_gh0060, close_busy_keeps_handle_alive) {
   const env_files_guard guard({"issue60.mdbx", "issue60b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue60b.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -102,6 +99,8 @@ TEST(managed_dtor_lifetime_gh0060, close_busy_keeps_handle_alive) {
 
 #else /* !(optional available) */
 
+namespace {
+
 TEST(managed_dtor_lifetime_gh0060, dtor_on_foreign_thread_must_not_terminate) {
   const env_files_guard guard({"issue60.mdbx", "issue60b.mdbx"});
   GTEST_SKIP() << "requires <optional> (C++17), disabled since the requested standard is older";
@@ -113,3 +112,5 @@ TEST(managed_dtor_lifetime_gh0060, close_busy_keeps_handle_alive) {
 }
 
 #endif /* __cpp_lib_optional >= 201606L */
+
+} // namespace

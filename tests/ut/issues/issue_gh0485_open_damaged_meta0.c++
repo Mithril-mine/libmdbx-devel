@@ -16,6 +16,8 @@
 #include <fstream>
 #include <vector>
 
+namespace {
+
 /* Regression for the defect pagesize-discovery-damaged-meta-blindspot of the verification campaign
  * (https://github.com/Mithril-mine/libmdbx-devel/issues/485):
  * dxb_read_header() probes meta-1/meta-2 at multiples of the system page
@@ -48,7 +50,7 @@ static void tear_meta0(const char *path) {
   ASSERT_TRUE(file.good());
 }
 
-TEST(issue_gh0485, open_via_intact_metas_with_damaged_meta0) {
+TEST(pagesize_probe_meta0_gh0485, open_via_intact_metas_with_damaged_meta0) {
   const uint32_t sys_pagesize = detect_system_pagesize();
   ASSERT_GE(sys_pagesize, MDBX_MIN_PAGESIZE);
   /* the blind spot needs a database page size different from the system
@@ -93,3 +95,5 @@ TEST(issue_gh0485, open_via_intact_metas_with_damaged_meta0) {
     EXPECT_EQ(pagesize, info.mi_dxb_pagesize) << "the real page size must be discovered";
   }
 }
+
+} // namespace

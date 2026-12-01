@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
@@ -23,6 +24,8 @@
 #include <cstring>
 #include <fstream>
 #include <vector>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -157,10 +160,7 @@ static bool craft_cyclic_root(const std::string &testdb) {
 
 TEST(cyclic_branch_drop_gh0074, cyclic_branch_rejected_on_drop) {
   const env_files_guard guard({"issue74.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue74.mdbx";
   ASSERT_TRUE(create_base_db(testdb));
   ASSERT_TRUE(craft_cyclic_root(testdb));
@@ -189,3 +189,5 @@ TEST(cyclic_branch_drop_gh0074, cyclic_branch_rejected_on_drop) {
   mdbx_env_close(env);
   mdbx::env::remove(testdb);
 }
+
+} // namespace

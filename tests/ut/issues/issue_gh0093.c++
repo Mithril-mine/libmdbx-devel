@@ -12,15 +12,18 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -36,10 +39,7 @@
 
 TEST(chk_tables_reset_gh0093, tables_is_reset_after_chk) {
   const env_files_guard guard({"issue93.mdbx", "issue93b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue93.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -64,10 +64,7 @@ TEST(chk_tables_reset_gh0093, tables_is_reset_after_chk) {
 
 TEST(chk_tables_reset_gh0093, chk_reports_problems_in_ctx_not_as_exception) {
   const env_files_guard guard({"issue93.mdbx", "issue93b.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue93b.mdbx";
   try {
     mdbx::env::remove(testdb);
@@ -98,3 +95,5 @@ TEST(chk_tables_reset_gh0093, chk_reports_problems_in_ctx_not_as_exception) {
   (void)chk_problem;
   EXPECT_GT(ctx.result.total_problems, (size_t)0) << "the reported problem must be counted in ctx";
 }
+
+} // namespace

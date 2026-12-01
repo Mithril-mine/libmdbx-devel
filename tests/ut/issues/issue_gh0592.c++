@@ -30,6 +30,7 @@
 // permission), so there the test pins the contract without detecting the old behavior.
 
 #include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 #include <gtest/gtest.h>
 
@@ -63,10 +64,7 @@ uint64_t grow_mapping(MDBX_env *env, MDBX_txn *txn, MDBX_dbi dbi, std::vector<ch
 
 TEST(stale_grow_request_gh0592, stale_grow_request_keeps_the_mapping) {
   const env_files_guard guard({kPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   MDBX_env *env = nullptr;
   env_handle_guard env_owner(&env);
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));

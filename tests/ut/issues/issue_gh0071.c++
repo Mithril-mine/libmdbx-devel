@@ -12,11 +12,12 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include "tool_runner.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstddef>
@@ -27,6 +28,8 @@
 #include <fstream>
 #include <string>
 #include <vector>
+
+namespace {
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -77,10 +80,7 @@ static int run_tool(const std::vector<std::string> &args) { return tool_runner::
 
 TEST(dump_arg_order_gh0071, dump_f_does_not_truncate_on_usage_error) {
   const env_files_guard guard({"issue71.mdbx"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const char *const dbname = "issue71.mdbx";
   const char *const outname = "issue71.dump";
   remove_file(dbname);
@@ -111,3 +111,5 @@ TEST(dump_arg_order_gh0071, dump_f_does_not_truncate_on_usage_error) {
   remove_file(outname);
   remove_file(dbname);
 }
+
+} // namespace
