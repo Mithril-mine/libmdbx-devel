@@ -592,7 +592,7 @@ __cold int mdbx_env_resurrect_after_fork(MDBX_env *env) {
 
   if (env->txn)
     txn_abort_after_resurrect(env->basal_txn);
-  env->registered_reader_pid = 0;
+  env->registered_livepid = 0;
   int rc = env_close(env, true);
   env->signature.weak = env_signature;
   if (likely(rc == MDBX_SUCCESS)) {
@@ -854,7 +854,7 @@ __must_check_result static int env_info_snap(const MDBX_env *env, const MDBX_txn
         const txnid_t txnid = safe64_read(&lck->rdt[i].txnid);
         if (overall_latter_reader_txnid > txnid)
           overall_latter_reader_txnid = txnid;
-        if (pid == env->registered_reader_pid && self_latter_reader_txnid > txnid)
+        if (pid == env->registered_livepid && self_latter_reader_txnid > txnid)
           self_latter_reader_txnid = txnid;
       }
     }

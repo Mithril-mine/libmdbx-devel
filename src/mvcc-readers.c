@@ -22,15 +22,6 @@ bsr_t mvcc_bind_slot(MDBX_env *env) {
     return result;
   }
 
-  if (unlikely(env->registered_reader_pid != env->pid)) {
-    result.err = lck_rpid_set(env);
-    if (unlikely(result.err != MDBX_SUCCESS)) {
-      lck_rdt_unlock(env);
-      return result;
-    }
-    env->registered_reader_pid = env->pid;
-  }
-
   result.err = MDBX_SUCCESS;
   size_t slot, nreaders;
   while (1) {
@@ -66,7 +57,7 @@ bsr_t mvcc_bind_slot(MDBX_env *env) {
   lck_rdt_unlock(env);
 
   if (likely(env->flags & ENV_TXKEY)) {
-    eASSERT0(env, env->registered_reader_pid == env->pid);
+    eASSERT0(env, env->registered_livepid == env->pid);
     thread_rthc_set(env->me_txkey, result.slot);
   }
   return result;
@@ -98,7 +89,7 @@ MDBX_MAYBE_UNUSED __hot orsi_ro_t mvcc_snapshot_oldest_ro(const MDBX_txn *const 
     jitter4testing(true);
     const txnid_t reader_txnid = safe64_read(&lck->rdt[i].txnid);
     result.oldest_txnid = (result.oldest_txnid > reader_txnid) ? reader_txnid : result.oldest_txnid;
-    if (pid == txn->env->registered_reader_pid && result.thisprocess_oldest_txnid > reader_txnid)
+    if (pid == txn->env->registered_livepid && result.thisprocess_oldest_txnid > reader_txnid)
       result.thisprocess_oldest_txnid = reader_txnid;
   }
 
@@ -229,7 +220,7 @@ pgno_t mvcc_largest_this(MDBX_env *env, pgno_t largest) {
   const size_t snap_nreaders = rdt_count(env, lck);
   for (size_t i = 0; i < snap_nreaders; ++i) {
   retry:
-    if (atomic_load_pid(&lck->rdt[i].pid, mo_AcquireRelease) == env->registered_reader_pid) {
+    if (atomic_load_pid(&lck->rdt[i].pid, mo_AcquireRelease) == env->registered_livepid) {
       /* jitter4testing(true); */
       const pgno_t snap_pages = atomic_load32(&lck->rdt[i].snapshot_pages_used, mo_Relaxed);
       const txnid_t snap_txnid = safe64_read(&lck->rdt[i].txnid);
@@ -312,13 +303,16 @@ __cold int mvcc_cleanup_dead(MDBX_env *env, int rdt_locked, int *dead) {
     if (!pid_insert(pids, pid))
       continue /* such pid already processed */;
 
-    int err = lck_rpid_check(env, pid);
+    /* The coarser liveness (see lck_livepid_check() in lck.h): a slot of a
+     * dead process whose pid was re-used by a live opener stays until that
+     * opener closes. */
+    int err = lck_livepid_check(env, pid);
     if (err == MDBX_RESULT_TRUE)
       continue /* reader is live */;
 
     if (err != MDBX_SUCCESS) {
       rc = err;
-      break /* lck_rpid_check() failed */;
+      break /* lck_livepid_check() failed */;
     }
 
     /* stale reader found */
@@ -340,7 +334,7 @@ __cold int mvcc_cleanup_dead(MDBX_env *env, int rdt_locked, int *dead) {
       if (lck->rdt[i].pid.weak != (size_t)pid)
         continue;
 
-      err = lck_rpid_check(env, pid);
+      err = lck_livepid_check(env, pid);
       if (MDBX_IS_ERROR(err)) {
         rc = err;
         break;

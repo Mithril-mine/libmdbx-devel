@@ -378,8 +378,8 @@ __cold static int rthc_drown(MDBX_env *const env) {
       }
       if (cleaned)
         atomic_store32(&env->lck_mmap.lck->rdt_refresh_flag, true, mo_Relaxed);
-      if (env->registered_reader_pid && env->lck_mmap.fd != INVALID_HANDLE_VALUE) {
-        int err = lck_rpid_clear(env);
+      if (env->registered_livepid && env->lck_mmap.fd != INVALID_HANDLE_VALUE) {
+        int err = lck_livepid_clear(env);
         rc = rc ? rc : err;
       }
     }

@@ -605,7 +605,6 @@ int lck_upgrade(MDBX_env *env, bool dont_wait) {
 }
 
 int lck_init(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_flag) {
-  (void)env;
   (void)inprocess_neighbor;
   (void)global_uniqueness_flag;
   if (imports.SetFileIoOverlappedRange && !(env->flags & MDBX_RDONLY)) {
@@ -622,7 +621,13 @@ int lck_init(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_
     if (token != INVALID_HANDLE_VALUE)
       CloseHandle(token);
   }
-  return MDBX_SUCCESS;
+  /* The liveness indication is taken at DB open, decoupled from the reader
+   * registration. On Windows there is no byte: lck_livepid_set() is a
+   * no-op and the liveness check is OpenProcess()-based on demand. */
+  int rc = lck_livepid_set(env);
+  if (likely(rc == MDBX_SUCCESS))
+    env->registered_livepid = env->pid;
+  return rc;
 }
 
 int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t current_pid) {
@@ -644,25 +649,30 @@ int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t cu
 }
 
 /*----------------------------------------------------------------------------*/
-/* reader checking (by pid) */
+/* liveness checking of a process working with DB (by pid) */
 
-int lck_rpid_set(MDBX_env *env) {
+int lck_livepid_set(MDBX_env *env) {
   (void)env;
   return MDBX_SUCCESS;
 }
 
-int lck_rpid_clear(MDBX_env *env) {
+int lck_livepid_clear(MDBX_env *env) {
   (void)env;
   return MDBX_SUCCESS;
 }
 
-/* Checks reader by pid.
+/* Checks whether the process working with DB is alive, by pid.
+ *
+ * Windows has no byte: the probe is the pid existence (OpenProcess() +
+ * WaitForSingleObject()), so a live process with a re-used pid reads as
+ * alive as well - the same coarseness as the POSIX byte, see
+ * lck_livepid_check() in lck.h.
  *
  * Returns:
- *   MDBX_RESULT_TRUE, if pid is live (unable to acquire lock)
- *   MDBX_RESULT_FALSE, if pid is dead (lock acquired)
+ *   MDBX_RESULT_TRUE, if the pid is running
+ *   MDBX_RESULT_FALSE, if the process is dead (not working with DB)
  *   or otherwise the errcode. */
-int lck_rpid_check(MDBX_env *env, uint32_t pid) {
+int lck_livepid_check(MDBX_env *env, uint32_t pid) {
   (void)env;
   HANDLE hProcess = OpenProcess(SYNCHRONIZE, FALSE, pid);
   int rc;
@@ -718,13 +728,13 @@ bool dxb_shrink_attempt_allowed(MDBX_env *env) {
    * its environment is in use. If at least one foreign live process is found,
    * the shrink cannot succeed right now — skip the attempt entirely instead of
    * walking the expensive dxb_resize() path just to defer.
-   * Stale slots of dead processes are filtered out by lck_rpid_check(). */
+   * Stale slots of dead processes are filtered out by lck_livepid_check(). */
   const lck_t *const lck = env->lck_mmap.lck;
   if (likely(lck)) {
     const size_t nreaders = rdt_count(env, lck);
     for (size_t i = 0; i < nreaders; ++i) {
       const mdbx_pid_t pid = atomic_load_pid(&lck->rdt[i].pid, mo_AcquireRelease);
-      if (pid && pid != env->pid && lck_rpid_check(env, pid) == MDBX_RESULT_TRUE) {
+      if (pid && pid != env->pid && lck_livepid_check(env, pid) == MDBX_RESULT_TRUE) {
         MPROBE_WATCH(dxb_shrink_foreign_process, 1);
         return false;
       }

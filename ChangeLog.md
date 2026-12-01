@@ -23,6 +23,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 
 ### Changed:
 
+ - Changed stale-reader reclamation: a reused process id now keeps its slot until that opener closes.
  - **Breaking:** Changed the C++ `env::mode`/`env::durability` enums to scoped; old names stay deprecated aliases.
  - Changed the locking auto-selection to fallback to System V semaphores instead of the POSIX-2001
    mutexes, which have no recovery from a dead lock owner
