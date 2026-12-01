@@ -16,11 +16,14 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <filesystem>
 #include <random>
 #include <system_error>
+
+namespace {
 
 /// SC-65 (test-coverage-gaps.md): gc-get/gc-put — цепочки ретирирования.
 /// Повторяющиеся массовые удаления/вставки формируют GC-записи (retire →
@@ -29,10 +32,7 @@
 /// под MDBX_DEBUG/AUDIT) не нарушается.
 TEST(ut_gc_retire, retire_reclaim_cycles) {
   const env_files_guard guard({"test-gap-gc-retire"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-gap-gc-retire";
   mdbx::env::remove(testdb);
   mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
@@ -136,3 +136,5 @@ TEST(ut_gc_retire, retire_reclaim_cycles) {
     EXPECT_LT(fs, limit) << "pagesize=" << page << " payload=" << payload;
   }
 }
+
+} // namespace

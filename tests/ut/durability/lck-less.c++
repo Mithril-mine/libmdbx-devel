@@ -41,6 +41,7 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../env-guard.h++"
 #include "../test-env.h++"
 
@@ -135,10 +136,7 @@ bool open_lckless_ro_exclusive(MDBX_env **env_out) {
  * into). */
 TEST(lck_less, rdonly_exclusive_refuses_rw_and_park) {
   const env_files_guard files({kDb});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   if (::geteuid() == 0)
     GTEST_SKIP() << "the lck-less mode cannot be induced via file permissions under root";
   make_db_with_data();
@@ -175,10 +173,7 @@ TEST(lck_less, rdonly_exclusive_refuses_rw_and_park) {
  * reader slot needed for the reads themselves. */
 TEST(lck_less, read_txn_works) {
   const env_files_guard files({kDb});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   if (::geteuid() == 0)
     GTEST_SKIP() << "the lck-less mode cannot be induced via file permissions under root";
   make_db_with_data();
@@ -216,10 +211,7 @@ TEST(lck_less, read_txn_works) {
  * open succeeds (the failed attempt left nothing behind). */
 TEST(lck_less, plain_rdonly_refused_on_writable_fs) {
   const env_files_guard files({kDb});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   if (::geteuid() == 0)
     GTEST_SKIP() << "the lck-less mode cannot be induced via file permissions under root";
   make_db_with_data();
@@ -248,10 +240,7 @@ TEST(lck_less, plain_rdonly_refused_on_writable_fs) {
  * the normal path of lck.c:194+). */
 TEST(lck_less, permissions_restored_exclusive_rw_works) {
   const env_files_guard files({kDb});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   if (::geteuid() == 0)
     GTEST_SKIP() << "the lck-less mode cannot be induced via file permissions under root";
   make_db_with_data();

@@ -6,6 +6,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
+#include "../../support/timeout-skip.h++"
 #include "../env-guard.h++"
 #include "../issues/tool_runner.h"
 #include "../test-env.h++"
@@ -568,57 +569,36 @@ static void run_roundtrip_test(shape_id shape, const char *prefix) {
 } // namespace
 
 TEST(roundtrip_fuzz, ints) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   run_roundtrip_test(shape_id::ints, "rtf-ints");
 }
 
 TEST(roundtrip_fuzz, strings) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   run_roundtrip_test(shape_id::strings, "rtf-strings");
 }
 
 TEST(roundtrip_fuzz, multis) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   run_roundtrip_test(shape_id::multis, "rtf-multis");
 }
 
 TEST(roundtrip_fuzz, dupfixed) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   run_roundtrip_test(shape_id::dupfixed, "rtf-dupfixed");
 }
 
 TEST(roundtrip_fuzz, overflow) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   run_roundtrip_test(shape_id::overflow, "rtf-overflow");
 }
 
 TEST(roundtrip_fuzz, empties) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   run_roundtrip_test(shape_id::empties, "rtf-empties");
 }
 
 TEST(roundtrip_fuzz, binary) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   run_roundtrip_test(shape_id::binary, "rtf-binary");
 }

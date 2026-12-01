@@ -32,6 +32,8 @@
 #include <stdio.h>
 #include <string.h>
 
+namespace {
+
 /* One might be tempted to re-implement the SIMD returns in the harness.
  * Do not: the x86 variants return via element arithmetic while the
  * checker's displacements are in BYTES - mixing the units is the exact
@@ -286,3 +288,5 @@ TEST(scan4seq, exact_long) {
   run_exact_long();
   EXPECT_EQ(0u, dive_total()) << "the exact-length long checks must agree with the references";
 }
+
+} // namespace

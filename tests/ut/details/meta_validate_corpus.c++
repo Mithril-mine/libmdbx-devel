@@ -32,6 +32,7 @@
  * reject branches); a format change must revisit the accessor selectors'
  * expectations, the field set itself is pinned by the testing API. */
 
+#include "../../support/timeout-skip.h++"
 #include "../env-guard.h++"
 #include <gtest/gtest.h>
 
@@ -144,10 +145,7 @@ bool setup_corpus(void) {
 TEST(meta_validate_corpus, pristine_baseline) {
   env_files_guard guard({kDbPath});
   env_handle_guard henv(&g_env);
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   ASSERT_TRUE(setup_corpus());
   validate("pristine-baseline", MDBX_SUCCESS);
 }
@@ -155,10 +153,7 @@ TEST(meta_validate_corpus, pristine_baseline) {
 TEST(meta_validate_corpus, magic_version) {
   env_files_guard guard({kDbPath});
   env_handle_guard henv(&g_env);
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   ASSERT_TRUE(setup_corpus());
   {
     copy_page();
@@ -185,10 +180,7 @@ TEST(meta_validate_corpus, magic_version) {
 TEST(meta_validate_corpus, page_header) {
   env_files_guard guard({kDbPath});
   env_handle_guard henv(&g_env);
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   ASSERT_TRUE(setup_corpus());
   {
     copy_page();
@@ -207,10 +199,7 @@ TEST(meta_validate_corpus, page_header) {
 TEST(meta_validate_corpus, pagesize) {
   env_files_guard guard({kDbPath});
   env_handle_guard henv(&g_env);
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   ASSERT_TRUE(setup_corpus());
   {
     copy_page();
@@ -229,10 +218,7 @@ TEST(meta_validate_corpus, pagesize) {
 TEST(meta_validate_corpus, txnid_and_sign) {
   env_files_guard guard({kDbPath});
   env_handle_guard henv(&g_env);
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   ASSERT_TRUE(setup_corpus());
   {
     copy_page();
@@ -260,10 +246,7 @@ TEST(meta_validate_corpus, txnid_and_sign) {
 TEST(meta_validate_corpus, table_flags) {
   env_files_guard guard({kDbPath});
   env_handle_guard henv(&g_env);
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   ASSERT_TRUE(setup_corpus());
   {
     copy_page();
@@ -282,10 +265,7 @@ TEST(meta_validate_corpus, table_flags) {
 TEST(meta_validate_corpus, geometry) {
   env_files_guard guard({kDbPath});
   env_handle_guard henv(&g_env);
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   ASSERT_TRUE(setup_corpus());
   {
     copy_page();
@@ -346,10 +326,7 @@ TEST(meta_validate_corpus, geometry) {
 TEST(meta_validate_corpus, trees) {
   env_files_guard guard({kDbPath});
   env_handle_guard henv(&g_env);
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   ASSERT_TRUE(setup_corpus());
   const uint64_t usable_root = mdbx_tst_meta_geo_get(baseline, MDBX_TST_META_GEO_FIRST_UNALLOCATED) - 1;
   if (usable_root < MDBX_TST_NUM_METAS) {
@@ -455,10 +432,7 @@ TEST(meta_validate_corpus, trees) {
 TEST(meta_validate_corpus, mmap_limit) {
   env_files_guard guard({kDbPath});
   env_handle_guard henv(&g_env);
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   ASSERT_TRUE(setup_corpus());
   /* the default 64-bit limit (MAX_MAPSIZE) cannot be exceeded by a file
    * that fits on disk, so the test-only override lowers it below the

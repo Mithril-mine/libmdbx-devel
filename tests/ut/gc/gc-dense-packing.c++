@@ -16,6 +16,7 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <random>
@@ -96,10 +97,7 @@ size_t count_entries(MDBX_env *env) {
 /// Плотная упаковка GC: большие span'ы смежных освобождённых страниц.
 TEST(ut_gc_dense_packing, span_reclaim_with_dense_packing) {
   const env_files_guard guard({"test-gap-gc-dense", "test-gap-gc-mixed"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "test-gap-gc-dense";
   mdbx_env_delete(testdb.c_str(), MDBX_ENV_JUST_DELETE);
   MDBX_env *env = nullptr;
@@ -175,10 +173,7 @@ TEST(ut_gc_dense_packing, span_reclaim_with_dense_packing) {
 /// dense_adjust_chunk binary-search путь (chunk > maxgc_large1page).
 TEST(ut_gc_dense_packing, mixed_sizes_force_chunk_adjustment) {
   const env_files_guard guard({"test-gap-gc-dense", "test-gap-gc-mixed"});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "test-gap-gc-mixed";
   mdbx_env_delete(testdb.c_str(), MDBX_ENV_JUST_DELETE);
   MDBX_env *env = nullptr;
