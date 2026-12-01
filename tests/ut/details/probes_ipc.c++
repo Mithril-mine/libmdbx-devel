@@ -19,6 +19,7 @@
  * tests/AGENTS.md §12 (issue #519 stage 6): the IPC directory is created and
  * removed by the test itself (§4 hygiene). */
 
+#include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include "mdbx.h"
@@ -57,10 +58,7 @@ void set_ctl_env(const char *dir) {
 } /* namespace */
 
 TEST(probes_ipc, file_round_trip) {
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   std::error_code ec;
   fs::remove_all(kDir, ec);

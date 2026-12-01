@@ -57,7 +57,7 @@ jobs:
     - name: build
       shell: bash
       run: |
-        cmake --build @ci-probes --target t_probes t_probes-ipc t_nested-rollback-restart-gh0103 t_txn-park-clone-gh0104 t_copy-range-fallback-gh0327 t_reader-lock-failure-gh0332 t_remap-suspend-failure-gh0333 t_copy-renew-ousted-gh0337 t_copy-create-direct-gh0331 t_mapsize-fail-remap-gh0334 -j 4
+        cmake --build @ci-probes --target t_details-probes t_nested-rollback-restart-gh0103 t_txn-park-clone-gh0104 t_copy-range-fallback-gh0327 t_reader-lock-failure-gh0332 t_remap-suspend-failure-gh0333 t_copy-renew-ousted-gh0337 t_copy-create-direct-gh0331 t_mapsize-fail-remap-gh0334 -j 4
 
     - name: test
       shell: bash

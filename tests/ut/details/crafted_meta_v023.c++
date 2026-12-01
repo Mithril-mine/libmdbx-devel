@@ -28,6 +28,7 @@
  * bumped so the slot wins the troika latch (writing the same meta to all
  * three slots would clash the troika). */
 
+#include "../../support/timeout-skip.h++"
 #include "../env-guard.h++"
 #include <gtest/gtest.h>
 
@@ -66,10 +67,7 @@ TEST(crafted_meta_v023, geometry_from_db_32bit_wrap) {
     GTEST_SKIP() << "SKIPPED on a " << sizeof(void *) * 8 << "-bit host (the wrap needs a 32-bit size_t)";
     return;
   }
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   /* a real database at the 65536-byte page size, with an explicit generous
    * geometry (the platform defaults at this page size are tight) */

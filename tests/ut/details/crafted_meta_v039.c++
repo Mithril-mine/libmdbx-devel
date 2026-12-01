@@ -34,6 +34,7 @@
  * on-disk-format knowledge stay inside the testing API, and the crafted
  * meta's verdict is observed through the live mdbx_tst_meta_validate(). */
 
+#include "../../support/timeout-skip.h++"
 #include "../env-guard.h++"
 #include <gtest/gtest.h>
 
@@ -206,10 +207,7 @@ bool write_crafted_meta(unsigned *baseline_pgno) {
 
 TEST(crafted_meta_v039, root_split_cursor_stack_shift_bound) {
   env_files_guard guard({kDbPath});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
+  MDBX_TST_TIMEOUT_SKIP();
 
   unsigned record_count = 0;
   ASSERT_TRUE(build_nearly_full_leaf_root(&record_count)) << "could not build the nearly-full leaf-root database";
