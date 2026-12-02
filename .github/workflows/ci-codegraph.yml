@@ -126,7 +126,7 @@ jobs:
           skynet/MCP-shared-graph-memory/tools/artifacts/probes.json
 
   scan-macos:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
     - uses: actions/checkout@v7
@@ -263,7 +263,7 @@ jobs:
           skynet/MCP-shared-graph-memory/tools/artifacts/system-deps-linux-uses.json
 
   sysdeps-macos:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
     - uses: actions/checkout@v7

@@ -23,9 +23,11 @@
 - **«Не запускай то, что не изменилось»**: дифф → (метки ∪ ячейки).
 - Локально: `tests/ci/select-cells.py` (дифф→ячейки) + `ctest -L 'ut\.' -LE
   'ut\.heavy'` (метки). CI-гейты: push на любой ветке →
-  `select-cells.py --profile push-quick` (7 клетей); pull_request →
-  change-addressed (union push-quick+win-gate, ~16 клетей) при изменении
-  общего кода (см. `common_prefixes` в `tests/ci/config.json`).
+  `select-cells.py --profile push-quick`; pull_request →
+  change-addressed (union push-quick+win-gate) при изменении
+  общего кода. Состав и размеры профилей — единственный источник истины:
+  `profiles` в `tests/ci/config.json` (числа здесь не дублируются —
+  правило одного источника).
 - Каждый новый тест обязан указать свою область: через подкаталог
   `tests/ut/<area>/` или метку `ut.<area>`.
 - Для интроспекции и воздействия на внутренние состояния из тестов

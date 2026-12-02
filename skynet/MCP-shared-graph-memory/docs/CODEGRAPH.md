@@ -260,7 +260,7 @@ group:task:B63            → {символы, тесты, записи, док�
    - **CBM-мост** (опциональный): `bridge` + `cbm_*` (полноценная работа
      без CBM сохраняется);
    - **macOS-скан — через GitHub Actions** (`.github/workflows/ci-codegraph.yml`,
-     runner macos-15; merge linux+macos в `implementations`; uncovered в CI);
+     runner macos-latest; merge linux+macos в `implementations`; uncovered в CI);
    - **контроль состояния**: `version_info` (модуль / libmdbx / схема /
      данные).
    Покрытие от instrumented-прогона mdbx_test — единственный pending-пункт
