@@ -368,9 +368,10 @@ POSIX-ветки `#if`.
   — для быстрых проб. Блоки — единственный источник честных %-по-блокам в
   `coverage_summary` (символьный уровень даёт только да/нет по функциям).
 - Источники lines.info в CI (профиль `coverage`): linux (gcov/lcov),
-  win-mscl (clang/LLVM instrumentation: profraw → llvm-profdata → llvm-cov
-  → конвертер `llvm_cov_to_lcov.py`), win-mingw (gcov; сейчас пуст — см.
-  «Многоплатформенное сканирование»).
+  win-mscl (clang/LLVM instrumentation: profraw → llvm-profdata → union-
+  экспорт llvm-cov по всем тестовым exe (`-object`) → конвертер
+  `llvm_cov_to_lcov.py`), win-mingw (gcov: сборщик спаривает .gcda,
+  написанные в cwd теста, с .gcno в каталогах объектов — PR #686).
 - Каждый источник выгружается в **codecov** (`codecov/codecov-action@v5`)
   с `flags: <cell-id>`; пустые lines.info фильтруются guard-шагом
   (`codecov guard` в ci-run.yml). Конфиг — `.codecov.yml` (ignore tests/
