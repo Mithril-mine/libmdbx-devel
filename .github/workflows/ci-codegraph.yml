@@ -28,6 +28,12 @@ on:
   pull_request:
     paths:
       - "src/**"
+      # The CI configuration itself feeds the scans (the registry cells and
+      # the workflows carry the scan wiring), and a merge of a workflow-only
+      # change fires no push-triggered run at all (the GITHUB_TOKEN
+      # restriction), so the scans must validate such PRs here.
+      - ".github/**"
+      - "tests/ci/**"
   schedule:
     - cron: "23 1 * * *"
       timezone: "Europe/Moscow"
