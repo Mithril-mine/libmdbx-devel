@@ -23,7 +23,7 @@ REGISTRY = REPO_ROOT / "tests" / "ci" / "config.json"
 KNOWN_RUNNERS = {
     "ubuntu-24.04", "ubuntu-latest", "ubuntu-26.04-arm",
     "windows-latest", "windows-2022", "windows-11-vs2026-arm",
-    "macos-15", "macos-26-intel", "xcode-27",
+    "macos-latest", "macos-26-intel", "xcode-27",
 }
 
 

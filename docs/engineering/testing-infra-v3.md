@@ -19,7 +19,7 @@
   Every test-running cell carries an explicit `MDBX_CHECKING > 0` (the checked tier:
   `RelWithDebInfo` + `CHECKING=2` + `DEBUG=1`); the only exceptions are the designated
   Release cells with the debug fully off (the all-warnings gate, the old-image compat
-  cell, the arm pair, `macos-macos15-release`, the ci-windows amalgamated job). The
+  cell, the arm pair, `macos-latest-release`, the ci-windows amalgamated job). The
   `Debug` build type differs from the rest only on Windows with
   `MDBX_WITHOUT_MSVC_CRT=OFF` (the CRT runtime choice) — elsewhere the checked tier
   trades optimization for speed and sets `CHECKING`/`DEBUG` explicitly. Runner policy:
@@ -65,7 +65,7 @@
 
 | Profile | Cells | Consumed by |
 |---|---|---|
-| `push-quick` | 10 | every push (devel/master) / PR gate baseline |
+| `push-quick` | 12 | every push (devel/master) / PR gate baseline |
 | `win-gate` | 9 | added on common-code changes (Windows axis matrix) |
 | `full` | 25 | fallback when no successful base anchor exists in ancestry |
 | `coverage` | 3 | weekly `ci-dispatch` schedule (Sunday, the codecov export) + on-demand dispatch |
