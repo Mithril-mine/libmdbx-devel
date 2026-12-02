@@ -85,7 +85,7 @@ Single source of truth. Structure:
   ],
   "profiles": {
     "push-quick":  ["linux-gcc-devel-cxx-off", "linux-clang-minsizerel-cxx-on",
-                    "win-msvc-x64-debug", "macos-15-release", "win-mingw-x64-release"],
+                    "win-msvc-x64-debug", "macos-latest-release", "win-mingw-x64-release"],
     "win-full":    [...],
     "mac-full":    [...],
     "android-build": [...],
