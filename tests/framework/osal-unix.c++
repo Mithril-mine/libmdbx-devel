@@ -27,6 +27,19 @@
 #include <time.h>
 #include <unistd.h>
 
+/* The newer bionic sysroots hide the SysV-semaphore declarations for a
+ * target API below their introduction level (API 26), on every NDK flavor
+ * of the availability handling. The symbols themselves are exported by the
+ * libc of every API level (the engine links semctl() at android-21 as
+ * well), so the scenarios run wherever they did. */
+#if defined(__ANDROID_API__) && __ANDROID_API__ < 26
+extern "C" {
+int semctl(int semid, int semnum, int cmd, ...);
+int semget(key_t key, int nsems, int semflg);
+int semop(int semid, struct sembuf *sops, size_t nsops);
+}
+#endif /* old Android */
+
 /* The pthread_barrier is missing on the platforms below - the stub provides
  * it (the barrier is used at runtime by the POSIX-2001/2008 flavor). */
 #if defined(__APPLE__) || (defined(__ANDROID_API__) && __ANDROID_API__ < 24)
