@@ -11,6 +11,81 @@ MDBX_INTERNAL int lck_ipclock_stubinit(osal_ipclock_t *ipc);
 MDBX_INTERNAL int lck_ipclock_destroy(osal_ipclock_t *ipc);
 #endif /* MDBX_LOCKING > MDBX_LOCKING_SYSV */
 
+#if !IS_WINDOWS
+/* The interprocess-mutex (ipclock) interface of the POSIX locking flavors:
+ * the flavor-specific arms of osal_ipclock_lock()/osal_ipclock_unlock()/
+ * osal_ipclock_failed() live in src/lck-posix.c, while the outcome funnels
+ * below - the probe sites, the fork-swallow and the dead-owner recovery -
+ * are the same for every flavor. */
+MDBX_INTERNAL int osal_ipclock_lock(MDBX_env *env, osal_ipclock_t *ipc, bool dont_wait);
+MDBX_INTERNAL int osal_ipclock_unlock(MDBX_env *env, osal_ipclock_t *ipc);
+MDBX_INTERNAL int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, int err);
+
+#if MDBX_LOCKING == MDBX_LOCKING_SYSV || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
+/// \brief The head of the dead-owner recovery, for the flavors whose lock a
+///   dead owner leaves taken (the caller owns it at this point): logs the
+///   event and flags the env as hosed when the dead thread was one of ours.
+/// \return MDBX_PANIC for the hosed env, otherwise MDBX_SUCCESS.
+MDBX_INTERNAL int lck_ipclock_ownerdead_hosed(MDBX_env *env, const osal_ipclock_t *ipc);
+#endif /* SYSV || POSIX2008 */
+
+#if MDBX_LOCKING == MDBX_LOCKING_SYSV
+/// \brief The dead-owner recovery of the flavors that reclaim a lock word
+///   after the dead owner (the SYSV owner-word): the head above, then the
+///   stale reader slots are reclaimed.
+/// \return MDBX_RESULT_TRUE on success, otherwise an error code (including
+///   MDBX_PANIC for the hosed case).
+MDBX_INTERNAL int lck_ipclock_ownerdead_recover(MDBX_env *env, osal_ipclock_t *ipc);
+#endif /* SYSV */
+
+/// \brief The call-time outcome funnel of a lock attempt: routes any failure
+///   but MDBX_BUSY through osal_ipclock_failed() and fires the
+///   `ipclock_lock_result` probe (0 = acquired, MDBX_RESULT_TRUE = acquired
+///   with the dead-owner recovery, MDBX_BUSY = the try-lock found it busy,
+///   otherwise the error code).
+static inline int lck_ipclock_lock_finish(MDBX_env *env, osal_ipclock_t *ipc, int rc) {
+  if (unlikely(rc != MDBX_SUCCESS && rc != MDBX_BUSY))
+    rc = osal_ipclock_failed(env, ipc, rc);
+  /* The call-time outcome of the lock attempt, for the ordering evidence:
+   * 0 = acquired, MDBX_RESULT_TRUE = acquired with the dead-owner recovery,
+   * MDBX_BUSY = the try-lock found it busy, otherwise the error code. */
+  MPROBE_WATCH(ipclock_lock_result, rc);
+  return rc;
+}
+
+/// \brief The flavor-specific part of the environment's locking setup, the
+///   per-flavor arm of \ref lck_init(): the POSIX arms (src/lck-posix.c)
+///   initialize their semaphores/mutexes. The common process-liveness byte
+///   is taken by \ref lck_init() afterwards, for every flavor.
+MDBX_INTERNAL int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_flag);
+
+/// \brief The caller-visible outcome funnel of an unlock: swallows the
+///   failure of a forked child (the lock belongs to the parent), logs and
+///   fires the `ipclock_unlock_result` and `ipclock_unlock_forkswallow`
+///   probes.
+static inline int lck_ipclock_unlock_finish(MDBX_env *env, const int err) {
+  int rc = err;
+  if (unlikely(rc != MDBX_SUCCESS)) {
+    const mdbx_pid_t current_pid = osal_getpid();
+    if (current_pid != env->pid) {
+      rc = MDBX_SUCCESS /* a forked child: the lock belongs to the parent */;
+      /* The swallowed failure of a forked child's unlock: the value is the
+       * raw error code, most often the EPERM. */
+      MPROBE_WATCH(ipclock_unlock_forkswallow, err);
+    }
+    if (current_pid == env->pid || LOG_ENABLED(MDBX_LOG_NOTICE))
+      debug_log((current_pid == env->pid) ? MDBX_LOG_FATAL : MDBX_LOG_NOTICE, "ipc-unlock()", __LINE__,
+                "failed: env %p, lck-%s %p, err %d\n", __Wpedantic_format_voidptr(env),
+                (env->lck == env->lck_mmap.lck) ? "mmap" : "stub", __Wpedantic_format_voidptr(env->lck), err);
+  }
+  /* The caller-visible outcome, evaluated on every path and thus before any
+   * failure-to-panic conversion at the call sites: 0 = unlocked, otherwise
+   * the error code. */
+  MPROBE_WATCH(ipclock_unlock_result, rc);
+  return rc;
+}
+#endif /* !IS_WINDOWS */
+
 /// \brief Initialization of synchronization primitives linked with MDBX_env
 ///   instance both in LCK-file and within the current process.
 /// \param

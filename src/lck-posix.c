@@ -732,7 +732,7 @@ MDBX_INTERNAL int lck_ftok(int fd, const char *pathname, mdbx_ftok_t *ft) {
 }
 #endif /* MDBX_LOCKING == MDBX_LOCKING_SYSV */
 
-__cold static int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_flag) {
+__cold int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_flag) {
 #if MDBX_LOCKING == MDBX_LOCKING_SYSV
   int rc = -1, semid = -1;
   /* don't initialize semaphores twice */
@@ -925,7 +925,7 @@ __cold int lck_init(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniq
   return rc;
 }
 
-__cold static int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const int err) {
+__cold int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const int err) {
   int rc = err;
 #if MDBX_LOCKING == MDBX_LOCKING_POSIX2008 || MDBX_LOCKING == MDBX_LOCKING_SYSV
 
@@ -935,24 +935,17 @@ __cold static int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const 
 
   if (err == EOWNERDEAD) {
     /* We own the mutex. Clean up after dead previous owner. */
+#if MDBX_LOCKING == MDBX_LOCKING_SYSV
+    return lck_ipclock_ownerdead_recover(env, ipc);
+#else
+    /* The POSIX-2008 arm keeps its own body, for the consistent-marking must
+     * run after the reader cleanup and before the unlock-on-failure. */
+    rc = lck_ipclock_ownerdead_hosed(env, ipc);
     const bool rlocked = ipc == &env->lck->rdt_lock;
-    rc = MDBX_SUCCESS;
-    if (!rlocked) {
-      if (unlikely(env->txn)) {
-        /* env is hosed if the dead thread was ours */
-        env->flags |= ENV_FATAL_ERROR;
-        env->txn = nullptr;
-        rc = MDBX_PANIC;
-      }
-    }
-    WARNING("%clock owner died, %s", (rlocked ? 'r' : 'w'), (rc ? "this process' env is hosed" : "recovering"));
 
     int check_rc = mvcc_cleanup_dead(env, rlocked, nullptr);
     check_rc = (check_rc == MDBX_SUCCESS) ? MDBX_RESULT_TRUE : check_rc;
 
-#if MDBX_LOCKING == MDBX_LOCKING_SYSV
-    rc = (rc == MDBX_SUCCESS) ? check_rc : rc;
-#else
 #if defined(PTHREAD_MUTEX_ROBUST) || defined(pthread_mutex_consistent)
     int mreco_rc = pthread_mutex_consistent(ipc);
 #elif defined(PTHREAD_MUTEX_ROBUST_NP) || defined(pthread_mutex_consistent_np)
@@ -970,8 +963,8 @@ __cold static int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const 
     rc = (rc == MDBX_SUCCESS) ? check_rc : rc;
     if (MDBX_IS_ERROR(rc))
       pthread_mutex_unlock(ipc);
-#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2008 */
     return rc;
+#endif /* MDBX_LOCKING == MDBX_LOCKING_SYSV */
   }
 #elif MDBX_LOCKING == MDBX_LOCKING_POSIX2001
   (void)ipc;
@@ -1013,7 +1006,7 @@ int osal_check_tid4bionic(void) {
 }
 #endif /* __ANDROID_API__ || ANDROID) || BIONIC */
 
-static int osal_ipclock_lock(MDBX_env *env, osal_ipclock_t *ipc, const bool dont_wait) {
+int osal_ipclock_lock(MDBX_env *env, osal_ipclock_t *ipc, const bool dont_wait) {
 #if MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
   int rc = osal_check_tid4bionic();
   if (likely(rc == 0))
@@ -1050,17 +1043,10 @@ static int osal_ipclock_lock(MDBX_env *env, osal_ipclock_t *ipc, const bool dont
 #error "FIXME"
 #endif /* MDBX_LOCKING */
 
-  if (unlikely(rc != MDBX_SUCCESS && rc != MDBX_BUSY))
-    rc = osal_ipclock_failed(env, ipc, rc);
-  /* The call-time outcome of the lock attempt, for the ordering evidence
-   * (issue #562): 0 = acquired, MDBX_RESULT_TRUE = acquired with the
-   * dead-owner recovery, MDBX_BUSY = the try-lock found it busy, otherwise
-   * the error code. */
-  MPROBE_WATCH(ipclock_lock_result, rc);
-  return rc;
+  return lck_ipclock_lock_finish(env, ipc, rc);
 }
 
-static int osal_ipclock_unlock(MDBX_env *env, osal_ipclock_t *ipc) {
+int osal_ipclock_unlock(MDBX_env *env, osal_ipclock_t *ipc) {
   int err = MDBX_ENOSYS;
 #if MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
   err = pthread_mutex_unlock(ipc);
@@ -1077,25 +1063,7 @@ static int osal_ipclock_unlock(MDBX_env *env, osal_ipclock_t *ipc) {
 #else
 #error "FIXME"
 #endif /* MDBX_LOCKING */
-  int rc = err;
-  if (unlikely(rc != MDBX_SUCCESS)) {
-    const mdbx_pid_t current_pid = osal_getpid();
-    if (current_pid != env->pid) {
-      rc = MDBX_SUCCESS /* a forked child: the lock belongs to the parent */;
-      /* The swallowed failure of a forked child's unlock (issue #562): the
-       * value is the raw error code, most often the EPERM. */
-      MPROBE_WATCH(ipclock_unlock_forkswallow, err);
-    }
-    if (current_pid == env->pid || LOG_ENABLED(MDBX_LOG_NOTICE))
-      debug_log((current_pid == env->pid) ? MDBX_LOG_FATAL : MDBX_LOG_NOTICE, "ipc-unlock()", __LINE__,
-                "failed: env %p, lck-%s %p, err %d\n", __Wpedantic_format_voidptr(env),
-                (env->lck == env->lck_mmap.lck) ? "mmap" : "stub", __Wpedantic_format_voidptr(env->lck), err);
-  }
-  /* The caller-visible outcome, evaluated on every path and thus before any
-   * failure-to-panic conversion at the call sites (issue #562): 0 = unlocked,
-   * otherwise the error code. */
-  MPROBE_WATCH(ipclock_unlock_result, rc);
-  return rc;
+  return lck_ipclock_unlock_finish(env, err);
 }
 
 int lck_rdt_lock(MDBX_env *env) {
