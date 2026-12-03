@@ -11,6 +11,41 @@ MDBX_INTERNAL int lck_ipclock_stubinit(osal_ipclock_t *ipc);
 MDBX_INTERNAL int lck_ipclock_destroy(osal_ipclock_t *ipc);
 #endif /* MDBX_LOCKING > MDBX_LOCKING_SYSV */
 
+#if !IS_WINDOWS
+/* The interprocess-mutex (ipclock) interface, shared by the POSIX locking
+ * flavors: the flavor-specific implementations are either in src/lck-posix.c
+ * (SYSV, POSIX-1988/2001/2008) or in src/lck-futex.c (MDBX_LOCKING_FUTEX),
+ * while the outcome-funnels below (the MPROBE sites and the fork-swallow)
+ * stay flavor-independent in src/lck.c. */
+MDBX_INTERNAL int osal_ipclock_lock(MDBX_env *env, osal_ipclock_t *ipc, bool dont_wait);
+MDBX_INTERNAL int osal_ipclock_unlock(MDBX_env *env, osal_ipclock_t *ipc);
+MDBX_INTERNAL int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, int err);
+
+#if MDBX_LOCKING == MDBX_LOCKING_SYSV || MDBX_LOCKING == MDBX_LOCKING_FUTEX
+/// \brief The common core of the dead-owner recovery shared by the flavors
+/// that reclaim a lock word after a dead owner (the SYSV owner-word and the
+/// FUTEX steal): logs the event, flags the env as hosed when the dead thread
+/// was ours, reclaims the stale reader slots.
+/// \return MDBX_RESULT_TRUE on success, otherwise an error code (including
+/// MDBX_PANIC for the hosed case).
+MDBX_INTERNAL int lck_ipclock_ownerdead_recover(MDBX_env *env, osal_ipclock_t *ipc);
+#endif /* MDBX_LOCKING == SYSV || FUTEX */
+
+/// \brief The call-time outcome funnel of a lock attempt: routes any failure
+/// but MDBX_BUSY through osal_ipclock_failed() and fires the
+/// `ipclock_lock_result` probe (0 = acquired, MDBX_RESULT_TRUE = acquired
+/// with the dead-owner recovery, MDBX_BUSY = the try-lock found it busy,
+/// otherwise the error code).
+MDBX_INTERNAL int lck_ipclock_lock_finish(MDBX_env *env, osal_ipclock_t *ipc, int rc);
+
+/// \brief The caller-visible outcome funnel of an unlock: swallows the
+/// failure of a forked child (the lock belongs to the parent), logs and
+/// fires the `ipclock_unlock_result` and `ipclock_unlock_forkswallow`
+/// probes.
+MDBX_INTERNAL int lck_ipclock_unlock_finish(MDBX_env *env, int err);
+
+#endif /* !IS_WINDOWS */
+
 /// \brief Initialization of synchronization primitives linked with MDBX_env
 ///   instance both in LCK-file and within the current process.
 /// \param
@@ -120,6 +155,13 @@ MDBX_INTERNAL int windows_seize_exclusive(MDBX_env *env);
 #else
 #define windows_seize_exclusive(env) MDBX_SUCCESS
 MDBX_INTERNAL int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offset, off_t len);
+
+/// \brief Re-establishes the classic locks an in-process sibling
+///   environment had on the lck-file, after a close of any descriptor of
+///   that file dropped all the process's locks on it (the operational
+///   byte, the process-liveness byte).
+/// \returns Error code or MDBX_SUCCESS; the OFD-locks builds are a no-op.
+MDBX_INTERNAL int lck_oplocks_restore_to_sibling(MDBX_env *neighbor);
 #endif /* Windows */
 
 /// \brief Sets alive-flag of the process working with DB (indicative lock)

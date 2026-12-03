@@ -285,6 +285,41 @@ MDBX_MAYBE_UNUSED static inline uintptr_t osal_thread_self(void) {
   return (uintptr_t)thunk;
 }
 
+/*----------------------------------------------------------------------------*/
+/* Futex-like wait-on-address primitives for the MDBX_LOCKING_FUTEX flavor.
+ * The generic robust-mutex mechanics live in src/lck-futex.c; these are the
+ * per-OS bindings, implemented in src/osal/posix/osal-futex.c (macOS 14.4+
+ * via os_sync_wait_on_address, other OSes are the future arms).
+ * The declarations follow the definitions: on Windows the binding file is
+ * not compiled at all, and no C++ TU defines these (in the amalgamated/alloy
+ * builds MDBX_INTERNAL is static, so a declaration without a definition is
+ * a -Werror). */
+#if !IS_WINDOWS && !defined(__cplusplus)
+
+/** \brief Whether the wait-on-address binding is usable on this host.
+ * The primitives may be weak-imported (macOS), so the resolved flavor could
+ * run on a host without the kernel support: then the open fails with
+ * MDBX_ENOSYS instead of hanging. */
+MDBX_INTERNAL bool osal_futex_usable(void);
+
+/** \brief Blocks the calling thread until the 64-bit value at `addr` differs
+ * from `value`, or another thread/process wakes the address, or the timeout
+ * expires. The address may be shared between processes (the shared mapping
+ * of the lck-file); volatile marks the word the kernel may change behind
+ * our back.
+ * \return 0 when the wait has been left (woken, or the value differs already,
+ *   or the timeout expired - the caller must re-read the word in any case),
+ *   otherwise an errno-like code (ETIMEDOUT, EINTR for spurious wakeups,
+ *   ENOSYS when unavailable). */
+MDBX_INTERNAL int osal_futex_wait(volatile void *addr, uint64_t value, uint64_t timeout_ns);
+
+/** \brief Wakes all threads/processes waiting on the 8-byte word at
+ * `addr` (the wake must match the wait's address and size). Silently does
+ * nothing when nobody is waiting. */
+MDBX_INTERNAL void osal_futex_wake_all(volatile void *addr);
+
+#endif /* !IS_WINDOWS && !__cplusplus */
+
 /* The identity of a file: on POSIX the dev+inode pair from fstat()/stat(), on Windows the volume
  * serial number with the file index from BY_HANDLE_FILE_INFORMATION. A zeroed structure denotes
  * "not set/unknown". Note: this is a system-level identity of the given file, but NOT a content

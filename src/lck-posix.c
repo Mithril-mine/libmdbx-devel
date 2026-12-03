@@ -205,9 +205,24 @@ int lck_livepid_check(MDBX_env *env, uint32_t pid) {
   return lck_op(env->lck_mmap.fd, op_getlk, F_WRLCK, pid, 1);
 }
 
+int lck_oplocks_restore_to_sibling(MDBX_env *neighbor) {
+  /* Re-establishes the classic locks an in-process sibling environment had
+   * on the lck-file, after any close of any descriptor of that file in
+   * this process dropped them all (the classic per-process lock rule).
+   * The process-liveness byte is among them: without it the live sibling
+   * would read as dead and be reclaimable/stealable. On OFD locks
+   * (per-description) a close of another descriptor changes nothing. */
+  if (op_setlk != F_SETLK)
+    return MDBX_SUCCESS;
+  int rc = lck_op(neighbor->lck_mmap.fd, F_SETLKW, F_RDLCK, 0, 1);
+  if (rc == MDBX_SUCCESS && neighbor->registered_livepid)
+    rc = lck_livepid_set(neighbor);
+  return rc;
+}
+
 /*---------------------------------------------------------------------------*/
 
-#if MDBX_LOCKING > MDBX_LOCKING_SYSV
+#if MDBX_LOCKING > MDBX_LOCKING_SYSV && MDBX_LOCKING != MDBX_LOCKING_FUTEX
 int lck_ipclock_stubinit(osal_ipclock_t *ipc) {
 #if MDBX_LOCKING == MDBX_LOCKING_POSIX1988
   return sem_init(ipc, false, 1) ? errno : 0;
@@ -227,7 +242,7 @@ int lck_ipclock_destroy(osal_ipclock_t *ipc) {
 #error "FIXME"
 #endif
 }
-#endif /* MDBX_LOCKING > MDBX_LOCKING_SYSV */
+#endif /* MDBX_LOCKING > MDBX_LOCKING_SYSV, != MDBX_LOCKING_FUTEX */
 
 static int check_fstat(MDBX_env *env) {
   struct stat st;
@@ -565,9 +580,7 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
     env->lck_mmap.fd = INVALID_HANDLE_VALUE;
     if (op_setlk == F_SETLK && inprocess_neighbor && rc == MDBX_SUCCESS) {
       /* restore file-locks */
-      rc = lck_op(inprocess_neighbor->lck_mmap.fd, F_SETLKW, F_RDLCK, 0, 1);
-      if (rc == MDBX_SUCCESS && inprocess_neighbor->registered_livepid)
-        rc = lck_livepid_set(inprocess_neighbor);
+      rc = lck_oplocks_restore_to_sibling(inprocess_neighbor);
     }
   }
 
@@ -732,6 +745,7 @@ MDBX_INTERNAL int lck_ftok(int fd, const char *pathname, mdbx_ftok_t *ft) {
 }
 #endif /* MDBX_LOCKING == MDBX_LOCKING_SYSV */
 
+#if MDBX_LOCKING != MDBX_LOCKING_FUTEX
 __cold static int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_flag) {
 #if MDBX_LOCKING == MDBX_LOCKING_SYSV
   int rc = -1, semid = -1;
@@ -808,11 +822,6 @@ __cold static int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, i
   env->me_sysv_ipc.semid = semid;
   return MDBX_SUCCESS;
 
-#elif MDBX_LOCKING == MDBX_LOCKING_FUTEX
-  (void)inprocess_neighbor;
-  if (global_uniqueness_flag != MDBX_RESULT_TRUE)
-    return MDBX_SUCCESS;
-#error "FIXME: Not implemented"
 #elif MDBX_LOCKING == MDBX_LOCKING_POSIX1988
 
   /* don't initialize semaphores twice */
@@ -901,6 +910,7 @@ bailout:
 #error "FIXME"
 #endif /* MDBX_LOCKING > 0 */
 }
+#endif /* MDBX_LOCKING != MDBX_LOCKING_FUTEX */
 
 /* The liveness byte is taken here at DB open, for every opener regardless
  * of whether it will read or write, and released on close by rthc_drown()
@@ -925,7 +935,8 @@ __cold int lck_init(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniq
   return rc;
 }
 
-__cold static int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const int err) {
+#if MDBX_LOCKING != MDBX_LOCKING_FUTEX
+int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const int err) {
   int rc = err;
 #if MDBX_LOCKING == MDBX_LOCKING_POSIX2008 || MDBX_LOCKING == MDBX_LOCKING_SYSV
 
@@ -934,6 +945,10 @@ __cold static int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const 
 #endif /* EOWNERDEAD */
 
   if (err == EOWNERDEAD) {
+#if MDBX_LOCKING == MDBX_LOCKING_SYSV
+    /* We own the mutex. Clean up after dead previous owner. */
+    return lck_ipclock_ownerdead_recover(env, ipc);
+#else /* POSIX2008 */
     /* We own the mutex. Clean up after dead previous owner. */
     const bool rlocked = ipc == &env->lck->rdt_lock;
     rc = MDBX_SUCCESS;
@@ -950,9 +965,6 @@ __cold static int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const 
     int check_rc = mvcc_cleanup_dead(env, rlocked, nullptr);
     check_rc = (check_rc == MDBX_SUCCESS) ? MDBX_RESULT_TRUE : check_rc;
 
-#if MDBX_LOCKING == MDBX_LOCKING_SYSV
-    rc = (rc == MDBX_SUCCESS) ? check_rc : rc;
-#else
 #if defined(PTHREAD_MUTEX_ROBUST) || defined(pthread_mutex_consistent)
     int mreco_rc = pthread_mutex_consistent(ipc);
 #elif defined(PTHREAD_MUTEX_ROBUST_NP) || defined(pthread_mutex_consistent_np)
@@ -970,19 +982,12 @@ __cold static int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const 
     rc = (rc == MDBX_SUCCESS) ? check_rc : rc;
     if (MDBX_IS_ERROR(rc))
       pthread_mutex_unlock(ipc);
-#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2008 */
     return rc;
+#endif /* MDBX_LOCKING == MDBX_LOCKING_SYSV */
   }
 #elif MDBX_LOCKING == MDBX_LOCKING_POSIX2001
   (void)ipc;
 #elif MDBX_LOCKING == MDBX_LOCKING_POSIX1988
-  (void)ipc;
-#elif MDBX_LOCKING == MDBX_LOCKING_FUTEX
-#ifdef _MSC_VER
-#pragma message("warning: TODO")
-#else
-#warning "TODO"
-#endif
   (void)ipc;
 #else
 #error "FIXME"
@@ -993,6 +998,7 @@ __cold static int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const 
     env->flags |= ENV_FATAL_ERROR;
   return rc;
 }
+#endif /* MDBX_LOCKING != MDBX_LOCKING_FUTEX */
 
 #if defined(__ANDROID_API__) || defined(ANDROID) || defined(BIONIC)
 int osal_check_tid4bionic(void) {
@@ -1013,7 +1019,8 @@ int osal_check_tid4bionic(void) {
 }
 #endif /* __ANDROID_API__ || ANDROID) || BIONIC */
 
-static int osal_ipclock_lock(MDBX_env *env, osal_ipclock_t *ipc, const bool dont_wait) {
+#if MDBX_LOCKING != MDBX_LOCKING_FUTEX
+int osal_ipclock_lock(MDBX_env *env, osal_ipclock_t *ipc, const bool dont_wait) {
 #if MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
   int rc = osal_check_tid4bionic();
   if (likely(rc == 0))
@@ -1050,17 +1057,10 @@ static int osal_ipclock_lock(MDBX_env *env, osal_ipclock_t *ipc, const bool dont
 #error "FIXME"
 #endif /* MDBX_LOCKING */
 
-  if (unlikely(rc != MDBX_SUCCESS && rc != MDBX_BUSY))
-    rc = osal_ipclock_failed(env, ipc, rc);
-  /* The call-time outcome of the lock attempt, for the ordering evidence
-   * (issue #562): 0 = acquired, MDBX_RESULT_TRUE = acquired with the
-   * dead-owner recovery, MDBX_BUSY = the try-lock found it busy, otherwise
-   * the error code. */
-  MPROBE_WATCH(ipclock_lock_result, rc);
-  return rc;
+  return lck_ipclock_lock_finish(env, ipc, rc);
 }
 
-static int osal_ipclock_unlock(MDBX_env *env, osal_ipclock_t *ipc) {
+int osal_ipclock_unlock(MDBX_env *env, osal_ipclock_t *ipc) {
   int err = MDBX_ENOSYS;
 #if MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
   err = pthread_mutex_unlock(ipc);
@@ -1077,26 +1077,9 @@ static int osal_ipclock_unlock(MDBX_env *env, osal_ipclock_t *ipc) {
 #else
 #error "FIXME"
 #endif /* MDBX_LOCKING */
-  int rc = err;
-  if (unlikely(rc != MDBX_SUCCESS)) {
-    const mdbx_pid_t current_pid = osal_getpid();
-    if (current_pid != env->pid) {
-      rc = MDBX_SUCCESS /* a forked child: the lock belongs to the parent */;
-      /* The swallowed failure of a forked child's unlock (issue #562): the
-       * value is the raw error code, most often the EPERM. */
-      MPROBE_WATCH(ipclock_unlock_forkswallow, err);
-    }
-    if (current_pid == env->pid || LOG_ENABLED(MDBX_LOG_NOTICE))
-      debug_log((current_pid == env->pid) ? MDBX_LOG_FATAL : MDBX_LOG_NOTICE, "ipc-unlock()", __LINE__,
-                "failed: env %p, lck-%s %p, err %d\n", __Wpedantic_format_voidptr(env),
-                (env->lck == env->lck_mmap.lck) ? "mmap" : "stub", __Wpedantic_format_voidptr(env->lck), err);
-  }
-  /* The caller-visible outcome, evaluated on every path and thus before any
-   * failure-to-panic conversion at the call sites (issue #562): 0 = unlocked,
-   * otherwise the error code. */
-  MPROBE_WATCH(ipclock_unlock_result, rc);
-  return rc;
+  return lck_ipclock_unlock_finish(env, err);
 }
+#endif /* MDBX_LOCKING != MDBX_LOCKING_FUTEX */
 
 int lck_rdt_lock(MDBX_env *env) {
   TRACE("%s", ">>");

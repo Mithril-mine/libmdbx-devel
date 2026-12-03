@@ -491,6 +491,15 @@ LIBMDBX_API ptrdiff_t mdbx_tst_lck_wrt_lock_bytes(const MDBX_env *env, void *buf
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_lck_livepid_check(const MDBX_env *env, uint32_t pid);
 
+/** \brief Plants a stale owner word into the FUTEX flavor's write-txn
+ * mutex: the current pid with a foreign generation stamp - the exact
+ * leftover a dead predecessor leaves behind when the kernel re-uses its
+ * pid for this process. For the stale-word reclamation regression
+ * (fork-resurrect-lock).
+ * \return MDBX_SUCCESS, or MDBX_ENOSYS on the other locking schemes.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_lck_poke_wrt_owner(const MDBX_env *env);
+
 /* ------------------------------------------------------------------------ */
 /* The pnl/rkl/txl algorithm engines (issue #519 stage 4).
  *
@@ -862,6 +871,12 @@ LIBMDBX_API int mdbx_tst_probe_ctl(const char *request, char *reply, size_t capa
  * Pinned to the internal value by a STATIC_ASSERT in tests/api.c.
  * \ingroup c_testing */
 #define MDBX_TST_LOCKING_SYSV 5
+
+/** \brief The mirror of the internal `MDBX_LOCKING_FUTEX` (the hand-made
+ * robust mutexes on the wait-on-address primitives, macOS 14.4+).
+ * Pinned to the internal value by a STATIC_ASSERT in tests/api.c.
+ * \ingroup c_testing */
+#define MDBX_TST_LOCKING_FUTEX 6
 
 /** \brief The mirror of the internal `MDBX_LOCKING_WIN32FILES`.
  * Pinned to the internal value by a STATIC_ASSERT in tests/api.c.

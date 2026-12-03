@@ -197,6 +197,30 @@ __cold int lck_setup(MDBX_env *env, mdbx_mode_t mode) {
     err = osal_fileid_by_fd(lck_fd, &env->lck_fileid);
     if (unlikely(err != MDBX_SUCCESS)) {
       osal_closefile(lck_fd);
+      /* The close dropped ALL the process's classic locks of the lck-file:
+       * an in-process sibling environment's operational byte and its
+       * process-liveness byte. Restore them, mirroring lck_destroy(),
+       * otherwise the live sibling would read as dead and be
+       * reclaimable/stealable. Rare path: only the fileid query failure
+       * reaches it. The neighbor lookup falls back to the by-path
+       * captured fileid. */
+      env->lck_fileid = previous;
+#if !IS_WINDOWS /* the classic locks of the lck-file */
+      MDBX_env *neighbor = nullptr;
+      rthc_lock();
+      const int nrc = rthc_neighbor_check(env, &neighbor);
+      rthc_unlock();
+      if (nrc == MDBX_SUCCESS && neighbor) {
+        const int rrc = lck_oplocks_restore_to_sibling(neighbor);
+        if (unlikely(rrc != MDBX_SUCCESS)) {
+          /* The sibling's byte is not restored: it reads as dead, with the
+           * reclaim/steal hazard - the same failure makes lck_destroy()
+           * flag the neighbor hosed. */
+          ERROR("restore of the sibling's locks failed (%d)", rrc);
+          neighbor->flags |= ENV_FATAL_ERROR;
+        }
+      }
+#endif /* !IS_WINDOWS */
       return err;
     }
     /* Re-verify the actuality of the lck-fileid captured early by the pathname stat
@@ -241,3 +265,68 @@ __cold int lck_setup(MDBX_env *env, mdbx_mode_t mode) {
 void env_clear_incore_cache(const MDBX_env *const env) {
   memset(env->lck->mincore_cache.begin, -1, sizeof(env->lck->mincore_cache.begin));
 }
+
+/*----------------------------------------------------------------------------*/
+/* The ipclock outcome funnels, shared by the POSIX locking flavors: the
+ * flavor-specific acquire/release live either in src/lck-posix.c or in
+ * src/lck-futex.c, while everything the tests and the probe-bus observe
+ * (the MPROBE sites, the fork-swallow, the dead-owner recovery) stays here,
+ * so its behavior cannot drift between the flavors. */
+
+#if !IS_WINDOWS && (MDBX_LOCKING == MDBX_LOCKING_SYSV || MDBX_LOCKING == MDBX_LOCKING_FUTEX)
+/* The recovery is shared by the flavors whose dead-owner detection ends in a
+ * reclaimed lock word (the SYSV owner-word and the FUTEX steal); the POSIX-2008
+ * arm keeps its own interleaved body, for pthread_mutex_consistent() must run
+ * between the cleanup and the unlock-on-failure. */
+
+__cold int lck_ipclock_ownerdead_recover(MDBX_env *env, osal_ipclock_t *ipc) {
+  /* We own the mutex. Clean up after dead previous owner. */
+  const bool rlocked = ipc == &env->lck->rdt_lock;
+  int rc = MDBX_SUCCESS;
+  if (!rlocked && unlikely(env->txn)) {
+    /* env is hosed if the dead thread was ours */
+    env->flags |= ENV_FATAL_ERROR;
+    env->txn = nullptr;
+    rc = MDBX_PANIC;
+  }
+  WARNING("%clock owner died, %s", (rlocked ? 'r' : 'w'), (rc ? "this process' env is hosed" : "recovering"));
+  const int check_rc = mvcc_cleanup_dead(env, rlocked, nullptr);
+  return (rc == MDBX_SUCCESS) ? ((check_rc == MDBX_SUCCESS) ? MDBX_RESULT_TRUE : check_rc) : rc;
+}
+#endif /* !IS_WINDOWS && (SYSV || FUTEX) */
+
+#if !IS_WINDOWS
+__cold int lck_ipclock_lock_finish(MDBX_env *env, osal_ipclock_t *ipc, int rc) {
+  if (unlikely(rc != MDBX_SUCCESS && rc != MDBX_BUSY))
+    rc = osal_ipclock_failed(env, ipc, rc);
+  /* The call-time outcome of the lock attempt, for the ordering evidence
+   * (issue #562): 0 = acquired, MDBX_RESULT_TRUE = acquired with the
+   * dead-owner recovery, MDBX_BUSY = the try-lock found it busy, otherwise
+   * the error code. */
+  MPROBE_WATCH(ipclock_lock_result, rc);
+  return rc;
+}
+
+__cold int lck_ipclock_unlock_finish(MDBX_env *env, const int err) {
+  int rc = err;
+  if (unlikely(rc != MDBX_SUCCESS)) {
+    const mdbx_pid_t current_pid = osal_getpid();
+    if (current_pid != env->pid) {
+      rc = MDBX_SUCCESS /* a forked child: the lock belongs to the parent */;
+      /* The swallowed failure of a forked child's unlock (issue #562): the
+       * value is the raw error code, most often the EPERM. */
+      MPROBE_WATCH(ipclock_unlock_forkswallow, err);
+    }
+    if (current_pid == env->pid || LOG_ENABLED(MDBX_LOG_NOTICE))
+      debug_log((current_pid == env->pid) ? MDBX_LOG_FATAL : MDBX_LOG_NOTICE, "ipc-unlock()", __LINE__,
+                "failed: env %p, lck-%s %p, err %d\n", __Wpedantic_format_voidptr(env),
+                (env->lck == env->lck_mmap.lck) ? "mmap" : "stub", __Wpedantic_format_voidptr(env->lck), err);
+  }
+  /* The caller-visible outcome, evaluated on every path and thus before any
+   * failure-to-panic conversion at the call sites (issue #562): 0 = unlocked,
+   * otherwise the error code. */
+  MPROBE_WATCH(ipclock_unlock_result, rc);
+  return rc;
+}
+
+#endif /* !IS_WINDOWS */

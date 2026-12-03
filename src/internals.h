@@ -517,8 +517,13 @@ struct MDBX_env {
   unsigned maxgc_large1page;      /* Number of pgno_t fit in a single large page */
   unsigned maxgc_per_branch;
   mdbx_pid_t registered_livepid; /* have liveness lock (process working with DB) */
-  void *userctx;                 /* User-settable context */
-  MDBX_hsr_func hsr_callback;    /* Callback for kicking laggard readers */
+#if MDBX_LOCKING == MDBX_LOCKING_FUTEX
+  uint32_t iplock_stamp;      /* this env's generation of the ipclock words,
+                                 minted at the open (lck_init), see
+                                 src/lck-futex.c */
+#endif                        /* MDBX_LOCKING == MDBX_LOCKING_FUTEX */
+  void *userctx;              /* User-settable context */
+  MDBX_hsr_func hsr_callback; /* Callback for kicking laggard readers */
   size_t madv_threshold;
 
   struct {
@@ -693,6 +698,12 @@ MDBX_MAYBE_UNUSED static void static_checks(void) {
                     "Oops, the mresize request bits overlap the env-flags mixed into mresize_flags");
 
   STATIC_ASSERT(sizeof(reader_slot_t) == 32);
+#if MDBX_LOCKING == MDBX_LOCKING_FUTEX
+  /* The 64-bit owner word is the wait-on-address argument: offset 0,
+   * naturally aligned. */
+  STATIC_ASSERT(sizeof(osal_ipclock_t) == 16);
+  STATIC_ASSERT(offsetof(osal_ipclock_t, owner) == 0);
+#endif /* MDBX_LOCKING == MDBX_LOCKING_FUTEX */
 #if MDBX_LOCKING > 0
   STATIC_ASSERT(offsetof(lck_t, wrt_lock) % MDBX_CACHELINE_SIZE == 0);
   STATIC_ASSERT(offsetof(lck_t, rdt_lock) % MDBX_CACHELINE_SIZE == 0);

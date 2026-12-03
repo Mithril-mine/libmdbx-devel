@@ -436,7 +436,11 @@ TEST(lock_events, contention_capture) {
     EXPECT_FALSE(a_exited || b_exited) << "the writers must not complete past the dead holder";
   } else {
     EXPECT_TRUE(a_exited && b_exited) << "both writers must complete past the killed holder, got exits " << a_exited
-                                      << b_exited;
+                                      << b_exited << ", writer-a "
+                                      << (WIFSIGNALED(status_a) ? "killed-by-signal " : "other-status ")
+                                      << (WIFSIGNALED(status_a) ? WTERMSIG(status_a) : 0) << ", writer-b "
+                                      << (WIFSIGNALED(status_b) ? "killed-by-signal " : "other-status ")
+                                      << (WIFSIGNALED(status_b) ? WTERMSIG(status_b) : 0);
     if (a_exited && b_exited) {
       unsigned a_txns = 0, b_txns = 0;
       bool a_recovered = false, b_recovered = false;

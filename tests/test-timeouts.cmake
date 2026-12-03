@@ -122,6 +122,7 @@ set(MDBX_TEST_TIMEOUTS
   "foliage-dupfix=30"
   "foliage-nav=30"
   "fork-env-locks-gh0329=30"
+  "fork-resurrect-lock=60"
   "fork-mutex-child-gh0324=30"
   "gc-count-clamp-gh0076=30"
   "gc-dense-packing=1320"

@@ -931,8 +931,15 @@ else()
           # above): the fork-based dead-writer matrix and the lck
           # deprivation - no probe arming, kept out of the crash family.
           add_gtest_merged(t_durability-recovery SOURCES
-              ut/durability/dead-owner.c++ ut/durability/lck-less.c++)
+              ut/durability/dead-owner.c++ ut/durability/lck-less.c++
+              ut/durability/fork-resurrect-lock.c++)
           add_gtest_unit(t_durability-recovery dead-owner SUITE dead_owner LABELS "ut;ut.durability")
+          # The fork/resurrect regression of the FUTEX flavor (#565/#562): a
+          # resurrected child holding the write lock must not be stolen from
+          # while the parent waits, and a stale same-pid owner word is
+          # reclaimed by the stamp. FUTEX-only, skips itself otherwise.
+          add_gtest_unit(t_durability-recovery fork-resurrect-lock SUITE fork_resurrect_lock
+            LABELS "ut;ut.durability")
           # The lck-less read-only guarantees matrix (#564 cluster E1, the
           # #401 documented state): POSIX-only (the chmod(2) technique on the
           # lck file), root-gated in the test body.

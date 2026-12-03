@@ -99,6 +99,7 @@ STATIC_ASSERT_MSG(MDBX_TST_LOCKING_POSIX1988 == MDBX_LOCKING_POSIX1988, "locking
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_POSIX2001 == MDBX_LOCKING_POSIX2001, "locking posix2001");
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_POSIX2008 == MDBX_LOCKING_POSIX2008, "locking posix2008");
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_SYSV == MDBX_LOCKING_SYSV, "locking sysv");
+STATIC_ASSERT_MSG(MDBX_TST_LOCKING_FUTEX == MDBX_LOCKING_FUTEX, "locking futex");
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_WIN32FILES == MDBX_LOCKING_WIN32FILES, "locking win32files");
 
 /* The framework-seam mirrors (issue #519, the framework's tails): the
@@ -611,6 +612,23 @@ __cold int mdbx_tst_lck_livepid_check(const MDBX_env *env, uint32_t pid) {
   if (unlikely(!env))
     return MDBX_EINVAL;
   return lck_livepid_check((MDBX_env *)env, pid);
+}
+
+__cold int mdbx_tst_lck_poke_wrt_owner(const MDBX_env *env) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+#if MDBX_LOCKING == MDBX_LOCKING_FUTEX
+  if (unlikely(!env->lck_mmap.lck))
+    return MDBX_EINVAL;
+  /* The current pid with a foreign generation stamp: the exact leftover a
+   * dead predecessor leaves behind when the kernel re-uses its pid. */
+  const uint64_t stale = ((uint64_t)(env->iplock_stamp + 1u) << 32) | (uint32_t)env->pid;
+  atomic_store64(&env->lck_mmap.lck->wrt_lock.owner, stale, mo_Relaxed);
+  return MDBX_SUCCESS;
+#else
+  (void)env;
+  return MDBX_ENOSYS;
+#endif /* MDBX_LOCKING == MDBX_LOCKING_FUTEX */
 }
 
 __cold int mdbx_tst_env_mapping(const MDBX_env *env, void **base, size_t *limit, size_t *current) {
