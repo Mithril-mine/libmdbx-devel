@@ -55,6 +55,7 @@ the user-visible cursor states, and one row per call, starting state and outcome
 Status of this draft:
 
 - Only the `MDBX_SET` family (4.3.1) and the SET part of C-1 are measured, on Windows and on Linux.
+- Update 2026-12-03: some rows outside the `MDBX_SET` family are now measured @ 9c855fda with separate programs (Windows and Linux, checking and release builds, one-leaf trees): ABS-3, GBR-4, GBR-5, TKLT-4, TKLE-4, TPEQ-3, NM-3, PUT-8, PUT-13, PUT-16, BUN-1, BUN-2, BUN-11, BUN-20, OUT-13. Their cells cite `9c855fda`; all other references stay at `c26d8d4b`.
   Every other row of the column "State today (measured)" says "not measured".
 - The columns "Proposed rule" and "Mark" are filled for the `MDBX_SET` family and the SET part of C-1.
   Elsewhere "Proposed rule" is empty, and "Mark" is empty except "ask?" where `mdbx.h` and the code
@@ -285,7 +286,7 @@ is the outer cursor on a record (`src/cursor-seek.c:435-436 @ c26d8d4b`). The va
 |---|---|---|---|---|---|---|---|
 | ABS-1 | `MDBX_FIRST` | any bound | success | "Position at first key/data item" `mdbx.h:1812 @ c26d8d4b` | not measured | | |
 | ABS-2 | `MDBX_FIRST` | any bound, empty table | `MDBX_NOTFOUND` | "MDBX_NOTFOUND No matching key found." `mdbx.h:6447 @ c26d8d4b` | not measured | | |
-| ABS-3 | `MDBX_LAST` | any bound | success | "Position at last key/data item" `mdbx.h:1834 @ c26d8d4b`; `eof` meaning `mdbx.h:7029-7030 @ c26d8d4b` | not measured | | ask? |
+| ABS-3 | `MDBX_LAST` | any bound | success | "Position at last key/data item" `mdbx.h:1834 @ c26d8d4b`; `eof` meaning `mdbx.h:7029-7030 @ c26d8d4b` | plain: E, `eof` TRUE; DUPSORT with several values on the last key: R·Vn, `eof` FALSE (measured @ 9c855fda) | | ask? |
 | ABS-4 | `MDBX_LAST` | any bound, empty table | `MDBX_NOTFOUND` | `mdbx.h:6447 @ c26d8d4b` | not measured | | |
 | ABS-5 | `MDBX_FIRST_DUP` | R, E, D | success | "MDBX_DUPSORT-only: Position at first data item of current key." `mdbx.h:1815 @ c26d8d4b` | not measured | | |
 | ABS-6 | `MDBX_FIRST_DUP` | N, P, H, Xa, Xb, D0 | `MDBX_ENODATA` | mdbx.h is silent | not measured | | |
@@ -617,8 +618,8 @@ Grouping: G-seek, G-arg.
 | GBR-1 | `MDBX_GET_BOTH_RANGE` (DUPSORT) | any bound | success (first value greater than or equal) | "Position at given key and at first data greater than or equal to specified data." `mdbx.h:1821-1822 @ c26d8d4b` | not measured | | |
 | GBR-2 | `MDBX_GET_BOTH_RANGE` (DUPSORT) | any bound, key absent | `MDBX_NOTFOUND` | `mdbx.h:6447 @ c26d8d4b` | not measured | | |
 | GBR-3 | `MDBX_GET_BOTH_RANGE` (DUPSORT) | any bound; key with several values, all smaller than data | `MDBX_NOTFOUND` | `mdbx.h:6447 @ c26d8d4b` | not measured | | |
-| GBR-4 | `MDBX_GET_BOTH_RANGE` (DUPSORT) | no anchor; key with a single value, smaller than data | `MDBX_NOTFOUND` | `mdbx.h:6447 @ c26d8d4b` | not measured | | |
-| GBR-5 | `MDBX_GET_BOTH_RANGE` (DUPSORT) | anchored; key with a single value, smaller than data | `MDBX_NOTFOUND` | `mdbx.h:6447 @ c26d8d4b` | not measured | | |
+| GBR-4 | `MDBX_GET_BOTH_RANGE` (DUPSORT) | no anchor; key with a single value, smaller than data | `MDBX_NOTFOUND` | `mdbx.h:6447 @ c26d8d4b` | from a fresh cursor: H, `GET_CURRENT` gives `MDBX_ENODATA` (measured @ 9c855fda) | | |
+| GBR-5 | `MDBX_GET_BOTH_RANGE` (DUPSORT) | anchored; key with a single value, smaller than data | `MDBX_NOTFOUND` | `mdbx.h:6447 @ c26d8d4b` | from R: `MDBX_NOTFOUND`, the cursor stays readable on that key (`GET_CURRENT` returns it) (measured @ 9c855fda; [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674)) | | |
 | GBR-6 | `MDBX_GET_BOTH_RANGE` (DUPSORT) | any bound, empty table | `MDBX_NOTFOUND` | `mdbx.h:6447 @ c26d8d4b` | not measured | | |
 | GBR-7 | `MDBX_GET_BOTH_RANGE` | any bound | `MDBX_EINVAL` (key or data is NULL) | `mdbx.h:6448 @ c26d8d4b` | not measured | | |
 | GBR-8 | `MDBX_GET_BOTH_RANGE` (plain) | any bound | `MDBX_INCOMPATIBLE` | "MDBX_DUPSORT-only" `mdbx.h:1821 @ c26d8d4b` | not measured | | |
@@ -638,17 +639,17 @@ I write "TO_KEY" below for that quote. Grouping: G-seek, G-arg.
 | TKLT-1 | `MDBX_TO_KEY_LESSER_THAN` | any bound | success (a smaller key exists) | TO_KEY `mdbx.h:1905-1906 @ c26d8d4b` | not measured | | |
 | TKLT-2 | `MDBX_TO_KEY_LESSER_THAN` | any bound; key past the last key | success (the last key) | TO_KEY | not measured | | |
 | TKLT-3 | `MDBX_TO_KEY_LESSER_THAN` | any bound; key less than or equal to the first key | `MDBX_NOTFOUND` | mdbx.h is silent | not measured | | |
-| TKLT-4 | `MDBX_TO_KEY_LESSER_THAN` | N, empty table | `MDBX_NOTFOUND` | mdbx.h is silent | not measured | | |
-| TKLT-5 | `MDBX_TO_KEY_LESSER_THAN` | P, D0, empty table | `MDBX_ENODATA` | mdbx.h is silent | not measured | | |
+| TKLT-4 | `MDBX_TO_KEY_LESSER_THAN` | N or D0, empty table | `MDBX_NOTFOUND` | mdbx.h is silent | `MDBX_NOTFOUND` from N, from N after reset, and from D0, first call (measured @ 9c855fda) | | |
+| TKLT-5 | `MDBX_TO_KEY_LESSER_THAN` | P, empty table | `MDBX_ENODATA` | mdbx.h is silent | not measured | | |
 | TKLT-6 | `MDBX_TO_KEY_LESSER_THAN` | any bound | `MDBX_EINVAL` (key is NULL) | `mdbx.h:6448 @ c26d8d4b` | not measured | | |
 | TKLE-1 | `MDBX_TO_KEY_LESSER_OR_EQUAL` | any bound | success (exact key) | TO_KEY | not measured | | |
 | TKLE-2 | `MDBX_TO_KEY_LESSER_OR_EQUAL` | any bound | success (smaller key, including past the last key) | TO_KEY | not measured | | |
 | TKLE-3 | `MDBX_TO_KEY_LESSER_OR_EQUAL` | any bound; key less than the first key | `MDBX_NOTFOUND` | mdbx.h is silent | not measured | | |
-| TKLE-4 | `MDBX_TO_KEY_LESSER_OR_EQUAL` | N, empty table | `MDBX_NOTFOUND` | mdbx.h is silent | not measured | | |
-| TKLE-5 | `MDBX_TO_KEY_LESSER_OR_EQUAL` | P, D0, empty table | `MDBX_ENODATA` | mdbx.h is silent | not measured | | |
+| TKLE-4 | `MDBX_TO_KEY_LESSER_OR_EQUAL` | N or D0, empty table | `MDBX_NOTFOUND` | mdbx.h is silent | `MDBX_NOTFOUND` from N, from N after reset, and from D0, first call (measured @ 9c855fda) | | |
+| TKLE-5 | `MDBX_TO_KEY_LESSER_OR_EQUAL` | P, empty table | `MDBX_ENODATA` | mdbx.h is silent | not measured | | |
 | TKLE-6 | `MDBX_TO_KEY_LESSER_OR_EQUAL` | any bound | `MDBX_EINVAL` (key is NULL) | `mdbx.h:6448 @ c26d8d4b` | not measured | | |
 | TKEQ-1 | `MDBX_TO_KEY_EQUAL` | any bound | success | TO_KEY | not measured | | |
-| TKEQ-2 | `MDBX_TO_KEY_EQUAL` | any bound; key absent, a greater key exists | `MDBX_NOTFOUND` | mdbx.h is silent | not measured | | |
+| TKEQ-2 | `MDBX_TO_KEY_EQUAL` | any bound; key absent, a greater key exists | `MDBX_NOTFOUND` | mdbx.h is silent | R on the greater key, readable (measured by `mechanics-measure.c++`, [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674)) | | |
 | TKEQ-3 | `MDBX_TO_KEY_EQUAL` | no anchor; key past the last key | `MDBX_NOTFOUND` | mdbx.h is silent | not measured | | |
 | TKEQ-4 | `MDBX_TO_KEY_EQUAL` | anchored on the rightmost leaf page; key past the last key | `MDBX_NOTFOUND` | mdbx.h is silent | not measured | | |
 | TKEQ-5 | `MDBX_TO_KEY_EQUAL` | any bound, empty table | `MDBX_NOTFOUND` | mdbx.h is silent | not measured | | |
@@ -725,7 +726,7 @@ range, so the cursor can move to another key. Grouping: G-seek, G-arg.
 | TPLE-3 | `MDBX_TO_PAIR_LESSER_OR_EQUAL` | any bound; no smaller or equal pair | `MDBX_NOTFOUND` | mdbx.h is silent | not measured | | |
 | TPEQ-1 | `MDBX_TO_PAIR_EQUAL` | any bound | success | TO_PAIR | not measured | | |
 | TPEQ-2 | `MDBX_TO_PAIR_EQUAL` | any bound; key absent, a greater key exists | `MDBX_NOTFOUND` | mdbx.h is silent | not measured | | |
-| TPEQ-3 | `MDBX_TO_PAIR_EQUAL` | any bound; key present, value absent | `MDBX_NOTFOUND` | mdbx.h is silent | not measured | | |
+| TPEQ-3 | `MDBX_TO_PAIR_EQUAL` | any bound; key present, value absent | `MDBX_NOTFOUND` | mdbx.h is silent | single-value key: R on the key, readable; key with two values: Vx (`GET_CURRENT` `MDBX_NOTFOUND`, without data `MDBX_SUCCESS`) (measured @ 9c855fda; [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674)) | | |
 | TPEQ-4 | `MDBX_TO_PAIR_EQUAL` | any bound; key past the last key | `MDBX_NOTFOUND` | mdbx.h is silent | not measured | | |
 | TPGE-1 | `MDBX_TO_PAIR_GREATER_OR_EQUAL` | any bound | success (exact or greater pair in the same key) | TO_PAIR | not measured | | |
 | TPGE-2 | `MDBX_TO_PAIR_GREATER_OR_EQUAL` | any bound | success (pair in a next key) | TO_PAIR | not measured | | |
@@ -756,7 +757,7 @@ Grouping: G-arg. The outer state matters through "is the outer cursor on a recor
 | GM-6 | `MDBX_GET_MULTIPLE` (plain, or DUPSORT without DUPFIXED) | any bound | `MDBX_INCOMPATIBLE` | "MDBX_DUPFIXED-only" `mdbx.h:1828 @ c26d8d4b` | not measured | | |
 | NM-1 | `MDBX_NEXT_MULTIPLE` (DUPFIXED) | R on a key with several values, more pages of values follow | success | "Return up to a page of duplicate data items from next cursor position." `mdbx.h:1846-1848 @ c26d8d4b` | not measured | | |
 | NM-2 | `MDBX_NEXT_MULTIPLE` (DUPFIXED) | R on the last page of values, or R·Vs | `MDBX_NOTFOUND` | mdbx.h is silent | not measured | | |
-| NM-3 | `MDBX_NEXT_MULTIPLE` (DUPFIXED) | N | success (acts as `MDBX_FIRST`, then the batch) | `mdbx.h:1846-1848 @ c26d8d4b`; `mdbx.h:6194-6196 @ c26d8d4b` | not measured | | ask? |
+| NM-3 | `MDBX_NEXT_MULTIPLE` (DUPFIXED) | N | success (acts as `MDBX_FIRST`, then the batch) | `mdbx.h:1846-1848 @ c26d8d4b`; `mdbx.h:6194-6196 @ c26d8d4b` | first key with one value: crash in release builds, assertion in checking builds ([#687](https://github.com/Mithril-mine/libmdbx-devel/issues/687)); first key with five values: success, the first batch (measured @ 9c855fda) | | ask? |
 | NM-4 | `MDBX_NEXT_MULTIPLE` (DUPFIXED) | P, H | `MDBX_ENODATA` | mdbx.h is silent | not measured | | |
 | NM-5 | `MDBX_NEXT_MULTIPLE` (DUPFIXED) | E, Xa, Xb, D, D0 | `MDBX_NOTFOUND` | mdbx.h is silent | not measured | | |
 | NM-6 | `MDBX_NEXT_MULTIPLE` | any bound | `MDBX_EINVAL` (data is NULL) | `mdbx.h:6448 @ c26d8d4b` | not measured | | |
@@ -843,15 +844,15 @@ cares where a miss stops because the insert follows). Argument checks: G-arg.
 | PUT-5 | `put`, `MDBX_NODUPDATA` (DUPSORT) | any bound, pair absent | success | `mdbx.h:6705-6709 @ c26d8d4b` | not measured | | |
 | PUT-6 | `put`, `MDBX_NODUPDATA` (DUPSORT) | any bound, pair present | `MDBX_KEYEXIST` | "will return MDBX_KEYEXIST if the key/data pair already appears in the table" `mdbx.h:6707-6709 @ c26d8d4b` | not measured | | |
 | PUT-7 | `put`, `MDBX_CURRENT` | R, E | success | "Replace the item at the current cursor position." `mdbx.h:6695-6699 @ c26d8d4b` | not measured | | |
-| PUT-8 | `put`, `MDBX_CURRENT` | Xb | success | `mdbx.h:6695-6699 @ c26d8d4b` | not measured | | |
+| PUT-8 | `put`, `MDBX_CURRENT` | Xb | success | `mdbx.h:6695-6699 @ c26d8d4b` | success, the last record replaced (from `MDBX_LAST`+`MDBX_NEXT`; also from a fresh `MDBX_SET_RANGE` past the end, [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689)) (measured @ 9c855fda) | | |
 | PUT-9 | `put`, `MDBX_CURRENT` | D | success | `mdbx.h:6695-6699 @ c26d8d4b`; `mdbx.h:6769-6771 @ c26d8d4b` | not measured | | |
 | PUT-10 | `put`, `MDBX_CURRENT` (DUPSORT) | R·V*, new value size differs or the key has several values | success (old value deleted, new value inserted) | `mdbx.h:6701-6703 @ c26d8d4b` | not measured | | |
 | PUT-11 | `put`, `MDBX_CURRENT` | R | `MDBX_EKEYMISMATCH` (other key) | "must match it, otherwise the function return MDBX_EKEYMISMATCH" `mdbx.h:6696-6698 @ c26d8d4b` | not measured | | |
 | PUT-12 | `put`, `MDBX_CURRENT` | N, P, H, D0 | `MDBX_ENODATA` | mdbx.h is silent | not measured | | |
-| PUT-13 | `put`, `MDBX_CURRENT` | Xa | `MDBX_NOTFOUND` | mdbx.h is silent | not measured | | |
+| PUT-13 | `put`, `MDBX_CURRENT` | Xa | `MDBX_NOTFOUND` | mdbx.h is silent | `MDBX_NOTFOUND`, nothing written (Xa from a positioned `MDBX_SET_RANGE`) (measured @ 9c855fda) | | |
 | PUT-14 | `put`, `MDBX_CURRENT` (DUPSORT) | R·Vt, R·Vx | success or error (to measure) | mdbx.h is silent | not measured | | |
 | PUT-15 | `put`, `MDBX_CURRENT` + `MDBX_ALLDUPS` (DUPSORT) | R | success (all values replaced) | "With combination the MDBX_ALLDUPS will replace all multi-values." `mdbx.h:6698-6699 @ c26d8d4b` | not measured | | |
-| PUT-16 | `put`, `MDBX_ALLDUPS` without `MDBX_CURRENT` (DUPSORT) | any bound | success | mdbx.h is silent | not measured | | |
+| PUT-16 | `put`, `MDBX_ALLDUPS` without `MDBX_CURRENT` (DUPSORT) | any bound | success | mdbx.h is silent | several values: all replaced; one value: the new value is added and the old one kept ([#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688)) (measured @ 9c855fda) | replace all values of the key, also when it has one value | change |
 | PUT-17 | `put`, `MDBX_RESERVE` (plain) | any bound | success | `mdbx.h:6717-6723 @ c26d8d4b` | not measured | | |
 | PUT-18 | `put`, `MDBX_RESERVE` (DUPSORT) | any bound | `MDBX_INCOMPATIBLE` | "This flag must not be specified if the table was opened with MDBX_DUPSORT." `mdbx.h:6722-6723 @ c26d8d4b` | not measured | | |
 | PUT-19 | `put`, `MDBX_APPEND` | any bound; key greater than the last key | success | "Append the given key/data pair to the end of the table." `mdbx.h:6725-6728 @ c26d8d4b` | not measured | | |
@@ -944,8 +945,8 @@ and one error: "MDBX_ENODATA The given cursor is not positioned to a data." (`md
 
 | ID | Call | Starting state | Outcome | What `mdbx.h` promises | State today (measured) | Proposed rule | Mark |
 |---|---|---|---|---|---|---|---|
-| BUN-1 | `MDBX_DELETE_CURRENT_VALUE` | R, E, D | success (as `del` flags 0) | `mdbx.h:6965-6966 @ c26d8d4b` | not measured | | |
-| BUN-2 | `MDBX_DELETE_CURRENT_VALUE` | N, P, H, Xa, Xb, D0 | `MDBX_ENODATA` | `mdbx.h:6980 @ c26d8d4b` | not measured | | |
+| BUN-1 | `MDBX_DELETE_CURRENT_VALUE` | R, E, D | success (as `del` flags 0) | `mdbx.h:6965-6966 @ c26d8d4b` | success (measured @ 9c855fda, plain and DUPSORT, one-leaf trees) | | |
+| BUN-2 | `MDBX_DELETE_CURRENT_VALUE` | N, P, H, Xa, Xb, D0 | `MDBX_ENODATA` | `mdbx.h:6980 @ c26d8d4b` | `MDBX_ENODATA` from N, H, Xa, and Xb after deleting the last record; D0 not measured (measured @ 9c855fda) | | |
 | BUN-3 | `MDBX_DELETE_CURRENT_MULTIVAL_ALL` | R, E, D | success (as `del` `MDBX_ALLDUPS`) | `mdbx.h:6965-6966 @ c26d8d4b` | not measured | | |
 | BUN-4 | `MDBX_DELETE_CURRENT_MULTIVAL_ALL` | N, P, H, Xa, Xb, D0 | `MDBX_ENODATA` | `mdbx.h:6980 @ c26d8d4b` | not measured | | |
 | BUN-5 | `MDBX_DELETE_CURRENT_MULTIVAL_BEFORE_EXCLUDING`, `_BEFORE_INCLUDING` (DUPSORT) | R (any V*) | success | `mdbx.h:6965-6966 @ c26d8d4b` | not measured | | |
@@ -954,7 +955,7 @@ and one error: "MDBX_ENODATA The given cursor is not positioned to a data." (`md
 | BUN-8 | `MDBX_DELETE_CURRENT_MULTIVAL_AFTER_INCLUDING`, `_AFTER_EXCLUDING` (DUPSORT) | R (any V*) | success | `mdbx.h:6965-6966 @ c26d8d4b` | not measured | | |
 | BUN-9 | `MDBX_DELETE_CURRENT_MULTIVAL_AFTER_INCLUDING` | N, P, D0 | `MDBX_ENODATA` | `mdbx.h:6980 @ c26d8d4b` | not measured | | |
 | BUN-10 | `MDBX_DELETE_CURRENT_MULTIVAL_AFTER_EXCLUDING` | P, D0 | `MDBX_ENODATA` | `mdbx.h:6980 @ c26d8d4b` | not measured | | |
-| BUN-11 | `MDBX_DELETE_CURRENT_MULTIVAL_AFTER_EXCLUDING` | N | success (acts as if on the first record) | `mdbx.h:6980 @ c26d8d4b` | not measured | | ask? |
+| BUN-11 | `MDBX_DELETE_CURRENT_MULTIVAL_AFTER_EXCLUDING` | N | `MDBX_ENODATA`, nothing deleted | `mdbx.h:6980 @ c26d8d4b` | `MDBX_ENODATA`, data unchanged (measured @ 9c855fda; guard for [#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503), `src/api-cursor.c:767-773 @ 9c855fda`) | | keep |
 | BUN-12 | `MDBX_DELETE_CURRENT_MULTIVAL_AFTER_*` | H, Xa | success or an error from a stale position | `mdbx.h:6980 @ c26d8d4b` | not measured | | ask? |
 | BUN-13 | `MDBX_DELETE_CURRENT_MULTIVAL_*` (plain) | R | success (INCLUDING deletes the record, EXCLUDING deletes nothing) | mdbx.h is silent | not measured | | |
 | BUN-14 | `MDBX_DELETE_BEFORE_EXCLUDING`, `MDBX_DELETE_BEFORE_INCLUDING` | R, E, Xb, D | success | `mdbx.h:6965-6966 @ c26d8d4b` | not measured | | |
@@ -963,7 +964,7 @@ and one error: "MDBX_ENODATA The given cursor is not positioned to a data." (`md
 | BUN-17 | `MDBX_DELETE_AFTER_INCLUDING`, `MDBX_DELETE_AFTER_EXCLUDING` | R, E, Xb, D | success | `mdbx.h:6965-6966 @ c26d8d4b` | not measured | | |
 | BUN-18 | `MDBX_DELETE_AFTER_INCLUDING` | N, P, D0 | `MDBX_ENODATA` | `mdbx.h:6980 @ c26d8d4b` | not measured | | |
 | BUN-19 | `MDBX_DELETE_AFTER_EXCLUDING` | P, D0 | `MDBX_ENODATA` | `mdbx.h:6980 @ c26d8d4b` | not measured | | |
-| BUN-20 | `MDBX_DELETE_AFTER_EXCLUDING` | N | success (acts as if on the first record) | `mdbx.h:6980 @ c26d8d4b` | not measured | | ask? |
+| BUN-20 | `MDBX_DELETE_AFTER_EXCLUDING` | N | `MDBX_ENODATA`, nothing deleted | `mdbx.h:6980 @ c26d8d4b` | `MDBX_ENODATA`, data unchanged (measured @ 9c855fda; guard for [#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503), `src/api-cursor.c:767-773 @ 9c855fda`) | | keep |
 | BUN-21 | `MDBX_DELETE_AFTER_*` | H, Xa | success or an error from a stale position | `mdbx.h:6980 @ c26d8d4b` | not measured | | ask? |
 | BUN-22 | `MDBX_DELETE_WHOLE` | any bound | success | mdbx.h is silent on the cursors | not measured | | |
 | BUN-23 | any action | any bound | `MDBX_EINVAL` (action out of range) | "MDBX_EINVAL An invalid parameter was specified." `mdbx.h:6983 @ c26d8d4b` | not measured | | |
@@ -973,7 +974,8 @@ and one error: "MDBX_ENODATA The given cursor is not positioned to a data." (`md
 Notes:
 
 - BUN-7, BUN-12, BUN-16, BUN-21, ask? (A6): the range actions check only "has a stack" (`src/tree-cutoff.c:518-519 @ c26d8d4b`).
-- BUN-11, BUN-20, ask? (A7), inferred: these actions first do an internal next step (`src/api-cursor.c:816-822 @ c26d8d4b`, `src/api-cursor.c:879-885 @ c26d8d4b`). From N it acts as `MDBX_FIRST` (`src/cursor-nav.c:161-168 @ c26d8d4b`). So the call deletes data instead of returning `MDBX_ENODATA`. This needs a reproduction before any claim.
+- Measured @ 9c855fda (one-leaf trees, Windows and Linux, checking and release builds; [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670), comment): the assertion at `src/tree-cutoff.c:387` fires for `MDBX_DELETE_AFTER_INCLUDING` from H and from D, so BUN-17 does not hold for D. In release builds H with `MDBX_DELETE_AFTER_INCLUDING` returns `MDBX_ENODATA` after it has deleted records, and the commit succeeds. After `mdbx_cursor_del()`, `MDBX_DELETE_AFTER_EXCLUDING` also deletes the record that `GET_CURRENT` returns. On DUPSORT, after deleting the last value of the last key, `MDBX_DELETE_CURRENT_MULTIVAL_BEFORE_EXCLUDING` deletes values outside the range.
+- BUN-11, BUN-20 (A7, closed): at `c26d8d4b` the internal next step acted as `MDBX_FIRST` from N and the call deleted data (inferred). Since the guard for [#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503) (`src/api-cursor.c:767-773 @ 9c855fda`) N is refused with `MDBX_ENODATA` before any work; measured @ 9c855fda, data unchanged.
 - BUN-22: every cursor of the table becomes P (`src/table.c:184-187 @ c26d8d4b`); N stays N, because the reset only adds bits (`src/cursor.h:292-303 @ c26d8d4b`). Inferred.
 
 #### 4.5.6 `mdbx_cursor_get_batch()` (plain tables)
@@ -1085,7 +1087,7 @@ that pointers returned earlier become stale (`mdbx.h:6427-6436 @ c26d8d4b`). I w
 | OUT-10 | A deletes a record | B: D, Xa, Xb, H | success | silent (pointers only) | not measured | | |
 | OUT-11 | A updates B's value: same size, other size, large value | B: R | success | silent (pointers only) | not measured | | |
 | OUT-12 | A adds a value to B's key (DUPSORT) | B: R·V1, R·Vm, R·Vn, R·Vs | success | silent (pointers only) | not measured | | |
-| OUT-13 | A deletes B's value (DUPSORT) | B: R·Vm, R·Vn | success | silent (pointers only) | not measured | | |
+| OUT-13 | A deletes B's value (DUPSORT) | B: R·Vm, R·Vn | success | silent (pointers only) | B on the deleted last value: `GET_CURRENT` and `PREV` return the new last value, while A gets `MDBX_NOTFOUND` (measured @ 9c855fda) | | |
 | OUT-14 | A deletes all values of B's key (DUPSORT) | B: R (any V*) | success | silent (pointers only) | not measured | | |
 | OUT-15 | A's insert or delete splits or merges B's page | B: R | success | silent (pointers only) | not measured | | |
 | OUT-16 | A's call fails: `MDBX_KEYEXIST`, `MDBX_NOTFOUND`, `MDBX_EINVAL`, `MDBX_EKEYMISMATCH` | B: any bound | that error | silent (pointers only) | not measured | | |
@@ -1200,7 +1202,7 @@ Each item: what `mdbx.h` says, what the code does, and the rows that carry the m
 | A4 | `MDBX_APPEND` error code | `mdbx_cursor_put()`: `MDBX_KEYEXIST` (`mdbx.h:6728-6729 @ c26d8d4b`); `mdbx_put()`: `MDBX_EKEYMISMATCH` (`mdbx.h:5904-5906 @ c26d8d4b`) | `MDBX_EKEYMISMATCH` (`src/cursor-mut.c:137-139 @ c26d8d4b`, `src/cursor-mut.c:181-182 @ c26d8d4b`, `src/cursor-mut.c:400-401 @ c26d8d4b`) | PUT-20, PUT-23 |
 | A5 | parent's cursors while a child is active | the parent and its cursors may not issue operations (`mdbx.h:4182-4185 @ c26d8d4b`, `mdbx.h:6143-6145 @ c26d8d4b`) | the cursor is moved into the child and works (`src/cursor-setup.c:557-570 @ c26d8d4b`) | NST-1 |
 | A6 | "not positioned to a data" check | `MDBX_ENODATA` when the cursor is not positioned to a data (`mdbx.h:6828 @ c26d8d4b`, `mdbx.h:6894 @ c26d8d4b`, `mdbx.h:6932 @ c26d8d4b`, `mdbx.h:6980 @ c26d8d4b`) | checks only "has a stack", so H and Xa pass (`src/api-cursor.c:936-945 @ c26d8d4b`, `src/api-cursor.c:1001-1010 @ c26d8d4b`, `src/api-cursor.c:1071-1072 @ c26d8d4b`, `src/tree-cutoff.c:518-519 @ c26d8d4b`) | RNG-7, BUN-7, BUN-12, BUN-16, BUN-21, SCR-6, DIS-4 |
-| A7 | "after, excluding" actions from N | `MDBX_ENODATA` when not positioned (`mdbx.h:6980 @ c26d8d4b`) | inferred: the internal next step acts as `MDBX_FIRST` from N, so the call deletes data (`src/api-cursor.c:816-822 @ c26d8d4b`, `src/api-cursor.c:879-885 @ c26d8d4b`) | BUN-11, BUN-20 |
+| A7 | "after, excluding" actions from N | `MDBX_ENODATA` when not positioned (`mdbx.h:6980 @ c26d8d4b`) | closed: at `c26d8d4b` the internal next step acted as `MDBX_FIRST` from N (inferred); since the guard for [#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503) N gets `MDBX_ENODATA`, measured @ 9c855fda | BUN-11, BUN-20 |
 | A8 | copy from a created cursor | the source may come from `mdbx_cursor_create()` (`mdbx.h:6378-6379 @ c26d8d4b`) | a created cursor is unbound and is rejected with `MDBX_EINVAL` (`src/api-cursor.c:226-228 @ c26d8d4b`) | LC-27 |
 | A9 | `MDBX_SET_LOWERBOUND` and `MDBX_SET_UPPERBOUND` on a plain table | work "the same to" / "like" `MDBX_SET_RANGE` (`mdbx.h:1881-1883 @ c26d8d4b`, `mdbx.h:1895-1897 @ c26d8d4b`) | require a data pointer, unlike `MDBX_SET_RANGE` (`src/cursor-seek.c:451-452 @ c26d8d4b`); measured (M-7). `mdbx.h` itself does not say that `MDBX_SET_RANGE` accepts NULL data (the code does, `src/cursor-seek.c:333-334 @ c26d8d4b`), and it says both operations "return both key and data" (`mdbx.h:1876-1877 @ c26d8d4b`, `mdbx.h:1890-1891 @ c26d8d4b`). Version 1: accept NULL data on a plain table, as `MDBX_SET_RANGE` does. Version 2: keep `MDBX_EINVAL` and document it | LB-9, UB-7 |
 | A10 | `on_first`/`on_last` on H | TRUE when not positioned (`mdbx.h:7056-7059 @ c26d8d4b`, `mdbx.h:7102-7105 @ c26d8d4b`); "tells whether it makes sense to move the cursor backward" (`mdbx.h:7047-7050 @ c26d8d4b`) | computed from the stale index of H (`src/cursor-nav.c:331-346 @ c26d8d4b`); measured (M-6). Version 1: TRUE on H, as `mdbx.h` says (no move from H works). Version 2: keep the code and document that they are meaningful only when `GET_CURRENT` succeeds. I lean to version 1 | state-level (2.5); SET-2, SET-3, SET-6, SETK-2, SETK-3, SETK-6 |
