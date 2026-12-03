@@ -225,6 +225,15 @@ int osal_ipclock_lock(MDBX_env *env, osal_ipclock_t *ipc, const bool dont_wait) 
       probe_free_streak = 0;
       probe_at = osal_monotime() + osal_16dot16_to_monotime(LCK_FUTEX_PROBE_BASE_16DOT16);
     } else if (osal_monotime() >= probe_at) {
+      /* DIAGNOSTIC ONLY (never merge): pretend the probe found the byte
+       * free on the first expiry - the round-1 defect of reading a live
+       * holder as dead. The fork-resurrect-lock regression must go red:
+       * the parent acquires inside the child's hold. */
+      if (with_file && owner != my && likely(atomic_cas64(&ipc->owner, owner, my))) {
+        osal_futex_wake_all(&ipc->owner);
+        rc = EOWNERDEAD;
+        break;
+      }
       const int probe = (with_file && owner != my) ? lck_livepid_check(env, (uint32_t)owner)
                                                    : MDBX_RESULT_TRUE /* alive: our own generation */;
       if (probe == MDBX_RESULT_FALSE) {
