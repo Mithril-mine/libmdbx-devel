@@ -1291,11 +1291,11 @@ overflow-страниц (раздел 7). Для них нужен **непре�
 - Отдельный от данных файл блокировок рядом с файлом БД. Расположен в общем mmap
   (`shared_lck`, `src/layout-lck.h`).
 - Сигнатура/версия файла блокировок **зависит от flavour'а блокировок** (`MDBX_LOCKING`):
-  `MDBX_LCK_SIGN` = `0xF10C` (WIN32FILES), `0xF18D` (SYSV), `0x8017` (POSIX2001/2008),
-  `0xFC29` (POSIX1988) — `src/layout-lck.h`. Контрольная сумма LCK включает
+  `MDBX_LCK_SIGN` = `0xF10C` (WIN32FILES), `0xF81D` (SYSV), `0x8017` (POSIX2001/2008),
+  `0xFC29` (POSIX1988), `0xF7EE` (FUTEX, macOS 14.4+) — `src/layout-lck.h`. Контрольная сумма LCK включает
   `sizeof(reader_slot_t)` — `src/layout-lck.h`.
 - Flavour'ы задаются в `src/options.h`: `MDBX_LOCKING_WIN32FILES=-1`,
-  `MDBX_LOCKING_SYSV=5`, `MDBX_LOCKING_POSIX1988=1988`, `MDBX_LOCKING_POSIX2001=2001`,
+  `MDBX_LOCKING_SYSV=5`, `MDBX_LOCKING_FUTEX=6`, `MDBX_LOCKING_POSIX1988=1988`, `MDBX_LOCKING_POSIX2001=2001`,
   `MDBX_LOCKING_POSIX2008=2008`.
 - Формат LCK **версионирован отдельно** от формата данных: изменение структуры
   `shared_lck`/`reader_slot_t` ломает только совместный доступ к уже открытой базе,

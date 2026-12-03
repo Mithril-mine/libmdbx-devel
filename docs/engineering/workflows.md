@@ -134,7 +134,7 @@ remains only as the SourceCraft cube runner.
 
   | Profile | Cells | Use |
   |---|---|---|
-  | `push-quick` | 10 | every push (devel/master) / PR gate baseline |
+  | `push-quick` | 14 | every push (devel/master) / PR gate baseline |
   | `win-gate` | 9 | added on common-code changes (Windows axis matrix, full scope nightly) |
   | `full` | 25 | fallback when no successful base anchor exists in ancestry |
   | `coverage` | 3 | coverage-export cells |

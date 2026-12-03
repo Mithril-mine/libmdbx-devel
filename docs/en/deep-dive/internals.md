@@ -1288,11 +1288,12 @@ and `structure.md`.*
 - The lock file is separate from the database file and lives next to it. It is
   mapped in the shared memory (`shared_lck`, `src/layout-lck.h`).
 - The lock-file signature/version **depends on the locking flavour**
-  (`MDBX_LOCKING`): `MDBX_LCK_SIGN` = `0xF10C` (WIN32FILES), `0xF18D` (SYSV),
-  `0x8017` (POSIX2001/2008), `0xFC29` (POSIX1988) — `src/layout-lck.h`. The LCK
+  (`MDBX_LOCKING`): `MDBX_LCK_SIGN` = `0xF10C` (WIN32FILES), `0xF81D` (SYSV),
+  `0x8017` (POSIX2001/2008), `0xFC29` (POSIX1988), `0xF7EE` (FUTEX, macOS
+  14.4+) — `src/layout-lck.h`. The LCK
   checksum includes `sizeof(reader_slot_t)` — `src/layout-lck.h`.
 - Flavours are defined in `src/options.h`: `MDBX_LOCKING_WIN32FILES=-1`,
-  `MDBX_LOCKING_SYSV=5`, `MDBX_LOCKING_POSIX1988=1988`,
+  `MDBX_LOCKING_SYSV=5`, `MDBX_LOCKING_FUTEX=6`, `MDBX_LOCKING_POSIX1988=1988`,
   `MDBX_LOCKING_POSIX2001=2001`, `MDBX_LOCKING_POSIX2008=2008`.
 - The LCK format is **versioned separately from the data format**: changing
   `shared_lck`/`reader_slot_t` breaks only concurrent access to an already

@@ -740,7 +740,8 @@ Build option `MDBX_LOCKING`:
 | ------------ | ------------------------------------------- | ------------- |
 | `POSIX2008`  | Robust mutexes (Linux default)              | `0x8017`      |
 | `POSIX2001`  | Shared mutexes                              | `0x8017`      |
-| `SYSV`       | Semaphores (macOS default)                  | `0xF18D`      |
+| `SYSV`       | Semaphores (the fallback default)           | `0xF81D`      |
+| `FUTEX`      | Wait-on-address robust mutexes (macOS 14.4+ targets default) | `0xF7EE` |
 | `WIN32FILES` | Windows (`LockFileEx`)                      | `0xF10C`      |
 | `POSIX1988`  | (legacy)                                    | `0xFC29`      |
 
@@ -749,8 +750,20 @@ Build option `MDBX_LOCKING`:
 > on-disk formats are byte-identical and the signature is common. The difference lies only in the
 > API features used: robust mutexes appeared in POSIX.1-2008, while the 2001 mode works with
 > plain process-shared mutexes. Consequence: a database opened in one of these two modes can be
-> continued in the other — but not with `SYSV`, `WIN32FILES`, or `POSIX1988` (their signatures
-> differ, and an LCK of such a format is rejected).
+> continued in the other — but not with `SYSV`, `FUTEX`, `WIN32FILES`, or `POSIX1988` (their
+> signatures differ, and an LCK of such a format is rejected).
+
+> **macOS: the `FUTEX` flavour.** Darwin provides no `PTHREAD_MUTEX_ROBUST`, so for the builds
+> targeting macOS 14.4+ the auto-selection builds the robust mutex itself on the kernel's public
+> wait-on-address primitive (`os_sync_wait_on_address` in the shared mode, which works across
+> processes over the lck mapping). The lock word carries the owner's pid; a waiter sleeps with a
+> timeout and probes the owner's liveness by a one-byte `fcntl()` lock that every opener of the
+> environment keeps on the LCK file: the kernel drops a dead process's file locks (visible across
+> users, unlike the process-status calls), so a free byte is the confirmed death. A lock whose
+> owner is found dead is taken over, and the same dead-owner recovery runs as for
+> `POSIX2008`/`SYSV`.
+> The wait/wake primitives are weak-linked: an older host fails the open with `MDBX_ENOSYS`
+> instead of hanging.
 
 The actual compatibility check at open time uses not the raw signature but the derived
 `MDBX_LOCK_FORMAT` hash — it mixes the flavor's signature with `sizeof(reader_slot_t)` and the
