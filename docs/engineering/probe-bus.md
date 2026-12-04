@@ -194,10 +194,12 @@ CI: `.github/workflows/ci-probes.yml` (ubuntu/windows/macos).
   `DEV_ASSERT*`/`MPROBE_*` вне cutoff (нужны для сборки амальгамы).
 - `src/logging_and_debug.c` — реализация (реестр, ctl, file-IPC, DTRACE,
   alloc-обёртки), внутри cutoff.
-- `src/lck-posix.c` — WATCH-точки жизненного цикла write-lock
-  (`ipclock_lock_result`, `ipclock_unlock_result`, `ipclock_unlock_forkswallow`):
-  call-time упорядочивание событий блокировки для диагностики инцидентов;
-  используется durability-тестом `lock-events`.
+- `src/lck.h` — WATCH-точки жизненного цикла write-lock
+  (`ipclock_lock_result`, `ipclock_unlock_result`, `ipclock_unlock_forkswallow`)
+  в inline-хелперах `lck_ipclock_lock_finish/unlock_finish`, общих для всех
+  POSIX-flavor'ов (`src/lck-posix.c`, `src/lck-futex.c`): call-time
+  упорядочивание событий блокировки для диагностики инцидентов; используется
+  durability-тестом `lock-events`.
 - `src/osal/osal.h` — redirect аллокаций под `MDBX_PROBES` + `osal_*_raw`, в cutoff.
 - `src/atomics-types.h` / `src/atomics-ops.h` — `mdbx_atomic_size_t` и helpers.
 - `CMakeLists.txt` — option `MDBX_PROBES` (OFF, dist-cutoff);
