@@ -6,9 +6,9 @@
 ///
 /// The software is provided "AS IS", without warranty of any kind, express or implied, including but not
 /// limited to the warranties of merchantability, fitness for a particular purpose and non infringement.
-/// In no event shall the authors or copyright holders be liable for any claim, damages or other liability,
-/// whether in an action of contract, tort or otherwise, arising from, out of or in connection with the
-/// software or the use or other dealings in the software.
+/// In no event shall the authors or copyright holders be liable for any claim, damages or other
+/// liability, whether in an action of contract, tort or otherwise, arising from, out of or in connection with
+/// the software or the use or other dealings in the software.
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
@@ -17,20 +17,87 @@
 /// the surviving processes must either recover or - for the modes without
 /// dead-owner recovery - strand in the documented way (issue #565).
 ///
+/// The MDBX_LOCKING_FUTEX flavor builds its robust mutexes itself
+/// (src/lck-futex.c): a held lock word is classified at the acquisition by
+/// the holder's generation - a thread of this process, a leftover of a dead
+/// predecessor, or a foreign process whose liveness is probed; the try-lock
+/// never waits behind a live holder; the leftovers of a crash are healed at
+/// the open of the process that re-used the dead owner's pid. Darwin has no
+/// PTHREAD_MUTEX_ROBUST; the other flavors have no counterpart of these
+/// scenarios (the kernel releases the SYSV semaphores and marks the robust
+/// POSIX mutexes), and the tests skip there.
+///
+/// `resurrected_child_holds_the_write_lock`: a child that resurrected the
+/// environment after fork() and holds the write lock keeps it while the
+/// parent waits - the parent acquires strictly after the child's commit -
+/// and every try-lock of the parent during that hold answers MDBX_BUSY
+/// promptly. Red when a live foreign holder is stolen from (the parent gets
+/// in before the child's commit), or when the try-lock sleeps before
+/// answering BUSY.
+///
+/// `stale_same_pid_word_is_reclaimed`: a leftover naming the current pid is
+/// reclaimed by the first acquisition - the blocking one and the try-lock -
+/// at once. Red when it is refused with MDBX_BUSY, probed, or left in place.
+///
+/// `dead_foreign_word_is_stolen_after_two_probes`: the word of a dead
+/// foreign holder is reclaimed, and never faster than the two liveness
+/// probes that confirm the death, a base interval apart. Red when one free
+/// answer is taken for the confirmation, or when the second probe waits for
+/// the schedule's cap instead of following the first one.
+///
+/// `stale_word_of_reused_pid_is_healed_at_open`: the process that re-used
+/// the dead owner's pid heals the leftover at its open, while it keeps the
+/// DB opened. Red when the word survives that open.
+///
+/// `try_is_prompt_behind_a_sibling_thread`: the try-lock behind a write
+/// transaction of another thread of the same process answers MDBX_BUSY
+/// promptly. Red when it sleeps before answering.
+///
+/// `forked_child_takes_a_stamp_of_its_own`: a child that resurrected the
+/// environment after fork() writes the lock words with a stamp of its own,
+/// not the parent's. Red when the stamp is inherited: the leftover of an
+/// ancestor that died holding the word would then pass for the child's own
+/// generation once a descendant is given the ancestor's pid.
+///
+/// `wake_reaches_an_unrelated_process`: the waiter of another process is woken
+/// by the release, not by the expiry of its own wait. The holder of the write
+/// lock is a second copy of this executable started by exec(), an address
+/// space of its own unlike a forked child. Red when the hand-off costs the
+/// waiter its 640 ms wait, or when the waiter takes the lock from the live
+/// holder.
+///
+/// `blocking_waits_for_the_sibling_thread`: a blocking acquisition waits for
+/// the word a thread of this process holds, and takes it only after the
+/// release. Red when the own generation is taken over: the second writer gets
+/// in.
+
 /// POSIX-only at the fork level, like the crash-windows corpus.
 
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/exit-code.h++"
+#include "../../support/sigpipe-guard.h++"
+#include "../issues/tool_runner.h"
 #include "../test-env.h++"
 
+#include <signal.h>
+#include <stdlib.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <thread>
+#include <vector>
 
 namespace {
 
@@ -119,6 +186,120 @@ attempt_outcome run_attempt() {
   return attempt_failed;
 }
 
+/*----------------------------------------------------------------------------*/
+/* The MDBX_LOCKING_FUTEX flavor (src/lck-futex.c): the classification of a
+ * held word, the prompt try-lock and the heal at the open. */
+
+/* The samples of a latency measurement: their count gives the median its
+ * robustness, the gap keeps the samples apart. */
+constexpr unsigned kLatencySamples = 50;
+constexpr auto kLatencyGap = std::chrono::milliseconds(1);
+
+/* How long the resurrected child keeps the write lock after the parent's
+ * release command: the parent's blocking transaction is for sure waiting
+ * while the child still holds. */
+constexpr int kTailHoldMillis = 50;
+
+/* Named so as not to collide with the C clock() of <time.h>. */
+using monotonic_clock = std::chrono::steady_clock;
+
+int64_t now_micros() {
+  return std::chrono::duration_cast<std::chrono::microseconds>(monotonic_clock::now().time_since_epoch()).count();
+}
+
+/* The upper bound of a single try-lock's latency, in microseconds: scales
+ * with the suite's wall-clock scale (tests/AGENTS.md, "Test timeouts"), but
+ * stays below half of the 10 ms base interval that a sleeping try-lock adds
+ * to every attempt - the assertion must keep telling the defect from a slow
+ * host. */
+int64_t try_latency_limit_micros() {
+  const long scaled = 3L * static_cast<long>(mdbx_tst_timeout_scale()) * (mdbx_tst_running_on_valgrind() ? 42L : 1L);
+  return std::min(scaled, 5L) * 1000;
+}
+
+/* The lower bound of the reclaim of a dead foreign holder, in microseconds:
+ * the two liveness probes that confirm the death are a base interval
+ * (10 ms) apart at least, so a reclaim that takes less than half of the
+ * interval has skipped the confirmation. */
+constexpr int64_t reclaim_min_micros() { return INT64_C(5000); }
+
+/* The EINTR-restarting pipe I/O and waits (tests/AGENTS.md, section 10): a
+ * signal-interrupted call must not surface as a false test failure. */
+ssize_t xwrite(const int fd, const void *const buf, const size_t len) {
+  ssize_t n;
+  do
+    n = write(fd, buf, len);
+  while (n < 0 && errno == EINTR);
+  return n;
+}
+
+ssize_t xread(const int fd, void *const buf, const size_t len) {
+  ssize_t n;
+  do
+    n = read(fd, buf, len);
+  while (n < 0 && errno == EINTR);
+  return n;
+}
+
+/* The watchdog of a forked child: a child that hangs in the choreography
+ * dies by its own alarm instead of running the test into its CTest timeout. */
+void arm_child_watchdog() { alarm(mdbx_tst_scaled_wait_seconds(30)); }
+
+/* The median of the latency samples, in microseconds. */
+int64_t median_micros(std::vector<int64_t> samples) {
+  const auto mid = samples.begin() + static_cast<std::ptrdiff_t>(samples.size() / 2);
+  std::nth_element(samples.begin(), mid, samples.end());
+  return *mid;
+}
+
+/* The latencies, in microseconds, of kLatencySamples write acquisitions.
+ * Before each attempt a leftover word is planted when `planted_pid` is the
+ * caller's own pid, and the word of a dead foreign holder when it is another
+ * pid (0: nothing is planted, the lock is held by a live holder). Every
+ * attempt must answer `expected`: MDBX_BUSY behind a live holder - a try-lock
+ * that takes it is the two-writers defect - and MDBX_SUCCESS otherwise. */
+std::vector<int64_t> acquisition_latencies_micros(MDBX_env *const env, const MDBX_txn_flags_t flags, const int expected,
+                                                  const uint32_t planted_pid) {
+  std::vector<int64_t> samples;
+  samples.reserve(kLatencySamples);
+  for (unsigned i = 0; i < kLatencySamples; ++i) {
+    if (planted_pid) {
+      EXPECT_EQ(mdbx_tst_lck_poke_wrt_owner(env, planted_pid), MDBX_SUCCESS);
+    }
+    MDBX_txn *txn = nullptr;
+    const int64_t begun = now_micros();
+    const int rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE | flags, &txn);
+    samples.push_back(now_micros() - begun);
+    EXPECT_EQ(rc, expected) << "attempt " << i << " answered " << mdbx_strerror(rc);
+    if (txn) {
+      /* What has been acquired is released at once: a reclaimed word by the
+       * commit, a lock wrongly taken from a live holder just the same (the
+       * failure is recorded above). */
+      EXPECT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+    }
+    std::this_thread::sleep_for(kLatencyGap);
+  }
+  return samples;
+}
+
+/* Joins the thread on every exit path of the scope, releasing it first: a
+ * fatal assertion must not leave a joinable thread behind (that is
+ * std::terminate). */
+class thread_releaser {
+  std::thread &thread_;
+  std::atomic<bool> &release_;
+
+public:
+  thread_releaser(std::thread &thread, std::atomic<bool> &release) : thread_(thread), release_(release) {}
+  thread_releaser(const thread_releaser &) = delete;
+  thread_releaser &operator=(const thread_releaser &) = delete;
+  ~thread_releaser() {
+    release_.store(true, std::memory_order_release);
+    if (thread_.joinable())
+      thread_.join();
+  }
+};
+
 } // namespace
 
 TEST(dead_owner, fresh_opener_recovers_after_writer_death) {
@@ -187,4 +368,672 @@ TEST(dead_owner, surviving_opener_after_writer_death) {
   }
 
   mdbx_env_close(env);
+}
+
+TEST(dead_owner, resurrected_child_holds_the_write_lock) {
+  const env_files_guard files({kDb});
+  MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_FUTEX, "the dead-owner handling below is specific to the FUTEX locking flavor");
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+
+  /* SIGPIPE ignored: a child gone before its command fails the write below, not this binary. */
+  const sigpipe_guard sigpipe;
+  ASSERT_TRUE(sigpipe.armed) << "sigaction(SIGPIPE) failed, errno " << errno;
+
+  MDBX_env *env = nullptr;
+  env_handle_guard env_guard(&env);
+  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+
+  /* One committed write transaction before the fork: the write lock is a
+   * word the parent has taken and released, the state the child inherits. */
+  {
+    MDBX_txn *warm = nullptr;
+    txn_handle_guard warm_guard(&warm);
+    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &warm), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_txn_commit(warm), MDBX_SUCCESS);
+    warm_guard.release();
+  }
+
+  /* Two pipes: the child reports that it holds the write lock and, later,
+   * its commit time; the parent commands the release. */
+  int to_parent[2], to_child[2];
+  ASSERT_EQ(pipe(to_parent), 0) << "pipe() failed: " << errno;
+  ASSERT_EQ(pipe(to_child), 0) << "pipe() failed: " << errno;
+
+  const pid_t child = fork();
+  ASSERT_GE(child, 0) << "fork() failed";
+  if (child == 0) {
+    /* The child: resurrect the environment, take the write lock, report it,
+     * keep it until the parent's release command, commit, and report the
+     * commit time. Every failure path closes what it has opened. */
+    arm_child_watchdog();
+    close(to_parent[0]);
+    close(to_child[1]);
+    int exit_code = 2;
+    MDBX_txn *txn = nullptr;
+    if (mdbx_env_resurrect_after_fork(env) == MDBX_SUCCESS &&
+        mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) == MDBX_SUCCESS) {
+      exit_code = 3;
+      const char held = 1;
+      if (xwrite(to_parent[1], &held, 1) == 1) {
+        exit_code = 4;
+        char release = 0;
+        if (xread(to_child[0], &release, 1) == 1) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(kTailHoldMillis) * mdbx_tst_timeout_scale());
+          const int64_t committed_at = now_micros();
+          txn = (mdbx_txn_commit(txn) == MDBX_SUCCESS) ? nullptr : txn;
+          exit_code = txn ? 5 : 6;
+          if (!txn && xwrite(to_parent[1], &committed_at, sizeof(committed_at)) == (ssize_t)sizeof(committed_at))
+            exit_code = 0;
+        }
+      }
+    }
+    if (txn)
+      mdbx_txn_abort(txn);
+    mdbx_env_close(env);
+    close(to_parent[1]);
+    close(to_child[0]);
+    _exit(exit_code);
+  }
+
+  close(to_parent[1]);
+  close(to_child[0]);
+
+  /* The child reports holding the write lock; a child that died before that
+   * closes the pipe, and the read reports it. */
+  char held = 0;
+  ASSERT_EQ(xread(to_parent[0], &held, 1), 1) << "the child died before taking the write lock";
+
+  /* A live foreign holder is never stolen from, and the try-lock never waits
+   * behind it: every attempt answers MDBX_BUSY, and promptly. The try-lock
+   * that sleeps before its first liveness probe answers 10 ms later at
+   * best. */
+  const int64_t median = median_micros(acquisition_latencies_micros(env, MDBX_TXN_TRY, MDBX_BUSY, 0));
+  EXPECT_LT(median, try_latency_limit_micros())
+      << "the try-lock sleeps behind a live foreign holder instead of answering MDBX_BUSY at once";
+
+  /* Release the child, then start the competing blocking transaction: it
+   * must wait for the child's commit and never acquire in the middle of the
+   * child's hold. */
+  const char release = 1;
+  ASSERT_EQ(xwrite(to_child[1], &release, 1), 1) << "the child is gone before the release command";
+
+  MDBX_txn *txn = nullptr;
+  txn_handle_guard txn_guard(&txn);
+  ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS)
+      << "the parent's write transaction must succeed after the child's commit";
+  const int64_t acquired_at = now_micros();
+  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+  txn_guard.release();
+
+  int64_t committed_at = 0;
+  ASSERT_EQ(xread(to_parent[0], &committed_at, sizeof(committed_at)), (ssize_t)sizeof(committed_at))
+      << "the child did not report its commit";
+  EXPECT_EQ(waited_exit_code(child), 0)
+      << "the child must survive its commit (a steal from the live child ends with the two-writers assertion)";
+  /* The strict ordering: a steal from the live child lets the parent in
+   * before the child's commit. */
+  EXPECT_GE(acquired_at, committed_at) << "the parent acquired the write lock before the child's commit";
+
+  close(to_parent[0]);
+  close(to_child[1]);
+}
+
+TEST(dead_owner, stale_same_pid_word_is_reclaimed) {
+  const env_files_guard files({kDb});
+  MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_FUTEX, "the dead-owner handling below is specific to the FUTEX locking flavor");
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+
+  MDBX_env *env = nullptr;
+  env_handle_guard env_guard(&env);
+  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+
+  /* The word of a live holder is the generation of the process: the stamp
+   * minted before any word could exist, never 0, and the own pid. The stamp
+   * is what tells a live word of this process from a leftover below. */
+  {
+    MDBX_txn *txn = nullptr;
+    txn_handle_guard txn_guard(&txn);
+    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    uint64_t owner = 0;
+    ASSERT_EQ(mdbx_tst_lck_wrt_lock_bytes(env, &owner, sizeof(owner)), (ptrdiff_t)sizeof(owner));
+    EXPECT_NE(owner >> 32, UINT64_C(0)) << "the stamp of the process must never be 0";
+    EXPECT_EQ(static_cast<uint32_t>(owner), static_cast<uint32_t>(getpid())) << "the word names its holder's pid";
+    ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+    txn_guard.release();
+  }
+
+  /* The leftover of a crash whose pid the kernel has re-used for this
+   * process: a word naming the current pid with a stamp no live process
+   * carries. The first acquisition reclaims it at once, the blocking one and
+   * the try-lock alike - the word alone proves the predecessor dead, so
+   * there is nothing to probe and nobody to wait for. The acquisition that
+   * probes the leftover, or sleeps before taking it, is 10 ms late at best. */
+  const auto own = static_cast<uint32_t>(getpid());
+  const int64_t blocking_median =
+      median_micros(acquisition_latencies_micros(env, MDBX_TXN_READWRITE, MDBX_SUCCESS, own));
+  EXPECT_LT(blocking_median, try_latency_limit_micros())
+      << "the blocking acquisition did not reclaim the leftover of the dead predecessor at once";
+  const int64_t try_median = median_micros(acquisition_latencies_micros(env, MDBX_TXN_TRY, MDBX_SUCCESS, own));
+  EXPECT_LT(try_median, try_latency_limit_micros())
+      << "the try-lock did not reclaim the leftover of the dead predecessor at once";
+}
+
+TEST(dead_owner, dead_foreign_word_is_stolen_after_two_probes) {
+  const env_files_guard files({kDb});
+  MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_FUTEX, "the dead-owner handling below is specific to the FUTEX locking flavor");
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+
+  /* The pid of a process that is dead for sure: a reaped child that has
+   * never opened the DB, so its liveness byte is held by nobody. */
+  const pid_t gone = fork();
+  ASSERT_GE(gone, 0) << "fork() failed";
+  if (gone == 0)
+    _exit(0);
+  ASSERT_EQ(waited_exit_code(gone), 0);
+
+  MDBX_env *env = nullptr;
+  env_handle_guard env_guard(&env);
+  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+
+  /* The word names the dead pid - what a crashed writer leaves. For the
+   * acquirer the holder is foreign: its death is confirmed by two free
+   * probes of its liveness byte, a base interval apart, and only then the
+   * word is taken over. One free answer confirms nothing (the byte of a live
+   * process is absent for the moment of a sibling environment's close): the
+   * takeover that skips the confirmation is 10 ms early. */
+  const std::vector<int64_t> samples =
+      acquisition_latencies_micros(env, MDBX_TXN_READWRITE, MDBX_SUCCESS, static_cast<uint32_t>(gone));
+  EXPECT_GE(*std::min_element(samples.begin(), samples.end()), reclaim_min_micros())
+      << "a takeover of the dead holder's word faster than the base interval skipped its second liveness probe";
+  /* The upper bound is ten base intervals at the reference scale, and the
+   * cap keeps it at twenty. It scales as every wall-clock bound of the suite,
+   * but stays below a third of the 640 ms that a takeover waiting for the
+   * schedule's cap would cost: the intervals of the schedule are real time
+   * whatever the scale or the slowdown of a tool, and the assertion must keep
+   * telling that defect from a slow host. */
+  const long reclaim_limit_ms = std::min(100L * static_cast<long>(mdbx_tst_timeout_scale()), 200L);
+  EXPECT_LT(median_micros(samples), reclaim_limit_ms * 1000)
+      << "the dead holder's word was not taken over promptly: the confirmation probe did not follow the first one";
+}
+
+TEST(dead_owner, stale_word_of_reused_pid_is_healed_at_open) {
+  const env_files_guard files({kDb});
+  MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_FUTEX, "the dead-owner handling below is specific to the FUTEX locking flavor");
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+
+  /* SIGPIPE ignored: a child gone before its command fails the write below, not this binary. */
+  const sigpipe_guard sigpipe;
+  ASSERT_TRUE(sigpipe.armed) << "sigaction(SIGPIPE) failed, errno " << errno;
+
+  MDBX_env *env = nullptr;
+  env_handle_guard env_guard(&env);
+  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+
+  /* Two pipes: the parent commands the child's open and, later, its close;
+   * the child reports the open. */
+  int to_parent[2], to_child[2];
+  ASSERT_EQ(pipe(to_parent), 0) << "pipe() failed: " << errno;
+  ASSERT_EQ(pipe(to_child), 0) << "pipe() failed: " << errno;
+
+  const pid_t child = fork();
+  ASSERT_GE(child, 0) << "fork() failed";
+  if (child == 0) {
+    /* The successor: the process that re-used the dead owner's pid. It opens
+     * the DB when the parent commands it - a shared opener, the parent keeps
+     * the DB opened - reports the open and stays open until the parent's
+     * last command. Every failure path closes what it has opened. */
+    arm_child_watchdog();
+    close(to_parent[0]);
+    close(to_child[1]);
+    mdbx_env_close(env) /* the inherited (atfork-drowned) handle: free it */;
+    int exit_code = 3;
+    MDBX_env *own = nullptr;
+    if (mdbx_env_create(&own) == MDBX_SUCCESS) {
+      exit_code = 4;
+      char command = 0;
+      if (xread(to_child[0], &command, 1) == 1) {
+        exit_code = 5;
+        if (mdbx_env_open(own, kDb, MDBX_NOSUBDIR, 0644) == MDBX_SUCCESS) {
+          exit_code = 6;
+          const char opened = 1;
+          if (xwrite(to_parent[1], &opened, 1) == 1) {
+            exit_code = 7;
+            if (xread(to_child[0], &command, 1) == 1)
+              exit_code = 0;
+          }
+        }
+      }
+      mdbx_env_close(own);
+    }
+    close(to_parent[1]);
+    close(to_child[0]);
+    _exit(exit_code);
+  }
+
+  close(to_parent[1]);
+  close(to_child[0]);
+
+  /* The leftover of a crash: a word naming the child's pid, left behind by
+   * a dead predecessor - planted while the successor has not opened the DB
+   * yet, exactly the state the crash leaves for it. */
+  ASSERT_EQ(mdbx_tst_lck_poke_wrt_owner(env, static_cast<uint32_t>(child)), MDBX_SUCCESS);
+
+  const char open_command = 1;
+  ASSERT_EQ(xwrite(to_child[1], &open_command, 1), 1) << "the child is gone before the open command";
+  char opened = 0;
+  ASSERT_EQ(xread(to_parent[0], &opened, 1), 1) << "the successor died before opening the DB";
+
+  /* The heal at the successor's open: the leftover word is gone while the
+   * successor keeps the DB opened. Without the heal the word survives, and
+   * with the successor's pid reading alive every foreign writer waits for
+   * its close. */
+  uint64_t owner = UINT64_C(0xDEADBEEF) /* anything but the healed zero */;
+  ASSERT_EQ(mdbx_tst_lck_wrt_lock_bytes(env, &owner, sizeof(owner)), (ptrdiff_t)sizeof(owner));
+  const bool healed = (owner == 0);
+  EXPECT_EQ(owner, UINT64_C(0)) << "the leftover word survived the open of the process that re-used its pid";
+
+  if (healed) {
+    /* The parent's write transaction no longer waits for the successor's
+     * close. */
+    MDBX_txn *txn = nullptr;
+    txn_handle_guard txn_guard(&txn);
+    const int64_t begun = now_micros();
+    EXPECT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS)
+        << "the healed word must not wedge the foreign writer";
+    EXPECT_LT(now_micros() - begun, int64_t{mdbx_tst_scaled_wait_seconds(2)} * 1000000)
+        << "the foreign writer's acquisition waited for the successor's close";
+    if (txn) {
+      EXPECT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+    }
+  }
+
+  /* The successor is released on every path, so a failed assertion above
+   * leaves no child waiting for a command. */
+  const char close_command = 1;
+  EXPECT_EQ(xwrite(to_child[1], &close_command, 1), 1);
+  EXPECT_EQ(waited_exit_code(child), 0) << "the successor must close its environment cleanly";
+  close(to_parent[0]);
+  close(to_child[1]);
+}
+
+TEST(dead_owner, try_is_prompt_behind_a_sibling_thread) {
+  const env_files_guard files({kDb});
+  MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_FUTEX, "the dead-owner handling below is specific to the FUTEX locking flavor");
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+
+  MDBX_env *env = nullptr;
+  env_handle_guard env_guard(&env);
+  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+
+  /* A sibling thread holds a write transaction until released. */
+  std::atomic<bool> held{false}, release{false};
+  std::atomic<int> begin_rc{INT32_MAX}, commit_rc{INT32_MAX};
+  std::thread holder([&] {
+    MDBX_txn *txn = nullptr;
+    begin_rc.store(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), std::memory_order_release);
+    if (!txn)
+      return;
+    held.store(true, std::memory_order_release);
+    const auto deadline = monotonic_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(30));
+    while (!release.load(std::memory_order_acquire) && monotonic_clock::now() < deadline)
+      std::this_thread::sleep_for(kLatencyGap);
+    commit_rc.store(mdbx_txn_commit(txn), std::memory_order_release);
+  });
+  thread_releaser releaser(holder, release);
+
+  const auto held_deadline = monotonic_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(30));
+  while (!held.load(std::memory_order_acquire) && begin_rc.load(std::memory_order_acquire) == INT32_MAX &&
+         monotonic_clock::now() < held_deadline)
+    std::this_thread::sleep_for(kLatencyGap);
+  ASSERT_TRUE(held.load(std::memory_order_acquire))
+      << "the holder thread did not take the write lock, rc " << begin_rc.load(std::memory_order_acquire);
+
+  /* The word of the process' own generation is held by a live thread: the
+   * try-lock answers MDBX_BUSY without a liveness probe and without a
+   * sleep. The try-lock that sleeps before answering is 10 ms late at
+   * best. */
+  const int64_t median = median_micros(acquisition_latencies_micros(env, MDBX_TXN_TRY, MDBX_BUSY, 0));
+  EXPECT_LT(median, try_latency_limit_micros())
+      << "the try-lock sleeps behind a sibling thread instead of answering MDBX_BUSY at once";
+
+  release.store(true, std::memory_order_release);
+  holder.join();
+  EXPECT_EQ(commit_rc.load(std::memory_order_acquire), MDBX_SUCCESS) << "the holder's commit failed";
+
+  /* After the release the lock is taken by the ordinary acquisition. */
+  MDBX_txn *txn = nullptr;
+  txn_handle_guard txn_guard(&txn);
+  ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+  txn_guard.release();
+}
+
+TEST(dead_owner, forked_child_takes_a_stamp_of_its_own) {
+  const env_files_guard files({kDb});
+  MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_FUTEX, "the dead-owner handling below is specific to the FUTEX locking flavor");
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+
+  MDBX_env *env = nullptr;
+  env_handle_guard env_guard(&env);
+  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+
+  /* The parent's generation: the word of a write transaction it holds. */
+  uint64_t parent_word = 0;
+  {
+    MDBX_txn *txn = nullptr;
+    txn_handle_guard txn_guard(&txn);
+    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_tst_lck_wrt_lock_bytes(env, &parent_word, sizeof(parent_word)), (ptrdiff_t)sizeof(parent_word));
+    ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+    txn_guard.release();
+  }
+  ASSERT_NE(parent_word >> 32, UINT64_C(0)) << "the stamp of the parent must never be 0";
+
+  /* The child reports the word of the write lock it holds after the fork. */
+  int to_parent[2];
+  ASSERT_EQ(pipe(to_parent), 0) << "pipe() failed: " << errno;
+  const pid_t child = fork();
+  ASSERT_GE(child, 0) << "fork() failed";
+  if (child == 0) {
+    arm_child_watchdog();
+    int exit_code = 2;
+    MDBX_txn *txn = nullptr;
+    if (mdbx_env_resurrect_after_fork(env) == MDBX_SUCCESS &&
+        mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) == MDBX_SUCCESS) {
+      uint64_t own = 0;
+      exit_code = 3;
+      if (mdbx_tst_lck_wrt_lock_bytes(env, &own, sizeof(own)) == (ptrdiff_t)sizeof(own))
+        exit_code = (xwrite(to_parent[1], &own, sizeof(own)) == (ssize_t)sizeof(own)) ? 0 : 4;
+      mdbx_txn_abort(txn);
+    }
+    mdbx_env_close(env);
+    close(to_parent[1]);
+    _exit(exit_code);
+  }
+  close(to_parent[1]);
+  uint64_t child_word = 0;
+  ASSERT_EQ(xread(to_parent[0], &child_word, sizeof(child_word)), (ssize_t)sizeof(child_word))
+      << "the forked child did not take the write lock";
+  close(to_parent[0]);
+  EXPECT_EQ(waited_exit_code(child), 0) << "the forked child failed";
+
+  EXPECT_EQ(static_cast<uint32_t>(child_word), static_cast<uint32_t>(child))
+      << "the word of the child must name the child's own pid";
+  EXPECT_NE(child_word >> 32, parent_word >> 32) << "the forked child kept the stamp of its parent";
+}
+
+/*----------------------------------------------------------------------------*/
+/* The release-wake across the processes (src/lck-futex.c): a waiter of another
+ * process is woken by the release, and not by the expiry of its own wait. */
+
+namespace {
+
+/* The holder of the write lock is a second copy of this executable started
+ * by exec(): a process with an address space of its own. A forked child
+ * inherits the parent's mapping of the lock file at the same address, unlike
+ * the processes that open one database independently; the kernel matches the
+ * waiters of the shared mode by the memory object and the offset behind the
+ * word, never by the address (XNU, bsd/kern/sys_ulock.c: uaddr_findobj()),
+ * and this is what the test holds the flavor to. The holder is told its
+ * protocol by a variable - the hold time and the two descriptors of the
+ * pipes, which pipe() makes inheritable across exec(). CTest passes the path
+ * of this executable; a direct run finds it next to the running one. */
+const char *const kWakeHolderVar = "MDBX_TEST_DEAD_OWNER_WAKE_HOLDER";
+const char *const kWakeSelfVar = "MDBX_TEST_DEAD_OWNER_SELF";
+
+/* The cycles of one hand-off each. */
+constexpr unsigned kWakeCycles = 3;
+/* How long the holder keeps the lock after reporting it. The waiter's
+ * schedule (src/lck-futex.c) doubles its interval from 10 ms up to 640 ms:
+ * its seventh wait begins 630 ms after the acquisition began and lasts the
+ * whole cap. The release comes 200 ms into that wait, far from both of its
+ * ends whatever the jitter of the two processes: a waiter that the release
+ * does not wake sleeps out the rest of the wait, 440 ms at least, while a
+ * woken one acquires at once. */
+constexpr int kWakeHoldMillis = 10 + 20 + 40 + 80 + 160 + 320 + 200;
+/* The upper bound of the hand-offs' latencies, summed over the cycles. It is
+ * a latency and not a watchdog budget, so it does not scale with the suite's
+ * wall-clock scale: a woken waiter acquires in two context switches, the
+ * unwoken one costs most of the cap in every cycle. */
+constexpr int64_t kWakeLatencyLimitMicros = INT64_C(400000);
+
+/* Kills and reaps the holder when a failed assertion leaves the test before
+ * the holder's normal exit. */
+class holder_guard {
+  pid_t pid_;
+
+public:
+  explicit holder_guard(pid_t pid) : pid_(pid) {}
+  holder_guard(const holder_guard &) = delete;
+  holder_guard &operator=(const holder_guard &) = delete;
+  ~holder_guard() {
+    if (pid_ > 0) {
+      kill(pid_, SIGKILL);
+      int status = 0;
+      while (waitpid(pid_, &status, 0) < 0 && errno == EINTR) {
+      }
+    }
+  }
+  void release() { pid_ = -1; }
+};
+
+} // namespace
+
+/* The holder of wake_reaches_an_unrelated_process - not a test of its own:
+ * it runs only in the process that test starts, when its variable is set,
+ * and skips everywhere else. Per cycle: take the write lock and report it,
+ * keep it for the hold, release it and report the times of the release - the
+ * one taken before the commit, which the release follows, and the one taken
+ * after it. The parent closes the command pipe when the cycles are over. */
+TEST(dead_owner, DISABLED_wake_holder) {
+  const char *const protocol = std::getenv(kWakeHolderVar);
+  if (!protocol || !*protocol)
+    GTEST_SKIP() << "runs only as the holder process of wake_reaches_an_unrelated_process";
+  int hold_ms = 0, to_parent = -1, from_parent = -1;
+  ASSERT_EQ(sscanf(protocol, "%d %d %d", &hold_ms, &to_parent, &from_parent), 3) << "the protocol: " << protocol;
+  arm_child_watchdog();
+
+  MDBX_env *env = nullptr;
+  env_handle_guard env_guard(&env);
+  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  char command = 0;
+  while (xread(from_parent, &command, 1) == 1) {
+    MDBX_txn *txn = nullptr;
+    txn_handle_guard txn_guard(&txn);
+    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    const char held = 1;
+    ASSERT_EQ(xwrite(to_parent, &held, 1), 1) << "the parent is gone";
+    std::this_thread::sleep_for(std::chrono::milliseconds(hold_ms));
+    int64_t release[2] = {now_micros() /* before: the release is inside the commit */, 0};
+    ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+    txn_guard.release();
+    release[1] = now_micros() /* after: for the latency of the hand-off */;
+    ASSERT_EQ(xwrite(to_parent, release, sizeof(release)), (ssize_t)sizeof(release)) << "the parent is gone";
+  }
+}
+
+TEST(dead_owner, wake_reaches_an_unrelated_process) {
+  const env_files_guard files({kDb});
+  MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_FUTEX, "the release-wake below is specific to the FUTEX locking flavor");
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+
+  /* SIGPIPE ignored: a child gone before its command fails the write below, not this binary. */
+  const sigpipe_guard sigpipe;
+  ASSERT_TRUE(sigpipe.armed) << "sigaction(SIGPIPE) failed, errno " << errno;
+
+  MDBX_env *env = nullptr;
+  env_handle_guard env_guard(&env);
+  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+
+  std::string holder_exe = tool_runner::executable_dir() + "/t_durability-recovery";
+  const char *const self = std::getenv(kWakeSelfVar);
+  if (self && *self)
+    holder_exe = self;
+
+  int to_parent[2], to_holder[2];
+  ASSERT_EQ(pipe(to_parent), 0) << "pipe() failed: " << errno;
+  ASSERT_EQ(pipe(to_holder), 0) << "pipe() failed: " << errno;
+  const std::string protocol =
+      std::to_string(kWakeHoldMillis) + " " + std::to_string(to_parent[1]) + " " + std::to_string(to_holder[0]);
+
+  const pid_t holder = fork();
+  ASSERT_GE(holder, 0) << "fork() failed";
+  if (holder == 0) {
+    close(to_parent[0]);
+    close(to_holder[1]);
+    setenv(kWakeHolderVar, protocol.c_str(), 1);
+    std::string filter = "--gtest_filter=dead_owner.DISABLED_wake_holder";
+    std::string disabled = "--gtest_also_run_disabled_tests";
+    std::string brief = "--gtest_brief=1";
+    char *argv[] = {&holder_exe[0], &filter[0], &disabled[0], &brief[0], nullptr};
+    execv(holder_exe.c_str(), argv);
+    _exit(127);
+  }
+  holder_guard holder_lifetime(holder);
+  close(to_parent[1]);
+  close(to_holder[0]);
+
+  /* Every cycle: the holder takes the write lock, the parent begins a
+   * blocking write transaction behind it and so waits through every interval
+   * of its schedule, the holder releases, and the parent's transaction
+   * begins - at once when the release wakes it, and never before the
+   * release. */
+  int64_t latency_micros = 0;
+  for (unsigned cycle = 0; cycle < kWakeCycles; ++cycle) {
+    const char go = 'g';
+    ASSERT_EQ(xwrite(to_holder[1], &go, 1), 1) << "the holder is gone before cycle " << cycle;
+    char held = 0;
+    ASSERT_EQ(xread(to_parent[0], &held, 1), 1) << "the holder did not start, or died before taking the write lock";
+
+    MDBX_txn *txn = nullptr;
+    txn_handle_guard txn_guard(&txn);
+    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS)
+        << "the parent's write transaction must begin after the holder's release";
+    const int64_t acquired_at = now_micros();
+    ASSERT_EQ(mdbx_txn_abort(txn), MDBX_SUCCESS);
+    txn_guard.release();
+
+    int64_t release[2] = {0, 0};
+    ASSERT_EQ(xread(to_parent[0], release, sizeof(release)), (ssize_t)sizeof(release))
+        << "the holder died before reporting its release";
+    EXPECT_GE(acquired_at, release[0]) << "the waiter took the write lock from the live holder, cycle " << cycle;
+    /* The parent may run before the holder reads its clock after the commit:
+     * the release itself precedes both. */
+    latency_micros += std::max(acquired_at - release[1], INT64_C(0));
+  }
+  close(to_holder[1]); /* the closed pipe is the holder's last command */
+  EXPECT_EQ(waited_exit_code(holder), 0) << "the holder must complete its cycles";
+  holder_lifetime.release();
+  EXPECT_LT(latency_micros, kWakeLatencyLimitMicros)
+      << "the waiter of another process was not woken by the release: it waited for the expiry of its own wait";
+  close(to_parent[0]);
+}
+
+/*----------------------------------------------------------------------------*/
+/* The own generation of a word: the word a thread of this process holds is
+ * waited for, never taken (src/lck-futex.c) - by a blocking waiter of the
+ * same process. The heal of a sibling environment's open, which needs two
+ * environments in one process, is pinned by the lck-livepid-legacy unit:
+ * that mode exists only under MDBX_DBG_LEGACY_MULTIOPEN, chosen one-shot at
+ * the process' first open. */
+
+namespace {
+
+/* How long the sibling thread holds the write lock against a blocking waiter:
+ * a real-time span, longer than the capped interval of the waiter's schedule
+ * (640 ms; a word of the own generation is never probed, its waits run at the
+ * cap), so that only the release-wake ends the waiter's wait. */
+constexpr int kSiblingHoldMillis = 700;
+
+} // namespace
+
+TEST(dead_owner, blocking_waits_for_the_sibling_thread) {
+  const env_files_guard files({kDb});
+  MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_FUTEX,
+                       "the own-generation handling below is specific to the FUTEX locking flavor");
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+
+  MDBX_env *env = nullptr;
+  env_handle_guard env_guard(&env);
+  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+
+  /* A sibling thread holds a write transaction until released. */
+  std::atomic<bool> held{false}, release{false};
+  std::atomic<int> begin_rc{INT32_MAX}, commit_rc{INT32_MAX};
+  std::thread holder([&] {
+    MDBX_txn *txn = nullptr;
+    begin_rc.store(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), std::memory_order_release);
+    if (!txn)
+      return;
+    held.store(true, std::memory_order_release);
+    const auto deadline = monotonic_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(30));
+    while (!release.load(std::memory_order_acquire) && monotonic_clock::now() < deadline)
+      std::this_thread::sleep_for(kLatencyGap);
+    commit_rc.store(mdbx_txn_commit(txn), std::memory_order_release);
+  });
+  thread_releaser holder_releaser(holder, release);
+
+  const auto held_deadline = monotonic_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(30));
+  while (!held.load(std::memory_order_acquire) && begin_rc.load(std::memory_order_acquire) == INT32_MAX &&
+         monotonic_clock::now() < held_deadline)
+    std::this_thread::sleep_for(kLatencyGap);
+  ASSERT_TRUE(held.load(std::memory_order_acquire))
+      << "the holder thread did not take the write lock, rc " << begin_rc.load(std::memory_order_acquire);
+
+  /* A blocking acquisition behind the word of the process' own generation.
+   * Both releasers hand the same release flag to the holder: a failed
+   * assertion further down releases the holder first, and the waiter ends by
+   * itself. */
+  std::atomic<bool> acquired{false};
+  std::atomic<int> waiter_rc{INT32_MAX};
+  std::thread waiter([&] {
+    MDBX_txn *txn = nullptr;
+    waiter_rc.store(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), std::memory_order_release);
+    if (txn) {
+      acquired.store(true, std::memory_order_release);
+      mdbx_txn_abort(txn);
+    }
+  });
+  thread_releaser waiter_releaser(waiter, release);
+
+  /* The waiter must still be waiting when the capped interval of its own
+   * wait has passed (the own generation is never probed, see
+   * kSiblingHoldMillis): a blocking acquisition that takes the own
+   * generation lets the second writer in. */
+  std::this_thread::sleep_for(std::chrono::milliseconds(kSiblingHoldMillis));
+  EXPECT_FALSE(acquired.load(std::memory_order_acquire))
+      << "the blocking acquisition took the write lock from the sibling thread that holds it";
+
+  release.store(true, std::memory_order_release);
+  holder.join();
+  waiter.join();
+  EXPECT_EQ(commit_rc.load(std::memory_order_acquire), MDBX_SUCCESS) << "the holder's commit failed";
+  EXPECT_EQ(waiter_rc.load(std::memory_order_acquire), MDBX_SUCCESS)
+      << "the blocking acquisition did not succeed after the release";
+  EXPECT_TRUE(acquired.load(std::memory_order_acquire)) << "the blocking acquisition did not end";
 }

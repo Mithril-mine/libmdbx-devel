@@ -147,7 +147,10 @@ TEST(killed_writer_recovery_gh0328, killed_writer_does_not_block_other_processes
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
   const std::string locking = locking_config();
-  const bool recovers = locking == "AUTO=2008" || locking == "2008" || locking == "AUTO=5" || locking == "5";
+  const bool recovers = locking == "AUTO=2008" || locking == "2008" || locking == "AUTO=5" || locking == "5" ||
+                        /* The FUTEX flavor reclaims a dead writer's word through the budgeted
+                         * two-probe evidence of a MDBX_TXN_TRY loop (src/lck-futex.c). */
+                        locking == "AUTO=6" || locking == "6";
   const bool auto_posix1988 = locking == "AUTO=1988" && !posix1988_by_design();
   if (!recovers && !auto_posix1988) {
     GTEST_SKIP() << "LOCKING=" << locking << " cannot recover a dead lock owner by design";

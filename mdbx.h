@@ -1597,7 +1597,11 @@ typedef enum MDBX_txn_flags {
   MDBX_TXN_RDONLY_PREPARE = uint32_t(MDBX_RDONLY) | uint32_t(MDBX_NOMEMINIT),
 #endif
 
-  /** Do not block when starting a write transaction. */
+  /** Do not block when starting a write transaction.
+   *
+   * With the \ref MDBX_LOCKING_FUTEX locking one pause of about 10
+   * milliseconds is possible: to confirm that a holder of another process
+   * is dead before taking its lock over. */
   MDBX_TXN_TRY = UINT32_C(0x10000000),
 
   /** Do not weakening durability for a transaction but using mode of the environment. */
@@ -3244,7 +3248,9 @@ MDBX_DEPRECATED LIBMDBX_INLINE_API(int, mdbx_env_info, (const MDBX_env *env, MDB
  *                      if at least one of the thresholds is reached.
  *
  * \param [in] nonblock Don't wait if write transaction
- *                      is running by other thread.
+ *                      is running by other thread; with the
+ *                      \ref MDBX_LOCKING_FUTEX locking one pause
+ *                      is possible (see \ref MDBX_TXN_TRY).
  *
  * \returns A non-zero error value on failure and \ref MDBX_RESULT_TRUE or 0 on
  *     success. The \ref MDBX_RESULT_TRUE means no data pending for flush
@@ -4247,7 +4253,10 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API void *mdbx_env_get_userctx(const MDBX_env
  *                                             any write operations.
  *
  *                      - \ref MDBX_TXN_TRY    Do not block when starting
- *                                             a write transaction.
+ *                                             a write transaction; with the
+ *                                             \ref MDBX_LOCKING_FUTEX locking
+ *                                             one pause is possible (see the
+ *                                             flag).
  *
  *                      - \ref MDBX_SAFE_NOSYNC, \ref MDBX_NOMETASYNC.
  *                        Do not sync data to disk corresponding
@@ -4315,7 +4324,10 @@ LIBMDBX_API int mdbx_txn_begin_ex(MDBX_env *env, MDBX_txn *parent, MDBX_txn_flag
  *                                           any write operations.
  *
  *                      - \ref MDBX_TXN_TRY  Do not block when starting
- *                                           a write transaction.
+ *                                           a write transaction; with the
+ *                                           \ref MDBX_LOCKING_FUTEX locking
+ *                                           one pause is possible (see the
+ *                                           flag).
  *
  *                      - \ref MDBX_SAFE_NOSYNC, \ref MDBX_NOMETASYNC.
  *                        Do not sync data to disk corresponding
@@ -4802,7 +4814,8 @@ LIBMDBX_API int mdbx_txn_commit_embark_read(MDBX_txn **ptxn, MDBX_commit_latency
  *                                    but preserve it handle to be reused by \ref mdbx_txn_renew().
  *
  *                                  - \ref MDBX_TXN_TRY.
- *                                    Do not block when starting a write transaction.
+ *                                    Do not block when starting a write transaction; with the
+ *                                    \ref MDBX_LOCKING_FUTEX locking one pause is possible (see the flag).
  *
  *                                  - \ref MDBX_SAFE_NOSYNC, \ref MDBX_NOMETASYNC.
  *                                    Do not sync data to disk corresponding
@@ -7566,8 +7579,9 @@ LIBMDBX_API int mdbx_thread_unregister(const MDBX_env *env);
  * otherwise:
  *  - on POSIX.1-2001/2008 systems the recursive acquisition of the write
  *    transaction lock fails safely with \ref MDBX_EDEADLK error;
- *  - on POSIX.1-1988/SysV systems with semaphore-based locking such a call
- *    hangs waiting for itself;
+ *  - on POSIX.1-1988/SysV systems with semaphore-based locking, and with
+ *    the \ref MDBX_LOCKING_FUTEX flavor, such a call hangs waiting for
+ *    itself;
  *  - on Windows the recursive acquisition likely succeeds and results in
  *    a re-entrant entry into libmdbx.
  *
@@ -7670,6 +7684,8 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API MDBX_hsr_func mdbx_env_get_hsr(const MDBX
  * \param [in] env        An environment handle returned by \ref mdbx_env_create().
  * \param [in] dont_wait  Don't wait if write transaction is running by other
  *                        thread, i.e. return \ref MDBX_BUSY instead of waiting.
+ *                        With the \ref MDBX_LOCKING_FUTEX locking one pause is
+ *                        possible (see \ref MDBX_TXN_TRY).
  * \returns A non-zero error value on failure and 0 on success. */
 LIBMDBX_API int mdbx_txn_lock(MDBX_env *env, bool dont_wait);
 

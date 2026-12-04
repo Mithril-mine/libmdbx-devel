@@ -7,56 +7,71 @@
 
 MDBX_INTERNAL int lck_setup(MDBX_env *env, mdbx_mode_t mode);
 #if MDBX_LOCKING > MDBX_LOCKING_SYSV
-MDBX_INTERNAL int lck_ipclock_stubinit(osal_ipclock_t *ipc);
+MDBX_INTERNAL int lck_ipclock_stubinit(MDBX_env *env, osal_ipclock_t *ipc);
 MDBX_INTERNAL int lck_ipclock_destroy(osal_ipclock_t *ipc);
 #endif /* MDBX_LOCKING > MDBX_LOCKING_SYSV */
 
 #if !IS_WINDOWS
 /* The interprocess-mutex (ipclock) interface of the POSIX locking flavors:
  * the flavor-specific arms of osal_ipclock_lock()/osal_ipclock_unlock()/
- * osal_ipclock_failed() live in src/lck-posix.c, while the outcome funnels
- * below - the probe sites, the fork-swallow and the dead-owner recovery -
- * are the same for every flavor. */
+ * osal_ipclock_failed() live either in src/lck-posix.c (SYSV,
+ * POSIX-1988/2001/2008) or in src/lck-futex.c (MDBX_LOCKING_FUTEX), while
+ * the outcome funnels below - the probe sites, the fork-swallow and the
+ * dead-owner recovery - are the same for every flavor. */
 MDBX_INTERNAL int osal_ipclock_lock(MDBX_env *env, osal_ipclock_t *ipc, bool dont_wait);
 MDBX_INTERNAL int osal_ipclock_unlock(MDBX_env *env, osal_ipclock_t *ipc);
 MDBX_INTERNAL int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, int err);
 
-#if MDBX_LOCKING == MDBX_LOCKING_SYSV || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
+#if MDBX_LOCKING == MDBX_LOCKING_SYSV || MDBX_LOCKING == MDBX_LOCKING_POSIX2008 || MDBX_LOCKING == MDBX_LOCKING_FUTEX
 /// \brief The head of the dead-owner recovery, for the flavors whose lock a
 ///   dead owner leaves taken (the caller owns it at this point): logs the
 ///   event and flags the env as hosed when the dead thread was one of ours.
 /// \return MDBX_PANIC for the hosed env, otherwise MDBX_SUCCESS.
 MDBX_INTERNAL int lck_ipclock_ownerdead_hosed(MDBX_env *env, const osal_ipclock_t *ipc);
-#endif /* SYSV || POSIX2008 */
+#endif /* SYSV || POSIX2008 || FUTEX */
 
-#if MDBX_LOCKING == MDBX_LOCKING_SYSV
+#if MDBX_LOCKING == MDBX_LOCKING_SYSV || MDBX_LOCKING == MDBX_LOCKING_FUTEX
 /// \brief The dead-owner recovery of the flavors that reclaim a lock word
-///   after the dead owner (the SYSV owner-word): the head above, then the
-///   stale reader slots are reclaimed.
+///   after the dead owner (the SYSV owner-word, the FUTEX steal): the head
+///   above, then the stale reader slots are reclaimed.
 /// \return MDBX_RESULT_TRUE on success, otherwise an error code (including
 ///   MDBX_PANIC for the hosed case).
 MDBX_INTERNAL int lck_ipclock_ownerdead_recover(MDBX_env *env, osal_ipclock_t *ipc);
-#endif /* SYSV */
+#endif /* SYSV || FUTEX */
+
+#if MDBX_LOCKING == MDBX_LOCKING_FUTEX
+/// \brief Runs in a forked child from rthc_afterfork(): the child drops the
+///   process stamp inherited from the parent and takes one of its own at its
+///   next environment creation or open, so that a word left by an ancestor
+///   never reads as the child's own generation.
+MDBX_INTERNAL void lck_futex_afterfork(void);
+#else
+#define lck_futex_afterfork() ((void)0)
+#endif /* MDBX_LOCKING == MDBX_LOCKING_FUTEX */
 
 /// \brief The call-time outcome funnel of a lock attempt: routes any failure
 ///   but MDBX_BUSY through osal_ipclock_failed() and fires the
 ///   `ipclock_lock_result` probe (0 = acquired, MDBX_RESULT_TRUE = acquired
-///   with the dead-owner recovery, MDBX_BUSY = the try-lock found it busy,
-///   otherwise the error code).
+///   with the dead-owner recovery, MDBX_BUSY = the try-lock found it busy or
+///   the flavor gave up recoverably, otherwise the error code).
 static inline int lck_ipclock_lock_finish(MDBX_env *env, osal_ipclock_t *ipc, int rc) {
   if (unlikely(rc != MDBX_SUCCESS && rc != MDBX_BUSY))
     rc = osal_ipclock_failed(env, ipc, rc);
   /* The call-time outcome of the lock attempt, for the ordering evidence:
    * 0 = acquired, MDBX_RESULT_TRUE = acquired with the dead-owner recovery,
-   * MDBX_BUSY = the try-lock found it busy, otherwise the error code. */
+   * MDBX_BUSY = the try-lock found it busy or the flavor gave up recoverably
+   * (the FUTEX flavor after repeated failures of its probe or wait, a
+   * blocking acquisition too), otherwise the error code. */
   MPROBE_WATCH(ipclock_lock_result, rc);
   return rc;
 }
 
 /// \brief The flavor-specific part of the environment's locking setup, the
 ///   per-flavor arm of \ref lck_init(): the POSIX arms (src/lck-posix.c)
-///   initialize their semaphores/mutexes. The common process-liveness byte
-///   is taken by \ref lck_init() afterwards, for every flavor.
+///   initialize their semaphores/mutexes, the FUTEX arm (src/lck-futex.c)
+///   heals the crash leftovers that name the opener's pid. The common
+///   process-liveness byte is taken by \ref lck_init() afterwards, for every
+///   flavor.
 MDBX_INTERNAL int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_flag);
 
 /// \brief The caller-visible outcome funnel of an unlock: swallows the
@@ -223,6 +238,14 @@ MDBX_INTERNAL int lck_livepid_clear(MDBX_env *env);
 ///   process whose pid was re-used by a live opener is reported live and
 ///   will not be reclaimed until that opener closes. This is safe (a live
 ///   slot is never reclaimed) but delays the GC.
+/// \note A "free" answer for the caller's own pid carries no evidence: a
+///   process's own lock never conflicts with its own request - the classic
+///   per-process lock with its own process, and on darwin the per-descriptor
+///   lock with its own descriptor (measured) - so a probe through the
+///   environment's own descriptor answers "free" whatever the process holds,
+///   and no caller may take it for the absence of the byte. A "held" answer
+///   does carry evidence - another descriptor holds the byte - and the FUTEX
+///   flavor's heal at the open (src/lck-futex.c) relies on that half alone.
 MDBX_INTERNAL int lck_livepid_check(MDBX_env *env, uint32_t pid);
 
 /// \brief Decides whether an attempt to shrink the database file should be made right now.
