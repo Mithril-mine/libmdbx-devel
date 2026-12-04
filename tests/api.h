@@ -480,9 +480,10 @@ LIBMDBX_API uint32_t mdbx_tst_lck_refresh_none(void);
 /** \brief Copies the opaque bytes of the environment's write-lock mutex.
  *
  * A read-only introspection for the dead-owner diagnostics: the contents
- * of `lck->wrt_lock` (a process-shared pthread mutex or a semaphore, by
- * the locking scheme) are copied into the caller's buffer, up to `cap`
- * bytes, and the number of actually copied bytes is returned. A negative
+ * of `lck->wrt_lock` (a process-shared pthread mutex, a semaphore or the
+ * owner word of the `FUTEX` scheme - the generation `{stamp31, pid32}` and
+ * the waiters flag in its top bit) are copied into the caller's buffer, up to
+ * `cap` bytes, and the number of actually copied bytes is returned. A negative
  * value means there is no lock mapping to read from.
  *
  * \param env  The environment to inspect.
@@ -501,6 +502,40 @@ LIBMDBX_API ptrdiff_t mdbx_tst_lck_wrt_lock_bytes(const MDBX_env *env, void *buf
  * \return MDBX_RESULT_TRUE (alive), MDBX_RESULT_FALSE (dead), or an error.
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_lck_livepid_check(const MDBX_env *env, uint32_t pid);
+
+/** \brief Plants a dead holder's word into the FUTEX flavor's write-txn
+ * mutex: the given pid with the stamp zero, which no live process carries -
+ * the leftover a crashed holder leaves behind, in particular when the kernel
+ * re-uses its pid. With `waiters`, the word carries the flag that a waiter
+ * leaves on it when it stops waiting without a wake: a takeover of the word
+ * must not depend on the flag's absence. The word is replaced unconditionally:
+ * the environment is expected to be idle (no write transaction anywhere).
+ * For the dead-owner regressions of the dead-owner unit that are specific to
+ * this flavor.
+ * \param env  The environment whose lock file's word to replace.
+ * \param pid  The process id the planted word names.
+ * \param waiters  Whether the planted word carries the waiters flag.
+ * \return MDBX_SUCCESS, MDBX_EINVAL without a lock file, or MDBX_ENOSYS on
+ *   the other locking schemes.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_lck_poke_wrt_owner(const MDBX_env *env, uint32_t pid, bool waiters);
+
+/** \brief Runs the FUTEX flavor's heal of the crash leftovers - the one an
+ * open of the process performs (src/lck-futex.c) - with the first waiter of
+ * another process played inside it: between the heal's read of the lock
+ * words and the release of them, the waiter's flag is raised on the
+ * write-lock word by a CAS of the value just read, and the liveness probe
+ * answers "dead". A heal that frees a word only as it read it before the
+ * probe leaves the leftover in place, with the flag on it. The leftover is
+ * planted by \ref mdbx_tst_lck_poke_wrt_owner() beforehand, with the pid of
+ * the calling process - the heal frees only the words that carry this
+ * process' pid with another stamp - and the environment is expected to be
+ * idle (no write transaction anywhere).
+ * \param env  The environment whose lock file's words to heal.
+ * \return MDBX_SUCCESS, MDBX_EINVAL without a lock file, or MDBX_ENOSYS on
+ *   the other locking schemes.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_lck_heal_raced_by_waiter(const MDBX_env *env);
 
 /* ------------------------------------------------------------------------ */
 /* The pnl/rkl/txl algorithm engines (issue #519 stage 4).
@@ -874,10 +909,24 @@ LIBMDBX_API int mdbx_tst_probe_ctl(const char *request, char *reply, size_t capa
  * \ingroup c_testing */
 #define MDBX_TST_LOCKING_SYSV 5
 
+/** \brief The mirror of the internal `MDBX_LOCKING_FUTEX` (the hand-made
+ * robust mutexes on the wait-on-address primitives, macOS 14.4+).
+ * Pinned to the internal value by a STATIC_ASSERT in tests/api.c.
+ * \ingroup c_testing */
+#define MDBX_TST_LOCKING_FUTEX 6
+
 /** \brief The mirror of the internal `MDBX_LOCKING_WIN32FILES`.
  * Pinned to the internal value by a STATIC_ASSERT in tests/api.c.
  * \ingroup c_testing */
 #define MDBX_TST_LOCKING_WIN32FILES (-1)
+
+/** \brief The mirror of the waiters flag of the `FUTEX` flavor's lock word - the
+ * top bit of the word that mdbx_tst_lck_wrt_lock_bytes() copies. The word is
+ * `{flag | stamp << 32 | pid}`: the stamp is read after the flag is masked
+ * out. The value is a constant of that flavor's lock-file format; pinned to
+ * the internal one by a STATIC_ASSERT in tests/api.c where the flavor is built.
+ * \ingroup c_testing */
+#define MDBX_TST_LCK_WAITERS_FLAG (UINT64_C(1) << 63)
 
 /* ------------------------------------------------------------------------ */
 /* The scenario framework seam (issue #519, the framework's tails).

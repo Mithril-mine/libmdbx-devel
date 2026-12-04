@@ -238,8 +238,7 @@ TEST(ut_lck_contention, exclusive_rejected_while_open) {
 /// (semctl SETALL, which needs the alter permission) fails with EACCES.
 TEST(ut_lck_contention, sysv_failed_open_removes_semaphores) {
   const env_files_guard guard({"test-lck-sysv-failed-open"});
-  if (mdbx_tst_config_locking_scheme() != MDBX_TST_LOCKING_SYSV)
-    GTEST_SKIP() << "the System V IPC locking only, this build uses " << mdbx_tst_config_locking_scheme();
+  MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_SYSV, "the System V IPC locking only");
   if (geteuid() == 0)
     GTEST_SKIP() << "root bypasses the semaphore permissions, so the induced open does not fail";
   const char *testdb = "test-lck-sysv-failed-open";

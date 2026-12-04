@@ -397,6 +397,29 @@
 /** POSIX-2008 Robust Mutexes for \ref MDBX_LOCKING */
 #define MDBX_LOCKING_POSIX2008 2008
 
+/** Futex-like wait-on-address robust mutexes: the lock
+ * word carries the holder's generation (a per-process stamp and the pid), a
+ * waiter waits with a timeout, probes the liveness of a foreign owner and
+ * steals the lock from a dead one. The generic mechanics are OS-agnostic
+ * (src/lck-futex.c), each OS is bound through the osal wait-on-address
+ * primitives (src/osal/posix/osal-futex.c); currently only macOS 14.4+
+ * (os_sync_wait_on_address) is bound.
+ * One of the methods of \ref MDBX_LOCKING */
+#define MDBX_LOCKING_FUTEX 6
+
+/* The MDBX_LOCKING_FUTEX flavor is bound through the osal wait-on-address
+ * primitives, and so far only the macOS binding exists: an explicit request
+ * for it is refused for any other OS/SDK at preprocessing time - Windows
+ * included, whose leg below would otherwise redefine the choice quietly -
+ * rather than failing obscurely at the open. Only a request is checked here:
+ * the auto-selection below never asks for the flavor elsewhere. */
+#if defined(MDBX_LOCKING) && MDBX_LOCKING == MDBX_LOCKING_FUTEX
+#if !defined(__APPLE__) || !__has_include(<os/os_sync_wait_on_address.h>)
+#error                                                                                                                 \
+    "The MDBX_LOCKING_FUTEX (wait-on-address) locking has no binding for this OS/SDK yet, see src/osal/posix/osal-futex.c"
+#endif
+#endif /* MDBX_LOCKING_FUTEX binding availability */
+
 /** Advanced: Choices the locking implementation (autodetection by default). */
 #if IS_WINDOWS
 #define MDBX_LOCKING MDBX_LOCKING_WIN32FILES
@@ -414,7 +437,22 @@
  * word. The POSIX-2001 mutexes remain available opt-in, for the setups
  * where the System V IPC is unusable, but they provide no dead-writer
  * recovery (see the textbook's "Lock Implementations" and #565). */
-#if defined(EOWNERDEAD) && _POSIX_THREAD_PROCESS_SHARED >= 200809L &&                                                  \
+#if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) &&                                                          \
+    __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 140400 && __has_include(<os/os_sync_wait_on_address.h>)
+/* Darwin provides no PTHREAD_MUTEX_ROBUST at all, so the robust behavior is
+ * built by the MDBX_LOCKING_FUTEX flavor itself on top of the kernel's
+ * futex-like wait-on-address primitive (macOS 14.4 and later; the shared
+ * mode works across the processes over the shared lck-file mapping). The
+ * auto-selection engages only for the builds targeting macOS 14.4 or
+ * newer (the deployment target, not the SDK version): a build with an
+ * older target keeps the System V locking and runs on the older hosts,
+ * while a 14.4+-targeted one is guaranteed the kernel support at runtime.
+ * The compiler defines __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ for the
+ * macOS targets only, so the other Apple targets (iOS, tvOS, watchOS, where
+ * the primitive has its own availability ages) keep their previous choice.
+ * See src/lck-futex.c and src/osal/posix/osal-futex.c. */
+#define MDBX_LOCKING MDBX_LOCKING_FUTEX
+#elif defined(EOWNERDEAD) && _POSIX_THREAD_PROCESS_SHARED >= 200809L &&                                                \
     ((defined(_POSIX_THREAD_ROBUST_PRIO_INHERIT) && _POSIX_THREAD_ROBUST_PRIO_INHERIT > 0) ||                          \
      (defined(_POSIX_THREAD_ROBUST_PRIO_PROTECT) && _POSIX_THREAD_ROBUST_PRIO_PROTECT > 0) ||                          \
      defined(PTHREAD_MUTEX_ROBUST) || defined(PTHREAD_MUTEX_ROBUST_NP)) &&                                             \
@@ -458,6 +496,7 @@
 #else
 #define MDBX_LOCKING_CONFIG MDBX_STRINGIFY(MDBX_LOCKING)
 #endif /* MDBX_LOCKING */
+
 #endif /* !Windows */
 
 /** Advanced: Using POSIX OFD-locks (autodetection by default). */

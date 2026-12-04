@@ -17,6 +17,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - Added `mdbx_preopen_snapinfo_ex()` with an explicit mode of processing weak checkpoints ([#182](https://github.com/Mithril-mine/libmdbx-devel/issues/182)).
  - Added the `MDBX_BUILD_EXAMPLES` build option; the amalgamated builds exercise the examples by default, dev builds skip them.
  - Added the `MDBX_AVOID_FTOK` build option to avoid System V IPC key collisions ([#80](https://github.com/Mithril-mine/libmdbx-devel/issues/80)).
+ - Added the `FUTEX` locking method for macOS 14.4+ targets: the locks survive a crashed writer ([#565](https://github.com/Mithril-mine/libmdbx-devel/issues/565)).
  - Added the `MDBX_opt_shrink_retry_period` option to rate-limit futile datafile-shrink attempts ([#170](https://github.com/Mithril-mine/libmdbx-devel/issues/170)).
  - Added the non-throwing `slice::try_as_pod<T>()`, empty on a size mismatch ([#144](https://github.com/Mithril-mine/libmdbx-devel/issues/144)).
  - Added the `mdbx.lto` and `mdbx.sanitize` options to the Conan recipe.
@@ -24,6 +25,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 ### Changed:
 
  - Changed stale-reader reclamation: a reused process id now keeps its slot until that opener closes.
+ - **Breaking:** Changed macOS 14.4+ default locking to `FUTEX`; an older build's concurrent open is refused ([#565](https://github.com/Mithril-mine/libmdbx-devel/issues/565)).
  - **Breaking:** Changed the C++ `env::mode`/`env::durability` enums to scoped; old names stay deprecated aliases.
  - Changed the locking auto-selection to fallback to System V semaphores instead of the POSIX-2001
    mutexes, which have no recovery from a dead lock owner

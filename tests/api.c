@@ -110,6 +110,7 @@ STATIC_ASSERT_MSG(MDBX_TST_LOCKING_POSIX1988 == MDBX_LOCKING_POSIX1988, "locking
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_POSIX2001 == MDBX_LOCKING_POSIX2001, "locking posix2001");
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_POSIX2008 == MDBX_LOCKING_POSIX2008, "locking posix2008");
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_SYSV == MDBX_LOCKING_SYSV, "locking sysv");
+STATIC_ASSERT_MSG(MDBX_TST_LOCKING_FUTEX == MDBX_LOCKING_FUTEX, "locking futex");
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_WIN32FILES == MDBX_LOCKING_WIN32FILES, "locking win32files");
 
 /* The framework-seam mirrors (issue #519, the framework's tails): the
@@ -637,6 +638,54 @@ __cold int mdbx_tst_lck_livepid_check(const MDBX_env *env, uint32_t pid) {
     return MDBX_EINVAL;
   return lck_livepid_check((MDBX_env *)env, pid);
 }
+
+__cold int mdbx_tst_lck_poke_wrt_owner(const MDBX_env *env, uint32_t pid, const bool waiters) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+#if MDBX_LOCKING == MDBX_LOCKING_FUTEX
+  STATIC_ASSERT_MSG(MDBX_TST_LCK_WAITERS_FLAG == LCK_FUTEX_WAITERS_FLAG, "lck waiters flag");
+  if (unlikely(!env->lck_mmap.lck))
+    return MDBX_EINVAL;
+  /* The given pid with the stamp zero, which no live process carries (the
+   * stamp is a non-zero nonce): the word of a dead holder. With `waiters`,
+   * the word carries the flag a waiter leaves on it when it stops waiting
+   * without a wake. */
+  atomic_store64(&env->lck_mmap.lck->wrt_lock.owner, (uint64_t)pid | (waiters ? LCK_FUTEX_WAITERS_FLAG : 0),
+                 mo_Relaxed);
+  return MDBX_SUCCESS;
+#else
+  (void)pid;
+  (void)waiters;
+  (void)env;
+  return MDBX_ENOSYS;
+#endif /* MDBX_LOCKING == MDBX_LOCKING_FUTEX */
+}
+
+#if MDBX_LOCKING == MDBX_LOCKING_FUTEX
+/* The probe that plays the first waiter of another process on the leftover:
+ * it arrives between the heal's read of the words and the release of them,
+ * raises the waiters flag on the write-lock word by a CAS of the value just
+ * read - the way an acquisition does before its first wait - and answers
+ * "dead", as the real probe answers while the opener holds no liveness byte
+ * of its own yet. */
+__cold static int tst_lck_probe_of_racing_waiter(MDBX_env *env, uint32_t pid) {
+  (void)pid;
+  mdbx_atomic_uint64_t *const word = &env->lck_mmap.lck->wrt_lock.owner;
+  const uint64_t owner = atomic_load64(word, mo_Relaxed);
+  (void)atomic_cas64(word, owner, owner | LCK_FUTEX_WAITERS_FLAG);
+  return MDBX_RESULT_FALSE;
+}
+
+__cold int mdbx_tst_lck_heal_raced_by_waiter(const MDBX_env *env) {
+  if (unlikely(!env || !env->lck_mmap.lck))
+    return MDBX_EINVAL;
+  STATIC_ASSERT_MSG(MDBX_TST_LCK_WAITERS_FLAG == LCK_FUTEX_WAITERS_FLAG, "lck waiters flag");
+  lck_futex_heal_leftovers((MDBX_env *)env, tst_lck_probe_of_racing_waiter);
+  return MDBX_SUCCESS;
+}
+#else
+__cold int mdbx_tst_lck_heal_raced_by_waiter(const MDBX_env *env) { return unlikely(!env) ? MDBX_EINVAL : MDBX_ENOSYS; }
+#endif /* MDBX_LOCKING == MDBX_LOCKING_FUTEX */
 
 __cold int mdbx_tst_env_mapping(const MDBX_env *env, void **base, size_t *limit, size_t *current) {
   if (unlikely(!env))
