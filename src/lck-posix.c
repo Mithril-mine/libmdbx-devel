@@ -207,8 +207,9 @@ int lck_livepid_check(MDBX_env *env, uint32_t pid) {
 
 /*---------------------------------------------------------------------------*/
 
-#if MDBX_LOCKING > MDBX_LOCKING_SYSV
-int lck_ipclock_stubinit(osal_ipclock_t *ipc) {
+#if MDBX_LOCKING > MDBX_LOCKING_SYSV && MDBX_LOCKING != MDBX_LOCKING_FUTEX
+int lck_ipclock_stubinit(MDBX_env *env, osal_ipclock_t *ipc) {
+  (void)env;
 #if MDBX_LOCKING == MDBX_LOCKING_POSIX1988
   return sem_init(ipc, false, 1) ? errno : 0;
 #elif MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
@@ -227,7 +228,7 @@ int lck_ipclock_destroy(osal_ipclock_t *ipc) {
 #error "FIXME"
 #endif
 }
-#endif /* MDBX_LOCKING > MDBX_LOCKING_SYSV */
+#endif /* MDBX_LOCKING > MDBX_LOCKING_SYSV, != MDBX_LOCKING_FUTEX */
 
 static int check_fstat(MDBX_env *env) {
   struct stat st;
@@ -551,7 +552,11 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
       rc = errno;
     env->lazy_fd = INVALID_HANDLE_VALUE;
     if (op_setlk == F_SETLK && inprocess_neighbor && rc == MDBX_SUCCESS) {
-      /* restore file-lock */
+      /* restore file-lock; it is taken before the lck-file's descriptor is
+       * closed below, and that order is load-bearing: the lck close drops
+       * the sibling's locks of that file for a moment, and this lock of the
+       * dxb-file is what keeps a fresh opener that needs the write lock out
+       * of the database while they are being taken back. */
       rc = lck_op(inprocess_neighbor->lazy_fd, F_SETLKW, (inprocess_neighbor->flags & MDBX_RDONLY) ? F_RDLCK : F_WRLCK,
                   (inprocess_neighbor->flags & MDBX_EXCLUSIVE) ? 0 : inprocess_neighbor->pid,
                   (inprocess_neighbor->flags & MDBX_EXCLUSIVE) ? OFF_T_MAX : 1);
@@ -564,10 +569,21 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
       rc = errno;
     env->lck_mmap.fd = INVALID_HANDLE_VALUE;
     if (op_setlk == F_SETLK && inprocess_neighbor && rc == MDBX_SUCCESS) {
-      /* restore file-locks */
-      rc = lck_op(inprocess_neighbor->lck_mmap.fd, F_SETLKW, F_RDLCK, 0, 1);
-      if (rc == MDBX_SUCCESS && inprocess_neighbor->registered_livepid)
-        rc = lck_livepid_set(inprocess_neighbor);
+      /* The close has dropped all the classic locks of the process on this
+       * file, the sibling's among them (the per-process lock rule). The
+       * process-liveness byte is taken back first, by the non-blocking
+       * F_SETLK: while it is absent the live sibling reads as dead, with all
+       * that follows for a process believed dead - the stale-reader cleanup
+       * and the liveness probes of the flavors that reclaim a dead owner's
+       * lock. The operational byte follows: an opener that has got this byte
+       * exclusively in the meantime (lck_seize) makes its F_SETLKW wait, and
+       * the liveness byte must not be absent for that long. When the liveness
+       * restore fails, the operational byte is not taken back either: the
+       * sibling is flagged as failed below in both cases, and nothing then
+       * stays held for an environment that can no longer run. */
+      rc = inprocess_neighbor->registered_livepid ? lck_livepid_set(inprocess_neighbor) : MDBX_SUCCESS;
+      if (rc == MDBX_SUCCESS)
+        rc = lck_op(inprocess_neighbor->lck_mmap.fd, F_SETLKW, F_RDLCK, 0, 1);
     }
   }
 
@@ -732,6 +748,7 @@ MDBX_INTERNAL int lck_ftok(int fd, const char *pathname, mdbx_ftok_t *ft) {
 }
 #endif /* MDBX_LOCKING == MDBX_LOCKING_SYSV */
 
+#if MDBX_LOCKING != MDBX_LOCKING_FUTEX
 __cold int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_flag) {
 #if MDBX_LOCKING == MDBX_LOCKING_SYSV
   int rc = -1, semid = -1;
@@ -808,11 +825,6 @@ __cold int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, int glob
   env->me_sysv_ipc.semid = semid;
   return MDBX_SUCCESS;
 
-#elif MDBX_LOCKING == MDBX_LOCKING_FUTEX
-  (void)inprocess_neighbor;
-  if (global_uniqueness_flag != MDBX_RESULT_TRUE)
-    return MDBX_SUCCESS;
-#error "FIXME: Not implemented"
 #elif MDBX_LOCKING == MDBX_LOCKING_POSIX1988
 
   /* don't initialize semaphores twice */
@@ -901,6 +913,7 @@ bailout:
 #error "FIXME"
 #endif /* MDBX_LOCKING > 0 */
 }
+#endif /* MDBX_LOCKING != MDBX_LOCKING_FUTEX */
 
 /* The liveness byte is taken here at DB open, for every opener regardless
  * of whether it will read or write, and released on close by rthc_drown()
@@ -925,6 +938,7 @@ __cold int lck_init(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniq
   return rc;
 }
 
+#if MDBX_LOCKING != MDBX_LOCKING_FUTEX
 __cold int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const int err) {
   int rc = err;
 #if MDBX_LOCKING == MDBX_LOCKING_POSIX2008 || MDBX_LOCKING == MDBX_LOCKING_SYSV
@@ -970,13 +984,6 @@ __cold int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const int err
   (void)ipc;
 #elif MDBX_LOCKING == MDBX_LOCKING_POSIX1988
   (void)ipc;
-#elif MDBX_LOCKING == MDBX_LOCKING_FUTEX
-#ifdef _MSC_VER
-#pragma message("warning: TODO")
-#else
-#warning "TODO"
-#endif
-  (void)ipc;
 #else
 #error "FIXME"
 #endif /* MDBX_LOCKING */
@@ -986,6 +993,7 @@ __cold int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const int err
     env->flags |= ENV_FATAL_ERROR;
   return rc;
 }
+#endif /* MDBX_LOCKING != MDBX_LOCKING_FUTEX */
 
 #if defined(__ANDROID_API__) || defined(ANDROID) || defined(BIONIC)
 int osal_check_tid4bionic(void) {
@@ -1006,6 +1014,7 @@ int osal_check_tid4bionic(void) {
 }
 #endif /* __ANDROID_API__ || ANDROID) || BIONIC */
 
+#if MDBX_LOCKING != MDBX_LOCKING_FUTEX
 int osal_ipclock_lock(MDBX_env *env, osal_ipclock_t *ipc, const bool dont_wait) {
 #if MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
   int rc = osal_check_tid4bionic();
@@ -1065,6 +1074,7 @@ int osal_ipclock_unlock(MDBX_env *env, osal_ipclock_t *ipc) {
 #endif /* MDBX_LOCKING */
   return lck_ipclock_unlock_finish(env, err);
 }
+#endif /* MDBX_LOCKING != MDBX_LOCKING_FUTEX */
 
 int lck_rdt_lock(MDBX_env *env) {
   TRACE("%s", ">>");

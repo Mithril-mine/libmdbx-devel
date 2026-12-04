@@ -150,6 +150,8 @@ public:
   /// \brief Clone read transaction.
   /// \param context  The application context.
   /// \returns The managed transaction instance.
+  /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
+  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
   inline txn_managed clone(void *context = nullptr) const;
 
   /// \brief Renew given read transaction into clone.
@@ -941,15 +943,27 @@ public:
   }
 
   /// \brief Commits all the operations of a transaction into the database and then start read transaction.
+  /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
+  /// fail with \ref MDBX_BUSY after the commit is performed, for the causes
+  /// that \ref mdbx_txn_begin_ex() lists.
   void commit_embark_read();
   /// \brief Commits all the operations of a transaction into the database and then start read transaction.
   /// \param latency  The latency structure to fill.
+  /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
+  /// fail with \ref MDBX_BUSY after the commit is performed, for the causes
+  /// that \ref mdbx_txn_begin_ex() lists.
   void commit_embark_read(finalization_latency *latency);
   /// \brief Commits all the operations of a transaction into the database and then start read transaction.
   /// \param latency  The latency structure to fill.
+  /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
+  /// fail with \ref MDBX_BUSY after the commit is performed, for the causes
+  /// that \ref mdbx_txn_begin_ex() lists.
   void commit_embark_read(finalization_latency &latency) { return commit_embark_read(&latency); }
   /// \brief Commits all the operations of a transaction into the database and then start read transaction.
   /// \returns latency information of commit stages.
+  /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
+  /// fail with \ref MDBX_BUSY after the commit is performed, for the causes
+  /// that \ref mdbx_txn_begin_ex() lists.
   finalization_latency commit_embark_read_get_latency() {
     finalization_latency result;
     commit_embark_read(&result);
@@ -959,6 +973,8 @@ public:
   /// \brief Starts a writing transaction to amending data in the MVCC-snapshot used by the read-only transaction.
   /// \returns The `true` if writing transaction successfully started and `false` if read-only one still continue.
   /// \param dont_wait  Don't wait if the resource is locked by another thread.
+  /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
+  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
   bool amend(bool dont_wait = false);
 };
 

@@ -31,6 +31,27 @@ typedef pthread_mutex_t osal_ipclock_t;
 #define MDBX_LCK_SIGN UINT32_C(0xFC29)
 typedef sem_t osal_ipclock_t;
 
+#elif MDBX_LOCKING == MDBX_LOCKING_FUTEX
+
+/* The robust mutex is built by libmdbx itself on the osal wait-on-address
+ * primitives: the 64-bit owner word carries the holder's generation - a
+ * per-process stamp and the pid, {stamp31 << 32 | pid32} - and, in its top
+ * bit, the flag that somebody may be waiting for the release; 0 means
+ * unlocked. The flag lives in the word the release replaces, so the release
+ * learns it by its own CAS: one location, no order needed between two. The
+ * stamp discriminates the words of a re-used pid: a word naming our pid with
+ * another generation's stamp is provably a leftover of a dead predecessor.
+ * The generic mechanics live in src/lck-futex.c. */
+#define MDBX_LCK_SIGN UINT32_C(0xF7EE)
+/* The layout of the word: the waiters flag in the top bit, the stamp of
+ * the holder's generation in the 31 bits under it, the pid in the low 32. */
+#define LCK_FUTEX_WAITERS_FLAG (UINT64_C(1) << 63)
+/* The stamp takes every bit between the flag and the pid. */
+#define LCK_FUTEX_STAMP_MASK (uint32_t)((LCK_FUTEX_WAITERS_FLAG >> 32) - 1)
+typedef struct osal_ipclock {
+  mdbx_atomic_uint64_t owner; /* {waiters:1 | stamp31 << 32 | pid32}, 0 = unlocked */
+} osal_ipclock_t;
+
 #else
 #error "FIXME"
 #endif /* MDBX_LOCKING */

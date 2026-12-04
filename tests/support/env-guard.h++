@@ -106,6 +106,19 @@ public:
   }
 };
 
+/// \brief Restores the process-wide debug flags on every exit path of the
+/// test that changed them: nothing global leaks past a test.
+struct debug_flags_guard {
+  const int saved;
+  explicit debug_flags_guard(MDBX_debug_flags_t flags)
+      : saved(mdbx_setup_debug(MDBX_LOG_DONTCHANGE, flags, MDBX_LOGGER_DONTCHANGE)) {}
+  debug_flags_guard(const debug_flags_guard &) = delete;
+  ~debug_flags_guard() {
+    if (saved >= 0)
+      mdbx_setup_debug((MDBX_log_level_t)(saved >> 16), (MDBX_debug_flags_t)(saved & 0xffff), MDBX_LOGGER_DONTCHANGE);
+  }
+};
+
 /// \brief Scoped ownership of a raw `MDBX_env` handle: closes it on destruction.
 ///
 /// Declare these handles AFTER the `env_files_guard` (destruction runs in

@@ -12,14 +12,13 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2015-2026
 
-/// The fork()-child-side helpers of the lck-livepid unit: a raw probe of the
-/// process-liveness byte and the child's exit-code harvesting.
+/// The fork()-child-side helper of the lck-livepid unit: a raw probe of the
+/// process-liveness byte.
 
 #include <fcntl.h>
-#include <sys/wait.h>
+#include <sys/types.h>
 #include <unistd.h>
 
-#include <cerrno>
 #include <cstring>
 
 namespace {
@@ -45,21 +44,6 @@ int probe_child(const char *const lck_path, const pid_t pid) {
   if (rc != 0)
     return 11;
   return (probe.l_type == F_UNLCK) ? 1 : 0;
-}
-
-/// Waits for the child and returns its _exit() code, or -1 on any wait
-/// error / abnormal termination (signals, the child never exited).
-/// The wait restarts on EINTR (§10): a signal-interrupted waitpid() must
-/// not surface as a false test failure.
-int waited_exit_code(const pid_t child) {
-  int status = 0;
-  pid_t got;
-  do
-    got = waitpid(child, &status, 0);
-  while (got < 0 && errno == EINTR);
-  if (got != child || !WIFEXITED(status))
-    return -1;
-  return WEXITSTATUS(status);
 }
 
 } // namespace

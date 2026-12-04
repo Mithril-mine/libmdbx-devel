@@ -425,8 +425,9 @@ TEST(lock_events, contention_capture) {
    * recovery (the documented #565 limitation - the characterization row of
    * dead-owner.c++ applies mid-contention too; the event log's silence
    * after the writers' last unlock is the strand signature), while the
-   * recovery modes (robust POSIX-2008 mutexes, System V SEM_UNDO) run both
-   * writers to the closing transaction past the killed holder. */
+   * recovery modes (robust POSIX-2008 mutexes, System V SEM_UNDO, the
+   * FUTEX flavor's owner word) run both writers to the closing transaction
+   * past the killed holder. */
   const int locking = mdbx_tst_config_locking_scheme();
   if (locking == MDBX_TST_LOCKING_POSIX2001 || locking == MDBX_TST_LOCKING_POSIX1988) {
     const bool a_stranded = WIFSIGNALED(status_a) && (WTERMSIG(status_a) == SIGALRM || WTERMSIG(status_a) == SIGABRT);
@@ -444,10 +445,13 @@ TEST(lock_events, contention_capture) {
       EXPECT_TRUE(parse_writer_status(kStatusB, b_txns, b_recovered)) << "writer-b summary missing";
       EXPECT_GE(a_txns, 1u) << "writer-a must have committed past the contention";
       EXPECT_GE(b_txns, 1u) << "writer-b must have committed past the contention";
-      if (mdbx_tst_probes_active() && locking == MDBX_TST_LOCKING_POSIX2008) {
-        /* The first acquisition of the dead-owned mutex must report the
-         * dead-owner recovery (MDBX_RESULT_TRUE) - only the System V SEM_UNDO
-         * recovery is invisible at the probe level (no EOWNERDEAD there). */
+      if (mdbx_tst_probes_active() && (locking == MDBX_TST_LOCKING_POSIX2008 || locking == MDBX_TST_LOCKING_FUTEX)) {
+        /* The first acquisition of the dead-owned lock must report the
+         * dead-owner recovery (MDBX_RESULT_TRUE): so do the robust mutex
+         * (EOWNERDEAD) and the FUTEX flavor's stolen word (the same outcome).
+         * The System V flavor reports it too, when its owner word still names
+         * the dead holder (the SEM_UNDO arm of src/lck-posix.c); that arm is
+         * not asserted here. */
         EXPECT_TRUE(a_recovered || b_recovered) << "the first acquisition past the kill must report the dead-owner "
                                                    "recovery, got "
                                                 << a_recovered << b_recovered;
