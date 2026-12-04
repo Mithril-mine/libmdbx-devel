@@ -74,6 +74,22 @@ public:
     ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env_, pathname, flags, mode_value));
   }
 
+  /* Explicitly closes and disarms the destructor; the returned rc is the
+   * caller's to check - the twin of scoped_txn::commit(), for a close that is
+   * part of the test's own assertions or must precede the release of another
+   * resource. A close of nothing answers an error, as the library's own close
+   * of a null handle does. */
+  int close() {
+    MDBX_env *env = env_;
+    env_ = nullptr;
+    return mdbx_env_close(env);
+  }
+
+  /* Disarms the destructor and leaves the environment open, as release() of
+   * the handle guards does: for a path on which the close itself would do
+   * harm, as for a holder robbed of its lock. */
+  void release() { env_ = nullptr; }
+
   MDBX_env *get() const { return env_; }
   operator MDBX_env *() const { return env_; }
 };

@@ -18,10 +18,12 @@
 #include "osal/windows/osal-sysinfo.c"
 #include "osal/windows/osal-thread.c"
 
+#include "lck-futex.c"
 #include "lck-posix.c"
 #include "osal/posix/osal-bootid.c"
 #include "osal/posix/osal-file.c"
 #include "osal/posix/osal-fs.c"
+#include "osal/posix/osal-futex.c"
 #include "osal/posix/osal-init.c"
 #include "osal/posix/osal-ioring.c"
 #include "osal/posix/osal-misc.c"

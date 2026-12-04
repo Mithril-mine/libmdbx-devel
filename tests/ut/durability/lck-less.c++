@@ -14,17 +14,17 @@
 
 /// The lck-less (without-lck) read-only guarantees of the durability program
 /// (#564, cluster E1), pinned end-to-end through the real `lck_setup()` entry
-/// conditions (src/lck.c:130-193) induced by the chmod technique of
+/// conditions (src/lck.c:131-194) induced by the chmod technique of
 /// tests/ut/issues/lckless_ro_txn_gh0316.c++ - the lck-file is made unwritable (0444),
 /// so its mandatory O_RDWR open fails with EACCES.
 ///
 /// The pinned matrix is the #401 analysis (the rw+lck-less unreachability is
 /// the current contract):
 ///  - EACCES/EPERM with both MDBX_RDONLY and MDBX_EXCLUSIVE set -> lck-less
-///    mode (lck.c:165-169, the entry itself at lck.c:188-193);
+///    mode (lck.c:166-170, the entry itself at lck.c:189-194);
 ///  - ENOFILE/EROFS with MDBX_RDONLY is subject to the read-only-filesystem
-///    verdict (lck.c:170-181): on a writable filesystem an unreadable lck is
-///    a clean open failure (lck.c:183-185) - a plain MDBX_RDONLY does NOT
+///    verdict (lck.c:171-182): on a writable filesystem an unreadable lck is
+///    a clean open failure (lck.c:184-186) - a plain MDBX_RDONLY does NOT
 ///    enter lck-less via file permissions;
 ///  - any lck-open failure for a writable environment is a clean open error,
 ///    i.e. rw+lck-less is unreachable (the #401 matrix row);
@@ -105,7 +105,7 @@ void make_db_with_data() {
 }
 
 /* Opens the database with data in the lck-less mode (the EACCES +
- * MDBX_RDONLY|MDBX_EXCLUSIVE entry of lck_setup, lck.c:165-169) and verifies
+ * MDBX_RDONLY|MDBX_EXCLUSIVE entry of lck_setup, lck.c:166-170) and verifies
  * the mode's sentinel: without the lck there is no readers table, so
  * mi_numreaders is the INT32_MAX placeholder (src/api-env.c:817). Returns
  * `true` when the lck-less mode was not reached - the induction did not
@@ -129,7 +129,7 @@ bool open_lckless_ro_exclusive(MDBX_env **env_out) {
   return false;
 }
 
-/* Scenario 1 (the EACCES+RDONLY|EXCLUSIVE branch, lck.c:165-169): the open
+/* Scenario 1 (the EACCES+RDONLY|EXCLUSIVE branch, lck.c:166-170): the open
  * succeeds entering the lck-less mode; a write transaction is refused since
  * the environment is read-only; parking a read transaction is refused with
  * MDBX_EPERM - the #316-hardened contract (no reader slot, nothing to park
@@ -168,7 +168,7 @@ TEST(lck_less, rdonly_exclusive_refuses_rw_and_park) {
   }
 }
 
-/* Scenario 2 (the same lck.c:165-169 entry): a read transaction inside the
+/* Scenario 2 (the same lck.c:166-170 entry): a read transaction inside the
  * lck-less mode reads the committed data normally - begin/read/abort, no
  * reader slot needed for the reads themselves. */
 TEST(lck_less, read_txn_works) {
@@ -202,11 +202,11 @@ TEST(lck_less, read_txn_works) {
   }
 }
 
-/* Scenario 3 (the EACCES fallthrough to the ENOFILE/EROFS case, lck.c:169-181):
+/* Scenario 3 (the EACCES fallthrough to the ENOFILE/EROFS case, lck.c:170-182):
  * a plain MDBX_RDONLY (no EXCLUSIVE) does not qualify for the permission-based
- * lck-less entry, and the read-only-filesystem verdict (lck.c:174, the
+ * lck-less entry, and the read-only-filesystem verdict (lck.c:175, the
  * statvfs check of osal_check_fs_rdonly) fails on a writable filesystem - so
- * the open is a clean failure returning the original EACCES (lck.c:183-185,
+ * the open is a clean failure returning the original EACCES (lck.c:184-186,
  * propagated at env.c:439-441), and with the permissions restored the same
  * open succeeds (the failed attempt left nothing behind). */
 TEST(lck_less, plain_rdonly_refused_on_writable_fs) {
@@ -233,11 +233,11 @@ TEST(lck_less, plain_rdonly_refused_on_writable_fs) {
 }
 
 /* Scenario 4 (the writable-environment fallthrough to the default case,
- * lck.c:169-182 -> lck.c:183-185): with the lck unwritable an EXCLUSIVE
+ * lck.c:170-183 -> lck.c:184-186): with the lck unwritable an EXCLUSIVE
  * read-write open fails cleanly with EACCES - the rw+lck-less mode is
  * unreachable (the #401 matrix row) - and after the permissions are restored
  * the usual locked open works again (the sanity of the induction technique,
- * the normal path of lck.c:194+). */
+ * the normal path of lck.c:195+). */
 TEST(lck_less, permissions_restored_exclusive_rw_works) {
   const env_files_guard files({kDb});
   MDBX_TST_TIMEOUT_SKIP();

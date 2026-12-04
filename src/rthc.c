@@ -486,6 +486,10 @@ __cold static void rthc_afterfork_parent(void) {
 }
 
 __cold void rthc_afterfork(void) {
+  /* The child is a new process for the locking flavor as well: what it keeps
+   * per process (the FUTEX flavor's stamp) is dropped here, before any
+   * environment of the child can run. */
+  lck_futex_afterfork();
   /* The child's only thread holds both mutexes, but they may be recorded under
    * the parent's thread id, so an error-checking mutex cannot be unlocked here:
    * reinitialize them, and the condition variable a parent's thread may wait on. */

@@ -18,10 +18,14 @@
 #
 # REUSE_FROM requires the compile flags of the anchor and of every reusing
 # target to match: the same C++ standard, the same include dirs and the same
-# PIC/PIE mode. The anchor mirrors the consumers' flags (passed as arguments),
-# and a consumer whose flags differ (e.g. an MDBX_PROBES one) simply does not
-# reuse the PCH — GCC then falls back to a normal compile without an error, so
-# this is safe.
+# PIC/PIE mode. The anchor mirrors the consumers' flags (passed as arguments).
+# Compile definitions are not compared, and the compilers part ways there: GCC
+# refuses the PCH of a consumer whose definition affects it (an error under
+# -Werror) and keeps it otherwise (the MDBX_PROBES ones are referred to by no
+# header of the PCH), while Clang keeps the PCH and replays the consumer's -D
+# after the macros of the headers inside it. So a definition that a header of
+# the PCH branches on is given to the anchor as well (cmake/testing.cmake,
+# MDBX_TEST_EXPECT_LOCKING).
 
 # mdbx_add_pch_anchor(<name> <header> <anchor_source>
 #                     [CXX_STANDARD <n>]

@@ -24,6 +24,18 @@ endif()
 
 add_subdirectory(framework)
 
+# The locking flavor a build must take, for the dedicated MDBX_LOCKING cells of
+# tests/ci/config.json (macos-lock-futex, macos-lock-futex-alloy): a test
+# that would skip for another flavor fails instead (MDBX_TST_FLAVOR_SKIP in
+# ut/test-env.h++). A green cell whose flavor units all skipped proves
+# nothing (tests/AGENTS.md, section 9).
+set(MDBX_TEST_EXPECT_LOCKING
+    ""
+    CACHE STRING "The MDBX_LOCKING value the tests must see at runtime, or empty for no expectation")
+if(NOT "${MDBX_TEST_EXPECT_LOCKING}" STREQUAL "")
+  add_compile_definitions(MDBX_TEST_EXPECT_LOCKING=${MDBX_TEST_EXPECT_LOCKING})
+endif()
+
 # ######################################################################################################################
 
 if(CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
@@ -755,7 +767,11 @@ else()
           # process' first open, for the classic/OFD locking is chosen
           # one-shot by choice_fcntl() and cannot be switched later - a
           # merged binary would share the process and the choice with the
-          # default-flags suite.
+          # default-flags suite. The legacy unit also carries the FUTEX
+          # flavor's case of a sibling's open (the heal of the dead-owner
+          # leftovers leaves the live holder's word alone), for the same
+          # reason: two environments of one process exist only under this
+          # mode. That case skips on the other flavors.
           add_ut(lck-livepid SOURCE ut/env/lck-livepid.c++)
           set_tests_properties(lck-livepid PROPERTIES LABELS "ut;ut.env")
           add_ut(lck-livepid-legacy SOURCE ut/env/lck-livepid-legacy.c++)
@@ -925,14 +941,36 @@ else()
               ENVIRONMENT "MDBX_PROBES=1")
           endif()
           # The dead-writer recovery matrix: the locking flavor is read at
-          # runtime through mdbx_tst_config_locking_scheme() (issue #519
-          # stage 7 - no config includes).
+          # runtime through mdbx_tst_config_locking_scheme(), without config
+          # includes. The dead-owner unit also carries the dead-owner
+          # handling of the FUTEX locking flavor
+          # (https://github.com/Mithril-mine/libmdbx-devel/issues/565):
+          # a resurrected child holding the write lock is never stolen from
+          # while the parent waits, and the parent's try-lock answers
+          # MDBX_BUSY at once; a leftover word naming the current pid is
+          # reclaimed by the first acquisition; a dead foreign holder's word
+          # only after two liveness probes; the leftover of a re-used pid is
+          # healed at the successor's open; the try-lock behind a sibling
+          # thread is prompt; a forked child writes with a stamp of its own;
+          # the release-wake reaches a waiter of an unrelated process; a
+          # blocking acquisition waits for a sibling thread's word. Those
+          # cases skip on the other flavors. (The sibling's open that leaves
+          # the live holder's word alone needs two environments in one
+          # process, i.e. MDBX_DBG_LEGACY_MULTIOPEN chosen before the
+          # process' first open: that case lives in the lck-livepid-legacy
+          # unit below.)
           # The recovery merged binary (the t_durability-crash scheme
           # above): the fork-based dead-writer matrix and the lck
           # deprivation - no probe arming, kept out of the crash family.
           add_gtest_merged(t_durability-recovery SOURCES
               ut/durability/dead-owner.c++ ut/durability/lck-less.c++)
           add_gtest_unit(t_durability-recovery dead-owner SUITE dead_owner LABELS "ut;ut.durability")
+          # The path of the binary for the release-wake case, which starts a
+          # second copy of it as the holder of the write lock (the way
+          # issue_gh0315 re-executes itself): executable_dir() has no
+          # fallback where the own path is unknown.
+          set_property(TEST dead-owner APPEND PROPERTY
+            ENVIRONMENT "MDBX_TEST_DEAD_OWNER_SELF=$<TARGET_FILE:t_durability-recovery>")
           # The lck-less read-only guarantees matrix (#564 cluster E1, the
           # #401 documented state): POSIX-only (the chmod(2) technique on the
           # lck file), root-gated in the test body.

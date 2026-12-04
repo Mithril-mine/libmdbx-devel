@@ -29,6 +29,7 @@
 /// run in a process whose locking was chosen before any open.
 
 #include "../../support/env-guard.h++"
+#include "../../support/exit-code.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 

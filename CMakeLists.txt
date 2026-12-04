@@ -153,6 +153,7 @@ elseif(
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/histogram.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/layout-dxb.h"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/layout-lck.h"
+  AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/lck-futex.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/lck-posix.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/lck-windows.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/lck.c"
@@ -188,6 +189,7 @@ elseif(
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/details.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/details.h"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/posix/osal-fs.c"
+  AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/posix/osal-futex.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/posix/osal-bootid.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/posix/osal-sysinfo.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/posix/osal-init.c"
@@ -847,7 +849,7 @@ add_option(
   ${MDBX_AVOID_MSYNC_DEFAULT})
 add_option(MDBX MMAP_NEEDS_JOLT "Assume system needs explicit syscall to sync/flush/write modified mapped memory" AUTO)
 mark_as_advanced(MDBX_MMAP_NEEDS_JOLT)
-add_option(MDBX LOCKING "Locking method (Windows=-1, SystemV=5, POSIX=1988, POSIX=2001, POSIX=2008)" AUTO)
+add_option(MDBX LOCKING "Locking method (Windows=-1, SystemV=5, POSIX=1988, POSIX=2001, POSIX=2008, Futex=6)" AUTO)
 mark_as_advanced(MDBX_LOCKING)
 add_option(MDBX AVOID_FTOK "Use own collision-resistant key derivation for System V IPC instead of the system ftok()" OFF)
 mark_as_advanced(MDBX_AVOID_FTOK)
@@ -1162,11 +1164,13 @@ elseif(TRUE)
         "${MDBX_SOURCE_DIR}/osal/posix/osal-bootid.c"
         "${MDBX_SOURCE_DIR}/osal/posix/osal-sysinfo.c"
         "${MDBX_SOURCE_DIR}/osal/posix/osal-fs.c"
+        "${MDBX_SOURCE_DIR}/osal/posix/osal-futex.c"
         "${MDBX_SOURCE_DIR}/osal/posix/osal-file.c"
         "${MDBX_SOURCE_DIR}/osal/posix/osal-ioring.c"
         "${MDBX_SOURCE_DIR}/osal/posix/osal-misc.c"
         "${MDBX_SOURCE_DIR}/osal/posix/osal-mmap.c"
         "${MDBX_SOURCE_DIR}/osal/posix/osal-thread.c"
+        "${MDBX_SOURCE_DIR}/lck-futex.c"
         "${MDBX_SOURCE_DIR}/lck-posix.c")
     endif()
     include_directories("${MDBX_SOURCE_DIR}")

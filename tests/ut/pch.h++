@@ -22,12 +22,15 @@
 /// REUSE_FROM) saves minutes on a clean build.
 ///
 /// Keep this header free of any project-local define that is not set for every
-/// consumer: REUSE_FROM requires the compile flags of all reusing targets to
-/// match the anchor target exactly, so a per-target macro (e.g. MDBX_PROBES)
-/// must NOT appear here (a target carrying extra compile definitions simply
-/// falls back to a normal compile). Adding a header that is only needed by a
-/// few tests is counterproductive — it would be parsed for all of them; include
-/// such a header directly in the tests that need it.
+/// consumer: REUSE_FROM compares no compile definitions, and a per-target macro
+/// (e.g. MDBX_PROBES) must NOT be branched on here — GCC refuses the PCH of the
+/// consumer that carries it (an error under -Werror), and Clang keeps the PCH
+/// and runs every consumer through the arm of the anchor's own build. A
+/// definition that a header here branches on is given to the anchor as well
+/// (MDBX_TEST_EXPECT_LOCKING in test-env.h++, cmake/testing.cmake). Adding a
+/// header that is only needed by a few tests is counterproductive — it would be
+/// parsed for all of them; include such a header directly in the tests that
+/// need it.
 
 #pragma once
 
