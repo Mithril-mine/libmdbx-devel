@@ -42,7 +42,7 @@
 | `page-ops.h` | page state machine | HIGH с dml/txl/spill |
 | `proto.h` | индекс «кто что экспортирует» | любое добавление функции = MED |
 | `api-get-cached.c` | 7 статусов, ABA | MED с api-cursor |
-| `lck-windows.c` / `lck-posix.c` | платформенные бэкенды | LOW между собой (разные OS) |
+| `lck-windows.c` / `lck-posix.c` / `lck-futex.c` | платформенные бэкенды (FUTEX — wait-on-address, живость чужого pid по байту живости процесса через `lck_livepid_check()`, воронки исходов — inline-хелперы `lck.h`) | LOW между собой (разные OS) |
 | `options.h` ↔ `conanfile.py` | зеркальные опции | MED: менять согласованно |
 | `src/mdbx.c++` / `mdbx++/` | C++-слой | MED с S1 C API |
 
