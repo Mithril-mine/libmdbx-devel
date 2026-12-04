@@ -10,7 +10,7 @@
 
 ## 1. Components
 
-- **Registry** — `tests/ci/config.json`, single source of truth: 191 build/test cells
+- **Registry** — `tests/ci/config.json`, single source of truth: 193 build/test cells
   (`id`, `runs-on`, `cmake` args incl. the `flag|value` pair form, `ctest`
   regex/exclude/runtime, `env`, optional `coverage`/`build_only`/`ndk`/`emulator`/
   `expected_sec`/`build_parallel`), profiles, and `common_prefixes` (12 entries).
@@ -25,7 +25,12 @@
   trades optimization for speed and sets `CHECKING`/`DEBUG` explicitly. Runner policy:
   prefer the latest images (ubuntu-latest; a single ubuntu-24.04 compat cell, the
   `make dist` job keeps ubuntu-24.04). `MDBX_LOCKING` is fixed on Windows (a platform
-  limitation), so the LOCKING flavors are Linux-only.
+  limitation), so the POSIX LOCKING flavor matrix is Linux-only; macOS carries
+  the futex (wait-on-address) flavor cell `macos-lock-futex` and its alloy-build
+  twin `macos-lock-futex-alloy` (the nightly). Both build with
+  `MDBX_TEST_EXPECT_LOCKING=6`: a unit of that flavor that would skip turns
+  into a failure, so the cell cannot be green without its flavor (a cell that
+  built another flavor fails every unit of the declared one).
 - **Two-tier change addressing** — `tests/ci/select-cells.py`: a diff touching any
   `common_prefixes` entry selects the change-addressed gate
   (`push-quick` ∪ `win-gate`, covering the full Windows axis matrix), otherwise
@@ -65,7 +70,7 @@
 
 | Profile | Cells | Consumed by |
 |---|---|---|
-| `push-quick` | 12 | every push (devel/master) / PR gate baseline |
+| `push-quick` | 14 | every push (devel/master) / PR gate baseline |
 | `win-gate` | 9 | added on common-code changes (Windows axis matrix) |
 | `full` | 25 | fallback when no successful base anchor exists in ancestry |
 | `coverage` | 3 | weekly `ci-dispatch` schedule (Sunday, the codecov export) + on-demand dispatch |
@@ -73,7 +78,7 @@
 | `win-arm64` | 24 | native ARM64-Windows cells |
 | `android-emulator` | 1 | emulator pilot |
 | `linux-nightly` | 12 | `ci-linux` schedule (+ the classic `make check` gate) |
-| `mac-nightly` | 3 | `ci-macos` schedule |
+| `mac-nightly` | 5 | `ci-macos` schedule (incl. `macos-lock-futex` and `macos-lock-futex-alloy`) |
 | `android-nightly` | 4 | `ci-android` schedule |
 
 `ci-windows` nightly runs the `win-gate` profile; the platform workflows also
