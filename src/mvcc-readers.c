@@ -325,7 +325,7 @@ __cold int mvcc_cleanup_dead(MDBX_env *env, int rdt_locked, int *dead) {
 
       rdt_locked = -1;
       if (err == MDBX_RESULT_TRUE) {
-        /* mutex recovered, the mdbx_ipclock_failed() checked all readers */
+        /* mutex recovered, the osal_ipclock_failed() checked all readers */
         rc = MDBX_RESULT_TRUE;
         break;
       }
