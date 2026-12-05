@@ -464,6 +464,7 @@ __hot static int scan_continue(MDBX_cursor *mc, MDBX_predicate_func predicate, v
   int rc;
   switch (turn_op) {
   case MDBX_NEXT:
+  case MDBX_NEXT_DUP:
   case MDBX_NEXT_NODUP:
     for (;;) {
       rc = predicate(context, key, value, arg);
@@ -471,10 +472,11 @@ __hot static int scan_continue(MDBX_cursor *mc, MDBX_predicate_func predicate, v
         return rc;
       rc = outer_next(mc, key, value, turn_op);
       if (unlikely(rc != MDBX_SUCCESS))
-        return (rc == MDBX_NOTFOUND) ? MDBX_RESULT_FALSE : rc;
+        return (rc == MDBX_NOTFOUND || rc == MDBX_ENODATA) ? MDBX_RESULT_FALSE : rc;
     }
 
   case MDBX_PREV:
+  case MDBX_PREV_DUP:
   case MDBX_PREV_NODUP:
     for (;;) {
       rc = predicate(context, key, value, arg);
@@ -482,32 +484,8 @@ __hot static int scan_continue(MDBX_cursor *mc, MDBX_predicate_func predicate, v
         return rc;
       rc = outer_prev(mc, key, value, turn_op);
       if (unlikely(rc != MDBX_SUCCESS))
-        return (rc == MDBX_NOTFOUND) ? MDBX_RESULT_FALSE : rc;
+        return (rc == MDBX_NOTFOUND || rc == MDBX_ENODATA) ? MDBX_RESULT_FALSE : rc;
     }
-
-  case MDBX_NEXT_DUP:
-    if (mc->subcur)
-      for (;;) {
-        rc = predicate(context, key, value, arg);
-        if (rc != MDBX_RESULT_FALSE)
-          return rc;
-        rc = inner_next(&mc->subcur->cursor, value);
-        if (unlikely(rc != MDBX_SUCCESS))
-          return (rc == MDBX_NOTFOUND || rc == MDBX_ENODATA) ? MDBX_RESULT_FALSE : rc;
-      }
-    return MDBX_RESULT_FALSE;
-
-  case MDBX_PREV_DUP:
-    if (mc->subcur)
-      for (;;) {
-        rc = predicate(context, key, value, arg);
-        if (rc != MDBX_RESULT_FALSE)
-          return rc;
-        rc = inner_prev(&mc->subcur->cursor, value);
-        if (unlikely(rc != MDBX_SUCCESS))
-          return (rc == MDBX_NOTFOUND || rc == MDBX_ENODATA) ? MDBX_RESULT_FALSE : rc;
-      }
-    return MDBX_RESULT_FALSE;
 
   default:
     for (;;) {
