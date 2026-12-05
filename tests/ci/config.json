@@ -181,7 +181,7 @@
         "-DMDBX_TEST_TIMEOUT_SCALE=10"
       ],
       "ctest": null,
-      "note": "the designated mac Release exception (debug fully off: builds warning-free and works); crash-safety covered by the crash-safety test (ut.txn scope); TEST_TIMEOUT_SCALE=6: the mac runners exceed the auto x4 (arm64 x2 * darwin x2) budgets (the 2026-11-23 nightly overruns: transforms 123.6s vs 120, put-flags 163.5s vs 120); bumped 6 -> 10: the 2026-11-24 run - env-open-contention-gh0317 two-threads at 3000/2389 of the x6 budget (thread-b needs ~455s at its 6.6 it/s starvation rate on the 3-core hosted arm64)",
+      "note": "one of the two designated mac Release exceptions - the other is macos-lock-futex-release, in the nightly - (debug fully off: builds warning-free and works); crash-safety covered by the crash-safety test (ut.txn scope); TEST_TIMEOUT_SCALE=6: the mac runners exceed the auto x4 (arm64 x2 * darwin x2) budgets (the 2026-11-23 nightly overruns: transforms 123.6s vs 120, put-flags 163.5s vs 120); bumped 6 -> 10: the 2026-11-24 run - env-open-contention-gh0317 two-threads at 3000/2389 of the x6 budget (thread-b needs ~455s at its 6.6 it/s starvation rate on the 3-core hosted arm64)",
       "expected_sec": 136
     },
     {
@@ -240,6 +240,37 @@
       ],
       "ctest": null,
       "note": "MDBX_LOCKING matrix: the same futex flavor via AUTO with the deployment target 14.4, in the default alloy build (the whole library in one translation unit, the mode the amalgamated `make dist` sources use): the single-TU names of the flavor are checked here, in the nightly"
+    },
+    {
+      "id": "macos-lock-futex-release",
+      "runs-on": "macos-latest",
+      "cmake": [
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DCMAKE_OSX_DEPLOYMENT_TARGET=14.4",
+        "-DMDBX_BUILD_CXX:BOOL=ON",
+        "-DMDBX_CHECKING=0",
+        "-DMDBX_DEBUG=0",
+        "-DMDBX_TEST_TIMEOUT_SCALE=10",
+        "-DMDBX_TEST_EXPECT_LOCKING=6"
+      ],
+      "ctest": null,
+      "note": "MDBX_LOCKING matrix: the futex (wait-on-address) flavor via AUTO with the deployment target 14.4, in a Release build with the debug fully off - the configuration of a shipped binary, in the default alloy build (the mode the amalgamated `make dist` sources use); without the assertions of the checked tier the units see the flavor as a user would; TEST_TIMEOUT_SCALE=10 as the other mac cells; EXPECT_LOCKING=6 turns a flavor skip into a failure; in the nightly only"
+    },
+    {
+      "id": "macos-lock-futex-intel-relwithdebinfo",
+      "runs-on": "macos-26-intel",
+      "cmake": [
+        "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
+        "-DMDBX_ALLOY_BUILD=OFF",
+        "-DCMAKE_OSX_DEPLOYMENT_TARGET=14.4",
+        "-DMDBX_BUILD_CXX:BOOL=ON",
+        "-DMDBX_CHECKING=2",
+        "-DMDBX_DEBUG=1",
+        "-DMDBX_TEST_TIMEOUT_SCALE=10",
+        "-DMDBX_TEST_EXPECT_LOCKING=6"
+      ],
+      "ctest": null,
+      "note": "MDBX_LOCKING matrix: the gate's futex cell (the flavor via AUTO with the deployment target 14.4, the non-alloy build, RelWithDebInfo checked tier) on the darwin-x86 axis - the wait-on-address primitive and the fcntl locks of the liveness byte on an Intel host; TEST_TIMEOUT_SCALE=10 as the other mac cells; EXPECT_LOCKING=6 turns a flavor skip into a failure; in the nightly only"
     },
     {
       "id": "win-msvc-v143-x64-debug-shared-on-mscrt-off",
@@ -3050,7 +3081,9 @@
       "macos-xcode27-relwithdebinfo",
       "macos-macos26-intel-relwithdebinfo",
       "macos-lock-futex",
-      "macos-lock-futex-alloy"
+      "macos-lock-futex-alloy",
+      "macos-lock-futex-release",
+      "macos-lock-futex-intel-relwithdebinfo"
     ],
     "android-nightly": [
       "android-r27d-arm64-v8a-debug",
@@ -3060,17 +3093,17 @@
     ]
   },
   "notes": [
-    "Build/testing policy: every test-running cell carries an explicit -DMDBX_CHECKING>0 (the checked tier is RelWithDebInfo + CHECKING=2 + DEBUG=1 — RelWithDebInfo keeps the tests fast where the Debug build type carries no platform meaning); the only exceptions are the designated Release cells with the debug fully off (the all-warnings gate, the old-image compat cell, the arm pair, macos-latest-release, and the ci-windows amalgamated job), which verify that everything builds warning-free and works without debugging.",
+    "Build/testing policy: every test-running cell carries an explicit -DMDBX_CHECKING>0 (the checked tier is RelWithDebInfo + CHECKING=2 + DEBUG=1 — RelWithDebInfo keeps the tests fast where the Debug build type carries no platform meaning); the only exceptions are the designated Release cells with the debug fully off (the all-warnings gate, the old-image compat cell, the arm pair, macos-latest-release, macos-lock-futex-release, and the ci-windows amalgamated job), which verify that everything builds warning-free and works without debugging.",
     "The Debug build type matters over Release only on Windows with MDBX_WITHOUT_MSVC_CRT=OFF (it selects the CRT runtime); elsewhere it just trades optimization for the implicit CHECKING/DEBUG defaults, so the non-Windows tiers set them explicitly.",
     "Sanitizer cells (ASan/UBSan) build RelWithDebInfo with CHECKING=2 (mirrors make test-asan/test-ubsan); the profgc cell keeps Release + CHECKING=1 for a representative profile.",
-    "cell counts: linux=23 (14 domain incl. the sanitizer/warnings/coverage cells + 8 MDBX_LOCKING flavors + the warnings gate), macos=5 (incl. the two macos-lock-futex cells), win-msvc=44, win-cxx=78, win-mscl=18, win-mingw=9, android=15 build-only + 1 emulator; total=193.",
-    "Runner policy: prefer the latest GitHub runner images; a minimal set of compat configs stays on old ones (exactly one ubuntu-24.04 cell; the `make dist` job keeps ubuntu-24.04). MDBX_LOCKING is fixed on Windows (a platform limitation), so the POSIX LOCKING flavor matrix is Linux-only; macOS carries two cells of the futex (wait-on-address) flavor, both via AUTO with the deployment target 14.4: macos-lock-futex (the non-alloy build, in push-quick) and macos-lock-futex-alloy (the default alloy build, in mac-nightly); the other three mac cells set no deployment target, follow the default of their SDK (below 14.4) and take SYSV - observed: their dead-owner unit runs in 0.04 s, the FUTEX cases skip there.",
+    "cell counts: linux=23 (14 domain incl. the sanitizer/warnings/coverage cells + 8 MDBX_LOCKING flavors + the warnings gate), macos=7 (incl. the four macos-lock-futex cells), win-msvc=44, win-cxx=78, win-mscl=18, win-mingw=9, android=15 build-only + 1 emulator; total=195.",
+    "Runner policy: prefer the latest GitHub runner images; a minimal set of compat configs stays on old ones (exactly one ubuntu-24.04 cell; the `make dist` job keeps ubuntu-24.04). MDBX_LOCKING is fixed on Windows (a platform limitation), so the POSIX LOCKING flavor matrix is Linux-only; macOS carries four cells of the futex (wait-on-address) flavor, all via AUTO with the deployment target 14.4: macos-lock-futex (the non-alloy build; in push-quick and in mac-nightly), macos-lock-futex-alloy (the default alloy build), macos-lock-futex-release (a Release build with the debug fully off) and macos-lock-futex-intel-relwithdebinfo (the gate's cell on the Intel image) - all four in mac-nightly; the other three mac cells set no deployment target, follow the project's default of 13.0 and take SYSV - observed: their dead-owner unit runs in 0.04 s, the FUTEX cases skip there.",
     "full = union of the domain cells (no duplicate ids).",
     "Android cells are build-only except the emulator pilot (android-r30-x86-64-emu): boots an API-30 x86_64 AVD and runs smoke-basic/smoke-chk via adb. The android-r29-arm64-v8a-release build joins the push-quick gate (the test framework compile broke on android-21 for three nightly rounds unnoticed); the rest stay in the nightly profiles for the stability signal.",
     "push-quick profile: 6 linux + 4 macos + 1 android + 3 windows (v142 win2022, v145 winlatest, mingw) = 14 cells, fast scope, on every push to devel/master and on every pull_request. The macos quartet covers the three macOS axes: macos-latest (the current macOS arm64 image), xcode-27 (macOS 27 + Xcode 27, the temporary forward axis until the macos-latest label migrates to macOS 27), macos-26-intel (the only darwin-x86 axis) plus the FUTEX flavor cell (AUTO with deployment target 14.4). The android build-only leg keeps the android-21 framework/engine compilation gated on every change.",
     "the nightly profiles belong to the platform workflows (ci-linux/ci-windows/ci-macos/ci-android, full scope); the CI_NIGHTLY marker (GTEST_SHUFFLE) travels via the ci-run.yml nightly input; ci-linux additionally runs the classic `make check` gate."
   ],
-  "zones_notes": "CI v3.5 model: change-addressed gate = union(push-quick, win-gate). Push on devel/master and every pull_request run push-quick (14 cells, fast scope; Windows = v142 on win2022 + v145 on winlatest + mingw). A change touching any common_prefix (src/, CMakeLists.txt, mdbx.h, .github/workflows/, ...) is addressed by change-addressed = push-quick∪win-gate (23 cells), which covers the full Windows axis matrix (v142/v143/v145, mscl, mingw, x64/win32/arm64, mscrt on/off, shared on/off, debug/release), Linux, macos, android. The repeated stochastic coverage belongs to the platform-nightly full-scope profiles (linux-nightly 12 + win-gate 9 + mac-nightly 5 + android-nightly 4; ci-linux also runs `make check`). Consistency and axis coverage are enforced by tests/ci/validate-config.py (CI job + make test-ci-config).",
+  "zones_notes": "CI v3.5 model: change-addressed gate = union(push-quick, win-gate). Push on devel/master and every pull_request run push-quick (14 cells, fast scope; Windows = v142 on win2022 + v145 on winlatest + mingw). A change touching any common_prefix (src/, CMakeLists.txt, mdbx.h, .github/workflows/, ...) is addressed by change-addressed = push-quick∪win-gate (23 cells), which covers the full Windows axis matrix (v142/v143/v145, mscl, mingw, x64/win32/arm64, mscrt on/off, shared on/off, debug/release), Linux, macos, android. The repeated stochastic coverage belongs to the platform-nightly full-scope profiles (linux-nightly 12 + win-gate 9 + mac-nightly 7 + android-nightly 4; ci-linux also runs `make check`). Consistency and axis coverage are enforced by tests/ci/validate-config.py (CI job + make test-ci-config).",
   "common_prefixes": [
     "src/",
     "cmake/",

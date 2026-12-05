@@ -330,8 +330,8 @@ Two build-time optimisations keep the ~120 single-TU gtest binaries cheap to bui
     "not used because `X' is defined", an error under `-Werror` — and keeps it when
     no header of the PCH refers to it (the per-target `MDBX_PROBES` ones). So a
     definition that a header of the PCH branches on is given to the anchor as well
-    (`MDBX_TEST_EXPECT_LOCKING`, the expected locking flavor of the dedicated
-    cells), or no consumer that carries it can reuse the PCH: GCC refuses it, and
+    (`MDBX_TEST_EXPECT_LOCKING`, the expected locking flavor of the cells that
+    declare it), or no consumer that carries it can reuse the PCH: GCC refuses it, and
     Clang fails the build on the redefinition of the header's fallback define.
   - `mdbx.h` / `mdbx.h++` **are** in the PCH: since the issue #519 stage
     reworks no test includes the library internals — the white-box access
