@@ -262,6 +262,30 @@ extern runtime_limiter ci_runtime_limiter;
 
 #define MDBX_GTEST_IS_EXECUTION_TIMEOUT() ci_runtime_limiter.is_timeout()
 
+/// The skip of a test that applies to one locking flavor only (`required`, a
+/// MDBX_TST_LOCKING_* value): the build took another one, and the test is
+/// skipped with the reason. On a build that declares the flavor it must take
+/// (the CMake cache variable MDBX_TEST_EXPECT_LOCKING, set by the dedicated
+/// MDBX_LOCKING cells of tests/ci/config.json) a skip of that declared flavor
+/// is a failure instead, and the test ends there: a green cell whose flavor
+/// units all skipped proves nothing (AGENTS.md, section 9). The units of the
+/// other flavors skip as usual on such a cell - it is not theirs. A build
+/// that declares no expected flavor takes 0, which is no locking scheme.
+#ifndef MDBX_TEST_EXPECT_LOCKING
+#define MDBX_TEST_EXPECT_LOCKING 0
+#endif /* MDBX_TEST_EXPECT_LOCKING */
+#define MDBX_TST_FLAVOR_SKIP(required, message)                                                                        \
+  do {                                                                                                                 \
+    if (mdbx_tst_config_locking_scheme() != (required)) {                                                              \
+      if ((required) == MDBX_TEST_EXPECT_LOCKING) {                                                                    \
+        FAIL() << "the build took the locking flavor " << mdbx_tst_config_locking_scheme()                             \
+               << " instead of the expected " << MDBX_TEST_EXPECT_LOCKING << ": " << message;                          \
+        return;                                                                                                        \
+      }                                                                                                                \
+      GTEST_SKIP() << "SKIPPED: " << message;                                                                          \
+    }                                                                                                                  \
+  } while (0)
+
 static inline void mdbx_tst_ci_crt_suppress_popup() {
 #ifdef _WIN32
   /* Keep the interactive CRT popups for local debugging: suppress them only

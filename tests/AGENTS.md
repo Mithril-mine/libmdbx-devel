@@ -22,6 +22,12 @@
 - `tests/support/env-guard.h++` — the `env_files_guard` RAII helper and the
   `env_handle_guard` / `txn_handle_guard` scoped-ownership helpers (see the
   "Test hygiene & cleanup" section below).
+- `tests/support/sigpipe-guard.h++` — the `sigpipe_guard` RAII helper of a test
+  that commands a child through a pipe (POSIX only): a child gone before its
+  command fails the write instead of killing the test binary.
+- `tests/support/exit-code.h++` — the `waited_exit_code()` helper of a test
+  that forks a child (POSIX only): the child's `_exit()` code, or -1 on a wait
+  error or an abnormal termination.
 - [`tests/test-timeouts.cmake`](test-timeouts.cmake) — the per-test CTest
   `TIMEOUT` registry (see the "Test timeouts" section below).
 - `tests/ut/tools/cleanup-tool.c++` — `te_cleanup_tool`: FIXTURES_CLEANUP
@@ -426,6 +432,20 @@ skipped the unit is not evidence. Registered does not mean executed.
   untested.
 - **A skip must explain itself**: `GTEST_SKIP()` with the reason and the
   condition; a silent `return` on an unmet precondition is forbidden.
+- **A unit specific to one locking flavor skips through
+  `MDBX_TST_FLAVOR_SKIP(required, reason)`** (`required` is the
+  `MDBX_TST_LOCKING_*` value the unit needs) whenever it skips for the
+  flavor's sake, never through a bare `GTEST_SKIP()`: a cell built with
+  `MDBX_TEST_EXPECT_LOCKING=<value>` (the dedicated flavor cells of
+  `tests/ci/config.json`) turns a skip of the very flavor it declares into a
+  failure that ends the test, so a green cell proves that its flavor ran; the
+  units of the other flavors skip there as usual. A unit of several flavors
+  keeps its bare `GTEST_SKIP()` and enumerates the flavors it cannot work in,
+  so that a new flavor runs it; when the subject of the unit is a property
+  that only some flavors have (the recovery of a dead owner, for one), the
+  list may name the flavors that have it instead - then a new flavor is
+  skipped with the reason until its author extends it
+  (`killed-writer-recovery-gh0328` keeps that form, `crash-storm` the first).
 - **Green is not evidence by itself**: a new test must be shown to fail on
   the unfixed code (red before green), and the PR body says which leg
   proves it — a 64-bit host proves the 64-bit leg only, the 32-bit leg is

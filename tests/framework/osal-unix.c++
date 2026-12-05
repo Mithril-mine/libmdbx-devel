@@ -83,7 +83,8 @@ void osal_wait4barrier(void) {
 #else
     failure("osal_wait4barrier: the SysV flavor is unavailable on Android");
 #endif /* !__ANDROID_API__ */
-  } else if (flavor == MDBX_TST_LOCKING_POSIX2001 || flavor == MDBX_TST_LOCKING_POSIX2008) {
+  } else if (flavor == MDBX_TST_LOCKING_POSIX2001 || flavor == MDBX_TST_LOCKING_POSIX2008 ||
+             flavor == MDBX_TST_LOCKING_FUTEX) {
     assert(shared != nullptr && shared != MAP_FAILED);
     int err = pthread_barrier_wait(&shared->barrier);
     if (err != 0 && err != PTHREAD_BARRIER_SERIAL_THREAD)
@@ -183,7 +184,8 @@ void osal_setup(const std::vector<actor_config> &actors) {
     shared->count = actors.size() + 1;
     shared->ready = 0;
 
-    if (flavor == MDBX_TST_LOCKING_POSIX2001 || flavor == MDBX_TST_LOCKING_POSIX2008) {
+    if (flavor == MDBX_TST_LOCKING_POSIX2001 || flavor == MDBX_TST_LOCKING_POSIX2008 ||
+        flavor == MDBX_TST_LOCKING_FUTEX) {
       pthread_barrierattr_t barrierattr;
       int err = pthread_barrierattr_init(&barrierattr);
       if (err)
@@ -266,7 +268,8 @@ void osal_broadcast(unsigned id) {
     assert(shared != nullptr && shared != MAP_FAILED);
     if (id >= shared->count)
       failure("osal_broadcast: id > limit");
-    if (flavor == MDBX_TST_LOCKING_POSIX2001 || flavor == MDBX_TST_LOCKING_POSIX2008) {
+    if (flavor == MDBX_TST_LOCKING_POSIX2001 || flavor == MDBX_TST_LOCKING_POSIX2008 ||
+        flavor == MDBX_TST_LOCKING_FUTEX) {
       int err = pthread_cond_broadcast(&shared->events[id].cond);
       if (err)
         failure_perror("pthread_cond_broadcast(shared)", err);
@@ -297,7 +300,8 @@ int osal_waitfor(unsigned id) {
     if (id >= shared->count)
       failure("osal_waitfor: id > limit");
 
-    if (flavor == MDBX_TST_LOCKING_POSIX2001 || flavor == MDBX_TST_LOCKING_POSIX2008) {
+    if (flavor == MDBX_TST_LOCKING_POSIX2001 || flavor == MDBX_TST_LOCKING_POSIX2008 ||
+        flavor == MDBX_TST_LOCKING_FUTEX) {
       rc = pthread_mutex_lock(&shared->mutex);
       if (rc != 0)
         failure_perror("pthread_mutex_lock(shared)", rc);

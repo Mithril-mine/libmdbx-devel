@@ -246,7 +246,7 @@ __cold int mdbx_env_create(MDBX_env **penv) {
 
 #if MDBX_LOCKING > MDBX_LOCKING_SYSV
   lck_t *const stub = lckless_stub(env);
-  rc = lck_ipclock_stubinit(&stub->wrt_lock);
+  rc = lck_ipclock_stubinit(env, &stub->wrt_lock);
 #endif /* MDBX_LOCKING */
   if (unlikely(rc != MDBX_SUCCESS)) {
     osal_fastmutex_destroy(&env->remap_lock);

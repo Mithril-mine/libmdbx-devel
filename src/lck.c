@@ -97,8 +97,9 @@ __cold static int lck_setup_locked(MDBX_env *env, int lck_seize_rc) {
       return invalid ? MDBX_INVALID : MDBX_VERSION_MISMATCH;
     }
     if (lck->os_and_format != MDBX_LOCK_FORMAT) {
-      ERROR("lock region has os/format signature 0x%" PRIx32 ", expected 0x%" PRIx32, lck->os_and_format,
-            MDBX_LOCK_FORMAT);
+      ERROR("lock region has os/format signature 0x%" PRIx32 ", expected 0x%" PRIx32
+            " (it was made by a libmdbx built for another OS, word width or locking flavor)",
+            lck->os_and_format, MDBX_LOCK_FORMAT);
       return MDBX_VERSION_MISMATCH;
     }
   }
@@ -241,3 +242,32 @@ __cold int lck_setup(MDBX_env *env, mdbx_mode_t mode) {
 void env_clear_incore_cache(const MDBX_env *const env) {
   memset(env->lck->mincore_cache.begin, -1, sizeof(env->lck->mincore_cache.begin));
 }
+
+/*----------------------------------------------------------------------------*/
+/* The dead-owner recovery of the POSIX locking flavors whose lock a dead owner
+ * leaves taken. The outcome funnels of the lock and the unlock that every
+ * flavor shares are the inline helpers of src/lck.h. */
+
+#if !IS_WINDOWS && (MDBX_LOCKING == MDBX_LOCKING_SYSV || MDBX_LOCKING == MDBX_LOCKING_POSIX2008 ||                     \
+                    MDBX_LOCKING == MDBX_LOCKING_FUTEX)
+__cold int lck_ipclock_ownerdead_hosed(MDBX_env *env, const osal_ipclock_t *ipc) {
+  /* We own the mutex. The env is hosed if the dead thread was ours. */
+  const bool rlocked = ipc == &env->lck->rdt_lock;
+  int rc = MDBX_SUCCESS;
+  if (!rlocked && unlikely(env->txn)) {
+    env->flags |= ENV_FATAL_ERROR;
+    env->txn = nullptr;
+    rc = MDBX_PANIC;
+  }
+  WARNING("%clock owner died, %s", (rlocked ? 'r' : 'w'), (rc ? "this process' env is hosed" : "recovering"));
+  return rc;
+}
+#endif /* !IS_WINDOWS && (SYSV || POSIX2008 || FUTEX) */
+
+#if !IS_WINDOWS && (MDBX_LOCKING == MDBX_LOCKING_SYSV || MDBX_LOCKING == MDBX_LOCKING_FUTEX)
+__cold int lck_ipclock_ownerdead_recover(MDBX_env *env, osal_ipclock_t *ipc) {
+  const int rc = lck_ipclock_ownerdead_hosed(env, ipc);
+  const int check_rc = mvcc_cleanup_dead(env, ipc == &env->lck->rdt_lock, nullptr);
+  return (rc == MDBX_SUCCESS) ? ((check_rc == MDBX_SUCCESS) ? MDBX_RESULT_TRUE : check_rc) : rc;
+}
+#endif /* !IS_WINDOWS && (SYSV || FUTEX) */

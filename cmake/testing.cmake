@@ -631,10 +631,13 @@ int main() { return 0; }
     #
     # The anchor mirrors the gtest targets' compile flags (standard, include
     # dirs, PIC/PIE); the mechanics live in cmake/pch.cmake and are shared with
-    # the examples-PCH (see examples/CMakeLists.txt). REUSE_FROM only reuses a
-    # PCH when the flags match; a target whose flags differ (e.g. the
-    # MDBX_PROBES ones) simply does not reuse the PCH — GCC then falls back to
-    # a normal compile without an error, so this is safe.
+    # the examples-PCH (see examples/CMakeLists.txt). REUSE_FROM compares no
+    # compile definitions, and the compilers part ways there: Clang keeps the
+    # PCH of a consumer that carries a definition the anchor lacks and replays
+    # that -D after the macros of the headers inside it, while GCC refuses the
+    # PCH when the definition affects it (an error under -Werror) and keeps it
+    # otherwise - the per-target MDBX_PROBES ones are referred to by no header
+    # of the PCH.
     if(UT_TEST_ENV_SOURCE)
       set(UT_PCH_ANCHOR_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../tests/ut/pch-anchor.c++")
       set(UT_PCH_HEADER "${CMAKE_CURRENT_LIST_DIR}/../tests/ut/pch.h++")
@@ -643,6 +646,16 @@ int main() { return 0; }
                           INCLUDE ${UT_TEST_ENV_INCLUDE_DIR}
                           LINK ${UT_LIBRARIES}
                           LINK_PRIVATE ${TOOL_MDBX_LIB})
+      # The anchor is created in this scope, while a dedicated locking flavor cell hands its
+      # expected flavor to the tests directory alone (the compile definition of
+      # MDBX_TEST_EXPECT_LOCKING, tests/CMakeLists.txt; the value comes from the command line of
+      # those cells, so it is visible here already). The anchor carries it too: ut/test-env.h++
+      # branches on the macro, and a PCH built without a definition that one of its headers
+      # branches on serves no consumer that carries it (the ways of the compilers:
+      # cmake/pch.cmake).
+      if(TARGET mdbx_test_pch AND NOT "${MDBX_TEST_EXPECT_LOCKING}" STREQUAL "")
+        target_compile_definitions(mdbx_test_pch PRIVATE MDBX_TEST_EXPECT_LOCKING=${MDBX_TEST_EXPECT_LOCKING})
+      endif()
       # Local alias for the call sites in add_gtest()/add_issue_test().
       if(NOT COMMAND ut_apply_pch)
         macro(ut_apply_pch target)
