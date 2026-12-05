@@ -38,6 +38,15 @@
 // legs, for plain MDBX_DUPSORT and MDBX_DUPSORT|MDBX_DUPFIXED tables (the defect does
 // not depend on the multi-value storage layout). The cursor is parked on the first
 // record before every call, so the legs are independent of each other.
+//
+// The same suite also carries the regression scenarios of
+// https://github.com/Mithril-mine/libmdbx/issues/695: mdbx_cursor_scan()/
+// mdbx_cursor_scan_from() with the dup turn ops (MDBX_NEXT_DUP/MDBX_PREV_DUP)
+// returned MDBX_CORRUPTED and poisoned the transaction when the start seek
+// landed on a key with a single value (the inner cursor stayed fresh and the
+// turn walked the non-existing nested tree from page zero), and the dup turn
+// ops skipped the predicate on non-DUPSORT tables. The scenarios live in the
+// gh0695_* tests below.
 
 namespace {
 
@@ -161,6 +170,103 @@ void check_legs(MDBX_db_flags_t flags) {
   EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
 }
 
+/* ------------------------------------------------------------------------ */
+/* The gh0695 scenarios: mdbx_cursor_scan()/mdbx_cursor_scan_from() with the
+ * dup turn ops. A never-stopping predicate counts the visited records; the
+ * expected call count is one per visited record/value. */
+
+constexpr const char *const kScanDupDbPath = "scan_dup_gh0695.mdbx";
+constexpr const char *const kScanPlainDbPath = "scan_plain_gh0695.mdbx";
+
+int counting_predicate(void *calls, MDBX_val *key, MDBX_val *value, void *arg) noexcept {
+  (void)key;
+  (void)value;
+  (void)arg;
+  ++*static_cast<int *>(calls);
+  return MDBX_RESULT_FALSE;
+}
+
+/* One scenario leg: positions the cursor (via scan()'s start op or
+ * scan_from()'s from op), runs the scan with the given turn op and checks
+ * the result, the predicate call count and that the cursor survived
+ * (the poisoned-transaction symptom of the issue was MDBX_BAD_TXN from
+ * the next cursor_get()). */
+void run_leg(const char *name, MDBX_env *env, MDBX_dbi dbi, bool from_seek, MDBX_cursor_op pos_op,
+             MDBX_cursor_op turn_op, int want_calls) {
+  MDBX_txn *txn = nullptr;
+  MDBX_cursor *cursor = nullptr;
+  char keybuf = 'a';
+  char value[kValueLength];
+  memset(value, '1', sizeof(value));
+  MDBX_val key = {&keybuf, 1};
+  MDBX_val data = {value, sizeof(value)};
+  int calls = 0;
+  int rc;
+
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &key, &data, pos_op));
+  /* mdbx_cursor_scan() takes only the positioning-free start ops: a seek is
+   * performed by the mdbx_cursor_get() above and the scan resumes from the
+   * current position. */
+  const MDBX_cursor_op scan_start = (pos_op == MDBX_FIRST) ? MDBX_FIRST : MDBX_GET_CURRENT;
+  if (from_seek) {
+    rc = mdbx_cursor_scan_from(cursor, counting_predicate, &calls, pos_op, &key, &data, turn_op, nullptr);
+  } else {
+    rc = mdbx_cursor_scan(cursor, counting_predicate, &calls, scan_start, turn_op, nullptr);
+  }
+  EXPECT_EQ(MDBX_RESULT_FALSE, rc) << name << ": result " << rc;
+  EXPECT_EQ(want_calls, calls) << name << ": predicate calls " << calls << ", expected " << want_calls;
+
+  /* the transaction must not be poisoned by the failed scan */
+  MDBX_val ck, cv;
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &ck, &cv, MDBX_FIRST)) << name << ": cursor poisoned";
+  mdbx_cursor_close(cursor);
+  mdbx_txn_abort(txn);
+}
+
+/* Fills a named table with the single key "a" carrying a single value - the
+ * minimal broken case of the issue (no nested tree, the inner cursor stays
+ * fresh after a seek). */
+void make_single_value_table(const char *path, const char *name, MDBX_db_flags_t extra) {
+  MDBX_env *env = nullptr;
+  MDBX_txn *txn = nullptr;
+  MDBX_dbi dbi;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_max_db, 1));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, name, MDBX_CREATE | extra, &dbi));
+  MDBX_val key = {const_cast<char *>("a"), 1};
+  MDBX_val data = {const_cast<char *>("1111"), 4};
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+}
+
+/* Fills a named table with the key "a" carrying the three values "1", "2",
+ * "3" - to verify that the dup iteration keeps visiting every value of the
+ * current key on multi-value keys. */
+void make_multi_value_table(const char *path, const char *name) {
+  MDBX_env *env = nullptr;
+  MDBX_txn *txn = nullptr;
+  MDBX_dbi dbi;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_max_db, 1));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, name, MDBX_CREATE | MDBX_DUPSORT, &dbi));
+  for (char v : {'1', '2', '3'}) {
+    MDBX_val key = {const_cast<char *>("a"), 1};
+    char value[kValueLength];
+    memset(value, v, sizeof(value));
+    MDBX_val data = {value, sizeof(value)};
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT));
+  }
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+}
+
 } /* namespace */
 
 TEST(dupsort_seek_value_gh0378, dupsort) {
@@ -173,4 +279,89 @@ TEST(dupsort_seek_value_gh0378, dupfixed) {
   MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDbPath});
   check_legs(MDBX_DUPSORT | MDBX_DUPFIXED);
+}
+
+/* The issue's four broken rows: a seek onto a key with a single value
+ * followed by a dup-op scan returned MDBX_CORRUPTED and poisoned the
+ * transaction. Exactly one predicate call (the start record) and a usable
+ * cursor are expected. */
+TEST(dupsort_seek_value_gh0378, gh0695_seek_rows_single_value) {
+  MDBX_TST_TIMEOUT_SKIP();
+  const env_files_guard guard({kScanDupDbPath});
+  make_single_value_table(kScanDupDbPath, "d", MDBX_DUPSORT);
+
+  MDBX_env *env = nullptr;
+  MDBX_dbi dbi;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_max_db, 1));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kScanDupDbPath, MDBX_NOSUBDIR, 0644));
+  {
+    MDBX_txn *txn = nullptr;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "d", MDBX_DUPSORT, &dbi));
+    mdbx_txn_abort(txn);
+  }
+
+  run_leg("dupsort: SET_KEY, scan(GET_CURRENT, NEXT_DUP)", env, dbi, false, MDBX_SET_KEY, MDBX_NEXT_DUP, 1);
+  run_leg("dupsort: SET_KEY, scan(GET_CURRENT, PREV_DUP)", env, dbi, false, MDBX_SET_KEY, MDBX_PREV_DUP, 1);
+  run_leg("dupsort: SET_RANGE, scan(GET_CURRENT, NEXT_DUP)", env, dbi, false, MDBX_SET_RANGE, MDBX_NEXT_DUP, 1);
+  run_leg("dupsort: scan_from(SET_KEY, NEXT_DUP)", env, dbi, true, MDBX_SET_KEY, MDBX_NEXT_DUP, 1);
+  /* the control row that already worked before the fix */
+  run_leg("dupsort: scan(FIRST, NEXT_DUP)", env, dbi, false, MDBX_FIRST, MDBX_NEXT_DUP, 1);
+
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+}
+
+/* The second problem of the issue: on a table without MDBX_DUPSORT the dup
+ * turn ops skipped the predicate entirely, leaving the start record
+ * unchecked. */
+TEST(dupsort_seek_value_gh0378, gh0695_plain_table) {
+  MDBX_TST_TIMEOUT_SKIP();
+  const env_files_guard guard({kScanPlainDbPath});
+  make_single_value_table(kScanPlainDbPath, "p", MDBX_db_flags_t());
+
+  MDBX_env *env = nullptr;
+  MDBX_dbi dbi;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_max_db, 1));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kScanPlainDbPath, MDBX_NOSUBDIR, 0644));
+  {
+    MDBX_txn *txn = nullptr;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "p", MDBX_db_flags_t(), &dbi));
+    mdbx_txn_abort(txn);
+  }
+
+  run_leg("plain: scan(FIRST, NEXT_DUP)", env, dbi, false, MDBX_FIRST, MDBX_NEXT_DUP, 1);
+  /* the control row: the non-dup turn op checked the start record before
+   * and must keep doing so */
+  run_leg("plain: scan(FIRST, NEXT)", env, dbi, false, MDBX_FIRST, MDBX_NEXT, 1);
+
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+}
+
+/* The semantics control: on multi-value keys the dup iteration must still
+ * visit every value of the current key - both from FIRST and from a seek
+ * that points the inner cursor. */
+TEST(dupsort_seek_value_gh0378, gh0695_multi_value_iteration) {
+  MDBX_TST_TIMEOUT_SKIP();
+  const env_files_guard guard({kScanDupDbPath});
+  make_multi_value_table(kScanDupDbPath, "d");
+
+  MDBX_env *env = nullptr;
+  MDBX_dbi dbi;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_max_db, 1));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kScanDupDbPath, MDBX_NOSUBDIR, 0644));
+  {
+    MDBX_txn *txn = nullptr;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "d", MDBX_DUPSORT, &dbi));
+    mdbx_txn_abort(txn);
+  }
+
+  run_leg("dupsort multi: scan(FIRST, NEXT_DUP)", env, dbi, false, MDBX_FIRST, MDBX_NEXT_DUP, 3);
+  run_leg("dupsort multi: SET_KEY, scan(GET_CURRENT, NEXT_DUP)", env, dbi, false, MDBX_SET_KEY, MDBX_NEXT_DUP, 3);
+
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
 }
