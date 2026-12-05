@@ -324,14 +324,16 @@ static uint32_t tst_appended_hi; /* appended pages are tst_appended_hi-i */
 
 static uint32_t *tst_records[64];
 static size_t tst_record_slots[64];
-static bool tst_abandoned[64]; /* records deleted by gc_clean_stored_retired on retry passes */
+static bool tst_abandoned[64]; /* records deleted by gc_clean_stored_retired on retry passes, or
+                                  replaced by a put of the same key */
+static uint64_t tst_record_keys[64];
 static unsigned tst_nrecords;
 
 int tst_cursor_put_stub(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsigned flags) {
   (void)mc;
-  (void)key;
   (void)flags;
   assert(tst_txn && mc->txn == tst_txn);
+  assert(flags == MDBX_RESERVE && key->iov_len == sizeof(uint64_t));
   if (tst_put_counter == tst_grow_at_put && tst_grow_amount) {
     /* the engine's frozen-page CoW: pnl_append tail-appends (page-ops.c:177);
      * the crafted pnl has alloclen headroom, so no realloc happens */
@@ -342,10 +344,21 @@ int tst_cursor_put_stub(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, un
     }
   }
   tst_put_counter += 1;
+  /* A put of an existing key replaces its record, as in the real GC table (MDBX_INTEGERKEY, not
+   * dupsort; a plain MDBX_RESERVE put): a retry pass of gc_store_retired that stays within the
+   * first chunk (bigfoot == txnid) puts that key again, and the record it replaces was left
+   * unfilled - zeroed here, or 0xBB-filled by the library in the MDBX_DEBUG builds under ASan or
+   * Valgrind. */
+  uint64_t k;
+  memcpy(&k, key->iov_base, sizeof(k));
+  for (unsigned r = 0; r < tst_nrecords; ++r)
+    if (!tst_abandoned[r] && tst_record_keys[r] == k)
+      tst_abandoned[r] = true;
   data->iov_base = malloc(data->iov_len);
   assert(data->iov_base != nullptr);
   memset(data->iov_base, 0, data->iov_len); /* RESERVE leaves the buffer uninitialized */
   assert(tst_nrecords < sizeof(tst_records) / sizeof(tst_records[0]));
+  tst_record_keys[tst_nrecords] = k;
   tst_records[tst_nrecords] = (uint32_t *)data->iov_base;
   tst_record_slots[tst_nrecords] = data->iov_len / sizeof(uint32_t);
   tst_nrecords += 1;
@@ -424,6 +437,7 @@ static void tst_scenario(size_t N, unsigned g, unsigned grow_at_put, bool lifo, 
   tst_grow_amount = g;
   tst_nrecords = 0;
   memset(tst_abandoned, 0, sizeof(tst_abandoned));
+  memset(tst_record_keys, 0, sizeof(tst_record_keys));
 
   gcu_t ctx;
   memset(&ctx, 0, sizeof(ctx));
