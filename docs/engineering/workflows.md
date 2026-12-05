@@ -142,7 +142,7 @@ remains only as the SourceCraft cube runner.
   | `win-arm64` | 24 | native ARM64-Windows cells |
   | `android-emulator` | 1 | android emulator pilot |
   | `linux-nightly` | 12 | `ci-linux` schedule (+ the classic `make check` gate) |
-  | `mac-nightly` | 5 | `ci-macos` schedule (incl. `macos-lock-futex` and `macos-lock-futex-alloy`) |
+  | `mac-nightly` | 7 | `ci-macos` schedule (incl. the four `macos-lock-futex*` cells) |
   | `android-nightly` | 4 | `ci-android` schedule |
 
 - **master-config rule**: GitHub `repository_dispatch`/`schedule` fire only if the workflow file

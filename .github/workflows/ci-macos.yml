@@ -2,8 +2,9 @@ name: ci-macos
 
 # Infra v3 platform gate for macOS (migrated from the legacy `make test`
 # matrix; see docs/engineering/testing-infra-v3.md). Runs the mac-nightly
-# profile (3 registry cells: macos-latest Release, xcode-27/macOS-27 and
-# macos-26-intel RelWithDebInfo checked-tier, CXX on) with the full ctest scope.
+# profile (the registry's cells: the Release build on macos-latest, the xcode-27
+# and macos-26-intel images in the checked tier, and the cells of the FUTEX
+# locking flavor; CXX on) with the full ctest scope.
 #
 # The legacy `make check`/`test` also invoked `test-stochastic`
 # (multi-process mdbx_test, 600s), unstable since the TASK-43 port

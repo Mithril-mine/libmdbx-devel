@@ -24,9 +24,10 @@ endif()
 
 add_subdirectory(framework)
 
-# The locking flavor a build must take, for the dedicated MDBX_LOCKING cells of
-# tests/ci/config.json (macos-lock-futex, macos-lock-futex-alloy): a test
-# that would skip for another flavor fails instead (MDBX_TST_FLAVOR_SKIP in
+# The locking flavor a build must take, for the cells of tests/ci/config.json
+# that pin their flavor through it (those whose id starts with
+# `macos-lock-futex`; the linux-lock-* cells set MDBX_LOCKING itself): a
+# test that would skip for another flavor fails instead (MDBX_TST_FLAVOR_SKIP in
 # ut/test-env.h++). A green cell whose flavor units all skipped proves
 # nothing (tests/AGENTS.md, section 9).
 set(MDBX_TEST_EXPECT_LOCKING

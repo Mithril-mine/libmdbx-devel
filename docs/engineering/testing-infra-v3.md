@@ -10,7 +10,7 @@
 
 ## 1. Components
 
-- **Registry** — `tests/ci/config.json`, single source of truth: 193 build/test cells
+- **Registry** — `tests/ci/config.json`, single source of truth: 195 build/test cells
   (`id`, `runs-on`, `cmake` args incl. the `flag|value` pair form, `ctest`
   regex/exclude/runtime, `env`, optional `coverage`/`build_only`/`ndk`/`emulator`/
   `expected_sec`/`build_parallel`), profiles, and `common_prefixes` (12 entries).
@@ -19,18 +19,20 @@
   Every test-running cell carries an explicit `MDBX_CHECKING > 0` (the checked tier:
   `RelWithDebInfo` + `CHECKING=2` + `DEBUG=1`); the only exceptions are the designated
   Release cells with the debug fully off (the all-warnings gate, the old-image compat
-  cell, the arm pair, `macos-latest-release`, the ci-windows amalgamated job). The
-  `Debug` build type differs from the rest only on Windows with
+  cell, the arm pair, `macos-latest-release`, `macos-lock-futex-release`, the ci-windows
+  amalgamated job). The `Debug` build type differs from the rest only on Windows with
   `MDBX_WITHOUT_MSVC_CRT=OFF` (the CRT runtime choice) — elsewhere the checked tier
   trades optimization for speed and sets `CHECKING`/`DEBUG` explicitly. Runner policy:
   prefer the latest images (ubuntu-latest; a single ubuntu-24.04 compat cell, the
   `make dist` job keeps ubuntu-24.04). `MDBX_LOCKING` is fixed on Windows (a platform
   limitation), so the POSIX LOCKING flavor matrix is Linux-only; macOS carries
-  the futex (wait-on-address) flavor cell `macos-lock-futex` and its alloy-build
-  twin `macos-lock-futex-alloy` (the nightly). Both build with
-  `MDBX_TEST_EXPECT_LOCKING=6`: a unit of that flavor that would skip turns
-  into a failure, so the cell cannot be green without its flavor (a cell that
-  built another flavor fails every unit of the declared one).
+  the futex (wait-on-address) flavor cells: `macos-lock-futex` (in the gate and in the
+  nightly), its alloy-build twin `macos-lock-futex-alloy`, a Release build
+  `macos-lock-futex-release` and an Intel leg `macos-lock-futex-intel-relwithdebinfo`
+  (the last three in the nightly only). All four build with
+  `MDBX_TEST_EXPECT_LOCKING=6`: a unit of that flavor that would skip turns into a
+  failure, so the cell cannot be green without its flavor (a cell that built another
+  flavor fails every unit of the declared one).
 - **Two-tier change addressing** — `tests/ci/select-cells.py`: a diff touching any
   `common_prefixes` entry selects the change-addressed gate
   (`push-quick` ∪ `win-gate`, covering the full Windows axis matrix), otherwise
@@ -78,7 +80,7 @@
 | `win-arm64` | 24 | native ARM64-Windows cells |
 | `android-emulator` | 1 | emulator pilot |
 | `linux-nightly` | 12 | `ci-linux` schedule (+ the classic `make check` gate) |
-| `mac-nightly` | 5 | `ci-macos` schedule (incl. `macos-lock-futex` and `macos-lock-futex-alloy`) |
+| `mac-nightly` | 7 | `ci-macos` schedule (incl. the four `macos-lock-futex*` cells) |
 | `android-nightly` | 4 | `ci-android` schedule |
 
 `ci-windows` nightly runs the `win-gate` profile; the platform workflows also
