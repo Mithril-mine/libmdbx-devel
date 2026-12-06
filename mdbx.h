@@ -1597,7 +1597,11 @@ typedef enum MDBX_txn_flags {
   MDBX_TXN_RDONLY_PREPARE = uint32_t(MDBX_RDONLY) | uint32_t(MDBX_NOMEMINIT),
 #endif
 
-  /** Do not block when starting a write transaction. */
+  /** Do not block when starting a write transaction.
+   *
+   * With the \ref MDBX_LOCKING_FUTEX locking a pause of about 10
+   * milliseconds is possible: to confirm that a holder of another process
+   * is dead before taking its lock over. */
   MDBX_TXN_TRY = UINT32_C(0x10000000),
 
   /** Do not weakening durability for a transaction but using mode of the environment. */
@@ -2652,7 +2656,13 @@ typedef enum MDBX_option {
  *
  * \see MDBX_option_t
  * \see mdbx_env_get_option()
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success.
+ * \retval MDBX_BUSY     With the \ref MDBX_LOCKING_FUTEX locking only: for
+ *                       the options whose setting takes the write-transaction
+ *                       lock of an opened environment - those changed under
+ *                       the lock, and the two sync thresholds, whose new
+ *                       value triggers a sync - for the causes that
+ *                       \ref mdbx_txn_begin_ex() lists. */
 LIBMDBX_API int mdbx_env_set_option(MDBX_env *env, const MDBX_option_t option, uint64_t value);
 
 /** \brief Gets the value of extra runtime options from an environment.
@@ -2743,6 +2753,10 @@ LIBMDBX_API int mdbx_env_get_option(const MDBX_env *env, const MDBX_option_t opt
  *                            or the current process tries to open environment
  *                            more than once, or another process holds the
  *                            database file in the without-lck mode.
+ *                            With the \ref MDBX_LOCKING_FUTEX locking also for
+ *                            the causes that \ref mdbx_txn_begin_ex() lists:
+ *                            the cleanup of stale readers at a cooperative
+ *                            open waits for the lock of the reader table.
  * \retval MDBX_INCOMPATIBLE  Environment is already opened by another process,
  *                            but with different set of \ref MDBX_SAFE_NOSYNC,
  *                            \ref MDBX_UTTERLY_NOSYNC flags.
@@ -2893,7 +2907,11 @@ LIBMDBX_API int mdbx_env_deleteW(const wchar_t *pathname, MDBX_env_delete_mode_t
  *      transaction ousted before any data is copied is restarted instead.
  *      \see mdbx_txn_park()
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success,
+ *          some possible errors are:
+ * \retval MDBX_BUSY     With the \ref MDBX_LOCKING_FUTEX locking only: the
+ *                       copy starts a read transaction, for the causes
+ *                       that \ref mdbx_txn_begin_ex() lists. */
 LIBMDBX_API int mdbx_env_copy(MDBX_env *env, const char *dest, MDBX_copy_flags_t flags);
 
 /** \brief Copy an MDBX environment by given read transaction to the specified path, with options.
@@ -3000,7 +3018,11 @@ LIBMDBX_API int mdbx_txn_copy2pathnameW(MDBX_txn *txn, const wchar_t *dest, MDBX
  *                     already been opened for Write access.
  * \param [in] flags   Special options for this operation. \see mdbx_env_copy()
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success,
+ *          some possible errors are:
+ * \retval MDBX_BUSY     With the \ref MDBX_LOCKING_FUTEX locking only: the
+ *                       copy starts a read transaction, for the causes
+ *                       that \ref mdbx_txn_begin_ex() lists. */
 LIBMDBX_API int mdbx_env_copy2fd(MDBX_env *env, mdbx_filehandle_t fd, MDBX_copy_flags_t flags);
 
 /** \brief Copy an environment by given read transaction to the specified file descriptor, with options.
@@ -3063,7 +3085,12 @@ typedef struct MDBX_stat MDBX_stat;
  *                     the statistics will be copied.
  * \param [in] bytes   The size of \ref MDBX_stat.
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success,
+ *          some possible errors are:
+ * \retval MDBX_BUSY     With the \ref MDBX_LOCKING_FUTEX locking only, when
+ *                       `txn` is null: the call starts a read transaction,
+ *                       for the causes that
+ *                       \ref mdbx_txn_begin_ex() lists. */
 LIBMDBX_API int mdbx_env_stat_ex(const MDBX_env *env, const MDBX_txn *txn, MDBX_stat *stat, size_t bytes);
 
 /** \brief Return statistics about the MDBX environment.
@@ -3075,7 +3102,11 @@ LIBMDBX_API int mdbx_env_stat_ex(const MDBX_env *env, const MDBX_txn *txn, MDBX_
  *                    statistics will be copied.
  * \param [in] bytes   The size of \ref MDBX_stat.
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success,
+ *          some possible errors are:
+ * \retval MDBX_BUSY     With the \ref MDBX_LOCKING_FUTEX locking only: the
+ *                       call starts a read transaction, for the causes
+ *                       that \ref mdbx_txn_begin_ex() lists. */
 MDBX_DEPRECATED LIBMDBX_INLINE_API(int, mdbx_env_stat, (const MDBX_env *env, MDBX_stat *stat, size_t bytes)) {
   return mdbx_env_stat_ex(env, NULL, stat, bytes);
 }
@@ -3244,15 +3275,20 @@ MDBX_DEPRECATED LIBMDBX_INLINE_API(int, mdbx_env_info, (const MDBX_env *env, MDB
  *                      if at least one of the thresholds is reached.
  *
  * \param [in] nonblock Don't wait if write transaction
- *                      is running by other thread.
+ *                      is running by other thread; with the
+ *                      \ref MDBX_LOCKING_FUTEX locking a pause
+ *                      is possible (see \ref MDBX_TXN_TRY).
  *
  * \returns A non-zero error value on failure and \ref MDBX_RESULT_TRUE or 0 on
  *     success. The \ref MDBX_RESULT_TRUE means no data pending for flush
  *     to disk, and 0 otherwise. Some possible errors are:
  *
  * \retval MDBX_EACCES   The environment is read-only.
- * \retval MDBX_BUSY     The environment is used by other thread
- *                       and `nonblock=true`.
+ * \retval MDBX_BUSY     A write transaction is running by another thread and
+ *                       `nonblock=true`. With `nonblock=false` the call waits
+ *                       for it, and answers the same only with the
+ *                       \ref MDBX_LOCKING_FUTEX locking, for the causes that
+ *                       \ref mdbx_txn_begin_ex() lists.
  * \retval MDBX_EINVAL   An invalid parameter was specified.
  * \retval MDBX_EIO      An error occurred during the flushing/writing data
  *                       to a storage medium/disk. */
@@ -3300,7 +3336,13 @@ LIBMDBX_INLINE_API(int, mdbx_env_sync_poll, (MDBX_env * env)) { return mdbx_env_
  * \param [in] threshold   The size in bytes of summary changes when
  *                         a synchronous flush would be made.
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success,
+ *          some possible errors are:
+ * \retval MDBX_BUSY     With the \ref MDBX_LOCKING_FUTEX locking only: the
+ *                       new value triggers a sync outside a write
+ *                       transaction of the caller, which waits for the
+ *                       write-transaction lock - for the causes that
+ *                       \ref mdbx_txn_begin_ex() lists. */
 LIBMDBX_INLINE_API(int, mdbx_env_set_syncbytes, (MDBX_env * env, size_t threshold)) {
   return mdbx_env_set_option(env, MDBX_opt_sync_bytes, threshold);
 }
@@ -3359,7 +3401,13 @@ LIBMDBX_INLINE_API(int, mdbx_env_get_syncbytes, (const MDBX_env *env, size_t *th
  *                              a synchronous flush would be made since
  *                              the last unsteady commit.
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success,
+ *          some possible errors are:
+ * \retval MDBX_BUSY     With the \ref MDBX_LOCKING_FUTEX locking only: the
+ *                       new value triggers a sync outside a write
+ *                       transaction of the caller, which waits for the
+ *                       write-transaction lock - for the causes that
+ *                       \ref mdbx_txn_begin_ex() lists. */
 LIBMDBX_INLINE_API(int, mdbx_env_set_syncperiod, (MDBX_env * env, unsigned seconds_16dot16)) {
   return mdbx_env_set_option(env, MDBX_opt_sync_period, seconds_16dot16);
 }
@@ -3500,6 +3548,10 @@ LIBMDBX_INLINE_API(int, mdbx_env_close, (MDBX_env * env)) { return mdbx_env_clos
  *          some possible errors are:
  *
  * \retval MDBX_BUSY      The database was opened in \ref MDBX_EXCLUSIVE mode.
+ *                        With the \ref MDBX_LOCKING_FUTEX locking also for
+ *                        the causes that \ref mdbx_txn_begin_ex() lists: the
+ *                        cleanup of stale readers at the reopening waits for
+ *                        the lock of the reader table.
  *
  * \retval MDBX_EBADSIGN  If the signature of an object instance is corrupted,
  *                        as well as if \ref mdbx_env_resurrect_after_fork() is called simultaneously
@@ -3602,8 +3654,8 @@ LIBMDBX_API int mdbx_env_warmup(const MDBX_env *env, const MDBX_txn *txn, MDBX_w
  *
  * \note In contrast to LMDB, the MDBX serialize threads via mutex while
  * changing the flags. Therefore this function will be blocked while a write
- * transaction running by other thread, or \ref MDBX_BUSY will be returned if
- * function called within a write transaction.
+ * transaction running by other thread. A call from within a write
+ * transaction of the current thread takes no lock: the transaction holds it.
  *
  * \note For an environment with a lock file, a runtime change of the flags
  * defining the sync/durability mode is checked against the mode recorded
@@ -3631,7 +3683,13 @@ LIBMDBX_API int mdbx_env_warmup(const MDBX_env *env, const MDBX_txn *txn, MDBX_w
  * \retval MDBX_INCOMPATIBLE The requested change of the sync/durability mode
  *                          would create the mode mixing refused at
  *                          \ref mdbx_env_open(), while other processes
- *                          are working with the database. */
+ *                          are working with the database.
+ * \retval MDBX_BUSY     The wait for the write-transaction lock, which a
+ *                       write transaction of another thread held - in this
+ *                       process or in another one - ended without the lock:
+ *                       with the
+ *                       \ref MDBX_LOCKING_FUTEX locking only, for the causes
+ *                       that \ref mdbx_txn_begin_ex() lists. */
 LIBMDBX_API int mdbx_env_set_flags(MDBX_env *env, MDBX_env_flags_t flags, bool onoff);
 
 /** \brief Get environment flags.
@@ -3906,6 +3964,11 @@ LIBMDBX_API int mdbx_env_get_fd(const MDBX_env *env, mdbx_filehandle_t *fd);
  *                        once the transactions are closed, or close and reopen
  *                        the environment.
  * \retval MDBX_EACCESS   The environment opened in read-only.
+ * \retval MDBX_BUSY     With the \ref MDBX_LOCKING_FUTEX locking only: the
+ *                       call waits for the write-transaction lock while the
+ *                       calling thread owns no write transaction, and answers
+ *                       the same for the causes that \ref mdbx_txn_begin_ex()
+ *                       lists.
  * \retval MDBX_MAP_FULL  Specified size smaller than the space already
  *                        consumed by the environment.
  * \retval MDBX_TOO_LARGE Specified size is too large, i.e. too many pages for
@@ -4247,7 +4310,10 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API void *mdbx_env_get_userctx(const MDBX_env
  *                                             any write operations.
  *
  *                      - \ref MDBX_TXN_TRY    Do not block when starting
- *                                             a write transaction.
+ *                                             a write transaction; with the
+ *                                             \ref MDBX_LOCKING_FUTEX locking
+ *                                             a pause is possible (see the
+ *                                             flag).
  *
  *                      - \ref MDBX_SAFE_NOSYNC, \ref MDBX_NOMETASYNC.
  *                        Do not sync data to disk corresponding
@@ -4281,7 +4347,20 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API void *mdbx_env_get_userctx(const MDBX_env
  *                            See \ref mdbx_env_set_maxreaders().
  * \retval MDBX_ENOMEM        Out of memory.
  * \retval MDBX_BUSY          The write transaction is already started by the
- *                            current thread. */
+ *                            current thread. With the
+ *                            \ref MDBX_LOCKING_FUTEX locking, a transaction
+ *                            started without \ref MDBX_TXN_TRY - and every
+ *                            other call that returns the outcome of a wait
+ *                            for the write-transaction lock or for the lock
+ *                            of the reader table - answers the same when the
+ *                            liveness probe of the flavor fails three times
+ *                            in a row, or its wait primitive fails three
+ *                            times in a row and the last failure is a
+ *                            transient one (the host is short of memory) -
+ *                            for a read transaction as well, through the
+ *                            lock of the reader table.
+ *                            The environment is not failed by it, and every
+ *                            failure is logged. */
 LIBMDBX_API int mdbx_txn_begin_ex(MDBX_env *env, MDBX_txn *parent, MDBX_txn_flags_t flags, MDBX_txn **txn,
                                   void *context);
 
@@ -4315,7 +4394,10 @@ LIBMDBX_API int mdbx_txn_begin_ex(MDBX_env *env, MDBX_txn *parent, MDBX_txn_flag
  *                                           any write operations.
  *
  *                      - \ref MDBX_TXN_TRY  Do not block when starting
- *                                           a write transaction.
+ *                                           a write transaction; with the
+ *                                           \ref MDBX_LOCKING_FUTEX locking
+ *                                           a pause is possible (see the
+ *                                           flag).
  *
  *                      - \ref MDBX_SAFE_NOSYNC, \ref MDBX_NOMETASYNC.
  *                        Do not sync data to disk corresponding
@@ -4345,7 +4427,20 @@ LIBMDBX_API int mdbx_txn_begin_ex(MDBX_env *env, MDBX_txn *parent, MDBX_txn_flag
  *                            See \ref mdbx_env_set_maxreaders().
  * \retval MDBX_ENOMEM        Out of memory.
  * \retval MDBX_BUSY          The write transaction is already started by the
- *                            current thread. */
+ *                            current thread. With the
+ *                            \ref MDBX_LOCKING_FUTEX locking, a transaction
+ *                            started without \ref MDBX_TXN_TRY - and every
+ *                            other call that returns the outcome of a wait
+ *                            for the write-transaction lock or for the lock
+ *                            of the reader table - answers the same when the
+ *                            liveness probe of the flavor fails three times
+ *                            in a row, or its wait primitive fails three
+ *                            times in a row and the last failure is a
+ *                            transient one (the host is short of memory) -
+ *                            for a read transaction as well, through the
+ *                            lock of the reader table.
+ *                            The environment is not failed by it, and every
+ *                            failure is logged. */
 LIBMDBX_INLINE_API(int, mdbx_txn_begin, (MDBX_env * env, MDBX_txn *parent, MDBX_txn_flags_t flags, MDBX_txn **txn)) {
   return mdbx_txn_begin_ex(env, parent, flags, txn, NULL);
 }
@@ -4403,7 +4498,13 @@ LIBMDBX_INLINE_API(int, mdbx_txn_begin, (MDBX_env * env, MDBX_txn *parent, MDBX_
  * \retval MDBX_READERS_FULL  A read-only transaction was requested and
  *                            the reader lock table is full.
  *                            See \ref mdbx_env_set_maxreaders().
- * \retval MDBX_ENOMEM        Out of memory during creating new transaction. */
+ * \retval MDBX_ENOMEM        Out of memory during creating new transaction.
+ * \retval MDBX_BUSY     With the \ref MDBX_LOCKING_FUTEX locking only: when
+ *                       the handle pointed by `in_out_clone` is NULL, the new
+ *                       transaction takes a reader slot, which can wait for
+ *                       the lock of the reader table and fails with it for
+ *                       the causes that \ref mdbx_txn_begin_ex() lists.
+ */
 LIBMDBX_API int mdbx_txn_clone(const MDBX_txn *origin, MDBX_txn **in_out_clone, void *context);
 
 /** \brief Sets application information associated (a context pointer) with the transaction.
@@ -4762,6 +4863,11 @@ LIBMDBX_API int mdbx_txn_checkpoint(MDBX_txn *txn, MDBX_txn_flags_t weakening_du
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
  * \retval MDBX_EINVAL           Transaction handle is NULL.
+ * \retval MDBX_BUSY     With the \ref MDBX_LOCKING_FUTEX locking only: the
+ *                       changes are committed by then, and the start of the
+ *                       read transaction, which can wait for the lock of the
+ *                       reader table, fails with it for the causes that
+ *                       \ref mdbx_txn_begin_ex() lists; `*ptxn` is null then.
  *
  * \warning This function may be changed in future releases. */
 LIBMDBX_API int mdbx_txn_commit_embark_read(MDBX_txn **ptxn, MDBX_commit_latency *latency);
@@ -4802,7 +4908,8 @@ LIBMDBX_API int mdbx_txn_commit_embark_read(MDBX_txn **ptxn, MDBX_commit_latency
  *                                    but preserve it handle to be reused by \ref mdbx_txn_renew().
  *
  *                                  - \ref MDBX_TXN_TRY.
- *                                    Do not block when starting a write transaction.
+ *                                    Do not block when starting a write transaction; with the
+ *                                    \ref MDBX_LOCKING_FUTEX locking a pause is possible (see the flag).
  *
  *                                  - \ref MDBX_SAFE_NOSYNC, \ref MDBX_NOMETASYNC.
  *                                    Do not sync data to disk corresponding
@@ -4827,6 +4934,11 @@ LIBMDBX_API int mdbx_txn_commit_embark_read(MDBX_txn **ptxn, MDBX_commit_latency
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
  * \retval MDBX_EINVAL           Transaction handle is NULL.
+ * \retval MDBX_BUSY             The write transaction lock is held by another
+ *                               thread or process and \ref MDBX_TXN_TRY is
+ *                               given. With the \ref MDBX_LOCKING_FUTEX
+ *                               locking, without the flag as well, for the
+ *                               causes that \ref mdbx_txn_begin_ex() lists.
  *
  * \warning This function may be changed in future releases. */
 LIBMDBX_API int mdbx_txn_amend(MDBX_txn *read_txn, MDBX_txn **ptr_write_txn, MDBX_txn_flags_t flags, void *context);
@@ -7473,7 +7585,12 @@ LIBMDBX_API int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func
  * \param [out] dead   Number of stale slots that were cleared.
  *
  * \returns A non-zero error value on failure and 0 on success,
- * or \ref MDBX_RESULT_TRUE if a dead reader(s) found or mutex was recovered. */
+ * or \ref MDBX_RESULT_TRUE if a dead reader(s) found or mutex was recovered.
+ * \retval MDBX_BUSY     With the \ref MDBX_LOCKING_FUTEX locking only: a
+ *                       stale slot was found, and the wait for the lock of
+ *                       the reader table, which its cleanup takes, answers
+ *                       the same for the causes that \ref mdbx_txn_begin_ex()
+ *                       lists. */
 LIBMDBX_API int mdbx_reader_check(MDBX_env *env, int *dead);
 
 /** \brief Returns a lag of the reading for the given transaction.
@@ -7509,7 +7626,12 @@ MDBX_DEPRECATED LIBMDBX_API int mdbx_txn_straggler(const MDBX_txn *txn, int *per
  * \param [in] env   An environment handle returned by \ref mdbx_env_create().
  *
  * \returns A non-zero error value on failure and 0 on success,
- * or \ref MDBX_RESULT_TRUE if thread is already registered. */
+ * or \ref MDBX_RESULT_TRUE if thread is already registered.
+ * \retval MDBX_BUSY     With the \ref MDBX_LOCKING_FUTEX locking only: the call
+ *                       can wait for the lock of the reader table, and fails
+ *                       with it for the causes that
+ *                       \ref mdbx_txn_begin_ex() lists.
+ */
 LIBMDBX_API int mdbx_thread_register(const MDBX_env *env);
 
 /** \brief Unregisters the current thread as a reader for the environment.
@@ -7566,8 +7688,9 @@ LIBMDBX_API int mdbx_thread_unregister(const MDBX_env *env);
  * otherwise:
  *  - on POSIX.1-2001/2008 systems the recursive acquisition of the write
  *    transaction lock fails safely with \ref MDBX_EDEADLK error;
- *  - on POSIX.1-1988/SysV systems with semaphore-based locking such a call
- *    hangs waiting for itself;
+ *  - on POSIX.1-1988/SysV systems with semaphore-based locking, and with
+ *    the \ref MDBX_LOCKING_FUTEX flavor, such a call hangs waiting for
+ *    itself;
  *  - on Windows the recursive acquisition likely succeeds and results in
  *    a re-entrant entry into libmdbx.
  *
@@ -7670,7 +7793,19 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API MDBX_hsr_func mdbx_env_get_hsr(const MDBX
  * \param [in] env        An environment handle returned by \ref mdbx_env_create().
  * \param [in] dont_wait  Don't wait if write transaction is running by other
  *                        thread, i.e. return \ref MDBX_BUSY instead of waiting.
- * \returns A non-zero error value on failure and 0 on success. */
+ *                        With the \ref MDBX_LOCKING_FUTEX locking a pause is
+ *                        possible (see \ref MDBX_TXN_TRY).
+ * \returns A non-zero error value on failure and 0 on success.
+ * \retval MDBX_BUSY     The write-transaction lock is held and `dont_wait`
+ *                       is true. With the \ref MDBX_LOCKING_FUTEX locking,
+ *                       a call with `dont_wait=false` answers the same for
+ *                       the causes that \ref mdbx_txn_begin_ex() lists.
+ * \note A thread that runs a write transaction of the environment must not
+ *       call this function with `dont_wait=false`: on POSIX.1-2001/2008
+ *       systems the call fails safely with \ref MDBX_EDEADLK; on
+ *       POSIX.1-1988/SysV systems with semaphore-based locking, and with
+ *       \ref MDBX_LOCKING_FUTEX, it hangs waiting for itself; on Windows it
+ *       likely succeeds and results in a re-entrant entry into libmdbx. */
 LIBMDBX_API int mdbx_txn_lock(MDBX_env *env, bool dont_wait);
 
 /** \brief Releases write-transaction lock.
@@ -8155,7 +8290,14 @@ typedef struct MDBX_chk_callbacks {
  * \param [in] verbosity  The required level of detail of information about the progress and results of the checking.
  * \param [in] timeout_seconds_16dot16  The duration limit for performing the check in 1/65536 fractions of a second,
  *                                      either 0 means no limit.
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success,
+ *          some possible errors are:
+ * \retval MDBX_BUSY     With the \ref MDBX_LOCKING_FUTEX locking only: the
+ *                       check starts a read transaction, and with
+ *                       \ref MDBX_CHK_READWRITE on a writable, non-exclusive
+ *                       environment it also takes the write-transaction lock
+ *                       by a blocking call of its own - for the causes that
+ *                       \ref mdbx_txn_begin_ex() lists. */
 LIBMDBX_API int mdbx_env_chk(MDBX_env *env, const MDBX_chk_callbacks_t *cb, MDBX_chk_context_t *ctx,
                              const MDBX_chk_flags_t flags, MDBX_chk_severity_t verbosity,
                              unsigned timeout_seconds_16dot16);
@@ -8501,6 +8643,11 @@ typedef int (*MDBX_defrag_notify_func)(void *ctx, const MDBX_defrag_result_t *pr
  * \retval MDBX_EINVAL          An invalid parameter was specified.
  * \retval MDBX_LAGGARD_READER  One or more readers use old MVCC-snapshots of data and thus
  *                              do not allow defragmentation to be completed.
+ * \retval MDBX_BUSY            With the \ref MDBX_LOCKING_FUTEX locking only: when
+ *                              the caller has no write transaction, the call
+ *                              starts one, and its start waits for the
+ *                              write-transaction lock, which answers the same
+ *                              for the causes that \ref mdbx_txn_begin_ex() lists.
  * \retval MDBX_RESULT_TRUE     It was not possible to complete defragmentation or achieve the goals
  *                              specified by the parameters due to the given limits or other obstacles,
  *                              that can be knew from the \ref MDBX_defrag_result_t structure. */

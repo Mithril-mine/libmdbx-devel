@@ -317,12 +317,22 @@ Two build-time optimisations keep the ~120 single-TU gtest binaries cheap to bui
   `ut_apply_pch()` macro inside `add_gtest()`). Saves ~1 s per TU. Notes:
   - Gated on CMake ≥ 3.16 (`REUSE_FROM`); on older CMake `ut_apply_pch()` is a
     no-op, so the project's 3.12 minimum is untouched and call sites need no branch.
-  - `REUSE_FROM` only reuses the PCH when the compile flags match the anchor, so
+  - GCC validates a reused PCH against the compile options of the consumer, so
     the anchor mirrors the gtest targets' standard, include dirs and `-fPIE`
     (`POSITION_INDEPENDENT_CODE OFF` + explicit `-fPIE`, because a static library
     would default to `-fPIC` and GCC rejects a PIC/PIE-mismatched PCH under
-    `-Werror`). A target with extra flags (the `MDBX_PROBES` ones) simply falls
-    back to a normal compile — clean, no `-Winvalid-pch` error.
+    `-Werror`).
+  - Compile definitions are not compared at all, and the compilers part ways there
+    (the GCC manual, *Precompiled Headers*; the record of `MDBX_GCOV_FLUSH` in
+    `cmake/compiler.cmake`). Clang keeps the PCH of a consumer that carries a
+    definition the anchor lacks and replays that `-D` after the macros of the
+    headers inside the PCH. GCC refuses the PCH when the definition affects it —
+    "not used because `X' is defined", an error under `-Werror` — and keeps it when
+    no header of the PCH refers to it (the per-target `MDBX_PROBES` ones). So a
+    definition that a header of the PCH branches on is given to the anchor as well
+    (`MDBX_TEST_EXPECT_LOCKING`, the expected locking flavor of the dedicated
+    cells), or no consumer that carries it can reuse the PCH: GCC refuses it, and
+    Clang fails the build on the redefinition of the header's fallback define.
   - `mdbx.h` / `mdbx.h++` **are** in the PCH: since the issue #519 stage
     reworks no test includes the library internals — the white-box access
     goes through the testing API (`tests/api.{h,c}`), so the macro collisions

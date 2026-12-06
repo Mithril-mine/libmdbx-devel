@@ -22,6 +22,21 @@
 - `tests/support/env-guard.h++` — the `env_files_guard` RAII helper and the
   `env_handle_guard` / `txn_handle_guard` scoped-ownership helpers (see the
   "Test hygiene & cleanup" section below).
+- `tests/support/sigpipe-guard.h++` — the `sigpipe_guard` RAII helper of a test
+  that commands a child through a pipe (POSIX only): a child gone before its
+  command fails the write instead of killing the test binary.
+- `tests/support/exit-code.h++` — the `waited_exit_code()` helper of a test
+  that forks a child (POSIX only): the child's `_exit()` code, or -1 on a wait
+  error or an abnormal termination; `mdbx_tst::waited_status()` for a test
+  that asks how the child died; and `mdbx_tst::child_guard`, which kills and
+  reaps the child on an exit path that did not wait for it.
+- `tests/support/fd-guard.h++` — the `mdbx_tst::fd_guard` and
+  `mdbx_tst::pipes_guard<N>` RAII owners of a test's own descriptor and
+  pipes, and the `mdbx_tst::xwrite()`/`mdbx_tst::xread()` I/O through them,
+  restarted on EINTR (POSIX only).
+- `tests/support/thread-guard.h++` — the `mdbx_tst::thread_releaser` RAII
+  helper of a test that starts a thread of its own: joins it on every exit
+  path.
 - [`tests/test-timeouts.cmake`](test-timeouts.cmake) — the per-test CTest
   `TIMEOUT` registry (see the "Test timeouts" section below).
 - `tests/ut/tools/cleanup-tool.c++` — `te_cleanup_tool`: FIXTURES_CLEANUP
@@ -442,6 +457,20 @@ skipped the unit is not evidence. Registered does not mean executed.
   untested.
 - **A skip must explain itself**: `GTEST_SKIP()` with the reason and the
   condition; a silent `return` on an unmet precondition is forbidden.
+- **A unit specific to one locking flavor skips through
+  `MDBX_TST_FLAVOR_SKIP(required, reason)`** (`required` is the
+  `MDBX_TST_LOCKING_*` value the unit needs) whenever it skips for the
+  flavor's sake, never through a bare `GTEST_SKIP()`: a cell built with
+  `MDBX_TEST_EXPECT_LOCKING=<value>` (the dedicated flavor cells of
+  `tests/ci/config.json`) turns a skip of the very flavor it declares into a
+  failure that ends the test, so a green cell proves that its flavor ran; the
+  units of the other flavors skip there as usual. A unit of several flavors
+  keeps its bare `GTEST_SKIP()` and enumerates the flavors it cannot work in,
+  so that a new flavor runs it; when the subject of the unit is a property
+  that only some flavors have (the recovery of a dead owner, for one), the
+  list may name the flavors that have it instead - then a new flavor is
+  skipped with the reason until its author extends it
+  (`killed-writer-recovery-gh0328` keeps that form, `crash-storm` the first).
 - **Green is not evidence by itself**: a new test must be shown to fail on
   the unfixed code (red before green), and the PR body says which leg
   proves it — a 64-bit host proves the 64-bit leg only, the 32-bit leg is
@@ -601,6 +630,18 @@ it is extended and refactored as part of that work, not postponed.
   files are deleted), `release()` for the successful closes that are part
   of the test's own assertions. Never hand-roll `mdbx_env_delete()` calls
   or trailing closes.
+- **Descriptors, pipes, threads and children**
+  ([tests/support/fd-guard.h++](support/fd-guard.h++),
+  [tests/support/thread-guard.h++](support/thread-guard.h++),
+  [tests/support/exit-code.h++](support/exit-code.h++); POSIX only):
+  `mdbx_tst::fd_guard` for a descriptor, `mdbx_tst::pipes_guard<N>` for the
+  pipes a test commands a child through (an end given away or closed by the
+  test is dropped by `mdbx_tst::drop_fd()`, the rest is closed on every exit
+  path), `mdbx_tst::xwrite()`/`mdbx_tst::xread()` for the bytes through them
+  (one call, restarted on EINTR), `mdbx_tst::thread_releaser` to join the
+  threads of a choreography on every exit path, and `mdbx_tst::child_guard`
+  to kill and reap a forked child when the test leaves before its normal
+  exit.
 - **Runtime budget and timeouts** ([tests/support/timeout-skip.h++](support/timeout-skip.h++),
   [tests/ut/test-env.h++](ut/test-env.h++)):
   `MDBX_TST_TIMEOUT_SKIP()` (or the explicit
@@ -634,10 +675,13 @@ it is extended and refactored as part of that work, not postponed.
 - **The scoped test environment** ([tests/support/scoped-env.h++](support/scoped-env.h++)):
   `mdbx_tst::scoped_env` is the RAII owner of a test database environment
   (the create/maxdbs/geometry/open sequence and the guaranteed close -
-  the ~115-unit boilerplate it removes). It has nothing to do with
-  process-global environment variables: their set/restore follows the
-  same RAII rule as every process-global state (§2), with
-  `mdbx_tst_setenv()`/`mdbx_tst_unsetenv()` as the helpers.
+  the ~115-unit boilerplate it removes; `close()` for an explicit close
+  whose result the test checks - the twin of `scoped_txn::commit()` - and
+  `release()` to leave the handle open on purpose, as the handle guards'
+  `release()` does). It has nothing to do with process-global environment
+  variables: their set/restore follows the same RAII rule as every
+  process-global state (§2), with `mdbx_tst_setenv()`/`mdbx_tst_unsetenv()`
+  as the helpers.
 - **Build machinery** (the helpers of [cmake/testing.cmake](../cmake/testing.cmake)):
   `add_gtest()`/`add_ut()`, `add_gtest_merged()`/`add_gtest_unit()` (the
   merged clusters and the per-suite CTest entries, issue #656), the
