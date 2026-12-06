@@ -810,6 +810,8 @@ cmake_dependent_option(
 add_option(MDBX TXN_CHECKOWNER "Checking transaction matches the calling thread inside libmdbx's API" ON)
 add_option(MDBX ENV_CHECKPID "Checking PID inside libmdbx's API against reuse DB environment after the fork()" AUTO)
 mark_as_advanced(MDBX_ENV_CHECKPID)
+add_option(MDBX ARCH_TSO "The target architecture provides the TSO memory model (x86/SPARC), so the preliminary write of the meta-page is not needed" AUTO)
+mark_as_advanced(MDBX_ARCH_TSO)
 if(${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
   add_option(MDBX DISABLE_GNU_SOURCE "Don't use GNU/Linux libc extensions" OFF)
   mark_as_advanced(MDBX_DISABLE_GNU_SOURCE)

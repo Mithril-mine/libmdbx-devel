@@ -44,6 +44,10 @@
 #ifndef MDBX_ENV_CHECKPID_AUTO
 #cmakedefine01 MDBX_ENV_CHECKPID
 #endif
+#cmakedefine MDBX_ARCH_TSO_AUTO
+#ifndef MDBX_ARCH_TSO_AUTO
+#cmakedefine01 MDBX_ARCH_TSO
+#endif
 #cmakedefine MDBX_LOCKING_AUTO
 #ifndef MDBX_LOCKING_AUTO
 #cmakedefine MDBX_LOCKING @MDBX_LOCKING@
