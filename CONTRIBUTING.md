@@ -243,10 +243,11 @@ Follow Conventional Commits:
 feat: add batch cursor API
 
 Description: implement a new batch-oriented cursor interface for improved throughput.
-Closes #123
+Closes https://github.com/Mithril-mine/libmdbx-devel/issues/123
 ```
 
-Format: `<type>: <short summary>` + blank line + detailed description + `Closes #<number>`.
+Format: `<type>: <short summary>` + blank line + detailed description + `Closes <the issue's full URL>`.
+An issue is named by its full link, never by a bare number: a full link stays a link wherever the message is read.
 
 Types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `cmake`.
 
