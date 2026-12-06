@@ -471,8 +471,15 @@ __hot static int scan_continue(MDBX_cursor *mc, MDBX_predicate_func predicate, v
       if (rc != MDBX_RESULT_FALSE)
         return rc;
       rc = outer_next(mc, key, value, turn_op);
-      if (unlikely(rc != MDBX_SUCCESS))
+      if (unlikely(rc != MDBX_SUCCESS)) {
+        /* The z_eof_hard flag of a failed next-op is internal state and must not be exposed to outer code,
+         * exactly as cursor_ops() and mdbx_cursor_bunch_delete() clear it: the cursor stays positioned on
+         * the last element, but with the flag the subsequent mdbx_cursor_del() refused with MDBX_ENODATA
+         * and MDBX_PREV returned the last record again (issue #707). */
+        eof_hard_clear(mc);
+        eof_hard_clear(&((cursor_couple_t *)mc)->inner.cursor);
         return (rc == MDBX_NOTFOUND || rc == MDBX_ENODATA) ? MDBX_RESULT_FALSE : rc;
+      }
     }
 
   case MDBX_PREV:
