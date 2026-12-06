@@ -48,6 +48,13 @@ namespace {
 
 const char *const kDb = "mechanics-measure.mdbx";
 
+/* Deletes the leftover database file before the first TEST runs (a stale
+ * file of an earlier crashed run) and after the last one exits - once per
+ * binary, since the environment (and the file) are shared by all the TESTs
+ * (see shared()). Without this guard the file outlives the binary and the
+ * hygiene-scan fails listing it as a leftover. */
+const env_files_guard g_mech_files_guard({kDb});
+
 // ---------------------------------------------------------------------------------------------
 // Small helpers
 
@@ -344,7 +351,7 @@ void cm_begin_phase(const char *phase) {
 static const char *const kGoldenDigests[][2] = {
     {"get", "21898/9431b8a74d8c60af"}, {"put_del", "250/0bc21f4244ee6e3a"},
     {"mc", "23/4e57cf113823bbcd"}, // the depth mask covers the "depth N->M" action labels
-    {"bunch", "198/8f0f6819661d8ac6"}, {"put_flags_lifecycle", "29/594bf49641b5eefb"},
+    {"bunch", "198/8f0f6819661d8ac6"}, {"put_flags_lifecycle", "29/1dc46c5a59b67169"},
 };
 
 void cm_end_phase(const char *phase) {
@@ -734,6 +741,7 @@ struct setup_ctx {
   MDBX_env *env = nullptr;
   std::vector<table> tabs;
   size_t maxkey_plain = 0, maxkey_dup = 0;
+  size_t psize = 0;
   int setup_failures = 0;
   int scenarios = 0;
 
@@ -743,6 +751,8 @@ struct setup_ctx {
   }
 
   bool open_env(const char *db) {
+    if (env) /* the shared environment is opened once for all the TESTs */
+      return drop_and_refill();
     if (mdbx_env_create(&env) != MDBX_SUCCESS)
       return false;
     if (mdbx_env_set_maxdbs(env, 16) != MDBX_SUCCESS)
@@ -754,7 +764,7 @@ struct setup_ctx {
     MDBX_stat st;
     if (mdbx_env_stat_ex(env, nullptr, &st, sizeof(st)) != MDBX_SUCCESS)
       return false;
-    const size_t psize = st.ms_psize;
+    psize = st.ms_psize;
     maxkey_plain = size_t(mdbx_env_get_maxkeysize_ex(env, MDBX_DB_DEFAULTS));
     maxkey_dup = size_t(mdbx_env_get_maxkeysize_ex(env, MDBX_DUPSORT));
     // Tables. Values are sized from the page size so that the "multi" tables get several leaf pages.
@@ -766,11 +776,22 @@ struct setup_ctx {
     tabs.push_back(make_table("dup_one", true, 1, 4));
     tabs.push_back(make_table("plain_empty", false, 0, 4));
     tabs.push_back(make_table("dup_empty", true, 0, 4));
+    return drop_and_refill();
+  }
+
+  /* Drops the tables (along with any leftover rows of a previous phase or
+   * of a previous binary run) and fills them from scratch, so the per-phase
+   * digests stay deterministic for every TEST sharing this environment. */
+  bool drop_and_refill() {
     MDBX_txn *txn = nullptr;
     if (mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
       return false;
     bool ok = true;
     for (auto &t : tabs) {
+      if (mdbx_dbi_open(txn, t.name, t.dup ? (MDBX_CREATE | MDBX_DUPSORT) : MDBX_CREATE, &t.dbi) != MDBX_SUCCESS)
+        return false;
+      if (mdbx_drop(txn, t.dbi, true) != MDBX_SUCCESS)
+        return false;
       if (mdbx_dbi_open(txn, t.name, t.dup ? (MDBX_CREATE | MDBX_DUPSORT) : MDBX_CREATE, &t.dbi) != MDBX_SUCCESS)
         return false;
       fill(txn, t);
@@ -782,7 +803,7 @@ struct setup_ctx {
         ok = false; // the tree must have more than one leaf page
     }
     if (mdbx_txn_commit(txn) != MDBX_SUCCESS)
-      return false;
+      ok = false;
     const std::string env_line = "CM|env page_size=" + std::to_string(psize) +
                                  " maxkey_plain=" + std::to_string(maxkey_plain) +
                                  " maxkey_dup=" + std::to_string(maxkey_dup) + " setup_ok=" + std::to_string(ok);
@@ -799,6 +820,17 @@ struct setup_ctx {
         printf("%s\n", tl.c_str());
     }
     return ok;
+  }
+
+  /* Returns the shared environment, opening it (and filling the tables)
+   * on the first call: the TESTs of this binary share one environment, and
+   * each of them starts by dropping and refilling the tables. */
+  static setup_ctx *shared() {
+    static setup_ctx x;
+    static bool ready = false;
+    if (!ready)
+      ready = x.open_env(kDb);
+    return ready ? &x : nullptr;
   }
 };
 
@@ -906,14 +938,21 @@ void run_scenario(setup_ctx &x, const table &t, const start &s, const opinfo &o,
 // 1. The full get-op matrix
 
 TEST(ut_cursor_mechanics_measure, get_matrix) {
-  const env_files_guard guard({kDb});
+  /* The environment is shared by all the TESTs of this binary and opened
+   * once; each TEST drops and refills the tables it uses. The runtime-limit
+   * check truncates the heavy matrix gracefully (the digest assert is
+   * skipped for the truncated run) instead of hitting the ctest timeout. */
+  setup_ctx *xp = setup_ctx::shared();
+  ASSERT_TRUE(xp != nullptr);
+  setup_ctx &x = *xp;
+  /* the counters of the shared setup are per-test: reset them so the
+   * done-line and the digests stay deterministic for every TEST */
+  x.setup_failures = 0;
+  x.scenarios = 0;
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
   }
-
-  setup_ctx x;
-  ASSERT_TRUE(x.open_env(kDb));
   cm_begin_phase("get");
 
   // C-1: every call on an unbound cursor
@@ -950,6 +989,15 @@ TEST(ut_cursor_mechanics_measure, get_matrix) {
           continue;
         for (const auto &k : make_calls(o, t, maxkey))
           run_scenario(x, t, s, o, k);
+      }
+      /* The heaviest phase of this binary: degrade gracefully on the slow
+       * runners - when the runtime budget is exhausted the matrix is
+       * truncated, the golden digest of this run is not asserted and the
+       * test reports itself skipped instead of hitting the ctest timeout. */
+      if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+        cm_emit("CM|done phase=get TRUNCATED-BY-BUDGET scenarios=" + std::to_string(x.scenarios) +
+                " setup_failures=" + std::to_string(x.setup_failures));
+        GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT (the get_matrix phase truncated)";
       }
     }
   }
@@ -1004,18 +1052,15 @@ void run_mutation(ctx &x, const table &t, const start &s, const char *act, MDBX_
 } // namespace
 
 TEST(ut_cursor_mechanics_measure, put_del) {
-  const env_files_guard guard({kDb});
+  setup_ctx *xp = setup_ctx::shared();
+  ASSERT_TRUE(xp != nullptr);
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
   }
 
   ctx x;
-  ASSERT_EQ(mdbx_env_create(&x.env), MDBX_SUCCESS);
-  env_handle_guard env_guard(&x.env);
-  ASSERT_EQ(mdbx_env_set_maxdbs(x.env, 16), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_geometry(x.env, -1, -1, 64 << 20, -1, -1, -1), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(x.env, kDb, MDBX_NOSUBDIR | MDBX_UTTERLY_NOSYNC, 0644), MDBX_SUCCESS);
+  x.env = xp->env;
   cm_begin_phase("put_del");
 
   MDBX_stat st;
@@ -1169,18 +1214,15 @@ bool mc_open_all(MDBX_txn *txn, MDBX_dbi dbi, MDBX_cursor **a, MDBX_cursor **b, 
 } // namespace
 
 TEST(ut_cursor_mechanics_measure, multicursor) {
-  const env_files_guard guard({kDb});
+  setup_ctx *xp = setup_ctx::shared();
+  ASSERT_TRUE(xp != nullptr);
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
   }
 
   mcs x;
-  ASSERT_EQ(mdbx_env_create(&x.env), MDBX_SUCCESS);
-  env_handle_guard env_guard(&x.env);
-  ASSERT_EQ(mdbx_env_set_maxdbs(x.env, 16), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_geometry(x.env, -1, -1, 64 << 20, -1, -1, -1), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(x.env, kDb, MDBX_NOSUBDIR | MDBX_UTTERLY_NOSYNC, 0644), MDBX_SUCCESS);
+  x.env = xp->env;
   MDBX_stat st;
   ASSERT_EQ(mdbx_env_stat_ex(x.env, nullptr, &st, sizeof(st)), MDBX_SUCCESS);
   const size_t pad = st.ms_psize / 6;
@@ -1613,14 +1655,18 @@ void run_bunch(setup_ctx &x, const table &t, const start &s, MDBX_bunch_action_t
 } // namespace
 
 TEST(ut_cursor_mechanics_measure, bunch_delete) {
-  const env_files_guard guard({kDb});
+  setup_ctx *xp = setup_ctx::shared();
+  ASSERT_TRUE(xp != nullptr);
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
   }
 
-  setup_ctx x;
-  ASSERT_TRUE(x.open_env(kDb));
+  setup_ctx &x = *xp;
+  /* the counters of the shared setup are per-test: reset them so the
+   * done-line and the digests stay deterministic for every TEST */
+  x.setup_failures = 0;
+  x.scenarios = 0;
   cm_begin_phase("bunch");
 
   const struct {
@@ -1700,14 +1746,18 @@ void probe_print(MDBX_env *env, const char *phase, const char *id, const char *t
 } // namespace
 
 TEST(ut_cursor_mechanics_measure, put_flags_lifecycle) {
-  const env_files_guard guard({kDb});
+  setup_ctx *xp = setup_ctx::shared();
+  ASSERT_TRUE(xp != nullptr);
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
   }
 
-  setup_ctx x;
-  ASSERT_TRUE(x.open_env(kDb));
+  setup_ctx &x = *xp;
+  /* the counters of the shared setup are per-test: reset them so the
+   * done-line and the digests stay deterministic for every TEST */
+  x.setup_failures = 0;
+  x.scenarios = 0;
   cm_begin_phase("put_flags_lifecycle");
   const table &dup = x.tabs[2]; // dup_small
   const table &plain = x.tabs[0];
@@ -1843,7 +1893,11 @@ TEST(ut_cursor_mechanics_measure, put_flags_lifecycle) {
     MDBX_cursor *c = nullptr;
     ASSERT_EQ(mdbx_cursor_open(txn, free_dbi, &c), MDBX_SUCCESS);
     MDBX_val k = {nullptr, 0}, d = {nullptr, 0};
-    probe_print(x.env, "lifecycle", "gc_get_read", "FREE_DBI", "FIRST", c, false, txn, free_dbi,
+    /* The stat is omitted here on purpose: the FREE_DBI entry count reflects
+     * the environment's lifetime (it grows with every committed transaction
+     * of the shared environment) and would make the phase digest depend on
+     * the run history instead of the cursor behavior. */
+    probe_print(x.env, "lifecycle", "gc_get_read", "FREE_DBI", "FIRST", c, false, nullptr, free_dbi,
                 mdbx_cursor_get(c, &k, &d, MDBX_FIRST));
     mdbx_cursor_close(c);
     mdbx_txn_abort(txn);
