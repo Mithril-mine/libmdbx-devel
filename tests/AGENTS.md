@@ -228,6 +228,22 @@ cell's.
   (`GTEST_RUNTIME_LIMIT`, see `tests/ci/run-cell.py`): the soft limit bounds
   how deep a gtest binary digs within a run, the hard timeout kills a
   runaway binary regardless.
+- **The soft deadline only works when it is configured — every TEST of a
+  heavy or long-running binary must carry the runtime-limit preamble**:
+  `MDBX_TST_TIMEOUT_SKIP()` (or the explicit
+  `if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) { GTEST_SKIP() << ...; }` shape)
+  at the very top of the `TEST()` body, and the registering CMakeLists
+  must export `GTEST_RUNTIME_LIMIT` for that test (a fraction of the
+  scaled ctest `TIMEOUT`, e.g. 3/4 — see the `mechanics-measure`
+  registration in `tests/CMakeLists.txt`). The guards without a
+  configured limit are dead letters: `ci_runtime_limiter.is_timeout()`
+  stays false forever, the binary runs unbounded and is killed by the
+  hard timeout anyway (the windows cell killed `mechanics-measure` at
+  120s exactly this way). A budget-exhausted run degrades to
+  `SKIPPED by RUNTIME_LIMIT` states and keeps the cell green; the heavy
+  phases may also truncate mid-matrix into a skipped state (the digest
+  assertion is then not made for that truncated run - the full golden
+  check runs on the faster cells).
 - **In-test wall-clock budgets follow the same scheme**: every
   `alarm()` watchdog, spin/deadline and transaction-count cap inside a test
   is calibrated for the reference configuration and must scale by the same
