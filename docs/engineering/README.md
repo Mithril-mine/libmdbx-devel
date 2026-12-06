@@ -150,3 +150,8 @@ Common entry points in the code:
 When the repository changes significantly (new modules, moved subsystems, changed build
 targets), update the corresponding document. Keep the top-level map and the `src/`
 classification in [`structure.md`](structure.md) in sync with the actual tree.
+
+Each mandatory-context document also lists its *known gaps*
+([AGENTS.md](../../AGENTS.md) §10): a gap is closed by the work that met it (§8.7)
+and by the background round (§15), which follows the `documentation` profile
+([skills/profiles/documentation/SKILL.md](../../skills/profiles/documentation/SKILL.md)).
