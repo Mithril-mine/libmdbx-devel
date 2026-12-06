@@ -20,6 +20,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
+#include <vector>
 
 // Regression test for https://github.com/Mithril-mine/libmdbx/issues/378
 //
@@ -364,4 +366,142 @@ TEST(dupsort_seek_value_gh0378, gh0695_multi_value_iteration) {
   run_leg("dupsort multi: SET_KEY, scan(GET_CURRENT, NEXT_DUP)", env, dbi, false, MDBX_SET_KEY, MDBX_NEXT_DUP, 3);
 
   EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+}
+
+/* ------------------------------------------------------------------------ */
+/* The gh0707 scenario: mdbx_cursor_scan() with the MDBX_NEXT turn op leaves
+ * the cursor past the tail with the internal z_eof_hard flag still set,
+ * while a mdbx_cursor_get() loop with the same op ends on the same position
+ * without the flag. A subsequent mdbx_cursor_del() then failed with
+ * MDBX_ENODATA (the get loop deletes the last record) and MDBX_PREV
+ * returned the last record again instead of the one before it, so code that
+ * replaces a get loop with a scan saw different results from the next cursor
+ * op. The PREV turn ops carry no such past-the-head state and were never
+ * affected. */
+
+namespace gh0707 {
+
+constexpr const char *const kScanEofDbPath = "scan_eof_gh0707.mdbx";
+
+struct op_result {
+  int rc = 0;
+  char key = 0; /* the key byte the cursor reports, 0 when the op returned no record */
+};
+
+bool operator==(const op_result &a, const op_result &b) { return a.rc == b.rc && a.key == b.key; }
+
+int never_stopping_predicate(void *context, MDBX_val *key, MDBX_val *value, void *arg) noexcept {
+  (void)context;
+  (void)key;
+  (void)value;
+  (void)arg;
+  return MDBX_RESULT_FALSE;
+}
+
+/* One op of an "after" sequence, by the issue's single-letter code. */
+op_result run_after_op(MDBX_cursor *cursor, char op) {
+  MDBX_val key, value;
+  op_result r;
+  switch (op) {
+  case 'P':
+    r.rc = mdbx_cursor_get(cursor, &key, &value, MDBX_PREV);
+    break;
+  case 'N':
+    r.rc = mdbx_cursor_get(cursor, &key, &value, MDBX_NEXT);
+    break;
+  case 'C':
+    r.rc = mdbx_cursor_get(cursor, &key, &value, MDBX_GET_CURRENT);
+    break;
+  default:
+    r.rc = mdbx_cursor_del(cursor, MDBX_CURRENT);
+    return r; /* a deletion reports no record */
+  }
+  if (r.rc == MDBX_SUCCESS && key.iov_len == 1)
+    r.key = static_cast<const char *>(key.iov_base)[0];
+  return r;
+}
+
+/* Moves the cursor to the end of the table (a mdbx_cursor_get() loop or
+ * mdbx_cursor_scan() with a never-stopping predicate, as in the issue's two
+ * columns), runs the "after" sequence, returns the op results. */
+std::vector<op_result> run_leg(MDBX_env *env, MDBX_dbi dbi, bool use_scan, const std::vector<char> &after) {
+  MDBX_txn *txn = nullptr;
+  MDBX_cursor *cursor = nullptr;
+  MDBX_val key, value;
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
+  if (use_scan) {
+    EXPECT_EQ(MDBX_RESULT_FALSE,
+              mdbx_cursor_scan(cursor, never_stopping_predicate, nullptr, MDBX_FIRST, MDBX_NEXT, nullptr));
+  } else {
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &key, &value, MDBX_FIRST));
+    int rc;
+    while ((rc = mdbx_cursor_get(cursor, &key, &value, MDBX_NEXT)) == MDBX_SUCCESS) {
+    }
+    EXPECT_EQ(MDBX_NOTFOUND, rc);
+  }
+  std::vector<op_result> results;
+  for (char op : after)
+    results.push_back(run_after_op(cursor, op));
+  mdbx_cursor_close(cursor);
+  mdbx_txn_abort(txn);
+  return results;
+}
+
+/* The issue's matrix: the cursor moved to the end by the two means, then the
+ * "after" sequences - the results must be identical, and must be the
+ * get-loop semantics (a successful deletion of the last record, the position
+ * on the penultimate one, MDBX_NOTFOUND past the tail). */
+void check_matrix(const char *name, MDBX_db_flags_t extra) {
+  MDBX_env *env = nullptr;
+  MDBX_dbi dbi;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_max_db, 1));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kScanEofDbPath, MDBX_NOSUBDIR, 0644));
+  {
+    MDBX_txn *txn = nullptr;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, name, MDBX_CREATE | extra, &dbi));
+    for (char i = '1'; i <= '3'; ++i) {
+      MDBX_val key = {&i, 1};
+      MDBX_val value = {&i, 1};
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &value, MDBX_UPSERT));
+    }
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  }
+
+  struct after_seq {
+    const char *name;
+    std::vector<char> ops;
+    std::vector<op_result> want; /* the get-loop semantics */
+  };
+  const std::initializer_list<after_seq> seqs = {
+      {"PREV", {'P'}, {{MDBX_SUCCESS, '2'}}},
+      {"NEXT", {'N'}, {{MDBX_NOTFOUND, 0}}},
+      {"GET_CURRENT", {'C'}, {{MDBX_SUCCESS, '3'}}},
+      {"DEL, GET_CURRENT", {'D', 'C'}, {{MDBX_SUCCESS, 0}, {MDBX_SUCCESS, '2'}}},
+      {"DEL, PREV", {'D', 'P'}, {{MDBX_SUCCESS, 0}, {MDBX_SUCCESS, '2'}}},
+      {"DEL, NEXT", {'D', 'N'}, {{MDBX_SUCCESS, 0}, {MDBX_NOTFOUND, 0}}},
+  };
+  for (const after_seq &s : seqs) {
+    const std::vector<op_result> by_get = run_leg(env, dbi, false, s.ops);
+    const std::vector<op_result> by_scan = run_leg(env, dbi, true, s.ops);
+    EXPECT_EQ(by_get, by_scan) << name << " " << s.name << ": the scan column differs from the get loop";
+    EXPECT_EQ(by_get, s.want) << name << " " << s.name << ": neither column holds the get-loop semantics";
+  }
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+}
+
+} /* namespace gh0707 */
+
+TEST(dupsort_seek_value_gh0378, gh0707_scan_next_turn_eof) {
+  MDBX_TST_TIMEOUT_SKIP();
+  const env_files_guard guard({gh0707::kScanEofDbPath});
+  gh0707::check_matrix("plain", MDBX_CREATE);
+}
+
+TEST(dupsort_seek_value_gh0378, gh0707_scan_next_turn_eof_dupsort) {
+  MDBX_TST_TIMEOUT_SKIP();
+  const env_files_guard guard({gh0707::kScanEofDbPath});
+  gh0707::check_matrix("dups", MDBX_DUPSORT);
 }
