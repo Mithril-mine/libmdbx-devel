@@ -53,6 +53,26 @@
 #define MDBX_ENV_CHECKPID_CONFIG MDBX_STRINGIFY(MDBX_ENV_CHECKPID)
 #endif /* MDBX_ENV_CHECKPID */
 
+/** The target architecture provides the TSO (Total Store Ordering) memory model: x86 and SPARC do,
+ * most others (arm64, riscv, ppc, mips) are weaker. With the TSO the preliminary write of the
+ * meta-page is unnecessary: the multi-field update of the mapped meta-page is perceived by the
+ * readers in the program order of the writer's stores (issue #710). */
+#ifndef MDBX_ARCH_TSO
+#if defined(__ia32__) || defined(__amd64__) || defined(__sparc__) || defined(__sparc64__)
+/* x86, x86-64 and SPARC (32/64) provide the TSO memory model */
+#define MDBX_ARCH_TSO 1
+#else
+#define MDBX_ARCH_TSO 0
+#endif
+/** The build-info report item of the MDBX_ARCH_TSO option: "AUTO=N" when resolved
+ * by the autodetection, "N" when set explicitly by the user. */
+#define MDBX_ARCH_TSO_CONFIG "AUTO=" MDBX_STRINGIFY(MDBX_ARCH_TSO)
+#elif !(MDBX_ARCH_TSO == 0 || MDBX_ARCH_TSO == 1)
+#error MDBX_ARCH_TSO must be defined as 0 or 1
+#else
+#define MDBX_ARCH_TSO_CONFIG MDBX_STRINGIFY(MDBX_ARCH_TSO)
+#endif /* MDBX_ARCH_TSO */
+
 /** Controls checking transaction owner thread against misuse transactions from
  * other threads. */
 #ifndef MDBX_TXN_CHECKOWNER

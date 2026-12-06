@@ -180,6 +180,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed 32-bit overflow of the C++ hex and Base58 encoders' length estimation ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
     - Fixed the C++ `buffer_pair_spec` allocator constructor being unconditionally `noexcept` ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
     - Fixed `mdbx_cursor_del()` and `MDBX_PREV` misbehaving after `mdbx_cursor_scan()` reached the end ([#707](https://github.com/Mithril-mine/libmdbx-devel/issues/707)).
+    - Fixed readers getting spurious `MDBX_CORRUPTED` while a writer commits without `MDBX_WRITEMAP` ([#710](https://github.com/Mithril-mine/libmdbx-devel/issues/710)).
 
  - Platform-specific:
     - Fixed the batched writes on Windows after a mid-batch write failure: the cancelled requests are now drained before the ring's resources are reused ([#449](https://github.com/Mithril-mine/libmdbx-devel/issues/449)).
@@ -262,6 +263,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 
  - [AskAlexSharov](https://github.com/AskAlexSharov) for fixing the System V locking semaphore-set leak on a failed open, and for reporting the inconsistent cursor state after `mdbx_cursor_scan()` reached the end of the data.
  - [azhmur](https://github.com/azhmur) for reporting the `mdbx_cursor_get()` defect with the `MDBX_TO_*_GREATER_*` operations on DUPSORT tables, with a reproducer and the fix suggestion.
+ - [Zabrane](https://github.com/Zabrane) for reporting the readers' spurious `MDBX_CORRUPTED` during non-WRITEMAP commits, with a reproducer and the two-step meta-page write fix.
  - [Andrea Lanfranchi](https://github.com/AndreaLanfranchi) for extensive bug reporting and assistance with fixing most of the issues below.
  - [Omar Gylyjov](https://github.com/dahiAbi) for reporting and fixing the Android database-open failure.
  - [wangkaiyi](https://github.com/wangkaiyi) for reporting the compacting-copy hang.

@@ -44,8 +44,9 @@ namespace {
 
 constexpr const char *const kDbPath = "nonwritemap_meta_torn_read_gh0710.mdbx";
 constexpr unsigned kReaders = 11;
+constexpr unsigned kWriters = 2;
 constexpr uint64_t kKeys = 100000;
-constexpr int kWindows = 4;
+constexpr int kWindows = 10;
 constexpr int kWindowSeconds = 2;
 
 /* The runtime gate: the torn meta-page read cannot reproduce on the hosts with the TSO memory
@@ -88,8 +89,9 @@ void reader_loop(shared_state *st, unsigned seed) {
   }
 }
 
-void writer_loop(shared_state *st) {
-  uint64_t i = 0;
+void writer_loop(shared_state *st, unsigned seed) {
+  std::minstd_rand rnd(seed);
+  uint64_t i = rnd() % kKeys;
   while (!st->stop.load(std::memory_order_relaxed)) {
     MDBX_txn *txn = nullptr;
     if (mdbx_txn_begin(st->env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
@@ -114,7 +116,8 @@ void writer_loop(shared_state *st) {
 
 TEST(nonwritemap_meta_torn_read_gh0710, readers_survive_concurrent_commits) {
   if (build_arch_tso())
-    GTEST_SKIP() << "the host has the TSO memory model: the torn meta-page read cannot reproduce";
+    GTEST_SKIP() << "the host has the TSO memory model (or the ARCH_TSO= build-option is not "
+                    "reported): the torn meta-page read cannot reproduce";
   MDBX_TST_TIMEOUT_SKIP();
 
   const env_files_guard guard({kDbPath});
@@ -141,10 +144,11 @@ TEST(nonwritemap_meta_torn_read_gh0710, readers_survive_concurrent_commits) {
   st.dbi = dbi;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(kWindows * kWindowSeconds);
   std::vector<std::thread> threads;
-  threads.reserve(kReaders + 1);
+  threads.reserve(kReaders + kWriters);
   for (unsigned r = 0; r < kReaders; ++r)
     threads.emplace_back(reader_loop, &st, 42u + r);
-  threads.emplace_back(writer_loop, &st);
+  for (unsigned w = 0; w < kWriters; ++w)
+    threads.emplace_back(writer_loop, &st, 1042u + w);
   while (std::chrono::steady_clock::now() < deadline)
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   st.stop.store(true, std::memory_order_relaxed);
@@ -153,6 +157,8 @@ TEST(nonwritemap_meta_torn_read_gh0710, readers_survive_concurrent_commits) {
 
   /* the torn meta-page read is impossible once the meta is written in two steps, so the corruption
    * count must stay zero regardless of how many commits the bounded window allowed */
+  std::cout << "[ gh0710 ] reads " << st.reads.load() << ", writes " << st.writes.load() << ", MDBX_CORRUPTED "
+            << st.corrupted.load() << std::endl;
   EXPECT_EQ(st.corrupted.load(), 0u) << "reads " << st.reads.load() << ", writes " << st.writes.load()
                                      << ": the meta-page was accepted with the new txnids and the old trees";
 }

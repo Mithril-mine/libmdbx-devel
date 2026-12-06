@@ -1212,7 +1212,24 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
     eASSERT0(env, pending->trees.gc.flags == MDBX_INTEGERKEY);
     eASSERT0(env, check_table_flags(pending->trees.main.flags));
     MPROBE_COLLECT(commit_meta_update_begin, 0);
-    rc = osal_pwrite(env->fd4meta, pending, sizeof(meta_t), ptr_dist(target, env->dxb_mmap.base));
+    if (MDBX_ARCH_TSO) {
+      rc = osal_pwrite(env->fd4meta, pending, sizeof(meta_t), ptr_dist(target, env->dxb_mmap.base));
+    } else {
+      /* The readers see the meta-page through the mapping while pwrite() copies it, and the copy
+       * is not ordered: a reader could see the new txnid_a and txnid_b with the old trees, take
+       * them as a valid snapshot and let the writer reclaim the pages it is still reading (issue
+       * #710). So on the relaxed-memory-order architectures the meta goes in two writes, as
+       * meta_update_begin()/meta_update_end() do for MDBX_WRITEMAP: first with txnid_b zeroed,
+       * which keeps the meta invalid while it changes, then txnid_b alone. */
+      meta_t image = *pending;
+      memset(image.txnid_b, 0, sizeof(image.txnid_b));
+      rc = osal_pwrite(env->fd4meta, &image, sizeof(meta_t), ptr_dist(target, env->dxb_mmap.base));
+      if (likely(rc == MDBX_SUCCESS)) {
+        osal_fence_producer();
+        rc = osal_pwrite(env->fd4meta, pending->txnid_b, sizeof(pending->txnid_b),
+                         ptr_dist(target->txnid_b, env->dxb_mmap.base));
+      }
+    }
     if (unlikely(rc != MDBX_SUCCESS)) {
     undo:
       DEBUG("%s", "write failed, disk error?");
