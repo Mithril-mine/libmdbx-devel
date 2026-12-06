@@ -173,6 +173,7 @@ set(MDBX_TEST_TIMEOUTS
   "node-offset-upper-gh0057=30"
   "nofmt-log-truncation-gh0116=30"
   "non-error-results-gh0102=30"
+  "nonwritemap-meta-torn-read-gh0710=90"
   "oldest-reader-scan-gh0325=30"
   "open=30"
   "open-names-flags-gh0107=30"
