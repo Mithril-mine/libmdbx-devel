@@ -421,7 +421,15 @@ aliasing mistakes that compile quietly on the other platform.
 
 ### 9.1 Testing instructions
 
-Rules: [tests/AGENTS.md](tests/AGENTS.md). Options, targets, amalgamation and
+**Working with the tests - adding, changing or fixing them, and reworking,
+developing or extending the test infrastructure and its machinery -
+requires studying [tests/AGENTS.md](tests/AGENTS.md) first and following
+its rules throughout**: the ready-made test machinery (the support
+primitives, guards, timeout and budget components) must be used instead of
+hand-rolled logic, and the visible improvements of that machinery are
+carried out as part of the work.
+
+Options, targets, amalgamation and
 gotchas: [docs/engineering/build.md](docs/engineering/build.md).
 
 **Verification levels** — escalate as far as the change warrants
