@@ -41,8 +41,8 @@ Hence, for every change:
 - **Decisions are the owner's**: what gets built — features, options, API,
   ABI, on-disk format, architecture, a new stage — is proposed by an agent,
   never decided.
-- **The rules learn**: every deviation that cost work leaves behind the rule
-  that prevents it (§15).
+- **The rules learn**: every deviation that cost work leaves behind what
+  prevents its repeat — a missing record or a rule (§15).
 
 ## 1. Repository layout pointers
 
@@ -393,7 +393,72 @@ aliasing mistakes that compile quietly on the other platform.
   see [tests/AGENTS.md](tests/AGENTS.md) §8), never into the public headers
   and never behind an `#if` in the sources.
 - **PR body**: states what was verified and how — build types, `ctest`
-  scopes/labels, CI cells, measurements — not only what changed.
+  scopes/labels, CI cells, measurements — not only what changed; it carries the
+  enumeration of the change's interrelations (§8.7).
+
+### 8.7 Interrelations: enumerate, respect, record
+
+The complexity of the project is in its interrelations: a rule implemented at
+several sites, a contract stated in several documents, a structure whose parts
+must change together. A link that lives only in a head or in a discussion is
+missed by the next agent, and the price is a rework of the whole change. Every
+change therefore runs one cycle, proportionately to what it touches.
+
+- **Enumerate before designing**: the interrelations of the change are listed
+  before the code is written; the list is kept with the work and travels into
+  the PR body, each item closed. The kinds:
+
+  | Kind | What is enumerated | Where to look |
+  |---|---|---|
+  | Callers | every name by which the changed thing is reached — internal callers, the public API calls inside `src/`, the inline wrappers of `mdbx.h`, the C++ layer, callbacks and function pointers | `cg_callers_of`, `detect_changes`, `git grep` |
+  | Twins | the same rule on the other legs — other platform or OS flavor, other DBI flags, RO/RW, 32/64-bit, nested/outer, the `stable` and `lts` branches | §8.3, §8.6 |
+  | Stated contracts | every sentence describing the changed behaviour — `mdbx.h`, `mdbx++/`, the engineering docs, the ChangeLog | `git grep` over both API layers |
+  | Shared state | who else sets, clears or reads the same field, flag, lock or counter; the state machine it belongs to | `git grep` of the field; the lemma naming its sites, where one exists |
+  | Units and layouts | the helpers that already convert; the struct and on-disk layout with its `STATIC_ASSERT`s | §8.3 |
+  | Pinning tests | the tests, golden files and stubs modelling the behaviour; the CI cells reaching it | `coverage_symbols`, `ctest -N -L` |
+  | Build structure | CMake registration, amalgamation, lint pin lists, the timeouts manifest, CI cells | §9, tests/AGENTS.md |
+  | Recorded knowledge | the decisions, facts, bugs and procedures already stored | shared graph memory `search`/`recall`/`graph`; [skynet/knowledge-map.md](skynet/knowledge-map.md) |
+
+- **A local fix** names its callers, its twins and the tests that pin it; a
+  change to a contract, a state machine, a public behaviour or a build
+  structure enumerates every kind; in doubt, the larger. A task handed to
+  another agent carries the enumeration of its slice.
+- **The code graph is the start, not the end**: it sees direct calls only;
+  macros, function pointers and the bodies of inactive configurations are
+  enumerated by reading, and an enumeration stops at the public boundary only
+  when the inline wrappers and the C++ layer are counted — the enumeration of
+  one behaviour that counted the internal callers only missed its seven public
+  entry points.
+- **Respect what is enumerated**: each item is handled — a twin gets the same
+  change, a contract is restated wherever it is stated, a test is re-pinned —
+  or is left alone with the reason stated in the PR body.
+- **Record what was discovered**, the day it is discovered — a conclusion that
+  stays in a review, an issue or a session is already lost (§15) — at three
+  levels that point to each other:
+  - *at the site*: a comment names the other end and cites the canonical
+    statement, so the reader of the code finds the link without leaving the
+    file;
+  - *in the engineering documentation*: the full statement under its own
+    descriptive name (§13) — an invariant or a contract as a lemma of
+    `libmdbx-invariants.md` or `module-interfaces.md` that lists its sites, an
+    algorithm in the deep-dive or the engineering document of its area, a
+    testing trap in `tests/AGENTS.md`. The name is the join key: the sites
+    cite it, `git grep` finds them all;
+  - *in the shared graph memory* (§10.5): a record whose key follows the
+    store's grammar and whose summary is in the slug language (§13), pointing
+    at the git-held statement and linked to the keys of what it relates —
+    records and code symbols — so that a walk from either end finds it.
+- **A non-trivial algorithm is stated, not left to reverse-engineering**: a
+  protocol, a state machine or a hand-tuned loop carries the idea and the
+  invariants it relies on in a comment block at its entry point; the full
+  derivation lives in the documentation, and the code points to it.
+- **A record cites what proves it** — a test, an assertion, a commit, an issue.
+  A guess is an open question in the document's known gaps (§10), never a fact
+  in its text.
+- **Recorded on discovery, not only after a deviation**: what the author had to
+  find out to make a change is the cheapest documentation there is — it is
+  written down before the context is gone; what is worth a record is §15's
+  criterion.
 
 ## 9. Build & CI hygiene
 
@@ -507,6 +572,20 @@ Test rules that bind every change (the rest is in
 - [skynet/knowledge-map.md](skynet/knowledge-map.md) — knowledge index and
   memory procedures.
 
+**The documentation has a state and grows with the work:**
+
+- Each mandatory-context document (§1) states what it covers and lists its
+  *known gaps* — the modules, subsystems, links, algorithms and open questions
+  it does not yet answer for — so that an absence is a fact, not a freedom. A
+  gap met is closed by the work that met it (§8.7), not postponed; the rest,
+  with the references the code has outgrown, is closed by the background round
+  (§15).
+- A store record reaches git only under a key prefix of the export's
+  allow-list (`ALLOWED_PREFIXES` of
+  [export-knowledge.py](skynet/MCP-shared-graph-memory/tools/export-knowledge.py)),
+  and a link to a code symbol stays in the store: what must outlive the store
+  is written as a lemma or a document.
+
 ## 10.5. MCP servers
 
 Two MCP servers are installed locally and registered in the developer's MCP
@@ -518,8 +597,9 @@ per harness — the roles, not installation paths:
 ### `codebase-memory`
 
 - **Purpose**: structural code queries via the project's knowledge graph —
-  tracing call chains, dependency analysis, structural maps, dead-code
-  detection, impact analysis.
+  tracing call chains (`trace_path`), dependency analysis, structural maps
+  (`get_architecture`, `get_file_outline`), dead-code detection, impact
+  analysis (`detect_changes`).
 - **Skills**: the largest skill set bundled with this server
   (`codebase-memory`, `code-reviewer`, `debugging-assistant`,
   `discovery-process`, `doc-coauthoring`, `idea-refine`, `jobs-to-be-done`,
@@ -540,6 +620,11 @@ per harness — the roles, not installation paths:
   [scan_all.py](skynet/MCP-shared-graph-memory/tools/scan_all.py).
 - **Knowledge index**: [skynet/knowledge-map.md](skynet/knowledge-map.md),
   `skynet/knowledge-records.yaml`.
+- **Writes**: an agent records as it works (§8.7) — `safe_store` (a new key,
+  or a merge that keeps the previous body in the history), `link`, `vocab_add`,
+  `cbm_link`, reads with `touch=true` — and returns the store to read-only;
+  purging, unlinking, tiering (`gc`), the branch layers and the schema are the
+  owner's.
 - **Config section**: `"shared-graph-memory.mdbx"` in `opencode.json`.
 
 ### Skills mapping
@@ -562,7 +647,7 @@ profile by task and load it:
 | Test decomposition, characterisation, CI pipeline | `testing` |
 | Code review (C/CXX/ARCH) | `code-review` |
 | Build, CI, amalgamation, NDK, LTO | `platform-build` |
-| Documentation / ADR maintenance | `documentation` |
+| Documentation, the background round / ADR maintenance | `documentation` |
 
 Every profile's mandatory context references `docs/engineering/*`
 (`libmdbx-invariants.md`, `subsystem-map.md`, `module-lock-matrix.md`,
@@ -634,7 +719,13 @@ carry the long form.
 - [ ] the hot path is untouched, or its cost is accounted for in the commit
   (§8.4);
 - [ ] `-Wall -Wextra -Werror` clean and `tests/ci/check-clang-format.sh` clean;
-- [ ] every moved/renamed path is updated in comments, docs and lint pins.
+- [ ] every moved/renamed path is updated in comments, docs and lint pins;
+- [ ] the interrelations of the change were enumerated before the code (§8.7)
+  and the enumeration in the PR body is closed — each contract restated
+  wherever it was stated (the ChangeLog where §7 admits it), each twin and
+  test handled;
+- [ ] a discovered link or algorithm is recorded at the three levels with its
+  proof; a known gap met is closed.
 
 **Tests** (details in [tests/AGENTS.md](tests/AGENTS.md), "Pre-publish
 checklist (tests)"):
@@ -658,8 +749,9 @@ checklist (tests)"):
   what was not;
 - [ ] the verification levels of §9.1 are reached that the change warrants;
 - [ ] every deviation met on the way is fixed and has left a trace; the
-  task's analysis is with its result — deviations, lesson with its source,
-  proposal or "nothing to change" (§15);
+  task's analysis is with its result — the deviations with their class, the
+  lesson with its source, the outcome — a proposal or "nothing to change"
+  (§15);
 - [ ] the PR is a draft until the work is complete and CI is green (§5);
 - [ ] the worktree, temporary branches and temporary files are removed.
 
@@ -687,7 +779,7 @@ is handled at two levels:
   stays proportional to what it needs, never to what has accumulated. Working
   state is not knowledge and is discarded, not accumulated.
 - **Nothing is learned twice**: the knowledge base is consulted before a task
-  and refilled after it. A lesson is recorded only when it saves the next
+  and refilled after it (§8.7). A lesson is recorded only when it saves the next
   agent work — an invariant, a trap, a symptom with its cause; noise dilutes
   trust in the record. A lesson goes to git the day it is learned, with its
   source: the shared memory is an index of what git holds, and a lesson not in
@@ -702,6 +794,13 @@ is handled at two levels:
 
 **Changing a rule:**
 
+- **Knowledge before a rule**: a deviation is classified before it is treated.
+  *Recorded, but not found at the point of use* — the anchor moves to the site
+  and the pointer to the record (§8.7). *Not recorded* — it is recorded, and no
+  rule is added. *Found and ignored, no record could have prevented the loss,
+  or the rule itself is missing or wrong* — the rule changes or the check
+  appears. A rule written for a missing record swells this file and prevents
+  nothing.
 - **A rule is the last resort**: what a check can enforce is enforced by a
   check — a compile-time assert, a configure-time failure, a lint, a CI gate
   — and the rule only names it; what structure can make impossible is made
@@ -759,12 +858,41 @@ is handled at two levels:
   is rate-limited — under load it feeds the load it was meant to relieve.
 - **Analysis after every task, for now**: until the owner ends this mode,
   every task ends with an analysis. The PR or issue carrying its result names
-  the deviations met on the way, the lesson with its source, and the outcome —
-  a rule-change proposal or an explicit "nothing to change". The owner ends
-  the mode when seven consecutive days, counted from the day this section
-  takes effect, pass without one significant omission and without one reason
-  to change a rule; a significant omission is a deviation the rules should
-  have prevented — one caught by the owner, a reviewer or CI instead of its
-  author, or one a missing or wrong rule allowed. From then on the same
-  analysis is a retrospective once every three days; the switch is an edit to
-  this paragraph.
+  the deviations met on the way, each with its class, the lesson with its
+  source, and the outcome — a rule-change proposal or an explicit "nothing to
+  change". The owner ends the mode when seven consecutive days, counted from
+  the day this section takes effect, pass without one significant omission and
+  without one reason to change a rule; a significant omission is a deviation
+  the rules should have prevented — one caught by the owner, a reviewer or CI
+  instead of its author, or one a missing or wrong rule allowed. From then on
+  the same analysis is a retrospective once every three days, carried by the
+  background round; the switch is an edit to this paragraph.
+
+### The background round
+
+Self-improvement and the engineering documentation run as a bounded round in
+the background: the owner launches it between the issue work — nothing waits
+for it, and a task does not start it. The round follows the
+[`documentation` profile](skills/profiles/documentation/SKILL.md) in a fixed
+order:
+
+1. **Drain into git** — the project knowledge that lives only in discussions,
+   sessions and the store: comments, lemmas, records, then the knowledge
+   export (§10). The task analyses since the previous round are collected with
+   their outcomes — a rule-change proposal or *nothing to change*.
+2. **Retrospect** — the deviations of the period by class: a class that
+   repeats gets one proposal in the report — a record, a check or a rule
+   change; a rule ignored twice is replaced; a rule without an incident is
+   proposed for removal.
+3. **Repair** — the stale references: links, identifiers, line references and
+   lemma names that no longer resolve.
+4. **Document** — one slice of the known gaps (§10), chosen by evidence: where
+   the rework happened, what changed most, what the hot paths rely on.
+5. **Report** — in the round's draft PR: the links recorded by kind and level,
+   the repairs, the lessons with their outcomes, the tokens spent. Overhead is
+   measured, not estimated.
+
+The round is additive and reversible: records and links are added or merged,
+nothing is purged or unlinked; comments and documentation change, code does
+not; a rule or a check lands only through a draft PR of its own; one round —
+one draft PR, its title naming the round.
