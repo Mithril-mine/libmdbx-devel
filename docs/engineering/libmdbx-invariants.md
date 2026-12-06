@@ -243,3 +243,29 @@ Branchless-поиск компилируется branchless (дизасм gcc/cl
 page-walks (формат-ограничены), scan4seq SIMD dispatch, prefault batching,
 dense-hist редкость, rkl cost model, comparators (UNALIGNED_OK single
 loads), mdbx.h inline layer, C++-обёртки zero-overhead (асс-проверка).
+
+## 8. Известные пробелы (known gaps)
+
+Что этим документом ещё не описано — ведётся по [AGENTS.md](../../AGENTS.md) §10:
+отсутствие леммы здесь — не свидетельство отсутствия требования. По состоянию
+на 2026-12-06 документ не называет — ни именем файла без расширения (регистр
+не важен, дефис или подчёркивание), ни именем функции, определённой в этом
+файле, — 35 модулей `src/`: `alloy.c`, `api-cold.c`, `api-copy.c`,
+`api-cursor.c`, `api-dbi.c`, `api-extra.c`, `api-gc.c`, `api-get-cached.c`,
+`api-key-transform.c`, `api-misc.c`, `api-opts.c`, `api-range-estimate.c`,
+`api-txn-data.c`, `api-txn.c`, `chk-report.c`, `chk-walk.c`, `cursor-nav.c`,
+`cursor-seek.c`, `cursor-setup.c`, `dml.c`, `dxb-resize.c`, `gc-get.c`,
+`histogram.c`, `lck-windows.c`, `logging_and_debug.c`, `mvcc-readers.c`,
+`page-get.c`, `page-iov.c`, `page-ops.c`, `rthc.c`, `table.c`,
+`tree-search.c`, `txl.c`, `txn-ro.c`, `utils.c`.
+
+Часть из них покрыта предметными леммами без имени модуля (`txn-ro` — только
+словами «park/unpark», `page-iov` — как «iov-запись»), у остальных инварианты
+не сформулированы; какая из двух вещей верна, список не различает. Очередной
+фоновый раунд ([AGENTS.md](../../AGENTS.md) §15) берёт из списка один срез:
+называет модуль в лемме, переносит его в каталог §7 с доказательством или
+оставляет здесь. Список сокращает и работа, которая разобралась в модуле
+([AGENTS.md](../../AGENTS.md) §8.7). Гипотеза без доказательства записывается
+сюда как открытый вопрос — с источником; доказанной она становится в §7.
+Открытые вопросы: кроме отмеченного в таблице §5 (`TO_KEY_EQUAL`,
+[#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674)) — нет.

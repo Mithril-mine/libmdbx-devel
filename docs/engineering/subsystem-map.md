@@ -12,7 +12,7 @@
 | ID | Подсистема | Ключевые модули (`src/`) | Риск рефакторинга | Уровень |
 |----|-----------|--------------------------|-------------------|---------|
 | S1 | API-поверхность (C/C++) | `api-*.c`, `mdbx.c++`, `mdbx++/` | ABI-совместимость, сигнатуры, аллокации на границе | 🔴 высокий |
-| S2 | B+tree | `node.c`, `cursor.c`, `dpl.c`, `page-*.c`, `tree-*.c`, `walk.c`, `sort.c`, `comparators.*` | CoW-инвариант, cursor tracking, split/merge | 🔴 высокий |
+| S2 | B+tree | `node.c`, `cursor.c`, `dpl.c`, `page-*.c`, `tree-*.c`, `walk.c`, `sort.h`, `comparators.*` | CoW-инвариант, cursor tracking, split/merge | 🔴 высокий |
 | S3 | CoW / жизненный цикл страниц | `page-ops.h`, `dml.c`, `txl.c`, `spill.c`, `dirtylist` | frozen/spilled/shadowed/modified, touch, dirty list | 🔴 высокий |
 | S4 | GC | `gc-get.c`, `gc-put.c`, `rkl.c` | минная зона: детент, RLT, bigfoot, LIFO/FIFO | 🔴 высокий |
 | S5 | Meta-тройка / геометрия | `meta.c`, `meta.h`, `dxb.c` | двухфазное обновление, 216 состояний, crash recovery | 🔴 высокий |
@@ -44,3 +44,16 @@
 - **Распределение задач**: одна подсистема = один владелец (module-lock), конфликты —
   [`module-lock-matrix.md`](module-lock-matrix.md).
 - **Доменные ревью**: по подсистемам (см. `docs/engineering/README.md` §5).
+
+## 4. Известные пробелы (known gaps)
+
+По состоянию на 2026-12-06 не названы в таблице §1 ни именем, ни шаблоном 13
+модулей `src/`: `alloy.c`, `audit.c`, `chk-report.c`, `chk-walk.c`, `cogs.c`,
+`dbi.c`, `dxb-resize.c`, `env.c`, `logging_and_debug.c`, `pnl.c`,
+`refund.c`, `table.c`, `utils.c`. Отсутствие модуля в карте — не свидетельство
+того, что он вне рисков рефакторинга. Очередной фоновый раунд
+([AGENTS.md](../../AGENTS.md) §15) относит к подсистеме один срез списка;
+список сокращает и работа, которая определила подсистему модуля
+([AGENTS.md](../../AGENTS.md) §8.7). Гипотеза без доказательства (например, о
+принадлежности модуля) записывается сюда как открытый вопрос с источником.
+Открытые вопросы: пока нет.
