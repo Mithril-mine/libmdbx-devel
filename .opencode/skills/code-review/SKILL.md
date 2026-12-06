@@ -6,7 +6,8 @@ description: Profile for reviewing libmdbx changes — C-core, C++ API and archi
 # Code review profile — ревью изменений libmdbx
 
 > Обязательный контекст: [`docs/engineering/libmdbx-invariants.md`](../../../docs/engineering/libmdbx-invariants.md),
-> [`docs/engineering/module-lock-matrix.md`](../../../docs/engineering/module-lock-matrix.md).
+> [`docs/engineering/module-lock-matrix.md`](../../../docs/engineering/module-lock-matrix.md),
+> [AGENTS.md](../../../AGENTS.md) §8.7 (взаимосвязи: перечислить — соблюсти — записать).
 
 ## Область
 
@@ -15,6 +16,12 @@ description: Profile for reviewing libmdbx changes — C-core, C++ API and archi
 
 Проверяет 6 инвариантов, module-lock матрицу, ABI-стабильность,
 amalgamation constraint, cursor tracking, get-cached (7 статусов), WAF.
+
+В любом ревью — взаимосвязи изменения (AGENTS.md §8.7): построить своё
+перечисление по таблице видов и сравнить с перечислением в теле PR — расхождение
+есть замечание; каждая затронутая формулировка контракта обновлена во всех
+местах, где она была сказана; обнаруженная автором связь или алгоритм записаны
+на трёх уровнях и ссылаются на доказательство.
 
 ## Task Protocols
 
