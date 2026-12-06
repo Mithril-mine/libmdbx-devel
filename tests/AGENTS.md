@@ -566,4 +566,72 @@ case.
 - the registration lists are free of orphans in both directions, and every
   moved path is updated in the comments, docs and lint pins (§2, §12);
 - `ctest -R '<name>'`/`-L '<label>'` run locally on the exact final tree,
-  and nothing is left behind in the build directory (§4).
+  and nothing is left behind in the build directory (§4);
+- the ready-made machinery is used instead of hand-rolled logic, and the
+  visible infrastructure improvements are carried out in the same work
+  (§15).
+
+## 15. The test machinery: use the ready-made primitives, and grow it — MANDATORY
+
+The suite carries ready-made machinery around the tests. Every TEST uses
+it instead of hand-rolling its own setup, cleanup, handle management,
+timeouts or budget logic — and the machinery itself is a living part of
+the suite: when a gap or a duplication becomes visible during the work,
+it is extended and refactored as part of that work, not postponed.
+
+- **Hygiene and handles** ([tests/support/env-guard.h++](support/env-guard.h++)):
+  `env_files_guard` (the database-file cleanup on every exit path, §4),
+  `env_handle_guard`/`txn_handle_guard` (the handle release before the
+  files are deleted), `release()` for the successful closes that are part
+  of the test's own assertions. Never hand-roll `mdbx_env_delete()` calls
+  or trailing closes.
+- **Runtime budget and timeouts** ([tests/support/timeout-skip.h++](support/timeout-skip.h++),
+  [tests/ut/test-env.h++](ut/test-env.h++)):
+  `MDBX_TST_TIMEOUT_SKIP()` (or the explicit
+  `if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) { GTEST_SKIP() << ...; }` shape)
+  at the very top of every heavy `TEST()` body, the
+  `tests/test-timeouts.cmake` manifest entry (§6), and the
+  `GTEST_RUNTIME_LIMIT` export at the registration site for the heavy
+  binaries (a fraction of the scaled ctest `TIMEOUT` - the
+  `mechanics-measure` registration in `tests/CMakeLists.txt` is the
+  pattern). The guards without a configured limit are dead letters:
+  `ci_runtime_limiter.is_timeout()` stays false forever, the binary runs
+  unbounded and is killed by the hard timeout anyway. The heavy loops of
+  a long phase check the budget inside the loop and truncate gracefully
+  into a skipped state instead of running past the deadline (the digest
+  assertion is then not made for that truncated run - the full golden
+  check runs on the faster cells).
+- **Scales and waits** ([tests/ut/test-env.h++](ut/test-env.h++)):
+  `mdbx_tst_timeout_scale()` and `mdbx_tst_scaled_wait_seconds()` - every
+  in-test budget and wait scales by the same factors as the CTest timeouts
+  (§6).
+- **Checks** ([tests/support/check.h++](support/check.h++)):
+  `MDBX_TST_CHECK()`/`mdbx_tst_expect_ok()` in the helper functions (an
+  `ASSERT_*` in a helper only marks the helper failed and returns from it,
+  not from the `TEST()`).
+- **Scoped environment variables** ([tests/support/scoped-env.h++](support/scoped-env.h++)):
+  `scoped_env` for the set/restore of process-global variables - an RAII
+  guard, not a trailing restore (§2).
+- **Build machinery** (the helpers of [cmake/testing.cmake](../cmake/testing.cmake)):
+  `add_gtest()`/`add_ut()`, `add_gtest_merged()`/`add_gtest_unit()` (the
+  merged clusters and the per-suite CTest entries, issue #656), the
+  `tests/test-timeouts.cmake` manifest, `mdbx_add_pch_anchor()` (the
+  precompiled-header anchors; the anchor carries no link libraries - its
+  consumers link the library themselves). A new test never hand-writes
+  its own CTest registration, timeout or PCH plumbing.
+
+- **Refactor and grow - always, not "someday"**: as soon as a rework of
+  the tests makes an improvement of the machinery visible (a duplicated
+  setup or teardown, a shared environment or table set, a new reusable
+  guard or check, a heavy test the budget machinery should cover), that
+  improvement is part of the same work: the shared code is extracted into
+  `tests/support/` (or the CMake helpers), the consumers are switched,
+  and the scenario keeps its assertions. A per-file hack that a second
+  user would copy is the failure mode this rule exists to prevent.
+- **New primitives land in `tests/support/`** with the same care as the
+  library sources: documented, minimal, reused by at least the
+  introducing test, and referenced here so the next author finds them.
+- Litmus: if a new test hand-rolls something that `tests/support/` (or a
+  CMake helper) already provides, or a change leaves an obviously
+  reusable piece duplicated in place, the review flags it and the work is
+  not done.
