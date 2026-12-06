@@ -344,7 +344,9 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
       cASSERT0(mc, is_pointed(mc));
       cASSERT0(mc, op == MDBX_SET_RANGE || op == MDBX_GET_BOTH_RANGE || is_hollow(mc));
       cASSERT0(mc, op == MDBX_GET_BOTH_RANGE || inner_hollow(mc));
-    } else
+    } else if (rc != MDBX_BAD_VALSIZE)
+      /* A wrong key/data size is rejected by check_key() without touching the cursor, which stays
+       * positioned and possibly filled; every other error leaves it poor (issue #690). */
       cASSERT0(mc, is_poor(mc) && !is_filled(mc));
     return rc;
 

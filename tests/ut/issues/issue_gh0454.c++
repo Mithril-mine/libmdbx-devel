@@ -108,7 +108,85 @@ bool craft_height(const char *path, uint32_t pagesize) {
   return patched;
 }
 
+/* The gh690 scenario: mdbx_cursor_get(MDBX_SET) with a key of the wrong length on an MDBX_INTEGERKEY
+ * table returns MDBX_BAD_VALSIZE before the seek touches the cursor (check_key() rejects the size),
+ * so a positioned cursor keeps its position. The post-condition of cursor_ops() asserted
+ * `is_poor(mc) && !is_filled(mc)` for every error but MDBX_NOTFOUND, which is false for this
+ * argument error, and the assert-enabled builds aborted (issue #690); a fresh cursor has no position
+ * to keep and never tripped the assert. The MDBX_EINVAL code is not reachable here: the null-pointer
+ * cases return MDBX_EINVAL from cursor_ops() before the seek, and check_key() returns only
+ * MDBX_SUCCESS or MDBX_BAD_VALSIZE. */
+
+struct wrong_size_key_result {
+  int rc;
+  uint64_t current; /* the key the cursor reports by MDBX_GET_CURRENT, 0 when unpositioned */
+};
+
+wrong_size_key_result run_wrong_size_key(bool positioned, size_t key_len) {
+  wrong_size_key_result r{0, 0};
+  MDBX_env *env = nullptr;
+  MDBX_dbi dbi;
+  MDBX_txn *txn = nullptr;
+  MDBX_cursor *cursor = nullptr;
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 1));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_open(env, "wrong_size_key_gh0690.mdbx", MDBX_NOSUBDIR, 0644));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "intkeys", MDBX_CREATE | MDBX_INTEGERKEY, &dbi));
+  for (uint64_t i = 1; i <= 5; ++i) {
+    MDBX_val key = {&i, sizeof(i)};
+    MDBX_val value = {&i, sizeof(i)};
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &value, MDBX_UPSERT));
+  }
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
+  MDBX_val key, value;
+  uint64_t anchor = 3;
+  if (positioned) {
+    key = {&anchor, sizeof(anchor)};
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &key, &value, MDBX_SET));
+  }
+  char junk[9];
+  std::memset(junk, 0x5A, sizeof(junk));
+  key = {junk, key_len};
+  r.rc = mdbx_cursor_get(cursor, &key, &value, MDBX_SET);
+  if (r.rc == MDBX_SUCCESS && value.iov_len == sizeof(uint64_t))
+    r.current = *static_cast<const uint64_t *>(value.iov_base);
+  else if (positioned) {
+    /* the release-build semantics: the cursor keeps its position */
+    key = {&anchor, sizeof(anchor)};
+    if (mdbx_cursor_get(cursor, &key, &value, MDBX_GET_CURRENT) == MDBX_SUCCESS && value.iov_len == sizeof(uint64_t))
+      r.current = *static_cast<const uint64_t *>(value.iov_base);
+  }
+  mdbx_cursor_close(cursor);
+  mdbx_txn_abort(txn);
+  mdbx_env_close(env);
+  return r;
+}
+
 } // namespace
+
+TEST(dupset_height_seek_gh0454, gh690_wrong_size_key_fresh_cursor) {
+  MDBX_TST_TIMEOUT_SKIP();
+  const env_files_guard files({"wrong_size_key_gh0690.mdbx"});
+  const wrong_size_key_result r = run_wrong_size_key(false, 9);
+  EXPECT_EQ(r.rc, MDBX_BAD_VALSIZE);
+}
+
+TEST(dupset_height_seek_gh0454, gh690_wrong_size_key_on_positioned_cursor) {
+  MDBX_TST_TIMEOUT_SKIP();
+  const env_files_guard files({"wrong_size_key_gh0690.mdbx"});
+  /* the 9-byte key: above lmax with lmin == lmax (the first check_key() return) */
+  const wrong_size_key_result r9 = run_wrong_size_key(true, 9);
+  EXPECT_EQ(r9.rc, MDBX_BAD_VALSIZE);
+  EXPECT_EQ(r9.current, 3u) << "the cursor must keep its position on the argument error";
+  /* the 3-byte key: below lmin (the second wrong-size case) */
+  const wrong_size_key_result r3 = run_wrong_size_key(true, 3);
+  EXPECT_EQ(r3.rc, MDBX_BAD_VALSIZE);
+  EXPECT_EQ(r3.current, 3u) << "the cursor must keep its position on the argument error";
+}
 
 TEST(dupset_height_seek_gh0454, crafted_dupset_height_returns_corrupted) {
   MDBX_TST_TIMEOUT_SKIP();
