@@ -103,7 +103,8 @@ add_gtest_merged(t_issues-env-io SOURCES
         "issue_gh0450.c++"
         "issue_gh0485_sync_bytes_range.c++"
         "issue_gh0485_open_damaged_meta0.c++"
-        "issue_gh0592.c++")
+        "issue_gh0592.c++"
+        "issue_gh0710.c++")
 add_gtest_unit(t_issues-env-io writemap-nosync-flush-gh0065 SUITE writemap_nosync_flush_gh0065 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree append-positioning-gh0066 SUITE append_positioning_gh0066 LABELS "ut;ut.issues")
 # t_issues-gc-defrag: the thematic merged cluster (the t_api-surface scheme of issue #656).
@@ -224,6 +225,7 @@ add_gtest_unit(t_issues-gc-defrag defrag-goal-edge-gh0600 SUITE defrag_goal_edge
 add_gtest_unit(t_issues-gc-defrag retired-pages-reserve-gh0605 SUITE retired_pages_reserve_gh0605 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-gc-defrag defrag-no-progress-gh0614 SUITE defrag_no_progress_gh0614 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-gc-defrag gc-list-walk-gh0619 SUITE gc_list_walk_gh0619 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io nonwritemap-meta-torn-read-gh0710 SUITE nonwritemap_meta_torn_read_gh0710 LABELS "ut;ut.issues")
 
 # load-nul-byte-silent-truncation/load-purge-multitable-trailing-main of #485 need the dump/load tool binaries (the gh0070 pattern).
 if(MDBX_BUILD_TOOLS)
