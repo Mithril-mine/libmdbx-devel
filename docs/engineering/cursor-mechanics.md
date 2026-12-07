@@ -536,8 +536,9 @@ N/P (`ENODATA`) по eof-проверке, `scan` останавливается
 - Вложенная транзакция: тень-снимок делается лениво — при первом
   обращении к DBI (`dbi_check`) — и копирует все поля курсора и
   внутреннего курсора; живой курсор переходит на вложенную транзакцию
-  (родительский курсор transparently работает в потомке — измерено;
-  формулировка `mdbx.h:6221-6223, 6249-6251` расходится с кодом — см. §10).
+  (родительский курсор transparently работает в потомке — измерено
+  mc-11/12; формулировка `mdbx.h` приведена в соответствие
+  [#671](https://github.com/Mithril-mine/libmdbx-devel/issues/671)).
   Commit потомка: позиция сохраняется, привязка возвращается от тени.
   Abort **и неудачный commit** (`MDBX_TXN_ERROR`): `*cursor = *shadow`
   — полное восстановление (@код `cursor-setup.c:255-261`). Курсоры,
@@ -604,7 +605,6 @@ N/P (`ENODATA`) по eof-проверке, `scan` останавливается
 |---|---|---|---|
 | ask-1 — [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) | Унификация past-end-состояний `Xa`/`Xb`/`Xv` (контракт предлагал «change» — свести к одному) | на текущем пине существуют все три с разными проба-сигнатурами (GCK/GC различают); пути детерминированы классом якоря | ? |
 | ask-2 — [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) | `bunch_delete` из не-заполненного/edge состояния: ассерт движка (checking-сборка) вместо кода возврата | измерено сбоем процесса (`cutoff_storey:387`); API-проверка покрывает только `is_pointed` ([#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)) | ? |
-| ask-3 — [#671](https://github.com/Mithril-mine/libmdbx-devel/issues/671) | Формулировка `mdbx.h:6221-6223, 6249-6251` о родительских курсорах во вложенной транзакции расходится с кодом (transparent rebind через `dbi_check`) | поведение измерено (mc-11/12) | ? |
 | ask-5 — [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) | промах `TO_KEY_EQUAL`/GBR оставляет курсор на соседней большей записи, и она читается (`GET_CURRENT`/`del`) — натяжение с R3/R4 | измерено: `NOTFOUND` + позиция на большей записи (см. 5.9/5.3) | ? |
 | закрыто (A4-NOOVERWRITE) | «KEYEXIST vs EKEYMISMATCH» для NOOVERWRITE | не подтверждается: NOOVERWRITE → `KEYEXIST` с `data`=старое значение — подтверждает PUT-4 контракта (@код+измерено) | — |
 | ask-4 (A4-APPEND) — [#672](https://github.com/Mithril-mine/libmdbx-devel/issues/672) | расхождение документ↔`mdbx.h`: `mdbx.h:6803-6807` обещает `KEYEXIST` для несортированного APPEND, код и `mdbx_put()` дают `EKEYMISMATCH` (`cursor-mut.c:137-139`; поведение в 5.12 описано верно) | ? |

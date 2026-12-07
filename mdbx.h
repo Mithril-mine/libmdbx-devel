@@ -4291,7 +4291,9 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API void *mdbx_env_get_userctx(const MDBX_env
  * and a thread may only have a single transaction at a time unless
  * the \ref MDBX_NOSTICKYTHREADS is used.
  *
- * \note Cursors may not span transactions.
+ * \note Cursors may not span transactions, except that cursors of a parent
+ * transaction transparently continue inside its nested transactions
+ * (see \ref mdbx_cursor_bind()).
  *
  * \param [in] env     An environment handle returned by \ref mdbx_env_create().
  *
@@ -4375,7 +4377,9 @@ LIBMDBX_API int mdbx_txn_begin_ex(MDBX_env *env, MDBX_txn *parent, MDBX_txn_flag
  * and a thread may only have a single transaction at a time unless
  * the \ref MDBX_NOSTICKYTHREADS is used.
  *
- * \note Cursors may not span transactions.
+ * \note Cursors may not span transactions, except that cursors of a parent
+ * transaction transparently continue inside its nested transactions
+ * (see \ref mdbx_cursor_bind()).
  *
  * \param [in] env     An environment handle returned by \ref mdbx_env_create().
  *
@@ -6330,9 +6334,19 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API void *mdbx_cursor_get_userctx(const MDBX_
  * the same table handle as it was created with. This may be done whether the
  * previous transaction is live or dead.
  *
- * If the transaction is nested, then the cursor should not be used in its parent transaction.
- * Otherwise it is no way to restore state if this nested transaction will be aborted,
- * nor impossible to define the expected behavior.
+ * A cursor associated with a parent transaction continues to work transparently
+ * inside its nested transactions: at the first access to the corresponding
+ * table inside a nested transaction a snapshot of the cursor is saved, then
+ * the nested transaction's commit leaves the cursor in the state reached
+ * inside it, while an abort (or a failed commit) fully restores the cursor
+ * to its pre-entry state.
+ *
+ * While a cursor continues from a parent transaction inside a nested one,
+ * re-binding and unbinding of such a cursor is refused with MDBX_EINVAL:
+ * there is no sane way to restore a re-binding to another transaction and/or
+ * table handle if the nested transaction will be aborted. A cursor bound only
+ * to a nested transaction is left reusable, as disassociated, when that
+ * nested transaction is finished.
  *
  * \note In contrast to LMDB, the MDBX required that any opened cursors can be
  * reused and must be freed explicitly, regardless ones was opened in a
@@ -6358,9 +6372,10 @@ LIBMDBX_API int mdbx_cursor_bind(MDBX_txn *txn, MDBX_cursor *cursor, MDBX_dbi db
  * the original DBI-handle internally. Thus it could be renewed with any running
  * transaction or closed.
  *
- * If the transaction is nested, then the cursor should not be used in its parent transaction.
- * Otherwise it is no way to restore state if this nested transaction will be aborted,
- * nor impossible to define the expected behavior.
+ * Unbinding a cursor that continues from a parent transaction inside a nested
+ * one is refused with MDBX_EINVAL: such cursors are managed by the nested
+ * transaction lifecycle (see \ref mdbx_cursor_bind()). Otherwise unbinding is
+ * performed as usual, including from a live nested transaction.
  *
  * \see mdbx_cursor_renew()
  * \see mdbx_cursor_bind()
@@ -6491,7 +6506,7 @@ LIBMDBX_API int mdbx_cursor_close2(MDBX_cursor *cursor);
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
  * \retval MDBX_BAD_TXN          Given transaction is invalid or has
- *                               a child/nested transaction transaction. */
+ *                               a child/nested transaction. */
 LIBMDBX_API int mdbx_txn_release_all_cursors_ex(const MDBX_txn *txn, bool unbind, size_t *count);
 
 /** \brief Unbind or closes all cursors of a given transaction and of all
@@ -6517,7 +6532,7 @@ LIBMDBX_API int mdbx_txn_release_all_cursors_ex(const MDBX_txn *txn, bool unbind
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
  * \retval MDBX_BAD_TXN          Given transaction is invalid or has
- *                               a child/nested transaction transaction. */
+ *                               a child/nested transaction. */
 LIBMDBX_INLINE_API(int, mdbx_txn_release_all_cursors, (const MDBX_txn *txn, bool unbind)) {
   return mdbx_txn_release_all_cursors_ex(txn, unbind, NULL);
 }
