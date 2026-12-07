@@ -112,10 +112,10 @@ bool craft_height(const char *path, uint32_t pagesize) {
  * table returns MDBX_BAD_VALSIZE before the seek touches the cursor (check_key() rejects the size),
  * so a positioned cursor keeps its position. The post-condition of cursor_ops() asserted
  * `is_poor(mc) && !is_filled(mc)` for every error but MDBX_NOTFOUND, which is false for this
- * argument error, and the assert-enabled builds aborted (issue #690); a fresh cursor has no position
- * to keep and never tripped the assert. The MDBX_EINVAL code is not reachable here: the null-pointer
- * cases return MDBX_EINVAL from cursor_ops() before the seek, and check_key() returns only
- * MDBX_SUCCESS or MDBX_BAD_VALSIZE. */
+ * argument error, and the assert-enabled builds aborted (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/690); a fresh cursor has no position to keep and never tripped
+ * the assert. The MDBX_EINVAL code is not reachable here: the null-pointer cases return MDBX_EINVAL from cursor_ops()
+ * before the seek, and check_key() returns only MDBX_SUCCESS or MDBX_BAD_VALSIZE. */
 
 struct wrong_size_key_result {
   int rc;

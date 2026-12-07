@@ -91,7 +91,7 @@ _Цель: читатель объясняет поведение БД чере�
   восстановление после сбоя; reader_check; режим без LCK.
 - **Гл. 20. Долговечность и восстановление** — two-phase мета (weak/steady); восстановление без WAL;
   open for recovery (монотонные номера, эксклюзив); boot_id и LXC; некогерентность page cache
-  (#269, FORCE_CHECK_MMAP_COHERENCY); mdbx_chk; что переживёт сбой питания по режимам.
+  ([#269](https://github.com/Mithril-mine/libmdbx/issues/269), FORCE_CHECK_MMAP_COHERENCY); mdbx_chk; что переживёт сбой питания по режимам.
 
 ## Том IV. Производительность и оптимизация (для опытных)
 

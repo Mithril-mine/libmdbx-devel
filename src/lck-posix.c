@@ -602,7 +602,8 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
 /* Decision on EEXIST from semget(key, IPC_CREAT|IPC_EXCL): whether to
  * reclaim the existing semaphore set ("hit") or to bail out with an error
  * ("flee"). The `semid` of the existing set is passed so the ownership can be
- * verified; issues #80 and #159.
+ * verified; issues https://github.com/Mithril-mine/libmdbx-devel/issues/80 and
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/159.
  *
  * The question arises only when we hold the exclusive access to the LCK-file
  * of our database, so any existing set under our key is either our own stale

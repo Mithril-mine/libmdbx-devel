@@ -46,7 +46,7 @@
 // Invariants pinned here:
 //   1. a resize while a reader is open must RETURN, never hang — ctest enforces
 //      a hard timeout, so a hang fails the run as a deadlock regression (this is
-//      the part that reproduces #154 on the Windows cells);
+//      the part that reproduces https://github.com/Mithril-mine/libmdbx-devel/issues/154 on the Windows cells);
 //   2. a deferred resize must NOT poison the environment: an implicit shrink is
 //      deferred with MDBX_EPERM which dxb_sync_locked() tolerates (the commit
 //      still succeeds and the shrink is re-attempted later), while an explicit
@@ -114,7 +114,8 @@ void env_remove(const char *path) {
 }
 
 /* Dynamic geometry with grow/shrink steps and a shrink threshold, so commits may
- * shrink and (on Windows) readers take remap_lock shared — the #154 condition. */
+ * shrink and (on Windows) readers take remap_lock shared — the https://github.com/Mithril-mine/libmdbx-devel/issues/154
+ * condition. */
 bool open_env(MDBX_env **out_env, MDBX_dbi *out_dbi, const char *path = kTestPath) {
   MDBX_env *env = nullptr;
   if (mdbx_env_create(&env) != MDBX_SUCCESS)
@@ -170,7 +171,8 @@ TEST(resize_with_reader_gh0154, resize_with_open_reader_neither_hangs_nor_poison
   ASSERT_TRUE(fill(env, dbi, 0, 2000, 'x'));
 
   /* A long-lived reader: on Windows it holds remap_lock shared for its whole
-   * lifetime — exactly what blocked the writer's exclusive remap before #154. */
+   * lifetime — exactly what blocked the writer's exclusive remap before
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/154. */
   reader_ctx reader = {env, dbi, nullptr, {false}, {false}, {0}, {0}};
   std::thread thr(reader_thread, &reader);
   while (!reader.started.load(std::memory_order_acquire))
@@ -235,7 +237,7 @@ TEST(resize_with_reader_gh0154, resize_with_open_reader_neither_hangs_nor_poison
  * That distinguishes the fixed behavior from both master (hang) and from a naive
  * "always succeed" implementation. The size assertions below additionally pin
  * that a deferred explicit resize leaves both the logical and the physical size
- * untouched (scenario C of issue #173). */
+ * untouched (scenario C of issue https://github.com/Mithril-mine/libmdbx-devel/issues/173). */
 TEST(resize_with_reader_gh0154, explicit_resize_defers_while_reader_open_then_succeeds) {
   const env_files_guard guard({"issue154.mdbx", "issue154-defer.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();

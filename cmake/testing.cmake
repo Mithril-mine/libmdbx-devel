@@ -756,7 +756,7 @@ int main() { return 0; }
 
       if(MSVC AND MSVC_C11_MAD_ATOMICS)
         # Test targets that #include library sources directly (the remaining
-        # ones are the durability corpus units - the stage-7 of issue #519)
+        # ones are the durability corpus units - the stage-7 of issue https://github.com/Mithril-mine/libmdbx-devel/issues/519)
         # need C11 atomics on MSVC for non-x86 targets. Apply
         # the plain flag (not via a COMPILE_LANGUAGE
         # generator expression: that form was observed to silently no-op for
@@ -798,7 +798,7 @@ int main() { return 0; }
       # NO_PCH opts a target out: an escape hatch for a TU whose includes clash
       # with the headers already parsed into the PCH (historically: the
       # white-box tests including src/internals.h, whose osal.h redefined
-      # snprintf and other macros - gone with the issue #519 rework).
+      # snprintf and other macros - gone with the issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 rework).
       if(NOT params_NO_PCH)
         ut_apply_pch(${target})
       endif()

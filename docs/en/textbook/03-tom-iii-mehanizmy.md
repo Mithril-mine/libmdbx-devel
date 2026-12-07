@@ -944,7 +944,7 @@ matters for failures inside containers.
 
 ### 20.5. Unified Page Cache Incoherence
 
-A known issue, issue #269: incoherence of the unified page cache between processes. The protection —
+A known issue, issue [#269](https://github.com/Mithril-mine/libmdbx/issues/269): incoherence of the unified page cache between processes. The protection —
 `MDBX_FORCE_CHECK_MMAP_COHERENCY` (a build option, default 0); introduced in the 0.11.5–0.11.6
 series; the trigger counter is visible in diagnostics.
 
@@ -971,7 +971,7 @@ specific meta), `-vvvvv` (histograms). Exit code: 0 = clean.
 
 - Two-phase meta: weak/steady; recovery — selecting the last intact meta.
 - Open-for-recovery with target_meta; since 0.12.7 checks do not modify the database.
-- boot_id matters in LXC; page-cache incoherence — #269 + FORCE_CHECK.
+- boot_id matters in LXC; page-cache incoherence — [#269](https://github.com/Mithril-mine/libmdbx/issues/269) + FORCE_CHECK.
 - `mdbx_chk` — the main verification tool; see the modes above.
 
 ### 20.9. Exercises
@@ -986,7 +986,7 @@ specific meta), `-vvvvv` (histograms). Exit code: 0 = clean.
 - [ ] I can explain how recovery works without a WAL: selecting the last intact and valid meta; "half-written" transactions simply do not exist.
 - [ ] I know the purpose of `mdbx_env_open_for_recovery()` with `target_meta` and why it is not recommended in application code.
 - [ ] I understand the role of `boot_id` when rolling back weak metas, and its specifics in LXC.
-- [ ] I know about the unified page cache incoherence (#269) and the `MDBX_FORCE_CHECK_MMAP_COHERENCY` protection.
+- [ ] I know about the unified page cache incoherence ([#269](https://github.com/Mithril-mine/libmdbx/issues/269)) and the `MDBX_FORCE_CHECK_MMAP_COHERENCY` protection.
 - [ ] I can pick the right `mdbx_chk` modes (`-w`, `-d`, `-i`, `-0/-1/-2`) for the task and understand why `-d` is needed.
 - [ ] For each durability mode, I can say what will survive a power failure.
 

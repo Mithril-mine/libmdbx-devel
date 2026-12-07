@@ -36,8 +36,8 @@
  *    parts at the edges; NULL begin/end mean the first/last item;
  *  - the argument contract: both-NULL is EINVAL, an unpositioned cursor is
  *    ENODATA (both for delete_range and bunch_delete - the latter refused
- *    up front since the issue #503 fix), cursors of different tables are
- *    EINVAL;
+ *    up front since the issue https://github.com/Mithril-mine/libmdbx-devel/issues/503 fix), cursors of different
+ * tables are EINVAL;
  *  - a neighbor cursor positioned inside/near the deleted range survives
  *    the cutoff and stays iterable to the exact remaining model
  *    (the SAFE-A restore of the internal clone list).
@@ -300,9 +300,8 @@ TEST(delete_range_contracts, dupsort_axes) {
       EXPECT_EQ(MDBX_EINVAL, mdbx_cursor_delete_range(foreign.mc, positioned.mc, true, &affected))
           << "cursors of different tables are refused";
       /* a bunch action on an unpositioned cursor is refused up front, with
-       * no clone/registration work (issue #503: the refusal used to reach
-       * tree_cutoff_range() with a mismatched axe stack and abort the
-       * assert-enabled builds) */
+       * no clone/registration work (issue https://github.com/Mithril-mine/libmdbx-devel/issues/503: the refusal used to
+       * reach tree_cutoff_range() with a mismatched axe stack and abort the assert-enabled builds) */
       EXPECT_EQ(MDBX_ENODATA, mdbx_cursor_bunch_delete(fresh.mc, MDBX_DELETE_AFTER_INCLUDING, &affected))
           << "a bunch action on an unpositioned cursor is refused";
       /* and the refusal leaves the cursor list consistent: a subsequent

@@ -33,8 +33,9 @@
  * In release builds (MDBX_CHECKING == 0) both proofs are dead code, so this
  * test calls them through the testing API (mdbx_tst_troika_verify_fsm(),
  * mdbx_tst_pv2pages_verify()). Activates the troika-fsm-proof-unused machine
- * proof (issue #485). A GoogleTest unit per tests/AGENTS.md §12 (issue #519
- * stage 6): one TEST per proof, no environments, no files. */
+ * proof (issue https://github.com/Mithril-mine/libmdbx-devel/issues/485). A GoogleTest unit per tests/AGENTS.md §12
+ * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 6): one TEST per proof, no environments, no
+ * files. */
 
 #include "mdbx.h"
 #include <gtest/gtest.h>

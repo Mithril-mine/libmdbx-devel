@@ -571,7 +571,7 @@ def build_cases(r: Runner):
             fixture_case(name, 0, (lambda a: lambda d: [B] + a + [d / "base.db"])(args), r.fresh_base)
 
         def print_space():
-            # Issue #61: a field whose first byte is a space must be escaped
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/61: a field whose first byte is a space must be escaped
             # as \20 so the dump line cannot be mistaken for the concise
             # repeat marker.
             d = r.work / "dump_ps"
@@ -596,7 +596,7 @@ def build_cases(r: Runner):
         add("roundtrip", roundtrip)
 
         def stdin_case():
-            # Issue #50: stdin-by-default must load the dump into the dbpath
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/50: stdin-by-default must load the dump into the dbpath
             # (the last positional arg), not mis-bind it to '-f'. The loaded
             # database must be identical to one loaded from the same stream
             # via '-f file'.
@@ -657,7 +657,7 @@ def build_cases(r: Runner):
         add("stdin", stdin_case)
 
         def leading_space():
-            # Issue #61: a print-mode dump escapes a leading space as \20, and
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/61: a print-mode dump escapes a leading space as \20, and
             # the round-trip must preserve the data exactly (including raw
             # mid-field spaces).
             d = r.work / "load_ls"
@@ -712,7 +712,7 @@ def build_cases(r: Runner):
         add("leading_space", leading_space)
 
         def legacy_two_space():
-            # Issue #61: a pre-fix print-mode dump writes a raw two-space line
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/61: a pre-fix print-mode dump writes a raw two-space line
             # for a leading-space field; mdbx_load must reject it as a
             # concise-repeat marker where a value is expected (parse error,
             # non-zero exit).

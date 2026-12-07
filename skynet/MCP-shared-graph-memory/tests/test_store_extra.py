@@ -530,7 +530,7 @@ def test_sync_loop_periodic_reader_check(store, monkeypatch):
         target=store._sync_loop, name="test-sync", daemon=True)
     store._sync_thread.start()
     # активное ожидание первого тика (дедлайн 5с) вместо фиксированного
-    # sleep — нет флаки под нагрузкой CI (ревью #164-3)
+    # sleep — нет флаки под нагрузкой CI (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-3)
     deadline = _time.time() + 5.0
     while not calls and _time.time() < deadline:
         _time.sleep(0.01)

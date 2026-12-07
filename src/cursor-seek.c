@@ -346,7 +346,8 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
       cASSERT0(mc, op == MDBX_GET_BOTH_RANGE || inner_hollow(mc));
     } else if (rc != MDBX_BAD_VALSIZE)
       /* A wrong key/data size is rejected by check_key() without touching the cursor, which stays
-       * positioned and possibly filled; every other error leaves it poor (issue #690). */
+       * positioned and possibly filled; every other error leaves it poor (issue
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/690). */
       cASSERT0(mc, is_poor(mc) && !is_filled(mc));
     return rc;
 
@@ -549,7 +550,7 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
            * only on the exact match: ops without further moves (the
            * ..._GREATER_OR_EQUAL ones) would otherwise return the stale
            * first multi-value of the key while positioned at the found one
-           * (issue #378) */
+           * (issue https://github.com/Mithril-mine/libmdbx/issues/378) */
           if (rc == MDBX_SUCCESS)
             *data = save_data;
           if (csr.exact) {
@@ -619,7 +620,7 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
            * exact match - ops without further moves (the
            * ..._GREATER_OR_EQUAL ones) would otherwise return the stale
            * first multi-value while positioned at the found one (issue
-           * #378) */
+           * https://github.com/Mithril-mine/libmdbx/issues/378) */
           if (rc == MDBX_SUCCESS)
             *data = save_data;
           if (csr.exact) {

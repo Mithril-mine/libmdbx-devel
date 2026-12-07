@@ -28,9 +28,9 @@
 #include <thread>
 #include <vector>
 
-// Issue #217: the Windows datafile-shrink throttle (added for #170,
-// MDBX_opt_shrink_retry_period) must rate-limit only *doomed* attempts —
-// those skipped because another process keeps the datafile mapped.
+// Issue https://github.com/Mithril-mine/libmdbx-devel/issues/217: the Windows datafile-shrink throttle (added for
+// https://github.com/Mithril-mine/libmdbx-devel/issues/170, MDBX_opt_shrink_retry_period) must rate-limit only *doomed*
+// attempts — those skipped because another process keeps the datafile mapped.
 //
 //  1. single_process_shrink_not_throttled: with no other process and no pinned
 //     reader in this process, a shrink-warranted commit must shrink the file

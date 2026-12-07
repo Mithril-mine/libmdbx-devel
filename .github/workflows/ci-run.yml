@@ -212,7 +212,7 @@ jobs:
         # tests/ci/android-emulator-boot.sh) plus the build and the test
         # replay; worst-case boot (~31 min) leaves the rest for the build,
         # and the job cap (60m) still bounds the whole cell. The retry is
-        # inside the boot script: a transient boot flake (#561) retries the
+        # inside the boot script: a transient boot flake (https://github.com/Mithril-mine/libmdbx-devel/issues/561) retries the
         # boot only, never the build or the tests.
         timeout-minutes: 50
         env:
@@ -412,7 +412,7 @@ jobs:
                   # glob относительный и из каталога с .gcov: python3 на
                   # раннере нативный Windows и не видит MSYS-пути вида
                   # /tmp/... (glob молча вернул пустой список — третий
-                  # слой той же «пустой» клетки, issue #662)
+                  # слой той же «пустой» клетки, issue https://github.com/Mithril-mine/libmdbx-devel/issues/662)
                   (cd "$TMPGCOV" && python3 "$GITHUB_WORKSPACE/skynet/MCP-shared-graph-memory/tools/gcov_dump_info.py" \
                     --gcov-glob "*.gcov" --root "$ROOT" --include src/ > "$ROOT/coverage/lines.info")
                 fi
@@ -420,7 +420,7 @@ jobs:
                 DA_N="$(grep -c '^DA:' coverage/lines.info 2>/dev/null || true)"
                 echo "win coverage: ${DA_N:-0} lines"
                 # Клетка с инструментацией обязана дать записи: пустой отчёт
-                # не «заканчивается зелёным» (issue #662), а роняет шаг.
+                # не «заканчивается зелёным» (issue https://github.com/Mithril-mine/libmdbx-devel/issues/662), а роняет шаг.
                 if [ "${DA_N:-0}" -eq 0 ]; then
                   echo "mingw coverage: no coverage records from an instrumented cell — failing the step" >&2
                   exit 1

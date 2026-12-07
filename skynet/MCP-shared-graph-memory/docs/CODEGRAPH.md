@@ -354,7 +354,7 @@ POSIX-ветки `#if`.
 - `-include errno.h` в win32-скане — **костыль, запрещён**: он маскировал
   реальную хрупкость кода (POSIX-коды вне `#if`), а не исправлял её.
   Корень был в `api-copy.c:846` (`locked_by_other = rc == EWOULDBLOCK ||
-  rc == EAGAIN` вне `#if IS_WINDOWS`, добавлено #112): clang-mingw честно
+  rc == EAGAIN` вне `#if IS_WINDOWS`, добавлено [#112](https://github.com/Mithril-mine/libmdbx-devel/issues/112)): clang-mingw честно
   падал (`EWOULDBLOCK` undeclared), mingw-gcc/MSVC проходили лишь из-за
   транзитивного `<errno.h>`. Исправлено в ядре (`cc98781e`): строка
   перенесена в POSIX-ветку, Windows получил `locked_by_other = false`.
@@ -371,7 +371,7 @@ POSIX-ветки `#if`.
   win-mscl (clang/LLVM instrumentation: profraw → llvm-profdata → union-
   экспорт llvm-cov по всем тестовым exe (`-object`) → конвертер
   `llvm_cov_to_lcov.py`), win-mingw (gcov: сборщик спаривает .gcda,
-  написанные в cwd теста, с .gcno в каталогах объектов — PR #686).
+  написанные в cwd теста, с .gcno в каталогах объектов — PR [#686](https://github.com/Mithril-mine/libmdbx-devel/pull/686)).
 - Каждый источник выгружается в **codecov** (`codecov/codecov-action@v5`)
   с `flags: <cell-id>`; пустые lines.info фильтруются guard-шагом
   (`codecov guard` в ci-run.yml). Конфиг — `.codecov.yml` (ignore tests/

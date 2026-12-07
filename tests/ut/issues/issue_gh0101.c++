@@ -167,11 +167,10 @@ TEST(overload_resolution_gh0101, buffer_from_private_conversion) {
   EXPECT_EQ(3u, d.length());
 }
 
-/* Issue #142: a null pointer with a non-zero length must be rejected by the
- * owning buffer and the non-owning slice alike (bad_value_size, as the
- * `buffer(nullptr, N)` guard added by #140 does), while the zero-length
- * spellings stay valid. The MDBX_RESERVE blank form is only reachable through
- * the explicit slice::blank_for_put_reserve() factory. */
+/* Issue https://github.com/Mithril-mine/libmdbx-devel/issues/142: a null pointer with a non-zero length must be
+ * rejected by the owning buffer and the non-owning slice alike (bad_value_size, as the `buffer(nullptr, N)` guard added
+ * by https://github.com/Mithril-mine/libmdbx-devel/pull/140 does), while the zero-length spellings stay valid. The
+ * MDBX_RESERVE blank form is only reachable through the explicit slice::blank_for_put_reserve() factory. */
 TEST(overload_resolution_gh0101, null_pointer_with_nonzero_length_is_rejected) {
   MDBX_TST_TIMEOUT_SKIP();
   /* zero-length null spellings stay valid */
@@ -199,8 +198,8 @@ TEST(overload_resolution_gh0101, null_pointer_with_nonzero_length_is_rejected) {
   EXPECT_TRUE(s.empty());
 }
 
-/* Issue #142: the MDBX_RESERVE blank form is spelled explicitly and stays
- * usable. */
+/* Issue https://github.com/Mithril-mine/libmdbx-devel/issues/142: the MDBX_RESERVE blank form is spelled explicitly and
+ * stays usable. */
 TEST(overload_resolution_gh0101, slice_reserve_factory) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::slice blank = mdbx::slice::blank_for_put_reserve(42);
@@ -229,8 +228,8 @@ TEST(overload_resolution_gh0101, invalidated_slice_can_rebind) {
   EXPECT_EQ(0, memcmp(s.data(), "xyz", 3));
 }
 
-/* Issue #144: try_as_pod() reports a length mismatch as nullopt instead of
- * throwing, while as_pod() keeps the throwing behavior for exact sizes. */
+/* Issue https://github.com/Mithril-mine/libmdbx-devel/issues/144: try_as_pod() reports a length mismatch as nullopt
+ * instead of throwing, while as_pod() keeps the throwing behavior for exact sizes. */
 TEST(overload_resolution_gh0101, slice_try_as_pod) {
   MDBX_TST_TIMEOUT_SKIP();
 #if defined(__cpp_lib_optional) && __cpp_lib_optional >= 201606L

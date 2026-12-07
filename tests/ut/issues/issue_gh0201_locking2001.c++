@@ -192,17 +192,16 @@ static void child_swarm(const char *path, const bool writer, const unsigned nops
  * dead-owner recovery: POSIX2008 with really working process-shared robust
  * mutexes. Apple declares PTHREAD_MUTEX_ROBUST in the macOS 15+ headers, but
  * the recovery of a process-shared owner death does not work there in practice
- * (the lock stays BUSY forever, see issue #402), so __APPLE__ is excluded.
- * For POSIX2001 the permanent BUSY after a dead owner is the documented
- * limitation, so it is excluded as well. */
+ * (the lock stays BUSY forever, see issue https://github.com/Mithril-mine/libmdbx-devel/issues/402), so __APPLE__ is
+ * excluded. For POSIX2001 the permanent BUSY after a dead owner is the documented limitation, so it is excluded as
+ * well. */
 /* The owner-death recovery (the robust POSIX2008 mutexes) is exercised on
  * POSIX2008 builds only: SYSV provides its own recovery invisible at the
- * mutex level, POSIX2001/1988 strand by the documented #565 limitation, and
- * Apple declares PTHREAD_MUTEX_ROBUST in the macOS 15+ headers but the
- * recovery of a process-shared owner death does not work there in practice
- * (the lock stays BUSY forever, see issue #402). The C1/C2 scenarios below
- * check the resolved scheme at runtime (via mdbx_tst_config_locking_scheme()
- * from the testing API) and skip otherwise. */
+ * mutex level, POSIX2001/1988 strand by the documented https://github.com/Mithril-mine/libmdbx-devel/issues/565
+ * limitation, and Apple declares PTHREAD_MUTEX_ROBUST in the macOS 15+ headers but the recovery of a process-shared
+ * owner death does not work there in practice (the lock stays BUSY forever, see issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/402). The C1/C2 scenarios below check the resolved scheme at
+ * runtime (via mdbx_tst_config_locking_scheme() from the testing API) and skip otherwise. */
 static bool owner_death_recovery_supported() {
   return mdbx_tst_config_locking_scheme() == 2008 && ![]() {
 #if defined(__APPLE__)
@@ -513,4 +512,4 @@ TEST(locking2001_recovery_gh0201, C1_kill_owner_rdt_recovered) {
 }
 /* On the locking schemes without the dead-owner recovery (the legacy
  * POSIX2001/1988 and SYSV) the C1 tests runtime-skip: the recovery is
- * scheme-specific, per the #565 characterization. */
+ * scheme-specific, per the https://github.com/Mithril-mine/libmdbx-devel/issues/565 characterization. */

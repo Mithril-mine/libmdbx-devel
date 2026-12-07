@@ -37,9 +37,9 @@ namespace {
 /* One might be tempted to re-implement the SIMD returns in the harness.
  * Do not: the x86 variants return via element arithmetic while the
  * checker's displacements are in BYTES - mixing the units is the exact
- * trap that produced a false critical finding (issue #485, scan4seq-units-false-claim
- * retraction, docs/verification/v002-retraction.md). This test drives the
- * verbatim library code through the testing API wrappers. */
+ * trap that produced a false critical finding (issue https://github.com/Mithril-mine/libmdbx-devel/issues/485,
+ * scan4seq-units-false-claim retraction, docs/verification/v002-retraction.md). This test drives the verbatim library
+ * code through the testing API wrappers. */
 
 /* The list element type, pinned to the internal pgno_t by the testing
  * API's STATIC_ASSERT (see tests/api.c). */

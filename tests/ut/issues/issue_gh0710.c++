@@ -34,11 +34,11 @@
 // mapping while the kernel copies it, and the copy does not order its bytes: a reader could take the
 // new txnid pair with the old tree roots as a valid snapshot (constmeta_txnid() requires only
 // a == b), then the writer reclaims the pages it still walks, and mdbx_get() returns MDBX_CORRUPTED.
-// The failure shows on the relaxed-memory-order architectures (issue #710: 4 of 30 two-second runs
-// on Apple M4 arm64) and never with MDBX_WRITEMAP or MDBX_SYNC_DURABLE. The fix writes the meta in
-// two steps on the non-TSO architectures - the image with txnid_b zeroed keeps the meta invalid
-// while it changes, then txnid_b alone - the same order meta_update_begin()/meta_update_end() keep
-// for MDBX_WRITEMAP.
+// The failure shows on the relaxed-memory-order architectures (issue
+// https://github.com/Mithril-mine/libmdbx-devel/issues/710: 4 of 30 two-second runs on Apple M4 arm64) and never with
+// MDBX_WRITEMAP or MDBX_SYNC_DURABLE. The fix writes the meta in two steps on the non-TSO architectures - the image
+// with txnid_b zeroed keeps the meta invalid while it changes, then txnid_b alone - the same order
+// meta_update_begin()/meta_update_end() keep for MDBX_WRITEMAP.
 
 namespace {
 

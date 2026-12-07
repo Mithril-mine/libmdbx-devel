@@ -1,4 +1,4 @@
-# The issues corpus merged clusters (stage-4 of issue #656): the thematic
+# The issues corpus merged clusters (stage-4 of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656): the thematic
 # t_issues-* binaries built by add_gtest_merged(), the per-unit ctest entries
 # registered by add_gtest_unit() with --gtest_filter=<suite>.* keeping the
 # names, labels, manifest timeouts and the Windows ut-dlls fixture. The SUITE
@@ -10,7 +10,7 @@
 # of the consolidation.
 
 # The primary corpus: unconditional tests in the strict issue-number order.
-# t_issues-txn: the thematic merged cluster (the t_api-surface scheme of issue #656).
+# t_issues-txn: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-txn SOURCES
         "issue_gh0010.c++"
         "issue_gh0011.c++"
@@ -27,7 +27,7 @@ add_gtest_merged(t_issues-txn SOURCES
         "issue_gh0444.c++")
 add_gtest_unit(t_issues-txn nested-spill-abort-gh0010 SUITE nested_spill_abort_gh0010 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn txn-lifecycle-stress-gh0011 SUITE txn_lifecycle_stress_gh0011 LABELS "ut;ut.issues")
-# t_issues-cursor-tree: the thematic merged cluster (the t_api-surface scheme of issue #656).
+# t_issues-cursor-tree: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-cursor-tree SOURCES
         "issue_gh0017.c++"
         "issue_gh0056.c++"
@@ -51,7 +51,7 @@ add_gtest_merged(t_issues-cursor-tree SOURCES
         "issue_gh0485_put_dangling_cursor.c++"
         "issue_gh0485_depthmask_height.c++")
 add_gtest_unit(t_issues-cursor-tree subtree-root-corrupt-gh0017 SUITE subtree_root_corrupt_gh0017 LABELS "ut;ut.issues")
-# t_issues-cxx-api: the thematic merged cluster (the t_api-surface scheme of issue #656).
+# t_issues-cxx-api: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-cxx-api SOURCES
         "issue_gh0023.c++"
         "issue_gh0024.c++"
@@ -86,7 +86,7 @@ add_gtest_unit(t_issues-cursor-tree node-offset-upper-gh0057 SUITE node_offset_u
 add_gtest_unit(t_issues-cxx-api managed-dtor-lifetime-gh0060 SUITE managed_dtor_lifetime_gh0060 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree tree-height-bounds-gh0063 SUITE tree_height_bounds_gh0063 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn empty-commit-noop-gh0064 SUITE empty_commit_noop_gh0064 LABELS "ut;ut.issues")
-# t_issues-env-io: the thematic merged cluster (the t_api-surface scheme of issue #656).
+# t_issues-env-io: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-env-io SOURCES
         "issue_gh0065.c++"
         "issue_gh0079.c++"
@@ -107,7 +107,7 @@ add_gtest_merged(t_issues-env-io SOURCES
         "issue_gh0710.c++")
 add_gtest_unit(t_issues-env-io writemap-nosync-flush-gh0065 SUITE writemap_nosync_flush_gh0065 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree append-positioning-gh0066 SUITE append_positioning_gh0066 LABELS "ut;ut.issues")
-# t_issues-gc-defrag: the thematic merged cluster (the t_api-surface scheme of issue #656).
+# t_issues-gc-defrag: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-gc-defrag SOURCES
         "issue_gh0068.c++"
         "issue_gh0069.c++"
@@ -177,7 +177,7 @@ if(TARGET t_geometry-mapping-gh0315)
   set_property(TEST geometry-mapping-gh0315 APPEND PROPERTY ENVIRONMENT "MDBX_TEST_GH315_SELF=$<TARGET_FILE:t_geometry-mapping-gh0315>")
 endif()
 add_gtest_unit(t_issues-cxx-api options-flags-roundtrip-gh0318 SUITE options_flags_roundtrip_gh0318 LABELS "ut;ut.issues")
-# t_issues-fork: the thematic merged cluster (the t_api-surface scheme of issue #656).
+# t_issues-fork: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-fork SOURCES
         "issue_gh0319.c++"
         "issue_gh0338.c++"
@@ -227,9 +227,9 @@ add_gtest_unit(t_issues-gc-defrag defrag-no-progress-gh0614 SUITE defrag_no_prog
 add_gtest_unit(t_issues-gc-defrag gc-list-walk-gh0619 SUITE gc_list_walk_gh0619 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-env-io nonwritemap-meta-torn-read-gh0710 SUITE nonwritemap_meta_torn_read_gh0710 LABELS "ut;ut.issues")
 
-# load-nul-byte-silent-truncation/load-purge-multitable-trailing-main of #485 need the dump/load tool binaries (the gh0070 pattern).
+# load-nul-byte-silent-truncation/load-purge-multitable-trailing-main of https://github.com/Mithril-mine/libmdbx-devel/issues/485 need the dump/load tool binaries (the gh0070 pattern).
 if(MDBX_BUILD_TOOLS)
-  # t_issues-tools: the thematic merged cluster (the t_api-surface scheme of issue #656).
+  # t_issues-tools: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
   add_gtest_merged(t_issues-tools SOURCES
       "issue_gh0070.c++"
       "issue_gh0071.c++"
@@ -251,7 +251,7 @@ endif()
 # POSIX-only ones in the else-branch (numeric order within each).
 if(WIN32)
   if(MDBX_PROBES)
-    # issue #170: Windows-only throttling of the datafile-shrink attempts,
+    # issue https://github.com/Mithril-mine/libmdbx-devel/issues/170: Windows-only throttling of the datafile-shrink attempts,
     # observed through the probe-bus (dxb_shrink_throttled / dxb_shrink_attempt).
     # The test includes only the public mdbx.h++ (the probe-bus is reached via
     # the exported mdbx_probe_ctl()), so it reuses the shared test PCH; the
@@ -261,14 +261,14 @@ if(WIN32)
     set_property(TEST shrink-retry-throttle-gh0170 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
   endif()
-  # issue #217: the shrink throttle must not rate-limit non-doomed shrinks
+  # issue https://github.com/Mithril-mine/libmdbx-devel/issues/217: the shrink throttle must not rate-limit non-doomed shrinks
   # (single-process / MDBX_EXCLUSIVE), and a shrink must be deferred while a
   # FOREIGN process (spawned child) holds a read transaction. Plain Windows
   # test: no probe-bus dependency, so the regular Windows CI cells run it.
   add_ut(shrink-throttle-scope-gh0217 SOURCE "issue_gh0217.c++" LABELS "ut;ut.issues")
   add_ut(env-delete-unused-gh0336 SOURCE "issue_gh0336.c++" LABELS "ut;ut.issues")
 else()
-  # t_issues-posix-env: the thematic merged cluster (the t_api-surface scheme of issue #656).
+  # t_issues-posix-env: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
   add_gtest_merged(t_issues-posix-env SOURCES
       "issue_gh0016.c++"
       "issue_gh0058.c++"
@@ -280,7 +280,7 @@ else()
       "issue_gh0339.c++")
   add_gtest_unit(t_issues-posix-env rthc-lckless-dtor-gh0016 SUITE rthc_lckless_dtor_gh0016 LABELS "ut;ut.issues")
   add_gtest_unit(t_issues-posix-env overwrite-live-dest-gh0058 SUITE overwrite_live_dest_gh0058 LABELS "ut;ut.issues")
-  # t_issues-posix-fork: the thematic merged cluster (the t_api-surface scheme of issue #656).
+  # t_issues-posix-fork: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
   add_gtest_merged(t_issues-posix-fork SOURCES
       "issue_gh0059.c++"
       "issue_gh0107.c++"
@@ -312,7 +312,7 @@ else()
   add_gtest_unit(t_issues-posix-env copy-create-mode-gh0331 SUITE copy_create_mode_gh0331 LABELS "ut;ut.issues")
   add_gtest_unit(t_issues-posix-env sysraminfo-memunit-gh0339 SUITE sysraminfo_memunit_gh0339 LABELS "ut;ut.issues")
   if(MDBX_BUILD_SHARED_LIBRARY)
-    # txn-release-all-cursors-export-gap of #485: the legacy inline API must keep its exported
+    # txn-release-all-cursors-export-gap of https://github.com/Mithril-mine/libmdbx-devel/issues/485: the legacy inline API must keep its exported
     # non-inline fallback in the shared library (dlsym-visible).
     add_ut(release-cursors-export-gh0485 SOURCE "issue_gh0485_release_cursors_export.c++" LABELS "ut;ut.issues")
     set_tests_properties(release-cursors-export-gh0485
@@ -323,7 +323,7 @@ endif()
 # Tests requiring the probe-bus (built with MDBX_PROBES=ON).
 if(MDBX_PROBES)
   if(MDBX_BUILD_TOOLS AND NOT WIN32)
-    # stat-readers-lckless-exit-codes of #485: the real mdbx_stat under the dual probe-bus fault
+    # stat-readers-lckless-exit-codes of https://github.com/Mithril-mine/libmdbx-devel/issues/485: the real mdbx_stat under the dual probe-bus fault
     # (lck_setup_eacces + fs_rdonly_flag) opens without-lck, so the reader
     # table is reported absent; the informational outcome must not fail.
     # POSIX-only: both fault sites live in the POSIX osal.
@@ -331,7 +331,7 @@ if(MDBX_PROBES)
     set_property(TEST stat-readers-lckless-gh0485 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
   endif()
-  # t_issues-probes: the thematic merged cluster (the t_api-surface scheme of issue #656).
+  # t_issues-probes: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
   add_gtest_merged(t_issues-probes SOURCES
       "issue_gh0067.c++"
       "issue_gh0103_restart.c++"
@@ -352,13 +352,13 @@ if(MDBX_PROBES)
   add_gtest_unit(t_issues-probes stub-write-errors-gh0203 SUITE stub_write_errors_gh0203 LABELS "ut;ut.issues")
   set_property(TEST stub-write-errors-gh0203 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
-  # gh0182 also carries the lckless tests of issue #215 (the issue #485
+  # gh0182 also carries the lckless tests of issue https://github.com/Mithril-mine/libmdbx-devel/issues/215 (the issue https://github.com/Mithril-mine/libmdbx-devel/issues/485
   # tails): they drive the probe-bus through the testing API and self-skip
   # at runtime when the build has no probes (tests/AGENTS.md §8); the
   # environment still activates the registry for the probe-bus builds.
   set_property(TEST weak-checkpoint-open-gh0182 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
-  # t_issues-probes-defs: the thematic merged cluster (the t_api-surface scheme of issue #656).
+  # t_issues-probes-defs: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
   add_gtest_merged(t_issues-probes-defs SOURCES
       "issue_gh0322.c++"
       "issue_gh0325.c++"

@@ -21,16 +21,14 @@
 #include <string>
 
 // Regression tests for https://github.com/Mithril-mine/libmdbx-devel/issues/305
-// (and the sibling #301): a failed MDBX_TO_PAIR_EQUAL / MDBX_TO_EXACT_KEY_VALUE_EQUAL
-// search among the values of a key left the inner cursor past the last value but
-// reading as positioned, so MDBX_GET_CURRENT returned success with an out-of-bounds
-// value and mdbx_cursor_del() ran node_del() with a negative memmove size — memory
-// corruption on the write path, with mdbx_txn_commit() returning success.
-// The sibling #301: the second mdbx_cursor_del() after deleting a key's last
-// multi-value corrupted the table (a page used twice, wrong entry counts, SIGSEGV
-// or a refused commit). The canonical semantics: in the past-the-tail state
-// MDBX_GET_CURRENT returns the next record, a repeated delete of the deleted tail
-// is a no-op MDBX_SUCCESS, and CRUD past a seeked-to tail is MDBX_ENODATA.
+// (and the sibling https://github.com/Mithril-mine/libmdbx-devel/issues/301): a failed MDBX_TO_PAIR_EQUAL /
+// MDBX_TO_EXACT_KEY_VALUE_EQUAL search among the values of a key left the inner cursor past the last value but reading
+// as positioned, so MDBX_GET_CURRENT returned success with an out-of-bounds value and mdbx_cursor_del() ran node_del()
+// with a negative memmove size — memory corruption on the write path, with mdbx_txn_commit() returning success. The
+// sibling https://github.com/Mithril-mine/libmdbx-devel/issues/301: the second mdbx_cursor_del() after deleting a key's
+// last multi-value corrupted the table (a page used twice, wrong entry counts, SIGSEGV or a refused commit). The
+// canonical semantics: in the past-the-tail state MDBX_GET_CURRENT returns the next record, a repeated delete of the
+// deleted tail is a no-op MDBX_SUCCESS, and CRUD past a seeked-to tail is MDBX_ENODATA.
 
 namespace {
 
@@ -170,9 +168,9 @@ TEST(pair_equal_miss_gh0305, exact_equal_miss_then_next_dup) { pair_scenario(MDB
 
 TEST(pair_equal_miss_gh0305, pair_equal_miss_nested_values) { pair_scenario(MDBX_TO_PAIR_EQUAL, true); }
 
-/* The sibling #301: after deleting a key's last multi-value the repeated
- * delete is a no-op MDBX_SUCCESS and GET_CURRENT returns the next record,
- * without any corruption of the table. */
+/* The sibling https://github.com/Mithril-mine/libmdbx-devel/issues/301: after deleting a key's last multi-value the
+ * repeated delete is a no-op MDBX_SUCCESS and GET_CURRENT returns the next record, without any corruption of the table.
+ */
 TEST(pair_equal_miss_gh0305, second_del_after_last_multivalue) {
   db_remover guard;
   MDBX_env *env = open_env();

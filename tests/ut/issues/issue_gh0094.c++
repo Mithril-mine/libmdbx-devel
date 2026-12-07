@@ -32,10 +32,12 @@ namespace {
 // and https://github.com/Mithril-mine/libmdbx-devel/issues/95 — buffer
 // operations that read the buffer's own storage after releasing or
 // relocating it:
-//  #94: append_hex/append_base58/append_base64 on the buffer itself called
+//  https://github.com/Mithril-mine/libmdbx-devel/issues/94: append_hex/append_base58/append_base64 on the buffer itself
+//  called
 //       reserve_tailroom() first, which relocated the storage, and the
 //       producer then read the freed block, appending garbage.
-//  #95: move-assign from a reference-modality buffer whose const_data()
+//  https://github.com/Mithril-mine/libmdbx-devel/issues/95: move-assign from a reference-modality buffer whose
+//  const_data()
 //       pointed into this buffer's own storage freed that storage first and
 //       then copied from it.
 

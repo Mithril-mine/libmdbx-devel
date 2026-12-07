@@ -400,7 +400,7 @@ txn-lifecycle-stress-gh0011; нет прямых сценариев LRU/прио
 
 **Пробники:** см. SC-1; добавить `mdbx::dxb::grow` (old/new, cause=exhausted|fragment).
 
-### SC-15. Снапшоты: повторные попытки и когерентность (#269)
+### SC-15. Снапшоты: повторные попытки и когерентность ([#269](https://github.com/Mithril-mine/libmdbx/issues/269))
 
 **Область:** ro_seize, coherency. Дыра: только косвенно.
 

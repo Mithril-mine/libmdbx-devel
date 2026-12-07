@@ -53,7 +53,7 @@ on:
   # non-main base (stacked integrations) silently lost its whole gate — the
   # filter stopped matching, the sibling unfiltered workflows kept running,
   # and the base's automatic return fired no event to revive the matrix
-  # (PR #492). The gate must follow the PR, whatever its current base is.
+  # (PR https://github.com/Mithril-mine/libmdbx-devel/pull/492). The gate must follow the PR, whatever its current base is.
   pull_request:
   schedule:
     # Weekly (Sunday) coverage export: the `coverage` profile cells build with

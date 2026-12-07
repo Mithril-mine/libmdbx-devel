@@ -48,8 +48,8 @@ std::vector<uint8_t> read_file(const std::string &path) {
 }
 
 /* Create a database with a durable checkpoint followed by a weak checkpoint of
- * the current boot, exactly like the issue #182 reproducer. Returns the bootid
- * found in the meta-pages. */
+ * the current boot, exactly like the issue https://github.com/Mithril-mine/libmdbx-devel/issues/182 reproducer. Returns
+ * the bootid found in the meta-pages. */
 std::array<uint8_t, 16> make_weak_checkpoint_db() {
   mdbx::env::remove(kTestPath);
 
@@ -292,10 +292,9 @@ TEST(weak_checkpoint_open_gh0182, writable_open_same_boot_promotes_weak_to_stead
   EXPECT_EQ(MDBX_SUCCESS, mdbx_preopen_snapinfo(kTestPath, &info, sizeof(info)));
 }
 
-/* The two lckless scenarios of issue #215: a database ending with a weak
- * checkpoint of the current boot is reopened without a lock file. The verdict
- * must not depend on the lock file being present (a boot-id match means the
- * data is live; read-only cannot steady-sync, so recovery is required) - it
+/* The two lckless scenarios of issue https://github.com/Mithril-mine/libmdbx-devel/issues/215: a database ending with a
+ * weak checkpoint of the current boot is reopened without a lock file. The verdict must not depend on the lock file
+ * being present (a boot-id match means the data is live; read-only cannot steady-sync, so recovery is required) - it
  * must never silently roll back to the older steady checkpoint. They drive
  * the probe-bus fault injection through the testing API and self-skip when
  * the build has no probes compiled in. */
@@ -304,7 +303,7 @@ TEST(weak_checkpoint_open_gh0182, lckless_ro_exclusive_weak_requires_recovery) {
   /* The probe-injected without-lck mode on Windows leaves the datafile
    * mapped at teardown (error 32 on the guard's delete) and the
    * weak-checkpoint/recovery expectations are POSIX-flavored. Needs a
-   * Windows-specific session; see issue #485 tails. */
+   * Windows-specific session; see issue https://github.com/Mithril-mine/libmdbx-devel/issues/485 tails. */
   GTEST_SKIP() << "the injected lckless scenarios are POSIX-flavored";
 #endif
 
@@ -334,7 +333,7 @@ TEST(weak_checkpoint_open_gh0182, lckless_ro_exclusive_weak_requires_recovery) {
   /* Read-only exclusive open of a weak same-boot checkpoint: the data is live
    * (boot-id match) but steady-sync is impossible in read-only mode, so the
    * open must require recovery - not silently roll back to the older steady
-   * checkpoint (the issue #215 regression). */
+   * checkpoint (the issue https://github.com/Mithril-mine/libmdbx-devel/issues/215 regression). */
   MDBX_env *env = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
   const int rc = mdbx_env_open(env, kTestPath, MDBX_NOSUBDIR | MDBX_RDONLY | MDBX_EXCLUSIVE, 0);

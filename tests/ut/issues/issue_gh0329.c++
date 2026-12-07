@@ -50,9 +50,8 @@
 // the os locks and malloc zones are not fork-safe in Tahoe and libmdbx
 // cannot reinitialize them (a widely reported regression: celery #9894,
 // py-setproctitle #165, resque #1939). Such deaths are outside the issue
-// #329 contract, so a child killed by SIGILL/SIGTRAP is retried (bounded);
-// the child's stderr breadcrumbs and the decoded wait statuses keep the
-// triage possible.
+// https://github.com/Mithril-mine/libmdbx-devel/issues/329 contract, so a child killed by SIGILL/SIGTRAP is retried
+// (bounded); the child's stderr breadcrumbs and the decoded wait statuses keep the triage possible.
 //
 // Four modes; in each, one parent thread repeats an operation while the main
 // thread forks, and each child does one step and leaves with _exit():
@@ -241,10 +240,9 @@ void run_mode(mode m) {
        * sporadically by the libSystem's intentional lock-traps - the os
        * locks and malloc zones are not fork-safe there and libmdbx cannot
        * reinitialize them (see celery #9894, py-setproctitle #165, resque
-       * #1939). Such a death is outside the issue #329 contract (a hang or
-       * the MDBX_BUSY/abort, which the watchdog and the exit statuses
-       * catch): retry a few times, loudly. A trap AFTER the child's own
-       * breadcrumbs still shows in the log for the triage. */
+       * #1939). Such a death is outside the issue https://github.com/Mithril-mine/libmdbx-devel/issues/329 contract (a
+       * hang or the MDBX_BUSY/abort, which the watchdog and the exit statuses catch): retry a few times, loudly. A trap
+       * AFTER the child's own breadcrumbs still shows in the log for the triage. */
       ++trap_kills;
       ASSERT_LT(trap_kills, 4) << mode_name[m] << ": fork " << forks + 1 << ": the child died " << trap_kills
                                << " times by " << status_string(status);

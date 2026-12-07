@@ -15,7 +15,8 @@
 /* The subtable root field sits at offset 8 inside a tree_t record:
  * u16 flags, u16 height, u32 dupfix_size, then pgno_t root. The offset is
  * provided by the testing API (mdbx_tst_tree_offset_root()), computed from
- * the live definition - see tests/AGENTS.md §8 and issue #519 stage 3. */
+ * the live definition - see tests/AGENTS.md §8 and issue https://github.com/Mithril-mine/libmdbx-devel/issues/519
+ * stage 3. */
 #include <gtest/gtest.h>
 
 #include "../../support/check.h++"

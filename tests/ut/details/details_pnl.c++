@@ -13,12 +13,10 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
 /* The pnl intersect/merge/check characterization: every internal access
- * goes through the testing API (tests/AGENTS.md §8, issue #519 stage 4).
- * The engine functions are the live linked ones, and the list layout is
- * encoded by mdbx_tst_pnl_make() inside the testing API, so this test
- * carries no representation knowledge of its own. A pure-algorithm unit:
- * it opens no environments and creates no files, so there is nothing for
- * the §4 hygiene guards to track. */
+ * goes through the testing API (tests/AGENTS.md §8, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519
+ * stage 4). The engine functions are the live linked ones, and the list layout is encoded by mdbx_tst_pnl_make() inside
+ * the testing API, so this test carries no representation knowledge of its own. A pure-algorithm unit: it opens no
+ * environments and creates no files, so there is nothing for the §4 hygiene guards to track. */
 
 /* A pure-algorithm unit: no environments, no files - mdbx.h (the testing
  * API declarations) and gtest are all it needs. */
@@ -52,7 +50,8 @@ TEST(pnl, intersect) {
   EXPECT_FALSE(mdbx_tst_pnl_intersect(a, b));
   EXPECT_FALSE(mdbx_tst_pnl_intersect(b, a));
 
-  /* one shared page (the issue #83 case: two records both listing page 3) */
+  /* one shared page (the issue https://github.com/Mithril-mine/libmdbx-devel/issues/83 case: two records both listing
+   * page 3) */
   a = mdbx_tst_pnl_make(buf_a, 15, 2, ab);
   b = mdbx_tst_pnl_make(buf_b, 15, 3, shares_tail);
   EXPECT_TRUE(mdbx_tst_pnl_intersect(a, b));
@@ -113,8 +112,8 @@ TEST(pnl, merge) {
     dst = mdbx_tst_pnl_make(merged, 64, 3, dst_items);
     EXPECT_EQ(5u, mdbx_tst_pnl_merge(dst, b));
   }
-  { /* the shared page at the tails of both lists (the issue #83 case: page
-     * 3 listed by two GC records) */
+  { /* the shared page at the tails of both lists (the issue https://github.com/Mithril-mine/libmdbx-devel/issues/83
+     * case: page 3 listed by two GC records) */
     static const uint32_t src[] = {6, 3}, dst_items[] = {12, 11, 3};
     b = mdbx_tst_pnl_make(hb, 64, 2, src);
     dst = mdbx_tst_pnl_make(merged, 64, 3, dst_items);

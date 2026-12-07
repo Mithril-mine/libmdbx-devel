@@ -91,7 +91,7 @@ use" and "how to configure/debug". Length ~100–200 pages._
   recovery after a crash; reader_check; the no-LCK mode.
 - **Ch. 20. Durability and recovery** — two-phase meta (weak/steady); recovery without WAL;
   open for recovery (monotonic numbers, exclusive); boot_id and LXC; page cache incoherence
-  (#269, FORCE_CHECK_MMAP_COHERENCY); mdbx_chk; what survives a power failure per mode.
+  ([#269](https://github.com/Mithril-mine/libmdbx/issues/269), FORCE_CHECK_MMAP_COHERENCY); mdbx_chk; what survives a power failure per mode.
 
 ## Volume IV. Performance and optimization (for experienced readers)
 

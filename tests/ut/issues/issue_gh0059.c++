@@ -12,10 +12,9 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-/* issue #59 — on classic-fcntl builds (MDBX_USE_OFDLOCKS=0) a failed second
- * in-process open of the same database dropped the first (live) handle's
- * POSIX file locks: the failed open's teardown closed descriptors and
- * released all of the process's fcntl locks on the lock file, and the
+/* issue https://github.com/Mithril-mine/libmdbx-devel/issues/59 — on classic-fcntl builds (MDBX_USE_OFDLOCKS=0) a
+ * failed second in-process open of the same database dropped the first (live) handle's POSIX file locks: the failed
+ * open's teardown closed descriptors and released all of the process's fcntl locks on the lock file, and the
  * neighbour-restore in lck_destroy() was skipped because rthc_drown()
  * discovered the neighbour only when the lock region was already mapped.
  * Another process could then seize exclusive access under the live handle.

@@ -130,10 +130,10 @@ def _file_lock(path: str):
     Адvisory-лок на отдельный lock-файл `<path>.lock` рядом с целевым:
     захватываем, yield, освобождаем. POSIX — fcntl.flock, Windows —
     msvcrt.locking (замок на диапазон файла). Защищает read-modify-write
-    `.backup-state.json` от параллельных процессов роя (ревью #164-r5,
+    `.backup-state.json` от параллельных процессов роя (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-r5,
     R1): без неё last-writer-wins затирает персистентный auto_skipped_limit.
 
-    РЕЕНТЕРАБЕЛЬНОСТЬ (ревью #175-r3 Q6): AUTO-блок maybe_run_auto_backup
+    РЕЕНТЕРАБЕЛЬНОСТЬ (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r3 Q6): AUTO-блок maybe_run_auto_backup
     держит _file_lock целиком, а _save_backup_state внутри той же ветки
     снова вызывает _file_lock на ТОТ ЖЕ lock-файл. Повторный flock на том
     же процессе на другом fd заблокировал бы сам себя (deadlock).
@@ -182,15 +182,15 @@ def _file_lock(path: str):
         # EINTR от сигнала) возвращает last-writer-wins — merge-семантика
         # теряется именно там, где она нужнее всего (шаренный state).
         # Поэтому деградация обязана быть ЗАМЕТНОЙ, а не тихой строчкой
-        # stderr (ревью #175-#2): warnings.warn виден в pytest/logs.
+        # stderr (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-#2): warnings.warn виден в pytest/logs.
         warnings.warn(
             "state lock недоступен (%r): merge-семантика .backup-state.json "
             "деградирует до lockless — параллельные процессы могут затереть "
             "auto_skipped_limit" % e, RuntimeWarning, stacklevel=2)
         sys.stderr.write("state lock: %s\n" % e)
-        # Q8 (ревью #175-r3): деградация также видна агенту через
+        # Q8 (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r3): деградация также видна агенту через
         # backup_notice (warnings могут глушиться PYTHONWARNINGS=ignore).
-        # R2 (ревью #175-r4): флаг per-PATH (set lock-файлов), а не глобальный
+        # R2 (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r4): флаг per-PATH (set lock-файлов), а не глобальный
         # на процесс — в много-Store процессе (несколько БД/backup_dir) один
         # деградировавший лок не должен давать ложный notice другому Store.
         _file_lock._degraded_paths.add(lock_path)
@@ -313,7 +313,7 @@ class Store:
         self._lru_last: dict = {}
         self._touch_ids: list = []
         # commit-latency последних write-транзакций (кольцо).
-        # M12 (ревью #164-r5): потоковая модель — deque(maxlen).append
+        # M12 (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-r5): потоковая модель — deque(maxlen).append
         # атомарен под GIL; читатели (commit_latency/diag) итерируют живое
         # кольцо: снапшот полу-консистентный (mean/max по окну, которое могло
         # меняться на ходу) — осознанно для метрики мониторинга, не бухгалтерии.
@@ -378,7 +378,7 @@ class Store:
           - env.bootid_current vs bootid_meta — «разошлась» ли БД с boot`ом
             (при отличии — при следующем открытии откат к steady);
           - preopen.recent_txnid — последний txnid видимый БЕЗ открытия; после
-            #182 + mdbx_preopen_snapinfo_ex() preopen работает в режиме
+            https://github.com/Mithril-mine/libmdbx-devel/issues/182 + mdbx_preopen_snapinfo_ex() preopen работает в режиме
             PROPERLY: при unsteady-новейшей мете (троица s:w:w) возвращается
             MDBX_WANNA_RECOVERY — явный сигнал, что нужен recovery, вместо
             молчаливой выдачи steady-геометрии или MDBX_CORRUPTED. Для живого
@@ -693,9 +693,9 @@ class Store:
                 with open(tmp, "w", encoding="utf-8") as fh:
                     json.dump(cur, fh)
                 os.replace(tmp, self._state_path())
-            # Q8 (ревью #175-r3): деградация блокировки видна агенту через
+            # Q8 (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r3): деградация блокировки видна агенту через
             # backup_notice (warnings могут быть отфильтрованы на CI);
-            # R2 (ревью #175-r4): per-path (этот Store), не по процессу —
+            # R2 (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r4): per-path (этот Store), не по процессу —
             # иначе чужой деградировавший лок дал бы ложный notice.
             lock_path = self._state_path() + ".lock"
             if lock_path in getattr(_file_lock, "_degraded_paths", set()):
@@ -723,7 +723,7 @@ class Store:
     def _backup_dir_size(self) -> int:
         """Суммарный размер независимых копий (без жёстких ссылок).
 
-        Исключения (не расходуют бюджет, см. ревью #164):
+        Исключения (не расходуют бюджет, см. ревью https://github.com/Mithril-mine/libmdbx-devel/pull/164):
         - LIFELINE `current.mdbx` — жёсткая ссылка на живую БД (0 места);
           исключена поимённо. ВНИМАНИЕ: в copy-режиме (кросс-ФС, macOS
           EPERM) это полноценная копия — тогда лимит занижается на размер
@@ -803,7 +803,7 @@ class Store:
         # без этой защиты каталог раздувался бы мимо ротации _prune_auto.
         # Штатный auto из maybe_run_auto_backup проверяет лимит ДО вызова,
         # поэтому для него это условие не срабатывает.
-        # M3 (ревью #164-r5): in_dir через _is_inside_backup_dir — симметрично
+        # M3 (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-r5): in_dir через _is_inside_backup_dir — симметрично
         # export (realpath+normcase): иначе symlink-dest внутрь каталога
         # обходил бы проверку (dirname != backup_dir) и лимит для pin.
         in_dir = dest is None or self._is_inside_backup_dir(dest)
@@ -833,11 +833,11 @@ class Store:
         копии для ВНЕШНЕГО потребления, поэтому:
         - `dest` ОБЯЗАТЕЛЕН и должен указывать ВНЕ backup-каталога
           (иначе это не экспорт, а внутренняя точка — db_backup);
-          «вне» включает ПОДКАТАЛОГИ backup_dir (ревью #164): иначе
+          «вне» включает ПОДКАТАЛОГИ backup_dir (ревью https://github.com/Mithril-mine/libmdbx-devel/pull/164): иначе
           `backup_dir/sub/x.mdbx` прошёл бы проверку (dirname ≠ backup_dir)
           и ускользнул из лимита/tiers (listdir нерекурсивен) — учётная дыра;
           сравнение — через realpath+normcase (_is_inside_backup_dir), что
-          закрывает symlink-обход и Windows-регистр (ревью #164-r4);
+          закрывает symlink-обход и Windows-регистр (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-r4);
         - копия НЕ учитывается в лимите каталога (не расходует бюджет)
           и НЕ попадает в tiers backup_status;
         - НЕ ротируется (судьбу копии решает владелец пути назначения).
@@ -902,7 +902,7 @@ class Store:
         if os.name == "nt" or self.db_file_deleted:
             return
         now = time.time()
-        # Б3 (ревью #175-r5, claim/reserve): state read-modify-write —
+        # Б3 (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r5, claim/reserve): state read-modify-write —
         # под ОДНИМ И КОРОТКИМ _file_lock; сама ГБ-копия — ВНЕ лока.
         # Раунд-3 Q6 держал flock на весь AUTO-блок, включая backup()
         # (copy2pathname COMPACT ~ГБ) и _prune_auto — before_call (hook
@@ -915,7 +915,7 @@ class Store:
         claimed = False
         with _file_lock(self._state_path()):
             st = self._load_backup_state()
-            # Q5 (ревью #175-r3): флаг auto_skipped_limit отражает СОСТОЯНИЕ
+            # Q5 (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r3): флаг auto_skipped_limit отражает СОСТОЯНИЕ
             # лимита, включая окно backoff. Ветка лимита ниже выполняется
             # только при истёкшем таймере; если каталог переполнился ВО ВРЕМЯ
             # backoff (last_auto в будущем), рой должен видеть флаг сразу.
@@ -1031,7 +1031,7 @@ class Store:
             except OSError:
                 continue
         # Флаг auto_skipped_limit отражает СОСТОЯНИЕ лимита («места нет»),
-        # а не факт удаления auto-копий (ревью #164-#9): при pin-only
+        # а не факт удаления auto-копий (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-#9): при pin-only
         # переполнении ротация ничего не удаляет, но оператор мог освободить
         # место вручную (rm pin-*/другое) — перепроверяем размер каталога и
         # снимаем флаг, как только место есть. Иначе рой навсегда остался бы
@@ -1081,7 +1081,7 @@ class Store:
         if not self.auto_backup_seconds:
             next_auto = None
         else:
-            # Б1 (ревью #175-r5): next_auto = last_auto + interval в обоих
+            # Б1 (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r5): next_auto = last_auto + interval в обоих
             # режимах. При backoff last_auto = время ошибки + отсрочка
             # (now + interval*2^count), а гейт/таймер позволяет попытку при
             # now >= last_auto + interval — т.е. реальная попытка через
@@ -1244,7 +1244,7 @@ class Store:
     def _check_schema_too_new(self) -> None:
         """Отклонить БД, созданную более НОВОЙ версией модуля.
 
-        Сценарий (ревью #164-r5, R2): устаревший MCP-модуль на свежей БД.
+        Сценарий (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-r5, R2): устаревший MCP-модуль на свежей БД.
         Мы знаем СВОЮ схему, но не знаем чужую более новую — продолжать
         работать значило бы читать/писать таблицы с неизвестной семантикой.
         Контрактный SCHEMA_TOO_NEW вместо undefined behavior.
@@ -1267,7 +1267,7 @@ class Store:
     def _check_opt_table(self, name: str) -> None:
         """Методы опциональных таблиц: None-handle на старой схеме — ошибка.
 
-        Различие (ревью #164-r5, R2): None-handle при актуальной схеме —
+        Различие (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-r5, R2): None-handle при актуальной схеме —
         это легитимный read-only старт (таблица не создана, читается пустой);
         None-handle при старой схеме (schema_ver < SCHEMA_VERSION) — реальная
         несовместимость, которую агент должен увидеть и устранить переходом
@@ -1313,7 +1313,7 @@ class Store:
                 # Осознанно глотаем любую ошибку проверки маркера (в т.ч.
                 # «meta не открывается») и идём обычным путём — он
                 # идемпотентен; fast-path — чистая оптимизация, и диагностика
-                # его промаха важнее, чем лишняя write-txn (ревью #164-r4).
+                # его промаха важнее, чем лишняя write-txn (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-r4).
                 pass
         with self._begin_write() as txn:
             # ПРОХОД 1: открываем недостающие таблицы; для существующих с
@@ -1423,7 +1423,7 @@ class Store:
                 if e.rc != mdbx.RC_BUSY:
                     raise
                 last_err = e
-                # D4/N12: наблюдаемость контеншена. СЕМАНТИКА (ревью #164-r4):
+                # D4/N12: наблюдаемость контеншена. СЕМАНТИКА (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-r4):
                 # считается КАЖДАЯ BUSY-попытка begin, включая финальную
                 # неудачную — при исчерпании ретраев busy_retries += RETRIES+1
                 # и busy_failures += 1; поэтому busy_retries/busy_failures —
@@ -5010,7 +5010,7 @@ class Store:
 
     def branch_list(self, base_only: bool = False) -> list:
         # F5.2/R2: пустой список на старой схеме молча неотличим от «нет
-        # веток» (ревью #164-r5): отсутствие таблицы на старой схеме — ошибка
+        # веток» (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-r5): отсутствие таблицы на старой схеме — ошибка
         self._check_opt_table("branches")
         out = []
         with self.env.begin(readonly=True) as txn:
@@ -5071,7 +5071,7 @@ class Store:
                     registered = rv is not None
             out = {"previous": prev, "current": layer}
             if not registered:
-                # M2 (ревью #164-r5): различаем два случая явно — слоя
+                # M2 (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-r5): различаем два случая явно — слоя
                 # НИКОГДА не было (опечатка?) ИЛИ он был purge'нут другим
                 # агентом (данные не вернутся — purge их уничтожил).
                 out["warning"] = (
@@ -5110,7 +5110,7 @@ class Store:
         не удаление. АКТИВНЫЙ слой (branch_current) purge тоже ЗАПРЕЩЁН:
         иначе meta.branch_current укажет на мёртвый слой и все чтения с
         layer="" будут молча пусты — сначала переключите ветку.
-        `expected_current` — CAS (ревью #175-#12): проверяется ВНУТРИ
+        `expected_current` — CAS (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-#12): проверяется ВНУТРИ
         той же write-txn, что и удаление (атомарно) — другой агент не
         может активировать слой между проверкой и удалением.
         Возвращает счётчики удалённых ключей по таблицам.
@@ -5134,7 +5134,7 @@ class Store:
         }
         removed = {}
         had_reg = False
-        # Ревью #175-#12: проверки «слой активен» и CAS expected_current
+        # Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-#12: проверки «слой активен» и CAS expected_current
         # обязаны быть ВНУТРИ write-txn. Раньше они читались из read-txn
         # ДО _begin_write — между проверкой и удалением другой агент мог
         # выполнить branch_activate(layer), и purge молча сносил данные

@@ -127,7 +127,7 @@ def test_plan_cancel_targets_before_accounting():
 
 def test_plan_preserve_invariant():
     """INV-4: preserved cells plus the spawned complement cover the new
-    selection (issue #224, ORCH-18)."""
+    selection (issue https://github.com/Mithril-mine/libmdbx-devel/issues/224, ORCH-18)."""
     head = "c" * 40
     d = orchestrate.plan(event="push", head_sha=head, run_id="1",
                          runs=[runinfo(500, "d" * 40)], skip_self=False, base_sha="e" * 40,
@@ -449,7 +449,7 @@ def test_branch_tip_lookup_failure_keeps_old_behavior(monkeypatch, capsys):
 
 
 # ---------------------------------------------------------------------------
-# Preserve-unaffected supersede (issue #224; ORCH-18, INV-4).
+# Preserve-unaffected supersede (issue https://github.com/Mithril-mine/libmdbx-devel/issues/224; ORCH-18, INV-4).
 # ---------------------------------------------------------------------------
 
 def make_commit(parent, edits):
@@ -498,7 +498,7 @@ def make_commit(parent, edits):
 def test_docs_only_followup_push_preserves_inprogress_run(monkeypatch, capsys):
     """ORCH-18: a follow-up commit touching no common code keeps the
     in-flight run alive (its cells are provably unaffected) and spawns only
-    the complement of the preserved selection (issue #224)."""
+    the complement of the preserved selection (issue https://github.com/Mithril-mine/libmdbx-devel/issues/224)."""
     head, _ = head_shas()
     base = git("rev-parse", "HEAD~1").stdout.strip()
     old = head                                   # the in-flight run's SHA

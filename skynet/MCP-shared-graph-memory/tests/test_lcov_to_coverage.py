@@ -63,8 +63,8 @@ def test_gcov_dump_info_normalizes_paths(tmp_path, capsys):
     """gcov_dump_info строит lcov из .gcov, срезая root-префикс.
 
     Каждая инструментированная строка попадает в вывод с реальным
-    счётчиком, нули включительно (issue #660); заголовок матчится с
-    паддингом полей, как пишет настоящий gcov (issue #662).
+    счётчиком, нули включительно (issue https://github.com/Mithril-mine/libmdbx-devel/issues/660); заголовок матчится с
+    паддингом полей, как пишет настоящий gcov (issue https://github.com/Mithril-mine/libmdbx-devel/issues/662).
     """
     sys.path.insert(0, TOOLS)
     g = tmp_path / "x.c.gcov"
@@ -100,7 +100,7 @@ def test_gcov_dump_info_normalizes_paths(tmp_path, capsys):
     assert "LF:3" in out and "LH:2" in out
 
     # mingw-gcov печатает Source: в дисковой форме и с CRLF-концами строк:
-    # обе особенности не должны уводить пути мимо root-strip (issue #662;
+    # обе особенности не должны уводить пути мимо root-strip (issue https://github.com/Mithril-mine/libmdbx-devel/issues/662;
     # диску D: соответствует MSYS-корень /d/work)
     g3 = tmp_path / "z.c.gcov"
     g3.write_text("        -:    0:Source:D:/work/src/winform.c\r\n"
@@ -116,7 +116,7 @@ def test_gcov_dump_info_normalizes_paths(tmp_path, capsys):
 
     # gcov печатает исходник И каждый кодосодержащий заголовок отдельными
     # секциями под своими Source:-заголовками: строки между заголовками
-    # принадлежат своему заголовку (issue #662: слитно льлись в последний)
+    # принадлежат своему заголовку (issue https://github.com/Mithril-mine/libmdbx-devel/issues/662: слитно льлись в последний)
     g4 = tmp_path / "w.c.gcov"
     g4.write_text("        -:    0:Source:D:/work/src/main.c\n"
                   "        7:   10:stmt;\n"
@@ -138,7 +138,7 @@ def test_gcov_dump_info_normalizes_paths(tmp_path, capsys):
 
 def test_gcov_dump_info_sums_same_source_across_objects(tmp_path):
     """Один исходник из двух объектов (два .gcov) — сумма счётчиков,
-    как lcov при склейке tracefile (ревью PR #686: same-stem .gcda
+    как lcov при склейке tracefile (ревью PR https://github.com/Mithril-mine/libmdbx-devel/pull/686: same-stem .gcda
     не должен теряться)."""
     from subprocess import run
     for name, count in (("one.gcov", 2), ("two.gcov", 5)):

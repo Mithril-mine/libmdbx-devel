@@ -271,7 +271,7 @@ Sanitizer env defaults: `ASAN_OPTIONS=log_path=asan.log:poison_history_size=42`,
   wrapper over `add_gtest` with `PREFIX t_` (cmake/testing.cmake): it builds
   the `t_<name>` target and registers the CTest entry named `<name>`, a bare
   slug in kebab-case, e.g. target `t_open-stderr-quiet-gh0535` → ctest
-  `open-stderr-quiet-gh0535`. The units merged into a cluster (issue #656)
+  `open-stderr-quiet-gh0535`. The units merged into a cluster (issue [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656))
   share the cluster's `t_issues-*`/`t_<area>-*` target, while the CTest
   entries keep their slugs. The former `add_simple_test`/`add_extra_test`
   helpers (the `te_`/`extra_`/`ut_` target prefixes) are removed.
@@ -333,7 +333,7 @@ Two build-time optimisations keep the ~120 single-TU gtest binaries cheap to bui
     (`MDBX_TEST_EXPECT_LOCKING`, the expected locking flavor of the cells that
     declare it), or no consumer that carries it can reuse the PCH: GCC refuses it, and
     Clang fails the build on the redefinition of the header's fallback define.
-  - `mdbx.h` / `mdbx.h++` **are** in the PCH: since the issue #519 stage
+  - `mdbx.h` / `mdbx.h++` **are** in the PCH: since the issue [#519](https://github.com/Mithril-mine/libmdbx-devel/issues/519) stage
     reworks no test includes the library internals — the white-box access
     goes through the testing API (`tests/api.{h,c}`), so the macro collisions
     (e.g. `MDBX_DEPRECATED`) that once kept the public headers out of the

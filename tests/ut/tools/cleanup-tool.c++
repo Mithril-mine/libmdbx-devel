@@ -22,8 +22,8 @@
 /// error: every listed path is deleted when present, with its `-lck`
 /// companion and the directory environment form.
 ///
-/// `--scan` mode (enforcement, item 4 of #343): recursively walks the given
-/// directories and reports/fails on ANY leftover database file (`*.mdbx`,
+/// `--scan` mode (enforcement, item 4 of https://github.com/Mithril-mine/libmdbx-devel/issues/343): recursively walks
+/// the given directories and reports/fails on ANY leftover database file (`*.mdbx`,
 /// `*.mdbx-lck`, `*.db`, `*.db-lck`, `*.db-copy`, `*.db-copy-lck`,
 /// `mdbx.dat`, `mdbx.lck`). Intended to run as a separate `ctest -L hygiene`
 /// invocation after the whole corpus, when no test is running in parallel.

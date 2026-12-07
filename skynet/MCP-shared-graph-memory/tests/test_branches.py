@@ -235,7 +235,7 @@ def test_map_diff_branches_content(store):
 def test_map_diff_branches_same_layer_is_empty(store):
     """Регрессия B2: diff слоя с самим собой (pre_a == pre_b) — пустой.
 
-    Блокер ревью #155: безусловный break в коллекторе относил ключ только
+    Блокер ревью https://github.com/Mithril-mine/libmdbx-devel/pull/155: безусловный break в коллекторе относил ключ только
     к первому префиксу — to-сторона оставалась пустой и всё отмечалось
     removed. Здесь from == to: ключ совпадает с ОБОИМИ префиксами.
     """
@@ -477,7 +477,7 @@ def test_branch_purge_cas_mcp_contract(store):
 
 
 def test_branch_purge_cas_atomic_in_write_txn(store, monkeypatch):
-    """Ревью #175-#12: branch_purge проверяет active/CAS ВНУТРИ write-txn.
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-#12: branch_purge проверяет active/CAS ВНУТРИ write-txn.
 
     branch_current НЕ должен вызываться в отдельной read-txn до удаления
     (окно TOCTOU: другой агент мог бы активировать слой между проверкой
@@ -511,7 +511,7 @@ def test_branch_purge_cas_atomic_in_write_txn(store, monkeypatch):
 
 
 def test_schema_outdated_other_families_raise(tmp_path):
-    """Ревью #175-#7: единый контракт SCHEMA_OUTDATED во ВСЕХ семействах
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-#7: единый контракт SCHEMA_OUTDATED во ВСЕХ семействах
     опциональных таблиц (не только branch_list/coverage_all).
 
     Раньше coverage_get/probe_get/ci_jobs_all молча возвращали {} / [] на
@@ -528,7 +528,7 @@ def test_schema_outdated_other_families_raise(tmp_path):
         txn.put(meta, b"schema_ver", b"1")  # старая схема (нет опц. таблиц)
     env.close()
     s = Store(db, readonly=True)  # None-handle для всех опц. таблиц
-    # представители ВСЕХ семейств с _check_opt_table (ревью #175-r3 T2)
+    # представители ВСЕХ семейств с _check_opt_table (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r3 T2)
     cases = [
         ("coverage_get", ("t1",)),
         ("probe_get", ("tag",)),
@@ -572,7 +572,7 @@ def test_schema_outdated_other_families_raise(tmp_path):
 
 
 def test_schema_ver_non_numeric(tmp_path):
-    """Ревью #175: schema_ver="2.5" (не int) → SCHEMA_TOO_NEW (чужая схема)."""
+    """Ревью https://github.com/Mithril-mine/libmdbx-devel/pull/175: schema_ver="2.5" (не int) → SCHEMA_TOO_NEW (чужая схема)."""
     import pytest
     from mcp import libmdbx as mdbx
     from mcp.errors import MemoryError as ME
@@ -589,7 +589,7 @@ def test_schema_ver_non_numeric(tmp_path):
 
 
 def test_schema_ver_zero_is_outdated_not_too_new(tmp_path):
-    """Ревью #175: schema_ver="0" (int < SCHEMA_VERSION) → НЕ too_new,
+    """Ревью https://github.com/Mithril-mine/libmdbx-devel/pull/175: schema_ver="0" (int < SCHEMA_VERSION) → НЕ too_new,
     а SCHEMA_OUTDATED при доступе к опциональной таблице."""
     import pytest
     from mcp import libmdbx as mdbx
@@ -609,7 +609,7 @@ def test_schema_ver_zero_is_outdated_not_too_new(tmp_path):
 
 
 def test_branch_purge_vs_activate_race_no_corruption(tmp_path):
-    """Ревью #175-r3 Q4: двухпроцессная гонка purge vs activate никогда не даёт
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r3 Q4: двухпроцессная гонка purge vs activate никогда не даёт
     «слой активен И данные удалены».
 
     fork: потомок делает branch_activate(L) в цикле с retry при BUSY,
@@ -751,7 +751,7 @@ def test_state_merge_real_race_no_lost_flag(tmp_path, monkeypatch):
 
 
 def test_mcp_memoryerror_not_stdlib(tmp_path):
-    """Ревью #175-r5 Б2: mcp.errors.MemoryError — кастомный класс, НЕ
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r5 Б2: mcp.errors.MemoryError — кастомный класс, НЕ
     наследник builtins.MemoryError. Иначе child_code `except MemoryError`
     ловил бы stdlib OOM, а не busy_io/CONFLICT — флак под нагрузкой."""
     from mcp.errors import MemoryError as ME

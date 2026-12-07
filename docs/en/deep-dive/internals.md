@@ -1401,7 +1401,7 @@ reuse.
   affects only `MDBX_SYNC_DURABLE` (`mdbx.h`).
 - **Unified page cache incoherence**: the `MDBX_FORCE_CHECK_MMAP_COHERENCY`
   guard (`src/page-iov.c`; build option, default 0) — a workaround for issue
-  #269, introduced in the 0.11.5–0.11.6 series.
+  [#269](https://github.com/Mithril-mine/libmdbx/issues/269), introduced in the 0.11.5–0.11.6 series.
 
 ## 24. Automatic synchronization
 

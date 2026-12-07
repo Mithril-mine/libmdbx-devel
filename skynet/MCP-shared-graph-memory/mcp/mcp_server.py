@@ -743,7 +743,7 @@ class McpServer:
         if name == "db_enable_utterly_nosync":
             return s.enable_utterly_nosync()
         if name == "db_backup":
-            # fail-loud (ревью #164): kind/dest удалены из протокола после
+            # fail-loud (ревью https://github.com/Mithril-mine/libmdbx-devel/pull/164): kind/dest удалены из протокола после
             # split — старый вызов должен получить явную ошибку, а не
             # молчаливый сдвиг семантики (user-* → pin-*)
             if "kind" in args or "dest" in args:
@@ -760,9 +760,9 @@ class McpServer:
                 r = s.run_prompt_backup(approve=True, force=force)
                 if r.get("approved") and "error" not in r:
                     return r
-                # класс ошибки из backup() пробрасывается (ревью #164-#7):
+                # класс ошибки из backup() пробрасывается (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-#7):
                 # контрактный отказ лимита — invalid, а не internal.
-                # ЗАМЕЧАНИЕ (ревью #164-r4, tech-debt): err — уже
+                # ЗАМЕЧАНИЕ (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-r4, tech-debt): err — уже
                 # отрендеренная контрактная строка («error$INVALID | ...»),
                 # она вкладывается в DESC обёртки BACKUP_FAILED — двойная
                 # вложенность; errors.parse() читает только верхний уровень,

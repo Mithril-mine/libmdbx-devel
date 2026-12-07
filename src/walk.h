@@ -20,11 +20,10 @@ typedef enum walk_options {
   dont_check_keys_ordering = 1,
   dont_walk_GC = 2,
   dont_walk_MAIN = 4,
-  /* Disable the issue-#82 revisit/cycle guard: the walk then allows re-entering
-   * a page more than once (a reconverging DAG or a cycle) and is bounded only
-   * by the depth of a single path. This is for the `chk` machinery, which has
-   * its own loop detection and intentionally inspects such trees to report or
-   * recover them instead of failing with MDBX_CORRUPTED at the first cycle. */
+  /* Disable the revisit/cycle guard of https://github.com/Mithril-mine/libmdbx-devel/issues/82: the walk then allows
+   * re-entering a page more than once (a reconverging DAG or a cycle) and is bounded only by the depth of a single
+   * path. This is for the `chk` machinery, which has its own loop detection and intentionally inspects such trees to
+   * report or recover them instead of failing with MDBX_CORRUPTED at the first cycle. */
   dont_check_revisit = 8
 } walk_options_t;
 

@@ -296,10 +296,9 @@ LIBMDBX_API int mdbx_tst_gc_dense_pack(size_t slots, size_t volume, const uint32
                                        size_t first_page, size_t other_pages, uint32_t *solution_counts,
                                        unsigned *solution_end, bool *found);
 
-/* The white-box migration seams (issue #519): read-only introspection of the
- * internal state and the build-configuration values that the legacy
- * white-box units reached by including src/internals.h. The derived/layout
- * values are computed inside tests/api.c from the real definitions
+/* The white-box migration seams (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519): read-only
+ * introspection of the internal state and the build-configuration values that the legacy white-box units reached by
+ * including src/internals.h. The derived/layout values are computed inside tests/api.c from the real definitions
  * (drift-proof by construction); the semantic mirrors are the MDBX_TST_*
  * macros pinned by STATIC_ASSERT_MSG in tests/api.c. */
 
@@ -538,7 +537,7 @@ LIBMDBX_API int mdbx_tst_lck_poke_wrt_owner(const MDBX_env *env, uint32_t pid, b
 LIBMDBX_API int mdbx_tst_lck_heal_raced_by_waiter(const MDBX_env *env);
 
 /* ------------------------------------------------------------------------ */
-/* The pnl/rkl/txl algorithm engines (issue #519 stage 4).
+/* The pnl/rkl/txl algorithm engines (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 4).
  *
  * The deepest white-box characterizations (details_pnl.c++, details_rkl.c++)
  * exercise the pnl/rkl/txl engines through this mirror: thin one-to-one
@@ -881,7 +880,7 @@ LIBMDBX_API int mdbx_tst_probes_active(void);
 LIBMDBX_API int mdbx_tst_probe_ctl(const char *request, char *reply, size_t capacity);
 
 /* ------------------------------------------------------------------------ */
-/* The resolved locking-scheme constants (issue #519 stage 7).
+/* The resolved locking-scheme constants (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 7).
  *
  * The durability characterizations select their scenario legs by the locking
  * flavor the build resolved; the values mirror the internal MDBX_LOCKING_*
@@ -929,7 +928,7 @@ LIBMDBX_API int mdbx_tst_probe_ctl(const char *request, char *reply, size_t capa
 #define MDBX_TST_LCK_WAITERS_FLAG (UINT64_C(1) << 63)
 
 /* ------------------------------------------------------------------------ */
-/* The scenario framework seam (issue #519, the framework's tails).
+/* The scenario framework seam (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519, the framework's tails).
  *
  * The CLI-driven scenario framework (tests/framework/, mdbx_test) drives the
  * very build it tests: the resolved config knobs, the OSAL primitives and
@@ -981,7 +980,7 @@ LIBMDBX_API int mdbx_tst_config_debug(void);
 LIBMDBX_API unsigned mdbx_tst_config_word_bits(void);
 
 /* ------------------------------------------------------------------------ */
-/* The on-disk meta format (issue #519 stage 5).
+/* The on-disk meta format (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 5).
  *
  * The meta_validate reject-branch corpus and the crafted-meta regressions
  * exercise the meta validation through this mirror: the behavioral seam runs
@@ -1205,7 +1204,7 @@ LIBMDBX_API uint16_t mdbx_tst_pages2pv(size_t pages);
 LIBMDBX_API unsigned mdbx_tst_cursor_stack_size(void);
 
 /* ------------------------------------------------------------------------ */
-/* The probe-bus dev-visible surface (issue #519 stage 6).
+/* The probe-bus dev-visible surface (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 6).
  *
  * The probe-bus self-test places probe sites in its own translation unit -
  * the same thing the engine's MPROBE_* macros do in the library TUs. The

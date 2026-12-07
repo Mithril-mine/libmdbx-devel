@@ -239,7 +239,7 @@ MDBX_NOTHROW_PURE_FUNCTION MDBX_INTERNAL size_t pgno_ceil2os_bytes(const MDBX_en
 MDBX_NOTHROW_PURE_FUNCTION MDBX_INTERNAL pgno_t pgno_ceil2os_pgno(const MDBX_env *env, size_t pgno);
 /* the 64-bit twin of pgno_ceil2os_bytes(): takes the page-count-by-pagesize
  * product in bytes and ceils it in 64 bits, for the size_t form would wrap
- * exactly the over-envelope products being checked (issue #636) */
+ * exactly the over-envelope products being checked (issue https://github.com/Mithril-mine/libmdbx-devel/issues/636) */
 MDBX_NOTHROW_PURE_FUNCTION MDBX_INTERNAL uint64_t pgno_ceil2os_bytes64(uint64_t bytes);
 
 MDBX_NOTHROW_PURE_FUNCTION static inline pgno_t largechunk_npages(const MDBX_env *env, size_t bytes) {
@@ -315,10 +315,10 @@ MDBX_NOTHROW_PURE_FUNCTION static inline size_t page_room(const page_t *mp) {
  * normal (non-MDBX_VALIDATION) paths against the region actually allocated
  * for the nested page (node_ds). Without it, crafted upper/lower values make
  * node_del()/cursor_put() underflow their memmove()/memcpy() lengths
- * (issues #57 and #176). The full O(n) contents check stays in page_check().
- * Call sites guard the call with !MDBX_DISABLE_VALIDATION so the check is
- * compiled away together with the rest of the validation in LMDB-benchmark
- * builds. */
+ * (issues https://github.com/Mithril-mine/libmdbx-devel/issues/57 and
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/176). The full O(n) contents check stays in page_check(). Call
+ * sites guard the call with !MDBX_DISABLE_VALIDATION so the check is compiled away together with the rest of the
+ * validation in LMDB-benchmark builds. */
 MDBX_NOTHROW_PURE_FUNCTION static inline bool subpage_geometry_ok(const page_t *sp, size_t limit) {
   return !(sp->upper < sp->lower || (sp->lower & 1) || PAGEHDRSZ + sp->upper > limit);
 }

@@ -12,7 +12,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-/* issue #60 — C++ RAII wrappers:
+/* issue https://github.com/Mithril-mine/libmdbx-devel/issues/60 — C++ RAII wrappers:
  *  A) env_managed::close() left handle_ dangling when mdbx_env_close_ex()
  *     released the environment but returned an error (sync/fstat/panic):
  *     the destructor then re-entered the freed object (use-after-free).
@@ -84,7 +84,8 @@ TEST(managed_dtor_lifetime_gh0060, close_busy_keeps_handle_alive) {
   mdbx::txn_managed txn = env.start_write(); /* owned by the main thread */
   std::thread t([&] {
     /* a close() from a foreign thread fails with MDBX_BUSY; the environment
-     * is not released, so handle_ must stay valid (issue #60, defect A) */
+     * is not released, so handle_ must stay valid (issue https://github.com/Mithril-mine/libmdbx-devel/issues/60,
+     * defect A) */
     EXPECT_THROW(env.close(), mdbx::exception);
   });
   t.join();

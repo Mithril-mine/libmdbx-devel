@@ -104,7 +104,7 @@ static bool probe(mdbx::txn txn, mdbx::map_handle dbi, mdbx::cursor::move_operat
       scanner.fullscan([cmp, &pair](const mdbx::pair &scan) -> bool { return cmp(scan, pair); }, scan_backward);
   /* The found/not-found verdicts must agree, and on a match the returned
    * pair must be the matched record itself, not just a cursor parked at the
-   * same position: the reported Mithril-mine/libmdbx#378 has the exact same
+   * same position: the reported https://github.com/Mithril-mine/libmdbx/issues/378 has the exact same
    * position with a stale first-multi-value in the returned data of the
    * ..._GREATER_* operations. */
   const bool same_done = (seek_result.done == scan_result);
@@ -112,7 +112,7 @@ static bool probe(mdbx::txn txn, mdbx::map_handle dbi, mdbx::cursor::move_operat
    * byte-equality with the scanner's record would over-constrain the
    * KEY_* operations, whose value at the matched key is not pinned by the
    * contract), and the position must be the matched one: the reported
-   * Mithril-mine/libmdbx#378 has the exact same position with a returned
+   * https://github.com/Mithril-mine/libmdbx/issues/378 has the exact same position with a returned
    * pair that violates the relation - a stale first-multi-value in the
    * returned data of the ..._GREATER_* operations. */
   const bool returned_satisfies = scan_result && cmp(mdbx::pair(seek_result.key, seek_result.value), pair);

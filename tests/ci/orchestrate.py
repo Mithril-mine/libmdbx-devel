@@ -10,7 +10,7 @@
 # cell selection; superseded/rewritten runs on the current branch are
 # cancelled; same-SHA duplicates keep exactly one gate (pull_request outranks
 # push); a follow-up diff touching no common-prefix file preserves the
-# superseded run in flight (issue #224).
+# superseded run in flight (issue https://github.com/Mithril-mine/libmdbx-devel/issues/224).
 #
 # Architecture: a pure planning core (`RunInfo`, `same_sha_verdict`, `plan`)
 # decides everything from injected inputs; `main()` is the effects layer
@@ -353,7 +353,7 @@ def plan(event: str, head_sha: str, run_id: str, runs: List[RunInfo],
             continue  # only unfinished runs are cancellable (ORCH-20)
         anc = is_ancestor(run.head_sha)
         kind = "superseded" if anc else "rewritten-history"
-        # Preserve-unaffected supersede (ORCH-18, issue #224, coarse model):
+        # Preserve-unaffected supersede (ORCH-18, issue https://github.com/Mithril-mine/libmdbx-devel/issues/224, coarse model):
         # a superseded run stays alive when the follow-up diff touches no
         # common_prefixes file — its in-flight cells are provably unaffected,
         # and this run only spawns the complement. Any common-code change (or

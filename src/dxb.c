@@ -291,7 +291,8 @@ void dxb_sanitize_tail(MDBX_env *env, MDBX_txn *txn) {
  * the over-envelope geometry is refused cleanly with MDBX_INCOMPATIBLE -
  * the same way an EINVAL from mdbx_env_set_geometry() is reported for the
  * other geometry incompatibilities. Both geometry-from-db branches of
- * dxb_setup() share this formation and these limits (issue #636). */
+ * dxb_setup() share this formation and these limits (issue https://github.com/Mithril-mine/libmdbx-devel/issues/636).
+ */
 static int geometry_from_db_bytes(const meta_t *meta, uint64_t geo_bytes[5]) {
   const uint64_t pagesize64 = meta->pagesize;
   const uint64_t geo_pgno[] = {
@@ -470,10 +471,9 @@ __cold int dxb_setup(MDBX_env *env, const int lck_rc, const mdbx_mode_t mode_bit
   } else {
     /* geo-params are not pre-configured by user, get current values from
      * the meta: the same 64-bit formation and the host-envelope check as
-     * the first branch (geometry_from_db_bytes(), issue #636), then the OS
-     * granularity ceil through the pgno_ceil2os_bytes64() twin of
-     * pgno_ceil2os_bytes(), whose size_t arithmetic would wrap exactly the
-     * over-envelope products being refused. */
+     * the first branch (geometry_from_db_bytes(), issue https://github.com/Mithril-mine/libmdbx-devel/issues/636), then
+     * the OS granularity ceil through the pgno_ceil2os_bytes64() twin of pgno_ceil2os_bytes(), whose size_t arithmetic
+     * would wrap exactly the over-envelope products being refused. */
     uint64_t geo_bytes[5];
     err = geometry_from_db_bytes(&header, geo_bytes);
     if (unlikely(err != MDBX_SUCCESS))
@@ -933,19 +933,17 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
      * MDBX_NOMETASYNC/ENV_UNSYNC again nor pays another full durable sync. */
     const bool shrink_maybe = dxb_shrink_maybe(pending, filesize_pgno);
 
-    /* Issue #170: on Windows a shrink-through-un-map is expensive and doomed
-     * while readers exist (in-process ones hold the remap-lock shared, other
-     * processes keep the file mapped). Skip such an attempt entirely when it
-     * is not allowed right now — the throttle/exclusivity check is cheap and
-     * platform-specific: on POSIX it is a no-op that always allows. Deferring
-     * here leaves the meta untouched, and since the shrink predicate above
-     * reads the real file size, a later commit re-attempts it naturally. */
+    /* Issue https://github.com/Mithril-mine/libmdbx-devel/issues/170: on Windows a shrink-through-un-map is expensive
+     * and doomed while readers exist (in-process ones hold the remap-lock shared, other processes keep the file
+     * mapped). Skip such an attempt entirely when it is not allowed right now — the throttle/exclusivity check is cheap
+     * and platform-specific: on POSIX it is a no-op that always allows. Deferring here leaves the meta untouched, and
+     * since the shrink predicate above reads the real file size, a later commit re-attempts it naturally. */
     const bool shrink_now = shrink_maybe && dxb_shrink_attempt_allowed(env);
 
     /* Both the shrink (Phase B) and the madvise discard need the largest live
      * snapshot; compute it at most once and share it between the two (issue
-     * #154). In the common case neither is needed and the O(readers) scan is
-     * skipped entirely. */
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/154). In the common case neither is needed and the
+     * O(readers) scan is skipped entirely. */
     pgno_t largest_pgno = 0;
     if (shrink_now || need_discard_scan) {
       largest_pgno =
@@ -1218,9 +1216,9 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
       /* The readers see the meta-page through the mapping while pwrite() copies it, and the copy
        * is not ordered: a reader could see the new txnid_a and txnid_b with the old trees, take
        * them as a valid snapshot and let the writer reclaim the pages it is still reading (issue
-       * #710). So on the relaxed-memory-order architectures the meta goes in two writes, as
-       * meta_update_begin()/meta_update_end() do for MDBX_WRITEMAP: first with txnid_b zeroed,
-       * which keeps the meta invalid while it changes, then txnid_b alone. */
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/710). So on the relaxed-memory-order architectures the
+       * meta goes in two writes, as meta_update_begin()/meta_update_end() do for MDBX_WRITEMAP: first with txnid_b
+       * zeroed, which keeps the meta invalid while it changes, then txnid_b alone. */
       meta_t image = *pending;
       memset(image.txnid_b, 0, sizeof(image.txnid_b));
       rc = osal_pwrite(env->fd4meta, &image, sizeof(meta_t), ptr_dist(target, env->dxb_mmap.base));

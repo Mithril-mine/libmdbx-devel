@@ -12,11 +12,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-/* issue #58 — mdbx_env_copy(..., MDBX_CP_OVERWRITE) / mdbx_copy -f must not
- * delete a pre-existing destination database on POSIX when it cannot lock it.
- * The destination is not created by this call; it belongs to another live
- * environment. The failure happens before any write, so the file must
- * survive. */
+/* issue https://github.com/Mithril-mine/libmdbx-devel/issues/58 — mdbx_env_copy(..., MDBX_CP_OVERWRITE) / mdbx_copy -f
+ * must not delete a pre-existing destination database on POSIX when it cannot lock it. The destination is not created
+ * by this call; it belongs to another live environment. The failure happens before any write, so the file must survive.
+ */
 #include "mdbx.h"
 #include <gtest/gtest.h>
 

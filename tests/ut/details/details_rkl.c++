@@ -14,8 +14,8 @@
 
 /* The deepest white-box characterization of the rkl/txl engines: every
  * internal access goes through the testing API (tests/AGENTS.md §8,
- * issue #519 stage 4) - the engines are the live linked functions, and
- * the record layout stays inside the testing API. */
+ * issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 4) - the engines are the live linked functions,
+ * and the record layout stays inside the testing API. */
 
 /* The CRT's secure-deprecation warnings (getenv, sscanf) are suppressed
  * for the whole unit, exactly as the library does in src/preface.h - the

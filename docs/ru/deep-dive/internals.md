@@ -1398,7 +1398,7 @@ typedef int (*MDBX_hsr_func)(const MDBX_env *env, const MDBX_txn *txn,
   влияет только на `MDBX_SYNC_DURABLE` (`mdbx.h`).
 - **Некогерентность unified page cache**: защита `MDBX_FORCE_CHECK_MMAP_COHERENCY`
   (`src/page-iov.c`; включение — опция сборки, дефолт 0) — workaround
-  issue #269, внесён в сериях 0.11.5–0.11.6.
+  issue [#269](https://github.com/Mithril-mine/libmdbx/issues/269), внесён в сериях 0.11.5–0.11.6.
 
 ## 24. Автоматическая синхронизация
 

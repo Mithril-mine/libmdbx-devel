@@ -475,7 +475,8 @@ __hot static int scan_continue(MDBX_cursor *mc, MDBX_predicate_func predicate, v
         /* The z_eof_hard flag of a failed next-op is internal state and must not be exposed to outer code,
          * exactly as cursor_ops() and mdbx_cursor_bunch_delete() clear it: the cursor stays positioned on
          * the last element, but with the flag the subsequent mdbx_cursor_del() refused with MDBX_ENODATA
-         * and MDBX_PREV returned the last record again (issue #707). */
+         * and MDBX_PREV returned the last record again (issue
+         * https://github.com/Mithril-mine/libmdbx-devel/issues/707). */
         eof_hard_clear(mc);
         eof_hard_clear(&((cursor_couple_t *)mc)->inner.cursor);
         return (rc == MDBX_NOTFOUND || rc == MDBX_ENODATA) ? MDBX_RESULT_FALSE : rc;
@@ -753,8 +754,9 @@ int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64
     /* Refuse up front, before any clone/registration work: the axe-family
      * paths would otherwise enter tree_cutoff_range() with the cloned
      * stack of the unpositioned cursor against the repositioned original,
-     * tripping the invariant assert on assert-enabled builds (issue #503).
-     * MDBX_DELETE_WHOLE (tbl_purge) is position-independent and legal. */
+     * tripping the invariant assert on assert-enabled builds (issue
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/503). MDBX_DELETE_WHOLE (tbl_purge) is position-independent
+     * and legal. */
     return LOG_IFERR(MDBX_ENODATA);
 
 #if MDBX_ENABLE_BUNCHES_REMOVAL

@@ -105,7 +105,7 @@ forbidden, the position partially readable) → hollow (nothing to read).
 The admissibility and the outcome of every operation follow from the zone,
 not from separate checks. NB: the comment in the header of
 `src/cursor.h:37-43` ("filled — without `z_eof_soft`") contradicts its own
-`is_filled = flags < z_eof_hard` predicate (#677) — trust the predicate.
+`is_filled = flags < z_eof_hard` predicate ([#677](https://github.com/Mithril-mine/libmdbx-devel/issues/677)) — trust the predicate.
 
 **L-2 — EOF is logical, the position is physical.** eof-states do not erase
 the position: `z_eof_soft` — physically on the last record; `z_eof_hard` —
@@ -410,13 +410,13 @@ position is valid" (`is_filled`).
 | `get_batch` | `is_eof` → `NOTFOUND`/`ENODATA` | `NOTFOUND` (every eof variant) | `ENODATA` | **from the current record inclusive** (@code `api-cursor.c:615-626`); `D` — from the next one; the end of the table → `MDBX_RESULT_TRUE`; only `NEXT`/`FIRST`; non-DUPSORT only |
 | `scroll` | `is_pointed` only (`ENODATA`) | **passes** — runs from the stale `ki` | `ENODATA` | `scroll(amount)` |
 | `delete_range` | `is_pointed` of begin and end (`ENODATA`) | **passes** | `ENODATA` | a cursor pair |
-| `bunch_delete` | `is_pointed` (except `DELETE_WHOLE` → always available, `#503`) | **passes**, but `DELETE_CURRENT_VALUE` from a non-filled → `ENODATA` (no deletion, @code `cursor-mut.c:925-930`) | `ENODATA` | see 5.15 |
+| `bunch_delete` | `is_pointed` (except `DELETE_WHOLE` → always available, `[#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)`) | **passes**, but `DELETE_CURRENT_VALUE` from a non-filled → `ENODATA` (no deletion, @code `cursor-mut.c:925-930`) | `ENODATA` | see 5.15 |
 | `estimate_move/distance` | `is_pointed` | passes (a clone) | `ENODATA` | a cursor clone |
 
 ### 5.15 `mdbx_cursor_bunch_delete` — 11 actions
 
 Preconditions: an RW transaction; `action>DELETE_WHOLE` → `EINVAL`; **not
-`is_pointed` and not `DELETE_WHOLE` → `ENODATA`** (#503, @code
+`is_pointed` and not `DELETE_WHOLE` → `ENODATA`** ([#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503), @code
 `api-cursor.c:767-773`). In checking builds the cursor must be filled plain
 (without `z_after_delete`/eof/hollow/fresh bits) — otherwise the engine
 assert `cutoff_storey` fires (measured by a crash; N/D/E/Xb — all miss).
@@ -592,7 +592,7 @@ Every question is a discovered defect/mismatch, filed as a separate issue: [#669
 | ID | Question | The fact at the current pin | The owner's verdict |
 |---|---|---|---|
 | ask-1 — [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) | Unifying the past-end states `Xa`/`Xb`/`Xv` (the contract proposed a "change" — collapse into one) | all three exist at the current pin with distinct probe signatures (GCK/GC tell them apart); the paths are deterministic per the anchor class | ? |
-| ask-2 — [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) | `bunch_delete` from a non-filled/edge state: an engine assert (a checking build) instead of a return code | measured by a process crash (`cutoff_storey:387`); the API check covers only `is_pointed` (#503) | ? |
+| ask-2 — [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) | `bunch_delete` from a non-filled/edge state: an engine assert (a checking build) instead of a return code | measured by a process crash (`cutoff_storey:387`); the API check covers only `is_pointed` ([#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)) | ? |
 | ask-3 — [#671](https://github.com/Mithril-mine/libmdbx-devel/issues/671) | The wording of `mdbx.h:6221-6223, 6249-6251` on parent cursors in a nested transaction diverges from the code (a transparent rebind via `dbi_check`) | the behaviour measured (mc-11/12) | ? |
 | ask-5 — [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) | a TO_KEY_EQUAL/GBR miss leaves the cursor on a neighbouring greater record, and it stays readable (`GET_CURRENT`/`del`) — a tension with R3/R4 | measured: `NOTFOUND` + the position on the greater record (see 5.9/5.3) | ? |
 | closed (A4-NOOVERWRITE) | "KEYEXIST vs EKEYMISMATCH" for NOOVERWRITE | does not reproduce: NOOVERWRITE → `KEYEXIST` with `data`=the old value — confirms the contract's PUT-4 (@code+measured) | — |

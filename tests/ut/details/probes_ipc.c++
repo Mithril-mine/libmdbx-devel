@@ -16,8 +16,8 @@
  * external driver, writing requests to <dir>/cmd and reading replies from
  * <dir>/rep, while the library drains them lazily on the next mdbx_probe_ctl()
  * call ("sync" is the deterministic barrier). A GoogleTest unit per
- * tests/AGENTS.md §12 (issue #519 stage 6): the IPC directory is created and
- * removed by the test itself (§4 hygiene). */
+ * tests/AGENTS.md §12 (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 6): the IPC directory is
+ * created and removed by the test itself (§4 hygiene). */
 
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"

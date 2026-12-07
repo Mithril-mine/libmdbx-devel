@@ -96,11 +96,10 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
       MDBX_val last_key;
       old_data.iov_base = nullptr;
       old_data.iov_len = 0;
-      /* Issue #66: a persistent cursor parked at the rightmost leaf after the
-       * previous append already holds the whole right edge of the tree in its
-       * stack, so the last key is read from that leaf directly instead of
-       * re-descending from the root via outer_last()/inner_last(). The extra
-       * descent was pure overhead: one full tree_search per appended key. */
+      /* Issue https://github.com/Mithril-mine/libmdbx-devel/issues/66: a persistent cursor parked at the rightmost leaf
+       * after the previous append already holds the whole right edge of the tree in its stack, so the last key is read
+       * from that leaf directly instead of re-descending from the root via outer_last()/inner_last(). The extra descent
+       * was pure overhead: one full tree_search per appended key. */
       bool fast_end = false;
       if (unlikely(is_pointed(mc) && !(mc->flags & (z_inner | z_hollow)))) {
         intptr_t i;
@@ -1007,17 +1006,17 @@ __hot int cursor_del(MDBX_cursor *mc, unsigned flags) {
         /* After the delete the inner cursor may stay past the tail of the
          * multi-values (ki == page_numkeys): mark the state explicitly, so a
          * repeated delete is a legal no-op and CRUD may not go out of the
-         * data bounds (issues #301/#305). */
+         * data bounds (issues https://github.com/Mithril-mine/libmdbx-devel/issues/301 and
+         * https://github.com/Mithril-mine/libmdbx-devel/issues/305). */
         MDBX_cursor *const mi = &mc->subcur->cursor;
         /* After the delete consumed the last multi-value of the key, the
          * inner cursor stays on the last remaining value or past the tail
          * of the multi-values with the eof state: mark it explicitly, so a
          * repeated delete is a legal no-op, while CRUD from a seeked-to
-         * position may not go out of the data bounds (issues #301/#305).
-         * Not-filled implies the z_eof_hard eof-state (a hollow inner never
-         * reaches this point: the key survived, the nested tree is live) —
-         * a legitimate delete always finds the inner filled, so the no-op
-         * cannot mask one. */
+         * position may not go out of the data bounds (issues https://github.com/Mithril-mine/libmdbx-devel/issues/301
+         * and https://github.com/Mithril-mine/libmdbx-devel/issues/305). Not-filled implies the z_eof_hard eof-state (a
+         * hollow inner never reaches this point: the key survived, the nested tree is live) — a legitimate delete
+         * always finds the inner filled, so the no-op cannot mask one. */
         if (!is_filled(mi))
           mi->flags |= z_inner_tail_deleted;
         mc->tree->items -= 1;

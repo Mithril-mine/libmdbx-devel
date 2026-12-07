@@ -227,7 +227,7 @@ else()
   # CTest fixtures wire each chain: the producer FIXTURES_SETUPs it, the
   # consumers FIXTURES_REQUIRE it, and the <chain>_cleanup test runs
   # FIXTURES_CLEANUP at the end — deleting the chain's files even when an
-  # intermediate test failed (see issue #343).
+  # intermediate test failed (see issue https://github.com/Mithril-mine/libmdbx-devel/issues/343).
   add_executable(t_cleanup-tool ut/tools/cleanup-tool.c++)
   target_include_directories(t_cleanup-tool PRIVATE "${PROJECT_SOURCE_DIR}")
   target_link_libraries(t_cleanup-tool ${TOOL_MDBX_LIB})
@@ -323,12 +323,12 @@ else()
   # the cleanup itself runs in well under a second (the ~3x rule floor)
   set_tests_properties(smoke-fault-cleanup PROPERTIES TIMEOUT 30)
 
-  # Enforcement of the test hygiene (issue #343, item 4): fails when ANY
+  # Enforcement of the test hygiene (issue https://github.com/Mithril-mine/libmdbx-devel/issues/343, item 4): fails when ANY
   # database file is left in the build tree. Runs only via `ctest -L hygiene`
   # AFTER the whole corpus (never in parallel with the tests), so it is not
   # part of the default labels.
   add_test(NAME hygiene-scan COMMAND $<TARGET_FILE:t_cleanup-tool> --scan ${CMAKE_BINARY_DIR})
-  # The testing-API regulation lint (tests/AGENTS.md §8, issue #519): the
+  # The testing-API regulation lint (tests/AGENTS.md §8, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519): the
   # MDBX_TST_* mirror pins and the sanctioned src/-includes of the gtest
   # units. Pure python, no build artifacts - wired into the same hygiene
   # label as the leftovers scan.
@@ -555,7 +555,7 @@ else()
       add_ut(dbi-nested-txn SOURCE ut/dbi/dbi_nested_txn.c++)
       set_tests_properties(dbi-nested-txn PROPERTIES LABELS "ut;ut.dbi;ut.txn")
     endif()
-    # The details merged binaries (the t_api-surface scheme of issue #656):
+    # The details merged binaries (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656):
     # t_details-engines - the four pure white-box engines, t_details-meta-
     # corpus below - the env-backed format-corpus family. The per-unit ctest
     # entries keep their names/labels/timeouts. rkl stays standalone: the
@@ -574,11 +574,11 @@ else()
         ut/details/meta_validate_corpus.c++ ut/details/crafted_meta_v039.c++
         ut/details/crafted_meta_v023.c++ ut/details/crafted_meta_v636.c++)
     add_gtest_unit(t_details-meta-corpus meta-validate-corpus SUITE meta_validate_corpus LABELS "ut;ut.details;ut.env")
-    # the #485 crafted-meta regression: crafted-meta-v039
+    # the https://github.com/Mithril-mine/libmdbx-devel/issues/485 crafted-meta regression: crafted-meta-v039
         add_gtest_unit(t_details-meta-corpus crafted-meta-v039 SUITE crafted_meta_v039 LABELS "ut;ut.details;ut.cursor")
-    # the #485 crafted-meta regression: crafted-meta-v023
+    # the https://github.com/Mithril-mine/libmdbx-devel/issues/485 crafted-meta regression: crafted-meta-v023
         add_gtest_unit(t_details-meta-corpus crafted-meta-v023 SUITE crafted_meta_v023 LABELS "ut;ut.details;ut.env")
-    # the #636 RW-leg crafted-meta regression: crafted-meta-v636
+    # the https://github.com/Mithril-mine/libmdbx-devel/issues/636 RW-leg crafted-meta regression: crafted-meta-v636
         add_gtest_unit(t_details-meta-corpus crafted-meta-v636 SUITE crafted_meta_v636 LABELS "ut;ut.details;ut.env")
     add_ut(walk-contracts SOURCE ut/api/walk_contracts.c++)
     set_tests_properties(walk-contracts PROPERTIES LABELS "ut;ut.api;ut.gc;ut.cursor")
@@ -614,7 +614,7 @@ else()
 
     # SIMD scan4seq differential (white-box: src/gc-scan4seq.h, extracted from
     # gc-get.c); exhaustive over all 2^16 descending lists over {1..16} plus
-    # long-sequence spot checks; guards the whole SIMD family (issue #485).
+    # long-sequence spot checks; guards the whole SIMD family (issue https://github.com/Mithril-mine/libmdbx-devel/issues/485).
     add_gtest_unit(t_details-engines scan4seq SUITE scan4seq LABELS "ut;ut.details;ut.gc")
 
     if(MDBX_PROBES)
@@ -648,7 +648,7 @@ else()
     set_tests_properties(global-init PROPERTIES LABELS "ut;ut.api;ut.env")
 
     # The dbi pre-gate pair merged into one binary (the t_api-surface
-    # scheme of issue #656): the region sits outside the MDBX_BUILD_CXX
+    # scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656): the region sits outside the MDBX_BUILD_CXX
     # gate exactly as the two standalone registrations did, keeping the
     # cxx-off and pre-std17 Windows compile coverage.
     add_gtest_merged(t_dbi-capi SOURCES
@@ -658,7 +658,7 @@ else()
     if(MDBX_BUILD_CXX)
       if(NOT WIN32 OR NOT MDBX_CXX_STANDARD LESS 17)
         # The cursor-section merged binaries (the t_api-surface scheme of
-        # issue #656): one executable per cluster, the per-unit ctest entries
+        # issue https://github.com/Mithril-mine/libmdbx-devel/issues/656): one executable per cluster, the per-unit ctest entries
         # run it with --gtest_filter=<suite>.* via add_gtest_unit(). In every
         # merged source all non-TEST file-scope definitions sit in an
         # anonymous namespace (four sources wrap their TEST bodies too); the
@@ -702,7 +702,7 @@ else()
             ut/cursor/multivalue-nav.c++)
         add_gtest_unit(t_cursor-nav doubtless-positioning SUITE doubtless_positioning LABELS "ut;ut.cursor;ut.heavy")
         # The txn-section merged binary (the t_api-surface scheme of issue
-        # #656): the per-unit ctest entries run it with
+        # https://github.com/Mithril-mine/libmdbx-devel/issues/656): the per-unit ctest entries run it with
         # --gtest_filter=<suite>.* via add_gtest_unit(). In every merged
         # source all non-TEST file-scope definitions sit in an anonymous
         # namespace (three sources wrap their TEST bodies too); the SUITE
@@ -745,7 +745,7 @@ else()
             ut/api/chk-verdicts.c++ ut/api/transforms.c++)
         add_gtest_unit(t_api-surface buffers SUITE ut_buffers LABELS "ut;ut.api")
         add_ut(bunches-removal SOURCE ut/gc/bunches_removal.c++)
-        # The gc merged binaries (the t_api-surface scheme of issue #656):
+        # The gc merged binaries (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656):
         # t_gc-reclaim - the env-backed reclaim cycles, t_gc-defrag below -
         # the raw-C defrag runs. bunches-removal stays standalone: it
         # carries the MDBX_PROBES compile definition (the
@@ -779,7 +779,7 @@ else()
           set_tests_properties(lck-livepid-legacy PROPERTIES LABELS "ut;ut.env")
         endif()
         # The cxx-section merged binaries (the t_api-surface scheme of
-        # issue #656): one executable per cluster, the per-unit ctest entries
+        # issue https://github.com/Mithril-mine/libmdbx-devel/issues/656): one executable per cluster, the per-unit ctest entries
         # run it with --gtest_filter=<suite>.* via add_gtest_unit(). In every
         # merged source all non-TEST file-scope definitions sit in an
         # anonymous namespace; the SUITE argument states the gtest suite of
@@ -912,7 +912,7 @@ else()
         add_gtest_unit(t_cxx-txn get-ex SUITE ut_get_ex LABELS "ut;ut.cxx;ut.txn")
         add_subdirectory(ut/issues)
         if(NOT WIN32)
-        # The Windows-only reproducer pair (#549) merged into its own
+        # The Windows-only reproducer pair (https://github.com/Mithril-mine/libmdbx-devel/issues/549) merged into its own
         # platform cluster. The bodies gate themselves with #ifdef _WIN32
         # and skip elsewhere, so the non-Windows cells carry the skip
         # evidence; the registration stays in this same NOT WIN32 gate the
@@ -923,7 +923,7 @@ else()
         add_gtest_unit(t_durability-windows windows-mmap-extent SUITE windows_mmap_extent LABELS "ut;ut.durability")
         add_gtest_unit(t_durability-windows windows-lck-race SUITE windows_lck_race LABELS "ut;ut.durability")
           # The crash-family merged binary (the t_api-surface scheme of
-          # issue #656): the fork-victim + probe-arming family shares one
+          # issue https://github.com/Mithril-mine/libmdbx-devel/issues/656): the fork-victim + probe-arming family shares one
           # binary; lock-events joins it (the same fork+probe set). The
           # dead-writer recovery pair below stays out of it: a crash/fault
           # family must not share a binary with the plain recovery matrices.
@@ -972,11 +972,11 @@ else()
           # fallback where the own path is unknown.
           set_property(TEST dead-owner APPEND PROPERTY
             ENVIRONMENT "MDBX_TEST_DEAD_OWNER_SELF=$<TARGET_FILE:t_durability-recovery>")
-          # The lck-less read-only guarantees matrix (#564 cluster E1, the
-          # #401 documented state): POSIX-only (the chmod(2) technique on the
+          # The lck-less read-only guarantees matrix (https://github.com/Mithril-mine/libmdbx-devel/issues/564 cluster E1, the
+          # https://github.com/Mithril-mine/libmdbx-devel/issues/401 documented state): POSIX-only (the chmod(2) technique on the
           # lck file), root-gated in the test body.
           add_gtest_unit(t_durability-recovery lck-less SUITE lck_less LABELS "ut;ut.durability")
-          # The lock-events smoke (the #562 follow-up): the call-time ordering
+          # The lock-events smoke (the https://github.com/Mithril-mine/libmdbx-devel/issues/562 follow-up): the call-time ordering
           # capture of the write-lock lifecycle via the ipclock_* probe sites,
           # with the same fork-based multi-process choreography; the probe
           # availability is read at runtime (mdbx_tst_probes_active(), the
@@ -1017,14 +1017,14 @@ else()
     # is the negative control (usage errors also exit 5). fork+exec of the
     # tool binary, so it requires both UNIX and the tools.
     # The tools-CLI merged binary (the t_api-surface scheme of issue
-    # #656): both units fork+exec external tool binaries identified purely
+    # https://github.com/Mithril-mine/libmdbx-devel/issues/656): both units fork+exec external tool binaries identified purely
     # by environment variables, so the per-entry distinction holds.
     add_gtest_merged(t_tools-cli SOURCES
         ut/tools/chk-exit.c++ ut/tools/roundtrip-fuzz.c++)
     add_gtest_unit(t_tools-cli chk-exit SUITE chk_exit LABELS "ut;ut.tools")
     set_property(TEST chk-exit APPEND PROPERTY ENVIRONMENT "MDBX_TOOL_CHK=$<TARGET_FILE:mdbx_chk>")
 
-    # The deterministic dump/load/copy round-trip family (#552, SC-97): a
+    # The deterministic dump/load/copy round-trip family (https://github.com/Mithril-mine/libmdbx-devel/issues/552, SC-97): a
     # shape x seed matrix feeding byte-exact scans of the reloaded and copied
     # databases, with the dump->load leg through real stdin/stdout pipes where
     # load-nul-byte-silent-truncation lived. POSIX-only (pipes and fork); the
