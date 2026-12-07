@@ -7019,6 +7019,12 @@ LIBMDBX_API int mdbx_cursor_del(MDBX_cursor *cursor, MDBX_put_flags_t flags);
  * Performs mass deletion of elements between positions of given cursors pair much faster,
  * cutting out entire pages and branches from the B+ tree structure.
  *
+ * Both endpoints act on the records that \ref MDBX_GET_CURRENT answers; when
+ * either of the cursors has no such record, the call is refused with
+ * \ref MDBX_ENODATA and removes nothing. An error returned after some items
+ * have been removed marks the transaction as failed (\ref MDBX_TXN_ERROR)
+ * and number_of_affected then counts the items removed before the error.
+ *
  * \param [in] begin                Defines the beginning of the range to delete,
  *                                  or can be NULL to delete starting the first item.
  *
@@ -7174,6 +7180,16 @@ typedef enum MDBX_bunch_action {
  *
  * Performs massive deletion much faster by cutting whole pages and branches
  * with will deleted elements from the B+tree structure.
+ *
+ * Every action acts on the record of its own scope: a value of the key under
+ * the cursor for the actions on the values of a key, or the record that
+ * \ref mdbx_cursor_get() answers with \ref MDBX_GET_CURRENT for the actions
+ * on the records of a table. When an action needs a record and the cursor
+ * has none, the call is refused with \ref MDBX_ENODATA and removes nothing;
+ * MDBX_DELETE_WHOLE is position-independent and needs no record. An error
+ * returned after some items have been removed marks the transaction as
+ * failed (\ref MDBX_TXN_ERROR) and number_of_affected then counts the items
+ * removed before the error.
  * \see mdbx_cursor_delete_range()
  * \see MDBX_bunch_action_t
  *

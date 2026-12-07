@@ -903,6 +903,20 @@ else()
         add_gtest_unit(t_cursor-ops cursor-multis SUITE ut_cursor_multis LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-ops delete-after-tail SUITE delete_after_tail LABELS "ut;ut.cursor;ut.dbi")
         add_gtest_unit(t_cursor-ops delete-range-contracts SUITE delete_range_contracts LABELS "ut;ut.cursor;ut.dbi")
+        if(MDBX_PROBES)
+          # The transaction poisoning of the cut APIs: the FAULT sites of
+          # cutoff_storey(), of cursor_del() and of tree_cutoff_twig() make a
+          # cut fail before or after a deletion
+          # (issue https://github.com/Mithril-mine/libmdbx-devel/issues/670).
+          add_gtest_merged(t_cursor-probes SOURCES ut/cursor/cut-txn-error-probes.c++)
+          # The unit drives the probe-bus through probe-ctl.h++, whose
+          # declaration gates on MDBX_PROBES (the t_issues-probes-defs scheme).
+          if(TARGET t_cursor-probes)
+            target_compile_definitions(t_cursor-probes PRIVATE MDBX_PROBES)
+          endif()
+          add_gtest_unit(t_cursor-probes cut-txn-error SUITE cut_txn_error LABELS "ut;ut.cursor")
+          set_property(TEST cut-txn-error APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
+        endif()
         add_gtest_unit(t_api-surface cursor-contracts SUITE cursor_contracts LABELS "ut;ut.api;ut.cursor")
         add_gtest_unit(t_api-surface fluent-params SUITE ut_fluent_params LABELS "ut;ut.api;ut.env")
         add_gtest_unit(t_api-surface copy-ops SUITE ut_copy_ops LABELS "ut;ut.api;ut.env")

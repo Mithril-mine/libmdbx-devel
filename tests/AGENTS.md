@@ -662,6 +662,11 @@ it is extended and refactored as part of that work, not postponed.
   the constructor-with-parameters idiom), and the raw-handle guards remain
   only for the units not yet converted, tracked in
   [#813](https://github.com/Mithril-mine/libmdbx-devel/issues/813).
+- **Armed faults** ([tests/ut/probe-ctl.h++](ut/probe-ctl.h++)):
+  `mdbx_tst::arm_fault()` arms a FAULT site with a code, `mdbx_tst::faults_guard`
+  disarms the sites when the scope ends, a failed assertion included — an
+  armed site that outlives its `TEST()` fires in the next unit of the merged
+  binary (§2).
 - **Descriptors, pipes, threads and children**
   ([tests/support/fd-guard.h++](support/fd-guard.h++),
   [tests/support/thread-guard.h++](support/thread-guard.h++),

@@ -351,7 +351,7 @@ void cm_begin_phase(const char *phase) {
 static const char *const kGoldenDigests[][2] = {
     {"get", "21898/5c1db78eb5032271"}, {"put_del", "250/0bc21f4244ee6e3a"},
     {"mc", "23/4e57cf113823bbcd"}, // the depth mask covers the "depth N->M" action labels
-    {"bunch", "198/8f0f6819661d8ac6"}, {"put_flags_lifecycle", "29/1dc46c5a59b67169"},
+    {"bunch", "198/26dc6c7efd990079"}, {"put_flags_lifecycle", "29/1dc46c5a59b67169"},
 };
 
 void cm_end_phase(const char *phase) {
@@ -1685,10 +1685,15 @@ TEST(ut_cursor_mechanics_measure, bunch_delete) {
       {MDBX_DELETE_AFTER_EXCLUDING, "DELETE_AFTER_EXCLUDING"},
       {MDBX_DELETE_WHOLE, "DELETE_WHOLE"},
   };
-  // NOTE: only plain positioned starts - mdbx_cursor_bunch_delete() asserts
-  // (cutoff_storey) on cursors carrying z_after_delete/z_eof_* bits, and the
-  // fresh/poor mark of N carries z_eof_hard|z_hollow, so even N aborts; that
-  // precondition is part of the documented contract
+  // NOTE: the phase characterizes the plain positioned starts alone. The
+  // edge states of a cursor - after a delete, hollow, past the end, fresh -
+  // are the cut_state_matrix of delete-range-contracts, which pins the
+  // admission of each action of the cut APIs to the record of its own scope
+  // (https://github.com/Mithril-mine/libmdbx-devel/issues/670). The lines of
+  // the last-record starts show the cursor an *_AFTER_EXCLUDING action leaves
+  // with nothing after the current record; nothing_after_keeps_cursor_usable
+  // of the same unit pins it from a seek and from MDBX_LAST alike
+  // (https://github.com/Mithril-mine/libmdbx-devel/issues/814).
   const char *const starts[] = {"Rfirst", "Rmid", "Rlast", "Rvm", "Rvn"};
 
   for (const auto &t : x.tabs) {

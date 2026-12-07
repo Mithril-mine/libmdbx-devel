@@ -14,13 +14,50 @@
 ///
 /// Minimal probe-bus control accessor for C++ unit-tests (coverage-pilot,
 /// B68-P3). Declares only the exported mdbx_probe_ctl() entry point; the full
-/// control protocol (arm/disarm/fault/alloc-fault/query) is textual.
+/// control protocol (arm/disarm/fault/alloc-fault/query) is textual - and the
+/// one guard a unit arming a FAULT site needs: an armed site that outlives its
+/// TEST() would fire in the next unit of the merged binary.
 /// Guarded by MDBX_PROBES so non-probe builds stay untouched.
 
 #pragma once
 
+#include <gtest/gtest.h>
+
 #include <cstddef>
+#include <initializer_list>
+#include <string>
+#include <vector>
 
 #if defined(MDBX_PROBES)
 extern "C" int mdbx_probe_ctl(const char *request, char *reply, size_t reply_size);
+
+namespace mdbx_tst {
+
+/// \brief Makes the FAULT site return `code` at its every following hit, until
+/// it is disarmed; the site may not have run yet, the request creates its
+/// record. A refused request fails the test.
+inline void arm_fault(const char *site, int code) {
+  char reply[512];
+  const std::string request = "fault " + std::string(site) + " " + std::to_string(code);
+  EXPECT_EQ(0, mdbx_probe_ctl(request.c_str(), reply, sizeof reply)) << request << ": " << reply;
+}
+
+/// \brief Disarms the FAULT sites when the scope ends, a failed assertion
+/// included. The sites are disarmed, not reset: their seen and hits counters
+/// stay readable.
+struct faults_guard {
+  const std::vector<std::string> sites;
+  explicit faults_guard(std::initializer_list<const char *> site_names) : sites(site_names.begin(), site_names.end()) {}
+  template <size_t N> explicit faults_guard(const char *const (&site_names)[N]) : sites(site_names, site_names + N) {}
+  faults_guard(const faults_guard &) = delete;
+  ~faults_guard() {
+    char reply[64];
+    for (const std::string &site : sites) {
+      const std::string request = "fault " + site + " none";
+      EXPECT_EQ(0, mdbx_probe_ctl(request.c_str(), reply, sizeof reply)) << request << ": " << reply;
+    }
+  }
+};
+
+} // namespace mdbx_tst
 #endif /* MDBX_PROBES */

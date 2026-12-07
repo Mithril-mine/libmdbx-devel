@@ -12,11 +12,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
-#include "../../support/scoped-env.h++"
 #include "../../support/timeout-skip.h++"
 
 #include <cstdint>
@@ -52,28 +51,6 @@ namespace {
 
 constexpr unsigned kDups = 8;
 const char *const kDb = "delete-after-tail.mdbx";
-
-struct txn_ptr {
-  MDBX_txn *txn = nullptr;
-  ~txn_ptr() {
-    if (txn)
-      mdbx_txn_abort(txn);
-  }
-  MDBX_txn **operator&() { return &txn; }
-  MDBX_txn *release() {
-    MDBX_txn *t = txn;
-    txn = nullptr;
-    return t;
-  }
-};
-
-struct cursor_ptr {
-  MDBX_cursor *mc = nullptr;
-  ~cursor_ptr() {
-    if (mc)
-      mdbx_cursor_close(mc);
-  }
-};
 
 struct axis {
   const char *table;
@@ -140,147 +117,143 @@ void must_put(MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val &key, const MDBX_val &
 TEST(delete_after_tail, dupsort_contract) {
   MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
-  mdbx_tst::scoped_env env;
-  env.create_and_open(kDb, MDBX_NOSUBDIR, 0644, 8);
+  /* The commits answer without a flush (`MDBX_SAFE_NOSYNC`): the unit tests no durability, and a durable
+   * commit costs from tens to hundreds of milliseconds on the Windows runners of CI
+   * (docs/engineering/test-durability-strategy.md, §1). */
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
 
   /* one table per axis, five keys x kDups duplicates each */
   {
-    txn_ptr txn;
-    ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    mdbx::txn_managed txn = env.start_write();
     for (const axis &a : kAxes) {
       MDBX_dbi dbi;
-      ASSERT_EQ(mdbx_dbi_open(txn.txn, a.table, static_cast<MDBX_db_flags_t>(a.flags | MDBX_CREATE), &dbi),
+      ASSERT_EQ(mdbx_dbi_open(txn.handle(), a.table, static_cast<MDBX_db_flags_t>(a.flags | MDBX_CREATE), &dbi),
                 MDBX_SUCCESS);
       for (unsigned k = 0; k < 5; ++k) {
         char kbuf[8];
         const MDBX_val key = key_value(kbuf, k);
         for (unsigned i = 0; i < kDups; ++i) {
           uint64_t storage = 0;
-          must_put(txn.txn, dbi, key, dup_value(a, i, &storage));
+          must_put(txn.handle(), dbi, key, dup_value(a, i, &storage));
         }
       }
     }
-    ASSERT_EQ(mdbx_txn_commit(txn.release()), MDBX_SUCCESS);
+    ASSERT_NO_THROW(txn.commit());
   }
 
   for (const axis &a : kAxes) {
     /* --- shape 1: consume NEXT_DUP past the tail, then the no-op dels ---- */
     {
-      txn_ptr txn;
-      ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn.txn), MDBX_SUCCESS);
+      mdbx::txn_managed txn = env.start_write();
       MDBX_dbi dbi;
-      ASSERT_EQ(mdbx_dbi_open(txn.txn, a.table, a.flags, &dbi), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_dbi_open(txn.handle(), a.table, a.flags, &dbi), MDBX_SUCCESS);
       MDBX_stat stat_before;
-      ASSERT_EQ(mdbx_dbi_stat(txn.txn, dbi, &stat_before, sizeof stat_before), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_dbi_stat(txn.handle(), dbi, &stat_before, sizeof stat_before), MDBX_SUCCESS);
 
-      cursor_ptr mc;
-      ASSERT_EQ(mdbx_cursor_open(txn.txn, dbi, &mc.mc), MDBX_SUCCESS);
+      mdbx::cursor_managed mc = txn.open_cursor(dbi);
       char kbuf[8];
       MDBX_val key = key_value(kbuf, 2), data;
-      ASSERT_EQ(mdbx_cursor_get(mc.mc, &key, &data, MDBX_SET_KEY), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_cursor_get(mc.handle(), &key, &data, MDBX_SET_KEY), MDBX_SUCCESS);
       EXPECT_TRUE(values_equal(a, data, 0));
 
       /* consume the whole dup bush: the final NEXT_DUP fails MDBX_NOTFOUND
        * and leaves the past-the-inner-tail state */
       unsigned steps = 1;
       for (; steps < kDups; ++steps) {
-        const int rc = mdbx_cursor_get(mc.mc, &key, &data, MDBX_NEXT_DUP);
+        const int rc = mdbx_cursor_get(mc.handle(), &key, &data, MDBX_NEXT_DUP);
         ASSERT_EQ(MDBX_SUCCESS, rc);
         EXPECT_TRUE(values_equal(a, data, steps));
       }
-      ASSERT_EQ(MDBX_NOTFOUND, mdbx_cursor_get(mc.mc, &key, &data, MDBX_NEXT_DUP));
+      ASSERT_EQ(MDBX_NOTFOUND, mdbx_cursor_get(mc.handle(), &key, &data, MDBX_NEXT_DUP));
 
       /* the eof-soft inner position is documented to still read the tail
        * row (R3): GET_CURRENT returns the last duplicate ... */
-      ASSERT_EQ(mdbx_cursor_get(mc.mc, &key, &data, MDBX_GET_CURRENT), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_cursor_get(mc.handle(), &key, &data, MDBX_GET_CURRENT), MDBX_SUCCESS);
       EXPECT_TRUE(values_equal(a, data, kDups - 1));
       /* ... and del acts on it: the tail duplicate is removed */
-      EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.mc, MDBX_CURRENT));
+      EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.handle(), MDBX_CURRENT));
       /* the settled z_inner_tail_deleted state makes del a no-op SUCCESS */
-      EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.mc, MDBX_CURRENT));
+      EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.handle(), MDBX_CURRENT));
 
       /* NEXT deterministically lands on the next key's first duplicate */
-      ASSERT_EQ(mdbx_cursor_get(mc.mc, &key, &data, MDBX_NEXT), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_cursor_get(mc.handle(), &key, &data, MDBX_NEXT), MDBX_SUCCESS);
       char want_key[8];
       const MDBX_val want = key_value(want_key, 3);
       EXPECT_EQ(want.iov_len, key.iov_len);
       EXPECT_EQ(0, std::memcmp(want.iov_base, key.iov_base, key.iov_len));
       EXPECT_TRUE(values_equal(a, data, 0));
-      ASSERT_EQ(mdbx_cursor_get(mc.mc, &key, &data, MDBX_GET_CURRENT), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_cursor_get(mc.handle(), &key, &data, MDBX_GET_CURRENT), MDBX_SUCCESS);
       EXPECT_TRUE(values_equal(a, data, 0));
 
       MDBX_stat stat_after;
-      ASSERT_EQ(mdbx_dbi_stat(txn.txn, dbi, &stat_after, sizeof stat_after), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_dbi_stat(txn.handle(), dbi, &stat_after, sizeof stat_after), MDBX_SUCCESS);
       EXPECT_EQ(stat_before.ms_entries - 1, stat_after.ms_entries)
           << "exactly the tail duplicate is removed, the repeated del is a no-op";
     }
 
     /* --- shape 2: delete the tail duplicate itself ----------------------- */
     {
-      txn_ptr txn;
-      ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn.txn), MDBX_SUCCESS);
+      mdbx::txn_managed txn = env.start_write();
       MDBX_dbi dbi;
-      ASSERT_EQ(mdbx_dbi_open(txn.txn, a.table, a.flags, &dbi), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_dbi_open(txn.handle(), a.table, a.flags, &dbi), MDBX_SUCCESS);
       MDBX_stat stat_before;
-      ASSERT_EQ(mdbx_dbi_stat(txn.txn, dbi, &stat_before, sizeof stat_before), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_dbi_stat(txn.handle(), dbi, &stat_before, sizeof stat_before), MDBX_SUCCESS);
 
-      cursor_ptr mc;
-      ASSERT_EQ(mdbx_cursor_open(txn.txn, dbi, &mc.mc), MDBX_SUCCESS);
+      mdbx::cursor_managed mc = txn.open_cursor(dbi);
       char kbuf[8];
       MDBX_val key = key_value(kbuf, 2), data;
-      ASSERT_EQ(mdbx_cursor_get(mc.mc, &key, &data, MDBX_SET_KEY), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_cursor_get(mc.handle(), &key, &data, MDBX_SET_KEY), MDBX_SUCCESS);
       for (unsigned steps = 1; steps < kDups; ++steps)
-        ASSERT_EQ(mdbx_cursor_get(mc.mc, &key, &data, MDBX_NEXT_DUP), MDBX_SUCCESS);
-      ASSERT_EQ(mdbx_cursor_get(mc.mc, &key, &data, MDBX_GET_CURRENT), MDBX_SUCCESS);
+        ASSERT_EQ(mdbx_cursor_get(mc.handle(), &key, &data, MDBX_NEXT_DUP), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_cursor_get(mc.handle(), &key, &data, MDBX_GET_CURRENT), MDBX_SUCCESS);
       EXPECT_TRUE(values_equal(a, data, kDups - 1));
 
       /* the tail row itself is a valid position: deleting it succeeds */
-      EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.mc, MDBX_CURRENT));
+      EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.handle(), MDBX_CURRENT));
       /* post-delete the cursor is on the next element (z_after_delete):
        * GET_CURRENT reads it ... */
-      ASSERT_EQ(mdbx_cursor_get(mc.mc, &key, &data, MDBX_GET_CURRENT), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_cursor_get(mc.handle(), &key, &data, MDBX_GET_CURRENT), MDBX_SUCCESS);
       char want_key[8];
       const MDBX_val want = key_value(want_key, 3);
       EXPECT_EQ(0, std::memcmp(want.iov_base, key.iov_base, key.iov_len));
       EXPECT_TRUE(values_equal(a, data, 0));
       /* ... and del acts on the re-read position */
-      EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.mc, MDBX_CURRENT));
+      EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.handle(), MDBX_CURRENT));
 
-      ASSERT_EQ(mdbx_cursor_get(mc.mc, &key, &data, MDBX_NEXT), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_cursor_get(mc.handle(), &key, &data, MDBX_NEXT), MDBX_SUCCESS);
       EXPECT_EQ(0, std::memcmp(want.iov_base, key.iov_base, key.iov_len));
       EXPECT_TRUE(values_equal(a, data, 1));
 
       MDBX_stat stat_after;
-      ASSERT_EQ(mdbx_dbi_stat(txn.txn, dbi, &stat_after, sizeof stat_after), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_dbi_stat(txn.handle(), dbi, &stat_after, sizeof stat_after), MDBX_SUCCESS);
       EXPECT_EQ(stat_before.ms_entries - 2, stat_after.ms_entries)
           << "the tail duplicate and the re-read next element are removed";
     }
 
     /* --- shape 3: the same at the very end of the table ------------------ */
     {
-      txn_ptr txn;
-      ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn.txn), MDBX_SUCCESS);
+      mdbx::txn_managed txn = env.start_write();
       MDBX_dbi dbi;
-      ASSERT_EQ(mdbx_dbi_open(txn.txn, a.table, a.flags, &dbi), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_dbi_open(txn.handle(), a.table, a.flags, &dbi), MDBX_SUCCESS);
       MDBX_stat stat_before;
-      ASSERT_EQ(mdbx_dbi_stat(txn.txn, dbi, &stat_before, sizeof stat_before), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_dbi_stat(txn.handle(), dbi, &stat_before, sizeof stat_before), MDBX_SUCCESS);
 
-      cursor_ptr mc;
-      ASSERT_EQ(mdbx_cursor_open(txn.txn, dbi, &mc.mc), MDBX_SUCCESS);
+      mdbx::cursor_managed mc = txn.open_cursor(dbi);
       char kbuf[8];
       MDBX_val key = key_value(kbuf, 4), data;
-      ASSERT_EQ(mdbx_cursor_get(mc.mc, &key, &data, MDBX_SET_KEY), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_cursor_get(mc.handle(), &key, &data, MDBX_SET_KEY), MDBX_SUCCESS);
       for (unsigned steps = 1; steps < kDups; ++steps)
-        ASSERT_EQ(mdbx_cursor_get(mc.mc, &key, &data, MDBX_NEXT_DUP), MDBX_SUCCESS);
-      EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.mc, MDBX_CURRENT));
-      EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.mc, MDBX_CURRENT));
+        ASSERT_EQ(mdbx_cursor_get(mc.handle(), &key, &data, MDBX_NEXT_DUP), MDBX_SUCCESS);
+      EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.handle(), MDBX_CURRENT));
+      EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.handle(), MDBX_CURRENT));
       /* no next key: MDBX_NOTFOUND at the end of the table */
-      EXPECT_EQ(MDBX_NOTFOUND, mdbx_cursor_get(mc.mc, &key, &data, MDBX_NEXT));
+      EXPECT_EQ(MDBX_NOTFOUND, mdbx_cursor_get(mc.handle(), &key, &data, MDBX_NEXT));
       /* known contract gap set-range-past-end-dual-encoding (SET_RANGE past-end dual encoding): the
        * exact GET_CURRENT outcome from the past-end state depends on the
        * internal path that produced it - deliberately not asserted here */
       MDBX_stat stat_after;
-      ASSERT_EQ(mdbx_dbi_stat(txn.txn, dbi, &stat_after, sizeof stat_after), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_dbi_stat(txn.handle(), dbi, &stat_after, sizeof stat_after), MDBX_SUCCESS);
       EXPECT_EQ(stat_before.ms_entries - 1, stat_after.ms_entries)
           << "at the end of the table the repeated del is a no-op";
     }

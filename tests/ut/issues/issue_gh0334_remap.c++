@@ -63,17 +63,6 @@ MDBX_dbi main_dbi(MDBX_txn *txn) {
   return dbi;
 }
 
-/* Disarms the FAULT sites on every exit path. */
-struct faults_guard {
-  ~faults_guard() {
-    char reply[256];
-    for (const char *site : kSites) {
-      const std::string request = std::string("fault ") + site + " none";
-      mdbx_probe_ctl(request.c_str(), reply, sizeof reply);
-    }
-  }
-};
-
 size_t site_hits(const char *site) {
   char reply[512];
   const std::string request = std::string("query ") + site;
@@ -155,7 +144,8 @@ TEST(mapsize_fail_remap_gh0334, failed_remap_keeps_size_within_mapping) {
 
   const neighbour_mapping neighbour(env, 8 * kMiB);
   {
-    const faults_guard faults;
+    /* disarms the FAULT sites on every exit path */
+    const mdbx_tst::faults_guard faults{kSites};
     char reply[256];
     for (const char *site : kSites) {
       const std::string reset = std::string("reset ") + site;
