@@ -962,9 +962,20 @@ __hot int cursor_del(MDBX_cursor *mc, unsigned flags) {
         PROBE_AGAINST_DANGLING_DBI(mc);
         return inner_tail_deleted(&mc->subcur->cursor) ? MDBX_SUCCESS : MDBX_ENODATA;
       }
+      /* The nested call deletes the value before it can fail: on its audit
+       * exit the value is gone, the transaction is not marked, and none of the
+       * bookkeeping below is done. The count of the table follows the b-tree
+       * on that exit too: the cut APIs mark the transaction by it
+       * (tree_cutoff_range() and the exit of mdbx_cursor_bunch_delete()),
+       * where an error that returns with the count changed has deleted a
+       * record. The rest of the bookkeeping needs the success of the nested
+       * call. */
+      const uint64_t dups = mc->subcur->nested_tree.items;
       rc = cursor_del(&mc->subcur->cursor, 0);
-      if (unlikely(rc != MDBX_SUCCESS))
+      if (unlikely(rc != MDBX_SUCCESS)) {
+        mc->tree->items -= dups - mc->subcur->nested_tree.items;
         return rc;
+      }
       PROBE_AGAINST_DANGLING_DBI(mc);
       /* If sub-DB still has entries, we're done */
       if (mc->subcur->nested_tree.items) {
@@ -1164,6 +1175,9 @@ del_key:
   cASSERT0(mc, rc == MDBX_SUCCESS);
   if (CHECKS2_ENABLED())
     rc = cursor_validate(mc);
+  /* A fault site for the exit where the record is deleted and an error
+   * returns: the validation above is the one a build with the audit has. */
+  MPROBE_FAULT(cursor_del_after_delete_err, rc);
   return rc;
 
 fail:

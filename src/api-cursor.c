@@ -739,7 +739,49 @@ static MDBX_cursor *get_axe(MDBX_cursor *mc, cursor_couple_t *couple) {
   return axe;
 }
 
+/* Positions the cursor on the record that MDBX_GET_CURRENT would return:
+ * consumes the readable states (z_after_delete, the tail-deleted mark of a
+ * DUPSORT inner with a following record, the eof flags on the last record)
+ * and refuses with MDBX_ENODATA every state without such a record
+ * (poor/fresh, hollow after a failed exact seek, the past-the-end slot
+ * ki == numkeys, the DUPSORT tail without a following record).
+ *
+ * The cut APIs (mdbx_cursor_bunch_delete() and mdbx_cursor_delete_range())
+ * act on that record, and both the axe-family paths and tree_cutoff_range()
+ * itself require canonical filled cursors on both sides: a deferred/eof
+ * state reaching them trips the invariant asserts on the assert-enabled
+ * builds or cuts the wrong records on the release ones
+ * (issues <https://github.com/Mithril-mine/libmdbx-devel/issues/503>
+ * and <https://github.com/Mithril-mine/libmdbx-devel/issues/670>). */
+static int cut_position_current(MDBX_cursor *mc) {
+  if (!is_pointed(mc))
+    return MDBX_ENODATA;
+  MDBX_val key, data;
+  const int rc = cursor_ops(mc, &key, &data, MDBX_GET_CURRENT);
+  if (unlikely(rc != MDBX_SUCCESS))
+    /* NOTFOUND (the past-the-end slot, the inner past the tail of its
+     * dupset) and ENODATA (hollow) mean "no record to act on", the
+     * documented bunch/delete_range refusal; the rest is propagated */
+    return (rc == MDBX_NOTFOUND || rc == MDBX_ENODATA) ? MDBX_ENODATA : rc;
+  /* GET_CURRENT succeeded, so the cursor stands on a real record and both
+   * eof flags drop unconditionally: a cursor GET_CURRENT reads through has
+   * no use for them, and one it refuses has returned above. The inner is
+   * checked for a position, since a poor inner carries z_eof_hard inside
+   * z_poor_mark. */
+  mc->flags &= ~(z_eof_soft | z_eof_hard);
+  if (has_inner(mc)) {
+    MDBX_cursor *const inner = &mc->subcur->cursor;
+    if (is_pointed(inner))
+      inner->flags &= ~(z_eof_soft | z_eof_hard);
+  }
+  cASSERT0(mc, is_filled(mc));
+  return MDBX_SUCCESS;
+}
+
 int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64_t *number_of_affected) {
+  if (number_of_affected)
+    *number_of_affected = 0;
+
   int rc = cursor_check_rw(mc);
   if (unlikely(rc != MDBX_SUCCESS))
     return LOG_IFERR(rc);
@@ -747,14 +789,20 @@ int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64
   if (unlikely((unsigned)action > MDBX_DELETE_WHOLE))
     return LOG_IFERR(MDBX_EINVAL);
 
-  if (unlikely(!is_pointed(mc) && action != MDBX_DELETE_WHOLE))
-    /* Refuse up front, before any clone/registration work: the axe-family
-     * paths would otherwise enter tree_cutoff_range() with the cloned
-     * stack of the unpositioned cursor against the repositioned original,
-     * tripping the invariant assert on assert-enabled builds (issue
-     * https://github.com/Mithril-mine/libmdbx-devel/issues/503). MDBX_DELETE_WHOLE (tbl_purge) is position-independent
-     * and legal. */
-    return LOG_IFERR(MDBX_ENODATA);
+  if (action != MDBX_DELETE_WHOLE) {
+    /* Refuse up front, before any clone/registration work, every state
+     * without an effective current record, and consume the deferred ones:
+     * the axe-family paths would otherwise enter tree_cutoff_range() with
+     * a non-canonical cloned stack against the repositioned original,
+     * tripping the invariant asserts on assert-enabled builds or deleting
+     * wrong records on the release ones (issue
+     * <https://github.com/Mithril-mine/libmdbx-devel/issues/503> refined by
+     * <https://github.com/Mithril-mine/libmdbx-devel/issues/670>).
+     * MDBX_DELETE_WHOLE (tbl_purge) is position-independent and legal. */
+    rc = cut_position_current(mc);
+    if (unlikely(rc != MDBX_SUCCESS))
+      return LOG_IFERR(rc);
+  }
 
   cursor_couple_t couple;
   MDBX_cursor *axe = nullptr;
@@ -840,6 +888,15 @@ int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64
   if (axe)
     /* No another cursors could be inserted after the axe, so we can just update the head. */
     axe->txn->cursors[cursor_dbi(axe)] = axe->next;
+  if (unlikely(MDBX_IS_ERROR(rc) && save_items != mc->tree->items))
+    /* A cut cannot be undone once a record is deleted, so the transaction
+     * must not be committed. The count of the table follows the b-tree on
+     * every exit of the cut, so an error that returns with the count changed
+     * has deleted a record. The steps mark the transaction on their own
+     * failures, but for the audit exit of cursor_del(), where nothing marks
+     * it; the range actions go through tree_cutoff_range(), which compares
+     * the same way. */
+    mc->txn->flags |= MDBX_TXN_ERROR;
   if (number_of_affected)
     *number_of_affected = save_items - mc->tree->items;
 
@@ -871,6 +928,21 @@ int mdbx_cursor_delete_range(MDBX_cursor *begin, MDBX_cursor *end, bool end_incl
 
   if (begin && end && unlikely(!cursor_check_samedbi(begin, end)))
     return LOG_IFERR(MDBX_EINVAL);
+
+  /* both endpoints must stand on the records GET_CURRENT would return,
+   * or the cut is refused - the same admission contract as the bunch
+   * actions (see cut_position_current(), issue
+   * <https://github.com/Mithril-mine/libmdbx-devel/issues/670>) */
+  if (begin) {
+    rc = cut_position_current(begin);
+    if (unlikely(rc != MDBX_SUCCESS))
+      return LOG_IFERR(rc);
+  }
+  if (end) {
+    rc = cut_position_current(end);
+    if (unlikely(rc != MDBX_SUCCESS))
+      return LOG_IFERR(rc);
+  }
 
   cursor_couple_t couple;
   if (!begin) {

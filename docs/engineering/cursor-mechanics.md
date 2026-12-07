@@ -419,21 +419,72 @@ Vx; GET_CURRENT=`NOTFOUND` (через внутренний), GCK=внешний
 |---|---|---|---|---|
 | `get_batch` | `is_eof` → `NOTFOUND`/`ENODATA` | `NOTFOUND` (все eof-варианты) | `ENODATA` | **с текущей записи включительно** (@код `api-cursor.c:615-626`); `D` — со следующей; конец таблицы → `MDBX_RESULT_TRUE`; только `NEXT`/`FIRST`; только не-DUPSORT |
 | `scroll` | только `is_pointed` (`ENODATA`) | **проходит** — идёт от несвежей `ki` | `ENODATA` | `scroll(amount)` |
-| `delete_range` | `is_pointed` begin и end (`ENODATA`) | **проходит** | `ENODATA` | пара курсоров |
-| `bunch_delete` | `is_pointed` (кроме `DELETE_WHOLE` → всегда доступна, `[#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)`) | **проходит**, но `DELETE_CURRENT_VALUE` из не-filled → `ENODATA` (без удаления, @код `cursor-mut.c:925-930`) | `ENODATA` | см. 5.15 |
+| `delete_range` | допуск обеих endpoint-курсоров к «эффективной текущей записи» (§5.15, `ENODATA`) | `ENODATA` (`H`, past-tail `Xa`); читаемые состояния (`Xb` на последней записи, `D`, eof-soft) канонизируются на записи `GET_CURRENT` | `ENODATA` | пара курсоров |
+| `bunch_delete` | допуск к «эффективной текущей записи» (кроме `DELETE_WHOLE` → всегда доступна, `[#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)`) | `ENODATA` (`H`, past-tail `Xa`, DUPSORT-хвост без следующей записи); читаемые состояния (`Xb` на последней записи, `D`, eof-soft, хвост с следующей записью) канонизируются — действия идут от записи `GET_CURRENT` | `ENODATA` | см. 5.15 |
 | `estimate_move/distance` | `is_pointed` | проходит (клон) | `ENODATA` | клон курсора |
 
 ### 5.15 `mdbx_cursor_bunch_delete` — 11 действий
 
-Предусловия: RW-транзакция; `action>DELETE_WHOLE` → `EINVAL`; **не
-`is_pointed` и не `DELETE_WHOLE` → `ENODATA`** ([#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503), @код
-`api-cursor.c:767-773`). В checking-сборках курсор обязан быть
-заполненным plain (без `z_after_delete`/eof/hollow/fresh битов) — иначе
-ассерт движка `cutoff_storey` (измерено сбоем; N/D/E/Xb — все мимо).
-`DELETE_WHOLE` — позиционно-независима. Мультизначные действия — только
-DUPSORT (на plain — исключены из матрицы; DUPSORT-требование действий).
-Диапазонные действия (`*_BEFORE/AFTER_*`) работают «топором»
-(`tree_cutoff_range`) — вырезают страницы целиком.
+Предусловия: RW-транзакция; `action>DELETE_WHOLE` → `EINVAL`; выходной
+`number_of_affected` обнуляется на входе. Для всех действий, кроме
+позиционно-независимой `DELETE_WHOLE`, действует **допуск к
+«эффективной текущей записи»** — той же, которую вернул бы
+`MDBX_GET_CURRENT` (`cut_position_current()`, @код `api-cursor.c`;
+[#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503),
+[#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670)):
+
+- состояние без такой записи — poor/fresh (нет стека), hollow после
+  неудачного точного поиска, past-tail `Xa` (`ki == numkeys` с eof-флагами
+  после промаха с якоря на правом листе), DUPSORT-хвост удалённых
+  мультизначений без следующей записи — **отклоняется `MDBX_ENODATA` до
+  любых изменений**;
+- читаемое состояние (`D`/`z_after_delete`, eof-soft `E`, past-tail `Xb`
+  на последней записи, хвост с следующей записью) **канонизируется**:
+  курсор приземляется заполненным plain на записи `GET_CURRENT`, и
+  действия идут от неё (в частности, `*_EXCLUDING` исключает именно
+  запись `GET_CURRENT`).
+
+Тот же допуск применяется к обоим endpoint-курсорам
+`mdbx_cursor_delete_range()`; нормализация `begin` выполняется до допуска
+`end`, поэтому при отказе `end` отложенное состояние `begin` остаётся
+потреблённым (повторное `cursor_del` на хвосте дупсета больше не no-op).
+Тем самым ассерты `cutoff_storey` / `tree_diff_level` (заполненные plain
+курсоры с обеих сторон) из публичного API недостижимы. Ошибка, возвращённая
+после того, как вырез удалил хотя бы одну запись, помечает транзакцию
+`MDBX_TXN_ERROR`. Сигнал — счётчик таблицы: уменьшение `tree->items` не
+отстаёт от удалений выреза ни на одном ошибочном выходе. Ключ целиком
+`cursor_del()` учитывает до самого удаления; одно значение ключа DUPSORT он
+удаляет через вложенный курсор и, если вложенное удаление вернуло ошибку уже
+после удаления, уменьшает счётчик таблицы на этом выходе тоже. Записи
+дуп-цикла `cutoff_storey()` — он удаляет через один-единственный курсор,
+через полный клон с приватной копией вложенного дерева, когда это триммер
+начала диапазона, — учитываются на каждом выходе цикла, включая ошибочный,
+что приводит счётчик таблицы, копию второго курсора и заголовок вложенного
+дерева в соответствие с b-tree. Проверка — одно сравнение счётчика на выходе
+`tree_cutoff_range()` и `mdbx_cursor_bunch_delete()`. Сравнение, а не пометка
+на ошибочных выходах выреза: шаги сами помечают транзакцию на большинстве
+своих ошибок
+(`page_get()`, `cursor_push()`, `cursor_del()` на метке `fail:`,
+`tbl_purge()` и `cutoff_zikkurat()`), а немногие непомеченные коды
+(`MDBX_TXN_FULL` из `cursor_touch()`, `MDBX_CORRUPTED` из
+`check_leaf_type()` и `cursor_dupsort_setup()`, `MDBX_INCOMPATIBLE` и
+audit-выход `cursor_del()`, `MDBX_NOTFOUND` навигационного шага) могут
+вернуться после удаления из любого из примерно десятка выходов, и сам
+выход не знает, было ли удаление до него в вырезе — счётчик таблицы знает.
+Она точна: ошибка, вернувшаяся с
+неизменённым счётчиком — включая `MDBX_TXN_FULL` на первом
+`cursor_touch()` — ничего не удалила и оставляет транзакцию коммитабельной,
+как делает сам `cursor_del()` при отказе этого касания; при ошибке дуп-цикла
+после удаления `number_of_affected` равен числу удалённых им записей, на
+ошибочном выходе вложенного удаления — одному удалённому значению.
+Пометка, которую остальные шаги ставят при собственных ошибках, не
+менялась: `cursor_del()` помечает на метке `fail:`, `tbl_purge()` и
+`cutoff_zikkurat()` — при любой своей ошибке, в том числе до собственного
+первого удаления. Мультизначные
+действия — только DUPSORT (на plain — исключены из матрицы;
+DUPSORT-требование действий). Диапазонные действия
+(`*_BEFORE/AFTER_*`) работают «топором» (`tree_cutoff_range`) —
+вырезают страницы целиком.
 
 Измеренная матрица (plain и dup, 197 сценариев; affected честный):
 
@@ -448,9 +499,12 @@ DUPSORT (на plain — исключены из матрицы; DUPSORT-треб
 | `DELETE_AFTER_INCLUDING` / `_AFTER_EXCLUDING` | всё от текущей (включая/исключая): `SUCCESS`, `Xb` на новой последней; INCLUDING опустошение → `P-or-H` | — | affected=1 / 0 (`Xb`) |
 | `DELETE_WHOLE` | вся таблица: `SUCCESS`; **все курсоры таблицы poor** (`N` остаётся `N` — fresh-бит сохраняется, З7/З5-канонизация) | — | — |
 
-`AFTER_EXCLUDING` на последней записи — affected=0, но состояние всё
-равно становится `Xb`: сырой `outer_next` выполняется до проверки
-границы и уводит за последнюю запись (@код `api-cursor.c:887-893`; измерено).
+`AFTER_EXCLUDING` на последней записи дупсета — affected=0; входное
+состояние канонизируется допуском (§5.15), после чего сырой
+`outer_next` (`MDBX_NEXT_DUP`) уходит за хвост и внутренний курсор
+остаётся в `Xb`-классе: `PREV` из него возвращает текущую (последнюю)
+запись, а не предыдущую (@код `api-cursor.c`; измерено, пин
+`bunch` golden 198/5676c7bd64a3bd1c).
 
 ### 5.16 `mdbx_cursor_scan`, `mdbx_cursor_scan_from`
 
@@ -598,11 +652,10 @@ N/P (`ENODATA`) по eof-проверке, `scan` останавливается
 
 ## 10. Открытые вопросы («ask») и исторические расхождения
 
-Каждый вопрос — выявленный дефект/несоответствие, оформлен отдельным issue: [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) (past-end-трио), [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) (bunch-ассерт), [#671](https://github.com/Mithril-mine/libmdbx-devel/issues/671) (формулировка mdbx.h), [#672](https://github.com/Mithril-mine/libmdbx-devel/issues/672) (APPEND KEYEXIST), [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) (R3-натяжение промаха GBR/TO_KEY_EQUAL). Раздел — последний намеренно: при решении вопроса его строка удаляется без перенумерации остальных разделов.
+Каждый вопрос — выявленный дефект/несоответствие, оформлен отдельным issue: [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) (past-end-трио), [#671](https://github.com/Mithril-mine/libmdbx-devel/issues/671) (формулировка mdbx.h), [#672](https://github.com/Mithril-mine/libmdbx-devel/issues/672) (APPEND KEYEXIST), [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) (R3-натяжение промаха GBR/TO_KEY_EQUAL). Раздел — последний намеренно: при решении вопроса его строка удаляется без перенумерации остальных разделов.
 
 | ID | Вопрос | Факт на текущем пине | Вердикт владельца |
 |---|---|---|---|
 | ask-1 — [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) | Унификация past-end-состояний `Xa`/`Xb`/`Xv` (контракт предлагал «change» — свести к одному) | на текущем пине существуют все три с разными проба-сигнатурами (GCK/GC различают); пути детерминированы классом якоря | ? |
-| ask-2 — [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) | `bunch_delete` из не-заполненного/edge состояния: ассерт движка (checking-сборка) вместо кода возврата | измерено сбоем процесса (`cutoff_storey:387`); API-проверка покрывает только `is_pointed` ([#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)) | ? |
 | ask-5 — [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) | промах `TO_KEY_EQUAL`/GBR оставляет курсор на соседней большей записи, и она читается (`GET_CURRENT`/`del`) — натяжение с R3/R4 | измерено: `NOTFOUND` + позиция на большей записи (см. 5.9/5.3) | ? |
 | закрыто (A4-NOOVERWRITE) | «KEYEXIST vs EKEYMISMATCH» для NOOVERWRITE | не подтверждается: NOOVERWRITE → `KEYEXIST` с `data`=старое значение — подтверждает PUT-4 контракта (@код+измерено) | — |
