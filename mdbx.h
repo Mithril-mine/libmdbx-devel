@@ -6928,10 +6928,10 @@ LIBMDBX_API int mdbx_cursor_get_batch(MDBX_cursor *cursor, size_t *count, MDBX_v
  *      was opened with \ref MDBX_DUPSORT.
  *
  *  - \ref MDBX_APPEND
- *      Append the given key/data pair to the end of the table. No key
- *      comparisons are performed. This option allows fast bulk loading when
- *      keys are already known to be in the correct order. Loading unsorted
- *      keys with this flag will cause a \ref MDBX_KEYEXIST error.
+ *      Append the given key/data pair to the end of the table. This option
+ *      allows fast bulk loading when keys are already known to be in the
+ *      correct order. Loading unsorted keys with this flag will cause
+ *      a \ref MDBX_EKEYMISMATCH error.
  *
  *  - \ref MDBX_APPENDDUP
  *      As above, but for sorted dup data.

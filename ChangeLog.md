@@ -36,6 +36,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - Changed the oldest-reader scan to bound retries under heavy reader churn ([#325](https://github.com/Mithril-mine/libmdbx-devel/issues/325)).
  - Changed `mdbx_env_defrag()` to adapt the movement batch to the time limit and to report full completion as success ([#55](https://github.com/Mithril-mine/libmdbx-devel/issues/55)).
  - Changed the cursor binding docs: parent's cursors transparently continue inside nested transactions ([#671](https://github.com/Mithril-mine/libmdbx-devel/issues/671)).
+ - Changed the `mdbx_cursor_put()` docs: unsorted APPEND fails with `EKEYMISMATCH` ([#672](https://github.com/Mithril-mine/libmdbx-devel/issues/672)).
  - Changed the `MDBX_GET_MULTIPLE` docs: a batch is a whole page of the current key's duplicates ([12/15 of #319](https://github.com/Mithril-mine/libmdbx-devel/issues/319)).
  - Changed the `mdbx_cursor_get_batch()` docs: which end-of-data code to expect in each case ([13/15 of #319](https://github.com/Mithril-mine/libmdbx-devel/issues/319)).
  - Changed the `mdbx_cursor_on_first()`/`on_last()` docs: whether moving in the direction makes sense ([14/15 of #319](https://github.com/Mithril-mine/libmdbx-devel/issues/319)).
