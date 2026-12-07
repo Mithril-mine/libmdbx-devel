@@ -170,6 +170,7 @@ set(MDBX_TEST_TIMEOUTS
   "nested-rollback-restart-gh0103=30"
   "nested-spill-abort-gh0010=510"
   "nested-spill-lookup-gh0342=270"
+  "next-multiple-fresh-gh0687=30"
   "node-offset-upper-gh0057=30"
   "nofmt-log-truncation-gh0116=30"
   "non-error-results-gh0102=30"

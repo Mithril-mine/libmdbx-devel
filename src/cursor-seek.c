@@ -391,15 +391,27 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
     rc = outer_next(mc, key, data, MDBX_NEXT_DUP);
     if (unlikely(rc != MDBX_SUCCESS))
       return rc;
-    else {
-    fetch_multiple:
-      cASSERT0(mc, is_filled(mc) && inner_filled(mc));
-      MDBX_cursor *mx = &mc->subcur->cursor;
-      data->iov_len = page_numkeys(mx->pg[mx->top]) * mx->tree->dupfix_size;
-      data->iov_base = page2payload(mx->pg[mx->top]);
-      mx->ki[mx->top] = (indx_t)page_numkeys(mx->pg[mx->top]) - 1;
+    if (unlikely(!inner_filled(mc))) {
+      /* A fresh cursor's first forward step is turned into outer_first() by
+       * cursor_step(), which positions a single-value key as a plain node
+       * and leaves the inner cursor unpositioned - there is no dupfix page
+       * to fetch a batch from. Per the operation's composition (a NEXT_DUP
+       * step plus the batch, degenerated to FIRST for a fresh cursor -
+       * cursor-mechanics.md §5.7) this call returns the first batch, and
+       * cursor_bring() has already delivered the plain node into `data`:
+       * there is nothing to fetch, the batch of one is in place (issue
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/687). */
+      cASSERT0(mc, is_filled(mc) && !inner_pointed(mc));
       return MDBX_SUCCESS;
     }
+  fetch_multiple: {
+    cASSERT0(mc, is_filled(mc) && inner_filled(mc));
+    MDBX_cursor *mx = &mc->subcur->cursor;
+    data->iov_len = page_numkeys(mx->pg[mx->top]) * mx->tree->dupfix_size;
+    data->iov_base = page2payload(mx->pg[mx->top]);
+    mx->ki[mx->top] = (indx_t)page_numkeys(mx->pg[mx->top]) - 1;
+    return MDBX_SUCCESS;
+  }
 
   case MDBX_PREV_MULTIPLE:
     MPROBE_WATCH(cursor_multiple_prev, 1);
