@@ -228,17 +228,42 @@ MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline uint8_t couple_state_
   return cursor_state_byte(&couple->outer) | cursor_state_byte(&couple->inner.cursor);
 }
 
-/* Сбрасывает z_eof_hard только когда курсор стоит на элементе; z_eof_soft
- * сохраняется — он документирует «логически в конце, но читаемо в текущей
- * позиции». Позиция за хвостом (ki == page_numkeys) обязана сохранить
- * z_eof_hard, иначе она читалась бы как заполненная и CRUD-операции уходили
- * бы за пределы данных. Курсор с маркером хвоста удалённых
- * мультизначений не очищается вовсе: иначе после отвергнутого NEXT_DUP
- * повторное удаление перестало бы быть no-op и удалило бы реальное значение
- *. */
+/* Даунгрейд внутреннего состояния перемещения у пары курсоров: снимает
+ * z_eof_hard, когда курсор стоит на элементе; z_eof_soft сохраняется — он
+ * документирует «логически в конце, но читаемо в текущей позиции». Вызывать
+ * ТОЛЬКО на неуспешных путях операций перемещения (после outer_next() и
+ * подобных, вернувших не-SUCCESS): на успешном пути be_filled() уже сбросил
+ * флаги, поэтому вызов был бы заведомым no-op, а его проверки — лишними
+ * ветвями на горячем пути; места вызова гейтятся `rc != MDBX_SUCCESS`.
+ *
+ * Смысл даунгрейда: z_eof_hard отражает внутреннее промежуточное состояние
+ * и не должен быть виден снаружи после next-op-ов — иначе последующая
+ * перебалансировка после удаления может пойти неправильно; при этом
+ * z_eof_soft сохраняет документированное поведение «mdbx_cursor_eof()
+ * возвращает true, но текущая позиция читаема».
+ *
+ * Оба курсора оцениваются под одним условием внешнего «стоит на элементе»:
+ *  - poor-внешний всегда парируется с poor-внутренним (be_poor() сбрасывает
+ *    пару вместе), поэтому отдельная оценка внутреннего в этом случае не
+ *    нужна;
+ *  - внешний за хвостом (ki == page_numkeys) обязан сохранить z_eof_hard —
+ *    иначе он читался бы как заполненный и CRUD-операции уходили бы за
+ *    пределы данных; внутренний в таких состояниях либо сброшен, либо несёт
+ *    маркер хвоста удалённых мультизначений (повторное удаление — легальный
+ *    no-op) либо собственный past-tail, чьи guard'ы и так пропускают
+ *    даунгрейд. Маркер назначается только внутренним курсорам (cursor-mut.c),
+ *    поэтому для внешнего такой проверки нет;
+ *  - poor-состояние несёт z_eof_hard внутри z_poor_mark — его снятие
+ *    нарушало бы кодировку сброса одной записью и ответ mdbx_cursor_eof(). */
 MDBX_MAYBE_UNUSED static inline void eof_hard_clear(MDBX_cursor *mc) {
-  if (!(mc->flags & z_inner_tail_deleted) && is_pointed(mc) && mc->ki[mc->top] < page_numkeys(mc->pg[mc->top]))
+  cASSERT0(mc, !is_inner(mc));
+  if (is_pointed(mc) && mc->ki[mc->top] < page_numkeys(mc->pg[mc->top])) {
     mc->flags &= ~z_eof_hard;
+    MDBX_cursor *const mi = &container_of(mc, cursor_couple_t, outer)->inner.cursor;
+    cASSERT0(mc, is_inner(mi));
+    if (!(mi->flags & z_inner_tail_deleted) && is_pointed(mi) && mi->ki[mi->top] < page_numkeys(mi->pg[mi->top]))
+      mi->flags &= ~z_eof_hard;
+  }
 }
 
 MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline bool inner_filled(const MDBX_cursor *mc) {
