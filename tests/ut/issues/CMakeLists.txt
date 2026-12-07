@@ -49,7 +49,8 @@ add_gtest_merged(t_issues-cursor-tree SOURCES
         "issue_gh0453.c++"
         "issue_gh0454.c++"
         "issue_gh0485_put_dangling_cursor.c++"
-        "issue_gh0485_depthmask_height.c++")
+        "issue_gh0485_depthmask_height.c++"
+        "issue_gh0687.c++")
 add_gtest_unit(t_issues-cursor-tree subtree-root-corrupt-gh0017 SUITE subtree_root_corrupt_gh0017 LABELS "ut;ut.issues")
 # t_issues-cxx-api: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-cxx-api SOURCES
@@ -184,6 +185,7 @@ add_gtest_merged(t_issues-fork SOURCES
         "issue_gh0345.c++")
 add_gtest_unit(t_issues-fork api-contract-gh0319 SUITE api_contract_gh0319 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree dupsort-seek-value-gh0378 SUITE dupsort_seek_value_gh0378 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree next-multiple-fresh-gh0687 SUITE next_multiple_fresh_gh0687 LABELS "ut;ut.issues")
 if(NOT WIN32 AND NOT APPLE)
   # the pwrite-family wrapping requires the GNU ld --wrap feature
   add_ut(commit-write-error-gh0321 SOURCE "issue_gh0321.c++" LIBRARY mdbx-static LABELS "ut;ut.issues")
