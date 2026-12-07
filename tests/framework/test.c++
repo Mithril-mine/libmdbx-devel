@@ -591,6 +591,19 @@ bool testcase::teardown() {
 bool testcase::should_continue(bool check_timeout_only) const {
   bool result = true;
 
+  if (osal_termination_requested()) {
+    /* A termination request delivered to this actor - the break set is
+     * SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGXCPU and SIGXFSZ (installed by
+     * osal_actor_start(); the failfast sends SIGINT/SIGTERM from that set):
+     * stop at the op boundary so the scenario unwinds through its normal
+     * path - the RAII env close - and the last close drowns the SysV
+     * semaphore set, instead of the follow-up SIGKILL orphaning it with no
+     * closer left (issue #693). The result of such a run is meaningless:
+     * the overlord has already recorded the failure that triggered the
+     * failfast. */
+    return false;
+  }
+
   if (config.params.test_duration) {
     chrono::time since;
     since.fixedpoint = chrono::now_monotonic().fixedpoint - start_timestamp.fixedpoint;
@@ -963,7 +976,10 @@ static bool execute_thunk(const actor_config *const_config, const mdbx_pid_t pid
           log_verbose("test successfully (iteration %zi)", iter);
       }
 
-    } while ((config.params.nrepeat == 0 || iter < config.params.nrepeat) && !test->budget_exhausted());
+    } while ((config.params.nrepeat == 0 || iter < config.params.nrepeat) && !test->budget_exhausted() &&
+             /* A drained actor must not start the next repeat: setup() would
+              * reopen the environment inside the killall's window (issue #693). */
+             !osal_termination_requested());
     return true;
   } catch (const std::exception &pipets) {
     failure("***** Exception: %s *****", pipets.what());
@@ -1486,6 +1502,14 @@ int testcase::remove(const keygen::buffer &akey, const keygen::buffer &adata) {
 bool testcase::speculum_verify() {
   if (!config.params.speculum)
     return true;
+
+  if (osal_termination_requested()) {
+    /* The failfast drain: verifying a run that was cut short is meaningless,
+     * and the full cursor walk - with its failure() exits - would spend the
+     * killall's window instead of letting the RAII env close run, i.e. back
+     * into the orphaned-set state this gate exists to avoid (issue #693). */
+    return true;
+  }
 
   if (!txn_guard)
     txn_begin(true);

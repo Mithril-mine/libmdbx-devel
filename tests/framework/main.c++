@@ -292,6 +292,34 @@ static void set_linebuf_append(FILE *out) {
 #endif /* !Windows */
 }
 
+/* After a killall, a kernel semaphore set may still exist for one of the
+ * run's databases: an actor killed mid-open (its lck seize lock made every
+ * closer skip the drowning), a writer crashed by an injected fault, or an
+ * actor stuck inside one operation past the drain's bound. This is the
+ * last-chance reclaim: registered before osal_killall_actors, so at exit it
+ * runs after it, when the poll loop has reaped every child and the exclusive
+ * locks are free - a plain open+close of each database performs the same
+ * EEXIST -> signature -> RMID -> create -> close dance that any next opener
+ * would. On the deadline hard-abort path (called directly, no reaping) it is
+ * a best-effort race against the dying holders. The open passes mode=0 -
+ * "open existing, do not create": a database that the run has just cleaned
+ * up is ENOENT and skipped silently, never re-created. Best-effort overall:
+ * an outright open failure leaves the set to the next opener (issue #693). */
+static void reclaim_semaphore_sets() {
+  for (const auto &db : global::databases) {
+    MDBX_env *env = nullptr;
+    int err = mdbx_env_create(&env);
+    if (unlikely(err != MDBX_SUCCESS)) {
+      log_notice("reclaim: mdbx_env_create() failed, %d, %s", err, mdbx_strerror(err));
+      return;
+    }
+    err = mdbx_env_open(env, db.c_str(), MDBX_NOSUBDIR, 0);
+    if (unlikely(err != MDBX_SUCCESS && err != ENOENT))
+      log_notice("reclaim: mdbx_env_open(%s) failed, %d, %s", db.c_str(), err, mdbx_strerror(err));
+    mdbx_env_close(env);
+  }
+}
+
 /* Hard-abort a run that has passed the --timeout deadline: kill all actors
  * (and their process groups, so deep-fork descendants die too) and terminate.
  * The framework now uses NO worker threads, so _Exit() here only skips the
@@ -299,6 +327,7 @@ static void set_linebuf_append(FILE *out) {
 MDBX_NORETURN static void abort_deadline(const char *reason) {
   log_notice("%s; killing all actors\n", reason);
   osal_killall_actors_immediate();
+  reclaim_semaphore_sets();
   fflush(nullptr);
 #if IS_WINDOWS
   _exit(EXIT_FAILURE);
@@ -690,6 +719,7 @@ int main(int argc, char *const argv[]) {
     }
 
     log_trace("=== ready to start...");
+    atexit(reclaim_semaphore_sets);
     atexit(osal_killall_actors);
     /* The actors synchronize among themselves on the barrier; each one signals
      * readiness when it passes it. The overlord waits for ALL of them (the
