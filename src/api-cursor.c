@@ -478,7 +478,6 @@ __hot static int scan_continue(MDBX_cursor *mc, MDBX_predicate_func predicate, v
          * and MDBX_PREV returned the last record again (issue
          * https://github.com/Mithril-mine/libmdbx-devel/issues/707). */
         eof_hard_clear(mc);
-        eof_hard_clear(&((cursor_couple_t *)mc)->inner.cursor);
         return (rc == MDBX_NOTFOUND || rc == MDBX_ENODATA) ? MDBX_RESULT_FALSE : rc;
       }
     }
@@ -832,9 +831,10 @@ int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64
   case MDBX_DELETE_CURRENT_MULTIVAL_AFTER_EXCLUDING:
     while (rc == MDBX_SUCCESS) {
       rc = outer_next(mc, nullptr, nullptr, MDBX_NEXT_DUP);
-      eof_hard_clear(mc);
-      eof_hard_clear(&((cursor_couple_t *)mc)->inner.cursor);
       if (rc != MDBX_SUCCESS) {
+        /* The downgrade is required only on an unsuccess path (see
+         * eof_hard_clear()). */
+        eof_hard_clear(mc);
         rc = (rc == MDBX_NOTFOUND) ? MDBX_SUCCESS : rc;
         break;
       }
@@ -894,9 +894,10 @@ int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64
   case MDBX_DELETE_AFTER_EXCLUDING:
     while (rc == MDBX_SUCCESS) {
       rc = outer_next(mc, nullptr, nullptr, MDBX_NEXT);
-      eof_hard_clear(mc);
-      eof_hard_clear(&((cursor_couple_t *)mc)->inner.cursor);
       if (rc != MDBX_SUCCESS) {
+        /* The downgrade is required only on an unsuccess path (see
+         * eof_hard_clear()). */
+        eof_hard_clear(mc);
         rc = (rc == MDBX_NOTFOUND) ? MDBX_SUCCESS : rc;
         break;
       }

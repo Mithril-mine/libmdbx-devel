@@ -418,12 +418,12 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
   case MDBX_NEXT:
   case MDBX_NEXT_NODUP:
     rc = outer_next(mc, key, data, op);
-    /* The z_eof_hard flag reflects internal intermediate state and must not be exposed to outer code after an next-ops.
-     * Elsewise a tree rebalance after deletion may going wrong. So just clear it in both cursors, but only when
-     * positioned on an element: a past-the-tail position (ki == page_numkeys) must keep z_eof_hard, otherwise it would
-     * read as positioned/filled and CRUD would go out of the data bounds. */
-    eof_hard_clear(mc);
-    eof_hard_clear(&((cursor_couple_t *)mc)->inner.cursor);
+    if (unlikely(rc != MDBX_SUCCESS)) {
+      /* The z_eof_hard downgrade is required only on an unsuccess path:
+       * after a success be_filled() has already reset the flags, so the
+       * call would be a proven no-op (see eof_hard_clear()). */
+      eof_hard_clear(mc);
+    }
     return rc;
 
   case MDBX_PREV_DUP:
