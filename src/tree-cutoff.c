@@ -151,6 +151,10 @@ int tree_cutoff_twig(MDBX_cursor *mc, const pgno_t pgno, size_t deep, txnid_t pa
       const node_t *const branch_node = page_node(pgr.page, i);
       cASSERT0(mc, node_flags(branch_node) == 0);
       err = tree_cutoff_twig(mc, node_pgno(branch_node), deep + 1, pgr.page->txnid, whole_tree);
+      /* A fault site for the exit right after a subtree is retired, where an
+       * error returns with a page of the tree already gone: the place where
+       * the tests fail a whole-tree purge. */
+      MPROBE_FAULT(tree_cutoff_twig_child_errno, err);
       if (unlikely(err != MDBX_SUCCESS))
         return err;
     }
@@ -400,8 +404,14 @@ static int cutoff_storey(MDBX_cursor *begin, MDBX_cursor *end, intptr_t level, b
       if (unlikely(err != MDBX_SUCCESS)) {
         if (unlikely(err != MDBX_RESULT_TRUE))
           return err;
-        if (begin->flags & z_after_delete)
-          return MDBX_SUCCESS;
+        /* MDBX_RESULT_TRUE means `end` stood inside the span the zikkurat
+         * retired and carries z_after_delete. `begin` cannot carry the mark:
+         * cutoff_zikkurat() marks only the cursors that stood inside the
+         * retired span, and `begin` is never inside it - on its page the
+         * span starts above the slot (ki_begin skips it), on the other pages
+         * it fails the m3->pg[level] != mp guard, and the mark-setting path
+         * asserts that. The same holds in the dupset branch below, where
+         * the zikkurat is called again. */
         end_including = false;
       }
       cASSERT0(begin, is_filled(begin));
@@ -411,6 +421,7 @@ static int cutoff_storey(MDBX_cursor *begin, MDBX_cursor *end, intptr_t level, b
     while (end->pg[top] != begin->pg[top] || end->ki[top] > begin->ki[top]) {
       if (!end_including) {
         err = outer_prev(end, nullptr, nullptr, MDBX_PREV_NODUP);
+        MPROBE_FAULT(cutoff_storey_outer_prev_errno, err);
         if (unlikely(err != MDBX_SUCCESS))
           return err;
         if (end->pg[top] == begin->pg[top] && end->ki[top] == begin->ki[top])
@@ -460,14 +471,28 @@ static int cutoff_storey(MDBX_cursor *begin, MDBX_cursor *end, intptr_t level, b
 
   if (end->tree->items > 2) {
     const uint64_t dups = end->tree->items;
+    /* The loop deletes through `end` alone, so only its copy of the count
+     * follows the b-tree per record. At the single exit below the count of
+     * the table and the copy of `begin` follow on every exit, success or
+     * error: an error that returned past them would leave the records gone
+     * and the counts untouched, and tree_cutoff_range() could not tell by
+     * the count of the table a cut that has deleted a record from one that
+     * has not. The deletions land in the cursors' copies of the tree; the
+     * header of a nested tree in the node is written on the success path by
+     * the tail below - the outer cursor_del() copies the refreshed tree of
+     * `begin` back into the node, or removes the node with the last values
+     * of the key - while the error exit returns past that tail and writes
+     * the header by itself. */
+    err = MDBX_SUCCESS;
     if (level < top) {
       err = cutoff_zikkurat(begin, end, level, end_including);
       if (unlikely(err != MDBX_SUCCESS)) {
         if (unlikely(err != MDBX_RESULT_TRUE))
-          return err;
+          goto reconcile;
+        /* `end` carries the mark of the retired span, and `begin` cannot
+         * carry it - see the remark at the zikkurat call above. */
         end_including = false;
-        if (begin->flags & z_after_delete)
-          return MDBX_SUCCESS;
+        err = MDBX_SUCCESS;
       }
       cASSERT0(begin, is_filled(begin));
       ASSERT(tree_diff_level(begin, end) >= MDBX_RESULT_TRUE);
@@ -476,8 +501,9 @@ static int cutoff_storey(MDBX_cursor *begin, MDBX_cursor *end, intptr_t level, b
     while (end->pg[top] != begin->pg[top] || end->ki[top] > begin->ki[top]) {
       if (!end_including) {
         err = inner_prev(end, nullptr);
+        MPROBE_FAULT(cutoff_storey_inner_prev_errno, err);
         if (unlikely(err != MDBX_SUCCESS))
-          return err;
+          goto reconcile;
         if (end->pg[top] == begin->pg[top] && end->ki[top] == begin->ki[top])
           break;
       }
@@ -485,17 +511,28 @@ static int cutoff_storey(MDBX_cursor *begin, MDBX_cursor *end, intptr_t level, b
       ASSERT(tree_diff_level(begin, end) >= 0);
       err = cutoff_leaf(end, 0);
       if (unlikely(err != MDBX_SUCCESS))
-        return err;
+        goto reconcile;
       ASSERT(end->top == begin->top);
       top = end->top;
       end_including = false;
       if (end->tree->items == 2)
         break;
     }
-    ASSERT(is_pointed(begin) && is_pointed(end));
-    ASSERT(end->tree->items > 1);
+  reconcile:
     outer->tree->items -= dups - end->tree->items;
     *begin->tree = *end->tree;
+    if (unlikely(err != MDBX_SUCCESS)) {
+      /* The header is copied although `end` may have been made poor by the
+       * failed step, since be_poor() zeroes the root of an inner cursor: every
+       * such failure marks the transaction first (page_get(), cursor_push()),
+       * and the transaction marked, the copy is never committed. The page of
+       * the node is touched above, so it stays owned by this transaction. */
+      if (node_flags(outer_node) & N_TREE)
+        memcpy(node_data(outer_node), end->tree, sizeof(tree_t));
+      return err;
+    }
+    ASSERT(is_pointed(begin) && is_pointed(end));
+    ASSERT(end->tree->items > 1);
   }
 
   ASSERT(is_pointed(begin) && is_pointed(end));
@@ -519,19 +556,8 @@ static int cutoff_storey(MDBX_cursor *begin, MDBX_cursor *end, intptr_t level, b
   return err;
 }
 
-int tree_cutoff_range(MDBX_cursor *begin, MDBX_cursor *end, bool end_including) {
-  cASSERT1(begin, cursor_is_tracked(begin));
-  cASSERT1(end, cursor_is_tracked(end));
-  ASSERT(begin->txn == end->txn && begin->clc == end->clc && begin->dbi_state == end->dbi_state &&
-         is_inner(begin) == is_inner(end) && (begin->tree == end->tree || is_inner(begin)) && begin->top == end->top);
-
-  if (unlikely(begin->clc != end->clc))
-    return MDBX_PROBLEM;
-  if (unlikely(!is_pointed(begin) || !is_pointed(end)))
-    return MDBX_ENODATA;
-  if (unlikely(begin->top != end->top))
-    return MDBX_PROBLEM;
-
+/* The cut itself - see tree_cutoff_range() for the contract it serves. */
+static int cutoff_range(MDBX_cursor *begin, MDBX_cursor *end, bool end_including) {
 #ifndef NDEBUG
   VERBOSE(">> %s", cursor_dump_position(begin, "begin", true, false));
   VERBOSE(">> %s", cursor_dump_position(end, end_including ? "end-including" : "end-excluding", true, false));
@@ -645,4 +671,33 @@ int tree_cutoff_range(MDBX_cursor *begin, MDBX_cursor *end, bool end_including) 
   }
 
   return cutoff_storey(begin, end, level, end_including);
+}
+
+int tree_cutoff_range(MDBX_cursor *begin, MDBX_cursor *end, bool end_including) {
+  cASSERT1(begin, cursor_is_tracked(begin));
+  cASSERT1(end, cursor_is_tracked(end));
+  ASSERT(begin->txn == end->txn && begin->clc == end->clc && begin->dbi_state == end->dbi_state &&
+         is_inner(begin) == is_inner(end) && (begin->tree == end->tree || is_inner(begin)) && begin->top == end->top);
+
+  if (unlikely(begin->clc != end->clc))
+    return MDBX_PROBLEM;
+  if (unlikely(!is_pointed(begin) || !is_pointed(end)))
+    return MDBX_ENODATA;
+  if (unlikely(begin->top != end->top))
+    return MDBX_PROBLEM;
+
+  /* A cut cannot be undone once a record is deleted: an error after that
+   * point must leave the transaction not committable. The count of the table
+   * tells the two kinds of an error apart - it follows every deletion of
+   * the cut before any error can return (INV-CUT-COUNT of
+   * docs/engineering/libmdbx-invariants.md, with the sites and the proof):
+   * changed, a record is deleted and the transaction is marked; intact,
+   * nothing is deleted and the transaction is left as the failing step
+   * leaves it. Both cursors are outer ones, so `begin->tree` is the count
+   * of the table itself, which every step of the cut follows. */
+  const uint64_t save_items = begin->tree->items;
+  const int err = cutoff_range(begin, end, end_including);
+  if (unlikely(MDBX_IS_ERROR(err) && save_items != begin->tree->items))
+    begin->txn->flags |= MDBX_TXN_ERROR;
+  return err;
 }

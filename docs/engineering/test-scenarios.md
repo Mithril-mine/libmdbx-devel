@@ -366,16 +366,28 @@ txn-lifecycle-stress-gh0011; нет прямых сценариев LRU/прио
 
 ### SC-13. Массовые операции: bunch-delete и get_batch
 
-**Область:** c_crud/c_cursors (bunch_delete, delete_range, get_batch). Частично покрыто
-(bunches-removal, cursor-batch); нужно расширение кодами ошибок и edge-случаями.
+**Область:** c_crud/c_cursors (bunch_delete, delete_range, get_batch). Покрыто:
+bunches-removal, cursor-batch; ошибка после удаления (отравление транзакции) —
+`cut-txn-error` (матрица отказов всех 11 действий и всех форм `delete_range`),
+краевые состояния курсора — `cut_state_matrix` в `delete-range-contracts`
+([#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670)); курсор после
+действия, которому нечего удалять, — `nothing_after_keeps_cursor_usable` там же
+([#814](https://github.com/Mithril-mine/libmdbx-devel/issues/814)); юнит
+`cut-txn-error` существует только в probe-сборках (`MDBX_PROBES`) — вне их его
+FAULT-сайты — no-op, и в CMake он зарегистрирован только там.
 
 **Сценарий:**
 1. `mdbx_cursor_bunch_delete` по типам таблиц: обычная, dupsort, dupfix; действия
    DELETE_CURRENT_VALUE / BEFORE/AFTER_INCLUDING/EXCLUDING / WHOLE / MULTIVAL_*.
 2. Граничные случаи: удаление всего дерева (пустой результат), удаление с непозиционированным
    курсором, `delete_range` с двумя курсорами (одна таблица, разные позиции).
-3. `mdbx_cursor_get_batch`: пустой вектор, превышение буфера, смешанные ключи.
-4. Сверка результата с независимым эталоном (полный скан до/после).
+3. Матрица состояний курсора `cut_state_matrix` (`delete-range-contracts`): всякое действие и
+   всякая форма диапазона из всякого состояния, в котором публичный API оставляет курсор, —
+   на таблицах из одной и из нескольких страниц.
+4. Отказ выреза после первого удаления (`cut-txn-error`): число удалённого до отказа,
+   отказ коммита отравленной транзакции, содержимое таблицы после отката.
+5. `mdbx_cursor_get_batch`: пустой вектор, превышение буфера, смешанные ключи.
+6. Сверка результата с независимым эталоном (полный скан до/после).
 
 **Ожидания:** количества удалённых элементов совпадают; стоимость пропорциональна страницам
 (проверять через page-op статистику); коды ошибок по документации.
