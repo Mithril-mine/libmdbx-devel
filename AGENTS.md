@@ -103,7 +103,7 @@ Canonical policy: [skynet/git-history-policy.md](skynet/git-history-policy.md).
 - Merging: prefer rebase/fast-forward; a merge commit is acceptable only when
   the PR carries several independent, non-trivial changes.
 - A PR references every related item/issue and carries a GitHub-recognized
-  closing signature (e.g. `Closes #N`) when it fully fixes one.
+  closing signature (e.g. `Closes <the issue's full URL>`) when it fully fixes one.
 - Comments posted to issues/PRs start with the line `// skynet here`. Comment
   on related issues, close fixed ones, answer comments, and thank contributors
   for clarifications.
@@ -744,9 +744,9 @@ checklist (tests)"):
 - [ ] the history is folded (no "fix"/"WIP" commits), one cause per commit;
 - [ ] the ChangeLog entry follows §7 (user-observable wording, ≤100 characters,
   issue links);
-- [ ] the PR references every related issue and says `Closes #N` when it
-  completes one; its body carries the verification evidence — what was run and
-  what was not;
+- [ ] the PR references every related issue and, when it completes one, says
+  `Closes <the issue's full URL>` in its description; the body carries the
+  verification evidence — what was run and what was not;
 - [ ] the verification levels of §9.1 are reached that the change warrants;
 - [ ] every deviation met on the way is fixed and has left a trace; the
   task's analysis is with its result — the deviations with their class, the

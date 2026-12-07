@@ -72,10 +72,13 @@
   names — the directory and the `ut.<area>` label carry the placement.
   The CMake target/executable is `t_` + the suite for a standalone unit
   (`t_rkl`, `t_open-stderr-quiet-gh0535`); a unit merged into a cluster
-  (issue #656) shares the cluster's `t_<area>-*` target while its CTest
-  entry keeps the slug. The source FILE names keep the legacy form until
-  the #656 consolidation renames them once; until then the old→new
-  table of #655 is the mapping from a red cell to its source.
+  (issue [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656)) shares
+  the cluster's `t_<area>-*` target while its CTest entry keeps the slug. The
+  source FILE names keep the legacy form until the
+  [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656) consolidation
+  renames them once; until then the old→new table of
+  [#655](https://github.com/Mithril-mine/libmdbx-devel/issues/655) is the mapping
+  from a red cell to its source.
 - Keep the registration lists ordered and flat: unconditional tests go into
   the primary section in strict numeric order; gated tests go into the few
   dedicated `if()` blocks (`if(WIN32)/else()`, `if(MDBX_PROBES)`,
@@ -94,12 +97,15 @@
   enforced: the per-entry runs do not catch such leaks, and the
   whole-binary coverage exists only where a whole-binary entry exists
   (the `rkl-full` shape); the `t_issues-*` clusters have none, so their
-  whole-binary health is checked manually (as the #656 review did) —
+  whole-binary health is checked manually (as the
+  [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656) review did) —
   adding per-cluster unfiltered entries is the owner's decision.
 
-- **Interim mapping (until #656 renames the files)**: the source-file
-  names keep the legacy form, so a red cell name does not yet match its
-  file. The complete old→new table lives in issue #655 and in the rename
+- **Interim mapping (until
+  [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656) renames the
+  files)**: the source-file names keep the legacy form, so a red cell name does
+  not yet match its file. The complete old→new table lives in issue
+  [#655](https://github.com/Mithril-mine/libmdbx-devel/issues/655) and in the rename
   PR body; `git grep <new-slug>` in `tests/ut/issues/CMakeLists.txt`
   finds the registration and its file.
 
@@ -339,7 +345,8 @@ with fault injection (the probe-bus/MPROBE family).
        have to be included into common headers and/or handled separately
        during the amalgamation.
   (Legacy white-box units and their staged rework are tracked in issue
-  #519 - no permanent exceptions: `scan4seq`, `troika-fsm`,
+  [#519](https://github.com/Mithril-mine/libmdbx-devel/issues/519) - no permanent
+  exceptions: `scan4seq`, `troika-fsm`,
   `gc-dense-solve`, `gc-store-retired` (the latter via the
   `gc-store-retired.h` multi-instance pattern: gc-put.c includes it for
   the REAL instance, tests/api.c - for the instrumented one with the
@@ -543,7 +550,7 @@ skipped the unit is not evidence. Registered does not mean executed.
   pointing into the dead frame, and the call reads a garbage key/value. The
   caller owns the key/value buffers for the whole call and passes them by
   reference (observed as a dangling-key read in the crafted-meta tests,
-  issue Mithril-mine/libmdbx#378).
+  issue [#378](https://github.com/Mithril-mine/libmdbx/issues/378)).
 - **The baseline is real**: the corpus snapshots a genuinely committed meta
   page of a freshly created database as its positive control, so a
   silently broken crafting path fails the control case first.
@@ -684,7 +691,8 @@ it is extended and refactored as part of that work, not postponed.
   as the helpers.
 - **Build machinery** (the helpers of [cmake/testing.cmake](../cmake/testing.cmake)):
   `add_gtest()`/`add_ut()`, `add_gtest_merged()`/`add_gtest_unit()` (the
-  merged clusters and the per-suite CTest entries, issue #656), the
+  merged clusters and the per-suite CTest entries, issue
+  [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656)), the
   `tests/test-timeouts.cmake` manifest, `mdbx_add_pch_anchor()` (the
   precompiled-header anchors; the anchor carries no link libraries - its
   consumers link the library themselves). A new test never hand-writes
