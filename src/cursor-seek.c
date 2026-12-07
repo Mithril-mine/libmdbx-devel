@@ -445,11 +445,17 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
       node_t *node = page_node(mc->pg[mc->top], mc->ki[mc->top]);
       get_key_optional(node, key);
       if ((node_flags(node) & N_DUP) == 0)
-        return node_read(mc, node, data, mc->pg[mc->top]);
+        rc = node_read(mc, node, data, mc->pg[mc->top]);
       else if (MDBX_DISABLE_VALIDATION || likely(mc->subcur))
-        return ((op == MDBX_FIRST_DUP) ? inner_first : inner_last)(&mc->subcur->cursor, data);
+        rc = ((op == MDBX_FIRST_DUP) ? inner_first : inner_last)(&mc->subcur->cursor, data);
       else
         return unexpected_dupsort(mc);
+      /* The positioning on the dup values ends the pending-delete state regardless of
+       * the result: a subsequent GET_CURRENT must not jump to the next key and the
+       * dup steps must walk the values, not be absorbed by z_after_delete
+       * <https://github.com/Mithril-mine/libmdbx-devel/issues/713>). */
+      mc->flags &= ~z_after_delete;
+      return rc;
     }
     __unreachable();
 

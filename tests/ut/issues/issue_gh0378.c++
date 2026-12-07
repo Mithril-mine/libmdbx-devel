@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/scoped-env.h++"
 #include "../../support/timeout-skip.h++"
 
 #include <cstdio>
@@ -504,4 +505,125 @@ TEST(dupsort_seek_value_gh0378, gh0707_scan_next_turn_eof_dupsort) {
   MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({gh0707::kScanEofDbPath});
   gh0707::check_matrix("dups", MDBX_DUPSORT);
+}
+
+/* ------------------------------------------------------------------------ */
+/* The gh713 scenario: on a DUPSORT table, after mdbx_cursor_del() moves the
+ * cursor to the next key with the pending-delete state (z_after_delete),
+ * the MDBX_FIRST_DUP/MDBX_LAST_DUP ops positioned the inner cursor but kept
+ * that state. The next ops then went wrong: GET_CURRENT routed to
+ * outer_next(MDBX_NEXT_NODUP) and returned the first value of the key
+ * instead of the positioned one, and a dup step from the flagged state
+ * returned MDBX_NOTFOUND although the key had more values
+ * (<https://github.com/Mithril-mine/libmdbx-devel/issues/713>).
+ * Deleting a value inside the key did not trip it, and neither did a plain
+ * MDBX_SET_KEY positioning. */
+
+namespace gh713 {
+
+constexpr const char *const kDupAfterDelDbPath = "dup_after_del_gh0713.mdbx";
+
+struct step {
+  MDBX_cursor_op op;
+  int want_rc;
+  char want_value; /* the value byte the cursor reports, 0 when none expected */
+};
+
+/* Fills the environment with a=v and b=v0, v1, v2; returns it with the
+ * main table's dbi. */
+MDBX_env *make_env(MDBX_dbi &dbi) {
+  MDBX_env *env = nullptr;
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 1));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDupAfterDelDbPath, MDBX_NOSUBDIR, 0644));
+  mdbx_tst::scoped_txn txn;
+  txn.begin(env);
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "d", MDBX_CREATE | MDBX_DUPSORT, &dbi));
+  MDBX_val a = {const_cast<char *>("a"), 1};
+  MDBX_val va = {const_cast<char *>("v"), 1};
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &a, &va, MDBX_UPSERT));
+  const MDBX_val b = {const_cast<char *>("b"), 1};
+  for (char suffix = '0'; suffix <= '2'; ++suffix) {
+    char buf[2] = {'v', suffix};
+    MDBX_val vb = {buf, 2};
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &b, &vb, MDBX_UPSERT));
+  }
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  return env;
+}
+
+/* One leg: positions the cursor on "b" (by MDBX_SET_KEY, by deleting "a" in
+ * front of it, or by deleting its middle value "v1"), runs the FIRST_DUP/
+ * LAST_DUP positioning and the following steps, checking every result
+ * against the get-loop semantics. */
+void check_leg(MDBX_env *env, MDBX_dbi dbi, int by_delete, const std::vector<step> &steps, const char *name) {
+  MDBX_txn *txn = nullptr;
+  MDBX_cursor *cursor = nullptr;
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
+
+  char keybuf = (by_delete == 1) ? 'a' : 'b';
+  MDBX_val key = {&keybuf, 1};
+  char vbuf[2] = {'v', '1'};
+  MDBX_val value = {vbuf, 2};
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &key, &value, (by_delete == 2) ? MDBX_GET_BOTH : MDBX_SET_KEY));
+  if (by_delete) {
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(cursor, MDBX_CURRENT));
+  }
+
+  for (const step &s : steps) {
+    MDBX_val k, v;
+    const int rc = mdbx_cursor_get(cursor, &k, &v, s.op);
+    char got = 0;
+    if (rc == MDBX_SUCCESS && v.iov_len >= 1)
+      got = static_cast<const char *>(v.iov_base)[v.iov_len - 1];
+    EXPECT_EQ(rc, s.want_rc) << name << ": op " << s.op << " returned " << rc << ", expected " << s.want_rc;
+    if (s.want_rc == MDBX_SUCCESS) {
+      EXPECT_EQ(got, s.want_value) << name << ": op " << s.op << " returned '" << got << "', expected '" << s.want_value
+                                   << "'";
+    }
+  }
+  mdbx_cursor_close(cursor);
+  mdbx_txn_abort(txn);
+}
+
+/* The three ways to position on "b" must give the same results: the
+ * "SET_KEY b" rows are the control (they pass both before and after the
+ * fix), the "DEL a" rows were broken, the "DEL b=v1" rows were not. */
+void check_matrix() {
+  for (const int by_delete : {0, 1, 2}) {
+    MDBX_dbi dbi;
+    MDBX_env *env = make_env(dbi);
+    /* the surviving values of "b": v0,v1,v2 for the SET_KEY and DEL-a modes,
+     * v0,v2 for the DEL-of-the-middle-value mode */
+    const char prev = (by_delete == 2) ? '0' : '1';
+    const char next = (by_delete == 2) ? '2' : '1';
+    const std::initializer_list<std::vector<step>> legs = {
+        {{MDBX_LAST_DUP, MDBX_SUCCESS, '2'},
+         {MDBX_GET_CURRENT, MDBX_SUCCESS, '2'},
+         {MDBX_PREV_DUP, MDBX_SUCCESS, prev}},
+        {{MDBX_FIRST_DUP, MDBX_SUCCESS, '0'},
+         {MDBX_GET_CURRENT, MDBX_SUCCESS, '0'},
+         {MDBX_NEXT_DUP, MDBX_SUCCESS, next}},
+        {{MDBX_LAST_DUP, MDBX_SUCCESS, '2'}, {MDBX_PREV_DUP, MDBX_SUCCESS, prev}},
+        {{MDBX_FIRST_DUP, MDBX_SUCCESS, '0'}, {MDBX_NEXT_DUP, MDBX_SUCCESS, next}},
+    };
+    const std::initializer_list<const char *> names = {"LAST_DUP, GET_CURRENT, PREV_DUP",
+                                                       "FIRST_DUP, GET_CURRENT, NEXT_DUP", "LAST_DUP, PREV_DUP",
+                                                       "FIRST_DUP, NEXT_DUP"};
+    auto name = names.begin();
+    for (const auto &steps : legs) {
+      check_leg(env, dbi, by_delete, steps, *name);
+      ++name;
+    }
+    mdbx_env_close(env);
+  }
+}
+
+} /* namespace gh713 */
+
+TEST(dupsort_seek_value_gh0378, gh713_first_last_dup_after_delete) {
+  MDBX_TST_TIMEOUT_SKIP();
+  const env_files_guard guard({gh713::kDupAfterDelDbPath});
+  gh713::check_matrix();
 }
