@@ -56,7 +56,8 @@
 /** The target architecture provides the TSO (Total Store Ordering) memory model: x86 and SPARC do,
  * most others (arm64, riscv, ppc, mips) are weaker. With the TSO the preliminary write of the
  * meta-page is unnecessary: the multi-field update of the mapped meta-page is perceived by the
- * readers in the program order of the writer's stores (issue #710). */
+ * readers in the program order of the writer's stores (issue https://github.com/Mithril-mine/libmdbx-devel/issues/710).
+ */
 #ifndef MDBX_ARCH_TSO
 #if defined(__ia32__) || defined(__amd64__) || defined(__sparc__) || defined(__sparc64__)
 /* x86, x86-64 and SPARC (32/64) provide the TSO memory model */
@@ -456,7 +457,7 @@
  * on a process death and the owner's pid stays detectable in the lock
  * word. The POSIX-2001 mutexes remain available opt-in, for the setups
  * where the System V IPC is unusable, but they provide no dead-writer
- * recovery (see the textbook's "Lock Implementations" and #565). */
+ * recovery (see the textbook's "Lock Implementations" and https://github.com/Mithril-mine/libmdbx-devel/issues/565). */
 #if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) &&                                                          \
     __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 140400 && __has_include(<os/os_sync_wait_on_address.h>)
 /* Darwin provides no PTHREAD_MUTEX_ROBUST at all, so the robust behavior is
@@ -483,7 +484,7 @@
 /* Bionic declares the System V semaphore functions only since the API
  * level 26, so below it the SYSV fallback is unbuildable and the
  * POSIX-2001 process-shared mutexes are the only choice (without the
- * dead-owner recovery, see #565). */
+ * dead-owner recovery, see https://github.com/Mithril-mine/libmdbx-devel/issues/565). */
 #if !defined(__ANDROID_API__) || __ANDROID_API__ >= 26
 #define MDBX_LOCKING MDBX_LOCKING_SYSV
 #else

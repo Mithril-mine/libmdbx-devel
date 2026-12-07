@@ -28,8 +28,9 @@
  * (adopted-txn data persistence):
  *
  *  - the argument-validation matrix (MDBX_EINVAL);
- *  - the refusal inside a nested write transaction (MDBX_BAD_TXN, the #306
- *    semantics: a basal write txn is adopted, a nested one is refused);
+ *  - the refusal inside a nested write transaction (MDBX_BAD_TXN, the
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/306 semantics: a basal write txn is adopted, a nested one is
+ * refused);
  *  - the completion report: rc == MDBX_SUCCESS with a sane result
  *    (pages_moved > 0, pages_whole > 0, permille <= 1000, cycles >= 1) and
  *    the progress callback firing at least once per begun cycle;
@@ -176,8 +177,8 @@ TEST(defrag_contract, nested_write_txn_refused) {
   txn_ptr nested;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.get(), parent.txn, MDBX_TXN_READWRITE, &nested));
   MDBX_defrag_result_t result;
-  /* the #306 semantics: the basal write transaction is adopted, but a
-   * nested one cannot be - refuse with MDBX_BAD_TXN and keep both usable */
+  /* the https://github.com/Mithril-mine/libmdbx-devel/issues/306 semantics: the basal write transaction is adopted, but
+   * a nested one cannot be - refuse with MDBX_BAD_TXN and keep both usable */
   EXPECT_EQ(MDBX_BAD_TXN, mdbx_env_defrag(env.get(), 1, 0, 16, 0, 0, 4096, nullptr, nullptr, &result));
   MDBX_dbi dbi;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(nested.txn, nullptr, MDBX_DB_DEFAULTS, &dbi));

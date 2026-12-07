@@ -13,13 +13,13 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
 /// The lck-less (without-lck) read-only guarantees of the durability program
-/// (#564, cluster E1), pinned end-to-end through the real `lck_setup()` entry
-/// conditions (src/lck.c:131-194) induced by the chmod technique of
+/// (https://github.com/Mithril-mine/libmdbx-devel/issues/564, cluster E1), pinned end-to-end through the real
+/// `lck_setup()` entry conditions (src/lck.c:131-194) induced by the chmod technique of
 /// tests/ut/issues/lckless_ro_txn_gh0316.c++ - the lck-file is made unwritable (0444),
 /// so its mandatory O_RDWR open fails with EACCES.
 ///
-/// The pinned matrix is the #401 analysis (the rw+lck-less unreachability is
-/// the current contract):
+/// The pinned matrix is the https://github.com/Mithril-mine/libmdbx-devel/issues/401 analysis (the rw+lck-less
+/// unreachability is the current contract):
 ///  - EACCES/EPERM with both MDBX_RDONLY and MDBX_EXCLUSIVE set -> lck-less
 ///    mode (lck.c:166-170, the entry itself at lck.c:189-194);
 ///  - ENOFILE/EROFS with MDBX_RDONLY is subject to the read-only-filesystem
@@ -27,12 +27,13 @@
 ///    a clean open failure (lck.c:184-186) - a plain MDBX_RDONLY does NOT
 ///    enter lck-less via file permissions;
 ///  - any lck-open failure for a writable environment is a clean open error,
-///    i.e. rw+lck-less is unreachable (the #401 matrix row);
+///    i.e. rw+lck-less is unreachable (the https://github.com/Mithril-mine/libmdbx-devel/issues/401 matrix row);
 ///  - with the permissions restored the usual locked open works again.
 ///
 /// Inside the lck-less mode a read-only transaction has no reader slot, so
 /// parking is impossible in principle and must be refused with MDBX_EPERM
-/// (the #316-hardened contract), while reads of the committed data work.
+/// (the <https://github.com/Mithril-mine/libmdbx-devel/issues/316>-hardened contract), while reads of the committed
+/// data work.
 ///
 /// POSIX-only: the induction is chmod(2) on the lck-file, and the scenarios
 /// are meaningless where permissions are bypassed - under root such runs are
@@ -132,8 +133,8 @@ bool open_lckless_ro_exclusive(MDBX_env **env_out) {
 /* Scenario 1 (the EACCES+RDONLY|EXCLUSIVE branch, lck.c:166-170): the open
  * succeeds entering the lck-less mode; a write transaction is refused since
  * the environment is read-only; parking a read transaction is refused with
- * MDBX_EPERM - the #316-hardened contract (no reader slot, nothing to park
- * into). */
+ * MDBX_EPERM - the <https://github.com/Mithril-mine/libmdbx-devel/issues/316>-hardened contract (no reader slot,
+ * nothing to park into). */
 TEST(lck_less, rdonly_exclusive_refuses_rw_and_park) {
   const env_files_guard files({kDb});
   MDBX_TST_TIMEOUT_SKIP();
@@ -152,8 +153,8 @@ TEST(lck_less, rdonly_exclusive_refuses_rw_and_park) {
     MDBX_txn *txn = nullptr;
     EXPECT_EQ(MDBX_EACCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
 
-    /* the #316-hardened contract: park/unpark refuse a transaction without
-     * a reader slot, the transaction stays usable */
+    /* the <https://github.com/Mithril-mine/libmdbx-devel/issues/316>-hardened contract: park/unpark refuse a
+     * transaction without a reader slot, the transaction stays usable */
     ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
     MDBX_dbi main = 0;
     ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &main));
@@ -235,9 +236,8 @@ TEST(lck_less, plain_rdonly_refused_on_writable_fs) {
 /* Scenario 4 (the writable-environment fallthrough to the default case,
  * lck.c:170-183 -> lck.c:184-186): with the lck unwritable an EXCLUSIVE
  * read-write open fails cleanly with EACCES - the rw+lck-less mode is
- * unreachable (the #401 matrix row) - and after the permissions are restored
- * the usual locked open works again (the sanity of the induction technique,
- * the normal path of lck.c:195+). */
+ * unreachable (the https://github.com/Mithril-mine/libmdbx-devel/issues/401 matrix row) - and after the permissions are
+ * restored the usual locked open works again (the sanity of the induction technique, the normal path of lck.c:195+). */
 TEST(lck_less, permissions_restored_exclusive_rw_works) {
   const env_files_guard files({kDb});
   MDBX_TST_TIMEOUT_SKIP();

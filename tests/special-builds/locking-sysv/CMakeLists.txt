@@ -49,7 +49,7 @@ target_link_libraries(t_lock-reclaim-gh0080 PRIVATE mdbx-static)
 add_test(NAME lock-reclaim-gh0080 COMMAND t_lock-reclaim-gh0080)
 set_tests_properties(lock-reclaim-gh0080 PROPERTIES ENVIRONMENT "MDBX_PROBES=1")
 
-# Regression test for issue #159: a database that is open but idle, whose last
+# Regression test for issue https://github.com/Mithril-mine/libmdbx-devel/issues/159: a database that is open but idle, whose last
 # semop() owner process is dead, must not lose its semaphore set to a colliding
 # open of another database. The signature-based ownership check (not the owner
 # pid) is what protects it, so the probe-bus must be active at run time.

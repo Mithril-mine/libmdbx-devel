@@ -354,7 +354,7 @@ def main() -> int:
         # ut.heavy). The hygiene label (hygiene-scan) runs
         # unconditionally: it costs a fraction of a second and guards against
         # leftover database files in the build directory on every CI cell,
-        # not only on the master pushes (see issue #417 and the
+        # not only on the master pushes (see issue https://github.com/Mithril-mine/libmdbx-devel/issues/417 and the
         # tests_changed() escalation this replaces).
         ctest_regex = "smoke-t1|ut\\.|hygiene"
         ctest_exclude = "ut\\.heavy"

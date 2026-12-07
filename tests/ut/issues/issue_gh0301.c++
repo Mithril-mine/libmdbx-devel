@@ -33,11 +33,10 @@
 // MDBX_NEXT yields.
 //
 // The shapes with many values per key also expose an independent pre-existing
-// defect family (#388): a single value-delete may silently lose values of the
-// key itself or of a neighbor, with commit returning success and mdbx_chk
-// staying clean. Until that family is fixed, such shapes are covered here as
-// crash-only smoke, while the full assertions use the shapes that are free of
-// it (one or two keys with a few small values).
+// defect family (https://github.com/Mithril-mine/libmdbx-devel/issues/388): a single value-delete may silently lose
+// values of the key itself or of a neighbor, with commit returning success and mdbx_chk staying clean. Until that
+// family is fixed, such shapes are covered here as crash-only smoke, while the full assertions use the shapes that are
+// free of it (one or two keys with a few small values).
 
 namespace {
 
@@ -186,7 +185,8 @@ TEST(repeated_delete_tail_gh0301, get_current_matches_next_after_last_dup_delete
 
 /* Crash-only smoke for the shapes of the report with many values per key:
  * the double delete must not corrupt memory nor crash, whatever the
- * (independently tracked, see #388) value-loss defect family does. */
+ * (independently tracked, see https://github.com/Mithril-mine/libmdbx-devel/issues/388) value-loss defect family does.
+ */
 TEST(repeated_delete_tail_gh0301, no_crash_on_heavy_shapes) {
   MDBX_TST_TIMEOUT_SKIP();
   const struct {

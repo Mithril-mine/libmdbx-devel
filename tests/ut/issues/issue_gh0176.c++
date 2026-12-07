@@ -27,8 +27,8 @@
 // Regression test for https://github.com/Mithril-mine/libmdbx-devel/issues/176
 // A nested DUPSORT sub-page stores its node offsets in sp->entries[], but the
 // nested loop of page_check() did not validate them against sp->upper, unlike
-// the main-page loop (which gained that check with issue #57). Two consumers
-// then underflowed on a crafted sub-page:
+// the main-page loop (which gained that check with issue https://github.com/Mithril-mine/libmdbx-devel/issues/57). Two
+// consumers then underflowed on a crafted sub-page:
 //   - node_del():       memmove() length = hole_offset - upper, ~SIZE_MAX if
 //                       entries[i] < upper;
 //   - cursor_put():     memcpy() length = node_ds - upper - PAGEHDRSZ, which
@@ -190,8 +190,8 @@ TEST(subpage_offset_upper_gh0176, nested_offset_below_upper_rejected_by_validati
   /* Make the first entry point below upper, into the header/index region, and
    * plant a valid node body exactly there: dsize == 0, flags == 0, ksize == 2
    * and a small key. Every content check but the entries-offset one (mirror
-   * of issue #57, added for nested pages) is satisfied. nkeys is shrunk to 1
-   * so the aliased second entry is not walked. */
+   * of issue https://github.com/Mithril-mine/libmdbx-devel/issues/57, added for nested pages) is satisfied. nkeys is
+   * shrunk to 1 so the aliased second entry is not walked. */
   db.set_lower(2); /* only one entry is walked */
   db.plant_node(0, "a", 2);
   db.write_file();

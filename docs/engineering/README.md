@@ -127,7 +127,7 @@ Depending on the task, start from:
 - **Test scenarios as specs for test writers** → [`test-scenarios.md`](test-scenarios.md)
 - **Managed fault injection / probing in tests** → [`probe-bus.md`](probe-bus.md)
 - **Critical invariants to check in reviews/tests** → [`libmdbx-invariants.md`](libmdbx-invariants.md), [`subsystem-map.md`](subsystem-map.md)
-- **What the verification proved / what to watch next** → [`verification-state.md`](verification-state.md), campaign #485
+- **What the verification proved / what to watch next** → [`verification-state.md`](verification-state.md), campaign [#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)
 - **Subsystem conflict zones for parallel work** → [`module-lock-matrix.md`](module-lock-matrix.md)
 - **Test durability modes / speed-up transports** → [`test-durability-strategy.md`](test-durability-strategy.md)
 - **What to refactor first / known debt** → [`techdebt.md`](techdebt.md)

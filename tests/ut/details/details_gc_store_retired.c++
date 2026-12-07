@@ -12,14 +12,13 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-/* gc-store-retired-growth-corruption regression (issue #495, the PR description): the gc_store_retired
- * store loop must tolerate the retired-pages growth that happens inside the
- * RESERVE window of a GC write - the chunk accounting must use the
- * post-growth state and never underflow. The hook-replacement harness (the
- * crafted lists, the cursor_put growth stub and the full case matrix) lives
- * in the testing API (mdbx_tst_gc_store_retired_cases(), tests/api.h) -
- * this unit drives it and asserts the verdict. A GoogleTest unit per
- * tests/AGENTS.md §12 (issue #519 stage 6): no environments, no files. */
+/* gc-store-retired-growth-corruption regression (PR https://github.com/Mithril-mine/libmdbx-devel/pull/495, its
+ * description): the gc_store_retired store loop must tolerate the retired-pages growth that happens inside the RESERVE
+ * window of a GC write - the chunk accounting must use the post-growth state and never underflow. The hook-replacement
+ * harness (the crafted lists, the cursor_put growth stub and the full case matrix) lives in the testing API
+ * (mdbx_tst_gc_store_retired_cases(), tests/api.h) - this unit drives it and asserts the verdict. A GoogleTest unit per
+ * tests/AGENTS.md §12 (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 6): no environments, no
+ * files. */
 
 #include "mdbx.h"
 #include <gtest/gtest.h>

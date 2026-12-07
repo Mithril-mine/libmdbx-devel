@@ -12,10 +12,9 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-/// The crash-storm scenario of the durability test program (#564, cluster
-/// D2): the parent fills a known baseline and closes the environment, then
-/// forks N writers; each child opens its own environment and commits its own
-/// key-range in a loop. The first half of the children arm the probe-bus
+/// The crash-storm scenario of the durability test program (https://github.com/Mithril-mine/libmdbx-devel/issues/564,
+/// cluster D2): the parent fills a known baseline and closes the environment, then forks N writers; each child opens
+/// its own environment and commits its own key-range in a loop. The first half of the children arm the probe-bus
 /// kill-rule `kill commit_meta_update_begin <c+1>` after a counter reset
 /// (mirroring the crash-windows arming pattern) at their own deterministic
 /// offset, and therefore die by SIGKILL inside their (c+1)-th commit - while
@@ -43,9 +42,8 @@
 /// The storm requires the dead-owner recovery for the surviving writers (a
 /// killed child leaves the write-transaction lock dead-owned): all the
 /// auto-selected locking modes provide it; the legacy POSIX-2001 mode
-/// strands by the documented #565 limitation - there the per-child watchdog
-/// (alarm) turns a stranded sibling into a bounded, reported failure
-/// instead of a hung test.
+/// strands by the documented https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation - there the per-child
+/// watchdog (alarm) turns a stranded sibling into a bounded, reported failure instead of a hung test.
 ///
 /// The rounds (default 2) rebuild the environment each time, so the nightly
 /// accumulates the interleavings. Knobs: CRASH_STORM_WRITERS (default 6,
@@ -377,12 +375,10 @@ void run_storm_round(const bool writemap, const unsigned writers) {
 void run_storm(const bool writemap) {
   /* The storm requires the dead-owner recovery for the surviving writers
    * (see the header comment): the POSIX-1988/2001 modes strand the lock on
-   * the killed writer - the documented #565 limitation makes the scenario
-   * unwinnable beyond its first in-commit death, and under the Windows
-   * locking there is no fork at all. The skip enumerates exactly the
-   * modes the scenario cannot work in: a newly added locking mode falls
-   * through to the honest run-or-fail, never to a silent skip (the
-   * dead-owner.c++ corpus carries the strand characterization for these
+   * the killed writer - the documented https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation makes the
+   * scenario unwinnable beyond its first in-commit death, and under the Windows locking there is no fork at all. The
+   * skip enumerates exactly the modes the scenario cannot work in: a newly added locking mode falls through to the
+   * honest run-or-fail, never to a silent skip (the dead-owner.c++ corpus carries the strand characterization for these
    * modes). */
   const int locking = mdbx_tst_config_locking_scheme();
   if (locking == MDBX_TST_LOCKING_POSIX1988 || locking == MDBX_TST_LOCKING_POSIX2001 ||

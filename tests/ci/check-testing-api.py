@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The testing-API regulation lint (tests/AGENTS.md §8, issue #519).
+"""The testing-API regulation lint (tests/AGENTS.md §8, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519).
 
 Checks three invariants of the staged "no direct inclusion" campaign:
 
@@ -14,7 +14,7 @@ Checks three invariants of the staged "no direct inclusion" campaign:
     live internal definition, so a layout drift is a build break, not a
     silent test skew;
 (c) the direct `#include`s of library sources (`src/...`) within `tests/ut`
-    and `tests/framework` stay inside the sanctioned list of issue #519 -
+    and `tests/framework` stay inside the sanctioned list of issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 -
     the list shrinks to empty as the rework stages land, and any new
     direct inclusion outside it fails the lint.
 
@@ -33,7 +33,7 @@ API_H = os.path.join(ROOT, "tests", "api.h")
 API_C = os.path.join(ROOT, "tests", "api.c")
 
 # The sanctioned direct inclusions of library sources within the test
-# units, keyed by the path under tests/ (POSIX slashes). The #519 campaign
+# units, keyed by the path under tests/ (POSIX slashes). The https://github.com/Mithril-mine/libmdbx-devel/issues/519 campaign
 # is complete - nothing is sanctioned anymore: neither the gtest units, nor
 # the scenario framework (the latter consumes the testing API and the public
 # headers only). The map stays as the guard against future regressions.

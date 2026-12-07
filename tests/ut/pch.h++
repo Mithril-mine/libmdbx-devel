@@ -39,9 +39,8 @@
 #include "test-env.h++"
 
 /* The libmdbx public APIs: virtually every test includes one of them, and no
- * test includes the library internals since the issue #519 rework - the macro
- * collisions (MDBX_DEPRECATED and friends) that kept these headers out of the
- * PCH are gone. */
+ * test includes the library internals since the issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 rework -
+ * the macro collisions (MDBX_DEPRECATED and friends) that kept these headers out of the PCH are gone. */
 #include "mdbx.h"
 #include "mdbx.h++"
 

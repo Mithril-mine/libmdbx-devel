@@ -104,7 +104,8 @@ TEST(compacting_copy_hang_gh0171, compacting_copy_to_stalled_pipe_does_not_hang)
      * writer thread blocks inside osal_write() on the full pipe, and the
      * producer fills both buffers and sleeps in the part=false wait. When the
      * parent then closes the read end, the writer fails with EPIPE and takes
-     * the bailout path — the deadlock of issue #171 without the fix. */
+     * the bailout path — the deadlock of issue https://github.com/Mithril-mine/libmdbx-devel/issues/171 without the
+     * fix. */
     close(pipefd[0]);
     MDBX_env *env = nullptr;
     int rc = mdbx_env_create(&env);

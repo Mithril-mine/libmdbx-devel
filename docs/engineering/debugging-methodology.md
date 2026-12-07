@@ -61,7 +61,7 @@ top-level транзакции (`mdbx.h`).
 
 Аналог по «простой» статистике страниц — `pgops` (`src/layout-lck.h`):
 `newly`, `cow`, `clone`, `split`, `merge`, `spill`, `unspill`, `wops`, `msync`,
-`fsync`, `prefault`, `mincore`, `incoherence` (счётчик срабатываний issue #269).
+`fsync`, `prefault`, `mincore`, `incoherence` (счётчик срабатываний issue [#269](https://github.com/Mithril-mine/libmdbx/issues/269)).
 
 ### 1.3. `MDBX_commit_latency` — стадии коммита
 
@@ -388,7 +388,7 @@ locking, overlapped I/O):
 - TSAN в CMake из коробки нет — включите вручную (`-fsanitize=thread`).
 - Стресс-тесты: `battery-tmux.sh`/`stochastic.sh` с несколькими процессами.
 - Ищите доступ к разделяемым полям `lck->...` (RLT, pgops, gc_prof) без атомик;
-  `incoherence` счётчик ловит issue #269.
+  `incoherence` счётчик ловит issue [#269](https://github.com/Mithril-mine/libmdbx/issues/269).
 
 ### 3.5. Локализация регрессии
 
@@ -401,7 +401,7 @@ locking, overlapped I/O):
 *См. также: [`deep-dive.ru.md`](../ru/deep-dive/internals.md) (LCK/RLT/HSR/fork/WRITEMAP/recovery),
 [`deep-dive.ru.md`](../ru/deep-dive/internals.md) (механика),
 [`architecture.md`](../en/deep-dive/architecture.md) (инварианты рефакторинга).*
-## 4. Опыт верификационной кампании (2026-11, issue #485)
+## 4. Опыт верификационной кампании (2026-11, issue [#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485))
 
 - **Изоляция многопоточных сценариев в fork-ребёнке** (fork-mutex-child-gh0324/
   env-open-contention-gh0317): падение сценария не должно терминировать весь тестовый

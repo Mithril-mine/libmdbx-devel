@@ -7,17 +7,14 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
 /* Regression for the RW-exclusive leg of the defect geometry-from-db-32bit-wrap
- * (https://github.com/Mithril-mine/libmdbx-devel/issues/636): the #485 fix formed
- * the geometry-from-db byte values in 64 bits and refused the over-envelope
- * geometry only in the first branch of dxb_setup() (readonly / not-exclusive /
- * recovery), while the RW-exclusive open with no user-preconfigured geometry
- * takes the third branch, where the grow step was still formed through
- * pgno_ceil2os_bytes() in size_t. A crafted meta whose grow_pv encodes EXACTLY
- * 65536 pages (pages2pv(65536) == 0x80FF) at a 65536-byte page size carries the
- * byte value exactly 2^32: on a 32-bit host the unfixed code silently wrapped
- * it to zero (mi_geo.grow == 0, growth disabled) and opened the database; the
- * fixed code refuses it cleanly with MDBX_INCOMPATIBLE, the same way the first
- * branch does.
+ * (https://github.com/Mithril-mine/libmdbx-devel/issues/636): the
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/485 fix formed the geometry-from-db byte values in 64 bits and
+ * refused the over-envelope geometry only in the first branch of dxb_setup() (readonly / not-exclusive / recovery),
+ * while the RW-exclusive open with no user-preconfigured geometry takes the third branch, where the grow step was still
+ * formed through pgno_ceil2os_bytes() in size_t. A crafted meta whose grow_pv encodes EXACTLY 65536 pages
+ * (pages2pv(65536) == 0x80FF) at a 65536-byte page size carries the byte value exactly 2^32: on a 32-bit host the
+ * unfixed code silently wrapped it to zero (mi_geo.grow == 0, growth disabled) and opened the database; the fixed code
+ * refuses it cleanly with MDBX_INCOMPATIBLE, the same way the first branch does.
  *
  * Unlike crafted_meta_v023 (the historical quantized 0x8101 masking case) this
  * unit runs on every host and covers both legs (tests/AGENTS.md §11): on a
@@ -25,9 +22,9 @@
  * 32-bit host - the clean refusal. The android armeabi-v7a and win32 MSVC CI
  * cells are 32-bit and exercise the refusal leg. The crafted meta page is
  * built through the testing API's layout accessors (tests/AGENTS.md §8, issue
- * #519 stage 5); the grow_pv is taken through the live mdbx_tst_pages2pv()
- * encoder, unlike the historical hand-picked 0x8101 of crafted_meta_v023
- * which quantizes away from the exact 65536 pages.
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 5); the grow_pv is taken through the live
+ * mdbx_tst_pages2pv() encoder, unlike the historical hand-picked 0x8101 of crafted_meta_v023 which quantizes away from
+ * the exact 65536 pages.
  *
  * The crafted meta is written to the winner slot only, with the txnid
  * bumped so the slot wins the troika latch (writing the same meta to all

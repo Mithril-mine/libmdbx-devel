@@ -2,7 +2,7 @@
 # Boot the Android emulator for the CI emulator cells (B5 pilot) with a
 # bounded retry, replacing the boot half of
 # reactivecircus/android-emulator-runner so a transient boot failure
-# (#561, "Timeout waiting for emulator to boot") does not fail the whole
+# (https://github.com/Mithril-mine/libmdbx-devel/issues/561, "Timeout waiting for emulator to boot") does not fail the whole
 # build+test cell: the emulator is killed and the boot is retried once
 # within the same step, and the build+tests still run exactly once after a
 # successful boot. A genuinely broken emulator still fails the cell: the

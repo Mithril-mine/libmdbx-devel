@@ -15,14 +15,14 @@
  * page size carries the byte value 4.01GB: on a 32-bit host the unfixed
  * geometry-from-db arithmetic silently wrapped it to non-zero garbage (a
  * 16MB growth step) and opened such a database, the fixed code refuses it
- * cleanly with MDBX_INCOMPATIBLE (issue #636).
+ * cleanly with MDBX_INCOMPATIBLE (issue https://github.com/Mithril-mine/libmdbx-devel/issues/636).
  *
  * The test runs only where the defect is expressible: on a 32-bit host
  * (a runtime sizeof gate, no preprocessor cut). The android armeabi-v7a and
  * win32 MSVC CI cells are 32-bit and exercise it; on 64-bit hosts it skips.
  * The crafted meta page is built through the testing API's layout accessors
- * (tests/AGENTS.md §8, issue #519 stage 5): the field crafting and the
- * on-disk-format knowledge stay inside the testing API.
+ * (tests/AGENTS.md §8, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 5): the field crafting and
+ * the on-disk-format knowledge stay inside the testing API.
  *
  * The crafted meta is written to the winner slot only, with the txnid
  * bumped so the slot wins the troika latch (writing the same meta to all
@@ -148,7 +148,7 @@ TEST(crafted_meta_v023, geometry_from_db_32bit_wrap) {
    * from mdbx_env_set_geometry() is reported for the other geometry
    * incompatibilities). The pre-fix expectation of a successful open with
    * a non-zero (wrapped-to-garbage) step was exactly the masking this
-   * regression exposes (issue #636). */
+   * regression exposes (issue https://github.com/Mithril-mine/libmdbx-devel/issues/636). */
   {
     env_handle_guard henv(&env);
     ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));

@@ -28,7 +28,7 @@
  * geometry is the support's own POD translated to the six set_geometry
  * arguments (a pass-through, -1 = leave to the library).
  *
- * The caller-owned-storage rule (tests/AGENTS.md §11, the #378 lesson)
+ * The caller-owned-storage rule (tests/AGENTS.md §11, the https://github.com/Mithril-mine/libmdbx/issues/378 lesson)
  * applies: the pathname passed here belongs to the caller, the class
  * neither forms an MDBX_val from a temporary nor retains pointers to
  * caller-held buffers beyond the call. */

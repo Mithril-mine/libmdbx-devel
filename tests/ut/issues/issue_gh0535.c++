@@ -12,8 +12,8 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-/* Issue #535: with no logger installed an application gets routine NOTICE
- * lines on stderr at every MDBX_WRITEMAP open, for instance:
+/* Issue https://github.com/Mithril-mine/libmdbx-devel/issues/535: with no logger installed an application gets routine
+ * NOTICE lines on stderr at every MDBX_WRITEMAP open, for instance:
  *
  *   dxb_setup:20885 open-MADV_REMOVE (deallocate file space) 16..8192
  *   dxb_setup:20896 open-MADV_DONTNEED 16..8192

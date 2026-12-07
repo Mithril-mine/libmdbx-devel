@@ -12,14 +12,13 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-/// The lock-events smoke of the durability program (#564, the #562
-/// follow-up): two writers contend for the write-transaction lock while a
-/// third writer acquires it, holds it briefly and dies by SIGKILL - the
-/// incident shape of #562, whose own log was flush-time interleaved and
-/// useless as evidence. Here every participant polls the ipclock_* probe
-/// sites right after each lock-lifecycle operation and emits one atomic line
-/// per poll into the shared stderr event log, so the log carries the TRUE
-/// call-time interleaving of the lock lifecycle.
+/// The lock-events smoke of the durability program (https://github.com/Mithril-mine/libmdbx-devel/issues/564, the
+/// https://github.com/Mithril-mine/libmdbx-devel/issues/562 follow-up): two writers contend for the write-transaction
+/// lock while a third writer acquires it, holds it briefly and dies by SIGKILL - the incident shape of
+/// https://github.com/Mithril-mine/libmdbx-devel/issues/562, whose own log was flush-time interleaved and useless as
+/// evidence. Here every participant polls the ipclock_* probe sites right after each lock-lifecycle operation and emits
+/// one atomic line per poll into the shared stderr event log, so the log carries the TRUE call-time interleaving of the
+/// lock lifecycle.
 ///
 /// The probe registry is per-process, so the poll runs in the process that
 /// performed the operation - the forked children do exactly that. Each poll
@@ -37,9 +36,8 @@
 /// acquisition. On the modes without dead-owner recovery the strand is
 /// captured the same way - the log's silence after the writers' last unlock
 /// is the strand signature, and their watchdog deaths are the expected
-/// outcome (the #565 limitation, see dead-owner.c++). The value here is the
-/// instrumentation plumbing itself, exercised nightly on the lock-2001 cell
-/// too.
+/// outcome (the https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation, see dead-owner.c++). The value
+/// here is the instrumentation plumbing itself, exercised nightly on the lock-2001 cell too.
 
 #include "mdbx.h"
 #include <gtest/gtest.h>
@@ -422,12 +420,10 @@ TEST(lock_events, contention_capture) {
   /* The outcome is selected by the locking flavor the build resolved (the
    * runtime accessor, no config includes): under the plain POSIX-2001
    * mutexes and the POSIX-1988 named semaphores there is no dead-owner
-   * recovery (the documented #565 limitation - the characterization row of
-   * dead-owner.c++ applies mid-contention too; the event log's silence
-   * after the writers' last unlock is the strand signature), while the
-   * recovery modes (robust POSIX-2008 mutexes, System V SEM_UNDO, the
-   * FUTEX flavor's owner word) run both writers to the closing transaction
-   * past the killed holder. */
+   * recovery (the documented https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation - the characterization
+   * row of dead-owner.c++ applies mid-contention too; the event log's silence after the writers' last unlock is the
+   * strand signature), while the recovery modes (robust POSIX-2008 mutexes, System V SEM_UNDO, the FUTEX flavor's owner
+   * word) run both writers to the closing transaction past the killed holder. */
   const int locking = mdbx_tst_config_locking_scheme();
   if (locking == MDBX_TST_LOCKING_POSIX2001 || locking == MDBX_TST_LOCKING_POSIX1988) {
     const bool a_stranded = WIFSIGNALED(status_a) && (WTERMSIG(status_a) == SIGALRM || WTERMSIG(status_a) == SIGABRT);

@@ -2,7 +2,7 @@
 
 Семантика — llvm-cov export -format=lcov (LineCoverageStats/
 LineCoverageIterator): в tracefile попадает каждая инструментированная
-строка с реальным счётчиком, нули включительно (issue #660).
+строка с реальным счётчиком, нули включительно (issue https://github.com/Mithril-mine/libmdbx-devel/issues/660).
 """
 
 import json
@@ -100,7 +100,7 @@ def test_windows_paths_normalized():
 
 def test_drive_forms_of_root_and_mapping_normalized():
     """Root из bash в MSYS-форме (/d/repo), пути маппинга в дисковой
-    (D:/repo) — strip обязан сработать (issue #662: mingw-gcov печатает
+    (D:/repo) — strip обязан сработать (issue https://github.com/Mithril-mine/libmdbx-devel/issues/662: mingw-gcov печатает
     D:/-форму, тогда как $ROOT в ci-run — /d/-форму того же диска)."""
     doc = {"data": [{"files": [
         {"filename": "D:/repo/src/one.c",

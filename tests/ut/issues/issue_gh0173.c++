@@ -31,12 +31,14 @@
 #pragma warning(disable : 4702) /* unreachable code */
 #endif
 
-// Test coverage for the deferred-shrink scenarios of issue #154 (see #173).
+// Test coverage for the deferred-shrink scenarios of issue https://github.com/Mithril-mine/libmdbx-devel/issues/154
+// (see https://github.com/Mithril-mine/libmdbx-devel/issues/173).
 //
 // On Windows a shrink requires un-mapping the datafile, which is impossible
 // while an in-process read transaction holds `remap_lock` SHARED (srw/
-// `txn_ro_start()`). The fix in PR #154/#156 made such a shrink *defer* instead
-// of deadlocking or poisoning the environment:
+// `txn_ro_start()`). The fix of issue https://github.com/Mithril-mine/libmdbx-devel/issues/154, the PR
+// https://github.com/Mithril-mine/libmdbx-devel/pull/156, made such a shrink *defer* instead of deadlocking or
+// poisoning the environment:
 //   - dxb_sync_locked() writes the meta with the reduced logical
 //     `geometry.now`, then calls dxb_resize(..., implicit_shrink);
 //   - dxb_resize() cannot take the exclusive remap-lock and returns
@@ -51,7 +53,8 @@
 // than mi_dxb_fsize (the real file size). This file pins that gap, data
 // readability during the gap, the gap's durability across a close/reopen, and
 // its convergence on a later commit. The explicit-resize size invariants
-// (scenario C of #173) are hardened directly in resize_with_reader_gh0154.c++.
+// (scenario C of https://github.com/Mithril-mine/libmdbx-devel/issues/173) are hardened directly in
+// resize_with_reader_gh0154.c++.
 //
 // Portability: on POSIX read transactions never take `remap_lock` and resizes
 // go through a blocking fastmutex, so there is nothing to defer and no
@@ -146,9 +149,9 @@ bool open_env(MDBX_env **out_env, MDBX_dbi *out_dbi, const char *path = kTestPat
   mdbx_env_set_maxdbs(env, 4);
   /* lower 256KiB, upper 64MiB, grow/shrink step 64KiB, shrink threshold 64KiB */
   mdbx_env_set_geometry(env, 256 << 10, -1, 64 << 20, 64 << 10, 64 << 10, -1);
-  /* issue #170: disable the shrink-attempt throttling, this test relies on the
-   * deferred shrink being applied by the very next commit after the reader is
-   * gone (see shrink_retry_option_gh0170 for the throttling behavior itself). */
+  /* issue https://github.com/Mithril-mine/libmdbx-devel/issues/170: disable the shrink-attempt throttling, this test
+   * relies on the deferred shrink being applied by the very next commit after the reader is gone (see
+   * shrink_retry_option_gh0170 for the throttling behavior itself). */
   mdbx_env_set_option(env, MDBX_opt_shrink_retry_period, 0);
   if (mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
     mdbx_env_close(env);

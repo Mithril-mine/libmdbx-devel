@@ -257,7 +257,7 @@ def test_store_persistence_flush_each(tmp_path):
 def test_kill9_nosync_readonly_wants_recovery(tmp_path):
     """safe_nosync + SIGKILL без close: read-only НЕ откатывается молча.
 
-    Проверяемый контракт (после #182 + mdbx_preopen_snapinfo_ex):
+    Проверяемый контракт (после https://github.com/Mithril-mine/libmdbx-devel/issues/182 + mdbx_preopen_snapinfo_ex):
       1) preopen_snapinfo (mode=PROPERLY) → MDBX_WANNA_RECOVERY, если новейшая
          мета weak (троица s:w:w) — явный сигнал пользователю без открытия;
       2) read-only открытие → MDBX_WANNA_RECOVERY — тот же сигнал, но уже от
@@ -288,7 +288,7 @@ def test_kill9_nosync_readonly_wants_recovery(tmp_path):
                 proc.kill()
                 proc.wait()
         time.sleep(0.3)
-        # After #182 preopen_snapinfo(mode=PROPERLY) reports MDBX_WANNA_RECOVERY
+        # After https://github.com/Mithril-mine/libmdbx-devel/issues/182 preopen_snapinfo(mode=PROPERLY) reports MDBX_WANNA_RECOVERY
         # when the newest checkpoint is not steady. Three outcomes are possible
         # after the SIGKILL, and only the first is the contract under test:
         #   - WANNA_RECOVERY: the newest meta is a weak checkpoint of the

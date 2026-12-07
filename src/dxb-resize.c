@@ -10,10 +10,9 @@
  * request that permits re-creating the mapping) on Windows.
  *
  * A reader may hold the lock shared for an unbounded time, so we must not wait
- * indefinitely — that is exactly the #154 deadlock. A few bounded attempts
- * with a time-slice yield in between let a reader that is about to finish
- * release the lock, while a long-lived reader still defers the operation
- * promptly. This is a plain static inline so it can later be turned into a
+ * indefinitely — that is exactly the https://github.com/Mithril-mine/libmdbx-devel/issues/154 deadlock. A few bounded
+ * attempts with a time-slice yield in between let a reader that is about to finish release the lock, while a long-lived
+ * reader still defers the operation promptly. This is a plain static inline so it can later be turned into a
  * user-overridable callback.
  *
  * Note: remap_lock is a process-local SRWL (a field of MDBX_env, not of the
@@ -95,8 +94,8 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
     imports.srwl_AcquireShared(&env->remap_lock);
   } else {
     /* NOTE: deliberately no fallback to the blocking srwl_AcquireExclusive()
-     * here — that is exactly the #154 deadlock, since a reader may hold the
-     * lock shared for an unbounded time. Deferring is always safe. */
+     * here — that is exactly the https://github.com/Mithril-mine/libmdbx-devel/issues/154 deadlock, since a reader may
+     * hold the lock shared for an unbounded time. Deferring is always safe. */
     rc = windows_remap_lock_exclusive(env, mresize_flags);
     if (unlikely(rc != MDBX_SUCCESS)) {
       osal_fastmutex_release(&env->resize_mutex);

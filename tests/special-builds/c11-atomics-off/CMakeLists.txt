@@ -27,7 +27,7 @@ add_subdirectory(${LIBMDBX_SOURCE_DIR} mdbx-sdk)
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
 
-# Regression test for issue #361: with C11 atomics disabled, the emulated
+# Regression test for issue https://github.com/Mithril-mine/libmdbx-devel/issues/361: with C11 atomics disabled, the emulated
 # atomic loads must apply the acquire fence after the read (and the emulated
 # stores the release fence before the write), otherwise a reader can observe
 # a published sequence number with a stale payload on weakly-ordered CPUs.

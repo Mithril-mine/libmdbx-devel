@@ -4,7 +4,7 @@
 > Status: **authoritative specification** for `tests/ci/orchestrate.py` (the ci-dispatch
 > orchestrator). Reconstructed from the documented goals (ci-dispatch.yml header, the
 > orchestrator docstring, [workflows.md §4a](workflows.md), [testing-codex.md](testing-codex.md)
-> C1–C4, [testing-infra-v3.md](testing-infra-v3.md), issue #224) and from the codified
+> C1–C4, [testing-infra-v3.md](testing-infra-v3.md), issue [#224](https://github.com/Mithril-mine/libmdbx-devel/issues/224)) and from the codified
 > behavior of `tests/ci/test_orchestrate.py`. This document supersedes the phantom
 > `.skynet/plans/testing-infra-v3-plan.md` pointer and resolves the contradictions listed
 > in §8.
@@ -121,7 +121,7 @@ by linear history → cancel (`kind = superseded`).
 ORCH-17. An unfinished run whose head is **not** an ancestor (a force-push invalidated
 its lineage) → cancel (`kind = rewritten-history`).
 
-ORCH-18. **Preserve-unaffected supersede (issue #224, coarse model).** A superseded run
+ORCH-18. **Preserve-unaffected supersede (issue [#224](https://github.com/Mithril-mine/libmdbx-devel/issues/224), coarse model).** A superseded run
 whose follow-up diff (`run_sha...head_sha`, three-dot) touches **no** `common_prefixes`
 file stays alive: its in-flight cells are provably unaffected. The new run spawns only
 the complement of the preserved selection, estimated with the same two-tier trigger
@@ -169,7 +169,7 @@ restricted to the main lines (ORCH-26); the pull_request trigger carries no
 gate when a PR was temporarily retargeted to a non-main base (a stacked
 integration): the sibling unfiltered workflows kept running, the base's
 later automatic return fired no event, and the PR head stayed without any
-dispatch run or matrix (observed on PR #492). The gate must follow the PR
+dispatch run or matrix (observed on PR [#492](https://github.com/Mithril-mine/libmdbx-devel/pull/492)). The gate must follow the PR
 whatever its current base is; a stacked base gets gated the same way.
 
 ## 8. Contradictions resolved (from the source inventory)

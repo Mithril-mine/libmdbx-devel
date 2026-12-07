@@ -76,7 +76,7 @@ internals.h ◄── каждый модуль src/*.c
 | --- | --- | --- |
 | api-*.c | env.c / txn.c / cursor.c / dbi.c / gc / meta | тонкие обёртки публичного API |
 | txn.c (commit) | `gc_update`, `txn_refund`, `txn_spill`, `txn_dpl_*`, `meta_update_begin/end`, `dxb_sync_locked`, `mvcc_*`, `audit_ex` | конвейер коммита (см. architecture.md §4.2) |
-| txn-basal.c | `coherency_fetch_head` (loop #269), `dxb_*` | базовая транзакция |
+| txn-basal.c | `coherency_fetch_head` (loop [#269](https://github.com/Mithril-mine/libmdbx/issues/269)), `dxb_*` | базовая транзакция |
 | env.c | `meta_tap/meta_ptr/meta_sync`, `dxb_*`, `lck_*`, `osal_*` | open/close/sync |
 | lck-futex.c | `osal_ipclock_lock/unlock/failed`, `lck_init_flavor`, `lck_ipclock_stubinit/destroy`, `lck_futex_afterfork` (из `rthc_afterfork`), `lck_futex_heal_leftovers` (из `lck_init_flavor` и testing API; проба живости — параметр) (только `MDBX_LOCKING_FUTEX`) | механика futex-мьютекса: слово = поколение держателя (штамп процесса + pid; ребёнок после fork минтует свой штамп), классификация при захвате, лечение остатков при открытии |
 | cursor.c | `page_get_*`, `node_*`, `tree_search`, `page_touch`, `txn_dpl_*`, `page_unspill` | навигация/мутации |
@@ -107,7 +107,7 @@ internals.h ◄── каждый модуль src/*.c
    по мере необходимости, не хранить в репозитории.
 5. После перемещения кода сверять `techdebt.md` — часто рефакторинг интерфейса и чистка
    мёртвых веток идут вместе.
-## 6. Контракты примитивов, проверенные верификацией (2026-11, issue #485)
+## 6. Контракты примитивов, проверенные верификацией (2026-11, issue [#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485))
 
 Кампания постанционной верификации сняла pre/post-контракты с ключевых
 внутренних примитивов. Ниже — индекс по подсистемам; детальные таблицы

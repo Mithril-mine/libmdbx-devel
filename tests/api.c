@@ -59,10 +59,9 @@ STATIC_ASSERT_MSG(MDBX_TST_Z_HOLLOW == (unsigned)(uint8_t)z_hollow, "cursor zone
 
 STATIC_ASSERT_MSG(MDBX_TST_NUM_METAS == NUM_METAS, "meta pages count");
 
-/* The pnl/rkl/txl mirrors (issue #519 stage 4): the element types, the
- * opaque instance handles and the by-value result mirrors must stay in
- * sync with the live definitions - a drift here is a build break, not a
- * silent test skew. */
+/* The pnl/rkl/txl mirrors (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 4): the element types,
+ * the opaque instance handles and the by-value result mirrors must stay in sync with the live definitions - a drift
+ * here is a build break, not a silent test skew. */
 STATIC_ASSERT_MSG(MDBX_TST_MAX_TXNID == MAX_TXNID, "max txnid");
 STATIC_ASSERT_MSG(MDBX_TST_MIN_TXNID == MIN_TXNID, "min txnid");
 STATIC_ASSERT_MSG(MDBX_TST_INVALID_TXNID == INVALID_TXNID, "invalid txnid");
@@ -84,9 +83,8 @@ STATIC_ASSERT_MSG(sizeof(MDBX_tst_rkl_hole_t) == sizeof(rkl_hole_t), "rkl hole m
 STATIC_ASSERT_MSG(offsetof(MDBX_tst_rkl_hole_t, begin) == offsetof(rkl_hole_t, begin), "rkl hole mirror begin");
 STATIC_ASSERT_MSG(offsetof(MDBX_tst_rkl_hole_t, end) == offsetof(rkl_hole_t, end), "rkl hole mirror end");
 
-/* The on-disk meta mirrors (issue #519 stage 5): the stamps and the page
- * flags must stay in sync with the live definitions - a drift here is a
- * build break, not a silent test skew. */
+/* The on-disk meta mirrors (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 5): the stamps and the
+ * page flags must stay in sync with the live definitions - a drift here is a build break, not a silent test skew. */
 STATIC_ASSERT_MSG(MDBX_TST_MAGIC == MDBX_MAGIC, "meta magic stamp");
 STATIC_ASSERT_MSG(MDBX_TST_MIN_PAGENO == MIN_PAGENO, "min pgno");
 STATIC_ASSERT_MSG(MDBX_TST_MAX_PAGENO == MAX_PAGENO, "max pgno");
@@ -102,10 +100,9 @@ STATIC_ASSERT_MSG(sizeof(enum MDBX_tst_meta_geo_field) == sizeof(unsigned), "met
 STATIC_ASSERT_MSG(sizeof(enum MDBX_tst_meta_tree) == sizeof(unsigned), "meta tree selector");
 STATIC_ASSERT_MSG(sizeof(enum MDBX_tst_meta_tree_field) == sizeof(unsigned), "meta tree field selector");
 
-/* The locking-scheme mirrors (issue #519 stage 7): the values must stay in
- * sync with the internal MDBX_LOCKING_* family - a drift here is a build
- * break, not a silent test skew. The resolved flavor is read at runtime
- * through mdbx_tst_config_locking_scheme(). */
+/* The locking-scheme mirrors (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 7): the values must
+ * stay in sync with the internal MDBX_LOCKING_* family - a drift here is a build break, not a silent test skew. The
+ * resolved flavor is read at runtime through mdbx_tst_config_locking_scheme(). */
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_POSIX1988 == MDBX_LOCKING_POSIX1988, "locking posix1988");
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_POSIX2001 == MDBX_LOCKING_POSIX2001, "locking posix2001");
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_POSIX2008 == MDBX_LOCKING_POSIX2008, "locking posix2008");
@@ -113,9 +110,9 @@ STATIC_ASSERT_MSG(MDBX_TST_LOCKING_SYSV == MDBX_LOCKING_SYSV, "locking sysv");
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_FUTEX == MDBX_LOCKING_FUTEX, "locking futex");
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_WIN32FILES == MDBX_LOCKING_WIN32FILES, "locking win32files");
 
-/* The framework-seam mirrors (issue #519, the framework's tails): the
- * classification must stay in sync with the live definition - a drift here
- * is a build break, not a silent test skew. */
+/* The framework-seam mirrors (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519, the framework's tails):
+ * the classification must stay in sync with the live definition - a drift here is a build break, not a silent test
+ * skew. */
 STATIC_ASSERT_MSG(MDBX_TST_IS_ERROR(MDBX_RESULT_TRUE) == MDBX_IS_ERROR(MDBX_RESULT_TRUE) &&
                       MDBX_TST_IS_ERROR(MDBX_RESULT_FALSE) == MDBX_IS_ERROR(MDBX_RESULT_FALSE) &&
                       MDBX_TST_IS_ERROR(MDBX_SUCCESS) == MDBX_IS_ERROR(MDBX_SUCCESS) &&
@@ -123,15 +120,14 @@ STATIC_ASSERT_MSG(MDBX_TST_IS_ERROR(MDBX_RESULT_TRUE) == MDBX_IS_ERROR(MDBX_RESU
                   "the MDBX_TST_IS_ERROR mirror must match the live classification");
 STATIC_ASSERT_MSG(MDBX_TST_MAIN_DBI == MAIN_DBI, "the main DBI mirror");
 
-/* The probe-bus mirrors (issue #519 stage 6): the kind values and the site
- * anchor layout must stay in sync with the live definitions - a drift here
- * is a build break, not a silent test skew. */
+/* The probe-bus mirrors (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 6): the kind values and
+ * the site anchor layout must stay in sync with the live definitions - a drift here is a build break, not a silent test
+ * skew. */
 STATIC_ASSERT_MSG(sizeof(enum MDBX_tst_mprobe_kind) == sizeof(unsigned), "mprobe kind mirror");
 
-/* The probe-bus mirrors (issue #519 stage 6): the kind values and the site
- * anchor layout must stay in sync with the live definitions - a drift here
- * is a build break, not a silent test skew. Gated by the existing probe
- * config: the internal types exist only in the probe builds. */
+/* The probe-bus mirrors (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 6): the kind values and
+ * the site anchor layout must stay in sync with the live definitions - a drift here is a build break, not a silent test
+ * skew. Gated by the existing probe config: the internal types exist only in the probe builds. */
 #if defined(MDBX_PROBES)
 STATIC_ASSERT_MSG(MDBX_TST_MPROBE_KIND_COLLECT == (unsigned)mprobe_kind_collect, "mprobe kind collect");
 STATIC_ASSERT_MSG(MDBX_TST_MPROBE_KIND_WATCH == (unsigned)mprobe_kind_watch, "mprobe kind watch");
@@ -287,14 +283,12 @@ __cold const uint32_t *mdbx_tst_scan4seq_exact(const uint32_t *pnl, size_t seq) 
 
 /* ------------------------------------------------------------------------ */
 /* The gc_store_retired hook-replacement harness (the gc-store-retired-growth-corruption regression
- * scenario, issue #495): the REAL src/gc-store-retired.h store loop is
- * compiled into this unit with its callees replaced by the stubs below - a
- * stack MDBX_env/MDBX_txn with a crafted retired list (canary prefix +
- * alloclen headroom per the engine's pnl conventions) and a cursor_put stub
- * that injects the in-window retired-pages growth. The multi-instance
- * pattern: gc-put.c includes the same header for the REAL instance, so the
- * instrumented entry and callees are macro-renamed here (no #pragma once in
- * that header - the two instances coexist in one translation unit). */
+ * scenario, PR https://github.com/Mithril-mine/libmdbx-devel/pull/495): the REAL src/gc-store-retired.h store loop
+ * is compiled into this unit with its callees replaced by the stubs below - a stack MDBX_env/MDBX_txn with a crafted
+ * retired list (canary prefix + alloclen headroom per the engine's pnl conventions) and a cursor_put stub that injects
+ * the in-window retired-pages growth. The multi-instance pattern: gc-put.c includes the same header for the REAL
+ * instance, so the instrumented entry and callees are macro-renamed here (no #pragma once in that header - the two
+ * instances coexist in one translation unit). */
 
 /* the stubs, declared before the header include: the instrumented instance
  * inside src/gc-store-retired.h calls them through the macro renames */
@@ -597,8 +591,8 @@ __cold int mdbx_tst_gc_dense_pack(size_t slots, size_t volume, const uint32_t *h
 }
 
 /*----------------------------------------------------------------------------*/
-/* The white-box migration seams (issue #519): read-only introspection of the
- * internal state and the build-configuration values; see tests/api.h. */
+/* The white-box migration seams (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519): read-only
+ * introspection of the internal state and the build-configuration values; see tests/api.h. */
 
 __cold int mdbx_tst_config_avoid_msync(void) { return MDBX_AVOID_MSYNC; }
 
@@ -774,7 +768,7 @@ __cold int mdbx_tst_txn_loose_pages(const MDBX_txn *txn, size_t *counter, size_t
 }
 
 /* ------------------------------------------------------------------------ */
-/* The pnl/rkl/txl algorithm engines (issue #519 stage 4).
+/* The pnl/rkl/txl algorithm engines (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 4).
  *
  * Thin one-to-one forwards of the live linked functions, the opaque
  * instance handles and the narrow corruption/introspection accessors.
@@ -1001,18 +995,17 @@ __cold bool mdbx_tst_running_on_valgrind(void) { return false; }
 #endif
 
 /* ------------------------------------------------------------------------ */
-/* The on-disk meta format (issue #519 stage 5): the meta_validate behavioral
- * seam and the layout-accessor family. The page-buffer interpretation (the
- * page_t cast, the PAGEHDRSZ payload offset, the field positions and widths)
- * is confined here - the tests hold buffers and field values only. */
+/* The on-disk meta format (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 5): the meta_validate
+ * behavioral seam and the layout-accessor family. The page-buffer interpretation (the page_t cast, the PAGEHDRSZ
+ * payload offset, the field positions and widths) is confined here - the tests hold buffers and field values only. */
 
 __cold int mdbx_tst_meta_validate(MDBX_env *env, void *page_buffer, unsigned meta_number, unsigned *guess_pagesize) {
   if (unlikely(!env || !page_buffer))
     return MDBX_EINVAL;
   /* the unaligned u64 field access inside the engine (and the page_t cast)
    * requires the 8-byte alignment - reject silently-broken buffers instead
-   * of tripping an assert/UB in the debug builds (the #485 history is about
-   * exactly such silent alignment assumptions) */
+   * of tripping an assert/UB in the debug builds (the https://github.com/Mithril-mine/libmdbx-devel/issues/485 history
+   * is about exactly such silent alignment assumptions) */
   if (unlikely(((uintptr_t)page_buffer & (uintptr_t)7) != 0))
     return MDBX_EINVAL;
   page_t *const page = (page_t *)page_buffer;

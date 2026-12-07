@@ -207,7 +207,7 @@ def test_mcp_new_tools_and_prompt_notice(store, tmp_path, monkeypatch):
     # export без dest → контрактная ошибка
     r = call("db_export", {})
     assert r.get("error") and "dest обязателен" in r["error"]["message"]
-    # ревью #164: export ВНУТРЬ backup_dir (и в подкаталог) → invalid
+    # ревью https://github.com/Mithril-mine/libmdbx-devel/pull/164: export ВНУТРЬ backup_dir (и в подкаталог) → invalid
     r = call("db_export", {"dest": os.path.join(store.backup_dir, "x.mdbx")})
     assert r.get("error") and "внутри backup-каталога" in r["error"]["message"]
     r = call("db_export",
@@ -275,7 +275,7 @@ def test_server_startup_wants_recovery(tmp_path):
         if not os.path.exists(ready):
             continue  # writer не успел закоммитить; пробуем на свежей БД
         time.sleep(0.3)
-        # After #182 preopen_snapinfo(mode=PROPERLY) reports MDBX_WANNA_RECOVERY
+        # After https://github.com/Mithril-mine/libmdbx-devel/issues/182 preopen_snapinfo(mode=PROPERLY) reports MDBX_WANNA_RECOVERY
         # when the newest checkpoint is weak and belongs to this boot.
         # Three outcomes are possible after the SIGKILL, and only the first is
         # the contract under test:
@@ -406,7 +406,7 @@ def test_pin_backup_over_limit_rejected_force_bypasses(tmp_path, monkeypatch):
         with pytest.raises(MemoryError) as ei3:
             s.export(os.path.join(s.backup_dir, "nope.mdbx"))
         assert "внутри backup-каталога" in str(ei3.value)
-        # ревью #164: подкаталог backup_dir тоже отклоняется — иначе файл
+        # ревью https://github.com/Mithril-mine/libmdbx-devel/pull/164: подкаталог backup_dir тоже отклоняется — иначе файл
         # ускользнул бы из лимита/tiers (listdir нерекурсивен)
         with pytest.raises(MemoryError) as ei4:
             s.export(os.path.join(s.backup_dir, "sub", "x.mdbx"))
@@ -452,7 +452,7 @@ def test_auto_skip_flag_persistent_cleared_on_success(tmp_path, monkeypatch):
 
 
 def test_auto_skip_flag_set_on_toctou_failure(tmp_path, monkeypatch):
-    """Ревью #164-#1 (TOCTOU): гонка между проверкой таймера и backup()
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-#1 (TOCTOU): гонка между проверкой таймера и backup()
     тоже выставляет персистентный флаг.
 
     Сценарий: таймер видит свободный лимит, но между его проверкой и
@@ -499,7 +499,7 @@ def test_auto_skip_flag_set_on_toctou_failure(tmp_path, monkeypatch):
 
 
 def test_auto_skip_flag_cleared_on_manual_free(tmp_path, monkeypatch):
-    """Ревью #164-#9: флаг auto_skipped_limit отражает СОСТОЯНИЕ лимита,
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-#9: флаг auto_skipped_limit отражает СОСТОЯНИЕ лимита,
     а не факт удаления auto-копий.
 
     При pin-only переполнении ротация cleanup ничего не удаляет (pin не
@@ -538,7 +538,7 @@ def test_auto_skip_flag_cleared_on_manual_free(tmp_path, monkeypatch):
 
 
 def test_mcp_db_backup_fail_loud_on_legacy_kind(store):
-    """Ревью #164 (split): db_backup с устаревшими kind/dest — явная
+    """Ревью https://github.com/Mithril-mine/libmdbx-devel/pull/164 (split): db_backup с устаревшими kind/dest — явная
     ошибка, а не молчаливый сдвиг семантики (user-* → pin-*)."""
     from mcp.mcp_server import McpServer
     serv = McpServer(store)
@@ -563,7 +563,7 @@ def test_mcp_db_backup_fail_loud_on_legacy_kind(store):
 
 def test_mcp_backup_failed_class_is_invalid_on_limit(store, tmp_path,
                                                      monkeypatch):
-    """Ревью #164-#7: PROMPT + over-limit → класс ошибки invalid,
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-#7: PROMPT + over-limit → класс ошибки invalid,
     не internal (контрактный отказ лимита не деградирует)."""
     from mcp.mcp_server import McpServer
     store.backup_max_bytes = 1 << 20
@@ -580,7 +580,7 @@ def test_mcp_backup_failed_class_is_invalid_on_limit(store, tmp_path,
 
 
 def test_backup_status_tiers_contract(store):
-    """Ревью #164: контракт tiers — все 4 ключа с типами.
+    """Ревью https://github.com/Mithril-mine/libmdbx-devel/pull/164: контракт tiers — все 4 ключа с типами.
 
     Фиксирует набор {lifeline: bool, auto: int, pin: int, snapshot: int}:
     переименование ключа (напр. pin→user) или смена типа пройдут незамеченными
@@ -600,7 +600,7 @@ def test_backup_status_tiers_contract(store):
 
 
 def test_auto_skip_flag_not_set_on_nonlimit_failure(tmp_path, monkeypatch):
-    """Ревью #164: флаг auto_skipped_limit ставится ТОЛЬКО при лимитной
+    """Ревью https://github.com/Mithril-mine/libmdbx-devel/pull/164: флаг auto_skipped_limit ставится ТОЛЬКО при лимитной
     причине падения backup().
 
     Граница except-ветки TOCTOU-фикса: если backup() упал по другой причине
@@ -630,7 +630,7 @@ def test_auto_skip_flag_not_set_on_nonlimit_failure(tmp_path, monkeypatch):
 
 
 def test_auto_skip_flag_not_set_on_nonlimit_overfull(tmp_path, monkeypatch):
-    """Ревью #164-r4 (1b): не-лимитная ошибка при ПЕРЕПОЛНЕННОМ каталоге
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-r4 (1b): не-лимитная ошибка при ПЕРЕПОЛНЕННОМ каталоге
     не должна ставить флаг auto_skipped_limit.
 
     Сценарий из аудита: каталог переполнен по независимой причине, backup()
@@ -676,7 +676,7 @@ def test_auto_skip_flag_not_set_on_nonlimit_overfull(tmp_path, monkeypatch):
 
 
 def test_export_rejects_symlink_into_backup_dir(tmp_path, monkeypatch):
-    """Ревью #164-r4: symlink внутрь backup_dir не обходит inside-проверку.
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-r4: symlink внутрь backup_dir не обходит inside-проверку.
 
     abspath не резолвит симлинки — dest через symlink указывал бы внутрь
     каталога и ускользал из лимита/tiers. realpath закрывает обход.
@@ -786,7 +786,7 @@ def test_backup_limit_boundary_size_equals_max(tmp_path, monkeypatch):
 
 
 def test_inside_backup_dir_case_insensitive(monkeypatch):
-    """Ревью #164-r4: Windows-регистр не обходит inside-проверку.
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-r4: Windows-регистр не обходит inside-проверку.
 
     ФС Windows регистронезависима: `c:\\bk\\sub` vs `C:\\Bk` без normcase
     дали бы outside=False. Проверяем хелпер через мок normcase с
@@ -844,7 +844,7 @@ def test_state_merge_preserves_foreign_keys(tmp_path, monkeypatch):
 
 
 def test_auto_timer_not_advanced_on_nonlimit_failure(tmp_path, monkeypatch):
-    """F5.1/R1 + #175-#4: при НЕ-лимитной ошибке auto НЕ затихает на весь
+    """F5.1/R1 + <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-#4: при НЕ-лимитной ошибке auto НЕ затихает на весь
     интервал, а применяет ЭКСПОНЕНЦИАЛЬНЫЙ backoff (следующий такт всё равно
     попробует, но реже — last_auto отодвигается на interval*2^count).
     """
@@ -1060,7 +1060,7 @@ def test_backup_pin_dest_inside_outside_contract(tmp_path, monkeypatch):
 
 
 def test_auto_backoff_exponential_on_nonlimit_failure(tmp_path, monkeypatch):
-    """Ревью #175-#4: экспоненциальный backoff при постоянной не-лимитной
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-#4: экспоненциальный backoff при постоянной не-лимитной
     ошибке — last_auto отодвигается на interval*2^count (потолок 32x).
 
     Иначе 20 агентов при ENOSPC повторяли бы дорогой снапшот каждый
@@ -1103,7 +1103,7 @@ def test_auto_backoff_exponential_on_nonlimit_failure(tmp_path, monkeypatch):
 
 
 def test_file_lock_degradation_warns(tmp_path, monkeypatch):
-    """Ревью #175-#2: деградация _file_lock до lockless — ЗАМЕТНАЯ
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-#2: деградация _file_lock до lockless — ЗАМЕТНАЯ
     (warnings.warn), не тихая строчка stderr.
     """
     import warnings as _w
@@ -1125,7 +1125,7 @@ def test_file_lock_degradation_warns(tmp_path, monkeypatch):
 
 
 def test_state_merge_two_processes(tmp_path, monkeypatch):
-    """Ревью #175: merge-семантика state-файла ДВА процесса.
+    """Ревью https://github.com/Mithril-mine/libmdbx-devel/pull/175: merge-семантика state-файла ДВА процесса.
 
     fork: родитель ставит auto_skipped_limit, потомок пишет свой last_auto —
     merge должен сохранить флаг (last-writer-wins затёр бы его).
@@ -1174,7 +1174,7 @@ def test_file_lock_reentrant_same_thread(tmp_path, monkeypatch):
 
 
 def test_auto_failure_count_lost_update_under_lock(tmp_path, monkeypatch):
-    """Ревью #175-r3 Q6: AUTO-блок под _file_lock — два процесса не теряют
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r3 Q6: AUTO-блок под _file_lock — два процесса не теряют
     инкремент auto_failure_count (lost update закрыт).
 
     Раньше read был вне лока: оба процесса видели count=3 и писали 4 вместо 5.
@@ -1221,7 +1221,7 @@ def test_auto_skip_flag_visible_during_backoff_window(tmp_path, monkeypatch):
 
 
 def test_auto_backoff_ceiling_32x(tmp_path, monkeypatch):
-    """Ревью #175-r3 T4: потолок backoff 32x — после 5+ неудач last_auto
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r3 T4: потолок backoff 32x — после 5+ неудач last_auto
     отодвигается на interval*32 (не 64x/128x).
     """
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
@@ -1248,7 +1248,7 @@ def test_auto_backoff_ceiling_32x(tmp_path, monkeypatch):
 
 
 def test_lock_degradation_sets_backup_notice(tmp_path, monkeypatch):
-    """Ревью #175-r3 Q8: деградация _file_lock видна агенту через
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r3 Q8: деградация _file_lock видна агенту через
     backup_notice; R2 (r4): per-path — чужой деградировавший лок НЕ даёт
     ложный notice другому Store в том же процессе."""
     import warnings as _w
@@ -1276,7 +1276,7 @@ def test_lock_degradation_sets_backup_notice(tmp_path, monkeypatch):
 
 
 def test_next_auto_correct_during_backoff(tmp_path, monkeypatch):
-    """Ревью #175-r5 Б1: next_auto = last_auto + interval ВСЕГДА (в т.ч.
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r5 Б1: next_auto = last_auto + interval ВСЕГДА (в т.ч.
     при backoff). last_auto в backoff = now + interval*2^count, а гейт
     допускает попытку при now >= last_auto + interval — реальный момент
     попытки = last_auto + interval (R1 был регрессией: занижал на interval)."""
@@ -1345,7 +1345,7 @@ def test_file_lock_different_paths_independent(tmp_path):
 
 
 def test_auto_lock_released_during_backup(tmp_path, monkeypatch):
-    """Ревью #175-r5 Б3(a): flock НЕ удерживается во время ГБ-копии.
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r5 Б3(a): flock НЕ удерживается во время ГБ-копии.
 
     Q6 держал лок на весь AUTO-блок включая backup() — before_call
     блокировал рой на время копии. Claim/reserve: копия вне лока.
@@ -1382,7 +1382,7 @@ def test_auto_lock_released_during_backup(tmp_path, monkeypatch):
 
 
 def test_auto_claim_prevents_duplicate(tmp_path, monkeypatch):
-    """Ревью #175-r5 Б3(b): claim (last_auto=now) атомарно закрывает гейт —
+    """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r5 Б3(b): claim (last_auto=now) атомарно закрывает гейт —
     следующий агент, увидев свежий last_auto, НЕ делает вторую копию."""
     import time as _t
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))

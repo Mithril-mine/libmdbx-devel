@@ -37,10 +37,10 @@
  * and turn the return code into MDBX_PROBLEM, per the chk contract
  * (MDBX_PROBLEM + total_problems is a result, not a failure):
  *
- *  - a page number listed in two GC records (issues #83/#452 family):
- *    "already listed in GC", counted into problems_gc;
+ *  - a page number listed in two GC records (issues https://github.com/Mithril-mine/libmdbx-devel/issues/83 and
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/452 family): "already listed in GC", counted into problems_gc;
  *  - a named-table record whose root points beyond the allocated space
- *    (the #454/geometry family): "wrong page-no";
+ *    (the <https://github.com/Mithril-mine/libmdbx-devel/issues/454>/geometry family): "wrong page-no";
  *  - a named-table record with a height disagreeing with the actual tree:
  *    a "wrong ... tree height" verdict.
  *

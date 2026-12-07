@@ -104,7 +104,7 @@
 Допустимость и исход любой операции определяются зоной, а не отдельными
 проверками. NB: комментарий в шапке `src/cursor.h:37-43` («filled — без
 `z_eof_soft`») противоречит собственному предикату
-`is_filled = flags < z_eof_hard` (#677) — верит предикат.
+`is_filled = flags < z_eof_hard` ([#677](https://github.com/Mithril-mine/libmdbx-devel/issues/677)) — верит предикат.
 
 **З2 — EOF логичен, позиция физична.** eof-состояния не стирают позицию:
 `z_eof_soft` — физически на последней записи; `z_eof_hard` — физически за
@@ -421,13 +421,13 @@ Vx; GET_CURRENT=`NOTFOUND` (через внутренний), GCK=внешний
 | `get_batch` | `is_eof` → `NOTFOUND`/`ENODATA` | `NOTFOUND` (все eof-варианты) | `ENODATA` | **с текущей записи включительно** (@код `api-cursor.c:615-626`); `D` — со следующей; конец таблицы → `MDBX_RESULT_TRUE`; только `NEXT`/`FIRST`; только не-DUPSORT |
 | `scroll` | только `is_pointed` (`ENODATA`) | **проходит** — идёт от несвежей `ki` | `ENODATA` | `scroll(amount)` |
 | `delete_range` | `is_pointed` begin и end (`ENODATA`) | **проходит** | `ENODATA` | пара курсоров |
-| `bunch_delete` | `is_pointed` (кроме `DELETE_WHOLE` → всегда доступна, `#503`) | **проходит**, но `DELETE_CURRENT_VALUE` из не-filled → `ENODATA` (без удаления, @код `cursor-mut.c:925-930`) | `ENODATA` | см. 5.15 |
+| `bunch_delete` | `is_pointed` (кроме `DELETE_WHOLE` → всегда доступна, `[#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)`) | **проходит**, но `DELETE_CURRENT_VALUE` из не-filled → `ENODATA` (без удаления, @код `cursor-mut.c:925-930`) | `ENODATA` | см. 5.15 |
 | `estimate_move/distance` | `is_pointed` | проходит (клон) | `ENODATA` | клон курсора |
 
 ### 5.15 `mdbx_cursor_bunch_delete` — 11 действий
 
 Предусловия: RW-транзакция; `action>DELETE_WHOLE` → `EINVAL`; **не
-`is_pointed` и не `DELETE_WHOLE` → `ENODATA`** (#503, @код
+`is_pointed` и не `DELETE_WHOLE` → `ENODATA`** ([#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503), @код
 `api-cursor.c:767-773`). В checking-сборках курсор обязан быть
 заполненным plain (без `z_after_delete`/eof/hollow/fresh битов) — иначе
 ассерт движка `cutoff_storey` (измерено сбоем; N/D/E/Xb — все мимо).
@@ -603,7 +603,7 @@ N/P (`ENODATA`) по eof-проверке, `scan` останавливается
 | ID | Вопрос | Факт на текущем пине | Вердикт владельца |
 |---|---|---|---|
 | ask-1 — [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) | Унификация past-end-состояний `Xa`/`Xb`/`Xv` (контракт предлагал «change» — свести к одному) | на текущем пине существуют все три с разными проба-сигнатурами (GCK/GC различают); пути детерминированы классом якоря | ? |
-| ask-2 — [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) | `bunch_delete` из не-заполненного/edge состояния: ассерт движка (checking-сборка) вместо кода возврата | измерено сбоем процесса (`cutoff_storey:387`); API-проверка покрывает только `is_pointed` (#503) | ? |
+| ask-2 — [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) | `bunch_delete` из не-заполненного/edge состояния: ассерт движка (checking-сборка) вместо кода возврата | измерено сбоем процесса (`cutoff_storey:387`); API-проверка покрывает только `is_pointed` ([#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)) | ? |
 | ask-3 — [#671](https://github.com/Mithril-mine/libmdbx-devel/issues/671) | Формулировка `mdbx.h:6221-6223, 6249-6251` о родительских курсорах во вложенной транзакции расходится с кодом (transparent rebind через `dbi_check`) | поведение измерено (mc-11/12) | ? |
 | ask-5 — [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) | промах `TO_KEY_EQUAL`/GBR оставляет курсор на соседней большей записи, и она читается (`GET_CURRENT`/`del`) — натяжение с R3/R4 | измерено: `NOTFOUND` + позиция на большей записи (см. 5.9/5.3) | ? |
 | закрыто (A4-NOOVERWRITE) | «KEYEXIST vs EKEYMISMATCH» для NOOVERWRITE | не подтверждается: NOOVERWRITE → `KEYEXIST` с `data`=старое значение — подтверждает PUT-4 контракта (@код+измерено) | — |

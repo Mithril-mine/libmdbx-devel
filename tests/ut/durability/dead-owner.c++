@@ -12,10 +12,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-/// The dead-writer recovery matrix of the durability test program (#564,
-/// cluster C): a writer dies while holding the write-transaction lock, and
-/// the surviving processes must either recover or - for the modes without
-/// dead-owner recovery - strand in the documented way (issue #565).
+/// The dead-writer recovery matrix of the durability test program
+/// (https://github.com/Mithril-mine/libmdbx-devel/issues/564, cluster C): a writer dies while holding the
+/// write-transaction lock, and the surviving processes must either recover or - for the modes without dead-owner
+/// recovery - strand in the documented way (issue https://github.com/Mithril-mine/libmdbx-devel/issues/565).
 ///
 /// The MDBX_LOCKING_FUTEX flavor builds its robust mutexes itself
 /// (src/lck-futex.c): a held lock word is classified at the acquisition by
@@ -340,10 +340,9 @@ TEST(dead_owner, surviving_opener_after_writer_death) {
   /* The outcome is selected by the locking flavor the build resolved (the
    * runtime accessor, no config includes): the plain POSIX-2001 mutexes and
    * the POSIX-1988 named semaphores cannot detect a dead owner (the
-   * documented #565 limitation - the survivors strand inside the C-library
-   * until the watchdog or die on its assert; the CHARACTERIZATION ROW flips
-   * to attempt_succeeded when the dead-owner repair protocol lands), while
-   * the robust POSIX-2008 mutexes and the System V semaphores (SEM_UNDO)
+   * documented https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation - the survivors strand inside the
+   * C-library until the watchdog or die on its assert; the CHARACTERIZATION ROW flips to attempt_succeeded when the
+   * dead-owner repair protocol lands), while the robust POSIX-2008 mutexes and the System V semaphores (SEM_UNDO)
    * recover: the survivor acquires the lock. */
   const int locking = mdbx_tst_config_locking_scheme();
   if (locking == MDBX_TST_LOCKING_POSIX2001) {

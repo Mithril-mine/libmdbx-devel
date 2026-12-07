@@ -40,7 +40,7 @@
 
 TEST(dupfix_addodd, all) {
   /* the environment is the ./test-dupfix-addodd directory (NOSUBDIR);
-   * the #5368 repro: 129 fixed-size duplicates must all insert, and the
+   * the https://t.me/libmdbx/5368 repro: 129 fixed-size duplicates must all insert, and the
    * next one must fail gracefully (MDBX_KEYEXIST), not crash. */
   const env_files_guard guard({"./test-dupfix-addodd"});
   MDBX_TST_TIMEOUT_SKIP();

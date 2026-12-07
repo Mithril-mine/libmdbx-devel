@@ -157,10 +157,9 @@ TEST(fork_mutex_child_gh0324, fork_while_another_thread_opens_and_closes) {
       *churn.where = in_exit;
       /* _exit(), not exit(): the child inherits the parent's in-flight
        * allocations (the churn thread is inside open/close at the fork, that
-       * overlap is the essence of the issue #324 regression), and LSan in the
-       * child reports those unreachable-inherited blocks as leaks, overriding
-       * the exit status. The exit-path interplay with the rthc machinery is
-       * exercised by fork_while_a_logger_joins_a_thread via its reader
+       * overlap is the essence of the issue https://github.com/Mithril-mine/libmdbx-devel/issues/324 regression), and
+       * LSan in the child reports those unreachable-inherited blocks as leaks, overriding the exit status. The
+       * exit-path interplay with the rthc machinery is exercised by fork_while_a_logger_joins_a_thread via its reader
        * thread, not by the child's atexit here. */
       _exit(rc == MDBX_SUCCESS ? 0 : 1);
     }
@@ -184,9 +183,8 @@ TEST(fork_mutex_child_gh0324, fork_while_another_thread_opens_and_closes) {
        * sporadically by the libSystem's intentional lock-traps - the os
        * locks and malloc zones are not fork-safe in Tahoe and libmdbx
        * cannot reinitialize them (see gh0329 and the references there).
-       * Such a death is outside the issue #324 contract: the watchdog and
-       * the exit statuses catch the hang and the MDBX_BUSY/abort. Retry
-       * the fork a few times, loudly. */
+       * Such a death is outside the issue https://github.com/Mithril-mine/libmdbx-devel/issues/324 contract: the
+       * watchdog and the exit statuses catch the hang and the MDBX_BUSY/abort. Retry the fork a few times, loudly. */
       ++trap_kills;
       ASSERT_LT(trap_kills, 4) << "fork " << forks + 1 << ": the child died by "
                                << (WTERMSIG(status) == SIGILL ? "SIGILL" : "SIGTRAP") << " too many times";

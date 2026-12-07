@@ -69,7 +69,7 @@ page state machine, GC/читатели, курсорная машина) — в
 ## 5. Детерминизм состояния курсора: правила позиционирования
 
 Сформулированы при устранении неоднозначностей позиции курсора после неудачных
-операций (issues #301/#304/#305/#313) и обязательны для любого изменения
+операций (issues [#301](https://github.com/Mithril-mine/libmdbx-devel/issues/301), [#304](https://github.com/Mithril-mine/libmdbx-devel/issues/304), [#305](https://github.com/Mithril-mine/libmdbx-devel/issues/305), [#313](https://github.com/Mithril-mine/libmdbx-devel/issues/313)) и обязательны для любого изменения
 навигации/позиционирования (S3).
 
 **R1 — per-command uniformity.** Неудача команды позиционирования обязана
@@ -129,7 +129,7 @@ HIGH = последовательная работа (module-lock конфлик
 S2/S3/S4/S6/S7/S11/S14 (B+tree↔CoW↔GC↔Txn↔Cursor↔Overflow↔WAF) —
 полная матрица пар в [`module-lock-matrix.md`](module-lock-matrix.md).
 В amalgamated сборке подсистемы в одном файле → module-lock ≈ file-lock.
-## 7. Каталог инвариантов, доказанных верификацией (2026-11, issue #485)
+## 7. Каталог инвариантов, доказанных верификацией (2026-11, issue [#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485))
 
 Кампания постанционной верификации (statement-level, 155/155 файлов, три
 линзы + performance-проходы, итог в
@@ -160,10 +160,10 @@ S2/S3/S4/S6/S7/S11/S14 (B+tree↔CoW↔GC↔Txn↔Cursor↔Overflow↔WAF) —
 |----|-----------|
 | Two-phase-reader-safety | Читатель через `meta_snap()` (двойное чтение a/b + acq/rel) видит цельную старую или новую мету при всех трёх транспортах записи; false-valid требует `new ≡ old (mod 2³²)` — невозможно при +1/+2 инкрементах |
 | L6 | Протокол `meta_update_begin/end`: `txnid_b←0` → `txnid_a←txnid` → `txnid_b←txnid`; bootid пишется до release-store `txnid_b` |
-| meta-validate-branches | Все 14 reject/skip-ветвей `meta_validate()` полны; цепочка коррекций геометрии сохраняет `lower ≤ upper`, `fua ≤ now ≤ upper`; эквивалентности height/root/leaf/branch (issue #454) полны |
+| meta-validate-branches | Все 14 reject/skip-ветвей `meta_validate()` полны; цепочка коррекций геометрии сохраняет `lower ≤ upper`, `fua ≤ now ≤ upper`; эквивалентности height/root/leaf/branch (issue [#454](https://github.com/Mithril-mine/libmdbx-devel/issues/454)) полны |
 | sync-locked-exit-map | Каждый отказ `dxb_sync_locked()` ставит ENV_FATAL_ERROR **кроме** discard-scan madvise early-return (dxb.c:959, задокументированное исключение) |
 | shrink-two-phase | `dxb_shrink_bottom ≥ largest ≥ fua` — shrink никогда не режет живые данные; нулевой сентинелл коллизионно-свободен |
-| fetch-head-protocol | Цикл coherency #269: validate-after-read корректен; bailout 100 мс (6553 × 16.16) |
+| fetch-head-protocol | Цикл coherency [#269](https://github.com/Mithril-mine/libmdbx/issues/269): validate-after-read корректен; bailout 100 мс (6553 × 16.16) |
 | troika-tie-rule | Полный tie тройки ⇒ старший индекс; tie-состояния = clashed (недостижимы при `meta_eq_mask == 0`) |
 | pv-pages-roundtrip | `pv2pages(pages2pv(v)) == v` (машина-проверка в `mdbx_init`, CHECKING-сборки); `E∘D` идемпотентен |
 | L3/troika-fsm-proof-unused | `troika_verify_fsm()` — исчерпывающее машинное доказательство FSM (216 состояний), но не вызывается нигде — обязательство: активировать ut-тестом |
@@ -194,7 +194,7 @@ S2/S3/S4/S6/S7/S11/S14 (B+tree↔CoW↔GC↔Txn↔Cursor↔Overflow↔WAF) —
 
 | ID | Инвариант |
 |----|-----------|
-| INV-T1 | nested begin: geo/dbi_seqs/dbi_sparse снимок ДО первой падающей аллокации (#448); field-state-таблица всех failure-сайтов |
+| INV-T1 | nested begin: geo/dbi_seqs/dbi_sparse снимок ДО первой падающей аллокации ([#448](https://github.com/Mithril-mine/libmdbx-devel/issues/448)); field-state-таблица всех failure-сайтов |
 | INV-T2/L4 | `txn_shadow_cursors` при отказе восстанавливает родительские цепочки через backup для любой позиции отказа |
 | INV-T3 | nested_join: все резервы (repnl/spill/dirty) выполнены до границы «дальше отказов нет» |
 | INV-T5 | Между успехом `txn_write` и `dxb_sync_locked` нет падающих операций: полузаписанные страницы — недостижимый мусор до flip меты |

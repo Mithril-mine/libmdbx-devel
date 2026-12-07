@@ -23,9 +23,9 @@
 #include <string>
 
 /* The cursor-facing read contracts that the verification campaign
- * (issue #485) confirmed green, complementary to get_cached (stairway /
- * multithreaded churn / error paths), cache-get (entry helpers, basic
- * HIT/miss) and the C++ estimate suite (exact counts):
+ * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/485) confirmed green, complementary to get_cached
+ * (stairway / multithreaded churn / error paths), cache-get (entry helpers, basic HIT/miss) and the C++ estimate suite
+ * (exact counts):
  *
  *  - mdbx_cache_get(): the INV-CACHE1 ordering-filter contract
  *    (trunk_txnid > last_confirmed_txnid is MDBX_INVALID + CACHE_ERROR) and
@@ -263,8 +263,9 @@ TEST(cursor_contracts, estimate_first_last_single_key) {
   ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.txn, plain, &hi, nullptr, &lo, nullptr, &distance));
   EXPECT_GT(0, distance);
 
-  /* known contract gaps estimate-past-end-dual-response/estimate-count-signed-product-wrap (issue #485): the past-end
-   * dual encoding and the items*diff wrap - the ambiguous past-end inputs are deliberately not asserted here. */
+  /* known contract gaps estimate-past-end-dual-response/estimate-count-signed-product-wrap (issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/485): the past-end dual encoding and the items*diff wrap - the
+   * ambiguous past-end inputs are deliberately not asserted here. */
 }
 
 TEST(cursor_contracts, past_end_dual_encoding_characterized) {

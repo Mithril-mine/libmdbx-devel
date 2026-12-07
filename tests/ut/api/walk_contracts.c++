@@ -26,10 +26,9 @@
 #include <vector>
 
 /* The walk-visitor byte-accounting contract (LEM-V4-4 / INV-V4-4 of the
- * verification campaign, issue #485) on a database that exercises every
- * shape - branch and leaf pages, large/overflow chains, sub-page dup
- * bushes, nested dupsort sub-trees and dupfix leaves - with the bulk data
- * sized in pages, so the scenario is page-size independent:
+ * verification campaign, issue https://github.com/Mithril-mine/libmdbx-devel/issues/485) on a database that exercises
+ * every shape - branch and leaf pages, large/overflow chains, sub-page dup bushes, nested dupsort sub-trees and dupfix
+ * leaves - with the bulk data sized in pages, so the scenario is page-size independent:
  *
  *  - raw_visitor_byte_accounting drives the internal walk engine directly
  *    through the test-only mdbx_tst_walk_pages() (tests/api.h):

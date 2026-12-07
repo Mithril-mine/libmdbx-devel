@@ -13,8 +13,8 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
 /// The stress attempt to reproduce the `windows-lck-restored-copy-opener-race`
-/// finding of the verification campaign (#485, follow-up issue #549, model-
-/// verified only, never reproduced at runtime).
+/// finding of the verification campaign (https://github.com/Mithril-mine/libmdbx-devel/issues/485, follow-up issue
+/// https://github.com/Mithril-mine/libmdbx-devel/issues/549, model-verified only, never reproduced at runtime).
 ///
 /// The claimed mechanics (lck-posix.c:286-419 at the campaign time, the same
 /// lines today): with the lck file replaced by a restored COPY of a previously

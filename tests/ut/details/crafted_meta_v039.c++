@@ -13,16 +13,12 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
 /* Regression for the defect root-split-cursor-stack-shift-bound of the
- * verification campaign (issue #485): page_split()'s root-split adjustment
- * of the OTHER cursors shifted their stacks over the levels
- * 0..root_split_height, where root_split_height is the OLD tree height. At
- * the maximal height accepted by meta_validate()
- * (height == CURSOR_STACK_SIZE - 1, reachable from a crafted meta) the old
- * loop wrote m3->pg[CURSOR_STACK_SIZE] - under the bounds sanitizer
- * (ENABLE_UBSAN builds) it traps. Green: with the fix the crafted scenario
- * runs clean. In plain builds both pass (the aliasing write has no lasting
- * effect) - this test doubles as a crash/corruption canary for the crafted
- * open + root-split path.
+ * verification campaign (issue https://github.com/Mithril-mine/libmdbx-devel/issues/485): page_split()'s root-split
+ * adjustment of the OTHER cursors shifted their stacks over the levels 0..root_split_height, where root_split_height is
+ * the OLD tree height. At the maximal height accepted by meta_validate() (height == CURSOR_STACK_SIZE - 1, reachable
+ * from a crafted meta) the old loop wrote m3->pg[CURSOR_STACK_SIZE] - under the bounds sanitizer (ENABLE_UBSAN builds)
+ * it traps. Green: with the fix the crafted scenario runs clean. In plain builds both pass (the aliasing write has no
+ * lasting effect) - this test doubles as a crash/corruption canary for the crafted open + root-split path.
  *
  * The crafting: a real database whose MAIN root is a nearly-full LEAF page
  * (depth 1, found by bisection over the record counts), then the meta's
@@ -30,9 +26,9 @@
  * re-signed steady; a large insert forces the root split.
  *
  * The crafted meta is built through the testing API's layout accessors
- * (tests/AGENTS.md §8, issue #519 stage 5): the field crafting and the
- * on-disk-format knowledge stay inside the testing API, and the crafted
- * meta's verdict is observed through the live mdbx_tst_meta_validate(). */
+ * (tests/AGENTS.md §8, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 5): the field crafting and
+ * the on-disk-format knowledge stay inside the testing API, and the crafted meta's verdict is observed through the live
+ * mdbx_tst_meta_validate(). */
 
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
@@ -163,12 +159,10 @@ bool write_crafted_meta(unsigned *baseline_pgno) {
     return false;
 
   /* craft the winner meta slot only: the maximal height + a non-zero
-   * branch-page count (the #454 equivalences), the txnid bumped so the
-   * crafted slot clearly wins the troika latch, re-signed steady. The
-   * in-memory validation runs while the env is still open (the engine
-   * reads the env's filesize); the crafted page is written to the file
-   * after the env is closed. Writing the same meta to all three slots
-   * would "clash" the troika. */
+   * branch-page count (the https://github.com/Mithril-mine/libmdbx-devel/issues/454 equivalences), the txnid bumped so
+   * the crafted slot clearly wins the troika latch, re-signed steady. The in-memory validation runs while the env is
+   * still open (the engine reads the env's filesize); the crafted page is written to the file after the env is closed.
+   * Writing the same meta to all three slots would "clash" the troika. */
   memcpy(work, baseline, ps);
   mdbx_tst_page_set_pgno(work, *baseline_pgno);
   mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_HEIGHT, max_height());

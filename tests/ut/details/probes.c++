@@ -18,7 +18,8 @@
  * mdbx_probe_ctl() control API through the testing API seam. Requires
  * MDBX_PROBES=ON at configure time; the probe machinery itself is activated
  * by setting MDBX_PROBES=1 in the environment before the first probe fires
- * (a GoogleTest unit per tests/AGENTS.md §12, issue #519 stage 6). */
+ * (a GoogleTest unit per tests/AGENTS.md §12, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 6).
+ */
 
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"

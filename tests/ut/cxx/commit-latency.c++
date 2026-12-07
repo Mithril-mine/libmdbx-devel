@@ -85,7 +85,7 @@ TEST(ut_commit_latency, base58_base64_roundtrip) {
   }
   // пустой источник кодируется в пустой вывод; пустой дамп - не дамп
   // (предикаты его отвергают), но его декодирование допустимо и даёт
-  // пустоту (#551)
+  // пустоту (https://github.com/Mithril-mine/libmdbx-devel/issues/551)
   const auto empty58 = mdbx::buffer().append_base58(mdbx::slice(""));
   const auto empty64 = mdbx::buffer().append_base64(mdbx::slice(""), 40);
   EXPECT_TRUE(empty58.empty() && empty64.empty());

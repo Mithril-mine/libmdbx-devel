@@ -12,10 +12,9 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-/// The crash-window matrix of the durability test program (#564): a forked
-/// victim process commits transactions with the probe-bus kill-rule armed, so
-/// it dies (SIGKILL, exactly as a real writer's crash) at the chosen point of
-/// the commit pipeline; the parent reopens the database and verifies the
+/// The crash-window matrix of the durability test program (https://github.com/Mithril-mine/libmdbx-devel/issues/564): a
+/// forked victim process commits transactions with the probe-bus kill-rule armed, so it dies (SIGKILL, exactly as a
+/// real writer's crash) at the chosen point of the commit pipeline; the parent reopens the database and verifies the
 /// durability contract end-to-end:
 ///  - the recovery must succeed (the environment reopens cleanly);
 ///  - every transaction committed before the crash is fully present;
@@ -210,13 +209,11 @@ void run_crash_window(bool writemap, const char *kill_rule, unsigned kill_at, bo
   const env_files_guard files({kDb});
   /* The matrix requires the dead-owner recovery: the killed victim leaves
    * the write lock dead-owned and every subsequent commit/open strands -
-   * the documented #565 limitation turns the rounds into watchdog timeouts
-   * (as observed on the 2026-11-24 nightly, once the lock-1988/2001 cells
-   * ran this corpus for the first time); under the Windows locking there
-   * is no fork at all. The skip enumerates exactly the modes the scenario
-   * cannot work in: a newly added locking mode falls through to the honest
-   * run-or-fail, never to a silent skip (the dead-owner.c++ corpus carries
-   * the strand characterization for these modes). */
+   * the documented https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation turns the rounds into watchdog
+   * timeouts (as observed on the 2026-11-24 nightly, once the lock-1988/2001 cells ran this corpus for the first time);
+   * under the Windows locking there is no fork at all. The skip enumerates exactly the modes the scenario cannot work
+   * in: a newly added locking mode falls through to the honest run-or-fail, never to a silent skip (the dead-owner.c++
+   * corpus carries the strand characterization for these modes). */
   const int locking = mdbx_tst_config_locking_scheme();
   if (locking == MDBX_TST_LOCKING_POSIX1988 || locking == MDBX_TST_LOCKING_POSIX2001 ||
       locking == MDBX_TST_LOCKING_WIN32FILES) {

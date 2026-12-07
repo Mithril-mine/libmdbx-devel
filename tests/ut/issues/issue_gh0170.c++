@@ -21,12 +21,11 @@
 
 #include <cstring>
 
-// Coverage for the MDBX_opt_shrink_retry_period option added for issue #170
-// (rate-limiting of datafile-shrink attempts). The option itself is
-// cross-platform (it is stored in the per-process env->options), while the
-// throttling it controls only matters on Windows, where a shrink requires
-// un-mapping the file — see shrink_retry_throttle_gh0170.c++ for the Windows-only
-// behavior test and deferred_shrink_converge_gh0173.c++ for the deferred-shrink scenarios.
+// Coverage for the MDBX_opt_shrink_retry_period option added for issue
+// https://github.com/Mithril-mine/libmdbx-devel/issues/170 (rate-limiting of datafile-shrink attempts). The option
+// itself is cross-platform (it is stored in the per-process env->options), while the throttling it controls only
+// matters on Windows, where a shrink requires un-mapping the file — see shrink_retry_throttle_gh0170.c++ for the
+// Windows-only behavior test and deferred_shrink_converge_gh0173.c++ for the deferred-shrink scenarios.
 
 namespace {
 
@@ -112,7 +111,8 @@ TEST(shrink_retry_option_gh0170, shrink_retry_period_settable_after_open_but_not
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(ro_env, kTestPath, MDBX_NOSUBDIR | MDBX_RDONLY, 0644));
   EXPECT_EQ(MDBX_EACCESS, mdbx_env_set_option(ro_env, MDBX_opt_shrink_retry_period, 3 * 65536));
   /* the read-only rejection is uniform: an out-of-range value is still EACCESS
-   * (the range check must not shadow the access check, issue #217) */
+   * (the range check must not shadow the access check, issue https://github.com/Mithril-mine/libmdbx-devel/issues/217)
+   */
   EXPECT_EQ(MDBX_EACCESS, mdbx_env_set_option(ro_env, MDBX_opt_shrink_retry_period, UINT64_C(0x100000000)));
   /* reading is still allowed and reports the default */
   EXPECT_EQ(5u * 65536u, get_period(ro_env));

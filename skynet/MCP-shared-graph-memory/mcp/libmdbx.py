@@ -779,7 +779,7 @@ class Env:
         handle повредил бы LCK-файл и reader-слоты (молчаливая коррупция).
         Явная ошибка направляет на переоткрытие Env в потомке (D3/N11).
 
-        ПЕРИМЕТР (ревью #164-r4): guard стоит на begin/sync/reader_check —
+        ПЕРИМЕТР (ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/164>-r4): guard стоит на begin/sync/reader_check —
         главных путях коррупции LCK/reader-слотов. close()/diag()/file_stat()
         намеренно не покрыты: у потомка отдельный fd, его close/diag не
         трогают файл БД и LCK родителя (libmdbx сам «drown»-ит env после

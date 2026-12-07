@@ -29,11 +29,10 @@
 #include <unistd.h>
 
 /* The deterministic mdbx_dump -> mdbx_load -> mdbx_copy round-trip family
- * (issue #552, verification-campaign item SC-97): a shape x seed matrix of
- * table shapes (integer-keyed, printable strings, dupsort multis, dupfixed,
- * overflow-page values, empty keys/values, keys with embedded NULs and high
- * bytes), each seed perturbing keys, values and the duplicates distribution.
- * Every seed runs the full round trip:
+ * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/552, verification-campaign item SC-97): a shape x seed
+ * matrix of table shapes (integer-keyed, printable strings, dupsort multis, dupfixed, overflow-page values, empty
+ * keys/values, keys with embedded NULs and high bytes), each seed perturbing keys, values and the duplicates
+ * distribution. Every seed runs the full round trip:
  *   - fill a database through the public API;
  *   - mdbx_dump -n (raw bytevalue) -> mdbx_load from the dump file;
  *   - mdbx_dump -> mdbx_load through real stdin/stdout pipes (the stdio path

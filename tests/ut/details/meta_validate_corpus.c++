@@ -18,15 +18,16 @@
  * a real committed meta page snapshotted from a small database, so the
  * positive control (the pristine copy validates as MDBX_SUCCESS) holds on
  * every page size / geometry combination. Every access goes through the
- * testing API (tests/AGENTS.md §8, issue #519 stage 5): the validation runs
- * live through mdbx_tst_meta_validate(), and the page/meta field crafting is
- * the layout-accessor family - no on-disk format knowledge lives here.
+ * testing API (tests/AGENTS.md §8, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 5): the
+ * validation runs live through mdbx_tst_meta_validate(), and the page/meta field crafting is the layout-accessor family
+ * - no on-disk format knowledge lives here.
  *
  * The meta_validate reject-branch corpus (the reject branches enumerated
- * by the 2026-11 verification campaign, issue #485): magic/version, page-pgno, page-flags, pagesize, txnid_a !=
- * txnid_b, steady-sign, gc-flags, main-flags, txnid range, geo.lower, geo.upper, first_unallocated,
- * allocated-vs-filesize, the mmap_limit bound (made always-reachable through the test-only
- * mdbx_tst_override_mmap_limit), the #454 height/root/leaf/branch equivalences, false-empty trees and mod_txnid.
+ * by the 2026-11 verification campaign, issue https://github.com/Mithril-mine/libmdbx-devel/issues/485): magic/version,
+ * page-pgno, page-flags, pagesize, txnid_a != txnid_b, steady-sign, gc-flags, main-flags, txnid range, geo.lower,
+ * geo.upper, first_unallocated, allocated-vs-filesize, the mmap_limit bound (made always-reachable through the
+ * test-only mdbx_tst_override_mmap_limit), the https://github.com/Mithril-mine/libmdbx-devel/issues/454
+ * height/root/leaf/branch equivalences, false-empty trees and mod_txnid.
  *
  * NOTE: format-dependent by purpose (the corpus walks the on-disk format's
  * reject branches); a format change must revisit the accessor selectors'
@@ -354,7 +355,7 @@ TEST(meta_validate_corpus, trees) {
     validate("main-root-in-metas", MDBX_CORRUPTED);
   }
   {
-    /* height beyond the fixed cursor stack (the #454 family) */
+    /* height beyond the fixed cursor stack (the https://github.com/Mithril-mine/libmdbx-devel/issues/454 family) */
     copy_page();
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_ROOT, usable_root);
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_HEIGHT, mdbx_tst_cursor_stack_size());
@@ -363,7 +364,7 @@ TEST(meta_validate_corpus, trees) {
     validate("main-height-beyond-stack", MDBX_CORRUPTED);
   }
   {
-    /* height == 0 with a valid root: the #454 equivalence */
+    /* height == 0 with a valid root: the https://github.com/Mithril-mine/libmdbx-devel/issues/454 equivalence */
     copy_page();
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_ROOT, usable_root);
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_HEIGHT, 0);

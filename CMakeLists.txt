@@ -1341,7 +1341,7 @@ target_compile_definitions(mdbx-static PRIVATE MDBX_BUILD_SHARED_LIBRARY=0)
 target_setup_options(mdbx-static)
 
 # Compile-cell for the MDBX_ENABLE_BUNCHES_REMOVAL=0 build option (the
-# verification campaign defect bunches-removal-off-build-break, issue #485): a build-only library
+# verification campaign defect bunches-removal-off-build-break, issue https://github.com/Mithril-mine/libmdbx-devel/issues/485): a build-only library
 # target, never linked into anything and not part of the default build.
 # The option is defective on master (src/tree-ops.c still calls the
 # cursor_pop() function renamed to cursor_eject()), so the cell is opt-in:

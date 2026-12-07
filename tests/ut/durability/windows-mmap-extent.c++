@@ -12,14 +12,12 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-/// The reproducer for #549 (windows-readonly-mmap-extent-fixed-at-open): on
-/// native Windows the RDONLY mapping extent is pinned to the file size at the
-/// moment of the environment open. The section is created by NtCreateSection()
-/// with MaximumSize = the open-time size and the view is mapped with
-/// ViewSize = 0, i.e. the whole section - so map->limit collapses to the
-/// open-time size. The POSIX counterpart maps the full geometry upper limit
-/// and picks the growth up in place (within map->limit, no un-map), so the
-/// scenario below is Windows-only by construction.
+/// The reproducer for https://github.com/Mithril-mine/libmdbx-devel/issues/549
+/// (windows-readonly-mmap-extent-fixed-at-open): on native Windows the RDONLY mapping extent is pinned to the file size
+/// at the moment of the environment open. The section is created by NtCreateSection() with MaximumSize = the open-time
+/// size and the view is mapped with ViewSize = 0, i.e. the whole section - so map->limit collapses to the open-time
+/// size. The POSIX counterpart maps the full geometry upper limit and picks the growth up in place (within map->limit,
+/// no un-map), so the scenario below is Windows-only by construction.
 ///
 /// When the writer grows the database well beyond the reader's open-time
 /// extent, a fresh reader's snapshot needs pages beyond that extent:
@@ -46,10 +44,9 @@
 /// The assertion is the fixed behavior: the reader's fresh transaction begins
 /// and returns the grown data. With the defect present mdbx_txn_begin() fails
 /// with MDBX_EPERM - i.e. the test is red on Windows while the defect exists
-/// (this is the confirmation instrument for #549) and turns green once the
-/// RDONLY extent follows the file growth. Non-Windows platforms skip: there
-/// the reader's extent covers the growth from the start and the scenario
-/// cannot reproduce anything.
+/// (this is the confirmation instrument for https://github.com/Mithril-mine/libmdbx-devel/issues/549) and turns green
+/// once the RDONLY extent follows the file growth. Non-Windows platforms skip: there the reader's extent covers the
+/// growth from the start and the scenario cannot reproduce anything.
 
 #include "mdbx.h"
 #include <gtest/gtest.h>
@@ -199,7 +196,8 @@ TEST(windows_mmap_extent, DISABLED_reader_role) {
   ASSERT_TRUE(ready && go) << "OpenEventA() failed: " << GetLastError();
 
   /* The RDONLY open pins this process' mapping extent to the current, small
-   * file size - the moment of #549 windows-readonly-mmap-extent-fixed-at-open. */
+   * file size - the moment of https://github.com/Mithril-mine/libmdbx-devel/issues/549
+   * windows-readonly-mmap-extent-fixed-at-open. */
   MDBX_env *reader = nullptr;
   env_handle_guard reader_guard(&reader);
   ASSERT_EQ(mdbx_env_create(&reader), MDBX_SUCCESS);
@@ -210,15 +208,12 @@ TEST(windows_mmap_extent, DISABLED_reader_role) {
   ASSERT_EQ(WaitForSingleObject(go, kSyncTimeoutMs), WAIT_OBJECT_0)
       << "the parent did not commit the growth within " << kSyncTimeoutMs << " ms";
 
-  /* The assertion of #549: the reader begins a fresh transaction over the
-   * grown database, whose required pages are beyond its open-time extent.
-   * With the defect present mdbx_txn_begin() fails with MDBX_EPERM - the
-   * exact code returned by the Windows osal_mresize() "cannot resize without
-   * un-map" tail, since dxb_resize() is called here without the un-map
-   * permission and neither the address-space probe nor the remap-lock
-   * contention (the MDBX_UNABLE_EXTEND_MAPSIZE alternatives) applies.
-   * With the defect absent the transaction begins and the reads below return
-   * the grown data. */
+  /* The assertion of https://github.com/Mithril-mine/libmdbx-devel/issues/549: the reader begins a fresh transaction
+   * over the grown database, whose required pages are beyond its open-time extent. With the defect present
+   * mdbx_txn_begin() fails with MDBX_EPERM - the exact code returned by the Windows osal_mresize() "cannot resize
+   * without un-map" tail, since dxb_resize() is called here without the un-map permission and neither the address-space
+   * probe nor the remap-lock contention (the MDBX_UNABLE_EXTEND_MAPSIZE alternatives) applies. With the defect absent
+   * the transaction begins and the reads below return the grown data. */
   MDBX_txn *rtxn = nullptr;
   txn_handle_guard rtxn_guard(&rtxn);
   const int begin_rc = mdbx_txn_begin(reader, nullptr, MDBX_TXN_RDONLY, &rtxn);
@@ -269,7 +264,7 @@ TEST(windows_mmap_extent, reader_picks_up_growth_beyond_open_time_extent) {
 #else
   /* The writer: the known initial data, committed before the reader's open,
    * so no write transaction is active at the reader's open moment (the
-   * real-world pattern of #549). */
+   * real-world pattern of https://github.com/Mithril-mine/libmdbx-devel/issues/549). */
   MDBX_env *writer = nullptr;
   env_handle_guard writer_guard(&writer);
   ASSERT_EQ(mdbx_env_create(&writer), MDBX_SUCCESS);
@@ -311,9 +306,9 @@ TEST(windows_mmap_extent, reader_picks_up_growth_beyond_open_time_extent) {
     wtxn_guard.release();
   }
 
-  /* Let the child begin its fresh read transaction (the #549 defect point)
-   * and take its verdict: exit code 0 iff the transaction began and returned
-   * the grown data; the child's gtest output goes to the inherited stdout. */
+  /* Let the child begin its fresh read transaction (the https://github.com/Mithril-mine/libmdbx-devel/issues/549 defect
+   * point) and take its verdict: exit code 0 iff the transaction began and returned the grown data; the child's gtest
+   * output goes to the inherited stdout. */
   EXPECT_EQ(reader.finish(), 0u) << "the reader role failed";
 #endif /* _WIN32 */
 }
