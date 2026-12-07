@@ -102,9 +102,8 @@
 `z_inner_tail_deleted`, `z_eof_soft`) → eof (только `z_eof_hard`: CRUD
 запрещён, позиция частично читается) → hollow (читать нечего).
 Допустимость и исход любой операции определяются зоной, а не отдельными
-проверками. NB: комментарий в шапке `src/cursor.h:37-43` («filled — без
-`z_eof_soft`») противоречит собственному предикату
-`is_filled = flags < z_eof_hard` ([#677](https://github.com/Mithril-mine/libmdbx-devel/issues/677)) — верит предикат.
+проверками. Шапка `src/cursor.h` описывает те же зоны
+([#677](https://github.com/Mithril-mine/libmdbx-devel/issues/677)).
 
 **З2 — EOF логичен, позиция физична.** eof-состояния не стирают позицию:
 `z_eof_soft` — физически на последней записи; `z_eof_hard` — физически за
