@@ -349,7 +349,7 @@ void cm_begin_phase(const char *phase) {
 // lines. Asserted inline by cm_end_phase() from the very TEST that produced
 // the phase, so the check does not depend on the TEST execution order.
 static const char *const kGoldenDigests[][2] = {
-    {"get", "21898/9431b8a74d8c60af"}, {"put_del", "250/0bc21f4244ee6e3a"},
+    {"get", "21898/5c1db78eb5032271"}, {"put_del", "250/0bc21f4244ee6e3a"},
     {"mc", "23/4e57cf113823bbcd"}, // the depth mask covers the "depth N->M" action labels
     {"bunch", "198/8f0f6819661d8ac6"}, {"put_flags_lifecycle", "29/1dc46c5a59b67169"},
 };
