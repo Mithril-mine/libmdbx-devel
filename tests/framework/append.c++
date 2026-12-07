@@ -193,6 +193,14 @@ bool testcase_append::run() {
     }
   }
   //----------------------------------------------------------------------------
+  if (osal_termination_requested()) {
+    /* The failfast drain: the whole-table read pass below is linear in the
+     * table's size and exits through failure() on a mismatch - either way it
+     * would spend the killall's window or exit without the RAII env close
+     * (issue #693), and verifying a run that was cut short is meaningless. */
+    log_notice("append: verification skipped, termination requested");
+    return false;
+  }
   txn_begin(true);
   if (!speculum_verify()) {
     log_notice("append: bailout verify");

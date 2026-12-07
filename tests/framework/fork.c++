@@ -176,6 +176,21 @@ bool testcase_smoke4fork::run() {
      * even for a specific child, and failing here would kill the whole
      * fork-write/fork-read actor spuriously. */
     waited = waitpid(child, &status, 0);
+    if (waited < 0 && errno == EINTR && osal_termination_requested()) {
+      /* The failfast drain: the resurrected child holds the database locks,
+       * so the parent must take it down (and reap it) before closing its own
+       * env - otherwise the close skips the drowning and the follow-up group
+       * SIGKILL orphans the semaphore set with no closer left (issue #693).
+       * The child's own descendants exit immediately by the fork-bomb guard
+       * above and hold nothing. */
+      log_notice("fork[deep %d, pid %d]: termination requested, child %d killed", deep, current_pid, child);
+      log_flush();
+      kill(child, SIGKILL);
+      do {
+        waited = waitpid(child, &status, 0);
+      } while (waited < 0 && errno == EINTR);
+      return false;
+    }
   } while (waited < 0 && errno == EINTR);
   if (waited != child)
     failure_perror("waitpid()", errno);

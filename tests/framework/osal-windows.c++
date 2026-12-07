@@ -455,6 +455,10 @@ void osal_killall_actors(void) {
 
 void osal_killall_actors_immediate(void) { osal_killall_actors(); }
 
+/* Windows has no signal-driven graceful phase: the killall is a
+ * TerminateProcess, so no termination request is ever pending. */
+bool osal_termination_requested(void) { return false; }
+
 std::vector<mdbx_pid_t> osal_actor_pids(void) {
   std::vector<mdbx_pid_t> result;
   for (const auto &pair : children_snapshot())

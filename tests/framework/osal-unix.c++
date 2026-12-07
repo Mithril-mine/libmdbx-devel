@@ -414,6 +414,8 @@ static void handler_SIGBREAK(int signum) {
   ++sigbreak;
 }
 
+bool osal_termination_requested(void) { return sigbreak.load(std::memory_order_acquire) != 0; }
+
 int osal_delay(unsigned seconds) {
   /* Use nanosleep() instead of sleep(): the latter is implemented via the
    * process-wide ITIMER_REAL/SIGALRM on macOS/BSD, which would clash with the
@@ -481,29 +483,70 @@ int osal_actor_start(const actor_config &config, mdbx_pid_t &pid) {
 
 actor_status osal_actor_info(const mdbx_pid_t pid) { return children_at(pid); }
 
-static void wait_actors(unsigned timeout) {
-  for (auto &pair : children_snapshot())
-    if (pair.second <= as_running) {
-      mdbx_tst_osal_yield();
-      mdbx_pid_t pid = 0;
-      osal_actor_poll(pid, timeout);
-      if (!pid)
-        return;
-    }
+/* Waits for the running actors until the deadline, arming each poll with the
+ * true remainder: a per-phase value would either sum across the children or,
+ * once spent, leave the later children unwaited. The remainder is rounded up
+ * (alarm() arms whole seconds), so a bound may overrun by less than a second
+ * but never expires one poll early; an expired deadline returns at once
+ * (the subtraction would wrap in the unsigned fixedpoint). */
+static void wait_actors_until(const chrono::time &deadline) {
+  for (auto &pair : children_snapshot()) {
+    if (pair.second > as_running)
+      continue;
+    mdbx_tst_osal_yield();
+    const chrono::time now = chrono::now_monotonic();
+    if (now.fixedpoint >= deadline.fixedpoint)
+      return;
+    chrono::time left;
+    left.fixedpoint = deadline.fixedpoint - now.fixedpoint;
+    mdbx_pid_t pid = 0;
+    osal_actor_poll(pid, left.seconds() + (left.fractional ? 1 : 0));
+    if (!pid)
+      return;
+  }
 }
 
 void osal_killall_actors(void) {
-  for (auto &pair : children_snapshot())
-    kill(pair.first, SIGINT);
+  /* The INT/TERM phases are the graceful drain: an actor notices the signal
+   * at its next op boundary (should_continue() checks
+   * osal_termination_requested()) and unwinds through the normal path, so
+   * its RAII env close runs and the last close drowns the SysV semaphore
+   * set. The signal goes to the actor's whole process group: a fork.* actor
+   * shares its open file descriptions with the forked child, so a lock taken
+   * by the actor (say, the writer's exclusive byte) survives the actor's
+   * death while the child lives - and until that lock is gone, every other
+   * actor's close skips the drowning. The copy and fork.* workloads observe
+   * the request at their own boundaries (a bounded copy pass, the fork's
+   * waitpid loop); SIGKILL below remains for an actor that is stuck inside
+   * an operation or gone (issue #693). One absolute bound covers the whole
+   * drain - wait_actors_until() arms each poll with the true remainder.
+   * The drain exists on the failfast path: when the overlord itself has been
+   * signalled, its poll returns EINTR and the run is being torn down through
+   * failure() anyway - with sigbreak set the polls return immediately and
+   * the phases collapse into the hard kill. */
+  chrono::time deadline;
+  deadline.fixedpoint = chrono::now_monotonic().fixedpoint + chrono::from_seconds(3).fixedpoint;
 
-  wait_actors(0);
   for (auto &pair : children_snapshot()) {
-    mdbx_tst_osal_yield();
-    kill(pair.first, SIGTERM);
+    if (pair.second > as_running)
+      continue;
+    kill(pair.first, SIGINT);
+    kill(-pair.first, SIGINT);
   }
 
-  wait_actors(1);
+  wait_actors_until(deadline);
   for (auto &pair : children_snapshot()) {
+    if (pair.second > as_running)
+      continue;
+    mdbx_tst_osal_yield();
+    kill(pair.first, SIGTERM);
+    kill(-pair.first, SIGTERM);
+  }
+
+  wait_actors_until(deadline);
+  for (auto &pair : children_snapshot()) {
+    if (pair.second > as_running)
+      continue;
     kill(pair.first, SIGKILL);
     /* Each actor is the leader of its own process group (see
      * osal_actor_start), so killing -pid takes down every descendant it
