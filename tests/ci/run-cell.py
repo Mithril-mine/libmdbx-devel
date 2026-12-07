@@ -189,10 +189,10 @@ def run(argv, cwd=None, env=None, capture=False):
     return result.returncode
 
 
-def semaphore_set_keys() -> set[str]:
-    """The kernel semaphore-set IDs from ipcs(1), as a set of the semid
-    strings; an empty set when ipcs(1) is unavailable (the guard is for the
-    Linux lock-sysv cells)."""
+def semaphore_sets() -> dict[str, str]:
+    """The kernel semaphore sets from ipcs(1), as a mapping of the semid to
+    its key; empty when ipcs(1) is unavailable (the guard is for the Linux
+    lock-sysv cells)."""
     result = run(["ipcs", "-s"], capture=True)
     if result.returncode != 0:
         if shutil.which("ipcs"):
@@ -200,9 +200,13 @@ def semaphore_set_keys() -> set[str]:
             # the blind spot stays visible in the log.
             print("==> WARNING: ipcs(1) failed, the kernel semaphore-set leak guard is disabled",
                   file=sys.stderr)
-        return set()
-    return {line.split()[1] for line in result.stdout.splitlines()
-            if line.startswith("0x")}
+        return {}
+    sets = {}
+    for line in result.stdout.splitlines():
+        if line.startswith("0x"):
+            key, semid = line.split()[:2]
+            sets[semid] = key
+    return sets
 
 
 def main() -> int:
@@ -408,7 +412,7 @@ def main() -> int:
     # set under its key). Snapshot the sets before the ctest and fail the
     # cell on any newly created one after it. No-ops without ipcs(1).
     leak_guard = "lock-sysv" in cell["id"] and shutil.which("ipcs") is not None
-    semaphores_before = semaphore_set_keys() if leak_guard else None
+    semaphores_before = semaphore_sets() if leak_guard else None
 
     print(f"==> ctest: {' '.join(ctest_cmd)}")
     start = time_ns()
@@ -419,12 +423,18 @@ def main() -> int:
         print(result.stderr, file=sys.stderr)
 
     if leak_guard:
-        leaked = sorted(semaphore_set_keys() - semaphores_before)
+        leaked = {semid: key for semid, key in semaphore_sets().items()
+                  if semid not in semaphores_before}
         if leaked:
             print(f"==> cell {cell['id']} FAILED: leaked kernel semaphore sets: "
-                  + ", ".join("semid " + semid for semid in leaked), file=sys.stderr)
+                  + ", ".join(f"semid {semid} (key {key})"
+                              for semid, key in sorted(leaked.items(), key=lambda kv: int(kv[0]))),
+                  file=sys.stderr)
             for semid in leaked:
-                run(["ipcs", "-i", semid])  # the diagnostics of each leak
+                # ipcs(1) refuses an ID without a resource type ("when using an
+                # ID, a single resource must be specified"), so -s is what makes
+                # this print the set: the owner, the times, the last-op pids.
+                run(["ipcs", "-s", "-i", semid])
             result.returncode = 1
 
     # --- metrics (codex C4) -------------------------------------------------
