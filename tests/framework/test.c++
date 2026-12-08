@@ -598,9 +598,10 @@ bool testcase::should_continue(bool check_timeout_only) const {
      * stop at the op boundary so the scenario unwinds through its normal
      * path - the RAII env close - and the last close drowns the SysV
      * semaphore set, instead of the follow-up SIGKILL orphaning it with no
-     * closer left (issue #693). The result of such a run is meaningless:
-     * the overlord has already recorded the failure that triggered the
-     * failfast. */
+     * closer left
+     * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/693).
+     * The result of such a run is meaningless: the overlord has already
+     * recorded the failure that triggered the failfast. */
     return false;
   }
 
@@ -978,7 +979,8 @@ static bool execute_thunk(const actor_config *const_config, const mdbx_pid_t pid
 
     } while ((config.params.nrepeat == 0 || iter < config.params.nrepeat) && !test->budget_exhausted() &&
              /* A drained actor must not start the next repeat: setup() would
-              * reopen the environment inside the killall's window (issue #693). */
+              * reopen the environment inside the killall's window
+              * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/693). */
              !osal_termination_requested());
     return true;
   } catch (const std::exception &pipets) {
@@ -1507,7 +1509,8 @@ bool testcase::speculum_verify() {
     /* The failfast drain: verifying a run that was cut short is meaningless,
      * and the full cursor walk - with its failure() exits - would spend the
      * killall's window instead of letting the RAII env close run, i.e. back
-     * into the orphaned-set state this gate exists to avoid (issue #693). */
+     * into the orphaned-set state this gate exists to avoid
+     * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/693). */
     return true;
   }
 

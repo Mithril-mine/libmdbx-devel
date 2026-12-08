@@ -347,7 +347,8 @@ TEST(dead_owner, surviving_opener_after_writer_death) {
   const int locking = mdbx_tst_config_locking_scheme();
   if (locking == MDBX_TST_LOCKING_POSIX2001) {
     EXPECT_TRUE(outcome == attempt_stranded || outcome == attempt_aborted)
-        << "POSIX-2001 must strand (see #565), got outcome " << outcome;
+        << "POSIX-2001 must strand (see https://github.com/Mithril-mine/libmdbx-devel/issues/565), got outcome "
+        << outcome;
   } else if (locking == MDBX_TST_LOCKING_POSIX1988) {
     EXPECT_TRUE(outcome == attempt_stranded || outcome == attempt_aborted)
         << "POSIX-1988 must strand, got outcome " << outcome;

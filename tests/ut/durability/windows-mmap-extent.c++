@@ -218,8 +218,8 @@ TEST(windows_mmap_extent, DISABLED_reader_role) {
   txn_handle_guard rtxn_guard(&rtxn);
   const int begin_rc = mdbx_txn_begin(reader, nullptr, MDBX_TXN_RDONLY, &rtxn);
   ASSERT_EQ(begin_rc, MDBX_SUCCESS)
-      << "the RDONLY reader must pick up the database growth beyond its open-time extent (#549 "
-         "windows-readonly-mmap-extent-fixed-at-open), got "
+      << "the RDONLY reader must pick up the database growth beyond its open-time extent "
+         "(https://github.com/Mithril-mine/libmdbx-devel/issues/549 windows-readonly-mmap-extent-fixed-at-open), got "
       << mdbx_strerror(begin_rc) << " (" << begin_rc << "); with the defect present the begin fails with " << MDBX_EPERM
       << " (MDBX_EPERM)";
 

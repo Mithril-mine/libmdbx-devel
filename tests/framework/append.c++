@@ -197,7 +197,8 @@ bool testcase_append::run() {
     /* The failfast drain: the whole-table read pass below is linear in the
      * table's size and exits through failure() on a mismatch - either way it
      * would spend the killall's window or exit without the RAII env close
-     * (issue #693), and verifying a run that was cut short is meaningless. */
+     * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/693), and
+     * verifying a run that was cut short is meaningless. */
     log_notice("append: verification skipped, termination requested");
     return false;
   }

@@ -593,7 +593,8 @@ TEST(windows_lck_race, restored_copy_two_opener_stress) {
 TEST(windows_lck_race, DISABLED_opener) { GTEST_SKIP() << "Windows-only"; }
 
 TEST(windows_lck_race, restored_copy_two_opener_stress) {
-  GTEST_SKIP() << "Windows-only stress of the restored-copy lck opener race (#549)";
+  GTEST_SKIP() << "Windows-only stress of the restored-copy lck opener race "
+                  "(https://github.com/Mithril-mine/libmdbx-devel/issues/549)";
 }
 
 #endif /* Windows */

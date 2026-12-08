@@ -106,8 +106,9 @@ bool testcase_copy::run() {
   if (osal_termination_requested()) {
     /* The failfast drain: mdbx_txn_copy2pathname() is linear in the database
      * size and has no internal boundary, so a copy of a large table would
-     * outlive the killall's window with the env open (issue #693); verifying
-     * nothing, the actor just unwinds through the RAII close. */
+     * outlive the killall's window with the env open
+     * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/693);
+     * verifying nothing, the actor just unwinds through the RAII close. */
     log_notice("copy: pass skipped, termination requested");
     return false;
   }
