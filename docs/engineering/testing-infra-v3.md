@@ -33,6 +33,18 @@
   `MDBX_TEST_EXPECT_LOCKING=6`: a unit of that flavor that would skip turns into a
   failure, so the cell cannot be green without its flavor (a cell that built another
   flavor fails every unit of the declared one).
+- **The memory order of the arm64 cells** — the arm64 runners of the registry
+  (`macos-latest` and `xcode-27` on macOS, `ubuntu-26.04-arm`,
+  `windows-11-vs2026-arm`; the third macOS label, `macos-26-intel`, is x86_64) emulate
+  arm64 on x86_64 hosts, by the owner's word of 2026-12-07: their memory model is
+  effectively that of x86_64 — TSO — and not the relaxed memory order of a real ARM64
+  processor (the owner's note of 2026-12-08), so a defect of the weak order does not
+  reproduce on them. The torn meta-page read of
+  [#710](https://github.com/Mithril-mine/libmdbx-devel/issues/710) was red on a real
+  Apple M4 without the fix, and the issue was closed on that evidence, not on a CI run.
+  A green arm64 cell is therefore no evidence of the memory order. What a test of the
+  order is worth, and where its red proof comes from:
+  [tests/AGENTS.md](../../tests/AGENTS.md) section 7.
 - **Two-tier change addressing** — `tests/ci/select-cells.py`: a diff touching any
   `common_prefixes` entry selects the change-addressed gate
   (`push-quick` ∪ `win-gate`, covering the full Windows axis matrix), otherwise
@@ -77,7 +89,7 @@
 | `full` | 25 | fallback when no successful base anchor exists in ancestry |
 | `coverage` | 3 | weekly `ci-dispatch` schedule (Sunday, the codecov export) + on-demand dispatch |
 | `linux-locking` | 8 | `MDBX_LOCKING` flavors |
-| `win-arm64` | 24 | native ARM64-Windows cells |
+| `win-arm64` | 24 | ARM64-Windows cells |
 | `android-emulator` | 1 | emulator pilot |
 | `linux-nightly` | 12 | `ci-linux` schedule (+ the classic `make check` gate) |
 | `mac-nightly` | 7 | `ci-macos` schedule (incl. the four `macos-lock-futex*` cells) |
