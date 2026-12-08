@@ -95,14 +95,33 @@ NORMALIZE_DROP = [
 ]
 
 
-def normalize(raw: bytes):
-    """Split into lines and apply the volatile-field scrubber."""
+# The dump-info lines carrying the database's size limit: dropped only where
+# a comparison deliberately excludes the size limit (normalize()'s
+# drop_size_info), never globally - the dump goldens pin the mapsize= of the
+# fixed-geometry fixtures.
+NORMALIZE_DROP_SIZE = [
+    re.compile(rb"^geometry="),
+    re.compile(rb"^mapsize="),
+]
+
+
+def normalize(raw: bytes, drop_size_info: bool = False):
+    """Split into lines and apply the volatile-field scrubber.
+
+    With drop_size_info the geometry=/mapsize= dump-info lines are dropped
+    as well: the default size limit is derived from the RAM available when
+    the loading process starts, so two processes started a moment apart may
+    report different values. Only the comparisons that check the databases'
+    data, not their size limit, ask for it.
+    """
     lines = raw.split(b"\n")
     if lines and lines[-1] == b"":
         lines.pop()  # the trailing-newline artifact, not a line
     out = []
     for line in lines:
         if any(rx.search(line) for rx in NORMALIZE_DROP):
+            continue
+        if drop_size_info and any(rx.search(line) for rx in NORMALIZE_DROP_SIZE):
             continue
         for rx, repl in NORMALIZE_SUBS:
             line = rx.sub(lambda m: m.expand(repl), line)
@@ -606,6 +625,12 @@ def build_cases(r: Runner):
             # runner the two processes may round to different GiB boundaries
             # and the round-trip comparison fails spuriously (observed as the
             # 23 vs 24 GiB mismatch on the 2026-11-24 nightly's profgc cell).
+            # The size limit itself is not part of this case's contract
+            # (issue https://github.com/Mithril-mine/libmdbx-devel/issues/607): under ASan/Valgrind the default upper is
+            # derived from the RAM available when each mdbx_load starts
+            # (mmap_limit()/assume_ram_pages()), so the geometry= and
+            # mapsize= lines are scrubbed from the data comparison below -
+            # the case checks the loaded data, not the databases' size limit.
             pinned_geometry = ["-G", "67108864:67108864:0:0:4096"]
             d = r.work / "load_si"
             shutil.rmtree(d, ignore_errors=True)
@@ -621,7 +646,9 @@ def build_cases(r: Runner):
                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
             ref = subprocess.run([r.dump_bin, "-q", str(d / "ref.db")],
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
-            if normalize(reloaded) != normalize(ref):
+            reloaded_norm = normalize(reloaded, drop_size_info=True)
+            ref_norm = normalize(ref, drop_size_info=True)
+            if reloaded_norm != ref_norm:
                 data_ok = False
             if r.update:
                 (GOLDEN / r.tool).mkdir(parents=True, exist_ok=True)
@@ -642,7 +669,7 @@ def build_cases(r: Runner):
             if not data_ok:
                 ok = False
                 log("  load/stdin: loaded data mismatch (issue #50 regression)")
-                r.print_diff(normalize(ref), normalize(reloaded))
+                r.print_diff(ref_norm, reloaded_norm)
             if ok:
                 r.passed += 1
                 log(f"PASS {r.tool}/stdin")
