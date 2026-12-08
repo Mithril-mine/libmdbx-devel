@@ -113,8 +113,6 @@ static int cutoff_leaf(MDBX_cursor *axe, unsigned alldups) {
   return cursor_del(axe, alldups);
 }
 
-#if MDBX_ENABLE_BUNCHES_REMOVAL
-
 intptr_t tree_diff_level(const MDBX_cursor *left, const MDBX_cursor *right) {
   ASSERT(left->top == right->top);
   for (intptr_t i = 0; i <= left->top; ++i) {
@@ -397,7 +395,7 @@ static int cutoff_storey(MDBX_cursor *begin, MDBX_cursor *end, intptr_t level, b
       if (unlikely(err != MDBX_SUCCESS))
         return err;
     }
-    if (MDBX_ENABLE_BUNCHES_REMOVAL && level < top) {
+    if (level < top) {
       err = cutoff_zikkurat(begin, end, level, end_including);
       if (unlikely(err != MDBX_SUCCESS)) {
         if (unlikely(err != MDBX_RESULT_TRUE))
@@ -462,7 +460,7 @@ static int cutoff_storey(MDBX_cursor *begin, MDBX_cursor *end, intptr_t level, b
 
   if (end->tree->items > 2) {
     const uint64_t dups = end->tree->items;
-    if (MDBX_ENABLE_BUNCHES_REMOVAL && level < top) {
+    if (level < top) {
       err = cutoff_zikkurat(begin, end, level, end_including);
       if (unlikely(err != MDBX_SUCCESS)) {
         if (unlikely(err != MDBX_RESULT_TRUE))
@@ -521,8 +519,6 @@ static int cutoff_storey(MDBX_cursor *begin, MDBX_cursor *end, intptr_t level, b
   return err;
 }
 
-#endif /* MDBX_ENABLE_BUNCHES_REMOVAL */
-
 int tree_cutoff_range(MDBX_cursor *begin, MDBX_cursor *end, bool end_including) {
   cASSERT1(begin, cursor_is_tracked(begin));
   cASSERT1(end, cursor_is_tracked(end));
@@ -541,7 +537,6 @@ int tree_cutoff_range(MDBX_cursor *begin, MDBX_cursor *end, bool end_including) 
   VERBOSE(">> %s", cursor_dump_position(end, end_including ? "end-including" : "end-excluding", true, false));
 #endif /* NDEBUG */
 
-#if MDBX_ENABLE_BUNCHES_REMOVAL
   /* ищем ближайший к корню ярус с различием в позициях */
   const intptr_t level = tree_diff_level(begin, end);
   if (level < 0) {
@@ -650,42 +645,4 @@ int tree_cutoff_range(MDBX_cursor *begin, MDBX_cursor *end, bool end_including) 
   }
 
   return cutoff_storey(begin, end, level, end_including);
-
-#else /* MDBX_ENABLE_BUNCHES_REMOVAL */
-
-  intptr_t cmp = cursor_cmp(begin, end);
-  if (unlikely(cmp > 0))
-    return MDBX_ENODATA;
-  if (cmp == 0 && inner_pointed(begin) && unlikely(cursor_cmp(&begin->subcur->cursor, &end->subcur->cursor) > 0))
-    return MDBX_ENODATA;
-
-  int err;
-  while (cmp < 0) {
-    err = cutoff_leaf(begin, (begin->subcur && cursor_on_first(&begin->subcur->cursor)) ? MDBX_ALLDUPS : 0);
-    if (unlikely(err != MDBX_SUCCESS))
-      return err;
-    if ((begin->flags & (z_eof_soft | z_eof_hard)) != 0 ||
-        (inner_pointed(begin) && (begin->subcur->cursor.flags & (z_eof_soft | z_eof_hard))) != 0) {
-      err = outer_next(begin, nullptr, nullptr, MDBX_NEXT);
-      if (unlikely(err != MDBX_SUCCESS) && err != MDBX_NOTFOUND)
-        return err;
-    }
-    cmp = cursor_cmp(begin, end);
-  }
-
-  if (cmp == 0 && inner_pointed(begin)) {
-    cmp = cursor_cmp(&begin->subcur->cursor, &end->subcur->cursor);
-    while (cmp < 0) {
-      err = cutoff_leaf(begin, 0);
-      if (unlikely(err != MDBX_SUCCESS))
-        return err;
-      cmp = cursor_cmp(begin, end);
-      if (cmp == 0 && inner_pointed(begin))
-        cmp = cursor_cmp(&begin->subcur->cursor, &end->subcur->cursor);
-    }
-  }
-
-  return (end_including && cmp == 0 && is_filled(end)) ? cutoff_leaf(end, 0) : MDBX_SUCCESS;
-
-#endif /* MDBX_ENABLE_BUNCHES_REMOVAL */
 }

@@ -81,8 +81,7 @@
    нужен ограниченный дизайн теста (тайминги сигнала).
 
 Институционализировано в CI: UBSan gate-клетка ([#530](https://github.com/Mithril-mine/libmdbx-devel/pull/530)) ловит семейство
-bounds-ловушек `root-split-cursor-stack-shift-bound`; compile-клетка
-`MDBX_ENABLE_BUNCHES_REMOVAL=0` (`bunches-removal-off-build-break`);
+bounds-ловушек `root-split-cursor-stack-shift-bound`;
 SIMD differential (scan4seq) охраняет семейство scan4seq после
 отзыва `scan4seq-units-false-claim`.
 
