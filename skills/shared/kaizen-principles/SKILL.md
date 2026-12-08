@@ -10,8 +10,9 @@ description: Principles of continuous improvement — one measurable, reversible
 
 ## Принципы
 
-1. **Одно улучшение за ретроспективу.** Не поток, а одно конкретное, измеримое,
-   обратимое предложение.
+1. **Одно улучшение — одно предложение.** Не поток замечаний, а отдельное
+   конкретное, измеримое, обратимое предложение — issue с меткой
+   `rule-proposal` ([AGENTS.md](../../../AGENTS.md) §15).
 2. **Измеримость.** Предложение содержит метрику «до» и целевую «после».
 3. **Обратимость.** Предложение содержит шаги отката, если эффекта нет или хуже.
 4. **Внедрение — отдельная задача** со стандартным циклом (не «на бегу»).
@@ -20,7 +21,8 @@ description: Principles of continuous improvement — one measurable, reversible
 ## Копилка подходов
 
 Проверенные паттерны мышления (дивергенция, baseline-reset, асимметрия доступа,
-dogfooding, декомпозиция потока) — [`references/approach-bank.md`](references/approach-bank.md)
+dogfooding, декомпозиция потока) —
+[`references/approach-bank.md`](../../../skills/shared/references/approach-bank.md)
 (A1–A13). Использовать в brainstorming и при выборе решения.
 
 ## Источники данных
@@ -29,12 +31,19 @@ dogfooding, декомпозиция потока) — [`references/approach-ban
 - OBSERVATIONS из отчётов (`observations:` поле).
 - Паттерны блокеров (что repeatedly мешает).
 - Ретроспективные инсайты, внешние сигналы человека.
+- Issue с меткой `rule-proposal` и комментарии «встретилось снова» к ним —
+  частота класса.
 
 ## Формат
 
-```
-KAIZEN-PROPOSAL { ID, PROBLEM, EVIDENCE, PROPOSAL, METRIC-BEFORE,
-                  METRIC-TARGET, REVERSIBILITY, IMPLEMENTATION, STATUS }
-```
+Предложение — issue в трекере с меткой `rule-proposal`, одно предложение на
+issue: наблюдение с доказательством (инцидент — ссылками), класс отклонения,
+документ-владелец правила, суть (формулировка правила; проверка и место её
+исполнения; снятие правила), ожидаемый эффект, что может ухудшить, как увидеть
+и то и другое. Форма, триаж и внедрение —
+[AGENTS.md](../../../AGENTS.md) §15 («Proposals — filed, triaged,
+implemented»); отчёты, ревью и чаты предложений не переносят — только ссылки.
 
-STATUS: PROPOSED | APPROVED | IMPLEMENTING | VERIFIED | REJECTED | ROLLED-BACK.
+Статус предложения — состояние его issue и записанное на ней решение: открыт =
+предложено; решение принято = готовится PR; закрыто влитым PR = внедрено;
+закрыто с причиной = отклонено; вредное изменение откатывается отдельным PR.
