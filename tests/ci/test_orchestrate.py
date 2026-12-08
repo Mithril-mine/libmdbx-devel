@@ -3,8 +3,9 @@
 # ORCH-*/INV-* requirement it exercises). No network: the Actions API is a
 # fake; git operations run against the real repository.
 #
-# Run: python3 -m pytest tests/ci/test_orchestrate.py -q
-# or: python3 tests/ci/test_orchestrate.py
+# Run: python3 -m pytest tests/ci -q - the same command as the `validate-config`
+# job of ci-dispatch and `make test-ci-config`. One file:
+# python3 -m pytest tests/ci/test_orchestrate.py -q
 
 import json
 import subprocess
@@ -57,16 +58,7 @@ def test_nearest_ancestor_prefers_closest():
 
 def test_nearest_ancestor_ignores_non_ancestors():
     """ORCH-8: non-ancestor tags are never selected."""
-    branches = git("for-each-ref", "refs/remotes/github", "--format=%(refname)").stdout.split()
-    other = None
-    for br in branches:
-        sha = git("rev-parse", br).stdout.strip()
-        if sha and git("merge-base", "--is-ancestor", sha, "HEAD").returncode != 0:
-            other = sha
-            break
-    if other is None:
-        pytest.skip("no non-ancestor commit available")
-    git("tag", "ci-ok-other", other)
+    git("tag", "ci-ok-other", non_ancestor_sha())   # defined below, next to make_commit()
     git("tag", "ci-ok-anc", "HEAD~1")
     sha, _ = orchestrate.nearest_ancestor_sha()
     assert sha == git("rev-parse", "HEAD~1").stdout.strip()
@@ -395,9 +387,7 @@ def test_rewritten_history_run_is_cancelled(monkeypatch, capsys):
     """ORCH-17: a run whose head is not an ancestor (force-pushed away) is
     cancelled as rewritten history."""
     head, _ = head_shas()
-    other = git("rev-parse", "stable").stdout.strip()
-    if not other or git("merge-base", "--is-ancestor", other, "HEAD").returncode == 0:
-        pytest.skip("no non-ancestor commit available")
+    other = non_ancestor_sha()
     fake = FakeApi(head_runs=[staged_run(303, other)], tip=head)
     out = run_main(monkeypatch, capsys, fake, "feature/x", head)
     assert out["cancel_ids"] == ["303"]
@@ -409,9 +399,7 @@ def test_stale_queued_run_skips_instead_of_cancelling(monkeypatch, capsys):
     and never cancels the current lineage's runs; the stale output shape is
     cells="" with no preserved runs."""
     head, _ = head_shas()
-    other = git("rev-parse", "stable").stdout.strip()
-    if not other or git("merge-base", "--is-ancestor", other, "HEAD").returncode == 0:
-        pytest.skip("no non-ancestor commit available")
+    other = non_ancestor_sha()
     fake = FakeApi(head_runs=[staged_run(601, head, status="in_progress")], tip=head)
     # this run's head is `other`, the branch tip is already `head`
     out = run_main(monkeypatch, capsys, fake, "feature/x", other, tip=head)
@@ -490,9 +478,20 @@ def make_commit(parent, edits):
     tree = git("rev-parse", f"{parent}^{{tree}}").stdout.strip()
     for path, data in edits.items():
         tree = update_tree(tree, path.split("/"), write_blob(data))
-    r = git("commit-tree", tree, "-p", parent, "-m", "ci-test: throwaway supersede commit")
+    # The identity is given here: a checkout without user.name and user.email
+    # (a CI runner) refuses the commit.
+    r = git("-c", "user.name=ci-test", "-c", "user.email=ci-test@example.invalid",
+            "commit-tree", tree, "-p", parent, "-m", "ci-test: throwaway supersede commit")
     assert r.returncode == 0, r.stderr
     return r.stdout.strip()
+
+
+def non_ancestor_sha():
+    """A commit that is not an ancestor of HEAD, whatever refs the checkout
+    has: a throwaway sibling of HEAD, on a line that left HEAD's parent
+    (unreachable from any branch)."""
+    _, parent = head_shas()
+    return make_commit(parent, {"docs/non-ancestor-probe.md": b"probe note\n"})
 
 
 def test_docs_only_followup_push_preserves_inprogress_run(monkeypatch, capsys):

@@ -499,16 +499,18 @@ else
 
 test-ci-extra: test-ci cross-gcc cross-qemu
 
-# Local, fast validation of the CI registry consistency and axis coverage
-# (the same checks run in the ci-dispatch `validate-config` job).
+# Local, fast validation of the CI registry consistency and axis coverage, and
+# of the Python tests of tests/ci (the same checks run in the ci-dispatch
+# `validate-config` job). The tests need pytest.
 test-ci-config:
 	$(QUIET)python3 tests/ci/validate-config.py check-structure
 	$(QUIET)python3 tests/ci/validate-config.py check-coverage
+	$(QUIET)python3 -m pytest tests/ci -q
 
-test-ci:
-	$(QUIET)python3 tests/ci/validate-config.py check-structure && \
-	python3 tests/ci/validate-config.py check-coverage && \
-	for T in check \
+# The local emulation of the CI: the gate validation above, then the classic
+# targets.
+test-ci: test-ci-config
+	$(QUIET)for T in check \
 		smoke-singleprocess smoke-fault smoke-memcheck \
 		test-leak test-asan test-ubsan test-singleprocess test-memcheck; \
 	do $(MAKE) $$T || break; done

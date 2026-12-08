@@ -93,8 +93,10 @@ on:
 jobs:
   validate-config:
     # Guarantee the registry is consistent and the change-addressed gate covers
-    # the full axis matrix (CI v3.5, see tests/ci/validate-config.py). A
-    # failure here blocks the whole dispatch, including nightly.
+    # the full axis matrix (CI v3.5, see tests/ci/validate-config.py), and that
+    # the orchestrator and the coverage converter pass their Python tests. A
+    # failure here blocks the whole dispatch, including the weekly coverage
+    # export.
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -110,6 +112,17 @@ jobs:
           set -euo pipefail
           python3 tests/ci/validate-config.py check-structure
           python3 tests/ci/validate-config.py check-coverage
+      - name: the Python tests of tests/ci
+        # tests/ci/test_orchestrate.py - the anchor, the selection of the cells,
+        # the supersession and the fail-safe of the orchestrator - and
+        # tests/ci/test_lcov_to_cobertura.py. The orchestrator tests read the git
+        # history of this checkout: the full fetch above is what they need.
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .ci-py-venv
+          .ci-py-venv/bin/pip install --quiet pytest
+          .ci-py-venv/bin/python -m pytest tests/ci -q
 
   clang-format:
     # Enforce the AGENTS.md §8 "run clang-format before publishing" rule on

@@ -258,7 +258,8 @@ variant uses `--delay $((3+n*7))`. If multiple NUMA nodes exist, commands cycle 
 | `test-stochastic` | `tests/stochastic.sh --whole-duration 600 --probe-duration 60 --dont-check-ram-size --loops 2 --db-upto-mb 256 --skip-make --taillog` |
 | `test-long` | `tests/stochastic.sh --loops 42 --db-upto-mb 1024 --extra --skip-make --taillog` (weeks) |
 | `test-singleprocess` | `tests/stochastic.sh --single --loops 2 --whole-duration 600 --probe-duration 60 --dont-check-ram-size --db-upto-mb 256 --skip-make --taillog` |
-| `test-ci` | loop: `check smoke-singleprocess smoke-fault smoke-memcheck test-leak test-asan test-ubsan test-singleprocess test-memcheck` |
+| `test-ci-config` | `validate-config.py check-structure`, `check-coverage`, then `python3 -m pytest tests/ci -q` — the checks of the `validate-config` job of `ci-dispatch`; needs pytest |
+| `test-ci` | `test-ci-config`, then the loop: `check smoke-singleprocess smoke-fault smoke-memcheck test-leak test-asan test-ubsan test-singleprocess test-memcheck` |
 | `test-ci-extra` | `test-ci` + `cross-gcc` + `cross-qemu` |
 | `check` | recursive sequential: `clean` → `smoke-assertion ninja-assertions dist install test ctest test-doxygen` with `DESTDIR=@check-install` |
 
