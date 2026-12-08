@@ -732,14 +732,12 @@ __cold int mdbx_cursor_ignord(MDBX_cursor *mc) {
 
 /*----------------------------------------------------------------------------*/
 
-#if MDBX_ENABLE_BUNCHES_REMOVAL
 static MDBX_cursor *get_axe(MDBX_cursor *mc, cursor_couple_t *couple) {
   MDBX_cursor *axe = cursor_clone_complete(mc, couple);
   axe->next = axe->txn->cursors[cursor_dbi(axe)];
   axe->txn->cursors[cursor_dbi(axe)] = axe;
   return axe;
 }
-#endif /* MDBX_ENABLE_BUNCHES_REMOVAL */
 
 int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64_t *number_of_affected) {
   int rc = cursor_check_rw(mc);
@@ -758,10 +756,8 @@ int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64
      * and legal. */
     return LOG_IFERR(MDBX_ENODATA);
 
-#if MDBX_ENABLE_BUNCHES_REMOVAL
   cursor_couple_t couple;
   MDBX_cursor *axe = nullptr;
-#endif /* MDBX_ENABLE_BUNCHES_REMOVAL */
 
   const uint64_t save_items = mc->tree->items;
   switch (action) {
@@ -778,7 +774,6 @@ int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64
     rc = tbl_purge(mc);
     break;
 
-#if MDBX_ENABLE_BUNCHES_REMOVAL
   case MDBX_DELETE_CURRENT_MULTIVAL_BEFORE_EXCLUDING:
   case MDBX_DELETE_CURRENT_MULTIVAL_BEFORE_INCLUDING:
     axe = get_axe(mc, &couple);
@@ -790,23 +785,8 @@ int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64
       }
     }
     rc = tree_cutoff_range(axe, mc, action == MDBX_DELETE_CURRENT_MULTIVAL_BEFORE_INCLUDING);
-#else
-  case MDBX_DELETE_CURRENT_MULTIVAL_BEFORE_INCLUDING:
-    rc = cursor_del(mc, 0);
-    __fallthrough /* fall through */;
-  case MDBX_DELETE_CURRENT_MULTIVAL_BEFORE_EXCLUDING:
-    while (rc == MDBX_SUCCESS) {
-      rc = outer_prev(mc, nullptr, nullptr, MDBX_PREV_DUP);
-      if (rc != MDBX_SUCCESS) {
-        rc = (rc == MDBX_NOTFOUND) ? MDBX_SUCCESS : rc;
-        break;
-      }
-      rc = cursor_del(mc, 0);
-    }
-#endif /* MDBX_ENABLE_BUNCHES_REMOVAL */
     break;
 
-#if MDBX_ENABLE_BUNCHES_REMOVAL
   case MDBX_DELETE_CURRENT_MULTIVAL_AFTER_EXCLUDING:
     rc = outer_next(mc, nullptr, nullptr, MDBX_NEXT_DUP);
     if (rc != MDBX_SUCCESS) {
@@ -824,26 +804,8 @@ int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64
       }
     }
     rc = tree_cutoff_range(axe, mc, true);
-#else
-  case MDBX_DELETE_CURRENT_MULTIVAL_AFTER_INCLUDING:
-    rc = cursor_del(mc, 0);
-    __fallthrough /* fall through */;
-  case MDBX_DELETE_CURRENT_MULTIVAL_AFTER_EXCLUDING:
-    while (rc == MDBX_SUCCESS) {
-      rc = outer_next(mc, nullptr, nullptr, MDBX_NEXT_DUP);
-      if (rc != MDBX_SUCCESS) {
-        /* The downgrade is required only on an unsuccess path (see
-         * eof_hard_clear()). */
-        eof_hard_clear(mc);
-        rc = (rc == MDBX_NOTFOUND) ? MDBX_SUCCESS : rc;
-        break;
-      }
-      rc = cursor_del(mc, 0);
-    }
-#endif /* MDBX_ENABLE_BUNCHES_REMOVAL */
     break;
 
-#if MDBX_ENABLE_BUNCHES_REMOVAL
   case MDBX_DELETE_BEFORE_INCLUDING:
   case MDBX_DELETE_BEFORE_EXCLUDING:
     axe = get_axe(mc, &couple);
@@ -854,23 +816,8 @@ int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64
       break;
     }
     rc = tree_cutoff_range(axe, mc, action == MDBX_DELETE_BEFORE_INCLUDING);
-#else
-  case MDBX_DELETE_BEFORE_INCLUDING:
-    rc = cursor_del(mc, 0);
-    __fallthrough /* fall through */;
-  case MDBX_DELETE_BEFORE_EXCLUDING:
-    while (rc == MDBX_SUCCESS) {
-      rc = outer_prev(mc, nullptr, nullptr, MDBX_PREV);
-      if (rc != MDBX_SUCCESS) {
-        rc = (rc == MDBX_NOTFOUND) ? MDBX_SUCCESS : rc;
-        break;
-      }
-      rc = cursor_del(mc, 0);
-    }
-#endif /* MDBX_ENABLE_BUNCHES_REMOVAL */
     break;
 
-#if MDBX_ENABLE_BUNCHES_REMOVAL
   case MDBX_DELETE_AFTER_EXCLUDING:
     rc = outer_next(mc, nullptr, nullptr, MDBX_NEXT);
     if (rc != MDBX_SUCCESS) {
@@ -887,31 +834,12 @@ int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64
       break;
     }
     rc = tree_cutoff_range(axe, mc, true);
-#else
-  case MDBX_DELETE_AFTER_INCLUDING:
-    rc = cursor_del(mc, 0);
-    __fallthrough /* fall through */;
-  case MDBX_DELETE_AFTER_EXCLUDING:
-    while (rc == MDBX_SUCCESS) {
-      rc = outer_next(mc, nullptr, nullptr, MDBX_NEXT);
-      if (rc != MDBX_SUCCESS) {
-        /* The downgrade is required only on an unsuccess path (see
-         * eof_hard_clear()). */
-        eof_hard_clear(mc);
-        rc = (rc == MDBX_NOTFOUND) ? MDBX_SUCCESS : rc;
-        break;
-      }
-      rc = cursor_del(mc, 0);
-    }
-#endif /* MDBX_ENABLE_BUNCHES_REMOVAL */
     break;
   }
 
-#if MDBX_ENABLE_BUNCHES_REMOVAL
   if (axe)
     /* No another cursors could be inserted after the axe, so we can just update the head. */
     axe->txn->cursors[cursor_dbi(axe)] = axe->next;
-#endif /* MDBX_ENABLE_BUNCHES_REMOVAL */
   if (number_of_affected)
     *number_of_affected = save_items - mc->tree->items;
 
