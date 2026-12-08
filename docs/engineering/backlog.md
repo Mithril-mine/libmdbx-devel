@@ -3,13 +3,15 @@
 > The operational plan complementing [roadmap.md](roadmap.md). State as of **2026-12-08**: the issue and pull request states were
 > re-checked against the tracker, the branch heads and the nightlies against the repository and its actions, on that date.
 > Decisions belong to the owner; agent recommendations below are proposals. First edition, 2026-11-29; refreshed 2026-11-30
-> and 2026-12-08.
+> and 2026-12-08. **Written for agents**: the owner does not read this document (the owner's word of 2026-12-08), so a
+> decision the work waits for is put to the owner in a report or in an issue - never left here alone.
 
 ## 1. How to read
 
 - **Ready** — an agent may take the item within the standing rules
   ([AGENTS.md](../../AGENTS.md), [tests/AGENTS.md](../../tests/AGENTS.md)).
-- **Needs owner decision** — the owner rules on a gate first (§5).
+- **Needs owner decision** — the work waits for a gate the owner rules on: the question is put in a report or in an
+  issue, and §5 lists it with the recommendation.
 - **Awaits design** — an open design choice defines the shape of the work.
 - **In progress** — taken by an agent; the pull request is named.
 - **Done** — landed on `master`.
@@ -277,6 +279,9 @@ verification tails that need real-platform confirmation (§4). The step plan is 
   such a PCH would wrap.
 
 ## 5. Owner's decision queue
+
+The queue is the agents' ledger: the owner does not read this document, so every question here reaches the owner
+through its issue or a report, and a row records what was asked and where.
 
 States re-checked on 2026-12-08; the recommendations are the agent's proposals. Resolved since the previous state: [#55](https://github.com/Mithril-mine/libmdbx-devel/issues/55) closed on
 2026-12-07; the owner answered the questions of [#722](https://github.com/Mithril-mine/libmdbx-devel/issues/722) on 2026-12-07, and what remains there is the choice between two ways.
