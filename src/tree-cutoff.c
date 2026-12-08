@@ -114,9 +114,10 @@ static int cutoff_leaf(MDBX_cursor *axe, unsigned alldups) {
   return cursor_del(axe, alldups);
 }
 
-#if MDBX_ENABLE_BUNCHES_REMOVAL
-
 intptr_t tree_diff_level(const MDBX_cursor *left, const MDBX_cursor *right) {
+  /* Not a part of the bunches-removal machinery: the distance/distribute
+   * paths of cursor.c reach it unconditionally, so it must be compiled
+   * regardless of MDBX_ENABLE_BUNCHES_REMOVAL. */
   ASSERT(left->top == right->top);
   for (intptr_t i = 0; i <= left->top; ++i) {
     ASSERT(left->pg[i] == right->pg[i]);
@@ -125,6 +126,8 @@ intptr_t tree_diff_level(const MDBX_cursor *left, const MDBX_cursor *right) {
   }
   return MDBX_RESULT_TRUE;
 }
+
+#if MDBX_ENABLE_BUNCHES_REMOVAL
 
 int tree_cutoff_twig(MDBX_cursor *mc, const pgno_t pgno, size_t deep, txnid_t parent_txnid, const bool whole_tree) {
   /* Recursion depth is bounded by the tree height, which is itself bounded by
