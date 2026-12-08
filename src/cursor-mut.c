@@ -162,15 +162,19 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
         /* nested subtree of DUPSORT-database with the same key, nothing to update */
         return (flags & MDBX_NODUPDATA) ? MDBX_KEYEXIST : MDBX_SUCCESS;
       }
-      if (inner_pointed(mc)) {
-        if (unlikely(flags & MDBX_ALLDUPS)) {
-          rc = cursor_del(mc, MDBX_ALLDUPS);
-          if (unlikely(rc != MDBX_SUCCESS))
-            return rc;
-          flags -= MDBX_ALLDUPS;
-          cASSERT0(mc, mc->top + 1 == mc->tree->height);
-          rc = (mc->top >= 0) ? MDBX_NOTFOUND : MDBX_NO_ROOT;
-        } else if ((flags & (MDBX_RESERVE | MDBX_MULTIPLE)) == 0) {
+      if (unlikely(flags & MDBX_ALLDUPS) && mc->subcur) {
+        /* Replace all multi-values with the new one: delete what the key holds
+         * (a nested sub-page/sub-tree or a single plain node alike) and let the
+         * insertion below add the key anew. The mc->subcur guard confines the
+         * deletion to the DUPSORT tables, where the MDBX_ALLDUPS has effect. */
+        rc = cursor_del(mc, MDBX_ALLDUPS);
+        if (unlikely(rc != MDBX_SUCCESS))
+          return rc;
+        flags -= MDBX_ALLDUPS;
+        cASSERT0(mc, mc->top + 1 == mc->tree->height);
+        rc = (mc->top >= 0) ? MDBX_NOTFOUND : MDBX_NO_ROOT;
+      } else if (inner_pointed(mc)) {
+        if ((flags & (MDBX_RESERVE | MDBX_MULTIPLE)) == 0) {
           old_data = *data;
           csr_t csr = cursor_seek(&mc->subcur->cursor, &old_data, nullptr, MDBX_SET_RANGE);
           if (unlikely(csr.exact)) {
