@@ -127,4 +127,29 @@ public:
   operator MDBX_txn *() const { return txn_; }
 };
 
+/* The C-API RAII owner of a cursor, for the checking walks a unit opens by
+ * hand: the close is guaranteed on every exit path of the helper that owns
+ * it, an early ASSERT_* return included - a cursor must be closed explicitly
+ * always (mdbx.h, mdbx_cursor_close()). The open is not asserted here, since
+ * a constructor cannot host an ASSERT_*: the caller asserts open_rc(), or
+ * returns early through is_open(). */
+class scoped_cursor {
+  MDBX_cursor *cursor_ = nullptr;
+  const int open_rc_;
+  scoped_cursor(const scoped_cursor &) = delete;
+  scoped_cursor &operator=(const scoped_cursor &) = delete;
+
+public:
+  scoped_cursor(MDBX_txn *txn, MDBX_dbi dbi) : open_rc_(mdbx_cursor_open(txn, dbi, &cursor_)) {}
+  ~scoped_cursor() {
+    if (cursor_)
+      mdbx_cursor_close(cursor_);
+  }
+
+  int open_rc() const { return open_rc_; }
+  bool is_open() const { return cursor_ != nullptr; }
+  MDBX_cursor *get() const { return cursor_; }
+  operator MDBX_cursor *() const { return cursor_; }
+};
+
 } // namespace mdbx_tst
