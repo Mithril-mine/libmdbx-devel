@@ -183,6 +183,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed the C++ `buffer_pair_spec` allocator constructor being unconditionally `noexcept` ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
     - Fixed `mdbx_cursor_del()` and `MDBX_PREV` misbehaving after `mdbx_cursor_scan()` reached the end ([#707](https://github.com/Mithril-mine/libmdbx-devel/issues/707)).
     - Fixed readers getting spurious `MDBX_CORRUPTED` while a writer commits without `MDBX_WRITEMAP` ([#710](https://github.com/Mithril-mine/libmdbx-devel/issues/710)).
+    - Fixed `MDBX_FIRST_DUP`/`MDBX_LAST_DUP` after a delete leaving `MDBX_GET_CURRENT` on a stale state ([#713](https://github.com/Mithril-mine/libmdbx-devel/issues/713)).
 
  - Platform-specific:
     - Fixed the batched writes on Windows after a mid-batch write failure: the cancelled requests are now drained before the ring's resources are reused ([#449](https://github.com/Mithril-mine/libmdbx-devel/issues/449)).
