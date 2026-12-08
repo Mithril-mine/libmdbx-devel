@@ -4938,6 +4938,8 @@ LIBMDBX_API int mdbx_txn_commit_embark_read(MDBX_txn **ptxn, MDBX_commit_latency
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
  * \retval MDBX_EINVAL           Transaction handle is NULL.
+ * \retval MDBX_EACCESS          The environment is open in read-only mode,
+ *                               an amendment requires write access.
  * \retval MDBX_BUSY             The write transaction lock is held by another
  *                               thread or process and \ref MDBX_TXN_TRY is
  *                               given. With the \ref MDBX_LOCKING_FUTEX

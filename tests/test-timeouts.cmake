@@ -233,6 +233,7 @@ set(MDBX_TEST_TIMEOUTS
   "troika-fsm=30"
   "try-insert-bool-gh0023=30"
   "txn=60"
+  "txn-amend-ro-env-gh0694=30"
   "txn-dataops=30"
   "txn-lifecycle-stress-gh0011=900"
   "txn-metadata=30"

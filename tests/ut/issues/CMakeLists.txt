@@ -104,6 +104,7 @@ add_gtest_merged(t_issues-env-io SOURCES
         "issue_gh0485_sync_bytes_range.c++"
         "issue_gh0485_open_damaged_meta0.c++"
         "issue_gh0592.c++"
+        "issue_gh0694.c++"
         "issue_gh0710.c++")
 add_gtest_unit(t_issues-env-io writemap-nosync-flush-gh0065 SUITE writemap_nosync_flush_gh0065 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree append-positioning-gh0066 SUITE append_positioning_gh0066 LABELS "ut;ut.issues")
@@ -221,6 +222,7 @@ if(TARGET t_open-stderr-quiet-gh0535)
   target_compile_definitions(t_open-stderr-quiet-gh0535 PRIVATE "MDBX_DEBUG_FOR_TEST=${MDBX_DEBUG}")
 endif()
 add_gtest_unit(t_issues-env-io stale-grow-request-gh0592 SUITE stale_grow_request_gh0592 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io txn-amend-ro-env-gh0694 SUITE txn_amend_ro_env_gh0694 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-gc-defrag defrag-goal-edge-gh0600 SUITE defrag_goal_edge_gh0600 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-gc-defrag retired-pages-reserve-gh0605 SUITE retired_pages_reserve_gh0605 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-gc-defrag defrag-no-progress-gh0614 SUITE defrag_no_progress_gh0614 LABELS "ut;ut.issues")
