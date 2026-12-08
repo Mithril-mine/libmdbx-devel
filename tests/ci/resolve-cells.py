@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-# Infra v3 (C1): resolve a cell selection into matrix rows for ci-dispatch.yml.
+# Infra v3 (C1): resolve a cell selection into matrix rows — the dispatcher and
+# the platform nightlies call it.
 #
 # Usage:
 #   resolve-cells.py <cells-txt-or-dash> <scope> [--registry path]
-#     cells-txt: newline-separated cell ids (from select-cells.sh / profile),
+#     cells-txt: newline-separated cell ids (from select-cells.py / profile),
 #                or '-' to read ids from stdin.
 #
 # Output: JSON array of {"cell": id, "runs-on": ..., "scope": ...} on stdout;
-# stats on stderr. Exit 1 on unknown cells.
+# stats on stderr. Exit 1 on unknown cells or on an empty selection.
 import json
 import sys
 
@@ -27,6 +28,12 @@ def main() -> int:
         ids = [l.strip() for l in sys.stdin if l.strip()]
     else:
         ids = [l for l in cells_txt.splitlines() if l.strip()]
+    if not ids:
+        # The skip signal is the literal "[]", which the caller passes through.
+        # Anything else without a cell must not become an empty matrix: the run
+        # job would be skipped, and the dispatch green with no cell run.
+        print("dispatch-error: empty selection", file=sys.stderr)
+        return 1
     with open(registry) as fh:
         reg = json.load(fh)
     by_id = {c["id"]: c for c in reg["cells"]}

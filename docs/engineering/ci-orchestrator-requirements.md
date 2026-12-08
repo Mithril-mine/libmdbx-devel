@@ -52,21 +52,31 @@ listing would see other branches and could cancel or skip on foreign runs.
 
 INV-1. **Never green with an empty matrix.** `skip=true` is emitted only when coverage
 is provably provided elsewhere: a live or successful same-SHA duplicate, a stale self-skip
-(the current-tip run owns the gate), or a preserved-only run (literal `[]` with
-non-empty `preserved`). `cells == ""` is emitted only together with `skip=true`.
+(the current-tip run owns the gate), or the push leg's deferral to an open pull request
+(ORCH-25). A preserved-only run is not a skip: `skip=false` with the literal `[]` and
+non-empty `preserved` (INV-4). `cells == ""` is emitted with `skip=true`, or — as the one
+exception (INV-3) — with `skip=false` when the fail-safe selection itself failed;
+`resolve-cells.py` refuses an empty selection, so the workflow fails its `resolve` job
+instead of running no cell.
 
-INV-2. **No anchor → full gate.** With no successful base run in the ancestry of HEAD
-(within the anchor window), the selection is the full profile.
+INV-2. **No anchor → the fail-safe.** With no successful base run in the ancestry of HEAD
+(within the anchor window), the selection is the fail-safe: the change-addressed gate
+plus the `full` profile (`select-cells.py --profile fail-safe`), so the run checks at
+least what an ordinary push checks
+([#722](https://github.com/Mithril-mine/libmdbx-devel/issues/722)).
 
 INV-3. **Fail-safe.** Any internal error degrades to: `skip=false`, no cancellations,
-full-gate cells — coverage is never silently reduced. The orchestrator always exits 0
+the cells of the fail-safe (INV-2) — coverage is never silently reduced. When that
+selection fails too, `cells` is empty with `skip=false`, and the `resolve` job of the
+workflow fails on it (INV-1). The orchestrator always exits 0
 after emitting its JSON (argparse usage errors exit 2); the docstring's historical
 "exit 1 = fatal" is retired (contradiction C5).
 
 INV-4. **Preservation coverage.** Preserved in-flight cells plus the spawned complement
 cover the new selection: `spawn ∪ preserved_cells ⊇ selection` for chains of preserved
 runs. When nothing new is spawned, `cells` is the literal `[]` (the run job is skipped,
-`dist` still runs) — an empty string stays reserved for the skip signal.
+`dist` still runs) — an empty string stays reserved for the skip signal and, as the one
+exception of INV-3, for a fail-safe selection that failed.
 
 ## 4. Anchoring & selection
 
@@ -84,7 +94,7 @@ ORCH-10. Base candidates: the requested base first, then `origin/devel` as fallb
 feature branch may branch off devel). The first candidate yielding an ancestor anchor wins.
 
 ORCH-11. Selection delegates to `tests/ci/select-cells.py` (`--base <anchor>`; on no
-anchor `--profile full`). Any non-zero exit is a fatal signal handled by INV-3.
+anchor `--profile fail-safe`). Any non-zero exit is a fatal signal handled by INV-3.
 
 ORCH-12. Tests-changed escalation: a diff touching `tests/` extends the scope to
 `fast+hygiene` (the hygiene check guards against leftover database files). Implemented
@@ -195,7 +205,7 @@ whatever its current base is; a stacked base gets gated the same way.
    same-SHA dedup (ORCH-13), finished runs are not cancellable, own entry exempt,
    supersede/rewritten/preserve per §6.
 6. Cell selection: skip → `""`; preserved → spawn complement (or literal `[]`);
-   anchor → `--base`; no anchor → `--profile full`.
+   anchor → `--base`; no anchor → `--profile fail-safe`.
 7. Fail-safe wrap (INV-3); `finally` cleanup of `ci-ok-*` tags; one JSON line on
    stdout; exit 0.
 
@@ -211,14 +221,22 @@ touching anything.
 
 ## 11. Requirements → tests traceability
 
-Every behavioral requirement carries a test in `tests/ci/test_orchestrate.py` (fake
-Actions-API harness over real git objects, per [testing-infra-v3.md](testing-infra-v3.md)
-§"Extending"); the `validate-config` job of every dispatch and `make test-ci-config` run
+Every behavioral requirement carries a test in `tests/ci/` — `test_orchestrate.py` for the
+orchestrator (fake Actions-API harness over real git objects, per
+[testing-infra-v3.md](testing-infra-v3.md) §"Extending"), `test_resolve_cells.py` for the
+matrix resolver; the `validate-config` job of every dispatch and `make test-ci-config` run
 them. The rewrite keeps a 1:1 mapping of the pre-existing tests and adds
 coverage for the previously untested policies: cancelled-twin neutrality, failed-twin
 rerun, fail-safe path, empty-token gate, base-candidate fallback, `cleanup_tags`
 placement, `--dry-run`, partial-cancel accounting, branch-tip lookup failure, multiple
-preserved runs, `cells_for_paths` tiers, `select_cells` failure → full gate, three-dot
+preserved runs, `cells_for_paths` tiers, `select_cells` failure → the fail-safe, three-dot
 diff semantics, empty run-id edge, stale output shape, listing pagination. The
 combination matrix (event × twin status × twin conclusion × stale × anchor) asserts
 INV-1 exhaustively.
+
+The tests of the fail-safe record what the orchestrator asks for and assert it afterwards —
+an assertion inside the stub would be swallowed by the fail-safe itself, which asks a second
+time. The fail-safe is checked against the registry to contain the gate
+([#722](https://github.com/Mithril-mine/libmdbx-devel/issues/722)), and the refusal of an
+empty selection — the half of INV-1 that lives in the matrix resolver — is tested in
+`tests/ci/test_resolve_cells.py`.

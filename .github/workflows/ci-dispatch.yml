@@ -94,9 +94,9 @@ jobs:
   validate-config:
     # Guarantee the registry is consistent and the change-addressed gate covers
     # the full axis matrix (CI v3.5, see tests/ci/validate-config.py), and that
-    # the orchestrator and the coverage converter pass their Python tests. A
-    # failure here blocks the whole dispatch, including the weekly coverage
-    # export.
+    # the Python tests of tests/ci pass: the orchestrator, the matrix resolver
+    # and the coverage converter. A failure here blocks the whole dispatch,
+    # including the weekly coverage export.
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -114,9 +114,11 @@ jobs:
           python3 tests/ci/validate-config.py check-coverage
       - name: the Python tests of tests/ci
         # tests/ci/test_orchestrate.py - the anchor, the selection of the cells,
-        # the supersession and the fail-safe of the orchestrator - and
-        # tests/ci/test_lcov_to_cobertura.py. The orchestrator tests read the git
-        # history of this checkout: the full fetch above is what they need.
+        # the supersession and the fail-safe of the orchestrator;
+        # tests/ci/test_resolve_cells.py (the matrix resolver); and
+        # tests/ci/test_lcov_to_cobertura.py (the coverage converter). The
+        # orchestrator tests read the git history of this checkout: the full
+        # fetch above is what they need.
         shell: bash
         run: |
           set -euo pipefail
@@ -247,15 +249,15 @@ jobs:
             push)
               # Push on the main lines (the trigger is branches: [devel, master])
               # runs the orchestrated change-addressed gate: diff against the
-              # nearest successful run of the base branch (origin/devel,
-              # fallback origin/master). A feature-branch push does not fire
+              # nearest successful run of the base branch (origin/master,
+              # fallback origin/devel). A feature-branch push does not fire
               # this workflow: the branch is covered by its pull_request gate,
               # or is gated on demand via repository_dispatch.
               echo "==> push: orchestrator on $GITHUB_REF"
               # Base branch for the diff anchor: prefer origin/master (the main
               # line whose successful runs are in the ancestry of most feature
               # branches); the orchestrator falls back to origin/devel and then
-              # to the full gate.
+              # to the fail-safe: the gate plus the `full` profile.
               BASE_REF="${BASE_REF:-origin/master}"
               ORCH=$(tests/ci/orchestrate.py --repo "${{ github.repository }}" \
                 --workflow-id "ci-dispatch.yml" \
@@ -325,7 +327,9 @@ jobs:
           esac
           # Build the matrix rows: [{cell, runs-on, scope}] resolved from the registry.
           # A literal "[]" (orchestrator skip) is passed through so the run job
-          # is skipped instead of resolve-cells failing on an unknown id.
+          # is skipped; any other selection without a cell is refused by
+          # resolve-cells.py, so a failed orchestrator never ends in a green
+          # run with no cell.
           if [ "$CELLS" = "[]" ]; then
             JSON="[]"
           else

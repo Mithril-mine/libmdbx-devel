@@ -102,7 +102,8 @@ remains only as the SourceCraft cube runner.
   CRT assert popups in the test binaries.
 - **Orchestrator** — `.github/workflows/ci-dispatch.yml`: `push` (devel/master) → the
   orchestrated change-addressed gate (diff vs the nearest successful base run anchored by
-  temporary `ci-ok-*` tags; no successful anchor in ancestry → full gate); `pull_request`
+  temporary `ci-ok-*` tags; no successful anchor in ancestry → the fail-safe, the gate
+  plus `full`); `pull_request`
   (unfiltered: the gate follows the PR whatever its current base,
   [#492](https://github.com/Mithril-mine/libmdbx-devel/issues/492)) → the orchestrated gate
   on the PR head; `workflow_dispatch` → `profile`|`cell` + `ref`; `repository_dispatch`
@@ -111,7 +112,8 @@ remains only as the SourceCraft cube runner.
   `repository_dispatch`. Nightly `full` runs belong to the
   per-platform workflows (`ci-linux`/`ci-windows`/`ci-macos`/`ci-android`), not to the
   dispatcher.
-  `resolve` job reads the registry from the requested ref and fails fast on unknown ids.
+  `resolve` job reads the registry from the requested ref and fails fast on unknown ids
+  and on an empty selection.
   **Supersede & preservation** — `tests/ci/orchestrate.py` is the sole owner of run
   cancellation (there is deliberately no native `concurrency` group, which would blindly
   cancel on every event); the full requirement list lives in
@@ -136,7 +138,7 @@ remains only as the SourceCraft cube runner.
   |---|---|---|
   | `push-quick` | 14 | every push (devel/master) / PR gate baseline |
   | `win-gate` | 9 | added on common-code changes (Windows axis matrix, full scope nightly) |
-  | `full` | 25 | fallback when no successful base anchor exists in ancestry |
+  | `full` | 25 | with the change-addressed gate, the fail-safe of the orchestrator; on-demand dispatch |
   | `coverage` | 3 | coverage-export cells |
   | `linux-locking` | 8 | MDBX_LOCKING flavors (SYSV/1988/2001/2008 x gcc/clang, Linux-only — fixed on Windows) |
   | `win-arm64` | 24 | native ARM64-Windows cells |

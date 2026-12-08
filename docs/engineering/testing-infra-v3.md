@@ -57,7 +57,11 @@
   that touches no common prefix preserves the superseded run in flight and spawns
   only the complement
   ([#224](https://github.com/Mithril-mine/libmdbx-devel/issues/224)). Branch names are
-  normalized before the Actions API call.
+  normalized before the Actions API call. A run without an anchor, or one that failed
+  inside the orchestrator, selects the fail-safe — the change-addressed gate plus `full`
+  ([#722](https://github.com/Mithril-mine/libmdbx-devel/issues/722)) — so it never checks
+  less than an ordinary push; the matrix resolver refuses a selection without a cell, so
+  a failed orchestrator fails the `resolve` job instead of running nothing.
 - **Runner** — `.github/workflows/ci-run.yml` (`workflow_call`): exactly one registry
   cell per call, scope `fast`|`fast+hygiene`|`full`, per-cell env/cmake/ctest
   semantics (build-only, emulator, NDK), the `nightly` input (the platform schedules
@@ -74,7 +78,7 @@
 |---|---|---|
 | `push-quick` | 14 | every push (devel/master) / PR gate baseline |
 | `win-gate` | 9 | added on common-code changes (Windows axis matrix) |
-| `full` | 25 | fallback when no successful base anchor exists in ancestry |
+| `full` | 25 | with the change-addressed gate, the fail-safe of the orchestrator; on-demand dispatch |
 | `coverage` | 3 | weekly `ci-dispatch` schedule (Sunday, the codecov export) + on-demand dispatch |
 | `linux-locking` | 8 | `MDBX_LOCKING` flavors |
 | `win-arm64` | 24 | native ARM64-Windows cells |
@@ -115,9 +119,9 @@ even when a run happens to select a coverage cell.
   mirrored there.
 - Both run as the blocking `validate-config` job of every dispatch and locally via
   `make test-ci-config`, together with the Python tests of `tests/ci` — the
-  orchestrator (`test_orchestrate.py`, over the git history of the checkout) and
-  the coverage converter (`test_lcov_to_cobertura.py`): `python3 -m pytest tests/ci -q`.
-  pytest is required.
+  orchestrator (`test_orchestrate.py`, over the git history of the checkout), the
+  matrix resolver (`test_resolve_cells.py`) and the coverage converter
+  (`test_lcov_to_cobertura.py`): `python3 -m pytest tests/ci -q`. pytest is required.
 
 ## 4. Extending
 
