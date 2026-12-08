@@ -642,12 +642,16 @@ timeouts or budget logic — and the machinery itself is a living part of
 the suite: when a gap or a duplication becomes visible during the work,
 it is extended and refactored as part of that work, not postponed.
 
-- **Hygiene and handles** ([tests/support/env-guard.h++](support/env-guard.h++)):
+- **Hygiene and handles** ([tests/support/env-guard.h++](support/env-guard.h++),
+  [tests/support/lck-unwritable.h++](support/lck-unwritable.h++)):
   `env_files_guard` (the database-file cleanup on every exit path, §4),
   `env_handle_guard`/`txn_handle_guard` (the handle release before the
   files are deleted), `release()` for the successful closes that are part
   of the test's own assertions. Never hand-roll `mdbx_env_delete()` calls
-  or trailing closes.
+  or trailing closes. `mdbx_tst::lck_unwritable` for the chmod-induction
+  of the lck-less mode (saves and restores the lck file's mode; pair it
+  with the behavioral engagement check `mdbx_env_info_ex().mi_numreaders
+  == INT32_MAX`, for root bypasses the file permissions).
 - **Descriptors, pipes, threads and children**
   ([tests/support/fd-guard.h++](support/fd-guard.h++),
   [tests/support/thread-guard.h++](support/thread-guard.h++),

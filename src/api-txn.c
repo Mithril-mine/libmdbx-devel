@@ -767,6 +767,12 @@ int mdbx_txn_amend(MDBX_txn *rtxn, MDBX_txn **ptxn, MDBX_txn_flags_t flags, void
   if (unlikely(rc != MDBX_SUCCESS))
     return LOG_IFERR(rc);
 
+  /* a read-only environment has no basal transaction to amend into, refuse
+   * before the park and the lock, as mdbx_txn_lock() does (issue
+   * <https://github.com/Mithril-mine/libmdbx-devel/issues/694>) */
+  if (unlikely(env->flags & MDBX_RDONLY))
+    return LOG_IFERR(MDBX_EACCESS);
+
   if (unlikely((rtxn->flags & txn_ro_flat) == 0))
     return LOG_IFERR(MDBX_BAD_TXN);
 

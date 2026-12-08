@@ -43,6 +43,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/lck-unwritable.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
@@ -63,31 +64,8 @@ namespace {
 const char *const kDb = "lck-less.mdbx";
 const std::string kLck = std::string(kDb) + MDBX_LOCK_SUFFIX;
 
-/* RAII for the chmod-induction: makes the lck-file unwritable (0444) and
- * restores the saved mode on every exit path. A leaked unwritable lck would
- * poison the subsequent tests and their cleanup. Note the files-cleanup
- * itself (env_files_guard via mdbx_env_delete) does not need the file's
- * write permission - unlink() depends on the directory's - the restoration
- * keeps the leftovers harmless anyway. */
-class lck_unwritable {
-  std::string path;
-  mode_t saved = 0;
-
-public:
-  explicit lck_unwritable(const std::string &lck_path) : path(lck_path) {
-    struct stat st;
-    if (::stat(lck_path.c_str(), &st) == 0)
-      saved = st.st_mode & 07777u;
-    if (::chmod(lck_path.c_str(), 0444) != 0)
-      saved = 0 /* nothing was induced, nothing to restore */;
-  }
-  ~lck_unwritable() {
-    if (saved)
-      ::chmod(path.c_str(), saved);
-  }
-  lck_unwritable(const lck_unwritable &) = delete;
-  lck_unwritable &operator=(const lck_unwritable &) = delete;
-};
+/* The chmod-induction is the shared mdbx_tst::lck_unwritable RAII
+ * (tests/support/lck-unwritable.h++). */
 
 void make_db_with_data() {
   MDBX_env *env = nullptr;
@@ -144,7 +122,7 @@ TEST(lck_less, rdonly_exclusive_refuses_rw_and_park) {
 
   MDBX_env *env = nullptr;
   {
-    const lck_unwritable induction(kLck);
+    const mdbx_tst::lck_unwritable induction(kLck);
     ASSERT_FALSE(open_lckless_ro_exclusive(&env)) << "the lck-less mode was not reached";
     ASSERT_NE(env, nullptr);
     const env_handle_guard env_owner(&env);
@@ -181,7 +159,7 @@ TEST(lck_less, read_txn_works) {
 
   MDBX_env *env = nullptr;
   {
-    const lck_unwritable induction(kLck);
+    const mdbx_tst::lck_unwritable induction(kLck);
     ASSERT_FALSE(open_lckless_ro_exclusive(&env)) << "the lck-less mode was not reached";
     ASSERT_NE(env, nullptr);
     const env_handle_guard env_owner(&env);
@@ -218,7 +196,7 @@ TEST(lck_less, plain_rdonly_refused_on_writable_fs) {
   make_db_with_data();
 
   {
-    const lck_unwritable induction(kLck);
+    const mdbx_tst::lck_unwritable induction(kLck);
     MDBX_env *env = nullptr;
     ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
     const env_handle_guard env_owner(&env);
@@ -246,7 +224,7 @@ TEST(lck_less, permissions_restored_exclusive_rw_works) {
   make_db_with_data();
 
   {
-    const lck_unwritable induction(kLck);
+    const mdbx_tst::lck_unwritable induction(kLck);
     MDBX_env *env = nullptr;
     ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
     const env_handle_guard env_owner(&env);

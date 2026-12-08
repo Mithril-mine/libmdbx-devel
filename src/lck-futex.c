@@ -37,11 +37,7 @@
  * mints, or leaves it lck-less. Such an environment is read-only and has no
  * basal transaction; every path to the write-lock word refuses MDBX_RDONLY or
  * needs that transaction, and every path to the reader-table word needs the
- * lock-file mapping - but one: with MDBX_TXN_TRY, mdbx_txn_amend() takes the
- * word and then dereferences the absent transaction (without the flag the
- * park before the lock refuses first), a defect of the API that is the same
- * for every flavor and reaches every read-only environment (one with a lock
- * file needs no flag). The exclusive kind is refused MDBX_BUSY at the
+ * lock-file mapping. The exclusive kind is refused MDBX_BUSY at the
  * resurrect and stays drowned (a limit below).
  *
  * A held word is classified at the acquisition, in one place, by its
