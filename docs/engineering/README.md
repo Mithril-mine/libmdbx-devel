@@ -72,6 +72,8 @@ Author: Leonid Yuriev \<leo@yuriev.ru\>. Home site: <https://libmdbx.dqdkfa.ru>.
 
 | Document | Contents |
 | --- | --- |
+| [`roadmap.md`](roadmap.md) | Development roadmap: the four stages of the work, the near-term sequence, and what the roadmap does not decide (as of 2026-12-08) |
+| [`backlog.md`](backlog.md) | Operational backlog to the roadmap: the work toward v0.15.1 (the fixes in flight, the mandatory and the simple ones, the release checklist); then the test-environment transition, the stage-1 continuation, the owner's decision queue, tracker hygiene (as of 2026-12-08) |
 | [`structure.md`](structure.md) | Full file-by-file map of the repository, classification of `src/` modules into subsystems |
 | [`../ru/deep-dive/internals.md`](../ru/deep-dive/internals.md) | **How libmdbx works** (RU, published): functional architecture — subsystems, mechanisms, API entities and their interplay, top-down, without file/module binding; includes a reader Q&A section (big values vs GC, long readers vs DB growth, lazy-search cache, WAF) and a deep-dive part (LIFO, BigFoot, dupsort, DBI handles, bunch delete, range estimation, cursor tracking, nested txns, parking, on-the-fly resize, auto-compaction, defrag) |
 | [`../en/deep-dive/internals.md`](../en/deep-dive/internals.md) | The same document in English (EN translation of the RU original) |
