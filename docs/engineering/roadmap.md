@@ -57,7 +57,7 @@ transaction or an environment) and the API; the C++ wrappers need their own. The
 is measured at run time, each case is marked keep / change / ask, the owner decides the change and ask cases, then the table becomes documentation and the
 measuring programs become tests. The pointer-lifetime contract ([#388](https://github.com/Mithril-mine/libmdbx-devel/issues/388)) already follows this
 pattern. The cursor contract is the largest: a draft of 438 case lines stands on the `contract/cursor` branch, and the full operation matrix — 37 cursor operations
-against 30 starting states — is measured, with the mechanics described as states, eight laws and transition tables in
+against 30 starting states — is measured, with the mechanics described as states, nine laws and transition tables in
 [cursor-mechanics.md](cursor-mechanics.md) ([#665](https://github.com/Mithril-mine/libmdbx-devel/pull/665)). The keep / change / ask marks on the measured
 tables are still the owner's (`backlog.md`, §5). The contracts are the specification that the engine refactoring of stage 2 must preserve and the source of
 the internal interfaces of stage 3.

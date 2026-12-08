@@ -6,8 +6,9 @@
 > «law → derivation» (marked "by L-N"), «measured by CM-…» (the
 > `mechanics-measure` harness) or «@code» (verified against the source with
 > a `file:function` anchor). Sources pin: the anchors were verified on
-> master `4219fa63`; the cursor files `src/cursor*` have not changed since
-> `8ee9b26d` — valid (re-checked at every revision). Related: positioning rules R1–R5 and
+> master `7d39719cf` and re-verified at the change of the `MDBX_ALLDUPS` leg
+> ([#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688)); an anchor
+> is re-checked when its file changes. Related: positioning rules R1–R5 and
 > invariants PAIR-N6/N7, INV-CC4/CC5 —
 > [libmdbx-invariants.md](libmdbx-invariants.md) §5, §7 (cited here, not
 > duplicated); the state-byte zone contract — the header of
@@ -20,7 +21,9 @@
 > [#388](https://github.com/Mithril-mine/libmdbx-devel/issues/388)
 > (the returned-pair contract — the method exemplar),
 > [#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)
-> (bunch_delete).
+> (bunch_delete),
+> [#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688)
+> (a put seeks again after its own deletion — L-9).
 
 ## 1. Method
 
@@ -103,9 +106,8 @@ operations check differently — see §5.14.
 `z_inner_tail_deleted`, `z_eof_soft`) → eof (only `z_eof_hard`: CRUD
 forbidden, the position partially readable) → hollow (nothing to read).
 The admissibility and the outcome of every operation follow from the zone,
-not from separate checks. NB: the comment in the header of
-`src/cursor.h:37-43` ("filled — without `z_eof_soft`") contradicts its own
-`is_filled = flags < z_eof_hard` predicate ([#677](https://github.com/Mithril-mine/libmdbx-devel/issues/677)) — trust the predicate.
+not from separate checks. The header of `src/cursor.h` describes the same zones
+([#677](https://github.com/Mithril-mine/libmdbx-devel/issues/677)).
 
 **L-2 — EOF is logical, the position is physical.** eof-states do not erase
 the position: `z_eof_soft` — physically on the last record; `z_eof_hard` —
@@ -168,6 +170,33 @@ child's commit keeps the position acquired in the child and restores only
 the parent binding; the abort — and a failed child commit
 (`MDBX_TXN_ERROR`) — restores the snapshot wholesale (`cursor_eot`,
 @code `cursor-setup.c:255-261`).
+
+**L-9 — A put seeks again after its own deletion.** When a put deletes before
+inserting — the `MDBX_CURRENT` legs (several values under the key, or one value
+left in a sub-page or in a sub-tree when the size of the put value differs, a
+value too large for the node, a `MDBX_MULTIPLE` batch; @code
+`cursor-mut.c:34-70`: the current value alone, or the key's node with all its
+values), the `MDBX_ALLDUPS` leg (@code `cursor-mut.c:165-198`: the key's node
+with all its values) and the self-deletion of `mdbx_put()` with `MDBX_CURRENT`
+on a multi-valued key (@code `api-txn-data.c:307-315`, which leaves the seek to
+`cursor_put()`) — the key is sought again: the position the deletion left is not
+an insertion slot. After a delete the cursor is on the next record with
+`z_after_delete` or past the end of its leaf (L-3, L-6), and an insert there put
+a key that was the last of the table before its predecessor, or a key that was
+the last of its leaf into the leaf to its right, where a seek no longer found it
+([#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688)). The seek
+leaves the cursor between the neighbours — the slot an ordinary upsert uses. A
+failure of that seek is a failure scenario, outside the perimeter of §1; it is
+stated here from the code, as the exception, because the values are deleted
+already: the `MDBX_ALLDUPS` leg sets `MDBX_TXN_ERROR` at its failing return
+(@code `cursor-mut.c:188-198`), while the `MDBX_CURRENT` legs and the
+self-deletion of `mdbx_put()` return the error of the shared seek as it is
+(@code `cursor-mut.c:224-225`) — a bad page has spoiled the transaction where it
+arose (@code `page-get.c:510`), a leaf of a wrong type has not
+(`check_leaf_type`, @code `cursor-seek.c:165-169`). The difference between the
+legs is a known divergence, not a contract: whether the transaction is spoiled
+at the other two sites as well is an open decision of the owner. The
+`alldups-single-value-gh0688` unit pins the `MDBX_ALLDUPS` leg.
 
 ## 4. States observable through the API
 
@@ -248,7 +277,7 @@ anchor/measurement. The full measured matrices live in the
 | a single key, the value not found (GBR) | `NOTFOUND`, `H` (measured; the contract GBR-4/5 wording "no state is set" does not reproduce at the current pin) |
 | the pair/key not found (GB) | `NOTFOUND`, `H` |
 | a non-DUPSORT table | `MDBX_INCOMPATIBLE` (@code `cursor-seek.c:329-332`) |
-| `data==NULL` | `EINVAL` (@code `cursor-seek.c:327-329`) |
+| `data==NULL` | `EINVAL` (@code `cursor-seek.c:329-330`) |
 | `data>lmax` of a value (GBR) | `MDBX_BAD_VALSIZE` (@code `cursor-seek.c:221-224`) |
 
 ### 5.4 `FIRST`, `LAST`
@@ -265,7 +294,7 @@ anchor/measurement. The full measured matrices live in the
 |---|---|---|
 | `N` (`z_fresh`) | degenerates to FIRST (L-3); `NEXT_DUP` degenerates too (measured) | degenerates to LAST (L-3); `PREV_DUP` — the same |
 | `P`/`H` without `z_after_delete` | `ENODATA` (L-3) | `ENODATA` (L-3) |
-| `D` (a position exists, `z_after_delete`) | `SUCCESS` — returns the physically-next record (the L-3 swallow; `mdbx.h:6846-6849`) | a move backward from the position |
+| `D` (a position exists, `z_after_delete`) | `SUCCESS` — returns the physically-next record (the L-3 swallow; `mdbx.h:6977-6980`) | a move backward from the position |
 | `D0` (poor+after_delete) | `NOTFOUND` (the swallow on poor, L-3) | `NOTFOUND` |
 | `E`/`Xa`/`Xb`/`Xv` (eof) | `NOTFOUND` without moving (L-2) | `E`/`Xb`/`Xv`: PREV → the second-to-last / the same record; `Xa`: re-entry into the last one (L-2) |
 | `R` (±V*) | the next position along the axis: SUCCESS; the end of the axis → `NOTFOUND` + an eof state (L-2, L-4) | the previous position along the axis; from the first → `NOTFOUND` keeping the position |
@@ -310,7 +339,7 @@ when `data==NULL` (the LOWERBOUND semantics; otherwise it would be a
 `SUCCESS`, `R`. A match with the last record → `NOTFOUND` + **`Xb`**: the
 UB fixup runs a raw `outer_next` without `eof_hard_clear` — the service
 step is not equivalent to a user NEXT (the L-2 exception; @code
-`cursor-seek.c:485-493` vs `:418-423`; measured: `hit_last` → `Xb`). A
+`cursor-seek.c:506-514` vs `:434-437`; measured: `hit_last` → `Xb`). A
 **search past the end** (no pair > the given one at all) → `NOTFOUND` +
 the seek state by the anchor class — `Xa`/`Xb`/`Xv` as in 5.2 (measured:
 `miss_high` → `Xa`).
@@ -324,17 +353,17 @@ satisfying the bound; `NOTFOUND` — only when no key satisfies it at all.
 |---|---|---|---|
 | LESSER_THAN | `PREV_NODUP` | `PREV_NODUP` | `PREV_NODUP` |
 | LESSER_OR_EQUAL | stays | `PREV_NODUP` | `PREV_NODUP` |
-| EQUAL | stays | `NOTFOUND`; the cursor **stays `R` on the greater key** (@code `cursor-seek.c:516-517`) | `NOTFOUND` |
+| EQUAL | stays | `NOTFOUND`; the cursor **stays `R` on the greater key** (@code `cursor-seek.c:537-538`) | `NOTFOUND` |
 | GREATER_OR_EQUAL | stays | stays (SUCCESS) | stays |
 | GREATER_THAN | `NEXT_NODUP` | stays (`SUCCESS`) | stays |
 
 On an **empty** table: `EQUAL`/`GREATER_OR_EQUAL`/`GREATER_THAN` →
 `NOTFOUND` always; `LESSER_THAN`/`LESSER_OR_EQUAL` → `NOTFOUND` from `N`
 (the degeneration), `ENODATA` from a stale poor (@code
-`cursor-seek.c:514-517` + `cursor-nav.c:169-170`). An exact GREATER_THAN
-hit on the last record → `NEXT_NODUP` past the end → `NOTFOUND` + `Xb` (a
-raw step, the L-2 exception; @code `:512-513`); a seek miss past the end →
-the seek state by the anchor class (measured: `miss_high` → `Xa`).
+`cursor-seek.c:535-538` + `cursor-nav.c:169-170`). An exact GREATER_THAN
+hit on the last record → `NEXT_NODUP` past the end → `NOTFOUND` + `Xb` (a raw
+step, the L-2 exception; @code `cursor-seek.c:533-534`); a seek miss past the
+end → the seek state by the anchor class (measured: `miss_high` → `Xa`).
 
 ### 5.10 `TO_EXACT_KEY_VALUE_*` (DUPSORT; the key must match exactly)
 
@@ -344,7 +373,7 @@ The `SET_KEY` must hit exactly; then the inner value seek:
 |---|---|---|---|---|---|
 | the exact value | `inner_prev` | stays | stays | stays | `inner_next` |
 | inexact (a greater value exists) | `inner_prev` | `inner_prev` | `NOTFOUND`+Vx | stays | stays |
-| past the dupset tail | `inner_prev` | `inner_prev` | `NOTFOUND`+Vx | `NOTFOUND`; the inner past-the-tail (ki per the miss path — `numkeys` or `numkeys−1`, @code `cursor-seek.c:538-556`) | `NOTFOUND`; the inner past-the-tail (the same) |
+| past the dupset tail | `inner_prev` | `inner_prev` | `NOTFOUND`+Vx | `NOTFOUND`; the inner past-the-tail (ki per the miss path — `numkeys` or `numkeys−1`, @code `cursor-seek.c:559-577`) | `NOTFOUND`; the inner past-the-tail (the same) |
 
 A lonely key (no dupset): a pure comparison of the current value without
 movement. An `EQUAL` miss normalizes the inner cursor to the single
@@ -370,19 +399,19 @@ past-end-miss cells — by the anchor class, as in 5.2 (`Xa`/`Xb`/`Xv`).
 | Situation | Outcome |
 |---|---|
 | inserting a new key (UPSERT/NOOVERWRITE/APPEND) | `SUCCESS`, `R` on the inserted record; `z_after_delete` cleared; APPEND requires a key ≥ the current last one (a smaller one → `EKEYMISMATCH`), the position is prepared at `ki==numkeys` (L-6) |
-| APPEND with a key **equal** to the last one | `SUCCESS`, an **in-place update** (@code `cursor-mut.c:131-143` — `cmp==0 → exact`; measured); the state `E` (the last record with a readable-eof mark) |
+| APPEND with a key **equal** to the last one | `SUCCESS`, an **in-place update** (@code `cursor-mut.c:130-142` — `cmp==0 → exact`; measured); the state `E` (the last record with a readable-eof mark) |
 | a replace of the same size (CURRENT/UPSERT) | `SUCCESS`, the position kept (L-5: a replace does not move) |
-| CURRENT with a different size / a DUPSORT value | a delete + an insert: as a delete, then as an insert (@code `cursor-mut.c:54-68`) |
+| CURRENT with a different size / a DUPSORT value | a delete + an insert: as a delete, then as an insert after a new seek (L-9; @code `cursor-mut.c:54-68`) |
 | CURRENT not on a record | the code from GET_CURRENT: `Xb` → replaces the last record on a key match, otherwise `EKEYMISMATCH`; `Xa` → `NOTFOUND`; `N`/`P`/`H` → `ENODATA` (@code `cursor-mut.c:27-32`) |
-| NOOVERWRITE on an existing key | `MDBX_KEYEXIST`, positioned on the existing record, `data` = the old value (@code `cursor-mut.c:157-161`; measured — the contract's "KEYEXIST vs EKEYMISMATCH" disagreement does not reproduce) |
-| APPENDDUP with a value ≤ an existing single one | `EKEYMISMATCH` (@code `cursor-mut.c:397-401`) |
-| RESERVE | `SUCCESS`, `data` receives a pointer to the reserved space; on DUPSORT/REVERSEDUP/INTEGERDUP/DUPFIXED tables → `INCOMPATIBLE` (@code `api-cursor.c:716-720`; measured) |
-| MULTIPLE | requires `MDBX_DUPFIXED` (otherwise `INCOMPATIBLE`); `data[1]` — the in/out counter; +RESERVE → `EINVAL`; a zero element size → `BAD_VALSIZE` (@code `cursor-mut.c:843-850`); with CURRENT requires a subcur → `EINVAL` (@code `:34-36`) |
-| ALLDUPS without CURRENT | legal: on a match — the whole dupset is deleted (`NOTFOUND` if positioned; `NO_ROOT` on an empty tree) and the single new value is inserted as the new dupset; on a plain table it works as an upsert-replace (measured) |
+| NOOVERWRITE on an existing key | `MDBX_KEYEXIST`, positioned on the existing record, `data` = the old value (@code `cursor-mut.c:156-160`; measured — the contract's "KEYEXIST vs EKEYMISMATCH" disagreement does not reproduce) |
+| APPENDDUP with a value below an existing single one | `EKEYMISMATCH` (@code `cursor-mut.c:423-427`); an equal one writes nothing — the equality is answered before the ordering check (@code `cursor-mut.c:216-221`) |
+| RESERVE | `SUCCESS`, `data` receives a pointer to the reserved space; on DUPSORT/REVERSEDUP/INTEGERDUP/DUPFIXED tables → `INCOMPATIBLE` (@code `api-cursor.c:701-705`; measured) |
+| MULTIPLE | requires `MDBX_DUPFIXED` (otherwise `INCOMPATIBLE`); `data[1]` — the in/out counter; +RESERVE → `EINVAL`; a zero element size → `BAD_VALSIZE` (@code `cursor-mut.c:870-877`); an empty batch → `SUCCESS`, nothing is written (@code `cursor-mut.c:81-82`) — without `MDBX_CURRENT`: with it the current values are deleted before that answer (@code `cursor-mut.c:37-41`); with CURRENT requires a subcur → `EINVAL` (@code `:34-36`) |
+| ALLDUPS without CURRENT | legal: on a match — a single value in a plain node equal to the put value writes nothing, and answers `MDBX_KEYEXIST` with `MDBX_NODUPDATA` (not with `MDBX_MULTIPLE`: the batch is written, its first element equal to the old value or not); any other state of the key — other values, or one value left in a sub-page or a sub-tree by a delete (@code `cursor-mut.c:997-1010`) — is replaced: the key's node is deleted with all its values, the key is sought again and the new value is inserted at the slot the seek gives (L-9), and `MDBX_NODUPDATA` answers `SUCCESS` there as well — nothing is left to conflict with; with `MDBX_APPENDDUP` the ordering check does not apply, the value set is replaced, an equal single value of a plain node writes nothing; with `MDBX_APPEND` the key must be the last of the table, as without `MDBX_ALLDUPS`: a key before the last is refused with `EKEYMISMATCH` before anything is deleted; on a plain table it works as an upsert-replace (@code `cursor-mut.c:95-144` for the append, `cursor-mut.c:165-198` for the branch; the `alldups-single-value-gh0688` unit pins every case of this row) |
 | an insert with a page split | the position on the inserted record (on the sister or with new ancestors — L-7) |
-| `key/data == NULL`, unknown flag bits | `EINVAL` (@code `api-cursor.c:699-704`) |
-| a key length outside `lmin..lmax` | `BAD_VALSIZE` unconditionally (unlike seek; @code `cursor-mut.c:862-863`) |
-| an error | `MDBX_TXN_ERROR`; the final state depends on the failure point (outside the perimeter, §1; @code `cursor-mut.c:832-840`) |
+| `key/data == NULL`, unknown flag bits | `EINVAL` (@code `api-cursor.c:684-689`) |
+| a key length outside `lmin..lmax` | `BAD_VALSIZE` unconditionally (unlike seek; @code `cursor-mut.c:888-889`) |
+| an error | `MDBX_TXN_ERROR`; the final state depends on the failure point (outside the perimeter, §1; @code `cursor-mut.c:859-867`) |
 
 ### 5.13 `mdbx_cursor_del` — post-states
 
@@ -390,13 +419,13 @@ past-end-miss cells — by the anchor class, as in 5.2 (`Xa`/`Xb`/`Xv`).
 |---|---|
 | deleting a record that has a successor | `SUCCESS`, `D` (L-3, L-5); the position is physically on the next record |
 | deleting the last record of a plain table | `SUCCESS`, `Xb` — past the end, PREV returns the former last one (L-6; measured) |
-| deleting the last **key** of a DUPSORT table with a multi-value on the new last one | `SUCCESS`; a foreign cursor past the end: the state **`Xv`** (`cursor_sibling_right` seats the outer half on the new last record, `inner_gone` resets the inner → GET_CURRENT=`ENODATA`); PREV restores the values (after `cursor_sibling_right`+`inner_gone`, @code `cursor-mut.c:1111-1121`); at the current pin measured for a cursor on the key itself: `Xb.Vs` (alldups) / `R.Vn` (a delete below) — a historical divergence from the contract (Xv) — see §10 |
+| deleting the last **key** of a DUPSORT table with a multi-value on the new last one | `SUCCESS`; a foreign cursor past the end: the state **`Xv`** (`cursor_sibling_right` seats the outer half on the new last record, `inner_gone` resets the inner → GET_CURRENT=`ENODATA`); PREV restores the values (after `cursor_sibling_right`+`inner_gone`, @code `cursor-mut.c:1138-1147`); at the current pin measured for a cursor on the key itself: `Xb.Vs` (alldups) / `R.Vn` (a delete below) — a historical divergence from the contract (Xv) — see §10 |
 | deleting the only record of a page → merge/rebalance | as above after the L-7 corrections; `D` or `Xb` |
 | a delete that emptied the table | `SUCCESS`, poor (the `D0` class); every cursor of the table poor+`z_after_delete` (L-7) |
 | DUPSORT: deleting a value of a multi-value | `R` on the next value; the cursors to the right get an inner `ki−1` |
 | DUPSORT: deleting the last value of a key | `Vt` (`z_inner_tail_deleted`); a repeated del — a `SUCCESS` no-op; GET_CURRENT moves on to the next key |
 | DUPSORT: `ALLDUPS` | as deleting the whole key |
-| a non-filled cursor | `ENODATA`; from eof-hard — one forward-step attempt, then `ENODATA` (@code `cursor-mut.c:925-930`) |
+| a non-filled cursor | `ENODATA`; from eof-hard — one forward-step attempt, then `ENODATA` (@code `cursor-mut.c:951-956`) |
 | the Vt state | a `SUCCESS` no-op |
 
 ### 5.14 Mass operations and "positioned"
@@ -407,17 +436,17 @@ position is valid" (`is_filled`).
 
 | Operation | The check | From H/Xa/Xb (a stack exists) | From N/P (no stack) | Start |
 |---|---|---|---|---|
-| `get_batch` | `is_eof` → `NOTFOUND`/`ENODATA` | `NOTFOUND` (every eof variant) | `ENODATA` | **from the current record inclusive** (@code `api-cursor.c:615-626`); `D` — from the next one; the end of the table → `MDBX_RESULT_TRUE`; only `NEXT`/`FIRST`; non-DUPSORT only |
+| `get_batch` | `is_eof` → `NOTFOUND`/`ENODATA` | `NOTFOUND` (every eof variant) | `ENODATA` | **from the current record inclusive** (@code `api-cursor.c:600-611`); `D` — from the next one; the end of the table → `MDBX_RESULT_TRUE`; only `NEXT`/`FIRST`; non-DUPSORT only |
 | `scroll` | `is_pointed` only (`ENODATA`) | **passes** — runs from the stale `ki` | `ENODATA` | `scroll(amount)` |
 | `delete_range` | `is_pointed` of begin and end (`ENODATA`) | **passes** | `ENODATA` | a cursor pair |
-| `bunch_delete` | `is_pointed` (except `DELETE_WHOLE` → always available, `[#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)`) | **passes**, but `DELETE_CURRENT_VALUE` from a non-filled → `ENODATA` (no deletion, @code `cursor-mut.c:925-930`) | `ENODATA` | see 5.15 |
+| `bunch_delete` | `is_pointed` (except `DELETE_WHOLE` → always available, `[#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)`) | **passes**, but `DELETE_CURRENT_VALUE` from a non-filled → `ENODATA` (no deletion, @code `cursor-mut.c:951-956`) | `ENODATA` | see 5.15 |
 | `estimate_move/distance` | `is_pointed` | passes (a clone) | `ENODATA` | a cursor clone |
 
 ### 5.15 `mdbx_cursor_bunch_delete` — 11 actions
 
 Preconditions: an RW transaction; `action>DELETE_WHOLE` → `EINVAL`; **not
 `is_pointed` and not `DELETE_WHOLE` → `ENODATA`** ([#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503), @code
-`api-cursor.c:767-773`). In checking builds the cursor must be filled plain
+`api-cursor.c:750-757`). In checking builds the cursor must be filled plain
 (without `z_after_delete`/eof/hollow/fresh bits) — otherwise the engine
 assert `cutoff_storey` fires (measured by a crash; N/D/E/Xb — all miss).
 `DELETE_WHOLE` is position-independent. The multival actions are DUPSORT
@@ -439,7 +468,7 @@ The measured matrix (plain and dup, 197 scenarios; honest affected counts):
 
 `AFTER_EXCLUDING` on the last record — affected=0, but the state still
 becomes `Xb`: the raw `outer_next` runs before the boundary check and
-moves past the last record (@code `api-cursor.c:887-893`; measured).
+moves past the last record (@code `api-cursor.c:821-827`; measured).
 
 ### 5.16 `mdbx_cursor_scan`, `mdbx_cursor_scan_from`
 
@@ -450,10 +479,10 @@ moves past the last record (@code `api-cursor.c:887-893`; measured).
 - The "axe" moves: raw `outer_next/prev` without `eof_hard_clear` (the L-2
   exception) — a scan exhaustion leaves **`Xb`** (CRUD blocked until a
   backward move), while a user `NEXT` loop stops in **`E`**
-  (@code `api-cursor.c:472,483` vs `cursor-seek.c:422-423`; the scan itself
+  (@code `api-cursor.c:473,492` vs `cursor-seek.c:437`; the scan itself
   is not covered by the harness — outside its phases).
 - The predicate return code: any code ≠ `RESULT_FALSE` stops the scan and
-  is returned unchanged (@code `api-cursor.c:469-471`).
+  is returned unchanged (@code `api-cursor.c:470-472`).
 - The SCAN outcome: `RESULT_TRUE` (found), `RESULT_FALSE` (not found/end),
   otherwise — a positioning error code or the user's one.
 
@@ -461,7 +490,7 @@ moves past the last record (@code `api-cursor.c:887-893`; measured).
 
 - `is_pointed` begin/last → otherwise `ENODATA`; the leftover cursors
   (processed ≥ amount) → poor (`be_poor`, `RESULT_TRUE`) (@code
-  `cursor-seek.c:858-889`).
+  `cursor-seek.c:879-910`).
 - A `last` that is part of the array is cloned — the caller's cursor state
   survives; `begin` is only a copy source.
 - `EINVAL`: both first+last NULL; `!array || size<1`; a NULL array item;
@@ -472,14 +501,14 @@ moves past the last record (@code `api-cursor.c:887-893`; measured).
 | Case | Outcome | |
 |---|---|---|
 | `copy` from an unbound (`U`) | `EINVAL` (@code `cursor-setup.c:536-539`; measured) | |
-| an unknown op in `get` | `EINVAL` (@code `cursor-seek.c:673-675`) | |
+| an unknown op in `get` | `EINVAL` (@code `cursor-seek.c:694-696`) | |
 | a cursor on FREE_DBI (GC) | binding is allowed in a read transaction (reading works — measured); in a write/nested one — `EACCESS` on bind; `put` in any read → `EACCESS`; `mdbx_put` on FREE_DBI → `BAD_DBI`; `drop(FREE_DBI)` → `EACCESS` (@code `api-cursor.c:30-31`) | |
 | `release_all_cursors_ex(unbind=true)` | every cursor of the txn and parents → drown+`ready4dispose` (reusable), counted; `unbind=false` — the memory freed (@code `api-cursor.c:243-286`) | |
 | a failed child commit | the cursors are restored from the shadows — as an abort (L-8; @code `cursor-setup.c:255-261`) | |
 | bind/renew/copy of a parent cursor while an active child uses it | `EINVAL` ("cursor is used by nested"; refused in `cursor_rebind`/`unbind` — @code `api-cursor.c:40-41, 106-108`; the contract LC-9/LC-17/LC-29) | |
 | `drop(del=true)` | the table handle is closed by the caller; the table's cursors → poor (see the "drop of a table" row, @code `table.c:186-187`), the handles are the caller's job (OUT-21) | |
 | OUSTED/park (read) | park — the cursors untouched; auto-unpark — the positions kept; OUSTED → a txn reset, the cursors → `U` (@code `txn-ro.c:425-427`) | |
-| `drop` of a table | every cursor of the table → poor; **fresh (`N`) stays fresh** (`z_fresh` survives `be_poor`) and still degenerates to FIRST/LAST (@code `table.c:188-191`) | |
+| `drop` of a table | every cursor of the table → poor; **fresh (`N`) stays fresh** (`z_fresh` survives `be_poor`) and still degenerates to FIRST/LAST (@code `table.c:184-187`) | |
 | `defrag` in the same transaction | every cursor of the table → poor (in the same txn; not `U` — @code `defrag.c:1293-1304`) | |
 
 ### 5.19 `get_batch` / `scan` / the rest — the outcome summary
@@ -522,8 +551,9 @@ list temporarily and must unregister on every exit (INV-CC4/CC5).
 - A nested transaction: the shadow snapshot is taken lazily — at the first
   touch of the DBI (`dbi_check`) — and copies all the fields of the outer
   and inner cursors; the live cursor switches to the nested transaction
-  (the parent cursor transparently works in the child — measured; the
-  wording of `mdbx.h:6221-6223, 6249-6251` diverges from the code — see §10 ask). The
+  (the parent cursor transparently works in the child — measured mc-11/12; the
+  wording of `mdbx.h` was brought into line,
+  [#671](https://github.com/Mithril-mine/libmdbx-devel/issues/671)). The
   child's commit: the position is kept, the binding returns from the
   shadow. The abort **and a failed commit** (`MDBX_TXN_ERROR`):
   `*cursor = *shadow` — a full restoration (@code
@@ -587,13 +617,11 @@ list temporarily and must unregister on every exit (INV-CC4/CC5).
 
 ## 10. Open questions ("ask") and historical divergences
 
-Every question is a discovered defect/mismatch, filed as a separate issue: [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) (the past-end trio), [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) (the bunch assert), [#671](https://github.com/Mithril-mine/libmdbx-devel/issues/671) (the mdbx.h wording), [#672](https://github.com/Mithril-mine/libmdbx-devel/issues/672) (APPEND KEYEXIST), [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) (the R3 tension of a GBR/TO_KEY_EQUAL miss). The section is last on purpose: when a question is resolved its row is removed without renumbering the other sections.
+Every question is a discovered defect/mismatch, filed as a separate issue: [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) (the past-end trio), [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) (the bunch assert), [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) (the R3 tension of a GBR/TO_KEY_EQUAL miss). The section is last on purpose: when a question is resolved its row is removed without renumbering the other sections.
 
 | ID | Question | The fact at the current pin | The owner's verdict |
 |---|---|---|---|
 | ask-1 — [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) | Unifying the past-end states `Xa`/`Xb`/`Xv` (the contract proposed a "change" — collapse into one) | all three exist at the current pin with distinct probe signatures (GCK/GC tell them apart); the paths are deterministic per the anchor class | ? |
-| ask-2 — [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) | `bunch_delete` from a non-filled/edge state: an engine assert (a checking build) instead of a return code | measured by a process crash (`cutoff_storey:387`); the API check covers only `is_pointed` ([#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)) | ? |
-| ask-3 — [#671](https://github.com/Mithril-mine/libmdbx-devel/issues/671) | The wording of `mdbx.h:6221-6223, 6249-6251` on parent cursors in a nested transaction diverges from the code (a transparent rebind via `dbi_check`) | the behaviour measured (mc-11/12) | ? |
+| ask-2 — [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) | `bunch_delete` from a non-filled/edge state: an engine assert (a checking build) instead of a return code | measured by a process crash (`cutoff_storey` at `tree-cutoff.c:385`); the API check covers only `is_pointed` ([#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)) | ? |
 | ask-5 — [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) | a TO_KEY_EQUAL/GBR miss leaves the cursor on a neighbouring greater record, and it stays readable (`GET_CURRENT`/`del`) — a tension with R3/R4 | measured: `NOTFOUND` + the position on the greater record (see 5.9/5.3) | ? |
 | closed (A4-NOOVERWRITE) | "KEYEXIST vs EKEYMISMATCH" for NOOVERWRITE | does not reproduce: NOOVERWRITE → `KEYEXIST` with `data`=the old value — confirms the contract's PUT-4 (@code+measured) | — |
-| ask-4 (A4-APPEND) — [#672](https://github.com/Mithril-mine/libmdbx-devel/issues/672) | a doc-vs-`mdbx.h` divergence: `mdbx.h:6803-6807` promises `KEYEXIST` for an unsorted APPEND, the code and `mdbx_put()` give `EKEYMISMATCH` (`cursor-mut.c:137-139`; the behaviour in 5.12 is stated correctly) | ? |

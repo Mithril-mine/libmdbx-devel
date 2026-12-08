@@ -24,6 +24,7 @@
 # given configuration carries entries it does not register - that is
 # expected, the gate above only fails on a MISSING entry.
 set(MDBX_TEST_TIMEOUTS
+  "alldups-single-value-gh0688=30"
   "api-contract-gh0319=690"
   "append-positioning-gh0066=30"
   "backlog-error-message-gh0096=30"
