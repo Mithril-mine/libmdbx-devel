@@ -750,8 +750,8 @@ checklist (tests)"):
 - [ ] the verification levels of §9.1 are reached that the change warrants;
 - [ ] every deviation met on the way is fixed and has left a trace; the
   task's analysis is with its result — the deviations with their class, the
-  lesson with its source, the outcome — a proposal or "nothing to change"
-  (§15);
+  lesson with its source, the outcome — the link of a filed proposal or
+  "nothing to change" (§15);
 - [ ] the PR is a draft until the work is complete and CI is green (§5);
 - [ ] the worktree, temporary branches and temporary files are removed.
 
@@ -824,11 +824,13 @@ is handled at two levels:
   silently dropped.
 - **Small, measurable, reversible, its own PR**: one rule per lesson, stating
   the expected effect, what it may worsen and the way to see both. A rule
-  change does not ride inside a fix: it goes as a draft PR to the owning
-  document — observation, wording, expected effect — and the owner decides; a
-  rejected proposal keeps its reason on record, a harmful change is reverted.
-  A change to the infrastructure agents share — memory, communication,
-  dispatch — is an experiment with a term and a rollback trigger.
+  change does not ride inside a fix: it is filed as a proposal (the next
+  group) and, once accepted, goes as a draft PR to the owning document —
+  observation, wording, expected effect; the owner decides twice, whether at
+  the triage and the wording in the pull request. A rejected proposal keeps
+  its reason on record, a harmful change is reverted. A change to the
+  infrastructure agents share — memory, communication, dispatch — is an
+  experiment with a term and a rollback trigger.
 - **Repetition questions the diagnosis**: a defect or deviation that recurs
   after a fix means the fix treated a symptom or the rule was wrong — the
   cause and the remedy are reconsidered, not counted. The same blocker or
@@ -841,6 +843,39 @@ is handled at two levels:
   and checklists are re-read against what it taught: what worked joins the
   standard, what failed becomes a warning.
 
+**Proposals — filed, triaged, implemented:**
+
+- **Filed, not reported**: a missing, ambiguous, wrong or ignored rule, and a
+  check that could enforce one, are proposed in an issue labelled
+  `rule-proposal` — one proposal per issue, filed the day it is found — and
+  the task goes on. A report to the owner has three separate parts: the
+  progress, the decisions the work waits for (each with a recommendation),
+  the links of the filed proposals. The content of a proposal has no place in
+  a report, a review or a chat: the owner does not collect proposals, and a
+  proposal that is not filed does not exist.
+- **The form**: the observation with its evidence (the incident, by links);
+  the class (*Knowledge before a rule*, above); the owning document; what is
+  proposed — a rule's wording, the check and where it runs (an assertion, a
+  lint, a CI gate), or a removal with the evidence that its reason is gone;
+  the expected effect, what it may worsen, the way to see both.
+- **One class — one proposal**: the open proposals are searched before
+  filing; a class met again joins its issue with the new evidence and is
+  triaged first; a rule ignored twice is replaced (above); a class left
+  unchanged is recorded in the store with its reason (§8.7), not opened
+  again.
+- **Triaged on a cadence, decided in bulk**: at every run of the background
+  round and at once when the owner asks; when no round has run for a week,
+  every report names the proposals awaiting a triage. The triage reads each
+  open proposal against the current rules, merges the duplicates and
+  prepares one table — the proposal, its class, a recommendation (a check, a
+  rule, a merge, a rejection, a deferral); the owner decides it at once, on
+  the issues or in one reply, and the triaging agent records the decisions.
+  A proposal is never closed as stale: it waits, and having waited two
+  rounds is named in every report.
+- **Implemented as accepted**: one draft PR per accepted proposal, closing
+  its issue — prepared by the next round or handed to an agent sooner; a
+  rejected one is closed with its reason on record.
+
 **Keeping the loop safe:**
 
 - **Health first**: a broken build, a red cell or a mechanical failure is
@@ -848,9 +883,10 @@ is handled at two levels:
   converge, the agent stops and asks the owner — it does not improve its way
   out of a failing approach.
 - **On a budget**: improvement gets a bounded share of the work — minutes per
-  lesson, one proposal per deviation — and stays visible: the PR body names
-  the lesson and what the rule change is expected to save. Self-improvement
-  that costs more than it saves is the defect it was meant to prevent.
+  lesson, one proposal per deviation — and stays visible: the PR body names the
+  lesson and links the proposal, which states what the change is expected to
+  save. Self-improvement that costs more than it saves is the defect it was
+  meant to prevent.
 - **Thresholds stop the work**: a budget ceiling or a health threshold is
   mechanical, belongs to the owner and does not depend on the system it
   stops. When one is exceeded, work stops for a diagnosis instead of adapting
@@ -859,14 +895,15 @@ is handled at two levels:
 - **Analysis after every task, for now**: until the owner ends this mode,
   every task ends with an analysis. The PR or issue carrying its result names
   the deviations met on the way, each with its class, the lesson with its
-  source, and the outcome — a rule-change proposal or an explicit "nothing to
-  change". The owner ends the mode when seven consecutive days, counted from
-  the day this section takes effect, pass without one significant omission and
-  without one reason to change a rule; a significant omission is a deviation
-  the rules should have prevented — one caught by the owner, a reviewer or CI
-  instead of its author, or one a missing or wrong rule allowed. From then on
-  the same analysis is a retrospective once every three days, carried by the
-  background round; the switch is an edit to this paragraph.
+  source, and the outcome — the link of a filed proposal, a record, or an
+  explicit "nothing to change". The owner ends the mode when seven consecutive
+  days, counted from the day this section takes effect, pass without one
+  significant omission and without one reason to change a rule; a significant
+  omission is a deviation the rules should have prevented — one caught by the
+  owner, a reviewer or CI instead of its author, or one a missing or wrong rule
+  allowed. From then on the same analysis is a retrospective once every three
+  days, carried by the background round; the switch is an edit to this
+  paragraph.
 
 ### The background round
 
@@ -879,17 +916,24 @@ order:
 1. **Drain into git** — the project knowledge that lives only in discussions,
    sessions and the store: comments, lemmas, records, then the knowledge
    export (§10). The task analyses since the previous round are collected with
-   their outcomes — a rule-change proposal or *nothing to change*.
+   their outcomes — a filed proposal or *nothing to change*.
 2. **Retrospect** — the deviations of the period by class: a class that
-   repeats gets one proposal in the report — a record, a check or a rule
-   change; a rule ignored twice is replaced; a rule without an incident is
-   proposed for removal.
-3. **Repair** — the stale references: links, identifiers, line references and
+   repeats gets one filed proposal — a record, a check or a rule change; a
+   rule ignored twice is replaced; a rule without an incident is proposed
+   for removal.
+3. **Triage the proposals** — every open `rule-proposal` issue (§15, the
+   proposals group): read against the current rules, merged with the
+   duplicates and the incidents met again since the previous round, the
+   table for the owner's decision; the decisions received since the
+   previous round are recorded on their issues and the accepted ones
+   prepared as draft PRs of their own.
+4. **Repair** — the stale references: links, identifiers, line references and
    lemma names that no longer resolve.
-4. **Document** — one slice of the known gaps (§10), chosen by evidence: where
+5. **Document** — one slice of the known gaps (§10), chosen by evidence: where
    the rework happened, what changed most, what the hot paths rely on.
-5. **Report** — in the round's draft PR: the links recorded by kind and level,
-   the repairs, the lessons with their outcomes, the tokens spent. Overhead is
+6. **Report** — in the round's draft PR: the links recorded by kind and level,
+   the repairs, the lessons with their outcomes, the proposals — open,
+   accepted, rejected, the oldest waiting — and the tokens spent. Overhead is
    measured, not estimated.
 
 The round is additive and reversible: records and links are added or merged,
