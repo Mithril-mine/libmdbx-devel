@@ -45,8 +45,8 @@
   `profile`/`cell` + `ref` for agents (a bare event falls back to `push-quick`). A
   feature branch without a PR gets no automatic gate — gate it on demand via
   `repository_dispatch`. The `validate-config` job blocks the whole dispatch on
-  registry inconsistency. Nightly ownership belongs to the per-platform workflows,
-  not to the dispatcher.
+  a registry inconsistency or a failing Python test of `tests/ci`. Nightly
+  ownership belongs to the per-platform workflows, not to the dispatcher.
 - **Orchestrator** — `tests/ci/orchestrate.py` (requirements:
   [ci-orchestrator-requirements.md](ci-orchestrator-requirements.md)), the sole owner of run cancellation
   (no native `concurrency` group by design): the diff anchor is the nearest
@@ -114,7 +114,10 @@ even when a run happens to select a coverage cell.
   axis derived from cell ids (`parse_axes`); additions to the id scheme must be
   mirrored there.
 - Both run as the blocking `validate-config` job of every dispatch and locally via
-  `make test-ci-config`.
+  `make test-ci-config`, together with the Python tests of `tests/ci` — the
+  orchestrator (`test_orchestrate.py`, over the git history of the checkout) and
+  the coverage converter (`test_lcov_to_cobertura.py`): `python3 -m pytest tests/ci -q`.
+  pytest is required.
 
 ## 4. Extending
 

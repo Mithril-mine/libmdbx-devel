@@ -89,6 +89,7 @@ version.c
 .vs/
 .vscode/
 __pycache__/
+.pytest_cache/
 *.zip
 mdbx_legacy_example
 mdbx_modern_example

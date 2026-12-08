@@ -213,7 +213,8 @@ touching anything.
 
 Every behavioral requirement carries a test in `tests/ci/test_orchestrate.py` (fake
 Actions-API harness over real git objects, per [testing-infra-v3.md](testing-infra-v3.md)
-§"Extending"). The rewrite keeps a 1:1 mapping of the pre-existing tests and adds
+§"Extending"); the `validate-config` job of every dispatch and `make test-ci-config` run
+them. The rewrite keeps a 1:1 mapping of the pre-existing tests and adds
 coverage for the previously untested policies: cancelled-twin neutrality, failed-twin
 rerun, fail-safe path, empty-token gate, base-candidate fallback, `cleanup_tags`
 placement, `--dry-run`, partial-cancel accounting, branch-tip lookup failure, multiple
