@@ -304,7 +304,8 @@ static void set_linebuf_append(FILE *out) {
  * a best-effort race against the dying holders. The open passes mode=0 -
  * "open existing, do not create": a database that the run has just cleaned
  * up is ENOENT and skipped silently, never re-created. Best-effort overall:
- * an outright open failure leaves the set to the next opener (issue #693). */
+ * an outright open failure leaves the set to the next opener
+ * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/693). */
 static void reclaim_semaphore_sets() {
   for (const auto &db : global::databases) {
     MDBX_env *env = nullptr;

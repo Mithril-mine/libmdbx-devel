@@ -180,7 +180,8 @@ bool testcase_smoke4fork::run() {
       /* The failfast drain: the resurrected child holds the database locks,
        * so the parent must take it down (and reap it) before closing its own
        * env - otherwise the close skips the drowning and the follow-up group
-       * SIGKILL orphans the semaphore set with no closer left (issue #693).
+       * SIGKILL orphans the semaphore set with no closer left
+       * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/693).
        * The child's own descendants exit immediately by the fork-bomb guard
        * above and hold nothing. */
       log_notice("fork[deep %d, pid %d]: termination requested, child %d killed", deep, current_pid, child);

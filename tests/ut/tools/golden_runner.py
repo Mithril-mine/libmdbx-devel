@@ -668,7 +668,8 @@ def build_cases(r: Runner):
                 ok = False
             if not data_ok:
                 ok = False
-                log("  load/stdin: loaded data mismatch (issue #50 regression)")
+                log("  load/stdin: loaded data mismatch "
+                    "(issue https://github.com/Mithril-mine/libmdbx-devel/issues/50 regression)")
                 r.print_diff(ref_norm, reloaded_norm)
             if ok:
                 r.passed += 1

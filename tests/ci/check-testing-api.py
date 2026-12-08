@@ -116,7 +116,9 @@ def check_sanctioned_includes():
                         continue  # not an include of the library sources
                     src_ref = "src/" + os.path.relpath(resolved, src_root).replace(os.sep, "/")
                     if src_ref not in allowed:
-                        problems.append("{}: unsanctioned direct inclusion of {} (issue #519)".format(unit_key, src_ref))
+                        problems.append("{}: unsanctioned direct inclusion of {} "
+                                        "(issue https://github.com/Mithril-mine/libmdbx-devel/issues/519)"
+                                        .format(unit_key, src_ref))
     return problems
 
 
@@ -206,7 +208,8 @@ def main():
     problems += check_sanctioned_includes()
     problems += check_merged_suites()
     if problems:
-        print("testing-API regulation violations (tests/AGENTS.md §8, issue #519):")
+        print("testing-API regulation violations "
+              "(tests/AGENTS.md §8, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519):")
         for item in problems:
             print("  - " + item)
         print("mirrors found in tests/api.h: " + (", ".join(mirrors) if mirrors else "(none)"))

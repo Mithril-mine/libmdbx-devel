@@ -131,7 +131,7 @@ TEST(ut_put_flags, cursor_reserve_variants) {
   }
 
   EXPECT_THROW((void)cursor.upsert_reserve("k3", size_t(MDBX_MAXDATASIZE) + 1), std::length_error)
-      << "an oversize reservation must be rejected as before PR #147";
+      << "an oversize reservation must be rejected as before PR https://github.com/Mithril-mine/libmdbx-devel/pull/147";
 
   txn.commit();
   env.close();

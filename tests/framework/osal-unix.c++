@@ -518,8 +518,10 @@ void osal_killall_actors(void) {
    * actor's close skips the drowning. The copy and fork.* workloads observe
    * the request at their own boundaries (a bounded copy pass, the fork's
    * waitpid loop); SIGKILL below remains for an actor that is stuck inside
-   * an operation or gone (issue #693). One absolute bound covers the whole
-   * drain - wait_actors_until() arms each poll with the true remainder.
+   * an operation or gone
+   * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/693).
+   * One absolute bound covers the whole drain - wait_actors_until() arms
+   * each poll with the true remainder.
    * The drain exists on the failfast path: when the overlord itself has been
    * signalled, its poll returns EINTR and the run is being torn down through
    * failure() anyway - with sigbreak set the polls return immediately and

@@ -257,6 +257,6 @@ TEST(distance_fulldepth_dupset_gh0453, distance_fulldepth_nested_dupset) {
   if (limit_rc == MDBX_SUCCESS && limit_distance == limit_want)
     SUCCEED() << "the limitation is resolved: exact full-depth distance inside a multi-page dupset";
   else
-    GTEST_SKIP() << "known limitation #453: distance " << limit_distance << " instead of " << limit_want << " (rc "
-                 << limit_rc << ")";
+    GTEST_SKIP() << "known limitation https://github.com/Mithril-mine/libmdbx-devel/issues/453: distance "
+                 << limit_distance << " instead of " << limit_want << " (rc " << limit_rc << ")";
 }

@@ -217,7 +217,8 @@ void run_crash_window(bool writemap, const char *kill_rule, unsigned kill_at, bo
   const int locking = mdbx_tst_config_locking_scheme();
   if (locking == MDBX_TST_LOCKING_POSIX1988 || locking == MDBX_TST_LOCKING_POSIX2001 ||
       locking == MDBX_TST_LOCKING_WIN32FILES) {
-    GTEST_SKIP() << "SKIPPED: the dead-owner recovery is unavailable with this locking mode (see #565)";
+    GTEST_SKIP() << "SKIPPED: the dead-owner recovery is unavailable with this locking mode "
+                    "(see https://github.com/Mithril-mine/libmdbx-devel/issues/565)";
   }
   /* The WRITEMAP fork-kill scenarios wedge the Valgrind-instrumented
    * process: after the victim's death the parent's recovery reopen spins
