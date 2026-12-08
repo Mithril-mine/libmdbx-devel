@@ -145,8 +145,8 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
     } else {
       /* The `const` qualifier is cast away when passing `key` to `cursor_seek`, which accepts a non-const `MDBX_val *`.
        * This is safe in practice for `MDBX_SET` since `cursor_seek` only writes `*key` back for ops `>= MDBX_SET_KEY`.
-       * Of cause, casting away `const` is fragile solution, but we accept this risk and postpone the fix until a deep
-       * refactoring of related functions. */
+       * Of course, casting away `const` is a fragile solution, but we accept this risk and postpone the fix until a
+       * deep refactoring of related functions. */
       csr_t csr = cursor_seek(mc, (MDBX_val *)key, &old_data, MDBX_SET);
       rc = csr.err;
       exact = csr.exact;
@@ -162,15 +162,42 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
         /* nested subtree of DUPSORT-database with the same key, nothing to update */
         return (flags & MDBX_NODUPDATA) ? MDBX_KEYEXIST : MDBX_SUCCESS;
       }
-      if (inner_pointed(mc)) {
-        if (unlikely(flags & MDBX_ALLDUPS)) {
-          rc = cursor_del(mc, MDBX_ALLDUPS);
-          if (unlikely(rc != MDBX_SUCCESS))
-            return rc;
-          flags -= MDBX_ALLDUPS;
-          cASSERT0(mc, mc->top + 1 == mc->tree->height);
-          rc = (mc->top >= 0) ? MDBX_NOTFOUND : MDBX_NO_ROOT;
-        } else if ((flags & (MDBX_RESERVE | MDBX_MULTIPLE)) == 0) {
+      if (unlikely(flags & MDBX_ALLDUPS) && mc->subcur) {
+        /* Replace all the values of the key with the new one. Only a DUPSORT table has the sub-cursor (§2 of
+         * docs/engineering/cursor-mechanics.md), so the mc->subcur guard confines this to where the flag acts. */
+        if (!inner_pointed(mc) && !(flags & MDBX_MULTIPLE) && unlikely(eq_fast(data, &old_data))) {
+          cASSERT1(mc, mc->clc->v.cmp(data, &old_data) == 0);
+          /* the same single value of a plain node, nothing to update */
+          return (flags & MDBX_NODUPDATA) ? MDBX_KEYEXIST : MDBX_SUCCESS;
+        }
+        /* The key's node is deleted with all its values and the key is sought again before the insert, as the
+         * MDBX_CURRENT path above does for a value too large for the node (the law L-9, З9 in the canonical text, of
+         * docs/engineering/cursor-mechanics.md §3: a put seeks again after its own deletion). An insert right after
+         * that deletion is wrong: a key last in the table went before its predecessor, and a key last on its leaf with
+         * a leaf to its right went into that leaf, where a seek no longer found it (the alldups-single-value-gh0688
+         * unit pins both). The seek is made here, not as a second search from the top: its MDBX_MULTIPLE bookkeeping
+         * zeroes the counter of the batch already counted. */
+        rc = cursor_del(mc, MDBX_ALLDUPS);
+        if (unlikely(rc != MDBX_SUCCESS))
+          return rc;
+        flags -= MDBX_ALLDUPS;
+        /* the seek ends between the neighbours, or the table is empty now and its root is written anew below; key is
+         * cast as by the seek above, for the reason given there */
+        rc = (mc->tree->height == 0) ? MDBX_NO_ROOT : cursor_seek(mc, (MDBX_val *)key, nullptr, MDBX_SET).err;
+        cASSERT0(mc, rc == MDBX_NO_ROOT || rc == MDBX_NOTFOUND);
+        if (unlikely(rc != MDBX_NO_ROOT && rc != MDBX_NOTFOUND)) {
+          /* a key found again after its deletion is impossible: without the assertion it must not pass for a put
+           * that succeeded and wrote nothing. The values are deleted already, so no failure here may leave the
+           * transaction committable, as dupsort_error below does */
+          if (unlikely(rc == MDBX_SUCCESS)) {
+            ERROR("%s", "The key is found again after its deletion, before the insert of its new value.");
+            rc = MDBX_PROBLEM;
+          }
+          mc->txn->flags |= MDBX_TXN_ERROR;
+          return rc;
+        }
+      } else if (inner_pointed(mc)) {
+        if ((flags & (MDBX_RESERVE | MDBX_MULTIPLE)) == 0) {
           old_data = *data;
           csr_t csr = cursor_seek(&mc->subcur->cursor, &old_data, nullptr, MDBX_SET_RANGE);
           if (unlikely(csr.exact)) {
@@ -195,7 +222,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
         cASSERT1(mc, mc->clc->v.cmp(data, &old_data) != 0);
       }
     } else if (unlikely(rc != MDBX_NOTFOUND))
-      return rc;
+      return rc; /* the transaction is not spoiled here after a CURRENT leg's deletion, unlike the ALLDUPS leg (L-9) */
   }
 
   mc->flags &= ~z_after_delete;

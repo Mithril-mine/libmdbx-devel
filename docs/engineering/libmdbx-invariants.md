@@ -185,7 +185,7 @@ S2/S3/S4/S6/S7/S11/S14 (B+tree↔CoW↔GC↔Txn↔Cursor↔Overflow↔WAF) —
 | ID | Инвариант |
 |----|-----------|
 | L7 | Зоны Z0–Z3 младшего байта flags: fastpath/slowpath одним сравнением; знак combo_state ⇔ poor/pointed (STATIC_ASSERT) |
-| PAIR-N4 | Вложенный курсор всегда имеет `subcur == nullptr`; гейт `!m3->subcur` в cursor-mut.c:1122 несущий |
+| PAIR-N4 | Вложенный курсор всегда имеет `subcur == nullptr`; гейт `!m3->subcur` в cursor-mut.c:1148 несущий |
 | PAIR-N5 | `F_ISSET` — ALL-bits: advance-ветка `cursor_del` недостижима для не-filled outer-состояний |
 | INV-CC4/CC5 | Каждая явная регистрация временного курсора в `txn->cursors[dbi]` обязана париться на каждом выходе (23 сайта проверены; единственное нарушение — cursor-put-current-dangling-registration, исправлен) |
 | INV-CB1..CB6 | Границы роста sub-page (subpage_limit ≤ leaf_nodemax−NODESIZE); dupfix size bound; «отравленный» txn содержит курсоры; clc pin discipline; двойная кодировка past-end; full-collapse навигация |

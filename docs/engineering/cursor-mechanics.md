@@ -5,11 +5,13 @@
 > Формат утверждений: «закон → вывод» (помечено «по ЗN»), «измерено CM-…»
 > (измеритель `mechanics-measure`) либо «@код» (проверено по исходнику с
 > якорем `файл:функция`). Пин исходников: якоря сверены на master
-> `4219fa63`; курсорные `src/cursor*` не менялись с `8ee9b26d` — валидны
-> (проверено при каждой ревизии). Смежные документы: правила R1–R5 и инварианты
-> PAIR-N6/N7, INV-CC4/CC5 — [libmdbx-invariants.md](libmdbx-invariants.md)
-> §5, §7 (цитируются, не дублируются); зонный контракт байта состояния —
-> шапка [src/cursor.h](../../src/cursor.h). Родственные issues:
+> `7d39719cf` и сверены заново при изменении ветки `MDBX_ALLDUPS` — исправление
+> ([#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688)); якорь
+> сверяется заново, когда меняется его файл. Смежные документы: правила R1–R5
+> и инварианты PAIR-N6/N7, INV-CC4/CC5 —
+> [libmdbx-invariants.md](libmdbx-invariants.md) §5, §7 (цитируются, не
+> дублируются); зонный контракт байта состояния — шапка
+> [src/cursor.h](../../src/cursor.h). Родственные issues:
 > [#301](https://github.com/Mithril-mine/libmdbx-devel/issues/301),
 > [#304](https://github.com/Mithril-mine/libmdbx-devel/issues/304),
 > [#305](https://github.com/Mithril-mine/libmdbx-devel/issues/305),
@@ -18,7 +20,9 @@
 > [#388](https://github.com/Mithril-mine/libmdbx-devel/issues/388)
 > (контракт returned-pair — образец метода),
 > [#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)
-> (bunch_delete).
+> (bunch_delete),
+> [#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688)
+> (put ищет ключ заново после собственного удаления — З9).
 
 ## 1. Метод
 
@@ -168,6 +172,32 @@ eof-состояние.
 восстанавливает снимок целиком (`cursor_eot`, @код
 `cursor-setup.c:255-261`).
 
+**З9 — После собственного удаления put ищет ключ заново.** Когда put перед
+вставкой удаляет — ветки `MDBX_CURRENT` (несколько значений под ключом; или одно
+значение, оставшееся в sub-page или в sub-tree, при другом размере нового
+значения; значение, не влезающее в узел; пачка `MDBX_MULTIPLE`; @код
+`cursor-mut.c:34-70`: только текущее значение либо узел ключа со всеми его
+значениями), ветка `MDBX_ALLDUPS` (@код `cursor-mut.c:165-198`: узел ключа со
+всеми его значениями) и самостоятельное удаление в `mdbx_put()` с `MDBX_CURRENT`
+на многозначном ключе (@код `api-txn-data.c:307-315`: поиск оставлен
+`cursor_put()`) — ключ ищется заново: позиция, оставленная удалением, не
+является местом вставки. После удаления курсор стоит на следующей записи с
+`z_after_delete` либо за концом своего листа (З3, З6), и вставка туда клала
+ключ, последний в таблице, перед предыдущей записью, а ключ, последний на листе,
+— в лист справа, где его больше не находил поиск
+([#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688)). Поиск
+оставляет курсор между соседями — то место, куда вставляет обычный upsert. Отказ
+этого поиска — отказный сценарий, он вне периметра §1; здесь он описан по коду,
+как исключение, потому что значения уже удалены: ветка `MDBX_ALLDUPS` ставит
+`MDBX_TXN_ERROR` у своего отказного возврата (@код `cursor-mut.c:188-198`), а
+ветки `MDBX_CURRENT` и самостоятельное удаление в `mdbx_put()` возвращают ошибку
+общего поиска как есть (@код `cursor-mut.c:224-225`): плохая страница уже
+испортила транзакцию там, где возникла (@код `page-get.c:510`), лист неверного
+типа — нет (`check_leaf_type`, @код `cursor-seek.c:165-169`). Различие между
+ветками — известное расхождение, а не контракт: портить ли транзакцию и в двух
+других местах — открытое решение владельца. Ветку `MDBX_ALLDUPS` закрепляет юнит
+`alldups-single-value-gh0688`.
+
 ## 4. Состояния, видимые через API
 
 Состояния определяются **пробой-сигнатурой** (раздел 1) — это их
@@ -248,7 +278,7 @@ eof-состояние.
 | ключ есть, значение не найдено (GBR): одиночный ключ | `NOTFOUND`, `H` (измерено; формулировка контракта GBR-4/5 «состояние не устанавливается» на текущем пине не воспроизводится) |
 | пара/ключ не найдены (GB) | `NOTFOUND`, `H` |
 | не-DUPSORT таблица | `MDBX_INCOMPATIBLE` (@код `cursor-seek.c:329-332`) |
-| `data==NULL` | `EINVAL` (@код `cursor-seek.c:327-329`) |
+| `data==NULL` | `EINVAL` (@код `cursor-seek.c:329-330`) |
 | `data>lmax` значения (GBR) | `MDBX_BAD_VALSIZE` (@код `cursor-seek.c:221-224`) |
 
 ### 5.4 `FIRST`, `LAST`
@@ -265,7 +295,7 @@ eof-состояние.
 |---|---|---|
 | `N` (`z_fresh`) | деградация в FIRST (З3); `NEXT_DUP` деградирует тоже (измерено) | деградация в LAST (З3); `PREV_DUP` — тоже |
 | `P`/`H` без `z_after_delete` | `ENODATA` (З3) | `ENODATA` (З3) |
-| `D` (есть позиция, `z_after_delete`) | `SUCCESS` — возвращает ту же физически-следующую запись (поглощение З3; `mdbx.h:6846-6849`) | ход назад от позиции |
+| `D` (есть позиция, `z_after_delete`) | `SUCCESS` — возвращает ту же физически-следующую запись (поглощение З3; `mdbx.h:6977-6980`) | ход назад от позиции |
 | `D0` (poor+after_delete) | `NOTFOUND` (поглощение на poor, З3) | `NOTFOUND` |
 | `E`/`Xa`/`Xb`/`Xv` (eof) | `NOTFOUND` без движения (З2) | `E`/`Xb`/`Xv`: PREV → предпоследняя / та же запись; `Xa`: ре-вход в последнюю (З2) |
 | `R` (±V*) | следующая позиция оси: SUCCESS; конец оси → `NOTFOUND` + eof-состояние (З2, З4) | предыдущая позиция оси; из первой → `NOTFOUND` с сохранением позиции |
@@ -315,7 +345,7 @@ LOWERBOUND; иначе был бы `BAD_VALSIZE`).
 `SUCCESS`, `R`. Совпадение с последней записью → `NOTFOUND` + **`Xb`**:
 фиксация UB делает сырой `outer_next` без `eof_hard_clear` — служебный шаг
 не эквивалентен пользовательскому NEXT (З2-исключение; @код
-`cursor-seek.c:485-493` против `:418-423`; измерено: `hit_last` → `Xb`).
+`cursor-seek.c:506-514` против `:434-437`; измерено: `hit_last` → `Xb`).
 **Поиск за концом** (нет пары > заданной вообще) → `NOTFOUND` + состояние
 seek-а по классу якоря — `Xa`/`Xb`/`Xv` как в 5.2 (измерено: `miss_high`
 → `Xa`).
@@ -330,17 +360,17 @@ seek-а по классу якоря — `Xa`/`Xb`/`Xv` как в 5.2 (изме�
 |---|---|---|---|
 | LESSER_THAN | `PREV_NODUP` | `PREV_NODUP` | `PREV_NODUP` |
 | LESSER_OR_EQUAL | стоит | `PREV_NODUP` | `PREV_NODUP` |
-| EQUAL | стоит | `NOTFOUND`; курсор **остаётся `R` на большем ключе** (@код `cursor-seek.c:516-517`) | `NOTFOUND` |
+| EQUAL | стоит | `NOTFOUND`; курсор **остаётся `R` на большем ключе** (@код `cursor-seek.c:537-538`) | `NOTFOUND` |
 | GREATER_OR_EQUAL | стоит | стоит (SUCCESS) | стоит |
 | GREATER_THAN | `NEXT_NODUP` | стоит (`SUCCESS`) | стоит |
 
 На **пустой** таблице: `EQUAL`/`GREATER_OR_EQUAL`/`GREATER_THAN` →
 `NOTFOUND` всегда; `LESSER_THAN`/`LESSER_OR_EQUAL` → `NOTFOUND` из `N`
-(деградация), `ENODATA` из stale-poor (@код `cursor-seek.c:514-517` +
+(деградация), `ENODATA` из stale-poor (@код `cursor-seek.c:535-538` +
 `cursor-nav.c:169-170`). Точное попадание GREATER_THAN в последнюю запись →
 `NEXT_NODUP` за конец → `NOTFOUND` + `Xb` (сырой шаг, З2-исключение;
-@код `:512-513`); seek-промах за концом → состояние seek-а по классу якоря
-(измерено: `miss_high` → `Xa`).
+@код `cursor-seek.c:533-534`); seek-промах за концом → состояние seek-а по
+классу якоря (измерено: `miss_high` → `Xa`).
 
 ### 5.10 `TO_EXACT_KEY_VALUE_*` (DUPSORT; ключ обязан совпасть точно)
 
@@ -350,7 +380,7 @@ seek-а по классу якоря — `Xa`/`Xb`/`Xv` как в 5.2 (изме�
 |---|---|---|---|---|---|
 | точное значение | `inner_prev` | стоит | стоит | стоит | `inner_next` |
 | неточное (есть большее значение) | `inner_prev` | `inner_prev` | `NOTFOUND`+Vx | стоит | стоит |
-| за хвостом дупсета | `inner_prev` | `inner_prev` | `NOTFOUND`+Vx | `NOTFOUND`; внутренний в past-the-tail (ki по пути промаха — `numkeys` или `numkeys−1`, @код `cursor-seek.c:538-556`) | `NOTFOUND`; внутренний в past-the-tail (там же) |
+| за хвостом дупсета | `inner_prev` | `inner_prev` | `NOTFOUND`+Vx | `NOTFOUND`; внутренний в past-the-tail (ki по пути промаха — `numkeys` или `numkeys−1`, @код `cursor-seek.c:559-577`) | `NOTFOUND`; внутренний в past-the-tail (там же) |
 
 Одинокий ключ (без дупсета): чистое сравнение текущего значения без
 движения. `EQUAL`-промах нормализует внутренний курсор в единое
@@ -373,26 +403,26 @@ past-the-tail: `ki==numkeys`, `z_eof_soft|z_eof_hard` (З6).
 Исключение: промахи `GREATER_*` на DUPSORT-мультиключе оставляют гибрид
 `Xb.Vx` — внешний за концом последнего ключа, внутренний в past-the-tail
 Vx; GET_CURRENT=`NOTFOUND` (через внутренний), GCK=внешний ключ
-(@код `cursor-seek.c:627-628,305-314`; измерено, 128 строк лога).
+(@код `cursor-seek.c:648-649,305-314`; измерено, 128 строк лога).
 
 ### 5.12 `mdbx_cursor_put` — постсостояния и флаги
 
 | Ситуация | Исход |
 |---|---|
 | вставка нового ключа (UPSERT/NOOVERWRITE/APPEND) | `SUCCESS`, `R` на вставленной записи; `z_after_delete` снят; APPEND требует ключ ≥ текущего последнего (меньший → `EKEYMISMATCH`), позиция готовится `ki==numkeys` (З6) |
-| APPEND с ключом **равным** последнему | `SUCCESS`, **update на месте** (@код `cursor-mut.c:131-143` — `cmp==0 → exact`; измерено); состояние `E` (последняя запись с eof-читаемостью) |
+| APPEND с ключом **равным** последнему | `SUCCESS`, **update на месте** (@код `cursor-mut.c:130-142` — `cmp==0 → exact`; измерено); состояние `E` (последняя запись с eof-читаемостью) |
 | replace того же размера (CURRENT/UPSERT) | `SUCCESS`, позиция сохранена (З5: replace не двигает) |
-| CURRENT с другим размером / DUPSORT-значением | удаление + вставка: как удаление, затем вставка (@код `cursor-mut.c:54-68`) |
+| CURRENT с другим размером / DUPSORT-значением | удаление + вставка: как удаление, затем вставка после нового поиска (З9; @код `cursor-mut.c:54-68`) |
 | CURRENT не на записи | код из GET_CURRENT: `Xb` → замещает последнюю запись при совпадении ключа, иначе `EKEYMISMATCH`; `Xa` → `NOTFOUND`; `N`/`P`/`H` → `ENODATA` (@код `cursor-mut.c:27-32`) |
-| NOOVERWRITE на существующем | `MDBX_KEYEXIST`, позиция на существующей записи, `data` = старое значение (@код `cursor-mut.c:157-161`; измерено — разногласие контракта «KEYEXIST vs EKEYMISMATCH» не подтверждается) |
-| APPENDDUP со значением ≤ существующего одиночного | `EKEYMISMATCH` (@код `cursor-mut.c:397-401`) |
-| RESERVE | `SUCCESS`, `data` получает указатель на зарезервированное место; на таблицах DUPSORT/REVERSEDUP/INTEGERDUP/DUPFIXED → `INCOMPATIBLE` (@код `api-cursor.c:716-720`; измерено) |
-| MULTIPLE | требует `MDBX_DUPFIXED` (иначе `INCOMPATIBLE`); `data[1]` — счётчик in/out; +RESERVE → `EINVAL`; нулевой размер элемента → `BAD_VALSIZE` (@код `cursor-mut.c:843-850`); с CURRENT требует subcur → `EINVAL` (@код `:34-36`) |
-| ALLDUPS без CURRENT | легален: при совпадении — удаление всего дупсета (`NOTFOUND`, если был позиционирован; `NO_ROOT` на пустой) и вставка одиночного значения как нового дупсета; на plain-таблице работает как upsert-replace (измерено) |
+| NOOVERWRITE на существующем | `MDBX_KEYEXIST`, позиция на существующей записи, `data` = старое значение (@код `cursor-mut.c:156-160`; измерено — разногласие контракта «KEYEXIST vs EKEYMISMATCH» не подтверждается) |
+| APPENDDUP со значением меньше существующего одиночного | `EKEYMISMATCH` (@код `cursor-mut.c:423-427`); равное значение ничего не пишет — равенство отвечается до проверки порядка (@код `cursor-mut.c:216-221`) |
+| RESERVE | `SUCCESS`, `data` получает указатель на зарезервированное место; на таблицах DUPSORT/REVERSEDUP/INTEGERDUP/DUPFIXED → `INCOMPATIBLE` (@код `api-cursor.c:701-705`; измерено) |
+| MULTIPLE | требует `MDBX_DUPFIXED` (иначе `INCOMPATIBLE`); `data[1]` — счётчик in/out; +RESERVE → `EINVAL`; нулевой размер элемента → `BAD_VALSIZE` (@код `cursor-mut.c:870-877`); пустая пачка → `SUCCESS`, ничего не пишется (@код `cursor-mut.c:81-82`) — без `MDBX_CURRENT`: с ним текущие значения удаляются до этого ответа (@код `cursor-mut.c:37-41`); с CURRENT требует subcur → `EINVAL` (@код `:34-36`) |
+| ALLDUPS без CURRENT | легален: при совпадении — одиночное значение в plain-узле, равное новому, ничего не пишет и отвечает `MDBX_KEYEXIST` с `MDBX_NODUPDATA` (кроме случая с `MDBX_MULTIPLE`: пачка пишется и тогда, когда её первый элемент равен старому значению); в любом другом состоянии ключа — другие значения либо одно значение, оставшееся удалениями в подстранице или в поддереве (@код `cursor-mut.c:997-1010`), — замещается: узел ключа удаляется вместе со всеми значениями, ключ ищется заново и новое значение вставляется в слот, который дал поиск (З9), и `MDBX_NODUPDATA` отвечает там `SUCCESS` — конфликтовать уже не с чем; с `MDBX_APPENDDUP` проверка порядка не действует: набор значений замещается, равное одиночное значение plain-узла ничего не пишет; с `MDBX_APPEND` ключ должен быть последним в таблице, как и без `MDBX_ALLDUPS`: ключ раньше последнего получает отказ `EKEYMISMATCH` до какого-либо удаления; на plain-таблице работает как upsert-replace (@код `cursor-mut.c:95-144` — ветка append, `cursor-mut.c:165-198` — сама ветка; юнит `alldups-single-value-gh0688` закрепляет каждый случай этой строки) |
 | вставка с расщеплением страницы | позиция на вставленной записи (на сестре либо с новыми предками — З7) |
-| `key/data == NULL`, неизвестные биты флагов | `EINVAL` (@код `api-cursor.c:699-704`) |
-| длина ключа вне `lmin..lmax` | `BAD_VALSIZE` безусловно (в отличие от seek; @код `cursor-mut.c:862-863`) |
-| ошибка | `MDBX_TXN_ERROR`; итоговое состояние зависит от точки отказа (вне периметра, §1; @код `cursor-mut.c:832-840`) |
+| `key/data == NULL`, неизвестные биты флагов | `EINVAL` (@код `api-cursor.c:684-689`) |
+| длина ключа вне `lmin..lmax` | `BAD_VALSIZE` безусловно (в отличие от seek; @код `cursor-mut.c:888-889`) |
+| ошибка | `MDBX_TXN_ERROR`; итоговое состояние зависит от точки отказа (вне периметра, §1; @код `cursor-mut.c:859-867`) |
 
 ### 5.13 `mdbx_cursor_del` — постсостояния
 
@@ -400,13 +430,13 @@ Vx; GET_CURRENT=`NOTFOUND` (через внутренний), GCK=внешний
 |---|---|
 | удаление записи с последующей | `SUCCESS`, `D` (З3, З5); позиция физически на следующей записи |
 | удаление последней записи plain-таблицы | `SUCCESS`, `Xb` — за концом, PREV возвращает бывшую последнюю (З6; измерено) |
-| удаление последнего **ключа** DUPSORT-таблицы с мультизначением на новом последнем | `SUCCESS`; чужой курсор за концом: состояние **`Xv`** (`cursor_sibling_right` садит внешнюю половину на новую последнюю запись, `inner_gone` сбрасывает внутреннюю → GET_CURRENT=`ENODATA`); PREV восстанавливает значения (после `cursor_sibling_right`+`inner_gone`, @код `cursor-mut.c:1111-1121`); на текущем пине измерено для курсора на самом ключе: `Xb.Vs` (alldups) / `R.Vn` (del ниже) — историческое расхождение с контрактом (Xv) — см. §10 |
+| удаление последнего **ключа** DUPSORT-таблицы с мультизначением на новом последнем | `SUCCESS`; чужой курсор за концом: состояние **`Xv`** (`cursor_sibling_right` садит внешнюю половину на новую последнюю запись, `inner_gone` сбрасывает внутреннюю → GET_CURRENT=`ENODATA`); PREV восстанавливает значения (после `cursor_sibling_right`+`inner_gone`, @код `cursor-mut.c:1138-1147`); на текущем пине измерено для курсора на самом ключе: `Xb.Vs` (alldups) / `R.Vn` (del ниже) — историческое расхождение с контрактом (Xv) — см. §10 |
 | удаление единственной записи страницы → merge/rebalance | как выше после коррекций З7; `D` или `Xb` |
 | удаление, опустошившее таблицу | `SUCCESS`, poor (`D0`-класс); все курсоры таблицы poor+`z_after_delete` (З7) |
 | DUPSORT: удаление значения из мультизначения | `R` на следующем значении; у стоящих правее inner `ki−1` |
 | DUPSORT: удаление последнего значения ключа | `Vt` (`z_inner_tail_deleted`); повторный del — `SUCCESS` no-op; GET_CURRENT уводит к следующему ключу |
 | DUPSORT: `ALLDUPS` | как удаление всего ключа |
-| не-заполненный курсор | `ENODATA`; из eof-hard — попытка шага вперёд, затем `ENODATA` (@код `cursor-mut.c:925-930`) |
+| не-заполненный курсор | `ENODATA`; из eof-hard — попытка шага вперёд, затем `ENODATA` (@код `cursor-mut.c:951-956`) |
 | Vt-состояние | `SUCCESS` no-op |
 
 ### 5.14 Массовые операции и «позиционированность»
@@ -417,17 +447,17 @@ Vx; GET_CURRENT=`NOTFOUND` (через внутренний), GCK=внешний
 
 | Операция | Проверка | Из H/Xa/Xb (есть стек) | Из N/P (нет стека) | Старт |
 |---|---|---|---|---|
-| `get_batch` | `is_eof` → `NOTFOUND`/`ENODATA` | `NOTFOUND` (все eof-варианты) | `ENODATA` | **с текущей записи включительно** (@код `api-cursor.c:615-626`); `D` — со следующей; конец таблицы → `MDBX_RESULT_TRUE`; только `NEXT`/`FIRST`; только не-DUPSORT |
+| `get_batch` | `is_eof` → `NOTFOUND`/`ENODATA` | `NOTFOUND` (все eof-варианты) | `ENODATA` | **с текущей записи включительно** (@код `api-cursor.c:600-611`); `D` — со следующей; конец таблицы → `MDBX_RESULT_TRUE`; только `NEXT`/`FIRST`; только не-DUPSORT |
 | `scroll` | только `is_pointed` (`ENODATA`) | **проходит** — идёт от несвежей `ki` | `ENODATA` | `scroll(amount)` |
 | `delete_range` | `is_pointed` begin и end (`ENODATA`) | **проходит** | `ENODATA` | пара курсоров |
-| `bunch_delete` | `is_pointed` (кроме `DELETE_WHOLE` → всегда доступна, `[#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)`) | **проходит**, но `DELETE_CURRENT_VALUE` из не-filled → `ENODATA` (без удаления, @код `cursor-mut.c:925-930`) | `ENODATA` | см. 5.15 |
+| `bunch_delete` | `is_pointed` (кроме `DELETE_WHOLE` → всегда доступна, `[#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)`) | **проходит**, но `DELETE_CURRENT_VALUE` из не-filled → `ENODATA` (без удаления, @код `cursor-mut.c:951-956`) | `ENODATA` | см. 5.15 |
 | `estimate_move/distance` | `is_pointed` | проходит (клон) | `ENODATA` | клон курсора |
 
 ### 5.15 `mdbx_cursor_bunch_delete` — 11 действий
 
 Предусловия: RW-транзакция; `action>DELETE_WHOLE` → `EINVAL`; **не
 `is_pointed` и не `DELETE_WHOLE` → `ENODATA`** ([#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503), @код
-`api-cursor.c:767-773`). В checking-сборках курсор обязан быть
+`api-cursor.c:750-757`). В checking-сборках курсор обязан быть
 заполненным plain (без `z_after_delete`/eof/hollow/fresh битов) — иначе
 ассерт движка `cutoff_storey` (измерено сбоем; N/D/E/Xb — все мимо).
 `DELETE_WHOLE` — позиционно-независима. Мультизначные действия — только
@@ -450,7 +480,7 @@ DUPSORT (на plain — исключены из матрицы; DUPSORT-треб
 
 `AFTER_EXCLUDING` на последней записи — affected=0, но состояние всё
 равно становится `Xb`: сырой `outer_next` выполняется до проверки
-границы и уводит за последнюю запись (@код `api-cursor.c:887-893`; измерено).
+границы и уводит за последнюю запись (@код `api-cursor.c:821-827`; измерено).
 
 ### 5.16 `mdbx_cursor_scan`, `mdbx_cursor_scan_from`
 
@@ -462,10 +492,10 @@ DUPSORT (на plain — исключены из матрицы; DUPSORT-треб
 - Ходы «топора»: сырые `outer_next/prev` без `eof_hard_clear` (З2-исключение)
   — исчерпание скана оставляет **`Xb`** (CRUD заблокирован до ходa назад),
   тогда как пользовательский цикл `NEXT` останавливается в **`E`**
-  (@код `api-cursor.c:472,483` против `cursor-seek.c:422-423`; сам scan
+  (@код `api-cursor.c:473,492` против `cursor-seek.c:437`; сам scan
   измерителем не покрывается — вне фаз харнесса).
 - Код возврата предиката: любой код ≠ `RESULT_FALSE` останавливает скан и
-  возвращается без изменений (@код `api-cursor.c:469-471`).
+  возвращается без изменений (@код `api-cursor.c:470-472`).
 - `SCAN`-итог: `RESULT_TRUE` (найдено), `RESULT_FALSE` (не найдено/конец),
   иначе — код ошибки позиционирования или пользовательский.
 
@@ -473,7 +503,7 @@ DUPSORT (на plain — исключены из матрицы; DUPSORT-треб
 
 - `is_pointed` begin/last → иначе `ENODATA`; остаточные курсоры
   (обработано ≥ amount) → poor (`be_poor`, `RESULT_TRUE`) (@код
-  `cursor-seek.c:858-889`).
+  `cursor-seek.c:879-910`).
 - `last`, входящий в массив, клонируется — состояние курсора вызывающего
   сохраняется; `begin` — только источник копии.
 - `EINVAL`: оба first+last NULL; `!array || size<1`; NULL-элемент массива;
@@ -484,14 +514,14 @@ DUPSORT (на plain — исключены из матрицы; DUPSORT-треб
 | Случай | Исход | |
 |---|---|---|
 | `copy` из непривязанного (`U`) | `EINVAL` (@код `cursor-setup.c:536-539`; измерено) | |
-| неизвестный op в `get` | `EINVAL` (@код `cursor-seek.c:673-675`) | |
+| неизвестный op в `get` | `EINVAL` (@код `cursor-seek.c:694-696`) | |
 | курсор на FREE_DBI (GC) | привязка разрешена в read-транзакции (чтение работает — измерено); в write/nested — `EACCESS` на bind; `put` в любой read → `EACCESS`; `mdbx_put` на FREE_DBI → `BAD_DBI`; `drop(FREE_DBI)` → `EACCESS` (@код `api-cursor.c:30-31`) | |
 | `release_all_cursors_ex(unbind=true)` | все курсоры txn и родителей → drown+`ready4dispose` (переиспользуемы), счётчик; `unbind=false` — освобождение памяти (@код `api-cursor.c:243-286`) | |
 | неудачный commit потомка | восстановление курсоров из теней — как abort (З8; @код `cursor-setup.c:255-261`) | |
 | bind/renew/copy родительского курсора, пока он используется активным потомком | `EINVAL` («cursor is used by nested»; @код `api-cursor.c:cursor_check`; контракт LC-9/LC-17/LC-29) | |
 | `drop(del=true)` | дескриптор таблицы закрывает вызывающий; курсоры таблицы → poor (см. строку «`drop` таблицы», @код `table.c:186-187`), ручки закрывает пользователь (OUT-21) | |
 | OUSTED/park (read) | park — курсоры не тронуты; auto-unpark — позиции сохранены; OUSTED → reset транзакции, курсоры → `U` (@код `txn-ro.c:425-427`) | |
-| `drop` таблицы | все курсоры таблицы → poor; **fresh (`N`) остаётся fresh** (`z_fresh` переживает `be_poor`) и деградирует в FIRST/LAST как раньше (@код `table.c:188-191`) | |
+| `drop` таблицы | все курсоры таблицы → poor; **fresh (`N`) остаётся fresh** (`z_fresh` переживает `be_poor`) и деградирует в FIRST/LAST как раньше (@код `table.c:184-187`) | |
 | `defrag` в своей транзакции | все курсоры таблицы → poor (в той же транзакции; не `U` — @код `defrag.c:1293-1304`) | |
 
 ### 5.19 `get_batch` / `scan` / прочие — сводка кодов
@@ -598,11 +628,11 @@ N/P (`ENODATA`) по eof-проверке, `scan` останавливается
 
 ## 10. Открытые вопросы («ask») и исторические расхождения
 
-Каждый вопрос — выявленный дефект/несоответствие, оформлен отдельным issue: [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) (past-end-трио), [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) (bunch-ассерт), [#671](https://github.com/Mithril-mine/libmdbx-devel/issues/671) (формулировка mdbx.h), [#672](https://github.com/Mithril-mine/libmdbx-devel/issues/672) (APPEND KEYEXIST), [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) (R3-натяжение промаха GBR/TO_KEY_EQUAL). Раздел — последний намеренно: при решении вопроса его строка удаляется без перенумерации остальных разделов.
+Каждый вопрос — выявленный дефект/несоответствие, оформлен отдельным issue: [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) (past-end-трио), [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) (bunch-ассерт), [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) (R3-натяжение промаха GBR/TO_KEY_EQUAL). Раздел — последний намеренно: при решении вопроса его строка удаляется без перенумерации остальных разделов.
 
 | ID | Вопрос | Факт на текущем пине | Вердикт владельца |
 |---|---|---|---|
 | ask-1 — [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) | Унификация past-end-состояний `Xa`/`Xb`/`Xv` (контракт предлагал «change» — свести к одному) | на текущем пине существуют все три с разными проба-сигнатурами (GCK/GC различают); пути детерминированы классом якоря | ? |
-| ask-2 — [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) | `bunch_delete` из не-заполненного/edge состояния: ассерт движка (checking-сборка) вместо кода возврата | измерено сбоем процесса (`cutoff_storey:387`); API-проверка покрывает только `is_pointed` ([#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)) | ? |
+| ask-2 — [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) | `bunch_delete` из не-заполненного/edge состояния: ассерт движка (checking-сборка) вместо кода возврата | измерено сбоем процесса (`cutoff_storey` — `tree-cutoff.c:385`); API-проверка покрывает только `is_pointed` ([#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)) | ? |
 | ask-5 — [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) | промах `TO_KEY_EQUAL`/GBR оставляет курсор на соседней большей записи, и она читается (`GET_CURRENT`/`del`) — натяжение с R3/R4 | измерено: `NOTFOUND` + позиция на большей записи (см. 5.9/5.3) | ? |
 | закрыто (A4-NOOVERWRITE) | «KEYEXIST vs EKEYMISMATCH» для NOOVERWRITE | не подтверждается: NOOVERWRITE → `KEYEXIST` с `data`=старое значение — подтверждает PUT-4 контракта (@код+измерено) | — |

@@ -196,9 +196,9 @@ TEST(upsert_alldups, all) {
   puts("}");
   PUTVAL("foo", "baa", MDBX_UPSERT | MDBX_ALLDUPS);
   DUMP();
-  // above code outputs nothing.
-  // all data associated with key has been deleted.
-  // Is it a bug? Or, am I misunderstanding how to use it?
+  // The above outputs one row, "(foo) = (baa)": MDBX_ALLDUPS replaces all the
+  // values of the key with the new one, as it does for a key that holds a
+  // single value (https://github.com/Mithril-mine/libmdbx-devel/issues/688).
 
   if ((rc = mdbx_txn_commit(txn))) {
     errmsg = "failed to mdbx_txn_commit: %s\n";

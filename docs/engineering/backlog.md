@@ -56,19 +56,21 @@ four issues below that are not in flight; and the backports (§2.5).
 
 **Ready — diagnosed and small**
 
-- [#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688) — **in progress since 2026-12-08**: a pull request is being prepared. `mdbx_cursor_put()` and `mdbx_put()` with `MDBX_ALLDUPS`
+- [#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688) — **in progress since 2026-12-08**: the pull request [#763](https://github.com/Mithril-mine/libmdbx-devel/pull/763) is open. `mdbx_cursor_put()` and `mdbx_put()` with `MDBX_ALLDUPS`
   (without `MDBX_CURRENT`) on a `MDBX_DUPSORT` table replace all the
   values of a key that has several and add a value to a key that has one; no error is returned. Measured by the reporter on Windows and
   Linux, in release and checking builds.
-  - *Cause*: in `cursor_put()` (`src/cursor-mut.c`) the `MDBX_ALLDUPS` branch runs only when the inner cursor has a position — a key with
-    several values; a single value sits in a plain node, so the other branch compares the data and inserts the new value next to the old one.
-  - *Direction*: in that branch, with `MDBX_ALLDUPS` set and the key present with one value, replace the value.
+  - *Cause*: in `cursor_put()` (`src/cursor-mut.c`) the `MDBX_ALLDUPS` branch ran only when the inner cursor had a position — a key with
+    several values; a single value sat in a plain node, so the other branch compared the data and inserted the new value next to the old one.
+  - *Direction*, as the pull request does it: one path for both shapes of an existing key — the node is deleted with all its values, the key is sought
+    again and the new value is inserted at the slot the seek gives. The seek is the part this entry did not know: an insert right after the deletion
+    misplaced a key that was the last of its leaf, on the several-values leg as well.
   - *Callers*: `mdbx_cursor_put()` and `mdbx_put()` reach it through `cursor_put_checklen()`; `mdbx_put()` handles `MDBX_ALLDUPS` itself
     only together with `MDBX_CURRENT` (`src/api-txn-data.c`); the C++ layer wraps both.
   - *Twins*: the same condition is on `stable` and `lts/0.13`, where the reporter measured the same result.
-  - *Contract*: `mdbx.h` — "replace all multi-values for given key with a new one"; [cursor-mechanics.md](cursor-mechanics.md) and the invariants table, whose rows [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) found
-    wrong on this point.
-  - *Pins*: a case of the issues corpus on a DUPSORT table with a single-value key, for the three calls of the issue.
+  - *Contract*: `mdbx.h` — "replace all values, single or multi, for given key with a new one"; §5.12 of [cursor-mechanics.md](cursor-mechanics.md), whose ALLDUPS row [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) found
+    wrong.
+  - *Pins*: the `alldups-single-value-gh0688` unit — the three calls of the issue on every edge of a leaf, and the flags and tables the change touches.
 - [#696](https://github.com/Mithril-mine/libmdbx-devel/issues/696) — when `mdbx_txn_amend()` starts the first write transaction of an environment handle, every later call on the returned
   transaction, `mdbx_txn_commit()` and `mdbx_txn_abort()` included, answers `MDBX_EBADSIGN`; the changes are lost and the write lock stays
   held until `mdbx_env_close()`. Measured by the reporter on Windows and Linux.
