@@ -139,7 +139,7 @@ remains only as the SourceCraft cube runner.
   | `full` | 25 | fallback when no successful base anchor exists in ancestry |
   | `coverage` | 3 | coverage-export cells |
   | `linux-locking` | 8 | MDBX_LOCKING flavors (SYSV/1988/2001/2008 x gcc/clang, Linux-only — fixed on Windows) |
-  | `win-arm64` | 24 | native ARM64-Windows cells |
+  | `win-arm64` | 24 | ARM64-Windows cells |
   | `android-emulator` | 1 | android emulator pilot |
   | `linux-nightly` | 12 | `ci-linux` schedule (+ the classic `make check` gate) |
   | `mac-nightly` | 7 | `ci-macos` schedule (incl. the four `macos-lock-futex*` cells) |

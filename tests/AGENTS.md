@@ -298,6 +298,16 @@ cell's.
   `0444`) silently degrade to a normal locked open there. Gate such
   scenarios on the effective uid (`geteuid()`) or verify the induced state
   behaviorally (see `issue_gh0317.c++`).
+- A test of the weak memory order of ARM64 — a torn read of a multi-field
+  record, a visibility race — takes its red proof from real hardware, not
+  from a CI cell: the arm64 runners of the CI emulate arm64 on x86_64
+  hosts, whose memory model is TSO and not the relaxed order of a real ARM64
+  (`docs/engineering/testing-infra-v3.md`, "The memory order of the arm64
+  cells"). The test is still added and still registered: its green run on an
+  arm64 cell proves that it runs there, and it is the net that catches the
+  defect on a real arm64 host. The evidence in the pull request is the
+  reporter's data — the hardware and the count of red runs without the fix
+  (see `issue_gh0710.c++`).
 
 ## 8. The testing API (`tests/api.{h,c}`)
 
@@ -603,7 +613,8 @@ case.
 ## 14. Pre-publish checklist (tests)
 
 - the unit fails on the unfixed code and passes on the fixed one, and both
-  host-width legs are proven (§9, §11);
+  host-width legs are proven (§9, §11); a test of the memory order takes its
+  proof from real hardware (§7);
 - real library code, no simulacra, no `src/` inclusion outside the testing
   API (§3, §8);
 - hygiene guards on every `TEST()` that creates files; `hygiene-scan`
