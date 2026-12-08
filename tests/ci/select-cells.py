@@ -15,6 +15,7 @@
 #   tests/ci/select-cells.py                    # changed = git diff vs base
 #   tests/ci/select-cells.py src/cursor.c        # explicit paths
 #   tests/ci/select-cells.py --profile NAME      # fixed profile (gate/others)
+#   tests/ci/select-cells.py --profile fail-safe # the gate plus `full` (the fail-safe)
 #   tests/ci/select-cells.py --cap N             # shrink to N diverse cells
 #
 # Output: newline-separated cell ids on stdout; stats on stderr.
@@ -44,16 +45,35 @@ def profile_cells(cfg, name):
     return list(prof[name])
 
 
-def change_addressed_cells(cfg):
-    """union(push-quick, win-gate), deduplicated, order-preserving."""
+def _union_cells(cfg, names):
+    """The cells of the named profiles, deduplicated, order-preserving."""
     seen = set()
     out = []
-    for name in ("push-quick", "win-gate"):
-        for cid in cfg.get("profiles", {}).get(name, []):
+    profiles = cfg.get("profiles", {})
+    for name in names:
+        for cid in profiles.get(name, []):
             if cid not in seen:
                 seen.add(cid)
                 out.append(cid)
     return out
+
+
+def change_addressed_cells(cfg):
+    """union(push-quick, win-gate), deduplicated, order-preserving."""
+    return _union_cells(cfg, ("push-quick", "win-gate"))
+
+
+def failsafe_cells(cfg):
+    """union(push-quick, win-gate, full), deduplicated, order-preserving: the
+    selection of the orchestrator's fail-safe. It contains every cell an
+    ordinary push runs, so a run without a diff anchor — or one that failed
+    inside the orchestrator — never checks less than an ordinary push
+    (https://github.com/Mithril-mine/libmdbx-devel/issues/722)."""
+    return _union_cells(cfg, ("push-quick", "win-gate", "full"))
+
+
+# Names that stand for a union of profiles rather than for one profile.
+COMPOSED_PROFILES = {"change-addressed": change_addressed_cells, "fail-safe": failsafe_cells}
 
 
 def hits_common(cfg, paths):
@@ -81,8 +101,8 @@ def main():
     cfg = json.loads(REGISTRY.read_text(encoding="utf-8"))
 
     if args.profile:
-        if args.profile == "change-addressed":
-            result = change_addressed_cells(cfg)
+        if args.profile in COMPOSED_PROFILES:
+            result = COMPOSED_PROFILES[args.profile](cfg)
         else:
             result = profile_cells(cfg, args.profile)
         if result is None:

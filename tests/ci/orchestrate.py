@@ -318,7 +318,7 @@ def plan(event: str, head_sha: str, run_id: str, runs: List[RunInfo],
     followup_touches_common(run_sha) — whether the diff run_sha...head_sha
     touches a common_prefixes file (ORCH-18); estimate_cells(run_sha) — the
     preserved run's estimated selection; select_gate() — the new selection
-    (diff vs the base anchor, or the full gate).
+    (diff vs the base anchor, or the fail-safe: the gate plus `full`).
     """
     decision = Decision()
     if skip_self:
@@ -397,7 +397,7 @@ def plan(event: str, head_sha: str, run_id: str, runs: List[RunInfo],
                   f"(diff vs {base_sha[:12]})", file=sys.stderr)
     else:
         decision.cells = select_gate()
-        print(f"orchestrate: selected full gate ({len(decision.cells.splitlines())} cells)",
+        print(f"orchestrate: selected the fail-safe ({len(decision.cells.splitlines())} cells)",
               file=sys.stderr)
 
     # INV-1: a skip always carries its coverage reason; an empty cells string
@@ -449,14 +449,14 @@ def main(argv=None):
             if base_sha:
                 break
         # 2. nearest successful ancestor as the diff anchor (ORCH-8; no
-        #    anchor -> full gate, INV-2).
+        #    anchor -> the fail-safe, INV-2).
         if base_sha:
             out["base_sha"] = base_sha
             print(f"orchestrate: base anchor = {base_sha[:12]} (nearest successful base run)",
                   file=sys.stderr)
         else:
-            print("orchestrate: no successful base run in ancestry -> full gate",
-                  file=sys.stderr)
+            print("orchestrate: no successful base run in ancestry -> the fail-safe "
+                  "(the gate plus `full`)", file=sys.stderr)
 
         # 3. run-level self-skip gates (ORCH-21/22, ORCH-25):
         #    - staleness: a queued run may wake after the branch tip moved on;
@@ -513,7 +513,7 @@ def main(argv=None):
         def select_gate():
             if base_sha:
                 return select_cells(base_sha=base_sha)
-            return select_cells(profile="full")
+            return select_cells(profile="fail-safe")
 
         decision = plan(event=args.event, head_sha=args.head_sha,
                         run_id=str(args.run_id), runs=runs,
@@ -540,11 +540,14 @@ def main(argv=None):
     except Exception as e:
         print(f"orchestrate: fatal: {e}", file=sys.stderr)
         # Fail-safe (INV-3): report skip=false, no cancellations, and request
-        # the full gate so coverage is never silently reduced.
+        # the fail-safe — the gate plus `full` — so the coverage is never
+        # silently reduced. Should that selection fail too, the cells stay
+        # empty, and resolve-cells.py refuses them: the `resolve` job of the
+        # workflow fails instead of running nothing.
         try:
-            cells = select_cells(profile="full")
+            cells = select_cells(profile="fail-safe")
         except Exception as e2:  # noqa: BLE001 — fail-safe must not raise
-            print(f"orchestrate: full-gate selection failed too: {e2}", file=sys.stderr)
+            print(f"orchestrate: the fail-safe selection failed too: {e2}", file=sys.stderr)
             cells = ""
         out = {"base_sha": "", "cells": cells, "skip": False, "cancel_ids": [],
                "preserved": [], "preserved_cells": []}

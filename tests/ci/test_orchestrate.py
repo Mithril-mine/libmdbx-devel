@@ -180,9 +180,10 @@ class FakeApi:
 
 def run_main(monkeypatch, capsys, fake, head_ref, head_sha, run_id="999",
              base_ref="origin/master", event="push", cells="cell-a\ncell-b",
-             tip=None):
+             tip=None, select=None, said=None):
     """Run orchestrate.main() with the fake API, a recording cancel_run and a
-    stubbed select-cells."""
+    stubbed select-cells: the given `select`, or one that answers `cells`. What
+    the orchestrator said on stderr is appended to `said`, when a list is given."""
     monkeypatch.setattr(orchestrate, "api", fake)
 
     monkeypatch.setattr(orchestrate, "list_runs",
@@ -195,13 +196,16 @@ def run_main(monkeypatch, capsys, fake, head_ref, head_sha, run_id="999",
 
     monkeypatch.setattr(orchestrate, "cancel_run", fake_cancel)
     monkeypatch.setattr(orchestrate, "select_cells",
-                        lambda base_sha=None, profile=None: cells)
+                        select or (lambda base_sha=None, profile=None: cells))
     rc = orchestrate.main([
         "--repo", "acme/repo", "--workflow-id", "ci-dispatch.yml",
         "--token", "fake-token", "--head-ref", head_ref, "--head-sha", head_sha,
         "--base-ref", base_ref, "--event", event, "--run-id", run_id])
     assert rc == 0
-    return json.loads(capsys.readouterr().out)
+    captured = capsys.readouterr()
+    if said is not None:
+        said.append(captured.err)
+    return json.loads(captured.out)
 
 
 def _fake_list(fake, branch, event, status):
@@ -626,28 +630,41 @@ def test_list_runs_follows_pagination(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Fail-safe and gates (INV-3, ORCH-7; previously untested policies).
+# Fail-safe and gates (INV-2, INV-3; the policies the rewrite left untested).
 # ---------------------------------------------------------------------------
 
-def test_empty_token_fails_safe_to_full_gate(monkeypatch, capsys):
-    """INV-3: a missing token degrades to skip=false + full-gate cells
-    instead of crashing or skipping (previously untested)."""
-    monkeypatch.setattr(orchestrate, "select_cells",
-                        lambda base_sha=None, profile=None: "full-cell")
+
+def fail_safe_select(calls, cells="gate-and-full-cell"):
+    """A select_cells that records what the orchestrator asks for — (base,
+    profile) — and answers the cells of the fail-safe. The tests assert the
+    record afterwards: an assertion inside the stub would be swallowed by the
+    orchestrator's fail-safe, which asks a second time."""
+    def select(base_sha=None, profile=None):
+        calls.append((base_sha, profile))
+        return cells
+    return select
+
+
+def test_empty_token_fails_safe_to_gate_plus_full(monkeypatch, capsys):
+    """INV-3: a missing token degrades to skip=false and the cells of the
+    fail-safe — the gate plus `full` — instead of crashing or skipping."""
+    calls = []
+    monkeypatch.setattr(orchestrate, "select_cells", fail_safe_select(calls))
     rc = orchestrate.main([
         "--repo", "acme/repo", "--workflow-id", "ci-dispatch.yml",
         "--token", "", "--head-ref", "feature/x", "--head-sha", "a" * 40,
         "--base-ref", "origin/master", "--event", "push"])
     assert rc == 0
     out = json.loads(capsys.readouterr().out)
+    assert calls == [(None, "fail-safe")]
     assert out["skip"] is False
-    assert out["cells"] == "full-cell"
+    assert out["cells"] == "gate-and-full-cell"
     assert out["cancel_ids"] == []
 
 
-def test_internal_failure_fails_safe_to_full_gate(monkeypatch, capsys):
+def test_internal_failure_fails_safe_to_gate_plus_full(monkeypatch, capsys):
     """INV-3: an internal error (here: the branch listing explodes) degrades
-    to the full gate instead of a failure (previously untested)."""
+    to the fail-safe instead of a failure."""
     head, _ = head_shas()
 
     def exploding_api(repo, path, token, method="GET", payload=None):
@@ -659,17 +676,36 @@ def test_internal_failure_fails_safe_to_full_gate(monkeypatch, capsys):
             return {"commit": {"sha": head}}
         return {"workflow_runs": []}
 
+    calls = []
     monkeypatch.setattr(orchestrate, "api", exploding_api)
-    monkeypatch.setattr(orchestrate, "select_cells",
-                        lambda base_sha=None, profile=None: "full-cell")
+    monkeypatch.setattr(orchestrate, "select_cells", fail_safe_select(calls))
     rc = orchestrate.main([
         "--repo", "acme/repo", "--workflow-id", "ci-dispatch.yml",
         "--token", "fake-token", "--head-ref", "feature/x", "--head-sha", head,
         "--base-ref", "origin/master", "--event", "push", "--run-id", "999"])
     assert rc == 0
     out = json.loads(capsys.readouterr().out)
+    assert calls == [(None, "fail-safe")]
     assert out["skip"] is False
-    assert out["cells"] == "full-cell"
+    assert out["cells"] == "gate-and-full-cell"
+
+
+def test_no_anchor_selects_the_fail_safe(monkeypatch, capsys):
+    """INV-2: with no successful base run on any candidate branch and nothing
+    else in the way, the gate is the fail-safe — the change-addressed gate
+    plus `full` — and the site without an anchor asks for it once."""
+    head, _ = head_shas()
+    fake = FakeApi(head_runs=[], anchor_by_branch={}, tip=head)
+    calls, said = [], []
+    out = run_main(monkeypatch, capsys, fake, "feature/x", head,
+                   select=fail_safe_select(calls), said=said)
+    assert out["base_sha"] == ""
+    assert calls == [(None, "fail-safe")]
+    # The record alone would fit a rescue by the error handler too: it asks the
+    # same question once. That path announces itself on stderr.
+    assert "orchestrate: fatal" not in said[0]
+    assert out["skip"] is False
+    assert out["cells"] == "gate-and-full-cell"
 
 
 def test_base_fallback_to_devel_second_candidate(monkeypatch, capsys):
@@ -728,8 +764,10 @@ def test_dry_run_never_cancels_or_tags(monkeypatch, capsys):
 
 
 def test_select_cells_failure_fails_safe(monkeypatch, capsys):
-    """INV-3: a select-cells subprocess failure degrades to the fail-safe
-    full-gate attempt instead of a crash (previously untested)."""
+    """INV-3: a select-cells failure degrades to the fail-safe attempt instead
+    of a crash. When that fails too, the cells stay empty and skip stays
+    false: resolve-cells.py refuses an empty selection, so the `resolve` job
+    of the workflow fails and the failure is seen."""
     head, _ = head_shas()
 
     def failing_select(base_sha=None, profile=None):
@@ -747,7 +785,31 @@ def test_select_cells_failure_fails_safe(monkeypatch, capsys):
     assert rc == 0
     out = json.loads(capsys.readouterr().out)
     assert out["skip"] is False
+    assert out["cells"] == ""
     assert out["cancel_ids"] == []
+
+
+def test_fail_safe_covers_the_gate():
+    """INV-2/INV-3: the fail-safe runs every cell an ordinary push runs — the
+    change-addressed gate and the `full` profile are parts of it, without a
+    duplicate (https://github.com/Mithril-mine/libmdbx-devel/issues/722)."""
+    cfg = json.loads(orchestrate.REGISTRY.read_text(encoding="utf-8"))
+    fail_safe = orchestrate.sc.failsafe_cells(cfg)
+    assert fail_safe, "the fail-safe selects nothing"
+    assert len(fail_safe) == len(set(fail_safe))
+    assert set(orchestrate.sc.change_addressed_cells(cfg)) <= set(fail_safe)
+    assert set(orchestrate.sc.profile_cells(cfg, "full")) <= set(fail_safe)
+
+
+def test_select_cells_cli_fail_safe_profile():
+    """ORCH-11: `select-cells.py --profile fail-safe` answers the same cells,
+    one id per line."""
+    cfg = json.loads(orchestrate.REGISTRY.read_text(encoding="utf-8"))
+    r = subprocess.run(
+        [sys.executable, str(REPO / "tests" / "ci" / "select-cells.py"), "--profile", "fail-safe"],
+        capture_output=True, text=True, cwd=REPO)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.split() == orchestrate.sc.failsafe_cells(cfg)
 
 
 def test_cleanup_tags_runs_in_finally(monkeypatch, capsys):

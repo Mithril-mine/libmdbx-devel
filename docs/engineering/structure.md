@@ -209,7 +209,7 @@ linkage; in amalgamated build (`xMDBX_ALLOY`) = `static`.
 | `tests/stochastic.sh` | Long stochastic scenario runner (bash >= 4.3; RAM-disk recommended; `--prepare-only`, `--dlc` options, runtime deadline honored mid-run). |
 | `tests/battery-tmux.sh` + `tests/tmux.conf` | Battery of scenarios in tmux panes. |
 | `tests/dump-load.sh` | Dump/load round-trip testing script. |
-| `tests/ci/` | **CI infrastructure v3**: `config.json` (cell registry + profiles), `run-cell.py`/`select-cells.py`/`resolve-cells.py` (two-tier change addressing, orchestrator supersede/preservation), `ci.sh` (legacy make-based entry), `test_orchestrate.py` (orchestrator self-tests). See `testing-infra-v3.md`. |
+| `tests/ci/` | **CI infrastructure v3**: `config.json` (cell registry + profiles), `run-cell.py`/`select-cells.py`/`resolve-cells.py` (two-tier change addressing, orchestrator supersede/preservation), `ci.sh` (legacy make-based entry), `test_orchestrate.py` (orchestrator self-tests) and `test_resolve_cells.py` (matrix resolver self-tests). See `testing-infra-v3.md`. |
 | `tests/.gdbinit`, `tests/with.gdb` | Debugging helpers. |
 
 ---
