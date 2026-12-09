@@ -13,20 +13,20 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 /* The child-wait budgets below scale through the shared mdbx_tst_scaled_wait_seconds()
  * (tests/ut/test-env.h++), whose Valgrind detection is a runtime function -
  * no valgrind.h macros leak into this translation unit.
  */
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../test-env.h++"
 
 #include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstring>
-#include <memory>
 #include <poll.h>
 #include <string>
 #include <sys/utsname.h>
@@ -74,28 +74,24 @@ struct db_guard {
   ~db_guard() { mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE); }
 };
 
-struct env_closer {
-  void operator()(MDBX_env *env) const { mdbx_env_close(env); }
-};
-using env_ptr = std::unique_ptr<MDBX_env, env_closer>;
-
-int open_env(env_ptr &env) {
-  MDBX_env *raw = nullptr;
-  int rc = mdbx_env_create(&raw);
-  if (rc != MDBX_SUCCESS)
-    return rc;
-  env.reset(raw);
-  /* MDBX_ACCEDE lets the library pick MDBX_WRITEMAP where it requires it (OpenBSD) */
-  return mdbx_env_open(raw, kDb, MDBX_NOSUBDIR | MDBX_SAFE_NOSYNC | MDBX_ACCEDE, 0644);
+int open_env(mdbx::env_managed &env) {
+  const auto open = [&] {
+    /* MDBX_ACCEDE lets the library pick MDBX_WRITEMAP where it requires it (OpenBSD) */
+    env = mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                            mdbx::operate_parameters().write_file_io().lazy_weak_tail(), true);
+  };
+  return mdbx_tst_rc_of(open);
 }
 
 /* The child: opens the database, takes the write lock, reports and waits to be killed. */
 [[noreturn]] void holder(int report_fd) {
-  env_ptr env;
+  mdbx::env_managed env;
   int rc = open_env(env);
+  /* a forked child before _exit(): the begin stays a C call over the handle,
+   * an exception here would not exit with the code */
   MDBX_txn *txn = nullptr;
   if (rc == MDBX_SUCCESS)
-    rc = mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn);
+    rc = mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &txn);
   (void)!write(report_fd, &rc, sizeof(rc));
   if (rc != MDBX_SUCCESS)
     _exit(1);
@@ -157,7 +153,7 @@ TEST(killed_writer_recovery_gh0328, killed_writer_does_not_block_other_processes
   }
 
   db_guard files;
-  env_ptr env; /* closed before the files are deleted */
+  mdbx::env_managed env; /* closed before the files are deleted */
   child_guard child;
   ASSERT_GT(child.pid, 0) << "fork() failed";
   ASSERT_GE(child.report_fd, 0) << "pipe() failed";
@@ -173,11 +169,11 @@ TEST(killed_writer_recovery_gh0328, killed_writer_does_not_block_other_processes
   ASSERT_TRUE(child.kill_child()) << "the child did not die by SIGKILL";
 
   int rc = MDBX_BUSY;
-  MDBX_txn *txn = nullptr;
+  mdbx::txn_managed txn;
   const auto recovery_deadline =
       std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(5));
   while (rc == MDBX_BUSY && std::chrono::steady_clock::now() < recovery_deadline) {
-    rc = mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE | MDBX_TXN_TRY, &txn);
+    rc = mdbx_tst_rc_of([&] { txn = env.start_write(true); });
     if (rc == MDBX_BUSY)
       usleep(100000);
   }
@@ -185,14 +181,14 @@ TEST(killed_writer_recovery_gh0328, killed_writer_does_not_block_other_processes
                               << locking << ": " << mdbx_strerror(rc);
 
   MDBX_dbi dbi = 0;
-  rc = mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi);
+  rc = mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi);
   if (rc == MDBX_SUCCESS) {
     MDBX_val key = {const_cast<char *>("key"), 3}, data = {const_cast<char *>("value"), 5};
-    rc = mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT);
+    rc = mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT);
   }
   if (rc == MDBX_SUCCESS)
-    rc = mdbx_txn_commit(txn);
+    rc = mdbx_tst_rc_of([&] { txn.commit(); });
   else
-    mdbx_txn_abort(txn);
+    ASSERT_NO_THROW(txn.abort());
   EXPECT_EQ(rc, MDBX_SUCCESS) << mdbx_strerror(rc);
 }
