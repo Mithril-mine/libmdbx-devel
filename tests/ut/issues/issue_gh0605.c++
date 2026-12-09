@@ -26,6 +26,7 @@
 
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -61,43 +62,36 @@ int count_free_pages(void *ctx, const MDBX_txn *txn, uint64_t span_txnid, size_t
 }
 
 /* The pages the database has and the pages the GC can give for a new record. */
-usage usage_of(MDBX_env *env) {
-  MDBX_txn *txn = nullptr;
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
-  txn_handle_guard txn_owner(&txn);
+usage usage_of(const mdbx::env_managed &env) {
+  mdbx::txn_managed txn = env.start_read();
   MDBX_gc_info_t info;
   std::memset(&info, 0, sizeof info);
   size_t free_pages = 0;
-  const int rc = mdbx_gc_info(txn, &info, sizeof info, count_free_pages, &free_pages);
+  const int rc = mdbx_gc_info(txn.handle(), &info, sizeof info, count_free_pages, &free_pages);
   EXPECT_TRUE(rc == MDBX_SUCCESS || rc == MDBX_NOTFOUND) << "rc=" << rc;
   return {info.pages_allocated, free_pages};
 }
 
 class database {
-  MDBX_env *env_ = nullptr;
+  mdbx::env_managed env_;
   std::vector<char> value_;
 
 public:
   database() {
-    if (!expect_ok(mdbx_env_create(&env_)))
-      return;
-    if (!expect_ok(mdbx_env_set_geometry(env_, -1, -1, -1, -1, -1, mdbx_limits_pgsize_min())) ||
-        !expect_ok(mdbx_env_set_maxdbs(env_, 2)) ||
-        !expect_ok(mdbx_env_open(env_, kPath, MDBX_NOSUBDIR | MDBX_UTTERLY_NOSYNC, 0644)))
-      return;
+    env_ = mdbx::env_managed(kPath,
+                             mdbx::env_managed::create_parameters()
+                                 .set_geometry(mdbx::geometry(-1, -1, -1, -1, -1, mdbx_limits_pgsize_min()))
+                                 .set_file_mode_bits(0644),
+                             mdbx::operate_parameters().set_max_maps(2).write_file_io().whole_fragile(), false);
 
     MDBX_envinfo info;
     std::memset(&info, 0, sizeof info);
-    if (!expect_ok(mdbx_env_info_ex(env_, nullptr, &info, sizeof info)))
+    if (!expect_ok(mdbx_env_info_ex(env_.handle(), nullptr, &info, sizeof info)))
       return;
     /* one record per page */
     value_.assign(static_cast<size_t>(info.mi_dxb_pagesize) * 6 / 10, 'x');
   }
   database(const database &) = delete;
-  ~database() {
-    if (env_)
-      mdbx_env_close(env_);
-  }
 
   /* EXPECT_EQ() and its answer for the constructor, where an assertion macro can not return. */
   static bool expect_ok(int rc) {
@@ -105,7 +99,7 @@ public:
     return rc == MDBX_SUCCESS;
   }
 
-  MDBX_env *env() const { return env_; }
+  const mdbx::env_managed &env() const { return env_; }
 
   void put(MDBX_txn *txn, MDBX_dbi dbi, uint32_t key) {
     MDBX_val k{&key, sizeof key}, data{value_.data(), value_.size()};
@@ -119,34 +113,29 @@ public:
 
   /* A write transaction with the table open; `create` opens the table for the first time. */
   template <typename body_t> void write(bool create, body_t body) {
-    MDBX_txn *txn = nullptr;
-    ASSERT_NE(nullptr, env_);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env_, nullptr, MDBX_TXN_READWRITE, &txn));
-    txn_handle_guard txn_owner(&txn);
+    ASSERT_NE(nullptr, env_.handle());
+    mdbx::txn_managed txn = env_.start_write();
     MDBX_dbi dbi;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, kTable, create ? MDBX_CREATE : MDBX_DB_DEFAULTS, &dbi));
-    body(txn, dbi);
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-    txn_owner.release();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), kTable, create ? MDBX_CREATE : MDBX_DB_DEFAULTS, &dbi));
+    body(txn.handle(), dbi);
+    EXPECT_NO_THROW(txn.commit());
   }
 
   /* The records that stay: B at kMiddle and kMiddle + 2, A at kMiddle + 3, and the anchors. */
   void check() const {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env_, nullptr, MDBX_TXN_RDONLY, &txn));
-    txn_handle_guard txn_owner(&txn);
+    mdbx::txn_managed txn = env_.start_read();
     MDBX_dbi dbi;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, kTable, MDBX_DB_DEFAULTS, &dbi));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), kTable, MDBX_DB_DEFAULTS, &dbi));
     MDBX_stat stat;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn, dbi, &stat, sizeof stat));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn.handle(), dbi, &stat, sizeof stat));
     EXPECT_EQ(3u + kAnchors, stat.ms_entries);
     for (uint32_t i = 0; i < kPairs; ++i) {
       uint32_t key = key_a(i);
       MDBX_val k{&key, sizeof key}, data;
       const bool a_stays = (i == kMiddle + 3), b_stays = (i == kMiddle || i == kMiddle + 2);
-      EXPECT_EQ(a_stays ? MDBX_SUCCESS : MDBX_NOTFOUND, mdbx_get(txn, dbi, &k, &data)) << "record A" << i;
+      EXPECT_EQ(a_stays ? MDBX_SUCCESS : MDBX_NOTFOUND, mdbx_get(txn.handle(), dbi, &k, &data)) << "record A" << i;
       key = key_b(i);
-      EXPECT_EQ(b_stays ? MDBX_SUCCESS : MDBX_NOTFOUND, mdbx_get(txn, dbi, &k, &data)) << "record B" << i;
+      EXPECT_EQ(b_stays ? MDBX_SUCCESS : MDBX_NOTFOUND, mdbx_get(txn.handle(), dbi, &k, &data)) << "record B" << i;
     }
   }
 };
@@ -157,7 +146,7 @@ TEST(retired_pages_reserve_gh0605, retired_pages_get_their_record_inside_the_dat
   const env_files_guard guard({kPath});
   MDBX_TST_TIMEOUT_SKIP();
   database db;
-  ASSERT_NE(nullptr, db.env());
+  ASSERT_NE(nullptr, db.env().handle());
 
   db.write(true, [&](MDBX_txn *txn, MDBX_dbi dbi) {
     for (uint32_t i = 0; i < kPairs; ++i) {
