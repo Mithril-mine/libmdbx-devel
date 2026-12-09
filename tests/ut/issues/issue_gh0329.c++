@@ -13,10 +13,11 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 /* The watchdogs below scale their budgets under Valgrind through the shared
  * mdbx_tst_scaled_wait_seconds() and mdbx_tst_running_on_valgrind() (test-env.h++). */
+#include "../../support/check.h++"
 #include "../test-env.h++"
 
 #include <atomic>
@@ -113,14 +114,7 @@ struct files_guard {
   ~files_guard() { mdbx_env_delete(path.c_str(), MDBX_ENV_JUST_DELETE); }
 };
 
-struct env_guard {
-  MDBX_env *env = nullptr;
-  ~env_guard() {
-    if (env)
-      mdbx_env_close(env);
-  }
-};
-
+/* Reached from the churn thread and the forked child: the C calls stay, nothing may throw here. */
 int dbi_open_close(MDBX_env *env) {
   MDBX_txn *txn = nullptr;
   int rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn);
@@ -143,17 +137,21 @@ int operation(mode m, MDBX_env *env, unsigned i) {
 
 /* The child's step; returns its exit status. The breadcrumbs on stderr
  * localize where a child died: a death after the last breadcrumb happened
- * in the following call, not inside libmdbx's resurrect. */
-int child_step(mode m, MDBX_env *env) {
+ * in the following call, not inside libmdbx's resurrect. A forked child
+ * before _exit(): the operations stay raw C calls, an exception here would
+ * not exit with the status; the close of the inherited environment goes
+ * through its owner inside mdbx_tst_rc_of(), which turns a failure into
+ * the status. */
+int child_step(mode m, mdbx::env_managed &db) {
   fprintf(stderr, "gh0329: child[%d] %s: enter\n", getpid(), mode_name[m]);
   fflush(stderr);
   if (m == DBICLOSE)
-    return mdbx_env_close(env) == MDBX_SUCCESS ? 0 : 1;
-  if (mdbx_env_resurrect_after_fork(env) != MDBX_SUCCESS)
+    return mdbx_tst_rc_of([&] { db.close(); }) == MDBX_SUCCESS ? 0 : 1;
+  if (mdbx_env_resurrect_after_fork(db.handle()) != MDBX_SUCCESS)
     return 2;
   fprintf(stderr, "gh0329: child[%d] %s: resurrect ok\n", getpid(), mode_name[m]);
   fflush(stderr);
-  const int rc = (m == CLOSE) ? mdbx_env_close(env) : operation(m, env, 1);
+  const int rc = (m == CLOSE) ? mdbx_tst_rc_of([&] { db.close(); }) : operation(m, db.handle(), 1);
   fprintf(stderr, "gh0329: child[%d] %s: step rc %d\n", getpid(), mode_name[m], rc);
   fflush(stderr);
   return rc == MDBX_SUCCESS ? 0 : 3;
@@ -183,27 +181,26 @@ bool child_exits(pid_t pid, int &status) {
 void run_mode(mode m) {
   const std::string path = db_name(m);
   files_guard files(path);
-  env_guard db;
-  ASSERT_EQ(mdbx_env_create(&db.env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(db.env, 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_geometry(db.env, -1, 4 << 20, 64 << 20, -1, -1, -1), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(db.env, path.c_str(), MDBX_NOSUBDIR | MDBX_SAFE_NOSYNC, 0644), MDBX_SUCCESS);
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(mdbx_txn_begin(db.env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  mdbx::env_managed db(path,
+                       mdbx::env_managed::create_parameters()
+                           .set_geometry(mdbx::geometry(-1, 4 << 20, 64 << 20, -1, -1, -1))
+                           .set_file_mode_bits(0644),
+                       mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
+  mdbx::txn_managed txn = db.start_write();
   MDBX_dbi dbi = 0;
-  int rc = mdbx_dbi_open(txn, "t", MDBX_CREATE, &dbi);
+  int rc = mdbx_dbi_open(txn.handle(), "t", MDBX_CREATE, &dbi);
   if (rc == MDBX_SUCCESS)
-    rc = mdbx_txn_commit(txn);
+    rc = mdbx_tst_rc_of([&] { txn.commit(); });
   else
-    mdbx_txn_abort(txn);
+    ASSERT_NO_THROW(txn.abort());
   ASSERT_EQ(rc, MDBX_SUCCESS) << mdbx_strerror(rc);
-  ASSERT_EQ(mdbx_dbi_close(db.env, dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_close(db.handle(), dbi), MDBX_SUCCESS);
 
   std::atomic<bool> stop{false};
   std::atomic<int> churn_rc{MDBX_SUCCESS};
   std::thread churn([&] {
     for (unsigned i = 0; !stop.load(); ++i) {
-      const int err = operation(m, db.env, i);
+      const int err = operation(m, db.handle(), i);
       if (err != MDBX_SUCCESS) {
         churn_rc.store(err);
         break;
@@ -229,7 +226,7 @@ void run_mode(mode m) {
     if (pid < 0)
       break;
     if (pid == 0)
-      _exit(child_step(m, db.env));
+      _exit(child_step(m, db));
     int status = 0;
     if (!child_exits(pid, status)) {
       hung = true;
@@ -313,14 +310,17 @@ void joining_logger(MDBX_log_level_t, const char *, int, const char *, va_list) 
   reader_to_join->join();
 }
 
-/* The scenario, in a child process without other threads; returns its exit status. */
+/* The scenario, in a child process without other threads; returns its exit status.
+ * A forked child before _exit(): the C calls stay raw, an exception here would
+ * not exit with the status. */
 int join_scenario() {
   MDBX_env *env = nullptr;
   if (mdbx_env_create(&env) != MDBX_SUCCESS ||
       mdbx_env_set_geometry(env, -1, 8 << 20, 64 << 20, -1, -1, -1) != MDBX_SUCCESS ||
       mdbx_env_open(env, kJoinDb, MDBX_NOSUBDIR | MDBX_SAFE_NOSYNC, 0644) != MDBX_SUCCESS)
     return 10;
-  /* a thread that used libmdbx: its exit runs rthc_thread_dtor(), which takes rthc_mutex */
+  /* a thread that used libmdbx: its exit runs rthc_thread_dtor(), which takes rthc_mutex.
+   * A thread function: nothing may throw out of it, the transaction stays on the C calls. */
   std::atomic<bool> reader_done{false}, reader_ok{false};
   std::thread reader([&] {
     MDBX_txn *txn = nullptr;
