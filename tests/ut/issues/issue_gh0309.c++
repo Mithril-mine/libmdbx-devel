@@ -13,7 +13,7 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
@@ -23,7 +23,6 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <memory>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -54,18 +53,6 @@ struct db_remover {
   ~db_remover() { remove_db(kSource), remove_db(kCopy); }
 };
 
-struct env_closer {
-  void operator()(MDBX_env *env) const { mdbx_env_close(env); }
-};
-
-struct txn_aborter {
-  void operator()(MDBX_txn *txn) const { mdbx_txn_abort(txn); }
-};
-
-struct cursor_closer {
-  void operator()(MDBX_cursor *cursor) const { mdbx_cursor_close(cursor); }
-};
-
 std::string key_of(int i) {
   char buf[16];
   snprintf(buf, sizeof(buf), "k%08d", i);
@@ -79,26 +66,24 @@ TEST(compact_copy_pipe_gh0309, compacting_copy_to_pipe_keeps_all_records) {
   MDBX_TST_TIMEOUT_SKIP();
   const db_remover cleanup;
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  std::unique_ptr<MDBX_env, env_closer> env_owner(env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, 1 << 20, 256 << 20, 1 << 20, -1, 4096));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kSource, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(kSource,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, 1 << 20, 256 << 20, 1 << 20, -1, 4096))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
   /* Many small commits that rewrite the keys in a scattered order, so the source root moves away from the
    * page the walk writes last. */
   for (int round = 0; round < 40; ++round) {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-    std::unique_ptr<MDBX_txn, txn_aborter> txn_owner(txn);
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi = 0;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi));
     for (int i = 0; i < 400; ++i) {
       std::string k = key_of((i * 7919 + round) % kKeys);
       MDBX_val key = {&k[0], k.size()}, data = {(void *)kValue, sizeof(kValue) - 1};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT));
     }
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn_owner.release()));
+    ASSERT_NO_THROW(txn.commit());
   }
 
   /* The compacting copy goes into a pipe; a second thread drains it, as `mdbx_copy -c src | cat` does. */
@@ -112,11 +97,11 @@ TEST(compact_copy_pipe_gh0309, compacting_copy_to_pipe_keeps_all_records) {
       if (n > 0)
         image.append(buf, size_t(n));
   });
-  const int copy_rc = mdbx_env_copy2fd(env, pipefd[1], MDBX_CP_COMPACT);
+  const int copy_rc = mdbx_env_copy2fd(env.handle(), pipefd[1], MDBX_CP_COMPACT);
   close(pipefd[1]);
   drainer.join();
   close(pipefd[0]);
-  env_owner.reset();
+  ASSERT_NO_THROW(env.close());
   ASSERT_EQ(MDBX_SUCCESS, copy_rc);
 
   FILE *const out = std::fopen(kCopy, "wb");
@@ -126,17 +111,21 @@ TEST(compact_copy_pipe_gh0309, compacting_copy_to_pipe_keeps_all_records) {
   ASSERT_EQ(image.size(), written);
 
   /* Every record must be reachable in the copy, in key order. */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  env_owner.reset(env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kCopy, MDBX_NOSUBDIR, 0644));
+  /* the copy's geometry is its own (the compacting copy takes the source's
+   * geometry and recomputes `now`), so the copy's reopen stays on the C calls
+   * on a raw handle: the C++ create-constructor would preconfigure its
+   * default geometry, another upper bound and growth step, which this
+   * read-write open holding the exclusive lock would apply, resizing the
+   * copy */
+  MDBX_env *copy_env = nullptr;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&copy_env));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(copy_env, kCopy, MDBX_NOSUBDIR, 0644));
   MDBX_txn *reader = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &reader));
-  const std::unique_ptr<MDBX_txn, txn_aborter> reader_owner(reader);
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(copy_env, nullptr, MDBX_TXN_RDONLY, &reader));
   MDBX_dbi dbi = 0;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(reader, nullptr, MDBX_DB_DEFAULTS, &dbi));
   MDBX_cursor *cursor = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(reader, dbi, &cursor));
-  const std::unique_ptr<MDBX_cursor, cursor_closer> cursor_owner(cursor);
   MDBX_val key, data;
   int count = 0, rc;
   while ((rc = mdbx_cursor_get(cursor, &key, &data, count ? MDBX_NEXT : MDBX_FIRST)) == MDBX_SUCCESS) {
@@ -146,4 +135,7 @@ TEST(compact_copy_pipe_gh0309, compacting_copy_to_pipe_keeps_all_records) {
   }
   EXPECT_EQ(MDBX_NOTFOUND, rc);
   EXPECT_EQ(kKeys, count) << "records reachable in the compacted copy";
+  mdbx_cursor_close(cursor);
+  mdbx_txn_abort(reader);
+  mdbx_env_close(copy_env);
 }

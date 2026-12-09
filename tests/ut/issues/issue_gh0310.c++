@@ -13,7 +13,7 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/timeout-skip.h++"
@@ -21,7 +21,6 @@
 
 #include <cerrno>
 #include <cstdio>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -52,10 +51,6 @@ void remove_db(const char *path) {
 struct db_remover {
   db_remover() { remove_db(kSource), remove_db(kDest); }
   ~db_remover() { remove_db(kSource), remove_db(kDest); }
-};
-
-struct env_closer {
-  void operator()(MDBX_env *env) const { mdbx_env_close(env); }
 };
 
 /* Fills the descriptor table, as in a server that reached its `ulimit -n`; restores everything on destruction. */
@@ -106,10 +101,8 @@ TEST(copy_fd_limit_gh0310, copy_at_fd_limit_keeps_existing_destination) {
   MDBX_TST_TIMEOUT_SKIP();
   const db_remover cleanup;
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  const std::unique_ptr<MDBX_env, env_closer> env_owner(env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kSource, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(kSource, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
   for (const MDBX_copy_flags_t flags : {MDBX_CP_DEFAULTS, MDBX_CP_OVERWRITE}) {
     /* An existing file at the destination: an older backup, or another process's database. */
@@ -123,7 +116,7 @@ TEST(copy_fd_limit_gh0310, copy_at_fd_limit_keeps_existing_destination) {
     {
       const fd_table_filler filler;
       ASSERT_TRUE(filler.full) << "could not fill the descriptor table";
-      rc = mdbx_env_copy(env, kDest, flags);
+      rc = mdbx_env_copy(env.handle(), kDest, flags);
     }
     /* Under Valgrind the last descriptor slot may be transiently reclaimed
      * by the tool's own bookkeeping, so the destination's O_EXCL|O_CREAT open
