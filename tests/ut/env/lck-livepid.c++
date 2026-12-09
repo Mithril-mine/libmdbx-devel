@@ -28,9 +28,10 @@
 /// multi-open mode lives in the `lck-livepid-legacy` source, for it must
 /// run in a process whose locking was chosen before any open.
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/exit-code.h++"
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "lck-livepid-probe.h++"
@@ -67,10 +68,8 @@ ssize_t xread(const int fd, void *const buf, const size_t len) {
 TEST(ut_lck_livepid, byte_taken_at_open_without_read_txn) {
   const env_files_guard guard({kDb});
 
-  MDBX_env *env = nullptr;
-  const env_handle_guard env_guard(&env);
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
   /* NO read transaction: the byte must be held by lck_init() alone. The
    * child frees the inherited (atfork-drowned) env handle, then opens the
@@ -81,7 +80,7 @@ TEST(ut_lck_livepid, byte_taken_at_open_without_read_txn) {
   const pid_t child = fork();
   ASSERT_GE(child, 0) << "fork() failed";
   if (child == 0) {
-    mdbx_env_close(env); /* the drowned handle: free, no byte is cleared */
+    mdbx_tst_rc_of([&] { env.close(); }); /* the drowned handle: free, no byte is cleared */
     _exit(probe_child(kLck, self));
   }
 
@@ -92,10 +91,8 @@ TEST(ut_lck_livepid, byte_taken_at_open_without_read_txn) {
 TEST(ut_lck_livepid, check_reports_alive_then_dead_cross_process) {
   const env_files_guard guard({kDb});
 
-  MDBX_env *env = nullptr;
-  const env_handle_guard env_guard(&env);
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
   /* Two pipes: the child reports its pid, the parent acknowledges after
    * the alive-probe, so the probe is guaranteed to happen while the child
@@ -107,13 +104,16 @@ TEST(ut_lck_livepid, check_reports_alive_then_dead_cross_process) {
   const pid_t child = fork();
   ASSERT_GE(child, 0) << "fork() failed";
   if (child == 0) {
+    /* a forked child must not throw: the inherited handle is freed through
+     * mdbx_tst_rc_of, and the child's own environment below stays on the
+     * C calls */
     /* The child opens its own environment (a fresh registration in the
      * child's process, no inherited-state reuse), reports its pid and
      * waits for the parent's ack before closing. Every failure path
      * closes what it has opened. */
     close(pid_pipe[0]);
     close(ack_pipe[1]);
-    mdbx_env_close(env); /* the inherited (atfork-drowned) handle: free it */
+    mdbx_tst_rc_of([&] { env.close(); }); /* the inherited (atfork-drowned) handle: free it */
     MDBX_env *child_env = nullptr;
     if (mdbx_env_create(&child_env) != MDBX_SUCCESS) {
       close(pid_pipe[1]);
@@ -148,7 +148,7 @@ TEST(ut_lck_livepid, check_reports_alive_then_dead_cross_process) {
   ASSERT_EQ(xread(pid_pipe[0], &child_pid, sizeof(child_pid)), (ssize_t)sizeof(child_pid))
       << "the child died before reporting its pid";
 
-  EXPECT_EQ(mdbx_tst_lck_livepid_check(env, child_pid), MDBX_RESULT_TRUE)
+  EXPECT_EQ(mdbx_tst_lck_livepid_check(env.handle(), child_pid), MDBX_RESULT_TRUE)
       << "a live second-process opener of the DB is reported dead";
 
   const char ack = 1;
@@ -157,22 +157,19 @@ TEST(ut_lck_livepid, check_reports_alive_then_dead_cross_process) {
   close(pid_pipe[0]);
   close(ack_pipe[1]);
 
-  EXPECT_EQ(mdbx_tst_lck_livepid_check(env, child_pid), MDBX_RESULT_FALSE) << "the byte survives the opener's death";
+  EXPECT_EQ(mdbx_tst_lck_livepid_check(env.handle(), child_pid), MDBX_RESULT_FALSE)
+      << "the byte survives the opener's death";
 }
 
 TEST(ut_lck_livepid, byte_released_at_close_while_alive) {
   const env_files_guard guard({kDb});
 
-  MDBX_env *env = nullptr;
-  env_handle_guard env_guard(&env); /* non-const: release() before the own close */
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
   /* Close while this process is still alive: the explicit clear of the
    * close path (not the kernel's death-release) must free the byte. */
-  env_guard.release();
-  ASSERT_EQ(mdbx_env_close(env), MDBX_SUCCESS);
-  env = nullptr;
+  ASSERT_NO_THROW(env.close());
 
   const pid_t self = getpid();
   const pid_t child = fork();
