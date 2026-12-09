@@ -84,13 +84,13 @@
 
 /// POSIX-only at the fork level, like the crash-windows corpus.
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/exit-code.h++"
 #include "../../support/fd-guard.h++"
-#include "../../support/scoped-env.h++"
 #include "../../support/sigpipe-guard.h++"
 #include "../../support/thread-guard.h++"
 #include "../issues/tool_runner.h"
@@ -132,6 +132,8 @@ enum attempt_outcome {
 /* The forked writer: begins a write transaction (thus holds the write lock)
  * and kills itself - the lock is left owned by a dead process. */
 void run_victim_writer() {
+  /* a forked child before _exit(): the C calls stay raw, an exception here
+   * would not exit with the code but terminate the child */
   MDBX_env *env = nullptr;
   if (mdbx_env_create(&env) != MDBX_SUCCESS)
     _exit(101);
@@ -149,6 +151,8 @@ void run_victim_writer() {
 /* The forked attempter: joins the environment and tries to begin a write
  * transaction, with a watchdog so a stranded lock cannot hang the test. */
 void run_lock_attempt() {
+  /* a forked child before _exit(): the C calls stay raw, an exception here
+   * would not exit with the code but terminate the child */
   alarm(mdbx_tst_scaled_wait_seconds(kAttemptWatchdogSeconds));
   MDBX_env *env = nullptr;
   if (mdbx_env_create(&env) != MDBX_SUCCESS)
@@ -263,25 +267,28 @@ constexpr uint64_t stamp_of(const uint64_t word) { return (word & ~MDBX_TST_LCK_
  * pid (0: nothing is planted, the lock is held by a live holder); with
  * `planted_waiters` the planted word carries the waiter's flag. Every
  * attempt must answer `expected`: MDBX_BUSY behind a live holder - a try-lock
- * that takes it is the two-writers defect - and MDBX_SUCCESS otherwise. */
-std::vector<int64_t> acquisition_latencies_micros(MDBX_env *const env, const MDBX_txn_flags_t flags, const int expected,
-                                                  const uint32_t planted_pid, const bool planted_waiters = false) {
+ * that takes it is the two-writers defect - and MDBX_SUCCESS otherwise.
+ * `flags` is one of the two begins the callers use, MDBX_TXN_TRY or
+ * MDBX_TXN_READWRITE; any other flag has no counterpart here. */
+std::vector<int64_t> acquisition_latencies_micros(mdbx::env_managed &env, const MDBX_txn_flags_t flags,
+                                                  const int expected, const uint32_t planted_pid,
+                                                  const bool planted_waiters = false) {
   std::vector<int64_t> samples;
   samples.reserve(kLatencySamples);
   for (unsigned i = 0; i < kLatencySamples; ++i) {
     if (planted_pid) {
-      EXPECT_EQ(mdbx_tst_lck_poke_wrt_owner(env, planted_pid, planted_waiters), MDBX_SUCCESS);
+      EXPECT_EQ(mdbx_tst_lck_poke_wrt_owner(env.handle(), planted_pid, planted_waiters), MDBX_SUCCESS);
     }
-    MDBX_txn *txn = nullptr;
+    mdbx::txn_managed txn;
     const int64_t begun = now_micros();
-    const int rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE | flags, &txn);
+    const int rc = mdbx_tst_rc_of([&] { txn = (flags & MDBX_TXN_TRY) ? env.start_write(true) : env.start_write(); });
     samples.push_back(now_micros() - begun);
     EXPECT_EQ(rc, expected) << "attempt " << i << " answered " << mdbx_strerror(rc);
     if (txn) {
       /* What has been acquired is released at once: a reclaimed word by the
        * commit, a lock wrongly taken from a live holder just the same (the
        * failure is recorded above). */
-      EXPECT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+      EXPECT_NO_THROW(txn.commit());
     }
     std::this_thread::sleep_for(kLatencyGap);
   }
@@ -306,13 +313,18 @@ TEST(dead_owner, fresh_opener_recovers_after_writer_death) {
       << "the victim " << victim << " could not be waited for, errno " << errno;
   ASSERT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL) << "the victim must die by SIGKILL";
 
-  mdbx_tst::scoped_env env;
-  env.create_and_open(kDb, MDBX_NOSUBDIR, 0644) /* the fresh opener must recover */;
+  /* this open stays on the raw C calls: the database was created by the
+   * victim's geometry-less open, and the C++ constructor would preconfigure
+   * a geometry that this re-open applies while it alone holds the lock,
+   * resizing the file */
+  MDBX_env *env = nullptr;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644)) /* the fresh opener must recover */;
   MDBX_txn *txn = nullptr;
   ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS)
       << "the fresh opener must acquire the write lock";
   ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
-  ASSERT_EQ(env.close(), MDBX_SUCCESS);
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
 }
 
 TEST(dead_owner, surviving_opener_after_writer_death) {
@@ -322,10 +334,8 @@ TEST(dead_owner, surviving_opener_after_writer_death) {
   }
   /* The sibling's environment is open BEFORE the death, so the sibling hits
    * the dead-owned lock directly (no re-seize). */
-  mdbx_tst::scoped_env env;
-  env.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
-  if (HasFailure()) /* the setup's assertion returns from its method, not from the test */
-    return;
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
   const pid_t victim = fork();
   ASSERT_GE(victim, 0);
@@ -369,17 +379,14 @@ TEST(dead_owner, resurrected_child_holds_the_write_lock) {
   const sigpipe_guard sigpipe;
   ASSERT_TRUE(sigpipe.armed) << "sigaction(SIGPIPE) failed, errno " << errno;
 
-  mdbx_tst::scoped_env env;
-  env.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
   /* One committed write transaction before the fork: the write lock is a
    * word the parent has taken and released, the state the child inherits. */
   {
-    MDBX_txn *warm = nullptr;
-    txn_handle_guard warm_guard(&warm);
-    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &warm), MDBX_SUCCESS);
-    ASSERT_EQ(mdbx_txn_commit(warm), MDBX_SUCCESS);
-    warm_guard.release();
+    mdbx::txn_managed warm = env.start_write();
+    ASSERT_NO_THROW(warm.commit());
   }
 
   /* Two pipes: the child reports that it holds the write lock and, later,
@@ -397,10 +404,12 @@ TEST(dead_owner, resurrected_child_holds_the_write_lock) {
     arm_child_watchdog();
     close(to_parent[0]);
     close(to_child[1]);
+    /* a forked child before _exit(): the resurrect and its transaction stay
+     * raw over the inherited handle, an exception would not exit with the code */
     int exit_code = 2;
     MDBX_txn *txn = nullptr;
-    if (mdbx_env_resurrect_after_fork(env) == MDBX_SUCCESS &&
-        mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) == MDBX_SUCCESS) {
+    if (mdbx_env_resurrect_after_fork(env.handle()) == MDBX_SUCCESS &&
+        mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &txn) == MDBX_SUCCESS) {
       exit_code = 3;
       const char held = 1;
       if (xwrite(to_parent[1], &held, 1) == 1) {
@@ -418,7 +427,7 @@ TEST(dead_owner, resurrected_child_holds_the_write_lock) {
     }
     if (txn)
       mdbx_txn_abort(txn);
-    mdbx_env_close(env);
+    mdbx_tst_rc_of([&] { env.close(); });
     close(to_parent[1]);
     close(to_child[0]);
     _exit(exit_code);
@@ -446,13 +455,10 @@ TEST(dead_owner, resurrected_child_holds_the_write_lock) {
   const char release = 1;
   ASSERT_EQ(xwrite(to_child[1], &release, 1), 1) << "the child is gone before the release command";
 
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_guard(&txn);
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS)
-      << "the parent's write transaction must succeed after the child's commit";
+  mdbx::txn_managed txn;
+  ASSERT_NO_THROW(txn = env.start_write()) << "the parent's write transaction must succeed after the child's commit";
   const int64_t acquired_at = now_micros();
-  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
-  txn_guard.release();
+  ASSERT_NO_THROW(txn.commit());
 
   int64_t committed_at = 0;
   ASSERT_EQ(xread(to_parent[0], &committed_at, sizeof(committed_at)), (ssize_t)sizeof(committed_at))
@@ -471,22 +477,19 @@ TEST(dead_owner, stale_same_pid_word_is_reclaimed) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
 
-  mdbx_tst::scoped_env env;
-  env.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
   /* The word of a live holder is the generation of the process: the stamp
    * minted before any word could exist, never 0, and the own pid. The stamp
    * is what tells a live word of this process from a leftover below. */
   {
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard txn_guard(&txn);
-    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    mdbx::txn_managed txn = env.start_write();
     uint64_t owner = 0;
-    ASSERT_EQ(mdbx_tst_lck_wrt_lock_bytes(env, &owner, sizeof(owner)), (ptrdiff_t)sizeof(owner));
+    ASSERT_EQ(mdbx_tst_lck_wrt_lock_bytes(env.handle(), &owner, sizeof(owner)), (ptrdiff_t)sizeof(owner));
     ASSERT_NE(stamp_of(owner), UINT64_C(0)) << "the stamp of the process must never be 0";
     ASSERT_EQ(static_cast<uint32_t>(owner), static_cast<uint32_t>(getpid())) << "the word names its holder's pid";
-    ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
-    txn_guard.release();
+    ASSERT_NO_THROW(txn.commit());
   }
 
   /* The leftover of a crash whose pid the kernel has re-used for this
@@ -537,8 +540,8 @@ TEST(dead_owner, dead_foreign_word_is_stolen_after_two_probes) {
     _exit(0);
   ASSERT_EQ(waited_exit_code(gone), 0);
 
-  mdbx_tst::scoped_env env;
-  env.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
   /* The word names the dead pid - what a crashed writer leaves. For the
    * acquirer the holder is foreign: its death is confirmed by two free
@@ -572,10 +575,8 @@ TEST(dead_owner, stale_word_of_reused_pid_is_healed_at_open) {
   const sigpipe_guard sigpipe;
   ASSERT_TRUE(sigpipe.armed) << "sigaction(SIGPIPE) failed, errno " << errno;
 
-  mdbx_tst::scoped_env env;
-  env.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
-  if (HasFailure()) /* the setup's assertion returns from its method, not from the test */
-    return;
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
   /* Two pipes: the parent commands the child's open and, later, its close;
    * the child reports the open. */
@@ -593,7 +594,9 @@ TEST(dead_owner, stale_word_of_reused_pid_is_healed_at_open) {
     arm_child_watchdog();
     close(to_parent[0]);
     close(to_child[1]);
-    mdbx_env_close(env) /* the inherited (atfork-drowned) handle: free it */;
+    mdbx_tst_rc_of([&] { env.close(); }) /* the inherited (atfork-drowned) handle: free it */;
+    /* a forked child before _exit(): its own environment stays on the raw C
+     * calls, an exception would not exit with the code */
     int exit_code = 3;
     MDBX_env *own = nullptr;
     if (mdbx_env_create(&own) == MDBX_SUCCESS) {
@@ -625,7 +628,7 @@ TEST(dead_owner, stale_word_of_reused_pid_is_healed_at_open) {
    * a dead predecessor, with a waiter's flag on it - planted while the
    * successor has not opened the DB yet, exactly the state the crash leaves
    * for it. The heal takes the word as it is. */
-  ASSERT_EQ(mdbx_tst_lck_poke_wrt_owner(env, static_cast<uint32_t>(child), true), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_tst_lck_poke_wrt_owner(env.handle(), static_cast<uint32_t>(child), true), MDBX_SUCCESS);
 
   const char open_command = 1;
   ASSERT_EQ(xwrite(to_child[1], &open_command, 1), 1) << "the child is gone before the open command";
@@ -637,22 +640,20 @@ TEST(dead_owner, stale_word_of_reused_pid_is_healed_at_open) {
    * with the successor's pid reading alive every foreign writer waits for
    * its close. */
   uint64_t owner = UINT64_C(0xDEADBEEF) /* anything but the healed zero */;
-  ASSERT_EQ(mdbx_tst_lck_wrt_lock_bytes(env, &owner, sizeof(owner)), (ptrdiff_t)sizeof(owner));
+  ASSERT_EQ(mdbx_tst_lck_wrt_lock_bytes(env.handle(), &owner, sizeof(owner)), (ptrdiff_t)sizeof(owner));
   const bool healed = (owner == 0);
   EXPECT_EQ(owner, UINT64_C(0)) << "the leftover word survived the open of the process that re-used its pid";
 
   if (healed) {
     /* The parent's write transaction no longer waits for the successor's
      * close. */
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard txn_guard(&txn);
+    mdbx::txn_managed txn;
     const int64_t begun = now_micros();
-    EXPECT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS)
-        << "the healed word must not wedge the foreign writer";
+    EXPECT_NO_THROW(txn = env.start_write()) << "the healed word must not wedge the foreign writer";
     EXPECT_LT(now_micros() - begun, int64_t{mdbx_tst_scaled_wait_seconds(2)} * 1000000)
         << "the foreign writer's acquisition waited for the successor's close";
     if (txn) {
-      EXPECT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+      EXPECT_NO_THROW(txn.commit());
     }
   }
 
@@ -670,13 +671,13 @@ TEST(dead_owner, heal_survives_the_waiter_racing_it) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
 
-  mdbx_tst::scoped_env env;
-  env.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
   /* The leftover of a crash naming this pid: the stamp on it is the dead
    * predecessor's, as a crash leaves the word. */
   const auto own = static_cast<uint32_t>(getpid());
-  ASSERT_EQ(mdbx_tst_lck_poke_wrt_owner(env, own, false), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_tst_lck_poke_wrt_owner(env.handle(), own, false), MDBX_SUCCESS);
 
   /* The heal of such a leftover, as the open of this process performs it,
    * with the first waiter of another process arriving between its read of
@@ -687,18 +688,16 @@ TEST(dead_owner, heal_survives_the_waiter_racing_it) {
    * gives up after the failed release leaves the leftover in place: the
    * waiter then sleeps behind a dead holder for as long as this process
    * keeps the DB opened. */
-  ASSERT_EQ(mdbx_tst_lck_heal_raced_by_waiter(env), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_tst_lck_heal_raced_by_waiter(env.handle()), MDBX_SUCCESS);
   uint64_t owner = UINT64_C(0xDEADBEEF) /* anything but the healed zero */;
-  ASSERT_EQ(mdbx_tst_lck_wrt_lock_bytes(env, &owner, sizeof(owner)), (ptrdiff_t)sizeof(owner));
+  ASSERT_EQ(mdbx_tst_lck_wrt_lock_bytes(env.handle(), &owner, sizeof(owner)), (ptrdiff_t)sizeof(owner));
   EXPECT_EQ(owner, UINT64_C(0)) << "the heal left the leftover in place when a waiter raised its flag on it";
 
   /* The freed word is taken by the ordinary acquisition. */
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_guard(&txn);
-  EXPECT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS)
-      << "the leftover that survived the heal wedged the writer";
+  mdbx::txn_managed txn;
+  EXPECT_NO_THROW(txn = env.start_write()) << "the leftover that survived the heal wedged the writer";
   if (txn) {
-    EXPECT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+    EXPECT_NO_THROW(txn.commit());
   }
 }
 
@@ -709,15 +708,17 @@ TEST(dead_owner, try_is_prompt_behind_a_sibling_thread) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
 
-  mdbx_tst::scoped_env env;
-  env.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
   /* A sibling thread holds a write transaction until released. */
   std::atomic<bool> held{false}, release{false};
   std::atomic<int> begin_rc{INT32_MAX}, commit_rc{INT32_MAX};
   std::thread holder([&] {
+    /* a thread function must not throw: the transaction stays raw over the
+     * owner's handle, its codes go to the atomics */
     MDBX_txn *txn = nullptr;
-    begin_rc.store(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), std::memory_order_release);
+    begin_rc.store(mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &txn), std::memory_order_release);
     if (!txn)
       return;
     held.store(true, std::memory_order_release);
@@ -748,11 +749,8 @@ TEST(dead_owner, try_is_prompt_behind_a_sibling_thread) {
   EXPECT_EQ(commit_rc.load(std::memory_order_acquire), MDBX_SUCCESS) << "the holder's commit failed";
 
   /* After the release the lock is taken by the ordinary acquisition. */
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_guard(&txn);
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
-  txn_guard.release();
+  mdbx::txn_managed txn = env.start_write();
+  ASSERT_NO_THROW(txn.commit());
 }
 
 TEST(dead_owner, forked_child_takes_a_stamp_of_its_own) {
@@ -762,18 +760,16 @@ TEST(dead_owner, forked_child_takes_a_stamp_of_its_own) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
 
-  mdbx_tst::scoped_env env;
-  env.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
   /* The parent's generation: the word of a write transaction it holds. */
   uint64_t parent_word = 0;
   {
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard txn_guard(&txn);
-    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-    ASSERT_EQ(mdbx_tst_lck_wrt_lock_bytes(env, &parent_word, sizeof(parent_word)), (ptrdiff_t)sizeof(parent_word));
-    ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
-    txn_guard.release();
+    mdbx::txn_managed txn = env.start_write();
+    ASSERT_EQ(mdbx_tst_lck_wrt_lock_bytes(env.handle(), &parent_word, sizeof(parent_word)),
+              (ptrdiff_t)sizeof(parent_word));
+    ASSERT_NO_THROW(txn.commit());
   }
   ASSERT_NE(stamp_of(parent_word), UINT64_C(0)) << "the stamp of the parent must never be 0";
 
@@ -786,17 +782,19 @@ TEST(dead_owner, forked_child_takes_a_stamp_of_its_own) {
   if (child == 0) {
     arm_child_watchdog();
     mdbx_tst::drop_fd(to_parent[0]) /* the parent's end of the pipe: not the child's to hold */;
+    /* a forked child before _exit(): the resurrect and its transaction stay
+     * raw over the inherited handle, an exception would not exit with the code */
     int exit_code = 2;
     MDBX_txn *txn = nullptr;
-    if (mdbx_env_resurrect_after_fork(env) == MDBX_SUCCESS &&
-        mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) == MDBX_SUCCESS) {
+    if (mdbx_env_resurrect_after_fork(env.handle()) == MDBX_SUCCESS &&
+        mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &txn) == MDBX_SUCCESS) {
       uint64_t own = 0;
       exit_code = 3;
-      if (mdbx_tst_lck_wrt_lock_bytes(env, &own, sizeof(own)) == (ptrdiff_t)sizeof(own))
+      if (mdbx_tst_lck_wrt_lock_bytes(env.handle(), &own, sizeof(own)) == (ptrdiff_t)sizeof(own))
         exit_code = (xwrite(to_parent[1], &own, sizeof(own)) == (ssize_t)sizeof(own)) ? 0 : 4;
       mdbx_txn_abort(txn);
     }
-    mdbx_env_close(env);
+    mdbx_tst_rc_of([&] { env.close(); });
     close(to_parent[1]);
     _exit(exit_code);
   }
@@ -862,19 +860,16 @@ TEST(dead_owner, DISABLED_wake_holder) {
   ASSERT_EQ(sscanf(protocol, "%d %d %d", &hold_ms, &to_parent, &from_parent), 3) << "the protocol: " << protocol;
   arm_child_watchdog();
 
-  mdbx_tst::scoped_env env;
-  env.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
   char command = 0;
   while (xread(from_parent, &command, 1) == 1) {
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard txn_guard(&txn);
-    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    mdbx::txn_managed txn = env.start_write();
     const char held = 1;
     ASSERT_EQ(xwrite(to_parent, &held, 1), 1) << "the parent is gone";
     std::this_thread::sleep_for(std::chrono::milliseconds(hold_ms));
     int64_t release[2] = {now_micros() /* before: the release is inside the commit */, 0};
-    ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
-    txn_guard.release();
+    ASSERT_NO_THROW(txn.commit());
     release[1] = now_micros() /* after: for the latency of the hand-off */;
     ASSERT_EQ(xwrite(to_parent, release, sizeof(release)), (ssize_t)sizeof(release)) << "the parent is gone";
   }
@@ -891,10 +886,8 @@ TEST(dead_owner, wake_reaches_an_unrelated_process) {
   const sigpipe_guard sigpipe;
   ASSERT_TRUE(sigpipe.armed) << "sigaction(SIGPIPE) failed, errno " << errno;
 
-  mdbx_tst::scoped_env env;
-  env.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
-  if (HasFailure()) /* the setup's assertion returns from its method, not from the test */
-    return;
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
   std::string holder_exe = tool_runner::executable_dir() + "/t_durability-recovery";
   const char *const self = std::getenv(kWakeSelfVar);
@@ -936,13 +929,10 @@ TEST(dead_owner, wake_reaches_an_unrelated_process) {
     char held = 0;
     ASSERT_EQ(xread(to_parent[0], &held, 1), 1) << "the holder did not start, or died before taking the write lock";
 
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard txn_guard(&txn);
-    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS)
-        << "the parent's write transaction must begin after the holder's release";
+    mdbx::txn_managed txn;
+    ASSERT_NO_THROW(txn = env.start_write()) << "the parent's write transaction must begin after the holder's release";
     const int64_t acquired_at = now_micros();
-    ASSERT_EQ(mdbx_txn_abort(txn), MDBX_SUCCESS);
-    txn_guard.release();
+    ASSERT_NO_THROW(txn.abort());
 
     int64_t release[2] = {0, 0};
     ASSERT_EQ(xread(to_parent[0], release, sizeof(release)), (ssize_t)sizeof(release))
@@ -1011,15 +1001,17 @@ TEST(dead_owner, blocking_waits_for_the_sibling_thread) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
 
-  mdbx_tst::scoped_env env;
-  env.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
   /* A sibling thread holds a write transaction until released. */
   std::atomic<bool> held{false}, release{false};
   std::atomic<int> begin_rc{INT32_MAX}, commit_rc{INT32_MAX};
   std::thread holder([&] {
+    /* a thread function must not throw: the transaction stays raw over the
+     * owner's handle, its codes go to the atomics */
     MDBX_txn *txn = nullptr;
-    begin_rc.store(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), std::memory_order_release);
+    begin_rc.store(mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &txn), std::memory_order_release);
     if (!txn)
       return;
     held.store(true, std::memory_order_release);
@@ -1058,7 +1050,9 @@ TEST(dead_owner, blocking_waits_for_the_sibling_thread) {
    * threads created before it joinable. */
   mdbx_tst::thread_releaser waiter_releaser(waiter_thread, release);
   for (unsigned i = 0; i < kSiblingWaiters; ++i) {
-    waiter_thread[i] = std::thread([handle = env.get(), &waiter, &go, &release, i] {
+    waiter_thread[i] = std::thread([handle = env.handle(), &waiter, &go, &release, i] {
+      /* a thread function must not throw: the transaction stays raw over the
+       * copied handle, its codes go to the atomics */
       while (!go.load(std::memory_order_acquire)) {
         if (release.load(std::memory_order_acquire))
           return;
