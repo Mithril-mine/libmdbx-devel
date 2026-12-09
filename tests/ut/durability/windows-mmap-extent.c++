@@ -48,9 +48,10 @@
 /// once the RDONLY extent follows the file growth. Non-Windows platforms skip: there the reader's extent covers the
 /// growth from the start and the scenario cannot reproduce anything.
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 
 #include <cstdio>
@@ -198,10 +199,12 @@ TEST(windows_mmap_extent, DISABLED_reader_role) {
   /* The RDONLY open pins this process' mapping extent to the current, small
    * file size - the moment of https://github.com/Mithril-mine/libmdbx-devel/issues/549
    * windows-readonly-mmap-extent-fixed-at-open. */
-  MDBX_env *reader = nullptr;
-  env_handle_guard reader_guard(&reader);
-  ASSERT_EQ(mdbx_env_create(&reader), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(reader, kDb, MDBX_NOSUBDIR | MDBX_RDONLY, 0), MDBX_SUCCESS);
+  /* the creation geometry is carried onto every managed open; an RDONLY open takes the database's own */
+  mdbx::env_managed reader(kDb,
+                           mdbx::env_managed::create_parameters()
+                               .set_geometry(mdbx::geometry(-1, -1, kUpperBytes, -1, -1, -1))
+                               .set_file_mode_bits(0),
+                           mdbx::operate_parameters().readonly(), false);
   ASSERT_TRUE(SetEvent(ready));
 
   /* The parent's growth commit; bounded by the watchdog timeout. */
@@ -214,9 +217,8 @@ TEST(windows_mmap_extent, DISABLED_reader_role) {
    * without un-map" tail, since dxb_resize() is called here without the un-map permission and neither the address-space
    * probe nor the remap-lock contention (the MDBX_UNABLE_EXTEND_MAPSIZE alternatives) applies. With the defect absent
    * the transaction begins and the reads below return the grown data. */
-  MDBX_txn *rtxn = nullptr;
-  txn_handle_guard rtxn_guard(&rtxn);
-  const int begin_rc = mdbx_txn_begin(reader, nullptr, MDBX_TXN_RDONLY, &rtxn);
+  mdbx::txn_managed rtxn;
+  const int begin_rc = mdbx_tst_rc_of([&] { rtxn = reader.start_read(); });
   ASSERT_EQ(begin_rc, MDBX_SUCCESS)
       << "the RDONLY reader must pick up the database growth beyond its open-time extent "
          "(https://github.com/Mithril-mine/libmdbx-devel/issues/549 windows-readonly-mmap-extent-fixed-at-open), got "
@@ -225,7 +227,7 @@ TEST(windows_mmap_extent, DISABLED_reader_role) {
 
   /* The grown data is readable through the fresh snapshot. */
   MDBX_dbi reader_dbi = 0;
-  ASSERT_EQ(mdbx_dbi_open(rtxn, nullptr, MDBX_DB_ACCEDE, &reader_dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(rtxn.handle(), nullptr, MDBX_DB_ACCEDE, &reader_dbi), MDBX_SUCCESS);
   char key_buf[32];
   const size_t last = kGrowthRecords - 1;
   snprintf(key_buf, sizeof(key_buf), "grown-%06zu", last);
@@ -233,7 +235,7 @@ TEST(windows_mmap_extent, DISABLED_reader_role) {
   key.iov_base = key_buf;
   key.iov_len = strlen(key_buf);
   MDBX_val data;
-  ASSERT_EQ(mdbx_get(rtxn, reader_dbi, &key, &data), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_get(rtxn.handle(), reader_dbi, &key, &data), MDBX_SUCCESS);
   ASSERT_EQ(data.iov_len, kValueBytes);
   const auto *bytes = static_cast<const uint8_t *>(data.iov_base);
   ASSERT_EQ(bytes[0], static_cast<uint8_t>((last & 0xFF) + 1));
@@ -244,13 +246,11 @@ TEST(windows_mmap_extent, DISABLED_reader_role) {
   anchor_key.iov_base = const_cast<char *>("anchor");
   anchor_key.iov_len = strlen("anchor");
   MDBX_val anchor_data;
-  ASSERT_EQ(mdbx_get(rtxn, reader_dbi, &anchor_key, &anchor_data), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_get(rtxn.handle(), reader_dbi, &anchor_key, &anchor_data), MDBX_SUCCESS);
   ASSERT_EQ(anchor_data.iov_len, kValueBytes);
 
-  ASSERT_EQ(mdbx_txn_abort(rtxn), MDBX_SUCCESS);
-  rtxn_guard.release();
-  ASSERT_EQ(mdbx_env_close(reader), MDBX_SUCCESS);
-  reader_guard.release();
+  ASSERT_NO_THROW(rtxn.abort());
+  ASSERT_NO_THROW(reader.close());
   CloseHandle(ready);
   CloseHandle(go);
 #endif /* _WIN32 */
@@ -265,23 +265,20 @@ TEST(windows_mmap_extent, reader_picks_up_growth_beyond_open_time_extent) {
   /* The writer: the known initial data, committed before the reader's open,
    * so no write transaction is active at the reader's open moment (the
    * real-world pattern of https://github.com/Mithril-mine/libmdbx-devel/issues/549). */
-  MDBX_env *writer = nullptr;
-  env_handle_guard writer_guard(&writer);
-  ASSERT_EQ(mdbx_env_create(&writer), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_geometry(writer, -1, -1, kUpperBytes, -1, -1, -1), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(writer, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed writer(kDb,
+                           mdbx::env_managed::create_parameters()
+                               .set_geometry(mdbx::geometry(-1, -1, kUpperBytes, -1, -1, -1))
+                               .set_file_mode_bits(0644),
+                           mdbx::operate_parameters().write_file_io(), false);
 
   MDBX_dbi writer_dbi = 0;
-  MDBX_txn *wtxn = nullptr;
   {
-    txn_handle_guard wtxn_guard(&wtxn);
-    ASSERT_EQ(mdbx_txn_begin(writer, nullptr, MDBX_TXN_READWRITE, &wtxn), MDBX_SUCCESS);
-    ASSERT_EQ(mdbx_dbi_open(wtxn, nullptr, MDBX_DB_DEFAULTS, &writer_dbi), MDBX_SUCCESS);
+    mdbx::txn_managed wtxn = writer.start_write();
+    ASSERT_EQ(mdbx_dbi_open(wtxn.handle(), nullptr, MDBX_DB_DEFAULTS, &writer_dbi), MDBX_SUCCESS);
     char value_buf[kValueBytes];
     memset(value_buf, 'a', sizeof(value_buf));
-    put_record(wtxn, writer_dbi, "anchor", value_buf, sizeof(value_buf));
-    ASSERT_EQ(mdbx_txn_commit(wtxn), MDBX_SUCCESS);
-    wtxn_guard.release();
+    put_record(wtxn.handle(), writer_dbi, "anchor", value_buf, sizeof(value_buf));
+    ASSERT_NO_THROW(wtxn.commit());
   }
 
   /* The reader process over the small file; returns only after the child has
@@ -293,17 +290,15 @@ TEST(windows_mmap_extent, reader_picks_up_growth_beyond_open_time_extent) {
 
   /* The growth from the writer side, well beyond the reader's extent. */
   {
-    txn_handle_guard wtxn_guard(&wtxn);
-    ASSERT_EQ(mdbx_txn_begin(writer, nullptr, MDBX_TXN_READWRITE, &wtxn), MDBX_SUCCESS);
+    mdbx::txn_managed wtxn = writer.start_write();
     char key_buf[32];
     char *value_buf = new char[kValueBytes];
     for (size_t i = 0; i < kGrowthRecords; ++i) {
       make_growth_record(i, key_buf, sizeof(key_buf), value_buf);
-      put_record(wtxn, writer_dbi, key_buf, value_buf, kValueBytes);
+      put_record(wtxn.handle(), writer_dbi, key_buf, value_buf, kValueBytes);
     }
     delete[] value_buf;
-    ASSERT_EQ(mdbx_txn_commit(wtxn), MDBX_SUCCESS);
-    wtxn_guard.release();
+    ASSERT_NO_THROW(wtxn.commit());
   }
 
   /* Let the child begin its fresh read transaction (the https://github.com/Mithril-mine/libmdbx-devel/issues/549 defect

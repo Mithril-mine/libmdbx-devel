@@ -50,7 +50,7 @@
 /// clamped to 4..8), CRASH_STORM_ROUNDS (default 2). POSIX-only (fork),
 /// like the crash-windows corpus; requires the probe-bus build (MDBX_PROBES).
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
@@ -177,6 +177,7 @@ static_assert(kWritersHigh <= child_reaper::kPidsMax, "the reaper's fixed array 
   alarm(mdbx_tst_scaled_wait_seconds(
       kChildWatchdogSeconds)); /* the runaway cap: a stranded lock must not hang the test */
 
+  /* a forked child must not throw: its environment and transactions stay on the C calls */
   MDBX_env *env = nullptr;
   if (mdbx_env_create(&env) != MDBX_SUCCESS)
     _exit(101);
@@ -259,24 +260,22 @@ void verify_aftermath(const bool writemap, const unsigned writers) {
   }
   const size_t expected_total = expected.size();
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  env_handle_guard env_guard(&env);
-  MDBX_env_flags_t flags = MDBX_NOSUBDIR;
-  if (writemap)
-    flags = MDBX_NOSUBDIR | MDBX_WRITEMAP;
-  ASSERT_EQ(mdbx_env_open(env, kDb, flags, 0644), MDBX_SUCCESS) << "the recovery must succeed after the storm";
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
+  mdbx::env_managed env;
+  const auto open_recovered = [&] {
+    env = mdbx::env_managed(
+        kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+        writemap ? mdbx::operate_parameters().write_mapped_io() : mdbx::operate_parameters().write_file_io(), false);
+  };
+  ASSERT_NO_THROW(open_recovered()) << "the recovery must succeed after the storm";
+  mdbx::txn_managed txn = env.start_read();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
 
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(mdbx_cursor_open(txn, dbi, &cursor), MDBX_SUCCESS);
+  mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
   MDBX_val k, v;
   size_t scanned = 0;
   int rc;
-  while ((rc = mdbx_cursor_get(cursor, &k, &v, MDBX_NEXT)) == MDBX_SUCCESS) {
+  while ((rc = mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_NEXT)) == MDBX_SUCCESS) {
     const std::string key(static_cast<const char *>(k.iov_base), k.iov_len);
     const auto it = expected.find(key);
     ASSERT_TRUE(it != expected.end()) << "an unexpected key survived the storm: `" << key << "`";
@@ -286,50 +285,43 @@ void verify_aftermath(const bool writemap, const unsigned writers) {
     ++scanned;
   }
   ASSERT_EQ(rc, MDBX_NOTFOUND) << "the full scan must reach the end of the recovered tree";
-  mdbx_cursor_close(cursor);
+  cursor.close();
   ASSERT_EQ(scanned, expected_total) << "the record count mismatch";
   ASSERT_TRUE(expected.empty()) << "missing keys, e.g. `" << expected.begin()->first << "`";
-  ASSERT_EQ(mdbx_txn_abort(txn), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.abort());
 
   /* The recovered tree must stay usable for further writes. */
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  txn = env.start_write();
   char postkey[] = "storm-aftermath", postval[] = "writable-after-the-storm";
   MDBX_val pk{postkey, std::strlen(postkey)}, pv{postval, std::strlen(postval)};
-  ASSERT_EQ(mdbx_put(txn, dbi, &pk, &pv, MDBX_UPSERT), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_close(env), MDBX_SUCCESS) << "the close must succeed after the recovery";
-  env_guard.release();
+  ASSERT_EQ(mdbx_put(txn.handle(), dbi, &pk, &pv, MDBX_UPSERT), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
+  ASSERT_NO_THROW(env.close()) << "the close must succeed after the recovery";
 }
 
 /* One storm round: the baseline, the fork and the deaths, the verification. */
 void run_storm_round(const bool writemap, const unsigned writers) {
   /* Phase 1 - the parent fills the baseline and closes the environment, so
    * the forked children inherit no live env handle: each opens its own. */
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  env_handle_guard env_guard(&env);
-  MDBX_env_flags_t flags = MDBX_NOSUBDIR;
-  if (writemap)
-    flags = MDBX_NOSUBDIR | MDBX_WRITEMAP;
-  ASSERT_EQ(mdbx_env_open(env, kDb, flags, 0644), MDBX_SUCCESS);
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  mdbx::env_managed env(
+      kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+      writemap ? mdbx::operate_parameters().write_mapped_io() : mdbx::operate_parameters().write_file_io(), false);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
   for (unsigned t = 0; t < kBaselineTxns; ++t) {
-    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    txn = env.start_write();
     for (unsigned s = 0; s < kBaselineRecords; ++s) {
       char key[kKeyBufferSize], value[kKeyBufferSize];
       baseline_key(t, s, key);
       baseline_value(t, s, value);
       MDBX_val k{key, std::strlen(key)}, v{value, std::strlen(value)};
-      ASSERT_EQ(mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
     }
-    ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+    ASSERT_NO_THROW(txn.commit());
   }
-  ASSERT_EQ(mdbx_env_close(env), MDBX_SUCCESS);
-  env_guard.release();
+  ASSERT_NO_THROW(env.close());
 
   /* Phase 2 - the storm: fork the writers and wait them out. */
   child_reaper reaper;

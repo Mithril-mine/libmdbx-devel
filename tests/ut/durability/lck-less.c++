@@ -39,9 +39,10 @@
 /// are meaningless where permissions are bypassed - under root such runs are
 /// skipped, as in env_open_contention_gh0317.c++.
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/lck-unwritable.h++"
 #include "../../support/timeout-skip.h++"
@@ -68,19 +69,17 @@ const std::string kLck = std::string(kDb) + MDBX_LOCK_SUFFIX;
  * (tests/support/lck-unwritable.h++). */
 
 void make_db_with_data() {
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644));
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi main = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &main));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &main));
   const MDBX_val k1 = {const_cast<char *>("key-one"), 7}, k2 = {const_cast<char *>("key-two"), 7};
   MDBX_val v1 = {const_cast<char *>("value-one"), 9}, v2 = {const_cast<char *>("value-two"), 9};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, main, &k1, &v1, MDBX_UPSERT));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, main, &k2, &v2, MDBX_UPSERT));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main, &k1, &v1, MDBX_UPSERT));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main, &k2, &v2, MDBX_UPSERT));
+  ASSERT_NO_THROW(txn.commit());
+  ASSERT_NO_THROW(env.close());
 }
 
 /* Opens the database with data in the lck-less mode (the EACCES +
@@ -90,21 +89,16 @@ void make_db_with_data() {
  * `true` when the lck-less mode was not reached - the induction did not
  * happen (an exotic setup where permissions are bypassed in spite of the
  * non-root uid), the caller must fail. */
-bool open_lckless_ro_exclusive(MDBX_env **env_out) {
-  *env_out = nullptr;
-  MDBX_env *env = nullptr;
-  if (mdbx_env_create(&env) != MDBX_SUCCESS)
+bool open_lckless_ro_exclusive(mdbx::env_managed &env) {
+  const auto open = [&] {
+    env = mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0),
+                            mdbx::operate_parameters().readonly().exclusive(), false);
+  };
+  if (mdbx_tst_rc_of(open) != MDBX_SUCCESS)
     return true;
-  if (mdbx_env_open(env, kDb, MDBX_NOSUBDIR | MDBX_RDONLY | MDBX_EXCLUSIVE, 0) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return true;
-  }
   MDBX_envinfo info = {};
-  if (mdbx_env_info_ex(env, nullptr, &info, sizeof(info)) != MDBX_SUCCESS || info.mi_numreaders != INT32_MAX) {
-    mdbx_env_close(env);
+  if (mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof(info)) != MDBX_SUCCESS || info.mi_numreaders != INT32_MAX)
     return true;
-  }
-  *env_out = env;
   return false;
 }
 
@@ -120,29 +114,27 @@ TEST(lck_less, rdonly_exclusive_refuses_rw_and_park) {
     GTEST_SKIP() << "the lck-less mode cannot be induced via file permissions under root";
   make_db_with_data();
 
-  MDBX_env *env = nullptr;
   {
     const mdbx_tst::lck_unwritable induction(kLck);
-    ASSERT_FALSE(open_lckless_ro_exclusive(&env)) << "the lck-less mode was not reached";
-    ASSERT_NE(env, nullptr);
-    const env_handle_guard env_owner(&env);
+    mdbx::env_managed env;
+    ASSERT_FALSE(open_lckless_ro_exclusive(env)) << "the lck-less mode was not reached";
+    ASSERT_NE(env.handle(), nullptr);
 
     /* the write side is unreachable: the environment is read-only */
-    MDBX_txn *txn = nullptr;
-    EXPECT_EQ(MDBX_EACCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn;
+    EXPECT_EQ(MDBX_EACCESS, mdbx_tst_rc_of([&] { txn = env.start_write(); }));
 
     /* the <https://github.com/Mithril-mine/libmdbx-devel/issues/316>-hardened contract: park/unpark refuse a
      * transaction without a reader slot, the transaction stays usable */
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+    txn = env.start_read();
     MDBX_dbi main = 0;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &main));
-    const txn_handle_guard txn_owner(&txn);
-    EXPECT_EQ(MDBX_EPERM, mdbx_txn_park(txn, false));
-    EXPECT_EQ(0, mdbx_txn_flags(txn) & MDBX_TXN_PARKED) << "a refused park leaves no parked flag";
-    EXPECT_EQ(MDBX_EPERM, mdbx_txn_park(txn, true)) << "autounpark makes no difference";
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_unpark(txn, false)) << "nothing was parked, the unpark is a no-op";
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &main));
+    EXPECT_EQ(MDBX_EPERM, mdbx_txn_park(txn.handle(), false));
+    EXPECT_EQ(0, mdbx_txn_flags(txn.handle()) & MDBX_TXN_PARKED) << "a refused park leaves no parked flag";
+    EXPECT_EQ(MDBX_EPERM, mdbx_txn_park(txn.handle(), true)) << "autounpark makes no difference";
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_unpark(txn.handle(), false)) << "nothing was parked, the unpark is a no-op";
     MDBX_val key = {const_cast<char *>("key-one"), 7}, data;
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_get(txn, main, &key, &data));
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), main, &key, &data));
     EXPECT_EQ(0, memcmp(data.iov_base, "value-one", data.iov_len));
   }
 }
@@ -157,27 +149,25 @@ TEST(lck_less, read_txn_works) {
     GTEST_SKIP() << "the lck-less mode cannot be induced via file permissions under root";
   make_db_with_data();
 
-  MDBX_env *env = nullptr;
   {
     const mdbx_tst::lck_unwritable induction(kLck);
-    ASSERT_FALSE(open_lckless_ro_exclusive(&env)) << "the lck-less mode was not reached";
-    ASSERT_NE(env, nullptr);
-    const env_handle_guard env_owner(&env);
+    mdbx::env_managed env;
+    ASSERT_FALSE(open_lckless_ro_exclusive(env)) << "the lck-less mode was not reached";
+    ASSERT_NE(env.handle(), nullptr);
 
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+    mdbx::txn_managed txn = env.start_read();
     MDBX_dbi main = 0;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &main));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &main));
     const MDBX_val k1 = {const_cast<char *>("key-one"), 7}, k2 = {const_cast<char *>("key-two"), 7};
     MDBX_val data;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn, main, &k1, &data));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), main, &k1, &data));
     EXPECT_EQ(9u, data.iov_len);
     EXPECT_EQ(0, memcmp(data.iov_base, "value-one", data.iov_len));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn, main, &k2, &data));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), main, &k2, &data));
     EXPECT_EQ(0, memcmp(data.iov_base, "value-two", data.iov_len));
     const MDBX_val missing = {const_cast<char *>("no-such"), 7};
-    EXPECT_EQ(MDBX_NOTFOUND, mdbx_get(txn, main, &missing, &data));
-    mdbx_txn_abort(txn);
+    EXPECT_EQ(MDBX_NOTFOUND, mdbx_get(txn.handle(), main, &missing, &data));
+    ASSERT_NO_THROW(txn.abort());
   }
 }
 
@@ -197,18 +187,18 @@ TEST(lck_less, plain_rdonly_refused_on_writable_fs) {
 
   {
     const mdbx_tst::lck_unwritable induction(kLck);
-    MDBX_env *env = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-    const env_handle_guard env_owner(&env);
-    EXPECT_EQ(MDBX_EACCESS, mdbx_env_open(env, kDb, MDBX_NOSUBDIR | MDBX_RDONLY, 0))
+    mdbx::env_managed env;
+    const auto open_plain_readonly = [&] {
+      env = mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0),
+                              mdbx::operate_parameters().readonly(), false);
+    };
+    EXPECT_EQ(MDBX_EACCESS, mdbx_tst_rc_of(open_plain_readonly))
         << "a plain read-only open must fail cleanly on a writable filesystem with an unwritable lck";
   }
   /* with the permissions restored (the induction's destructor) the same
    * open works: the failed attempt left nothing behind */
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  const env_handle_guard env_owner(&env);
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDb, MDBX_NOSUBDIR | MDBX_RDONLY, 0));
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0),
+                        mdbx::operate_parameters().readonly(), false);
 }
 
 /* Scenario 4 (the writable-environment fallthrough to the default case,
@@ -225,26 +215,25 @@ TEST(lck_less, permissions_restored_exclusive_rw_works) {
 
   {
     const mdbx_tst::lck_unwritable induction(kLck);
-    MDBX_env *env = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-    const env_handle_guard env_owner(&env);
-    EXPECT_EQ(MDBX_EACCESS, mdbx_env_open(env, kDb, MDBX_NOSUBDIR | MDBX_EXCLUSIVE, 0644))
+    mdbx::env_managed env;
+    const auto open_exclusive_rw = [&] {
+      env = mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                              mdbx::operate_parameters().exclusive().write_file_io(), false);
+    };
+    EXPECT_EQ(MDBX_EACCESS, mdbx_tst_rc_of(open_exclusive_rw))
         << "the rw+lck-less mode must stay unreachable: a clean EACCES, no silent fallback";
   }
   /* permissions restored (the induction's destructor): the EXCLUSIVE
    * read-write open and the write transactions work as usual */
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  const env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDb, MDBX_NOSUBDIR | MDBX_EXCLUSIVE, 0644));
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().exclusive().write_file_io(), false);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi main = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &main));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &main));
   const MDBX_val k3 = {const_cast<char *>("key-three"), 10};
   MDBX_val v3 = {const_cast<char *>("value-three"), 11};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, main, &k3, &v3, MDBX_UPSERT));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main, &k3, &v3, MDBX_UPSERT));
+  EXPECT_NO_THROW(txn.commit());
 }
 
 } // namespace
