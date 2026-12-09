@@ -13,7 +13,7 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
@@ -22,7 +22,6 @@
 
 #include <cstdint>
 #include <cstring>
-#include <memory>
 
 // Regression test for https://github.com/Mithril-mine/libmdbx-devel/issues/342
 // With MDBX_opt_spill_parent4child_denominator set, txn_nested_create() spills
@@ -46,14 +45,6 @@ struct testdb_cleanup {
   explicit testdb_cleanup(const char *pathname) : path(pathname) { erase(); }
   ~testdb_cleanup() { erase(); }
   void erase() const { mdbx_env_delete(path, MDBX_ENV_JUST_DELETE); }
-};
-
-struct env_closer {
-  void operator()(MDBX_env *env) const { mdbx_env_close(env); }
-};
-
-struct txn_aborter {
-  void operator()(MDBX_txn *txn) const { mdbx_txn_abort(txn); }
 };
 
 /* The record number as explicit little-endian bytes, the same on any host. */
@@ -86,60 +77,54 @@ TEST(nested_spill_lookup_gh0342, grandchild_finds_pages_spilled_for_the_child) {
   MDBX_TST_TIMEOUT_SKIP();
   const testdb_cleanup cleanup("issue342.mdbx");
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  const std::unique_ptr<MDBX_env, env_closer> env_owner(env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, -1, -1, -1, 4096));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, cleanup.path, MDBX_NOSUBDIR, 0644));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_spill_parent4child_denominator, 2));
+  mdbx::env_managed env(cleanup.path,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, -1, -1, -1, 4096))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env.handle(), MDBX_opt_spill_parent4child_denominator, 2));
   /* Above what the basal transaction dirties, below what the child's spill request needs. */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_txn_dp_limit, 1024));
-  const uint64_t spills_at_open = spill_count(env, nullptr);
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env.handle(), MDBX_opt_txn_dp_limit, 1024));
+  const uint64_t spills_at_open = spill_count(env.handle(), nullptr);
 
   const int records = 4000;
   char value[400];
 
-  MDBX_txn *basal = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &basal));
-  std::unique_ptr<MDBX_txn, txn_aborter> basal_owner(basal); /* aborts the nested ones too */
+  mdbx::txn_managed basal = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(basal, nullptr, MDBX_DB_DEFAULTS, &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(basal.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi));
   std::memset(value, 'a', sizeof(value));
   for (int i = 0; i < records; ++i) {
     record_key k(i);
     MDBX_val key = k.val(), data = {value, sizeof(value)};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(basal, dbi, &key, &data, MDBX_UPSERT)) << "record " << i;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(basal.handle(), dbi, &key, &data, MDBX_UPSERT)) << "record " << i;
   }
-  if (spill_count(env, basal) != spills_at_open) {
+  if (spill_count(env.handle(), basal.handle()) != spills_at_open) {
     GTEST_SKIP() << "the basal transaction already spilled while being filled (e.g. MDBX_DEBUG_SPILLING), "
                     "so starting the child is not its first spill";
     return;
   }
 
-  const uint64_t room_before = dirty_room(basal);
-  MDBX_txn *child = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, basal, MDBX_TXN_READWRITE, &child));
-  ASSERT_GT(dirty_room(child), room_before) << "precondition: starting the child must spill parent pages";
+  const uint64_t room_before = dirty_room(basal.handle());
+  mdbx::txn_managed child = basal.start_nested();
+  ASSERT_GT(dirty_room(child.handle()), room_before) << "precondition: starting the child must spill parent pages";
 
-  MDBX_txn *grandchild = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, child, MDBX_TXN_READWRITE, &grandchild));
+  mdbx::txn_managed grandchild = child.start_nested();
   std::memset(value, 'b', sizeof(value));
   for (int i = 0; i < records; ++i) { /* every record, so also every spilled page */
     record_key k(i);
     MDBX_val key = k.val(), data = {value, sizeof(value)};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(grandchild, dbi, &key, &data, MDBX_UPSERT)) << "record " << i;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(grandchild.handle(), dbi, &key, &data, MDBX_UPSERT)) << "record " << i;
   }
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(grandchild));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(child));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(basal_owner.release()));
+  ASSERT_NO_THROW(grandchild.commit());
+  ASSERT_NO_THROW(child.commit());
+  ASSERT_NO_THROW(basal.commit());
 
-  MDBX_txn *reader = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &reader));
-  const std::unique_ptr<MDBX_txn, txn_aborter> reader_owner(reader);
+  mdbx::txn_managed reader = env.start_read();
   for (int i = 0; i < records; ++i) {
     record_key k(i);
     MDBX_val key = k.val(), data;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(reader, dbi, &key, &data)) << "record " << i;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(reader.handle(), dbi, &key, &data)) << "record " << i;
     ASSERT_EQ(sizeof(value), data.iov_len);
     ASSERT_EQ(0, std::memcmp(value, data.iov_base, sizeof(value))) << "record " << i << " keeps the old value";
   }

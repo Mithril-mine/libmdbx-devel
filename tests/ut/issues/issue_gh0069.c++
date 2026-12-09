@@ -15,6 +15,7 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -24,7 +25,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4702) /* unreachable code */
@@ -47,15 +47,15 @@ static void remove_db(const char *path) {
   }
 }
 
-static bool populate_gc(MDBX_env *env) {
+static bool populate_gc(mdbx::env_managed &env) {
   /* Insert in one write transaction, delete in a separate one, so that the
    * discarded pages are tracked by the GC tree (as in the issue's reproducer). */
-  MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env, nullptr, MDBX_txn_flags_t(0), &txn) != MDBX_SUCCESS)
+  mdbx::txn_managed txn;
+  if (mdbx_tst_rc_of([&] { txn = env.start_write(); }) != MDBX_SUCCESS)
     return false;
   MDBX_dbi dbi = 0;
-  if (mdbx_dbi_open(txn, "main", MDBX_CREATE, &dbi) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
+  if (mdbx_dbi_open(txn.handle(), "main", MDBX_CREATE, &dbi) != MDBX_SUCCESS) {
+    EXPECT_NO_THROW(txn.abort());
     return false;
   }
   for (int i = 0; i < 20000; ++i) {
@@ -64,41 +64,37 @@ static bool populate_gc(MDBX_env *env) {
     const int vn = snprintf(vb, sizeof vb, "val%08d", i);
     MDBX_val key = {kb, (size_t)kn};
     MDBX_val val = {vb, (size_t)vn};
-    if (mdbx_put(txn, dbi, &key, &val, MDBX_UPSERT) != MDBX_SUCCESS) {
-      mdbx_txn_abort(txn);
+    if (mdbx_put(txn.handle(), dbi, &key, &val, MDBX_UPSERT) != MDBX_SUCCESS) {
+      EXPECT_NO_THROW(txn.abort());
       return false;
     }
   }
-  if (mdbx_txn_commit(txn) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
-    return false;
-  }
+  if (mdbx_tst_rc_of([&] { txn.commit(); }) != MDBX_SUCCESS)
+    return false; /* the failed commit has ended the transaction itself */
 
-  if (mdbx_txn_begin(env, nullptr, MDBX_txn_flags_t(0), &txn) != MDBX_SUCCESS)
+  if (mdbx_tst_rc_of([&] { txn = env.start_write(); }) != MDBX_SUCCESS)
     return false;
-  MDBX_cursor *mc = nullptr;
-  if (mdbx_cursor_open(txn, dbi, &mc) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
+  mdbx::cursor_managed mc;
+  if (mdbx_cursor_bind(txn.handle(), mc.handle(), dbi) != MDBX_SUCCESS) {
+    EXPECT_NO_THROW(txn.abort());
     return false;
   }
   MDBX_val key = {}, data = {};
   int rc;
-  while ((rc = mdbx_cursor_get(mc, &key, &data, MDBX_NEXT)) == MDBX_SUCCESS) {
-    if ((rc = mdbx_cursor_del(mc, MDBX_put_flags_t(0))) != MDBX_SUCCESS) {
-      mdbx_cursor_close(mc);
-      mdbx_txn_abort(txn);
+  while ((rc = mdbx_cursor_get(mc.handle(), &key, &data, MDBX_NEXT)) == MDBX_SUCCESS) {
+    if ((rc = mdbx_cursor_del(mc.handle(), MDBX_put_flags_t(0))) != MDBX_SUCCESS) {
+      mc.close();
+      EXPECT_NO_THROW(txn.abort());
       return false;
     }
   }
-  mdbx_cursor_close(mc);
+  mc.close();
   if (rc != MDBX_NOTFOUND) {
-    mdbx_txn_abort(txn);
+    EXPECT_NO_THROW(txn.abort());
     return false;
   }
-  if (mdbx_txn_commit(txn) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
-    return false;
-  }
+  if (mdbx_tst_rc_of([&] { txn.commit(); }) != MDBX_SUCCESS)
+    return false; /* the failed commit has ended the transaction itself */
   return true;
 }
 
@@ -108,29 +104,26 @@ TEST(gc_handle_guard_gh0069, free_dbi_drop_is_rejected_and_gc_survives) {
   const char *const testdb = "issue69.mdbx";
   remove_db(testdb);
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 8));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
   ASSERT_TRUE(populate_gc(env)) << "could not populate the GC tree";
 
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_txn_flags_t(0), &txn));
+  mdbx::txn_managed txn = env.start_write();
   MDBX_stat st;
   std::memset(&st, 0, sizeof(st));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn, FREE_DBI, &st, sizeof(st)));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn.handle(), FREE_DBI, &st, sizeof(st)));
   const uint64_t entries_before = st.ms_entries;
   ASSERT_GT(entries_before, 0u) << "the GC tree should have tracked discarded pages";
 
   /* Clearing (or dropping) the GC table must be refused, not executed. */
-  EXPECT_EQ(MDBX_EACCESS, mdbx_drop(txn, FREE_DBI, false)) << "mdbx_drop(FREE_DBI) must be rejected";
+  EXPECT_EQ(MDBX_EACCESS, mdbx_drop(txn.handle(), FREE_DBI, false)) << "mdbx_drop(FREE_DBI) must be rejected";
 
   std::memset(&st, 0, sizeof(st));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn, FREE_DBI, &st, sizeof(st)));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn.handle(), FREE_DBI, &st, sizeof(st)));
   EXPECT_EQ(entries_before, st.ms_entries) << "the GC tree must survive a rejected drop";
 
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(txn.abort());
+  ASSERT_NO_THROW(env.close());
   remove_db(testdb);
 }
 
@@ -150,14 +143,6 @@ struct db_remover {
   ~db_remover() { remove_db(path); }
 };
 
-struct env_closer {
-  void operator()(MDBX_env *env) const { mdbx_env_close(env); }
-};
-
-struct txn_aborter {
-  void operator()(MDBX_txn *txn) const { mdbx_txn_abort(txn); }
-};
-
 } // namespace
 
 TEST(gc_handle_guard_gh0069, gc_open_with_create_is_rejected) {
@@ -166,40 +151,34 @@ TEST(gc_handle_guard_gh0069, gc_open_with_create_is_rejected) {
   const db_remover cleanup("issue308.mdbx");
   char kb[] = "key", vb[] = "value";
   {
-    MDBX_env *env = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-    const std::unique_ptr<MDBX_env, env_closer> env_owner(env);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, cleanup.path, MDBX_NOSUBDIR, 0644));
+    mdbx::env_managed env(cleanup.path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io(), false);
 
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-    std::unique_ptr<MDBX_txn, txn_aborter> txn_owner(txn);
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi = MDBX_dbi(0xdeadbeef);
-    EXPECT_EQ(MDBX_EACCESS, mdbx_dbi_open(txn, (const char *)MDBX_CHK_GC, MDBX_CREATE, &dbi))
+    EXPECT_EQ(MDBX_EACCESS, mdbx_dbi_open(txn.handle(), (const char *)MDBX_CHK_GC, MDBX_CREATE, &dbi))
         << "MDBX_CREATE must be refused for the GC";
     /* A real change, so the commit writes a steady meta (with the GC flags). */
     MDBX_dbi main_dbi = 0;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &main_dbi));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &main_dbi));
     MDBX_val key = {kb, sizeof(kb)}, data = {vb, sizeof(vb)};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, main_dbi, &key, &data, MDBX_UPSERT));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn_owner.release()));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main_dbi, &key, &data, MDBX_UPSERT));
+    ASSERT_NO_THROW(txn.commit());
 
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn))
-        << "the next write transaction must start (the GC flags must be intact)";
-    mdbx_txn_abort(txn);
+    ASSERT_NO_THROW(txn = env.start_write()) << "the next write transaction must start (the GC flags must be intact)";
+    ASSERT_NO_THROW(txn.abort());
   }
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  const std::unique_ptr<MDBX_env, env_closer> env_owner(env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, cleanup.path, MDBX_NOSUBDIR, 0644))
-      << "the database must reopen (the steady meta must not be corrupted)";
-  MDBX_txn *reader = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &reader));
-  const std::unique_ptr<MDBX_txn, txn_aborter> reader_owner(reader);
+  mdbx::env_managed env;
+  const auto reopen = [&] {
+    env = mdbx::env_managed(cleanup.path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                            mdbx::operate_parameters().write_file_io(), false);
+  };
+  ASSERT_NO_THROW(reopen()) << "the database must reopen (the steady meta must not be corrupted)";
+  mdbx::txn_managed reader = env.start_read();
   MDBX_dbi main_dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(reader, nullptr, MDBX_DB_DEFAULTS, &main_dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(reader.handle(), nullptr, MDBX_DB_DEFAULTS, &main_dbi));
   MDBX_val key = {kb, sizeof(kb)}, data;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_get(reader, main_dbi, &key, &data)) << "the last commit must not be lost";
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_get(reader.handle(), main_dbi, &key, &data)) << "the last commit must not be lost";
   EXPECT_EQ(sizeof(vb), data.iov_len);
 }
