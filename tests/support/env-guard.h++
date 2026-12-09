@@ -118,36 +118,3 @@ struct debug_flags_guard {
       mdbx_setup_debug((MDBX_log_level_t)(saved >> 16), (MDBX_debug_flags_t)(saved & 0xffff), MDBX_LOGGER_DONTCHANGE);
   }
 };
-
-/// \brief Scoped ownership of a raw `MDBX_env` handle: closes it on destruction.
-///
-/// Declare these handles AFTER the `env_files_guard` (destruction runs in
-/// reverse order, so the environment is closed before its files are deleted —
-/// on Windows a mapped file cannot be deleted). The guard reads the actual
-/// handle value at destruction time, so it may be assigned later; use
-/// `release()` before a successful close that is part of the test's own
-/// assertions.
-struct env_handle_guard {
-  MDBX_env **handle;
-  bool armed = true;
-
-  explicit env_handle_guard(MDBX_env **handle) : handle(handle) {}
-  ~env_handle_guard() {
-    if (armed && *handle)
-      mdbx_env_close(*handle);
-  }
-  void release() { armed = false; }
-};
-
-/// \brief Scoped ownership of a raw `MDBX_txn` handle: aborts it on destruction.
-struct txn_handle_guard {
-  MDBX_txn **handle;
-  bool armed = true;
-
-  explicit txn_handle_guard(MDBX_txn **handle) : handle(handle) {}
-  ~txn_handle_guard() {
-    if (armed && *handle)
-      mdbx_txn_abort(*handle);
-  }
-  void release() { armed = false; }
-};
