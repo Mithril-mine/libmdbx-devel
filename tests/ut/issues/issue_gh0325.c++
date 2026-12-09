@@ -24,11 +24,19 @@
 /// next call scans again. The exact-scan callers (kick-laggards, gc-info,
 /// the forced rescan before the file grows) are unchanged.
 ///
+/// The invariant is asserted only after the churn is observed to run: until a
+/// reader registers its slot txn_info() skips the oldest scan at all
+/// (rdt_count == 0), the watch site stays silent, and a fixed startup sleep
+/// turned a slow loaded runner into a false "the scan must run at least one
+/// pass" failure. The startup wait scales with the test-timeout scale.
+///
 /// Requires a probes-enabled build: the test counts the scan passes of a
-/// single call via the mvcc_oldest_scan_pass watch site, whose recorded
-/// value is the ordinal number of the last executed pass.
+/// single call via the mvcc_oldest_scan_pass watch site, asserting that
+/// every measured call performs at least one pass and no more than the
+/// bound of the fix — a reader event of the test's own makes the scan
+/// deterministic.
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -36,30 +44,28 @@
 #include <cstring>
 #include <string>
 #include <thread>
-#include <vector>
 
 #include "../../support/env-guard.h++"
+#include "../../support/thread-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../probe-ctl.h++"
 #include "../test-env.h++"
 
 namespace {
 
-struct env_ptr {
-  MDBX_env *env = nullptr;
-  ~env_ptr() {
-    if (env)
-      mdbx_env_close(env);
-  }
-  MDBX_env **operator&() { return &env; }
-  MDBX_env *get() const { return env; }
+/* читает из reply "query" число срабатываний WATCH с последнего reset
+ * (hits - они равны числу проходов этого вызова) и последнее записанное
+ * значение WATCH (value - порядковый номер последнего исполненного
+ * прохода; reset его не очищает) */
+struct probe_passes {
+  int hits;
+  int value;
 };
 
-/* читает из reply "query" поле value (последнее наблюдённое значение WATCH) */
-int probe_value(const char *reply) {
+probe_passes probe_parse(const char *reply) {
   const char *line = std::strstr(reply, "site mvcc_oldest_scan_pass ");
   if (!line)
-    return -1;
+    return {-1, -1};
   /* site <name> <kind> <armed> <seen> <hits> <suppressed> <value> <file:line> */
   int fields[6] = {0, 0, 0, 0, 0, 0};
   const char *p = line + strlen("site mvcc_oldest_scan_pass ");
@@ -67,82 +73,133 @@ int probe_value(const char *reply) {
     char *end = nullptr;
     fields[i] = (int)std::strtol(p, &end, 10);
     if (end == p)
-      return -1;
+      return {-1, -1};
     p = end;
   }
-  return fields[5];
+  return {fields[3], fields[5]};
 }
 
 TEST(oldest_reader_scan_gh0325, oldest_reader_scan_is_bounded_under_reader_churn) {
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0325.mdbx";
   const env_files_guard guard({db.c_str()});
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxreaders(env.get(), 64), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR | MDBX_SAFE_NOSYNC, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_readers(64).write_file_io().lazy_weak_tail(), false);
 
   MDBX_dbi dbi = 0;
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-    ASSERT_EQ(mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
-    ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+    mdbx::txn_managed txn = env.start_write();
+    ASSERT_EQ(mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
+    ASSERT_NO_THROW(txn.commit());
   }
 
-  /* the churn: threads restarting a read transaction in a tight loop */
+  /* the churn: threads restarting a read transaction in a tight loop. The
+   * reset/renew loop checks the codes to bail out, so it stays on the C API
+   * of the shared environment's handle (a thread lambda must not throw). */
+  constexpr int churn_threads = 3;
   std::atomic<bool> stop{false};
-  std::atomic<long> churn_ops{0};
+  std::atomic<int> churn_ops{0};   /* completed reset+renew cycles, all threads in total */
+  std::atomic<int> churn_begun{0}; /* threads whose read transaction began */
+  std::atomic<int> churn_rc{0};    /* a failing begin/reset/renew code, the last observation, 0 = none */
   auto churner = [&]() {
     MDBX_txn *txn = nullptr;
-    if (mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &txn) != MDBX_SUCCESS)
+    int rc = mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_RDONLY, &txn);
+    if (rc != MDBX_SUCCESS) {
+      churn_rc.store(rc, std::memory_order_relaxed);
       return;
-    long ops = 0;
+    }
+    churn_begun.fetch_add(1, std::memory_order_relaxed);
     while (!stop.load(std::memory_order_relaxed)) {
-      if (mdbx_txn_reset(txn) != MDBX_SUCCESS || mdbx_txn_renew(txn) != MDBX_SUCCESS)
+      rc = mdbx_txn_reset(txn);
+      if (rc == MDBX_SUCCESS)
+        rc = mdbx_txn_renew(txn);
+      if (rc != MDBX_SUCCESS) {
+        churn_rc.store(rc, std::memory_order_relaxed);
         break;
-      ++ops;
+      }
+      churn_ops.fetch_add(1, std::memory_order_relaxed);
     }
     mdbx_txn_abort(txn);
-    churn_ops.store(ops, std::memory_order_relaxed);
   };
-  std::vector<std::thread> threads;
-  for (int i = 0; i < 3; ++i)
-    threads.emplace_back(churner);
-  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  std::thread threads[churn_threads];
+  /* страж объявлен до создания потоков: бросок создания (EAGAIN на
+   * перегруженном раннере) раскручивается через него, и joinable-потоки
+   * не остаются позади - их деструктор зовёт std::terminate и превращает
+   * аккуратный отказ gtest в крах процесса. */
+  mdbx_tst::thread_releaser releaser(threads, stop);
+  for (int i = 0; i < churn_threads; ++i)
+    threads[i] = std::thread(churner);
+
+  /* ждём фактического запуска churn, а не истечения фиксированной паузы: пока
+   * ни один читатель не зарегистрировал слот, txn_info() вовсе пропускает
+   * скан oldest (rdt_count == 0), watch-сайт молчит и проверка ниже
+   * вырождалась в ложный отказ "the scan must run at least one pass" на
+   * загруженном раннере, где старт потоков превышает фиксированную паузу -
+   * воспроизведено на самой клетке win-cxx-v143-win2022-arm64. Порог ops —
+   * churn_threads циклов в сумме (нижняя граница «churn крутит»), не «по
+   * циклу на поток». Счётчики несут только свои значения, без публикации
+   * данных, - поэтому relaxed, порядок финальному чтению даёт join. Провал
+   * begin/reset/renew фиксируется в churn_rc и завершает ожидание сразу. */
+  const auto churn_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(10));
+  while (churn_rc.load(std::memory_order_relaxed) == 0 &&
+         (churn_begun.load(std::memory_order_relaxed) < churn_threads ||
+          churn_ops.load(std::memory_order_relaxed) < churn_threads)) {
+    ASSERT_LT(std::chrono::steady_clock::now(), churn_deadline)
+        << "the churn has not started within the deadline: begun " << churn_begun.load() << " of " << churn_threads
+        << ", ops " << churn_ops.load() << ", begin/reset/renew rc " << churn_rc.load();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ASSERT_EQ(churn_rc.load(), 0) << "a churner's begin/reset/renew failed: rc " << churn_rc.load();
 
   /* прогрев: несколько циклов writer'а устанавливают cached_oldest */
   for (int i = 0; i < 16; ++i) {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    mdbx::txn_managed txn = env.start_write();
     MDBX_txn_info info;
     memset(&info, 0, sizeof(info));
-    ASSERT_EQ(mdbx_txn_info(txn, &info, true), MDBX_SUCCESS);
-    ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_txn_info(txn.handle(), &info, true), MDBX_SUCCESS);
+    ASSERT_NO_THROW(txn.commit());
   }
 
   /* инвариант: один вызов txn_info() при активном churn делает не более
    * четырёх проходов по таблице читателей */
   char reply[512];
   for (int i = 0; i < 16; ++i) {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    /* A reader event of the test's own: the scan runs only when the table
+     * changed since the previous pass, and the churners need not act
+     * between two calls. */
+    {
+      const mdbx::txn_managed reader = env.start_read();
+    }
+    mdbx::txn_managed txn = env.start_write();
     ASSERT_EQ(0, mdbx_probe_ctl("reset mvcc_oldest_scan_pass", reply, sizeof reply));
     MDBX_txn_info info;
     memset(&info, 0, sizeof(info));
-    ASSERT_EQ(mdbx_txn_info(txn, &info, true), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_txn_info(txn.handle(), &info, true), MDBX_SUCCESS);
     ASSERT_EQ(0, mdbx_probe_ctl("query mvcc_oldest_scan_pass", reply, sizeof reply));
-    const int passes = probe_value(reply);
-    ASSERT_GE(passes, 1) << "the scan must run at least one pass";
-    ASSERT_LE(passes, 4) << "the scan must bail out after a few unstable passes, reply: " << reply;
-    ASSERT_GE(info.txn_reader_lag, 0);
-    ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+    const probe_passes passes = probe_parse(reply);
+    /* С событием читателя выше скан этого вызова исполняется детерминированно:
+     * hits - число его проходов, value - порядковый номер последнего. Верхний
+     * борт - граница исправления; голодание churn-потоков меняет лишь число
+     * проходов внутри борта, но не сам факт скана. */
+    ASSERT_GE(passes.hits, 1) << "the scan must run at least one pass in this call"
+                              << ", churn_rc " << churn_rc.load();
+    ASSERT_LE(passes.hits, 4) << "the scan must bail out after a few unstable passes, reply: " << reply;
+    ASSERT_EQ(passes.value, passes.hits) << "the recorded ordinal must match this call's pass count";
+    /* отставание читателей не больше номера транзакции: самый старый снимок
+     * не новее писателя, разность не могла переполниться */
+    ASSERT_LE(info.txn_reader_lag, info.txn_id);
+    ASSERT_NO_THROW(txn.commit());
   }
 
-  stop.store(true);
-  for (auto &t : threads)
-    t.join();
-  EXPECT_GT(churn_ops.load(), 0) << "the churn threads must actually restart read transactions";
+  /* churn довёл цикл до конца: код ошибки хранится, пока его не перезапишет
+   * следующая попытка. Требовать роста ops за окно измеряемого цикла нельзя —
+   * планировщик может не дать churn-потокам ни такта за миллисекундное окно
+   * цикла (наблюдалось на CI-клетках gcc/ubsan), и такая проверка сама стала
+   * бы гонкой. Явный release_and_join() делает показание churn_rc
+   * окончательным к моменту проверки; деструктор стража остаётся страховкой
+   * abort-путей. */
+  releaser.release_and_join();
+  EXPECT_EQ(churn_rc.load(), 0) << "a churner's begin/reset/renew failed";
 }
 
 } /* namespace */
