@@ -1,4 +1,4 @@
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
@@ -15,16 +15,6 @@
 #endif
 
 namespace {
-
-struct env_ptr {
-  MDBX_env *env = nullptr;
-  ~env_ptr() {
-    if (env)
-      mdbx_env_close(env);
-  }
-  MDBX_env **operator&() { return &env; }
-  MDBX_env *get() const { return env; }
-};
 
 /* The file size via the C stdio, avoiding any platform-specific stat APIs. */
 long long file_size(const char *path) {
@@ -62,59 +52,56 @@ TEST(copy_onto_self_gh0450, copy_onto_own_live_dxb_rejected) {
   const char *const kDb = "issue450.mdbx";
   const env_files_guard files({kDb});
 
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
 
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
   char value[256];
   for (int i = 0; i < 100; ++i) {
     char key[16];
     std::snprintf(key, sizeof key, "key%03d", i);
     std::memset(value, 'a' + (i % 26), sizeof value);
     MDBX_val k = {key, std::strlen(key)}, v = {value, sizeof value};
-    ASSERT_EQ(mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
   }
-  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
 
   const long long size_before = file_size(kDb);
   ASSERT_GT(size_before, 0);
 
   /* every kind of the copy onto the env's own data file must be rejected */
-  EXPECT_EQ(MDBX_EINVAL, mdbx_env_copy(env.get(), kDb, MDBX_CP_OVERWRITE));
-  EXPECT_EQ(MDBX_EINVAL, mdbx_env_copy(env.get(), kDb, MDBX_CP_DEFAULTS));
-  EXPECT_EQ(MDBX_EINVAL, mdbx_env_copy(env.get(), kDb, MDBX_CP_COMPACT));
+  EXPECT_EQ(MDBX_EINVAL, mdbx_env_copy(env.handle(), kDb, MDBX_CP_OVERWRITE));
+  EXPECT_EQ(MDBX_EINVAL, mdbx_env_copy(env.handle(), kDb, MDBX_CP_DEFAULTS));
+  EXPECT_EQ(MDBX_EINVAL, mdbx_env_copy(env.handle(), kDb, MDBX_CP_COMPACT));
 
   /* and onto the lock file too (NOSUBDIR: the "<db>-lck" file) */
   const std::string lck_path = std::string(kDb) + "-lck";
-  EXPECT_EQ(MDBX_EINVAL, mdbx_env_copy(env.get(), lck_path.c_str(), MDBX_CP_OVERWRITE));
+  EXPECT_EQ(MDBX_EINVAL, mdbx_env_copy(env.handle(), lck_path.c_str(), MDBX_CP_OVERWRITE));
 
   /* the live database must be intact */
   EXPECT_EQ(size_before, file_size(kDb));
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
+  txn = env.start_read();
   int count = 0;
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(mdbx_cursor_open(txn, dbi, &cursor), MDBX_SUCCESS);
+  mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
   MDBX_val k, v;
   int rc;
-  for (rc = mdbx_cursor_get(cursor, &k, &v, MDBX_FIRST); rc == MDBX_SUCCESS;
-       rc = mdbx_cursor_get(cursor, &k, &v, MDBX_NEXT)) {
+  for (rc = mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_FIRST); rc == MDBX_SUCCESS;
+       rc = mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_NEXT)) {
     ++count;
     EXPECT_EQ(v.iov_len, sizeof value);
   }
   EXPECT_EQ(MDBX_NOTFOUND, rc);
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
+  cursor.close();
+  ASSERT_NO_THROW(txn.abort());
   EXPECT_EQ(100, count) << "the live database must keep all of its records";
 
   /* the environment must remain fully usable */
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  txn = env.start_write();
   {
     MDBX_val wk = {const_cast<void *>(static_cast<const void *>("after")), 5}, wv = {value, sizeof value};
-    ASSERT_EQ(mdbx_put(txn, dbi, &wk, &wv, MDBX_UPSERT), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_put(txn.handle(), dbi, &wk, &wv, MDBX_UPSERT), MDBX_SUCCESS);
   }
-  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
 }

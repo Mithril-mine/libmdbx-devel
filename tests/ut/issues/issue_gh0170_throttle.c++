@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/thread-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
@@ -74,10 +75,12 @@ void reader_thread(reader_ctx *ctx) {
   ctx->txn = nullptr;
 }
 
-/* RAII: a fatal assertion must never leave the thread running (std::terminate). */
+/* RAII: a fatal assertion must never leave the thread running (std::terminate)
+ * - the thread_releaser member owns that, on every exit path of the scope. */
 struct reader_guard {
   reader_ctx ctx;
   std::thread thr;
+  mdbx_tst::thread_releaser releaser{thr, ctx.stop};
 
   reader_guard(MDBX_env *env, MDBX_dbi dbi) : ctx{env, dbi, nullptr, {false}, {false}, {0}}, thr() {}
   bool start() {
@@ -86,18 +89,13 @@ struct reader_guard {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     return ctx.rc.load(std::memory_order_acquire) == MDBX_SUCCESS;
   }
-  void stop_and_join() {
-    ctx.stop.store(true, std::memory_order_release);
-    if (thr.joinable())
-      thr.join();
-  }
-  ~reader_guard() { stop_and_join(); }
+  void stop_and_join() { releaser.release_and_join(); }
 };
 
 void env_remove(const char *path) {
   try {
     mdbx::env::remove(mdbx::path(path));
-  } catch (const mdbx::error &) {
+  } catch (const mdbx::exception &) {
     /* not required to exist beforehand */
   }
 }
@@ -119,9 +117,9 @@ long probe_seen(const char *tag) {
   return (long)seen;
 }
 
-bool commit_put(MDBX_env *env, MDBX_dbi dbi, const char *key) {
+bool commit_put(mdbx::env_managed &env, MDBX_dbi dbi, const char *key) {
   MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
+  if (mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
     return false;
   MDBX_val k = {const_cast<char *>(key), std::strlen(key)}, v = {const_cast<char *>("v"), 1};
   if (mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT) != MDBX_SUCCESS) {
@@ -138,29 +136,28 @@ TEST(shrink_retry_throttle_gh0170, doomed_shrink_attempts_are_rate_limited) {
   MDBX_TST_TIMEOUT_SKIP();
   env_remove(kTestPath);
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  mdbx_env_set_maxdbs(env, 4);
   /* lower 256KiB, upper 64MiB, grow/shrink step 64KiB, shrink threshold 64KiB */
-  mdbx_env_set_geometry(env, 256 << 10, -1, 64 << 20, 64 << 10, 64 << 10, -1);
+  mdbx::env_managed env(kTestPath,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(256 << 10, -1, 64 << 20, 64 << 10, 64 << 10, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
   /* a long retry period: the second doomed attempt inside the test must be
    * throttled, not merely unlucky with the timing */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_shrink_retry_period, 60 * 65536));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kTestPath, MDBX_NOSUBDIR, 0644));
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  ASSERT_NO_THROW(env.set_extra_option(mdbx::env::extra_runtime_option::shrink_retry_period, 60 * 65536));
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi));
+  ASSERT_NO_THROW(txn.commit());
 
   /* Make an implicit shrink warranted: the physical file is explicitly grown
    * far beyond the data extent, while first_unallocated stays small. */
   ASSERT_TRUE(commit_put(env, dbi, "seed"));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, 8 << 20, -1, -1, -1, -1));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env.handle(), -1, 8 << 20, -1, -1, -1, -1));
 
   /* Pin the remap-lock shared: from now on every shrink attempt is doomed to
    * be deferred, exactly the situation the throttling protects against. */
-  reader_guard reader(env, dbi);
+  reader_guard reader(env.handle(), dbi);
   ASSERT_TRUE(reader.start()) << "reader must start";
 
   /* The first commit performs the (doomed) attempt: it registers/fires the
@@ -178,7 +175,7 @@ TEST(shrink_retry_throttle_gh0170, doomed_shrink_attempts_are_rate_limited) {
       << "a throttled commit must not re-enter the expensive shrink path";
 
   /* With the throttling disabled (period 0) the attempt is made again. */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_shrink_retry_period, 0));
+  ASSERT_NO_THROW(env.set_extra_option(mdbx::env::extra_runtime_option::shrink_retry_period, 0));
   ASSERT_TRUE(commit_put(env, dbi, "attempt-3"));
   EXPECT_GT(probe_seen("dxb_shrink_attempt"), attempt_seen_1)
       << "with the zero retry period every warranted commit attempts the shrink";
@@ -189,10 +186,11 @@ TEST(shrink_retry_throttle_gh0170, doomed_shrink_attempts_are_rate_limited) {
   ASSERT_TRUE(commit_put(env, dbi, "final"));
   MDBX_envinfo info;
   std::memset(&info, 0, sizeof info);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &info, sizeof info));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof info));
   EXPECT_EQ(info.mi_geo.current, info.mi_dxb_fsize) << "the shrink must converge once the reader is gone";
 
-  mdbx_env_close(env);
+  /* closed before the remove: the destructor would run after env_remove() */
+  ASSERT_NO_THROW(env.close());
   env_remove(kTestPath);
 }
 #else

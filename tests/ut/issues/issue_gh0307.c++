@@ -18,7 +18,7 @@
 // names in the main table sharing the same pages (silent committed corruption), and a top-level
 // aborted rename left the handle unusable (MDBX_BAD_DBI) with the rename name persisting.
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include <cstdio>
@@ -32,46 +32,8 @@
 namespace {
 
 constexpr int kRows = 2000;
-
-class env_ptr {
-  MDBX_env *env = nullptr;
-
-public:
-  ~env_ptr() {
-    if (env)
-      mdbx_env_close(env);
-  }
-  MDBX_env **operator&() { return &env; }
-  MDBX_env *get() const { return env; }
-  MDBX_env *release() {
-    MDBX_env *e = env;
-    env = nullptr;
-    return e;
-  }
-  void close() {
-    if (env) {
-      mdbx_env_close(env);
-      env = nullptr;
-    }
-  }
-};
-
-class txn_ptr {
-  MDBX_txn *txn = nullptr;
-
-public:
-  ~txn_ptr() {
-    if (txn)
-      mdbx_txn_abort(txn);
-  }
-  MDBX_txn **operator&() { return &txn; }
-  MDBX_txn *get() const { return txn; }
-  MDBX_txn *release() {
-    MDBX_txn *t = txn;
-    txn = nullptr;
-    return t;
-  }
-};
+constexpr char kFillValue[] = "valuevaluevaluevaluevaluevaluevaluevaluevaluevalue";
+constexpr size_t kFillValueLen = sizeof(kFillValue) - 1;
 
 void must_put(MDBX_txn *txn, MDBX_dbi dbi, const char *key, const char *value) {
   MDBX_val k = {const_cast<void *>(static_cast<const void *>(key)), strlen(key)};
@@ -79,219 +41,179 @@ void must_put(MDBX_txn *txn, MDBX_dbi dbi, const char *key, const char *value) {
   ASSERT_EQ(mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
 }
 
-void fill_and_commit(MDBX_env *env, MDBX_dbi &dbi) {
-  txn_ptr txn;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "t", MDBX_CREATE, &dbi), MDBX_SUCCESS);
+void fill_and_commit(mdbx::env_managed &env, MDBX_dbi &dbi) {
+  mdbx::txn_managed txn = env.start_write();
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t", MDBX_CREATE, &dbi), MDBX_SUCCESS);
   char key[32];
   for (int i = 0; i < kRows; ++i) {
     snprintf(key, sizeof(key), "k%08d", i);
-    must_put(txn.get(), dbi, key, "valuevaluevaluevaluevaluevaluevaluevaluevaluevalue");
+    must_put(txn.handle(), dbi, key, kFillValue);
   }
-  ASSERT_EQ(mdbx_txn_commit(txn.release()), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
 }
 
-/* Opens the database and checks the "t"/"u" naming after an aborted rename:
- * the old name must resolve to the table, the new one must not exist. */
-void verify_names(const std::string &db) {
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
-  txn_ptr txn;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
-  MDBX_dbi d2 = 0;
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "t", MDBX_DB_ACCEDE, &d2), MDBX_SUCCESS);
+/* Opens the database and checks the naming after aborted renames: the
+ * expected-present name must resolve to the table with its first row
+ * readable (kFillValueLen bytes), the expected-absent one must not open. */
+void verify_two_names(const std::string &db, const char *present, const char *absent, size_t expect_value_len,
+                      const char *context) {
+  mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+  mdbx::txn_managed txn = env.start_read();
+  MDBX_dbi d = 0;
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), present, MDBX_DB_ACCEDE, &d), MDBX_SUCCESS);
   MDBX_val k = {const_cast<void *>(static_cast<const void *>("k00000001")), 9}, v;
-  ASSERT_EQ(mdbx_get(txn.get(), d2, &k, &v), MDBX_SUCCESS);
-  EXPECT_EQ(v.iov_len, strlen("valuevaluevaluevaluevaluevaluevaluevaluevaluevalue"));
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "u", MDBX_DB_ACCEDE, &d2), MDBX_NOTFOUND)
-      << "the aborted rename must not persist the new name";
+  ASSERT_EQ(mdbx_get(txn.handle(), d, &k, &v), MDBX_SUCCESS);
+  ASSERT_EQ(v.iov_len, expect_value_len);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), absent, MDBX_DB_ACCEDE, &d), MDBX_NOTFOUND)
+      << context << ": the absent name must not resolve";
 }
 
 TEST(rename_abort_restore_gh0307, top_level_rename_abort) {
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-a.mdbx";
   const env_files_guard guard({db.c_str()});
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
   MDBX_dbi dbi = 0;
-  fill_and_commit(env.get(), dbi);
+  fill_and_commit(env, dbi);
 
-  txn_ptr txn;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_rename(txn.get(), dbi, "u"), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_abort(txn.release()), MDBX_SUCCESS);
+  mdbx::txn_managed txn = env.start_write();
+  ASSERT_EQ(mdbx_dbi_rename(txn.handle(), dbi, "u"), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.abort());
 
   /* the handle of the renamed table must stay usable via the old name */
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "t", MDBX_DB_ACCEDE, &dbi), MDBX_SUCCESS);
+  txn = env.start_write();
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t", MDBX_DB_ACCEDE, &dbi), MDBX_SUCCESS);
   MDBX_val k = {const_cast<void *>(static_cast<const void *>("k00000001")), 9}, v;
-  ASSERT_EQ(mdbx_get(txn.get(), dbi, &k, &v), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_commit(txn.release()), MDBX_SUCCESS);
-  env.close(); /* the second env cannot share the NOSUBDIR lock */
-  verify_names(db);
+  ASSERT_EQ(mdbx_get(txn.handle(), dbi, &k, &v), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
+  /* Closed for the verifying env: the second env cannot share the NOSUBDIR
+   * lock. */
+  ASSERT_NO_THROW(env.close());
+  verify_two_names(db, "t", "u", kFillValueLen, "the aborted rename");
 }
 
 TEST(rename_abort_restore_gh0307, nested_rename_abort_parent_commit) {
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-b.mdbx";
   const env_files_guard guard({db.c_str()});
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
   MDBX_dbi dbi = 0;
-  fill_and_commit(env.get(), dbi);
+  fill_and_commit(env, dbi);
 
   /* the table is made dirty in the parent, the child renames it and is
    * aborted, the parent commits: the committed state must keep "t" intact */
-  txn_ptr parent;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &parent), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(parent.get(), "t", MDBX_DB_ACCEDE, &dbi), MDBX_SUCCESS);
-  must_put(parent.get(), dbi, "k00000000", "v2");
-  txn_ptr child;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), parent.get(), MDBX_TXN_READWRITE, &child), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_rename(child.get(), dbi, "u"), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_abort(child.release()), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_commit(parent.release()), MDBX_SUCCESS);
-  env.close(); /* the second env cannot share the NOSUBDIR lock */
-  verify_names(db);
+  mdbx::txn_managed parent = env.start_write();
+  ASSERT_EQ(mdbx_dbi_open(parent.handle(), "t", MDBX_DB_ACCEDE, &dbi), MDBX_SUCCESS);
+  must_put(parent.handle(), dbi, "k00000000", "v2");
+  mdbx::txn_managed child = parent.start_nested();
+  ASSERT_EQ(mdbx_dbi_rename(child.handle(), dbi, "u"), MDBX_SUCCESS);
+  ASSERT_NO_THROW(child.abort());
+  ASSERT_NO_THROW(parent.commit());
+  ASSERT_NO_THROW(env.close());
+  verify_two_names(db, "t", "u", kFillValueLen, "the aborted rename");
 }
 
 TEST(rename_abort_restore_gh0307, rename_commit_is_unchanged) {
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-c.mdbx";
   const env_files_guard guard({db.c_str()});
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
   MDBX_dbi dbi = 0;
-  fill_and_commit(env.get(), dbi);
+  fill_and_commit(env, dbi);
 
-  txn_ptr txn;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_rename(txn.get(), dbi, "u"), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_commit(txn.release()), MDBX_SUCCESS);
+  mdbx::txn_managed txn = env.start_write();
+  ASSERT_EQ(mdbx_dbi_rename(txn.handle(), dbi, "u"), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
 
-  txn_ptr rd;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &rd), MDBX_SUCCESS);
+  mdbx::txn_managed rd = env.start_read();
   MDBX_dbi d2 = 0;
-  ASSERT_EQ(mdbx_dbi_open(rd.get(), "u", MDBX_DB_ACCEDE, &d2), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(rd.handle(), "u", MDBX_DB_ACCEDE, &d2), MDBX_SUCCESS);
   MDBX_val k = {const_cast<void *>(static_cast<const void *>("k00000001")), 9}, v;
-  ASSERT_EQ(mdbx_get(rd.get(), d2, &k, &v), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(rd.get(), "t", MDBX_DB_ACCEDE, &d2), MDBX_NOTFOUND);
-}
-
-/* Checks the "present"/"absent" naming from a fresh read-only transaction:
- * the expected-present name must resolve to the table with its first row
- * readable, the expected-absent one must not open. */
-void verify_two_names(const std::string &db, const char *present, const char *absent) {
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
-  txn_ptr txn;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
-  MDBX_dbi d = 0;
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), present, MDBX_DB_ACCEDE, &d), MDBX_SUCCESS);
-  MDBX_val k = {const_cast<void *>(static_cast<const void *>("k00000001")), 9}, v;
-  ASSERT_EQ(mdbx_get(txn.get(), d, &k, &v), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), absent, MDBX_DB_ACCEDE, &d), MDBX_NOTFOUND)
-      << "the absent name must not resolve after the aborted renames";
+  ASSERT_EQ(mdbx_get(rd.handle(), d2, &k, &v), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(rd.handle(), "t", MDBX_DB_ACCEDE, &d2), MDBX_NOTFOUND);
 }
 
 TEST(rename_abort_restore_gh0307, top_level_double_rename_abort) {
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-d.mdbx";
   const env_files_guard guard({db.c_str()});
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
   MDBX_dbi dbi = 0;
-  fill_and_commit(env.get(), dbi);
+  fill_and_commit(env, dbi);
 
   /* two renames of the same slot in one transaction, then abort: the undo
    * chain must unwind in reverse chronological order, leaving the original
    * name with its data and neither interim name behind */
-  txn_ptr txn;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_rename(txn.get(), dbi, "u"), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_rename(txn.get(), dbi, "v"), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_abort(txn.release()), MDBX_SUCCESS);
-  env.close();
-  verify_two_names(db, "t", "u");
-  verify_two_names(db, "t", "v");
+  mdbx::txn_managed txn = env.start_write();
+  ASSERT_EQ(mdbx_dbi_rename(txn.handle(), dbi, "u"), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_rename(txn.handle(), dbi, "v"), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.abort());
+  ASSERT_NO_THROW(env.close());
+  verify_two_names(db, "t", "u", kFillValueLen, "the aborted renames");
+  verify_two_names(db, "t", "v", kFillValueLen, "the aborted renames");
 }
 
 TEST(rename_abort_restore_gh0307, nested_rename_commit_parent_abort) {
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-e.mdbx";
   const env_files_guard guard({db.c_str()});
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
   MDBX_dbi dbi = 0;
-  fill_and_commit(env.get(), dbi);
+  fill_and_commit(env, dbi);
 
   /* the nested transaction renames and commits, transferring the undo to
    * the parent; the parent then aborts — the whole timeline rolls back,
    * so the old name must survive */
-  txn_ptr parent;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &parent), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(parent.get(), "t", MDBX_DB_ACCEDE, &dbi), MDBX_SUCCESS);
-  txn_ptr child;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), parent.get(), MDBX_TXN_READWRITE, &child), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_rename(child.get(), dbi, "u"), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_commit(child.release()), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_abort(parent.release()), MDBX_SUCCESS);
-  env.close();
-  verify_two_names(db, "t", "u");
+  mdbx::txn_managed parent = env.start_write();
+  ASSERT_EQ(mdbx_dbi_open(parent.handle(), "t", MDBX_DB_ACCEDE, &dbi), MDBX_SUCCESS);
+  mdbx::txn_managed child = parent.start_nested();
+  ASSERT_EQ(mdbx_dbi_rename(child.handle(), dbi, "u"), MDBX_SUCCESS);
+  ASSERT_NO_THROW(child.commit());
+  ASSERT_NO_THROW(parent.abort());
+  ASSERT_NO_THROW(env.close());
+  verify_two_names(db, "t", "u", kFillValueLen, "the aborted rename");
 }
 
 TEST(rename_abort_restore_gh0307, create_rename_abort_recreate) {
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-f.mdbx";
   const env_files_guard guard({db.c_str()});
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
 
   /* a table created and renamed in one aborted transaction: the slot is
    * slain on abort, the rename undo must not break the later re-create of
    * the original name */
-  txn_ptr txn;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "s", MDBX_CREATE, &dbi), MDBX_SUCCESS);
-  must_put(txn.get(), dbi, "row", "1");
-  ASSERT_EQ(mdbx_dbi_rename(txn.get(), dbi, "s2"), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_abort(txn.release()), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "s", MDBX_CREATE, &dbi), MDBX_SUCCESS);
+  must_put(txn.handle(), dbi, "row", "1");
+  ASSERT_EQ(mdbx_dbi_rename(txn.handle(), dbi, "s2"), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.abort());
 
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "s", MDBX_CREATE, &dbi), MDBX_SUCCESS);
-  must_put(txn.get(), dbi, "row", "2");
-  ASSERT_EQ(mdbx_txn_commit(txn.release()), MDBX_SUCCESS);
-  env.close(); /* the second env cannot share the NOSUBDIR lock */
+  txn = env.start_write();
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "s", MDBX_CREATE, &dbi), MDBX_SUCCESS);
+  must_put(txn.handle(), dbi, "row", "2");
+  ASSERT_NO_THROW(txn.commit());
+  ASSERT_NO_THROW(env.close());
 
-  env_ptr env2;
-  ASSERT_EQ(mdbx_env_create(&env2), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env2.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env2.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_begin(env2.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "s", MDBX_DB_ACCEDE, &dbi), MDBX_SUCCESS);
+  mdbx::env_managed env2(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                         mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+  /* declared after env2, so it is released before the env on every exit path */
+  mdbx::txn_managed txn2 = env2.start_write();
+  ASSERT_EQ(mdbx_dbi_open(txn2.handle(), "s", MDBX_DB_ACCEDE, &dbi), MDBX_SUCCESS);
   MDBX_val k = {const_cast<void *>(static_cast<const void *>("row")), 3}, v;
-  ASSERT_EQ(mdbx_get(txn.get(), dbi, &k, &v), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_get(txn2.handle(), dbi, &k, &v), MDBX_SUCCESS);
   EXPECT_EQ(v.iov_len, strlen("2"));
-  must_put(txn.get(), dbi, "row", "3");
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "s2", MDBX_DB_ACCEDE, &dbi), MDBX_NOTFOUND);
-  ASSERT_EQ(mdbx_txn_commit(txn.release()), MDBX_SUCCESS);
+  must_put(txn2.handle(), dbi, "row", "3");
+  ASSERT_EQ(mdbx_dbi_open(txn2.handle(), "s2", MDBX_DB_ACCEDE, &dbi), MDBX_NOTFOUND);
+  ASSERT_NO_THROW(txn2.commit());
 }
 
 /* Общий каркас: таблица "u" с данными; вложенная транзакция удаляет её
@@ -300,58 +222,52 @@ TEST(rename_abort_restore_gh0307, create_rename_abort_recreate) {
  * откатывается (pp8). Пинит, что раннее закрытие SLAIN-слота не теряет и
  * не портит ни данные, ни открываемость таблицы. */
 static void drop_in_nested_scenario(const std::string &db, bool parent_commit) {
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
 
-  txn_ptr txn;
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "u", MDBX_CREATE, &dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "u", MDBX_CREATE, &dbi), MDBX_SUCCESS);
   char key[32], val[64];
   for (int i = 0; i < 500; ++i) {
     snprintf(key, sizeof(key), "k%08d", i);
     snprintf(val, sizeof(val), "value-%08d", i);
     MDBX_val k = {key, strlen(key)}, v = {val, strlen(val)};
-    ASSERT_EQ(mdbx_put(txn.get(), dbi, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
   }
-  ASSERT_EQ(mdbx_txn_commit(txn.release()), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
 
   /* родитель + вложенная, удаляющая таблицу */
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "u", MDBX_DB_ACCEDE, &dbi), MDBX_SUCCESS);
-  txn_ptr nested;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), txn.get(), MDBX_TXN_READWRITE, &nested), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_drop(nested.get(), dbi, true), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_commit(nested.release()), MDBX_SUCCESS);
+  txn = env.start_write();
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "u", MDBX_DB_ACCEDE, &dbi), MDBX_SUCCESS);
+  mdbx::txn_managed nested = txn.start_nested();
+  ASSERT_EQ(mdbx_drop(nested.handle(), dbi, true), MDBX_SUCCESS);
+  ASSERT_NO_THROW(nested.commit());
 
   if (parent_commit)
-    ASSERT_EQ(mdbx_txn_commit(txn.release()), MDBX_SUCCESS);
+    ASSERT_NO_THROW(txn.commit());
   else
-    ASSERT_EQ(mdbx_txn_abort(txn.release()), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_close(env.release()), MDBX_SUCCESS);
+    ASSERT_NO_THROW(txn.abort());
+  ASSERT_NO_THROW(env.close());
 
   /* reopen: состояние таблицы соответствует исходу родителя */
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
-  const int rc = mdbx_dbi_open(txn.get(), "u", MDBX_DB_ACCEDE, &dbi);
+  env = mdbx::env_managed(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+  txn = env.start_read();
+  const int rc = mdbx_dbi_open(txn.handle(), "u", MDBX_DB_ACCEDE, &dbi);
   if (parent_commit) {
     EXPECT_EQ(rc, MDBX_NOTFOUND) << "the dropped table must stay dropped";
   } else {
     ASSERT_EQ(rc, MDBX_SUCCESS) << "the parent's abort must restore the table";
     size_t count = 0;
-    MDBX_cursor *cursor = nullptr;
-    ASSERT_EQ(mdbx_cursor_open(txn.get(), dbi, &cursor), MDBX_SUCCESS);
+    mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
     MDBX_val k, v;
-    while (mdbx_cursor_get(cursor, &k, &v, MDBX_NEXT) == MDBX_SUCCESS)
+    while (mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_NEXT) == MDBX_SUCCESS)
       ++count;
-    mdbx_cursor_close(cursor);
+    cursor.close();
     EXPECT_EQ(count, 500u) << "the rollback must keep every record";
   }
-  mdbx_txn_abort(txn.release());
+  ASSERT_NO_THROW(txn.abort());
 }
 
 TEST(rename_abort_restore_gh0307, pp7_nested_drop_commit_then_parent_commit) {
@@ -376,61 +292,60 @@ TEST(rename_abort_restore_gh0307, pp9_nested_drop_and_rename_commit_parent_abort
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307f.mdbx";
   const env_files_guard guard({db.c_str()});
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
 
-  txn_ptr txn;
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi u = 0, t2 = 0;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "u", MDBX_CREATE, &u), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "t2", MDBX_CREATE, &t2), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "u", MDBX_CREATE, &u), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t2", MDBX_CREATE, &t2), MDBX_SUCCESS);
   char key[32], val[64];
   for (int i = 0; i < 500; ++i) {
     snprintf(key, sizeof(key), "k%08d", i);
     snprintf(val, sizeof(val), "value-%08d", i);
     MDBX_val k = {key, strlen(key)}, v = {val, strlen(val)};
-    ASSERT_EQ(mdbx_put(txn.get(), u, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
-    ASSERT_EQ(mdbx_put(txn.get(), t2, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_put(txn.handle(), u, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_put(txn.handle(), t2, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
   }
-  ASSERT_EQ(mdbx_txn_commit(txn.release()), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
 
   /* одна вложенная транзакция: drop "u" + rename "t2" -> "t3" */
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "u", MDBX_DB_ACCEDE, &u), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "t2", MDBX_DB_ACCEDE, &t2), MDBX_SUCCESS);
-  txn_ptr nested;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), txn.get(), MDBX_TXN_READWRITE, &nested), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_drop(nested.get(), u, true), MDBX_SUCCESS);
+  txn = env.start_write();
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "u", MDBX_DB_ACCEDE, &u), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t2", MDBX_DB_ACCEDE, &t2), MDBX_SUCCESS);
+  mdbx::txn_managed nested = txn.start_nested();
+  ASSERT_EQ(mdbx_drop(nested.handle(), u, true), MDBX_SUCCESS);
   const MDBX_val new_name = {const_cast<void *>(static_cast<const void *>("t3")), 2};
-  ASSERT_EQ(mdbx_dbi_rename2(nested.get(), t2, &new_name), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_commit(nested.release()), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_abort(txn.release()), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_close(env.release()), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_rename2(nested.handle(), t2, &new_name), MDBX_SUCCESS);
+  ASSERT_NO_THROW(nested.commit());
+  ASSERT_NO_THROW(txn.abort());
+  ASSERT_NO_THROW(env.close());
 
   /* reopen: abort родителя откатил всё — "u" и "t2" на месте, "t3" нет */
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "u", MDBX_DB_ACCEDE, &u), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "t2", MDBX_DB_ACCEDE, &t2), MDBX_SUCCESS);
+  env = mdbx::env_managed(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+  txn = env.start_read();
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "u", MDBX_DB_ACCEDE, &u), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t2", MDBX_DB_ACCEDE, &t2), MDBX_SUCCESS);
   size_t count_u = 0, count_t2 = 0;
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(mdbx_cursor_open(txn.get(), u, &cursor), MDBX_SUCCESS);
-  MDBX_val k, v;
-  while (mdbx_cursor_get(cursor, &k, &v, MDBX_NEXT) == MDBX_SUCCESS)
-    ++count_u;
-  mdbx_cursor_close(cursor);
-  ASSERT_EQ(mdbx_cursor_open(txn.get(), t2, &cursor), MDBX_SUCCESS);
-  while (mdbx_cursor_get(cursor, &k, &v, MDBX_NEXT) == MDBX_SUCCESS)
-    ++count_t2;
-  mdbx_cursor_close(cursor);
+  {
+    mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(u));
+    MDBX_val k, v;
+    while (mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_NEXT) == MDBX_SUCCESS)
+      ++count_u;
+    cursor.close();
+  }
+  {
+    mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(t2));
+    MDBX_val k, v;
+    while (mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_NEXT) == MDBX_SUCCESS)
+      ++count_t2;
+    cursor.close();
+  }
   EXPECT_EQ(count_u, 500u);
   EXPECT_EQ(count_t2, 500u);
-  EXPECT_EQ(mdbx_dbi_open(txn.get(), "t3", MDBX_DB_ACCEDE, &u), MDBX_NOTFOUND);
-  mdbx_txn_abort(txn.release());
+  EXPECT_EQ(mdbx_dbi_open(txn.handle(), "t3", MDBX_DB_ACCEDE, &u), MDBX_NOTFOUND);
+  ASSERT_NO_THROW(txn.abort());
 }
 
 } // namespace

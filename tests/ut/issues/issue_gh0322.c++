@@ -25,7 +25,7 @@
 /// Requires a probes-enabled build: the flush failures are injected via the
 /// probe-bus fault sites.
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include <cstdio>
@@ -39,50 +39,19 @@
 
 namespace {
 
-struct env_ptr {
-  MDBX_env *env = nullptr;
-  ~env_ptr() {
-    if (env)
-      mdbx_env_close(env);
-  }
-  MDBX_env **operator&() { return &env; }
-  MDBX_env *get() const { return env; }
-  MDBX_env *release() {
-    MDBX_env *e = env;
-    env = nullptr;
-    return e;
-  }
-};
-
-struct txn_ptr {
-  MDBX_txn *txn = nullptr;
-  ~txn_ptr() {
-    if (txn)
-      mdbx_txn_abort(txn);
-  }
-  MDBX_txn **operator&() { return &txn; }
-  MDBX_txn *get() const { return txn; }
-  MDBX_txn *release() {
-    MDBX_txn *t = txn;
-    txn = nullptr;
-    return t;
-  }
-};
-
 /* commits 2000 records, so the following sync has something to flush */
-void put_some(MDBX_env *env) {
-  txn_ptr txn;
+void put_some(mdbx::env_managed &env) {
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
   char kbuf[16], vbuf[100];
   MDBX_val key = {kbuf, 0}, val = {vbuf, sizeof(vbuf)};
   memset(vbuf, 'v', sizeof(vbuf));
-  ASSERT_EQ(mdbx_txn_begin(env, NULL, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
   for (unsigned i = 0; i < 2000; ++i) {
     key.iov_len = (size_t)snprintf(kbuf, sizeof(kbuf), "%08u", i);
-    ASSERT_EQ(mdbx_put(txn.get(), dbi, &key, &val, MDBX_UPSERT), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_put(txn.handle(), dbi, &key, &val, MDBX_UPSERT), MDBX_SUCCESS);
   }
-  ASSERT_EQ(mdbx_txn_commit(txn.release()), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
 }
 
 /* Item 1: a failed pre-sync of data pages must make the environment fatal,
@@ -91,25 +60,24 @@ TEST(flush_error_fatal_gh0322, pp1_failed_presync_marks_env_fatal) {
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0322a.mdbx";
   const env_files_guard guard({db.c_str()});
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR | MDBX_SAFE_NOSYNC, 0644), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_option(env.get(), MDBX_opt_presync_threshold, 0), MDBX_SUCCESS);
-  ASSERT_NO_FATAL_FAILURE(put_some(env.get()));
+  mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
+  ASSERT_NO_THROW(env.set_extra_option(mdbx::env::extra_runtime_option::presync_threshold, 0));
+  ASSERT_NO_FATAL_FAILURE(put_some(env));
 
   char reply[256];
   ASSERT_EQ(0, mdbx_probe_ctl("fault presync_data_flush_err 5", reply, sizeof reply));
   /* the injected raw code surfaces as-is on Windows (ERROR_ACCESS_DENIED),
    * while POSIX maps EIO(5) to MDBX_EIO; the contract is the error + the
    * env-fatal state below, not the exact code */
-  EXPECT_TRUE(mdbx_env_sync_ex(env.get(), true, false) != MDBX_SUCCESS);
+  EXPECT_TRUE(mdbx_env_sync_ex(env.handle(), true, false) != MDBX_SUCCESS);
   ASSERT_EQ(0, mdbx_probe_ctl("fault presync_data_flush_err none", reply, sizeof reply));
 
   /* the environment must be fatal: a retry reports MDBX_PANIC and attempts
    * no flush, instead of reporting success over the lost pages */
-  EXPECT_EQ(mdbx_env_sync_ex(env.get(), true, false), MDBX_PANIC);
-  EXPECT_EQ(mdbx_env_sync_ex(env.get(), true, false), MDBX_PANIC);
-  EXPECT_EQ(mdbx_env_close(env.release()), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_env_sync_ex(env.handle(), true, false), MDBX_PANIC);
+  EXPECT_EQ(mdbx_env_sync_ex(env.handle(), true, false), MDBX_PANIC);
+  EXPECT_NO_THROW(env.close());
 }
 
 /* Item 2: a failed flush of the meta pages must make the environment fatal,
@@ -118,22 +86,21 @@ TEST(flush_error_fatal_gh0322, pp2_failed_meta_sync_marks_env_fatal) {
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0322c.mdbx";
   const env_files_guard guard({db.c_str()});
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR | MDBX_WRITEMAP | MDBX_NOMETASYNC, 0644), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_option(env.get(), MDBX_opt_presync_threshold, 0), MDBX_SUCCESS);
-  ASSERT_NO_FATAL_FAILURE(put_some(env.get()));
+  mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_mapped_io().half_synchronous_weak_last(), false);
+  ASSERT_NO_THROW(env.set_extra_option(mdbx::env::extra_runtime_option::presync_threshold, 0));
+  ASSERT_NO_FATAL_FAILURE(put_some(env));
 
   char reply[256];
   ASSERT_EQ(0, mdbx_probe_ctl("fault meta_sync_flush_err 5", reply, sizeof reply));
-  EXPECT_TRUE(mdbx_env_sync_ex(env.get(), true, false) != MDBX_SUCCESS);
+  EXPECT_TRUE(mdbx_env_sync_ex(env.handle(), true, false) != MDBX_SUCCESS);
   ASSERT_EQ(0, mdbx_probe_ctl("fault meta_sync_flush_err none", reply, sizeof reply));
 
   /* the environment must be fatal: a retry reports MDBX_PANIC and attempts
    * no flush, instead of recording the meta page as synced */
-  EXPECT_EQ(mdbx_env_sync_ex(env.get(), true, false), MDBX_PANIC);
-  EXPECT_EQ(mdbx_env_sync_ex(env.get(), true, false), MDBX_PANIC);
-  EXPECT_EQ(mdbx_env_close(env.release()), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_env_sync_ex(env.handle(), true, false), MDBX_PANIC);
+  EXPECT_EQ(mdbx_env_sync_ex(env.handle(), true, false), MDBX_PANIC);
+  EXPECT_NO_THROW(env.close());
 }
 
 } /* namespace */

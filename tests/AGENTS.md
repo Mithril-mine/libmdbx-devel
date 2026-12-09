@@ -652,7 +652,12 @@ it is extended and refactored as part of that work, not postponed.
   or trailing closes. `mdbx_tst::lck_unwritable` for the chmod-induction
   of the lck-less mode (saves and restores the lck file's mode; pair it
   with the behavioral engagement check `mdbx_env_info_ex().mi_numreaders
-  == INT32_MAX`, for root bypasses the file permissions).
+  == INT32_MAX`, for root bypasses the file permissions). A unit owns its
+  env/txn/cursor through the managed C++ API classes
+  (`mdbx::env_managed`/`txn_managed`/`cursor_managed`,
+  the constructor-with-parameters idiom), and the raw-handle guards remain
+  only for the units not yet converted, tracked in
+  [#813](https://github.com/Mithril-mine/libmdbx-devel/issues/813).
 - **Descriptors, pipes, threads and children**
   ([tests/support/fd-guard.h++](support/fd-guard.h++),
   [tests/support/thread-guard.h++](support/thread-guard.h++),
@@ -695,7 +700,15 @@ it is extended and refactored as part of that work, not postponed.
   the helper, and in a bool-returning helper it does not compile);
   `mdbx_tst_expect_ok()` is its bool-returning form for the helper
   functions - it reports the failure and returns false, and the caller
-  propagates the result to its own assertion.
+  propagates the result to its own assertion. A C++ API call that must
+  succeed - a commit, an abort, a close - is asserted with
+  `ASSERT_NO_THROW` at the site, in the `TEST` body (`EXPECT_NO_THROW` in a
+  non-void helper); a unit that leaves its environment fatal or in use on
+  purpose says so where it does not assert the close. The code of a
+  throwing call is taken through `mdbx_tst_rc_of()` of
+  [tests/support/check.h++](support/check.h++) only where it carries
+  information: compared with a value other than `MDBX_SUCCESS`, or
+  guarding a failure branch.
 - **The scoped test environment** ([tests/support/scoped-env.h++](support/scoped-env.h++)):
   `mdbx_tst::scoped_env` is the RAII owner of a test database environment
   (the create/maxdbs/geometry/open sequence and the guaranteed close -
@@ -705,7 +718,11 @@ it is extended and refactored as part of that work, not postponed.
   `release()` does). It has nothing to do with process-global environment
   variables: their set/restore follows the same RAII rule as every
   process-global state (§2), with `mdbx_tst_setenv()`/`mdbx_tst_unsetenv()`
-  as the helpers.
+  as the helpers. This is the C-API-era machinery of the units not yet
+  converted: a unit owns its environment through the managed C++ API
+  classes (see "Hygiene and handles" above), and
+  `scoped_env`/`scoped_txn` retire with their users
+  ([#813](https://github.com/Mithril-mine/libmdbx-devel/issues/813)).
 - **Build machinery** (the helpers of [cmake/testing.cmake](../cmake/testing.cmake)):
   `add_gtest()`/`add_ut()`, `add_gtest_merged()`/`add_gtest_unit()` (the
   merged clusters and the per-suite CTest entries, issue

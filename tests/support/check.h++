@@ -14,8 +14,12 @@
 
 #pragma once
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
+
+#include <new>          /* for std::bad_alloc */
+#include <stdexcept>    /* for std::invalid_argument */
+#include <system_error> /* for std::system_error */
 
 /* The bool-returning form of the same idiom for HELPER functions: reports
  * the failure with the operation context (ADD_FAILURE works in a helper,
@@ -26,6 +30,25 @@ inline bool mdbx_tst_expect_ok(int rc, const char *op) {
     return true;
   ADD_FAILURE() << op << ": " << rc << ": " << mdbx_strerror(rc);
   return false;
+}
+
+/* The code of a call that reports through exceptions: the code of the
+ * thrown error, MDBX_SUCCESS when nothing was thrown. The C++ layer maps
+ * MDBX_ENOMEM to std::bad_alloc, MDBX_EINVAL to std::invalid_argument and
+ * the errno-range failures to std::system_error. */
+template <typename Op> int mdbx_tst_rc_of(Op &&op) {
+  try {
+    op();
+    return MDBX_SUCCESS;
+  } catch (const mdbx::exception &err) {
+    return err.error().code();
+  } catch (const std::invalid_argument &) {
+    return MDBX_EINVAL;
+  } catch (const std::bad_alloc &) {
+    return MDBX_ENOMEM;
+  } catch (const std::system_error &err) {
+    return err.code().value();
+  }
 }
 
 /* The gtest form of the former exit()-idiom check(expr, op): expanding

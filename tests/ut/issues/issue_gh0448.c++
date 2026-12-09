@@ -1,41 +1,17 @@
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include <cstdio>
 #include <cstring>
 #include <string>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../probe-ctl.h++"
 #include "../test-env.h++"
 
 namespace {
-
-struct env_ptr {
-  MDBX_env *env = nullptr;
-  ~env_ptr() {
-    if (env)
-      mdbx_env_close(env);
-  }
-  MDBX_env **operator&() { return &env; }
-  MDBX_env *get() const { return env; }
-};
-
-struct txn_ptr {
-  MDBX_txn *txn = nullptr;
-  ~txn_ptr() {
-    if (txn)
-      mdbx_txn_abort(txn);
-  }
-  MDBX_txn **operator&() { return &txn; }
-  MDBX_txn *get() const { return txn; }
-  MDBX_txn *release() {
-    MDBX_txn *t = txn;
-    txn = nullptr;
-    return t;
-  }
-};
 
 void must_put(MDBX_txn *txn, MDBX_dbi dbi, const char *key, const char *value) {
   MDBX_val k = {const_cast<void *>(static_cast<const void *>(key)), strlen(key)};
@@ -77,19 +53,16 @@ size_t site_seen(const char *site) {
 TEST(nested_begin_geo_undo_gh0448, failed_nested_begin_keeps_parent_geometry) {
   MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard files({"issue448.mdbx"});
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), "issue448.mdbx", MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env("issue448.mdbx", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
 
-  txn_ptr parent;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &parent), MDBX_SUCCESS);
+  mdbx::txn_managed parent = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(mdbx_dbi_open(parent.get(), nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(parent.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
 
   MDBX_envinfo info_before;
   std::memset(&info_before, 0, sizeof info_before);
-  ASSERT_EQ(mdbx_env_info_ex(env.get(), nullptr, &info_before, sizeof info_before), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_env_info_ex(env.handle(), nullptr, &info_before, sizeof info_before), MDBX_SUCCESS);
 
   /* Fail the nested begin exactly at its first allocation, where nothing
    * has been mutated yet */
@@ -98,8 +71,8 @@ TEST(nested_begin_geo_undo_gh0448, failed_nested_begin_keeps_parent_geometry) {
   char fault_cmd[128];
   std::snprintf(fault_cmd, sizeof fault_cmd, "fault txn_nested_start_enomem %d", (int)MDBX_ENOMEM);
   ASSERT_EQ(0, mdbx_probe_ctl(fault_cmd, reply, sizeof reply));
-  txn_ptr nested;
-  const int begin_rc = mdbx_txn_begin(env.get(), parent.get(), MDBX_TXN_READWRITE, &nested);
+  mdbx::txn_managed nested;
+  const int begin_rc = mdbx_tst_rc_of([&] { nested = parent.start_nested(); });
   ASSERT_EQ(0, mdbx_probe_ctl("fault txn_nested_start_enomem none", reply, sizeof reply));
   ASSERT_EQ(MDBX_ENOMEM, begin_rc) << "the injected failure must fail the nested begin";
 
@@ -109,13 +82,13 @@ TEST(nested_begin_geo_undo_gh0448, failed_nested_begin_keeps_parent_geometry) {
       << "the geo-undo branch must not run for a failed nested begin";
 
   /* the parent must remain fully usable */
-  must_put(parent.get(), dbi, "after-failure", "value");
-  ASSERT_EQ(mdbx_txn_commit(parent.release()), MDBX_SUCCESS);
+  must_put(parent.handle(), dbi, "after-failure", "value");
+  ASSERT_NO_THROW(parent.commit());
 
   /* the parent's geometry must be intact */
   MDBX_envinfo info_after;
   std::memset(&info_after, 0, sizeof info_after);
-  ASSERT_EQ(mdbx_env_info_ex(env.get(), nullptr, &info_after, sizeof info_after), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_env_info_ex(env.handle(), nullptr, &info_after, sizeof info_after), MDBX_SUCCESS);
   EXPECT_EQ(info_before.mi_geo.upper, info_after.mi_geo.upper);
   EXPECT_EQ(info_before.mi_geo.current, info_after.mi_geo.current);
 }
