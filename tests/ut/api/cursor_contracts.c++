@@ -12,7 +12,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
@@ -47,30 +47,6 @@ namespace {
 
 const char *kDb = "cursor-contracts.mdbx";
 
-struct env_ptr {
-  MDBX_env *env = nullptr;
-  ~env_ptr() {
-    if (env)
-      mdbx_env_close(env);
-  }
-  MDBX_env **operator&() { return &env; }
-  MDBX_env *get() const { return env; }
-};
-
-struct txn_ptr {
-  MDBX_txn *txn = nullptr;
-  ~txn_ptr() {
-    if (txn)
-      mdbx_txn_abort(txn);
-  }
-  MDBX_txn **operator&() { return &txn; }
-  MDBX_txn *release() {
-    MDBX_txn *t = txn;
-    txn = nullptr;
-    return t;
-  }
-};
-
 MDBX_val key_of(char *buf, unsigned i) {
   std::snprintf(buf, 16, "key-%04u", i);
   return MDBX_val{buf, std::strlen(buf)};
@@ -89,31 +65,27 @@ TEST(cursor_contracts, cache_status_machine) {
     return;
   }
   const env_files_guard guard({kDb});
-  env_ptr env;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env.get(), 4));
   /* NOSTICKYTHREADS: the long-lived reader below coexists with the
    * same-thread writer transaction of the stale-entry case */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env.get(), kDb, MDBX_NOSUBDIR | MDBX_NOSTICKYTHREADS, 0644));
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).no_sticky_threads().write_file_io(), false);
 
   {
-    txn_ptr txn;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.txn, "t", MDBX_CREATE, &dbi));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "t", MDBX_CREATE, &dbi));
     for (unsigned i = 0; i < 20; ++i) {
       char kb[16];
       const MDBX_val key = key_of(kb, i);
       MDBX_val value = {(void *)"value", 5};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.txn, dbi, const_cast<MDBX_val *>(&key), &value, MDBX_UPSERT));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, const_cast<MDBX_val *>(&key), &value, MDBX_UPSERT));
     }
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn.release()));
+    ASSERT_NO_THROW(txn.commit());
   }
 
-  txn_ptr reader;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &reader));
+  mdbx::txn_managed reader = env.start_read();
   MDBX_dbi dbi;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(reader.txn, "t", MDBX_DB_DEFAULTS, &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(reader.handle(), "t", MDBX_DB_DEFAULTS, &dbi));
 
   /* --- the INV-CACHE1 ordering filter --------------------------------- */
   {
@@ -123,7 +95,7 @@ TEST(cursor_contracts, cache_status_machine) {
     mdbx_cache_init(&entry);
     entry.trunk_txnid = 5;
     entry.last_confirmed_txnid = 3; /* newer than the trunk: impossible */
-    const MDBX_cache_result_t r = mdbx_cache_get(reader.txn, dbi, &key, &data, &entry);
+    const MDBX_cache_result_t r = mdbx_cache_get(reader.handle(), dbi, &key, &data, &entry);
     EXPECT_EQ(MDBX_INVALID, r.errcode);
     EXPECT_EQ(MDBX_CACHE_ERROR, r.status);
   }
@@ -135,12 +107,12 @@ TEST(cursor_contracts, cache_status_machine) {
   mdbx_cache_init(&entry);
   MDBX_val data;
   {
-    const MDBX_cache_result_t first = mdbx_cache_get(reader.txn, dbi, &probe, &data, &entry);
+    const MDBX_cache_result_t first = mdbx_cache_get(reader.handle(), dbi, &probe, &data, &entry);
     EXPECT_EQ(MDBX_SUCCESS, first.errcode);
     EXPECT_EQ(MDBX_CACHE_REFRESHED, first.status) << "the first fill publishes the entry";
     EXPECT_EQ(5u, data.iov_len);
     EXPECT_EQ(0, std::memcmp("value", data.iov_base, 5));
-    const MDBX_cache_result_t again = mdbx_cache_get(reader.txn, dbi, &probe, &data, &entry);
+    const MDBX_cache_result_t again = mdbx_cache_get(reader.handle(), dbi, &probe, &data, &entry);
     EXPECT_EQ(MDBX_SUCCESS, again.errcode);
     EXPECT_EQ(MDBX_CACHE_HIT, again.status) << "an unchanged snapshot hits";
   }
@@ -149,29 +121,27 @@ TEST(cursor_contracts, cache_status_machine) {
     MDBX_cache_entry_t absent;
     mdbx_cache_init(&absent);
     MDBX_val k = {(void *)"absent", 6};
-    const MDBX_cache_result_t first = mdbx_cache_get(reader.txn, dbi, &k, &data, &absent);
+    const MDBX_cache_result_t first = mdbx_cache_get(reader.handle(), dbi, &k, &data, &absent);
     EXPECT_EQ(MDBX_NOTFOUND, first.errcode);
     EXPECT_EQ(MDBX_CACHE_REFRESHED, first.status);
-    const MDBX_cache_result_t again = mdbx_cache_get(reader.txn, dbi, &k, &data, &absent);
+    const MDBX_cache_result_t again = mdbx_cache_get(reader.handle(), dbi, &k, &data, &absent);
     EXPECT_EQ(MDBX_NOTFOUND, again.errcode);
     EXPECT_EQ(MDBX_CACHE_HIT, again.status);
   }
 
   /* --- the stale-entry rewrite after a writer commit ------------------- */
   {
-    txn_ptr writer;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &writer));
+    mdbx::txn_managed writer = env.start_write();
     MDBX_dbi wdbi;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(writer.txn, "t", MDBX_DB_DEFAULTS, &wdbi));
-    put_str(writer.txn, wdbi, "key-0005", "newval");
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(writer.release()));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(writer.handle(), "t", MDBX_DB_DEFAULTS, &wdbi));
+    put_str(writer.handle(), wdbi, "key-0005", "newval");
+    ASSERT_NO_THROW(writer.commit());
   }
   {
-    txn_ptr fresh;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &fresh));
+    mdbx::txn_managed fresh = env.start_read();
     MDBX_dbi rdbi;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(fresh.txn, "t", MDBX_DB_DEFAULTS, &rdbi));
-    const MDBX_cache_result_t r = mdbx_cache_get(fresh.txn, rdbi, &probe, &data, &entry);
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(fresh.handle(), "t", MDBX_DB_DEFAULTS, &rdbi));
+    const MDBX_cache_result_t r = mdbx_cache_get(fresh.handle(), rdbi, &probe, &data, &entry);
     EXPECT_EQ(MDBX_SUCCESS, r.errcode);
     EXPECT_EQ(MDBX_CACHE_REFRESHED, r.status) << "a stale entry is rewritten on the newer snapshot";
     EXPECT_EQ(6u, data.iov_len);
@@ -183,7 +153,7 @@ TEST(cursor_contracts, cache_status_machine) {
    * post-commit trunk, so cache_get must bypass the cache (BEHIND) and
    * still deliver the snapshot-correct old value */
   {
-    const MDBX_cache_result_t r = mdbx_cache_get(reader.txn, dbi, &probe, &data, &entry);
+    const MDBX_cache_result_t r = mdbx_cache_get(reader.handle(), dbi, &probe, &data, &entry);
     EXPECT_EQ(MDBX_SUCCESS, r.errcode);
     EXPECT_EQ(MDBX_CACHE_BEHIND, r.status);
     EXPECT_EQ(5u, data.iov_len);
@@ -197,70 +167,66 @@ TEST(cursor_contracts, estimate_first_last_single_key) {
     return;
   }
   const env_files_guard guard({kDb});
-  env_ptr env;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env.get(), 4));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env.get(), kDb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
   constexpr unsigned kItems = 100, kDups = 3;
 
   {
-    txn_ptr txn;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi plain, dups, empty;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.txn, "plain", MDBX_CREATE, &plain));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.txn, "dups", MDBX_DUPSORT | MDBX_CREATE, &dups));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.txn, "empty", MDBX_CREATE, &empty));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "plain", MDBX_CREATE, &plain));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "dups", MDBX_DUPSORT | MDBX_CREATE, &dups));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "empty", MDBX_CREATE, &empty));
     for (unsigned i = 0; i < kItems; ++i) {
       char kb[16];
       const MDBX_val key = key_of(kb, i);
       MDBX_val value = {(void *)"v", 1};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.txn, plain, const_cast<MDBX_val *>(&key), &value, MDBX_UPSERT));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), plain, const_cast<MDBX_val *>(&key), &value, MDBX_UPSERT));
     }
     MDBX_val dkey = {(void *)"dup-key", 7};
     for (unsigned i = 0; i < kDups; ++i) {
       char vb[8];
       std::snprintf(vb, sizeof vb, "v%u", i);
       MDBX_val value = {vb, std::strlen(vb)};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.txn, dups, &dkey, &value, MDBX_APPENDDUP));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dups, &dkey, &value, MDBX_APPENDDUP));
     }
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn.release()));
+    ASSERT_NO_THROW(txn.commit());
   }
 
-  txn_ptr txn;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &txn));
+  mdbx::txn_managed txn = env.start_read();
   MDBX_dbi plain, dups, empty;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.txn, "plain", MDBX_DB_DEFAULTS, &plain));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.txn, "dups", MDBX_DUPSORT, &dups));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.txn, "empty", MDBX_DB_DEFAULTS, &empty));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "plain", MDBX_DB_DEFAULTS, &plain));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "dups", MDBX_DUPSORT, &dups));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "empty", MDBX_DB_DEFAULTS, &empty));
   ptrdiff_t distance = -777;
   const MDBX_val *const kFirst = nullptr; /* explicit FIRST */
   const MDBX_val *const kLast = nullptr;  /* explicit LAST */
   const MDBX_val *const kEpsilon = reinterpret_cast<const MDBX_val *>((intptr_t)-1);
 
   /* FIRST..LAST is the exact item count; an empty table yields zero */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.txn, plain, kFirst, nullptr, kLast, nullptr, &distance));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.handle(), plain, kFirst, nullptr, kLast, nullptr, &distance));
   EXPECT_EQ((ptrdiff_t)kItems, distance);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.txn, empty, kFirst, nullptr, kLast, nullptr, &distance));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.handle(), empty, kFirst, nullptr, kLast, nullptr, &distance));
   EXPECT_EQ(0, distance);
 
   /* the single-key and EPSILON forms are exact */
   char kb[16], kb2[16];
   const MDBX_val mid = key_of(kb, 40), mid2 = key_of(kb2, 40);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.txn, plain, &mid, nullptr, &mid2, nullptr, &distance));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.handle(), plain, &mid, nullptr, &mid2, nullptr, &distance));
   EXPECT_EQ(1, distance);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.txn, plain, &mid, nullptr, kEpsilon, nullptr, &distance));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.handle(), plain, &mid, nullptr, kEpsilon, nullptr, &distance));
   EXPECT_EQ(1, distance) << "key..+epsilon";
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.txn, plain, kEpsilon, nullptr, &mid, nullptr, &distance));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.handle(), plain, kEpsilon, nullptr, &mid, nullptr, &distance));
   EXPECT_EQ(1, distance) << "-epsilon..key";
 
   /* a DUPSORT single-key range yields the duplicate count */
   MDBX_val dkey = {(void *)"dup-key", 7}, dkey2 = {(void *)"dup-key", 7};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.txn, dups, &dkey, nullptr, &dkey2, nullptr, &distance));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.handle(), dups, &dkey, nullptr, &dkey2, nullptr, &distance));
   EXPECT_EQ((ptrdiff_t)kDups, distance);
 
   /* a reversed range yields a negative distance */
   const MDBX_val lo = key_of(kb, 10), hi = key_of(kb2, 30);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.txn, plain, &hi, nullptr, &lo, nullptr, &distance));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.handle(), plain, &hi, nullptr, &lo, nullptr, &distance));
   EXPECT_GT(0, distance);
 
   /* known contract gaps estimate-past-end-dual-response/estimate-count-signed-product-wrap (issue
@@ -274,37 +240,32 @@ TEST(cursor_contracts, past_end_dual_encoding_characterized) {
     return;
   }
   const env_files_guard guard({kDb});
-  env_ptr env;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env.get(), 2));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env.get(), kDb, MDBX_NOSUBDIR | MDBX_NOSTICKYTHREADS, 0644));
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(2).no_sticky_threads().write_file_io(), false);
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "dual", MDBX_CREATE, &dbi));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "dual", MDBX_CREATE, &dbi));
     for (unsigned i = 1; i <= 9; ++i) {
       char kb[8];
       const int klen = std::snprintf(kb, sizeof kb, "k%u", i);
       MDBX_val key = {kb, size_t(klen)}, value = {kb, size_t(klen)};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &value, MDBX_UPSERT));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &value, MDBX_UPSERT));
     }
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    ASSERT_NO_THROW(txn.commit());
   }
 
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &txn));
+  mdbx::txn_managed txn = env.start_read();
   MDBX_dbi dbi;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "dual", MDBX_DB_DEFAULTS, &dbi));
-  MDBX_cursor *a = nullptr, *b = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &a));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &b));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "dual", MDBX_DB_DEFAULTS, &dbi));
+  mdbx::cursor_managed a = txn.open_cursor(mdbx::map_handle(dbi));
+  mdbx::cursor_managed b = txn.open_cursor(mdbx::map_handle(dbi));
 
   /* cursor A: land on the last row, then seek past the end - the seek
    * fast path fires because A already sits on the rightmost leaf */
   MDBX_val k = {(void *)"k9", 2}, v, big = {(void *)"zzz", 3};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(a, &k, &v, MDBX_SET));
-  const int past_rc = mdbx_cursor_get(a, &big, &v, MDBX_SET_LOWERBOUND);
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(a.handle(), &k, &v, MDBX_SET));
+  const int past_rc = mdbx_cursor_get(a.handle(), &big, &v, MDBX_SET_LOWERBOUND);
   EXPECT_TRUE(past_rc == MDBX_NOTFOUND || past_rc == MDBX_RESULT_TRUE);
 
   /* the zone introspection pins the dual encoding itself: a pointed,
@@ -314,7 +275,7 @@ TEST(cursor_contracts, past_end_dual_encoding_characterized) {
   unsigned zone = 0;
   int top = -1;
   unsigned ki_top = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_cursor_state(a, &zone, &top, &ki_top));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_cursor_state(a.handle(), &zone, &top, &ki_top));
   EXPECT_GE(top, 0) << "the past-end fast-path cursor stays pointed";
   EXPECT_NE(0u, zone & MDBX_TST_Z_EOF_SOFT);
   EXPECT_NE(0u, zone & MDBX_TST_Z_EOF_HARD);
@@ -322,7 +283,7 @@ TEST(cursor_contracts, past_end_dual_encoding_characterized) {
   EXPECT_EQ(9u, ki_top) << "ki == nkeys on the fast-path encoding";
 
   /* cursor B: the last row */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(b, &k, &v, MDBX_LAST));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(b.handle(), &k, &v, MDBX_LAST));
 
   /* One logical range (begin past-end, end LAST), true signed rank -1.
    * The observed answers across the public rank/estimate APIs - pinned
@@ -330,25 +291,25 @@ TEST(cursor_contracts, past_end_dual_encoding_characterized) {
    * known contract gaps estimate-past-end-dual-response/cursor-put-current-dangling-registration (R1-uniformity at the
    * estimate layer). */
   ptrdiff_t est = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_distance(a, b, &est));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_distance(a.handle(), b.handle(), &est));
   EXPECT_EQ(-1, est) << "literal ki delta - correct by coincidence (estimate-past-end-dual-response)";
 
   intptr_t dist0 = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_distance(a, b, &dist0, 0));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_distance(a.handle(), b.handle(), &dist0, 0));
   /* the eof_hard rank adjust stacks on the ki==nkeys encoding: -2 */
   EXPECT_EQ(intptr_t(-2), dist0) << "known contract gap estimate-past-end-dual-response: the wrap-around answer";
 
   intptr_t dist1 = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_distance(a, b, &dist1, 1));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_distance(a.handle(), b.handle(), &dist1, 1));
   EXPECT_TRUE(dist1 == -1 || dist1 == 1) << "deepness=1 skips the adjust (estimate-past-end-dual-response)";
 
   ptrdiff_t rng = 0;
   MDBX_val beginkey = {(void *)"zzz", 3};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn, dbi, &beginkey, nullptr, nullptr, nullptr, &rng));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_range(txn.handle(), dbi, &beginkey, nullptr, nullptr, nullptr, &rng));
   EXPECT_EQ(0, rng) << "a fresh begin cursor takes the sibling-failure encoding "
                        "(set-range-past-end-dual-encoding/estimate-past-end-dual-response)";
 
-  mdbx_cursor_close(a);
-  mdbx_cursor_close(b);
-  mdbx_txn_abort(txn);
+  a.close();
+  b.close();
+  ASSERT_NO_THROW(txn.abort());
 }
