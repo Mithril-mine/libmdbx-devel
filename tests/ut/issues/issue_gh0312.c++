@@ -13,10 +13,11 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include "tool_runner.h"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
@@ -26,7 +27,6 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -72,16 +72,6 @@ struct files_remover {
   }
 };
 
-struct env_closer {
-  void operator()(MDBX_env *env) const { mdbx_env_close(env); }
-};
-using env_ptr = std::unique_ptr<MDBX_env, env_closer>;
-
-struct txn_aborter {
-  void operator()(MDBX_txn *txn) const { mdbx_txn_abort(txn); }
-};
-using txn_ptr = std::unique_ptr<MDBX_txn, txn_aborter>;
-
 bool write_text(const std::string &path, const std::string &text) {
   std::ofstream out(path, std::ios::binary);
   out.write(text.data(), (std::streamsize)text.size());
@@ -112,48 +102,50 @@ int load(std::vector<std::string> args, const std::string &dump, const std::stri
 }
 
 /* Opens a database; a positive `pagesize` sets the geometry, for a new one. */
-env_ptr open_env(const std::string &db, intptr_t pagesize = -1) {
-  MDBX_env *env = nullptr;
-  if (mdbx_env_create(&env) != MDBX_SUCCESS)
-    return env_ptr();
-  env_ptr owner(env);
-  /* A modest 256 MiB upper bound (the overwrite_live_dest_gh0058/59/71/72 idiom): the
-   * default ~8 GiB geometry cannot be mapped in the ASan/Valgrind cells
-   * (check_mmap_limit()), and the dump/load/stat round-trips under test
-   * hold only 3000 tiny records. */
-  const int geometry_rc = pagesize > 0 ? mdbx_env_set_geometry(env, -1, 1 << 20, 256 << 20, 1 << 20, -1, pagesize)
-                                       : mdbx_env_set_geometry(env, -1, -1, 256 << 20, -1, -1, -1);
-  if (mdbx_env_set_maxdbs(env, 8) != MDBX_SUCCESS || geometry_rc != MDBX_SUCCESS ||
-      mdbx_env_open(env, db.c_str(), MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS)
-    return env_ptr();
-  return owner;
+mdbx::env_managed open_env(const std::string &db, intptr_t pagesize = -1) {
+  mdbx::env_managed env;
+  const auto open = [&] {
+    /* A modest 256 MiB upper bound (the overwrite_live_dest_gh0058/59/71/72 idiom): the
+     * default ~8 GiB geometry cannot be mapped in the ASan/Valgrind cells
+     * (check_mmap_limit()), and the dump/load/stat round-trips under test
+     * hold only 3000 tiny records. */
+    env =
+        mdbx::env_managed(db,
+                          mdbx::env_managed::create_parameters()
+                              .set_geometry(pagesize > 0 ? mdbx::geometry(-1, 1 << 20, 256 << 20, 1 << 20, -1, pagesize)
+                                                         : mdbx::geometry(-1, -1, 256 << 20, -1, -1, -1))
+                              .set_file_mode_bits(0644),
+                          mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
+  };
+  /* a failed open leaves `env` empty: the constructor closes the created handle on the way out */
+  if (mdbx_tst_rc_of(open) != MDBX_SUCCESS)
+    return mdbx::env_managed();
+  return env;
 }
 
 /* Number of records in a table (`nullptr` is @MAIN), or -1 if the table does not exist. */
 long long entries(const std::string &db, const char *table) {
-  env_ptr env = open_env(db);
-  MDBX_txn *txn = nullptr;
-  if (!env || mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &txn) != MDBX_SUCCESS)
+  mdbx::env_managed env = open_env(db);
+  mdbx::txn_managed txn;
+  if (!env || mdbx_tst_rc_of([&] { txn = env.start_read(); }) != MDBX_SUCCESS)
     return -2;
-  const txn_ptr owner(txn);
   MDBX_dbi dbi = 0;
   MDBX_stat st;
-  if (mdbx_dbi_open(txn, table, MDBX_DB_ACCEDE, &dbi) != MDBX_SUCCESS ||
-      mdbx_dbi_stat(txn, dbi, &st, sizeof(st)) != MDBX_SUCCESS)
+  if (mdbx_dbi_open(txn.handle(), table, MDBX_DB_ACCEDE, &dbi) != MDBX_SUCCESS ||
+      mdbx_dbi_stat(txn.handle(), dbi, &st, sizeof(st)) != MDBX_SUCCESS)
     return -1;
   return (long long)st.ms_entries;
 }
 
 uint64_t sequence_of(const std::string &db, const char *table) {
-  env_ptr env = open_env(db);
-  MDBX_txn *txn = nullptr;
-  if (!env || mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &txn) != MDBX_SUCCESS)
+  mdbx::env_managed env = open_env(db);
+  mdbx::txn_managed txn;
+  if (!env || mdbx_tst_rc_of([&] { txn = env.start_read(); }) != MDBX_SUCCESS)
     return UINT64_MAX;
-  const txn_ptr owner(txn);
   MDBX_dbi dbi = 0;
   uint64_t value = UINT64_MAX;
-  if (mdbx_dbi_open(txn, table, MDBX_DB_ACCEDE, &dbi) != MDBX_SUCCESS ||
-      mdbx_dbi_sequence(txn, dbi, &value, 0) != MDBX_SUCCESS)
+  if (mdbx_dbi_open(txn.handle(), table, MDBX_DB_ACCEDE, &dbi) != MDBX_SUCCESS ||
+      mdbx_dbi_sequence(txn.handle(), dbi, &value, 0) != MDBX_SUCCESS)
     return UINT64_MAX;
   return value;
 }
@@ -161,18 +153,17 @@ uint64_t sequence_of(const std::string &db, const char *table) {
 /* Creates a database with one table `name` holding one record, through the API. */
 bool create_table(const std::string &db, const char *name, intptr_t pagesize, uint64_t sequence = 0,
                   bool with_record = true) {
-  env_ptr env = open_env(db, pagesize);
-  MDBX_txn *txn = nullptr;
-  if (!env || mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
+  mdbx::env_managed env = open_env(db, pagesize);
+  mdbx::txn_managed txn;
+  if (!env || mdbx_tst_rc_of([&] { txn = env.start_write(); }) != MDBX_SUCCESS)
     return false;
-  txn_ptr owner(txn);
   MDBX_dbi dbi = 0;
   MDBX_val key = {(void *)"key", 3}, data = {(void *)"value", 5};
-  if (mdbx_dbi_open(txn, name, MDBX_CREATE, &dbi) != MDBX_SUCCESS ||
-      (with_record && mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT) != MDBX_SUCCESS) ||
-      (sequence && mdbx_dbi_sequence(txn, dbi, nullptr, sequence) != MDBX_SUCCESS))
+  if (mdbx_dbi_open(txn.handle(), name, MDBX_CREATE, &dbi) != MDBX_SUCCESS ||
+      (with_record && mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT) != MDBX_SUCCESS) ||
+      (sequence && mdbx_dbi_sequence(txn.handle(), dbi, nullptr, sequence) != MDBX_SUCCESS))
     return false;
-  return mdbx_txn_commit(owner.release()) == MDBX_SUCCESS;
+  return mdbx_tst_rc_of([&] { txn.commit(); }) == MDBX_SUCCESS;
 }
 
 } // namespace
@@ -300,20 +291,18 @@ TEST(load_flags_restore_gh0312, dump_of_a_damaged_table_is_not_complete) {
   const std::string db = "issue312-d.mdbx", dump = "issue312-d.txt", restored = "issue312-d2.mdbx";
   const files_remover cleanup{db, dump, restored};
   {
-    env_ptr env = open_env(db, 4096);
+    mdbx::env_managed env = open_env(db, 4096);
     ASSERT_TRUE(env);
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn));
-    txn_ptr owner(txn);
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi = 0;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi));
     for (int i = 0; i < 3000; ++i) {
       char key[16];
       snprintf(key, sizeof(key), "k%05d", i);
       MDBX_val k = {key, strlen(key)}, v = {(void *)"valuevaluevaluevalue", 20};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT));
     }
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(owner.release()));
+    ASSERT_NO_THROW(txn.commit());
   }
 
   /* Damage the leaf page with the last key: the page header keeps the page flags at byte 10 as a native-endian
