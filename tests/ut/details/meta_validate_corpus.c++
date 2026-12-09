@@ -33,8 +33,10 @@
  * reject branches); a format change must revisit the accessor selectors'
  * expectations, the field set itself is pinned by the testing API. */
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include <stdint.h>
@@ -59,7 +61,6 @@ uint8_t *const work = work_buf.bytes;
 unsigned g_ps = 0;
 uint32_t file_pages = 0;
 unsigned baseline_pgno = 0;
-MDBX_env *g_env = nullptr;
 
 /* expect_rc() mirrors the engine's verdict vocabulary: the corpus cases
  * continue after a mismatch, so a single run reports every deviation. */
@@ -71,60 +72,58 @@ void copy_page(void) { memcpy(work, baseline, g_ps); }
 
 /* Validates the current (already mutated and re-signed) work buffer as the
  * meta slot it claims to be (the baseline slot number). */
-void validate(const char *name, int expected) {
-  expect_rc(name, expected, mdbx_tst_meta_validate(g_env, work, baseline_pgno, nullptr));
+void validate(const char *name, int expected, MDBX_env *env) {
+  expect_rc(name, expected, mdbx_tst_meta_validate(env, work, baseline_pgno, nullptr));
 }
 
 /* Builds a small database, opens it read-only and snapshots a valid meta
  * page as the corpus baseline: at least the troika winner of the committed
  * database must validate successfully. */
-bool setup_corpus(void) {
+bool setup_corpus(mdbx::env_managed &env) {
   remove(kDbPath);
-  MDBX_env *env = nullptr;
-  if (mdbx_env_create(&env) != MDBX_SUCCESS)
+  mdbx::env_managed writer;
+  const auto create_writer = [&] {
+    writer = mdbx::env_managed(
+        kDbPath,
+        mdbx::env_managed::create_parameters().set_geometry(mdbx::geometry(0, 0, 0, 0, 0, 0)).set_file_mode_bits(0644),
+        mdbx::operate_parameters().write_file_io(), false);
+  };
+  if (mdbx_tst_rc_of(create_writer) != MDBX_SUCCESS)
     return false;
-  if (mdbx_env_set_geometry(env, 0, 0, 0, 0, 0, 0) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
+  mdbx::txn_managed txn;
+  if (mdbx_tst_rc_of([&] { txn = writer.start_write(); }) != MDBX_SUCCESS)
     return false;
-  }
-  if (mdbx_env_open(env, kDbPath, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return false;
-  }
-  MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return false;
-  }
   MDBX_dbi dbi;
-  if (mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
+  if (mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS) {
     return false;
   }
   MDBX_val key = {(void *)"k", 1}, value = {(void *)"v", 1};
-  if (mdbx_put(txn, dbi, &key, &value, (MDBX_put_flags_t)0) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
+  if (mdbx_put(txn.handle(), dbi, &key, &value, (MDBX_put_flags_t)0) != MDBX_SUCCESS) {
     return false;
   }
-  if (mdbx_txn_commit(txn) != MDBX_SUCCESS)
+  if (mdbx_tst_rc_of([&] { txn.commit(); }) != MDBX_SUCCESS)
     return false;
-  if (mdbx_env_close(env) != MDBX_SUCCESS)
+  if (mdbx_tst_rc_of([&] { writer.close(); }) != MDBX_SUCCESS)
     return false;
 
-  if (mdbx_env_create(&g_env) != MDBX_SUCCESS)
+  const auto open_reader = [&] {
+    env = mdbx::env_managed(
+        kDbPath,
+        mdbx::env_managed::create_parameters().set_geometry(mdbx::geometry(0, 0, 0, 0, 0, 0)).set_file_mode_bits(0644),
+        mdbx::operate_parameters().readonly(), false);
+  };
+  if (mdbx_tst_rc_of(open_reader) != MDBX_SUCCESS)
     return false;
-  if (mdbx_env_open(g_env, kDbPath, MDBX_NOSUBDIR | MDBX_RDONLY, 0644) != MDBX_SUCCESS)
-    return false;
-  g_ps = mdbx_tst_env_pagesize(g_env);
+  g_ps = mdbx_tst_env_pagesize(env.handle());
   if (g_ps > MDBX_MAX_PAGESIZE)
     return false;
-  file_pages = (uint32_t)(mdbx_tst_env_filesize(g_env) / g_ps);
+  file_pages = (uint32_t)(mdbx_tst_env_filesize(env.handle()) / g_ps);
 
   bool found = false;
   for (unsigned n = 0; n < MDBX_TST_NUM_METAS && !found; ++n) {
-    if (mdbx_tst_env_read_page(g_env, n, work, g_ps) != MDBX_SUCCESS)
+    if (mdbx_tst_env_read_page(env.handle(), n, work, g_ps) != MDBX_SUCCESS)
       return false;
-    if (mdbx_tst_meta_validate(g_env, work, n, nullptr) == MDBX_SUCCESS) {
+    if (mdbx_tst_meta_validate(env.handle(), work, n, nullptr) == MDBX_SUCCESS) {
       memcpy(baseline, work, g_ps);
       found = true;
     }
@@ -145,17 +144,17 @@ bool setup_corpus(void) {
 
 TEST(meta_validate_corpus, pristine_baseline) {
   env_files_guard guard({kDbPath});
-  env_handle_guard henv(&g_env);
+  mdbx::env_managed env;
   MDBX_TST_TIMEOUT_SKIP();
-  ASSERT_TRUE(setup_corpus());
-  validate("pristine-baseline", MDBX_SUCCESS);
+  ASSERT_TRUE(setup_corpus(env));
+  validate("pristine-baseline", MDBX_SUCCESS, env.handle());
 }
 
 TEST(meta_validate_corpus, magic_version) {
   env_files_guard guard({kDbPath});
-  env_handle_guard henv(&g_env);
+  mdbx::env_managed env;
   MDBX_TST_TIMEOUT_SKIP();
-  ASSERT_TRUE(setup_corpus());
+  ASSERT_TRUE(setup_corpus(env));
   {
     copy_page();
     /* corrupt two bytes of the magic-and-version word: the expectation is
@@ -166,7 +165,7 @@ TEST(meta_validate_corpus, magic_version) {
     mdbx_tst_meta_field_set(work, MDBX_TST_META_MAGIC_AND_VERSION, v);
     v = mdbx_tst_meta_field_get(work, MDBX_TST_META_MAGIC_AND_VERSION);
     expect_rc("bad-magic", (v >> 8) != MDBX_TST_MAGIC ? MDBX_INVALID : MDBX_VERSION_MISMATCH,
-              mdbx_tst_meta_validate(g_env, work, baseline_pgno, nullptr));
+              mdbx_tst_meta_validate(env.handle(), work, baseline_pgno, nullptr));
   }
   {
     /* the magic word intact but an unknown data version: the version is the
@@ -174,57 +173,57 @@ TEST(meta_validate_corpus, magic_version) {
     copy_page();
     const uint64_t v = mdbx_tst_meta_field_get(work, MDBX_TST_META_MAGIC_AND_VERSION);
     mdbx_tst_meta_field_set(work, MDBX_TST_META_MAGIC_AND_VERSION, (v & ~(uint64_t)0xFF) | 42);
-    expect_rc("bad-version", MDBX_VERSION_MISMATCH, mdbx_tst_meta_validate(g_env, work, baseline_pgno, nullptr));
+    expect_rc("bad-version", MDBX_VERSION_MISMATCH, mdbx_tst_meta_validate(env.handle(), work, baseline_pgno, nullptr));
   }
 }
 
 TEST(meta_validate_corpus, page_header) {
   env_files_guard guard({kDbPath});
-  env_handle_guard henv(&g_env);
+  mdbx::env_managed env;
   MDBX_TST_TIMEOUT_SKIP();
-  ASSERT_TRUE(setup_corpus());
+  ASSERT_TRUE(setup_corpus(env));
   {
     copy_page();
     mdbx_tst_meta_sign_as_steady(work);
     mdbx_tst_page_set_pgno(work, mdbx_tst_page_get_pgno(work) + 1);
-    validate("wrong-page-pgno", MDBX_INVALID);
+    validate("wrong-page-pgno", MDBX_INVALID, env.handle());
   }
   {
     copy_page();
     mdbx_tst_meta_sign_as_steady(work);
     mdbx_tst_page_set_flags(work, MDBX_TST_PAGE_FLAG_LEAF);
-    validate("wrong-page-flags", MDBX_INVALID);
+    validate("wrong-page-flags", MDBX_INVALID, env.handle());
   }
 }
 
 TEST(meta_validate_corpus, pagesize) {
   env_files_guard guard({kDbPath});
-  env_handle_guard henv(&g_env);
+  mdbx::env_managed env;
   MDBX_TST_TIMEOUT_SKIP();
-  ASSERT_TRUE(setup_corpus());
+  ASSERT_TRUE(setup_corpus(env));
   {
     copy_page();
     mdbx_tst_meta_pagesize_set(work, 1000 /* deliberately not a power of 2 */);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("pagesize-not-pow2", MDBX_INVALID);
+    validate("pagesize-not-pow2", MDBX_INVALID, env.handle());
   }
   {
     copy_page();
     mdbx_tst_meta_pagesize_set(work, MDBX_MIN_PAGESIZE / 2);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("pagesize-too-small", MDBX_VERSION_MISMATCH);
+    validate("pagesize-too-small", MDBX_VERSION_MISMATCH, env.handle());
   }
 }
 
 TEST(meta_validate_corpus, txnid_and_sign) {
   env_files_guard guard({kDbPath});
-  env_handle_guard henv(&g_env);
+  mdbx::env_managed env;
   MDBX_TST_TIMEOUT_SKIP();
-  ASSERT_TRUE(setup_corpus());
+  ASSERT_TRUE(setup_corpus(env));
   {
     copy_page();
     mdbx_tst_meta_field_set(work, MDBX_TST_META_TXNID_A, mdbx_tst_meta_field_get(work, MDBX_TST_META_TXNID_B) + 1);
-    validate("txnid-a-ne-b", MDBX_RESULT_TRUE);
+    validate("txnid-a-ne-b", MDBX_RESULT_TRUE, env.handle());
   }
   {
     copy_page();
@@ -233,58 +232,58 @@ TEST(meta_validate_corpus, txnid_and_sign) {
     const uint64_t good = mdbx_tst_meta_field_get(work, MDBX_TST_META_SIGN);
     const uint64_t bad = (good > 2) ? (good ^ 1) : (good + 2);
     mdbx_tst_meta_field_set(work, MDBX_TST_META_SIGN, bad);
-    validate("steady-sign-mismatch", MDBX_RESULT_TRUE);
+    validate("steady-sign-mismatch", MDBX_RESULT_TRUE, env.handle());
   }
   {
     copy_page();
     mdbx_tst_meta_field_set(work, MDBX_TST_META_TXNID_A, 0 /* below MIN_TXNID */);
     mdbx_tst_meta_field_set(work, MDBX_TST_META_TXNID_B, 0);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("txnid-out-of-range", MDBX_RESULT_TRUE);
+    validate("txnid-out-of-range", MDBX_RESULT_TRUE, env.handle());
   }
 }
 
 TEST(meta_validate_corpus, table_flags) {
   env_files_guard guard({kDbPath});
-  env_handle_guard henv(&g_env);
+  mdbx::env_managed env;
   MDBX_TST_TIMEOUT_SKIP();
-  ASSERT_TRUE(setup_corpus());
+  ASSERT_TRUE(setup_corpus(env));
   {
     copy_page();
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_GC, MDBX_TST_TREE_FLAGS, (uint16_t)MDBX_DUPSORT);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("gc-flags", MDBX_INCOMPATIBLE);
+    validate("gc-flags", MDBX_INCOMPATIBLE, env.handle());
   }
   {
     copy_page();
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_FLAGS, UINT16_MAX);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("main-flags", MDBX_INCOMPATIBLE);
+    validate("main-flags", MDBX_INCOMPATIBLE, env.handle());
   }
 }
 
 TEST(meta_validate_corpus, geometry) {
   env_files_guard guard({kDbPath});
-  env_handle_guard henv(&g_env);
+  mdbx::env_managed env;
   MDBX_TST_TIMEOUT_SKIP();
-  ASSERT_TRUE(setup_corpus());
+  ASSERT_TRUE(setup_corpus(env));
   {
     copy_page();
     mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_LOWER, 0);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("geo-lower-below-min", MDBX_INVALID);
+    validate("geo-lower-below-min", MDBX_INVALID, env.handle());
   }
   {
     copy_page();
     mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_LOWER, MDBX_TST_MAX_PAGENO + 2);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("geo-lower-above-max", MDBX_INVALID);
+    validate("geo-lower-above-max", MDBX_INVALID, env.handle());
   }
   {
     copy_page();
     mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_UPPER, MDBX_TST_MAX_PAGENO + 2);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("geo-upper-above-max", MDBX_INVALID);
+    validate("geo-upper-above-max", MDBX_INVALID, env.handle());
   }
   {
     copy_page();
@@ -292,13 +291,13 @@ TEST(meta_validate_corpus, geometry) {
     mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_UPPER,
                           (lower > MDBX_TST_MIN_PAGENO) ? lower - 1 : (uint64_t)MDBX_TST_MIN_PAGENO - 1);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("geo-upper-below-lower", MDBX_INVALID);
+    validate("geo-upper-below-lower", MDBX_INVALID, env.handle());
   }
   {
     copy_page();
     mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_FIRST_UNALLOCATED, MDBX_TST_MAX_PAGENO + 2);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("fua-above-max", MDBX_CORRUPTED);
+    validate("fua-above-max", MDBX_CORRUPTED, env.handle());
   }
   {
     /* allocated space beyond the (real) file size */
@@ -307,7 +306,7 @@ TEST(meta_validate_corpus, geometry) {
     mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_UPPER, file_pages + 1);
     mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_NOW, file_pages + 1);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("allocated-beyond-filesize", MDBX_CORRUPTED);
+    validate("allocated-beyond-filesize", MDBX_CORRUPTED, env.handle());
   }
   {
     /* lower bound mapping above MAX_MAPSIZE64 is rejected; a bound within
@@ -320,15 +319,16 @@ TEST(meta_validate_corpus, geometry) {
     mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_FIRST_UNALLOCATED, file_pages);
     mdbx_tst_meta_sign_as_steady(work);
     const uint64_t mapsize_min = (uint64_t)(MDBX_TST_MAX_PAGENO + 1) * mdbx_tst_meta_pagesize_get(work);
-    validate("mapsize-min-bound", mapsize_min > MDBX_TST_MAX_MAPSIZE64 ? MDBX_VERSION_MISMATCH : MDBX_SUCCESS);
+    validate("mapsize-min-bound", mapsize_min > MDBX_TST_MAX_MAPSIZE64 ? MDBX_VERSION_MISMATCH : MDBX_SUCCESS,
+             env.handle());
   }
 }
 
 TEST(meta_validate_corpus, trees) {
   env_files_guard guard({kDbPath});
-  env_handle_guard henv(&g_env);
+  mdbx::env_managed env;
   MDBX_TST_TIMEOUT_SKIP();
-  ASSERT_TRUE(setup_corpus());
+  ASSERT_TRUE(setup_corpus(env));
   const uint64_t usable_root = mdbx_tst_meta_geo_get(baseline, MDBX_TST_META_GEO_FIRST_UNALLOCATED) - 1;
   if (usable_root < MDBX_TST_NUM_METAS) {
     GTEST_SKIP() << "no page beyond the meta area";
@@ -343,7 +343,7 @@ TEST(meta_validate_corpus, trees) {
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_HEIGHT, 1);
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_LEAF_PAGES, 1);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("main-root-beyond-fua", MDBX_CORRUPTED);
+    validate("main-root-beyond-fua", MDBX_CORRUPTED, env.handle());
   }
   {
     /* root inside the meta area */
@@ -352,7 +352,7 @@ TEST(meta_validate_corpus, trees) {
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_HEIGHT, 1);
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_LEAF_PAGES, 1);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("main-root-in-metas", MDBX_CORRUPTED);
+    validate("main-root-in-metas", MDBX_CORRUPTED, env.handle());
   }
   {
     /* height beyond the fixed cursor stack (the https://github.com/Mithril-mine/libmdbx-devel/issues/454 family) */
@@ -361,7 +361,7 @@ TEST(meta_validate_corpus, trees) {
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_HEIGHT, mdbx_tst_cursor_stack_size());
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_LEAF_PAGES, 1);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("main-height-beyond-stack", MDBX_CORRUPTED);
+    validate("main-height-beyond-stack", MDBX_CORRUPTED, env.handle());
   }
   {
     /* height == 0 with a valid root: the https://github.com/Mithril-mine/libmdbx-devel/issues/454 equivalence */
@@ -370,7 +370,7 @@ TEST(meta_validate_corpus, trees) {
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_HEIGHT, 0);
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_LEAF_PAGES, 0);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("main-height0-with-root", MDBX_CORRUPTED);
+    validate("main-height0-with-root", MDBX_CORRUPTED, env.handle());
   }
   {
     /* height == 1 without leaf pages */
@@ -379,7 +379,7 @@ TEST(meta_validate_corpus, trees) {
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_HEIGHT, 1);
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_LEAF_PAGES, 0);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("main-height1-without-leaves", MDBX_CORRUPTED);
+    validate("main-height1-without-leaves", MDBX_CORRUPTED, env.handle());
   }
   {
     /* height > 1 without branch pages */
@@ -389,7 +389,7 @@ TEST(meta_validate_corpus, trees) {
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_LEAF_PAGES, 2);
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_BRANCH_PAGES, 0);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("main-height2-without-branches", MDBX_CORRUPTED);
+    validate("main-height2-without-branches", MDBX_CORRUPTED, env.handle());
   }
   {
     /* false-empty: no root, but bookkeeping claims items */
@@ -400,7 +400,7 @@ TEST(meta_validate_corpus, trees) {
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_BRANCH_PAGES, 0);
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_ITEMS, 42);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("main-false-empty", MDBX_CORRUPTED);
+    validate("main-false-empty", MDBX_CORRUPTED, env.handle());
   }
   {
     /* the same equivalence family for the GC tree */
@@ -409,7 +409,7 @@ TEST(meta_validate_corpus, trees) {
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_GC, MDBX_TST_TREE_HEIGHT, 0);
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_GC, MDBX_TST_TREE_LEAF_PAGES, 0);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("gc-height0-with-root", MDBX_CORRUPTED);
+    validate("gc-height0-with-root", MDBX_CORRUPTED, env.handle());
   }
   {
     /* mod_txnid from the future */
@@ -417,14 +417,14 @@ TEST(meta_validate_corpus, trees) {
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_MAIN, MDBX_TST_TREE_MOD_TXNID,
                            mdbx_tst_meta_field_get(work, MDBX_TST_META_TXNID_A) + 1);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("main-mod-txnid-future", MDBX_CORRUPTED);
+    validate("main-mod-txnid-future", MDBX_CORRUPTED, env.handle());
   }
   {
     copy_page();
     mdbx_tst_meta_tree_set(work, MDBX_TST_TREE_GC, MDBX_TST_TREE_MOD_TXNID,
                            mdbx_tst_meta_field_get(work, MDBX_TST_META_TXNID_A) + 1);
     mdbx_tst_meta_sign_as_steady(work);
-    validate("gc-mod-txnid-future", MDBX_CORRUPTED);
+    validate("gc-mod-txnid-future", MDBX_CORRUPTED, env.handle());
   }
 }
 
@@ -432,9 +432,9 @@ TEST(meta_validate_corpus, trees) {
  * test-only mdbx_tst_override_mmap_limit() (see the call site). */
 TEST(meta_validate_corpus, mmap_limit) {
   env_files_guard guard({kDbPath});
-  env_handle_guard henv(&g_env);
+  mdbx::env_managed env;
   MDBX_TST_TIMEOUT_SKIP();
-  ASSERT_TRUE(setup_corpus());
+  ASSERT_TRUE(setup_corpus(env));
   /* the default 64-bit limit (MAX_MAPSIZE) cannot be exceeded by a file
    * that fits on disk, so the test-only override lowers it below the
    * database's own size: the case runs on every platform/configuration
@@ -445,6 +445,7 @@ TEST(meta_validate_corpus, mmap_limit) {
   mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_UPPER, file_pages);
   mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_NOW, file_pages);
   mdbx_tst_meta_sign_as_steady(work);
-  expect_rc("allocated-above-mmap-limit", MDBX_TOO_LARGE, mdbx_tst_meta_validate(g_env, work, baseline_pgno, nullptr));
+  expect_rc("allocated-above-mmap-limit", MDBX_TOO_LARGE,
+            mdbx_tst_meta_validate(env.handle(), work, baseline_pgno, nullptr));
   mdbx_tst_restore_mmap_limit(saved);
 }

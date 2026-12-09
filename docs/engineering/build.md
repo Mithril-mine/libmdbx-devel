@@ -287,6 +287,10 @@ Sanitizer env defaults: `ASAN_OPTIONS=log_path=asan.log:poison_history_size=42`,
   carries the root label `ut` + the area label
   (`ut.api|cxx|details|env|dbi|txn|cursor|gc|issues`) — selection via
   `tests/select-tests.sh`.
+- A unit that uses the C++ API (`mdbx.h++`) is registered inside the
+  `MDBX_BUILD_CXX` gate of `tests/CMakeLists.txt`: the CI cells built with
+  `MDBX_BUILD_CXX=OFF` (the Linux `cxx-off` and the Windows `mscrt-off`
+  ones) build and link everything registered above it without the C++ API.
 - Framework-based CTest scenarios (mdbx_test): the quick chain `smoke-basic`
   (`--duration 100 --pathname=smoke.db --dont-cleanup-after basic`) →
   `smoke-writemap` (the no-writemap, no-lifo variant over the same DB) →

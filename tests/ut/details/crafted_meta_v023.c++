@@ -30,6 +30,7 @@
 
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include <stdint.h>
@@ -71,21 +72,18 @@ TEST(crafted_meta_v023, geometry_from_db_32bit_wrap) {
 
   /* a real database at the 65536-byte page size, with an explicit generous
    * geometry (the platform defaults at this page size are tight) */
-  MDBX_env *env = nullptr;
   {
-    env_handle_guard henv(&env);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, 0, 32 * 1024 * 1024, 512 * 1024 * 1024, 0, 0, 65536));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDbPath, MDBX_NOSUBDIR, 0644));
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard htxn(&txn);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::env_managed env(kDbPath,
+                          mdbx::env_managed::create_parameters()
+                              .set_geometry(mdbx::geometry(0, 32 * 1024 * 1024, 512 * 1024 * 1024, 0, 0, 65536))
+                              .set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io(), false);
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi));
     MDBX_val key = {(void *)"k", 1}, value = {(void *)"v", 1};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &value, (MDBX_put_flags_t)0));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-    htxn.release();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &value, (MDBX_put_flags_t)0));
+    ASSERT_NO_THROW(txn.commit());
   }
 
   /* snapshot a valid meta page (the corpus pattern) */
@@ -93,14 +91,16 @@ TEST(crafted_meta_v023, geometry_from_db_32bit_wrap) {
   size_t ps = 0;
   bool found = false;
   {
-    env_handle_guard henv(&env);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDbPath, MDBX_NOSUBDIR | MDBX_RDONLY, 0444));
-    ps = mdbx_tst_env_pagesize(env);
+    mdbx::env_managed env(kDbPath,
+                          mdbx::env_managed::create_parameters()
+                              .set_geometry(mdbx::geometry(0, 32 * 1024 * 1024, 512 * 1024 * 1024, 0, 0, 65536))
+                              .set_file_mode_bits(0444),
+                          mdbx::operate_parameters().readonly(), false);
+    ps = mdbx_tst_env_pagesize(env.handle());
     for (unsigned n = 0; n < MDBX_TST_NUM_METAS && !found; ++n) {
-      if (mdbx_tst_env_read_page(env, n, baseline, ps) != MDBX_SUCCESS)
+      if (mdbx_tst_env_read_page(env.handle(), n, baseline, ps) != MDBX_SUCCESS)
         break;
-      if (mdbx_tst_meta_validate(env, baseline, n, nullptr) == MDBX_SUCCESS) {
+      if (mdbx_tst_meta_validate(env.handle(), baseline, n, nullptr) == MDBX_SUCCESS) {
         found = true;
         baseline_pgno = n;
       }
@@ -150,9 +150,15 @@ TEST(crafted_meta_v023, geometry_from_db_32bit_wrap) {
    * a non-zero (wrapped-to-garbage) step was exactly the masking this
    * regression exposes (issue https://github.com/Mithril-mine/libmdbx-devel/issues/636). */
   {
-    env_handle_guard henv(&env);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-    int rc = mdbx_env_open(env, kDbPath, MDBX_NOSUBDIR, 0644);
+    /* the crafted meta's geometry is not the geometry the unit's own create
+     * call preconfigures, so this read-write open stays on the C calls on a
+     * raw handle: the C++ create-constructor always preconfigures a geometry
+     * and a read-write open applies it when it differs from the database's
+     * own, while this open must see the crafted geometry alone */
+    MDBX_env *probe = nullptr;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&probe));
+    int rc = mdbx_env_open(probe, kDbPath, MDBX_NOSUBDIR, 0644);
+    mdbx_env_close(probe);
     if (rc == MDBX_SUCCESS) {
       FAIL() << "the 4.01GB grow step silently wrapped and the database opened";
       return;

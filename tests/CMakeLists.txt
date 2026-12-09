@@ -569,17 +569,6 @@ else()
     add_ut(rkl SOURCE ut/details/details_rkl.c++)
     set_tests_properties(rkl PROPERTIES LABELS "ut;ut.details;ut.gc")
     add_gtest_unit(t_details-engines troika-fsm SUITE troika_fsm LABELS "ut;ut.details;ut.env")
-    # The meta-corpus merged binary (the t_details-engines scheme above).
-    add_gtest_merged(t_details-meta-corpus SOURCES
-        ut/details/meta_validate_corpus.c++ ut/details/crafted_meta_v039.c++
-        ut/details/crafted_meta_v023.c++ ut/details/crafted_meta_v636.c++)
-    add_gtest_unit(t_details-meta-corpus meta-validate-corpus SUITE meta_validate_corpus LABELS "ut;ut.details;ut.env")
-    # the https://github.com/Mithril-mine/libmdbx-devel/issues/485 crafted-meta regression: crafted-meta-v039
-        add_gtest_unit(t_details-meta-corpus crafted-meta-v039 SUITE crafted_meta_v039 LABELS "ut;ut.details;ut.cursor")
-    # the https://github.com/Mithril-mine/libmdbx-devel/issues/485 crafted-meta regression: crafted-meta-v023
-        add_gtest_unit(t_details-meta-corpus crafted-meta-v023 SUITE crafted_meta_v023 LABELS "ut;ut.details;ut.env")
-    # the https://github.com/Mithril-mine/libmdbx-devel/issues/636 RW-leg crafted-meta regression: crafted-meta-v636
-        add_gtest_unit(t_details-meta-corpus crafted-meta-v636 SUITE crafted_meta_v636 LABELS "ut;ut.details;ut.env")
     add_ut(walk-contracts SOURCE ut/api/walk_contracts.c++)
     set_tests_properties(walk-contracts PROPERTIES LABELS "ut;ut.api;ut.gc;ut.cursor")
     if(MDBX_ENABLE_BIGFOOT)
@@ -655,7 +644,28 @@ else()
         ut/dbi/rename_dbi.c++ ut/dbi/nested_drop_abort.c++)
     add_gtest_unit(t_dbi-capi rename-dbi SUITE rename_dbi LABELS "ut;ut.dbi")
     add_gtest_unit(t_dbi-capi nested-drop-abort SUITE nested_drop_abort LABELS "ut;ut.dbi;ut.txn")
+    # The C++ API gate: a unit that uses mdbx.h++ is registered below, never above. The cells built
+    # with MDBX_BUILD_CXX=OFF (the Linux cxx-off and the Windows mscrt-off ones) build and link
+    # everything registered above this line without the C++ API.
     if(MDBX_BUILD_CXX)
+      # The meta-corpus merged binary (the t_details-engines scheme above). Its four units own
+      # their handles through the C++ API: inside the MDBX_BUILD_CXX gate and before the standard
+      # gate, so the pre-std17 Windows cell keeps compiling them; the cxx-off cells build
+      # t_details-engines alone.
+      add_gtest_merged(t_details-meta-corpus SOURCES
+          ut/details/meta_validate_corpus.c++ ut/details/crafted_meta_v039.c++
+          ut/details/crafted_meta_v023.c++ ut/details/crafted_meta_v636.c++)
+      add_gtest_unit(t_details-meta-corpus meta-validate-corpus SUITE meta_validate_corpus
+          LABELS "ut;ut.details;ut.env")
+      # the https://github.com/Mithril-mine/libmdbx-devel/issues/485 crafted-meta regression: crafted-meta-v039
+      add_gtest_unit(t_details-meta-corpus crafted-meta-v039 SUITE crafted_meta_v039
+          LABELS "ut;ut.details;ut.cursor")
+      # the https://github.com/Mithril-mine/libmdbx-devel/issues/485 crafted-meta regression: crafted-meta-v023
+      add_gtest_unit(t_details-meta-corpus crafted-meta-v023 SUITE crafted_meta_v023
+          LABELS "ut;ut.details;ut.env")
+      # the https://github.com/Mithril-mine/libmdbx-devel/issues/636 RW-leg crafted-meta regression: crafted-meta-v636
+      add_gtest_unit(t_details-meta-corpus crafted-meta-v636 SUITE crafted_meta_v636
+          LABELS "ut;ut.details;ut.env")
       if(NOT WIN32 OR NOT MDBX_CXX_STANDARD LESS 17)
         # The cursor-section merged binaries (the t_api-surface scheme of
         # issue https://github.com/Mithril-mine/libmdbx-devel/issues/656): one executable per cluster, the per-unit ctest entries
