@@ -65,15 +65,11 @@ TEST(depthmask_height_gh0485, depthmask_rejects_crafted_height) {
 
   /* 1. a DUPSORT table with one key whose dupset is stored as a nested
    *    sub-tree (cursor_count_ex depth >= 2), grown page-size-independently */
-  MDBX_env *env = nullptr;
-  env_handle_guard henv(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 2));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, dbname, MDBX_NOSUBDIR, 0644));
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  mdbx::env_managed env(dbname, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), false);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "t", MDBX_DUPSORT | MDBX_CREATE, &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "t", MDBX_DUPSORT | MDBX_CREATE, &dbi));
 
   unsigned count = 64;
   unsigned inserted = 0;
@@ -85,30 +81,27 @@ TEST(depthmask_height_gh0485, depthmask_rejects_crafted_height) {
       std::snprintf(value_data, sizeof(value_data), "v%014u", i);
       MDBX_val key = {key_data, 7};
       MDBX_val value = {value_data, 15};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &value, MDBX_NODUPDATA));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &value, MDBX_NODUPDATA));
     }
     inserted = count;
     /* the nested sub-tree's depth is the dupset's own, read it through a
      * cursor positioned on the key (the table's depth stays shallow) */
-    MDBX_cursor *cur = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cur));
+    mdbx::cursor_managed cur = txn.open_cursor(mdbx::map_handle(dbi));
     MDBX_val key = {const_cast<char *>("the-key"), 7};
     MDBX_val value = {nullptr, 0};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cur, &key, &value, MDBX_SET));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cur.handle(), &key, &value, MDBX_SET));
     MDBX_stat dstat;
     std::memset(&dstat, 0, sizeof(dstat));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_count_ex(cur, nullptr, &dstat, sizeof(dstat)));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_count_ex(cur.handle(), nullptr, &dstat, sizeof(dstat)));
     depth = dstat.ms_depth;
-    mdbx_cursor_close(cur);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-    txn = nullptr;
+    cur.close();
+    ASSERT_NO_THROW(txn.commit());
     if (depth >= kMinSubtreeDepth)
       break;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    txn = env.start_write();
   }
   ASSERT_GE(depth, kMinSubtreeDepth) << "the dupset is not a nested sub-tree (last depth " << depth << ")";
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
-  env = nullptr;
+  ASSERT_NO_THROW(env.close());
 
   /* 2. locate and patch the sub-tree's tree_t record(s): height = 0xFFFF */
   std::ifstream in(dbname, std::ios::binary);
@@ -117,15 +110,13 @@ TEST(depthmask_height_gh0485, depthmask_rejects_crafted_height) {
   in.close();
   ASSERT_GT(file.size(), MDBX_MIN_PAGESIZE * 3);
 
-  MDBX_env *probe = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&probe));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(probe, dbname, MDBX_NOSUBDIR | MDBX_RDONLY, 0444));
+  mdbx::env_managed probe(dbname, mdbx::env_managed::create_parameters().set_file_mode_bits(0444),
+                          mdbx::operate_parameters().readonly(), false);
   MDBX_envinfo info;
   std::memset(&info, 0, sizeof(info));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(probe, nullptr, &info, sizeof(info)));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(probe.handle(), nullptr, &info, sizeof(info)));
   ASSERT_GE(info.mi_dxb_pagesize, MDBX_MIN_PAGESIZE);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(probe));
-  probe = nullptr;
+  ASSERT_NO_THROW(probe.close());
 
   const unsigned matches = find_subtree_records(file.data(), file.size(), info.mi_dxb_pagesize * 3);
   ASSERT_GE(matches, 1u) << "the sub-tree record is not located";
@@ -137,14 +128,13 @@ TEST(depthmask_height_gh0485, depthmask_rejects_crafted_height) {
   }
 
   /* 3. the crafted height must be rejected, not shifted */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 2));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, dbname, MDBX_NOSUBDIR | MDBX_RDONLY, 0444));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+  env = mdbx::env_managed(dbname, mdbx::env_managed::create_parameters().set_file_mode_bits(0444),
+                          mdbx::operate_parameters().set_max_maps(2).readonly(), false);
+  txn = env.start_read();
   /* a fresh dbi handle for the reopened environment */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "t", MDBX_DUPSORT, &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "t", MDBX_DUPSORT, &dbi));
   uint32_t mask = 0;
-  EXPECT_EQ(MDBX_CORRUPTED, mdbx_dbi_dupsort_depthmask(txn, dbi, &mask))
+  EXPECT_EQ(MDBX_CORRUPTED, mdbx_dbi_dupsort_depthmask(txn.handle(), dbi, &mask))
       << "a crafted nested-tree height must be rejected (was: undefined shift, garbage mask, success)";
-  mdbx_txn_abort(txn);
+  ASSERT_NO_THROW(txn.abort());
 }

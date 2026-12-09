@@ -6,9 +6,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 
 #include <cstdint>
@@ -27,6 +28,8 @@ namespace {
  * MDBX_CORRUPTED despite two intact meta pages. */
 
 static uint32_t detect_system_pagesize() {
+  /* a create-without-open probe has no managed counterpart (the managed
+   * constructor always opens), so it stays a raw handle owned by the C calls */
   MDBX_env *probe = nullptr;
   if (mdbx_env_create(&probe) != MDBX_SUCCESS)
     return 0;
@@ -59,39 +62,38 @@ TEST(pagesize_probe_meta0_gh0485, open_via_intact_metas_with_damaged_meta0) {
 
   const env_files_guard guard({"issue485_meta0.mdbx"});
 
-  MDBX_env *env = nullptr;
   {
-    env_handle_guard henv(&env);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, 0, 0, 0, -1, -1, (int)pagesize));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, "issue485_meta0.mdbx", MDBX_NOSUBDIR, 0644));
-
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::env_managed env("issue485_meta0.mdbx",
+                          mdbx::env_managed::create_parameters()
+                              .set_geometry(mdbx::geometry(0, 0, 0, -1, -1, (int)pagesize))
+                              .set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io(), false);
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi = 0;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_CREATE, &dbi));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_CREATE, &dbi));
     const char key_data[] = "k", value_data[] = "v";
     MDBX_val key = {const_cast<char *>(key_data), 1};
     MDBX_val value = {const_cast<char *>(value_data), 1};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &value, MDBX_UPSERT));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-    mdbx_env_close(env);
-    env = nullptr;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &value, MDBX_UPSERT));
+    ASSERT_NO_THROW(txn.commit());
+    /* the env is closed by the scope before the file is torn */
   }
 
   tear_meta0("issue485_meta0.mdbx");
 
   /* meta-1/meta-2 are intact: the open must succeed through them
    * (was MDBX_CORRUPTED when the page size differs from the system one) */
-  env = nullptr;
-  env_handle_guard henv(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  const int rc = mdbx_env_open(env, "issue485_meta0.mdbx", MDBX_NOSUBDIR | MDBX_RDONLY, 0644);
+  mdbx::env_managed env;
+  const auto open = [&] {
+    env = mdbx::env_managed("issue485_meta0.mdbx", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                            mdbx::operate_parameters().readonly(), false);
+  };
+  const int rc = mdbx_tst_rc_of(open);
   ASSERT_EQ(MDBX_SUCCESS, rc) << "two intact meta pages must survive a damaged meta-0";
   if (rc == MDBX_SUCCESS) {
     MDBX_envinfo info;
     std::memset(&info, 0, sizeof(info));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &info, sizeof(info)));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof(info)));
     EXPECT_EQ(pagesize, info.mi_dxb_pagesize) << "the real page size must be discovered";
   }
 }

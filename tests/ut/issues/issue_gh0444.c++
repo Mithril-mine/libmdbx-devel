@@ -32,60 +32,46 @@ const char kDupsortDbPath[] = "issue0444-dupsort.mdbx";
 TEST(zero_length_replace_gh0444, plain_same_size_empty_replace) {
   const env_files_guard guard({kPlainDbPath});
   MDBX_TST_TIMEOUT_SKIP();
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kPlainDbPath, MDBX_env_flags_t(MDBX_NOSUBDIR | MDBX_ACCEDE), 0644));
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_owner(&txn);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  mdbx::env_managed env(kPlainDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), true);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi));
 
   MDBX_val key = {const_cast<char *>("k"), 1};
   MDBX_val empty = {nullptr, 0};
   /* The first put creates the node with a zero-length value. */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &empty, MDBX_UPSERT));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &empty, MDBX_UPSERT));
   /* The second put hits the same-size replace: memcpy(page, nullptr, 0). */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &empty, MDBX_UPSERT));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &empty, MDBX_UPSERT));
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-  txn_owner.release();
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
-  env_owner.release();
+  ASSERT_NO_THROW(txn.commit());
+  ASSERT_NO_THROW(env.close());
 }
 
 TEST(zero_length_replace_gh0444, z_inner_same_size_empty_replace) {
   const env_files_guard guard({"issue0444-dupsort.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 2));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDupsortDbPath, MDBX_env_flags_t(MDBX_NOSUBDIR | MDBX_ACCEDE), 0644));
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_owner(&txn);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  mdbx::env_managed env(kDupsortDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), true);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_DUPSORT | MDBX_CREATE, &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DUPSORT | MDBX_CREATE, &dbi));
 
   /* The dup value is the "key" of the inner record: empty and null-base. */
   MDBX_val key = {const_cast<char *>("k"), 1};
   MDBX_val empty = {nullptr, 0};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &empty, MDBX_UPSERT));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &empty, MDBX_UPSERT));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &empty, MDBX_UPSERT));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &empty, MDBX_UPSERT));
 
   /* The z_inner same-size replace: cursor_put() on the nested tree rewrites
    * the inner record's key (the duplicate value) in place. Reposition on the
    * empty duplicate and re-put it with a null base via MDBX_CURRENT. */
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &key, &empty, MDBX_SET));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_put(cursor, &key, &empty, MDBX_CURRENT));
-  mdbx_cursor_close(cursor);
+  mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &key, &empty, MDBX_SET));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_put(cursor.handle(), &key, &empty, MDBX_CURRENT));
+  cursor.close();
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-  txn_owner.release();
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
-  env_owner.release();
+  ASSERT_NO_THROW(txn.commit());
+  ASSERT_NO_THROW(env.close());
 }

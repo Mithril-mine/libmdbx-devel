@@ -12,8 +12,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -95,8 +97,9 @@ TEST(stub_write_errors_gh0203, page_kill_write_error_breaks_the_transaction) {
   MDBX_TST_TIMEOUT_SKIP();
   std::remove(kDbKill);
 
+  /* MDBX_PAGEPERTURB has no counterpart in the C++ operate parameters, so
+   * this environment stays a raw handle owned by the C calls. */
   MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 64 << 20, -1, -1, -1));
   /* MDBX_PAGEPERTURB forces page_kill() to run on every page retire regardless
@@ -146,7 +149,6 @@ TEST(stub_write_errors_gh0203, page_kill_write_error_breaks_the_transaction) {
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
 
   mdbx_env_close(env);
-  env_owner.release();
   std::remove(kDbKill);
 }
 
@@ -155,19 +157,18 @@ TEST(stub_write_errors_gh0203, prefault_write_error_breaks_the_transaction) {
   MDBX_TST_TIMEOUT_SKIP();
   std::remove(kDbPrefault);
 
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 256 << 20, -1, -1, -1));
   /* MDBX_NORDAHEAD disables the readahead window, otherwise the prefault-write
    * is skipped for pages inside the readahead edge. MDBX_WRITEMAP is required
    * for the prefault path at all. */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDbPrefault, MDBX_NOSUBDIR | MDBX_WRITEMAP | MDBX_NORDAHEAD, 0644));
+  mdbx::env_managed env(kDbPrefault,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, 256 << 20, -1, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_mapped_io().disable_readahead(), false);
 
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_db_flags_t(0), &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi));
 
   /* The prefault-write is deactivated for a trivial database (fewer than 1234
    * pages with an empty GC b-tree), so grow the database well past that
@@ -180,14 +181,14 @@ TEST(stub_write_errors_gh0203, prefault_write_error_breaks_the_transaction) {
     for (size_t i = 0; i < 4000; ++i) {
       int kn = std::snprintf(kbuf, sizeof kbuf, "k%07zu", i);
       MDBX_val k{kbuf, size_t(kn)};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT));
     }
   }
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  ASSERT_NO_THROW(txn.commit());
 
   /* Warm-up: allocate more pages in a fresh transaction, extending the file,
    * so the freshly extended (non-resident) pages fire the prefault site. */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  txn = env.start_write();
   {
     std::vector<char> val(9000, 'z');
     MDBX_val v{val.data(), val.size()};
@@ -195,10 +196,10 @@ TEST(stub_write_errors_gh0203, prefault_write_error_breaks_the_transaction) {
     for (size_t i = 4000; i < 5000; ++i) {
       int kn = std::snprintf(kbuf, sizeof kbuf, "k%07zu", i);
       MDBX_val k{kbuf, size_t(kn)};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT));
     }
   }
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  ASSERT_NO_THROW(txn.commit());
 
   char reply[512];
   ASSERT_EQ(0, mdbx_probe_ctl("fault stub_write_prefault none", reply, sizeof reply));
@@ -210,20 +211,22 @@ TEST(stub_write_errors_gh0203, prefault_write_error_breaks_the_transaction) {
 
   int rc = MDBX_SUCCESS;
   {
-    MDBX_txn *victim = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &victim));
+    /* the victim transaction is managed, its commit's code is taken through
+     * mdbx_tst_rc_of(): the injected MDBX_EIO of a failed commit is exactly
+     * what the test reads */
+    mdbx::txn_managed victim = env.start_write();
     std::vector<char> val(9000, 'w');
     MDBX_val v{val.data(), val.size()};
     char kbuf[32];
     for (size_t i = 5000; rc == MDBX_SUCCESS && i < 6000; ++i) {
       int kn = std::snprintf(kbuf, sizeof kbuf, "k%07zu", i);
       MDBX_val k{kbuf, size_t(kn)};
-      rc = mdbx_put(victim, dbi, &k, &v, MDBX_UPSERT);
+      rc = mdbx_put(victim.handle(), dbi, &k, &v, MDBX_UPSERT);
     }
     if (rc == MDBX_SUCCESS)
-      rc = mdbx_txn_commit(victim);
+      rc = mdbx_tst_rc_of([&] { victim.commit(); });
     else
-      mdbx_txn_abort(victim);
+      ASSERT_NO_THROW(victim.abort());
   }
   if (rc == MDBX_SUCCESS) {
     /* Distinguish "the path is unreachable here" from "the error was swallowed
@@ -231,8 +234,7 @@ TEST(stub_write_errors_gh0203, prefault_write_error_breaks_the_transaction) {
      * MDBX_SUCCESS is a regression and must fail, not skip. */
     const long hits = probe_site_hits("stub_write_prefault");
     ASSERT_EQ(0, mdbx_probe_ctl("fault stub_write_prefault none", reply, sizeof reply));
-    mdbx_env_close(env);
-    env_owner.release();
+    ASSERT_NO_THROW(env.close());
     std::remove(kDbPrefault);
     ASSERT_EQ(0, hits) << "the prefault fault was injected but the error got swallowed (regression)";
     GTEST_SKIP() << "the prefault site was not reached (all pages in-core)";
@@ -241,19 +243,18 @@ TEST(stub_write_errors_gh0203, prefault_write_error_breaks_the_transaction) {
 
   /* Disarm and verify the environment is still usable. */
   ASSERT_EQ(0, mdbx_probe_ctl("fault stub_write_prefault none", reply, sizeof reply));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  txn = env.start_write();
   {
     char kbuf[32];
     int kn = std::snprintf(kbuf, sizeof kbuf, "k%07zu", size_t(9));
     MDBX_val k{kbuf, size_t(kn)};
     char smallbuf[4] = {'o', 'k', '!', 0};
     MDBX_val v{smallbuf, sizeof smallbuf};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT));
   }
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  ASSERT_NO_THROW(txn.commit());
 
-  mdbx_env_close(env);
-  env_owner.release();
+  ASSERT_NO_THROW(env.close());
   std::remove(kDbPrefault);
 }
 

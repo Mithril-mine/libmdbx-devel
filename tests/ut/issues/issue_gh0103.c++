@@ -12,7 +12,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
@@ -41,31 +41,27 @@ TEST(nested_rollback_gh0103, nested_write_rollback_keeps_running) {
   const char *const testdb = "issue103.mdbx";
   remove(testdb);
 
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_max_db, 4));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
 
-  MDBX_txn *w = nullptr;
-  txn_handle_guard w_owner(&w);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &w));
+  mdbx::txn_managed w = env.start_write();
   MDBX_dbi main_dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(w, nullptr, MDBX_DB_DEFAULTS, &main_dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(w.handle(), nullptr, MDBX_DB_DEFAULTS, &main_dbi));
   MDBX_val pk = {(void *)"parent-key", 9};
   MDBX_val pv = {(void *)"p", 1};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(w, main_dbi, &pk, &pv, MDBX_UPSERT));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(w.handle(), main_dbi, &pk, &pv, MDBX_UPSERT));
 
   /* Nested write transaction: rollback must undo its changes and keep it
-   * running (documented behavior), not finish it and poison the parent. */
+   * running (documented behavior), not finish it and poison the parent.
+   * The nested transaction stays a raw handle: mdbx_txn_rollback() frees it
+   * when the restart on rollback fails, and its code (like its commit's) is
+   * what the test reads. */
   MDBX_txn *n = nullptr;
-  txn_handle_guard n_owner(&n);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, w, MDBX_TXN_READWRITE, &n));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.handle(), w.handle(), MDBX_TXN_READWRITE, &n));
   MDBX_val k1 = {(void *)"k1", 2}, v1 = {(void *)"v1", 2};
   MDBX_val k2 = {(void *)"k2", 2}, v2 = {(void *)"v2", 2};
   ASSERT_EQ(MDBX_SUCCESS, mdbx_put(n, main_dbi, &k1, &v1, MDBX_UPSERT));
 
-  n_owner.release();
   EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_rollback(n)) << "rollback of a nested write txn must succeed";
 
   /* The nested transaction must be usable again: the rolled-back key is gone,
@@ -74,12 +70,10 @@ TEST(nested_rollback_gh0103, nested_write_rollback_keeps_running) {
   EXPECT_EQ(MDBX_NOTFOUND, mdbx_get(n, main_dbi, &k1, &value)) << "the rolled-back key must be gone";
   EXPECT_EQ(MDBX_SUCCESS, mdbx_get(n, main_dbi, &pk, &value)) << "the parent's data must be visible";
   EXPECT_EQ(MDBX_SUCCESS, mdbx_put(n, main_dbi, &k2, &v2, MDBX_UPSERT)) << "the nested txn must accept writes";
-  n_owner.release();
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(n)) << "the nested txn must commit";
 
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_get(w, main_dbi, &k2, &value)) << "the parent must see the nested commit";
-  w_owner.release();
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(w)) << "the parent must commit";
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_get(w.handle(), main_dbi, &k2, &value)) << "the parent must see the nested commit";
+  ASSERT_NO_THROW(w.commit()) << "the parent must commit";
 }
 
 } // namespace

@@ -32,6 +32,7 @@
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -65,58 +66,55 @@ uint64_t grow_mapping(MDBX_env *env, MDBX_txn *txn, MDBX_dbi dbi, std::vector<ch
 TEST(stale_grow_request_gh0592, stale_grow_request_keeps_the_mapping) {
   const env_files_guard guard({kPath});
   MDBX_TST_TIMEOUT_SKIP();
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 2));
   /* a modest upper bound (the ASan/Valgrind cells cannot map the default) and a small growth step, so the writer
    * grows the mapping by itself after a few values */
   const intptr_t growth = intptr_t(64) << 10;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, 0, 0, intptr_t(64) << 20, growth, -1, -1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kPath, MDBX_NOSUBDIR | MDBX_WRITEMAP, 0664));
+  mdbx::env_managed env(kPath,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(0, 0, intptr_t(64) << 20, growth, -1, -1))
+                            .set_file_mode_bits(0664),
+                        mdbx::operate_parameters().set_max_maps(2).write_mapped_io(), false);
 
   MDBX_envinfo info;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &info, sizeof(info)));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof(info)));
   const uint64_t pagesize = info.mi_dxb_pagesize;
   /* a value per page, so the element size, not the count, absorbs the page size */
   std::vector<char> value(size_t(pagesize / 2), 'x');
   const uint64_t limit = (uint64_t(64) << 20) / pagesize;
 
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_owner(&txn);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "values", MDBX_CREATE | MDBX_INTEGERKEY, &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "values", MDBX_CREATE | MDBX_INTEGERKEY, &dbi));
 
   /* the snapshot a reader would have taken before the writer grew the datafile */
-  const uint64_t stale_used = mdbx_tst_geo_first_unallocated(txn);
-  const uint64_t stale_mapped = mapped(env);
+  const uint64_t stale_used = mdbx_tst_geo_first_unallocated(txn.handle());
+  const uint64_t stale_mapped = mapped(env.handle());
   ASSERT_GT(stale_mapped, 0u);
   const uint64_t stale_size = stale_mapped / pagesize;
   ASSERT_LE(stale_used, stale_size);
 
-  uint64_t key = grow_mapping(env, txn, dbi, value, 0, limit, stale_mapped + 2 * uint64_t(growth));
-  const uint64_t grown = mapped(env);
+  uint64_t key = grow_mapping(env.handle(), txn.handle(), dbi, value, 0, limit, stale_mapped + 2 * uint64_t(growth));
+  const uint64_t grown = mapped(env.handle());
   ASSERT_GE(grown, stale_mapped + 2 * uint64_t(growth)) << "the writer did not grow the mapping";
 
   /* the reader's request, decided before the growth, arrives now */
   int rc = MDBX_PANIC;
-  std::thread reader([&] { rc = mdbx_tst_dxb_grow(env, stale_used, stale_size); });
+  std::thread reader([&] { rc = mdbx_tst_dxb_grow(env.handle(), stale_used, stale_size); });
   reader.join();
   EXPECT_EQ(MDBX_SUCCESS, rc);
-  const uint64_t after = mapped(env);
+  const uint64_t after = mapped(env.handle());
   ASSERT_GE(after, grown) << "a stale grow request reduced the mapping under the write transaction: " << grown << " -> "
                           << after << " bytes, requested " << stale_size << " pages of " << pagesize << " bytes";
 
   /* the writer goes on allocating at the end of the datafile */
-  const uint64_t written = grow_mapping(env, txn, dbi, value, key, limit, grown + 2 * uint64_t(growth));
+  const uint64_t written =
+      grow_mapping(env.handle(), txn.handle(), dbi, value, key, limit, grown + 2 * uint64_t(growth));
   ASSERT_GT(written, key);
   key = written;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-  txn = nullptr;
+  ASSERT_NO_THROW(txn.commit());
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+  txn = env.start_read();
   MDBX_stat stat;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn, dbi, &stat, sizeof(stat)));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn.handle(), dbi, &stat, sizeof(stat)));
   EXPECT_EQ(key, stat.ms_entries);
 }
