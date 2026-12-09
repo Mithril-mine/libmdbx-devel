@@ -12,9 +12,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 
@@ -67,20 +68,18 @@ size_t dupcount(MDBX_txn *txn, MDBX_dbi dbi, const char *key) {
 }
 
 /* Creates the environment at `path`, fills the table and commits; leaves the
- * environment open (owned by the caller's guard) with the table handle valid. */
-void fill(const char *path, int a_values, int a_len, int b_values, int b_len, MDBX_env **env_out, MDBX_dbi *dbi_out) {
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_g{&txn};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(env_out));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(*env_out, 2));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(*env_out, path, MDBX_NOSUBDIR, 0644));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(*env_out, nullptr, MDBX_TXN_READWRITE, &txn));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "t", MDBX_CREATE | MDBX_DUPSORT, dbi_out));
-  put_values(txn, *dbi_out, "A", a_values, a_len);
+ * environment open (moved into `env_out`) with the table handle valid. */
+void fill(const char *path, int a_values, int a_len, int b_values, int b_len, mdbx::env_managed &env_out,
+          MDBX_dbi *dbi_out) {
+  mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), false);
+  mdbx::txn_managed txn = env.start_write();
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "t", MDBX_CREATE | MDBX_DUPSORT, dbi_out));
+  put_values(txn.handle(), *dbi_out, "A", a_values, a_len);
   if (b_values > 0)
-    put_values(txn, *dbi_out, "B", b_values, b_len);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-  txn = nullptr;
+    put_values(txn.handle(), *dbi_out, "B", b_values, b_len);
+  ASSERT_NO_THROW(txn.commit());
+  env_out = std::move(env);
 }
 
 } // namespace
@@ -91,29 +90,25 @@ void fill(const char *path, int a_values, int a_len, int b_values, int b_len, MD
 TEST(repeated_delete_tail_gh0301, second_delete_single_key) {
   MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard{"repeated_delete_tail_gh0301-one.mdbx"};
-  MDBX_env *env = nullptr;
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env;
   MDBX_dbi dbi;
-  env_handle_guard env_g{&env};
-  txn_handle_guard txn_g{&txn};
-  fill("repeated_delete_tail_gh0301-one.mdbx", 3, 20, 0, 0, &env, &dbi);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
+  fill("repeated_delete_tail_gh0301-one.mdbx", 3, 20, 0, 0, env, &dbi);
+  mdbx::txn_managed txn = env.start_write();
+  mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
   MDBX_val k = val_of("A"), v;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &k, &v, MDBX_SET));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &k, &v, MDBX_LAST_DUP));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_SET));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_LAST_DUP));
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_del(cursor, MDBX_put_flags_t(0)));
-  EXPECT_EQ(2u, dupcount(txn, dbi, "A"));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(cursor, MDBX_put_flags_t(0))) << "a repeated delete is a legal no-op";
-  EXPECT_EQ(2u, dupcount(txn, dbi, "A")) << "the refused delete must change nothing";
-  mdbx_cursor_close(cursor);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-  txn = nullptr;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_del(cursor.handle(), MDBX_put_flags_t(0)));
+  EXPECT_EQ(2u, dupcount(txn.handle(), dbi, "A"));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(cursor.handle(), MDBX_put_flags_t(0)))
+      << "a repeated delete is a legal no-op";
+  EXPECT_EQ(2u, dupcount(txn.handle(), dbi, "A")) << "the refused delete must change nothing";
+  cursor.close();
+  ASSERT_NO_THROW(txn.commit());
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
-  EXPECT_EQ(2u, dupcount(txn, dbi, "A"));
+  txn = env.start_read();
+  EXPECT_EQ(2u, dupcount(txn.handle(), dbi, "A"));
 }
 
 /* Two keys: the second delete settles on the next key and removes its first
@@ -121,31 +116,27 @@ TEST(repeated_delete_tail_gh0301, second_delete_single_key) {
 TEST(repeated_delete_tail_gh0301, second_delete_advances_to_next_key) {
   MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard{"repeated_delete_tail_gh0301-two.mdbx"};
-  MDBX_env *env = nullptr;
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env;
   MDBX_dbi dbi;
-  env_handle_guard env_g{&env};
-  txn_handle_guard txn_g{&txn};
-  fill("repeated_delete_tail_gh0301-two.mdbx", 3, 20, 1, 20, &env, &dbi);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
+  fill("repeated_delete_tail_gh0301-two.mdbx", 3, 20, 1, 20, env, &dbi);
+  mdbx::txn_managed txn = env.start_write();
+  mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
   MDBX_val k = val_of("A"), v;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &k, &v, MDBX_SET));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &k, &v, MDBX_LAST_DUP));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_SET));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_LAST_DUP));
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_del(cursor, MDBX_put_flags_t(0)));
-  EXPECT_EQ(2u, dupcount(txn, dbi, "A"));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(cursor, MDBX_put_flags_t(0))) << "a repeated delete is a legal no-op";
-  EXPECT_EQ(2u, dupcount(txn, dbi, "A")) << "the target key must keep its remaining values";
-  EXPECT_EQ(1u, dupcount(txn, dbi, "B")) << "the single value of B must stay";
-  mdbx_cursor_close(cursor);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-  txn = nullptr;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_del(cursor.handle(), MDBX_put_flags_t(0)));
+  EXPECT_EQ(2u, dupcount(txn.handle(), dbi, "A"));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(cursor.handle(), MDBX_put_flags_t(0)))
+      << "a repeated delete is a legal no-op";
+  EXPECT_EQ(2u, dupcount(txn.handle(), dbi, "A")) << "the target key must keep its remaining values";
+  EXPECT_EQ(1u, dupcount(txn.handle(), dbi, "B")) << "the single value of B must stay";
+  cursor.close();
+  ASSERT_NO_THROW(txn.commit());
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
-  EXPECT_EQ(2u, dupcount(txn, dbi, "A"));
-  EXPECT_EQ(1u, dupcount(txn, dbi, "B"));
+  txn = env.start_read();
+  EXPECT_EQ(2u, dupcount(txn.handle(), dbi, "A"));
+  EXPECT_EQ(1u, dupcount(txn.handle(), dbi, "B"));
 }
 
 /* MDBX_GET_CURRENT and MDBX_NEXT must return the same record after the
@@ -153,25 +144,22 @@ TEST(repeated_delete_tail_gh0301, second_delete_advances_to_next_key) {
 TEST(repeated_delete_tail_gh0301, get_current_matches_next_after_last_dup_delete) {
   MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard{"repeated_delete_tail_gh0301-gc.mdbx"};
-  MDBX_env *env = nullptr;
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env;
   MDBX_dbi dbi;
-  env_handle_guard env_g{&env};
-  txn_handle_guard txn_g{&txn};
-  fill("repeated_delete_tail_gh0301-gc.mdbx", 2, 20, 1, 20, &env, &dbi);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  MDBX_cursor *cursor = nullptr, *clone = mdbx_cursor_create(nullptr);
-  ASSERT_NE(nullptr, clone);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
+  fill("repeated_delete_tail_gh0301-gc.mdbx", 2, 20, 1, 20, env, &dbi);
+  mdbx::txn_managed txn = env.start_write();
+  mdbx::cursor_managed clone;
+  ASSERT_NE(nullptr, clone.handle());
+  mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
   MDBX_val k = val_of("A"), v;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &k, &v, MDBX_SET));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &k, &v, MDBX_LAST_DUP));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_del(cursor, MDBX_put_flags_t(0)));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_copy(cursor, clone));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_SET));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_LAST_DUP));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_del(cursor.handle(), MDBX_put_flags_t(0)));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_copy(cursor.handle(), clone.handle()));
 
   MDBX_val ck{}, cv{}, nk{}, nv{};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &ck, &cv, MDBX_GET_CURRENT));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(clone, &nk, &nv, MDBX_NEXT));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &ck, &cv, MDBX_GET_CURRENT));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(clone.handle(), &nk, &nv, MDBX_NEXT));
   EXPECT_EQ(nk.iov_len, ck.iov_len) << "GET_CURRENT and NEXT must return the same key";
   ASSERT_EQ(0, memcmp(ck.iov_base, nk.iov_base, ck.iov_len));
   EXPECT_EQ(nv.iov_len, cv.iov_len) << "GET_CURRENT and NEXT must return the same value";
@@ -179,8 +167,8 @@ TEST(repeated_delete_tail_gh0301, get_current_matches_next_after_last_dup_delete
   /* the tail of A was deleted, so the next record is the only value of B */
   ASSERT_EQ(1u, nk.iov_len);
   EXPECT_EQ(0, memcmp(nk.iov_base, "B", 1)) << "the next record must be the only value of B";
-  mdbx_cursor_close(clone);
-  mdbx_cursor_close(cursor);
+  clone.close();
+  cursor.close();
 }
 
 /* Crash-only smoke for the shapes of the report with many values per key:
@@ -197,24 +185,20 @@ TEST(repeated_delete_tail_gh0301, no_crash_on_heavy_shapes) {
     snprintf(path, sizeof(path), "repeated_delete_tail_gh0301-h%dx%dx%dx%d.mdbx", shape.a_values, shape.a_len,
              shape.b_values, shape.b_len);
     const env_files_guard guard{path};
-    MDBX_env *env = nullptr;
-    MDBX_txn *txn = nullptr;
+    mdbx::env_managed env;
     MDBX_dbi dbi;
-    env_handle_guard env_g{&env};
-    txn_handle_guard txn_g{&txn};
-    fill(path, shape.a_values, shape.a_len, shape.b_values, shape.b_len, &env, &dbi);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-    MDBX_cursor *cursor = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
+    fill(path, shape.a_values, shape.a_len, shape.b_values, shape.b_len, env, &dbi);
+    mdbx::txn_managed txn = env.start_write();
+    mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
     MDBX_val k = val_of("A"), v;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &k, &v, MDBX_SET));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &k, &v, MDBX_LAST_DUP));
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(cursor, MDBX_put_flags_t(0)));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_SET));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_LAST_DUP));
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(cursor.handle(), MDBX_put_flags_t(0)));
     /* must not crash nor read out of bounds, whatever it deletes */
-    (void)mdbx_cursor_del(cursor, MDBX_put_flags_t(0));
-    mdbx_cursor_close(cursor);
-    /* the commit must succeed or report an error, but not corrupt memory */
-    (void)mdbx_txn_commit(txn);
-    txn = nullptr;
+    (void)mdbx_cursor_del(cursor.handle(), MDBX_put_flags_t(0));
+    cursor.close();
+    /* the commit must succeed or report an error, but not corrupt memory: an error is not a failure of the test,
+     * so its code is neither asserted here nor checked afterwards */
+    mdbx_tst_rc_of([&] { txn.commit(); });
   }
 }

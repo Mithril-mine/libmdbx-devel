@@ -12,6 +12,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
@@ -53,33 +54,32 @@ TEST(writemap_nosync_flush_gh0065, writemap_nosync_commits_do_not_flush_whole_ma
   remove(testdb);
 
   const int N = 200;
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 64 << 20, -1, -1, -1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR | MDBX_WRITEMAP | MDBX_SAFE_NOSYNC, 0644));
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, 64 << 20, -1, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_mapped_io().lazy_weak_tail(), false);
 
   MDBX_envinfo ei;
   std::memset(&ei, 0, sizeof(ei));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &ei, sizeof(ei)));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &ei, sizeof(ei)));
   const uint64_t msync0 = ei.mi_pgop_stat.msync;
   const uint64_t fsync0 = ei.mi_pgop_stat.fsync;
 
   for (int i = 0; i < N; i++) {
-    MDBX_txn *txn = nullptr;
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi = 0;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_db_flags_t(0), &dbi));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi));
     char keybuf[32], databuf[32];
     int kn = std::snprintf(keybuf, sizeof keybuf, "k%08d", i);
     int vn = std::snprintf(databuf, sizeof databuf, "v%08d", i);
     MDBX_val key = {keybuf, size_t(kn)};
     MDBX_val data = {databuf, size_t(vn)};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT));
+    ASSERT_NO_THROW(txn.commit());
   }
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &ei, sizeof(ei)));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &ei, sizeof(ei)));
   const uint64_t msync_delta = ei.mi_pgop_stat.msync - msync0;
   const uint64_t fsync_delta = ei.mi_pgop_stat.fsync - fsync0;
 
@@ -97,27 +97,22 @@ TEST(writemap_nosync_flush_gh0065, writemap_nosync_commits_do_not_flush_whole_ma
   }
 
   /* sanity: all records must survive a clean close and a read-only reopen */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
-  /* the env_handle_guard still owns the handle: clear it after each close,
-   * or the guard would close the dangling pointer once again (use-after-free
-   * under ASan, silent UB otherwise) */
-  env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR | MDBX_RDONLY, 0644));
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+  ASSERT_NO_THROW(env.close());
+  /* the managed env nulls its handle on close: the reopen re-assigns it, no
+   * dangling pointer is left behind */
+  env = mdbx::env_managed(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().readonly(), false);
+  mdbx::txn_managed txn = env.start_read();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_db_flags_t(0), &dbi));
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi));
+  mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
   MDBX_val key = {}, data = {};
   int count = 0;
-  while (mdbx_cursor_get(cursor, &key, &data, MDBX_NEXT) == MDBX_SUCCESS)
+  while (mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_NEXT) == MDBX_SUCCESS)
     count++;
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
-  env = nullptr;
+  cursor.close();
+  ASSERT_NO_THROW(txn.abort());
+  ASSERT_NO_THROW(env.close());
   EXPECT_EQ(N, count);
   remove(testdb);
 }
