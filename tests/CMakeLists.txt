@@ -1039,14 +1039,19 @@ else()
     # delivered while mdbx_env_chk() traverses must exit 5 (EXIT_INTERRUPTED),
     # not the pre-fix 3 (EXIT_FAILURE_MDBX); the clean run of the same database
     # is the negative control (usage errors also exit 5). fork+exec of the
-    # tool binary, so it requires both UNIX and the tools.
-    # The tools-CLI merged binary (the t_api-surface scheme of issue
-    # https://github.com/Mithril-mine/libmdbx-devel/issues/656): both units fork+exec external tool binaries identified purely
-    # by environment variables, so the per-entry distinction holds.
+    # tool binary, so it requires both UNIX and the tools. Its own binary,
+    # and only with the C++ API built: the unit owns its environment through
+    # the C++ API, and the cells built without it do not carry it.
+    if(MDBX_BUILD_CXX)
+      add_ut(chk-exit SOURCE ut/tools/chk-exit.c++)
+      set_tests_properties(chk-exit PROPERTIES LABELS "ut;ut.tools")
+      set_property(TEST chk-exit APPEND PROPERTY ENVIRONMENT "MDBX_TOOL_CHK=$<TARGET_FILE:mdbx_chk>")
+    endif()
+
+    # The roundtrip-fuzz unit forks and execs external tool binaries
+    # identified purely by environment variables.
     add_gtest_merged(t_tools-cli SOURCES
-        ut/tools/chk-exit.c++ ut/tools/roundtrip-fuzz.c++)
-    add_gtest_unit(t_tools-cli chk-exit SUITE chk_exit LABELS "ut;ut.tools")
-    set_property(TEST chk-exit APPEND PROPERTY ENVIRONMENT "MDBX_TOOL_CHK=$<TARGET_FILE:mdbx_chk>")
+        ut/tools/roundtrip-fuzz.c++)
 
     # The deterministic dump/load/copy round-trip family (https://github.com/Mithril-mine/libmdbx-devel/issues/552, SC-97): a
     # shape x seed matrix feeding byte-exact scans of the reloaded and copied

@@ -43,12 +43,12 @@
 /// any word naming the opener's pid is taken for a leftover: the second writer
 /// gets in while the holder lives.
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/exit-code.h++"
 #include "../../support/fd-guard.h++"
-#include "../../support/scoped-env.h++"
 #include "../../support/sigpipe-guard.h++"
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../test-env.h++"
@@ -180,23 +180,22 @@ TEST(ut_lck_livepid_legacy, byte_survives_sibling_close) {
   const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
 
-  mdbx_tst::scoped_env env_a, env_b;
-  env_a.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
-  env_b.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
-  if (HasFailure()) /* the setup's assertion returns from its method, not from the test */
-    return;
+  mdbx::env_managed env_a(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io(), false);
+  mdbx::env_managed env_b(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io(), false);
 
   /* Both are open, no read transaction anywhere: the bytes are held by the
    * opens alone, the second hold being an idempotent self-replace under the
    * classic F_SETLK. */
 
-  ASSERT_EQ(env_a.close(), MDBX_SUCCESS);
+  ASSERT_NO_THROW(env_a.close());
 
   const pid_t self = getpid();
   const pid_t child = fork();
   ASSERT_GE(child, 0) << "fork() failed";
   if (child == 0) {
-    mdbx_env_close(env_b); /* the inherited (atfork-drowned) handle: free it */
+    mdbx_tst_rc_of([&] { env_b.close(); }); /* the inherited (atfork-drowned) handle: free it */
     _exit(probe_child(kLck, self));
   }
 
@@ -212,11 +211,10 @@ TEST(ut_lck_livepid_legacy, byte_is_back_before_the_operational_restore_waits) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
 
-  mdbx_tst::scoped_env env_a, env_b;
-  env_a.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
-  env_b.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
-  if (HasFailure()) /* the setup's assertion returns from its method, not from the test */
-    return;
+  mdbx::env_managed env_a(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io(), false);
+  mdbx::env_managed env_b(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io(), false);
 
   mdbx_tst::pipes_guard<3> pipes;
   ASSERT_TRUE(pipes.make()) << "pipe() failed, errno " << errno;
@@ -239,8 +237,8 @@ TEST(ut_lck_livepid_legacy, byte_is_back_before_the_operational_restore_waits) {
     mdbx_tst::drop_fd(arm[1]);
     mdbx_tst::drop_fd(report[0]);
     mdbx_tst::drop_fd(report[1]);
-    mdbx_env_close(env_b); /* the inherited (atfork-drowned) handles: free them */
-    mdbx_env_close(env_a);
+    mdbx_tst_rc_of([&] { env_b.close(); }); /* the inherited (atfork-drowned) handles: free them */
+    mdbx_tst_rc_of([&] { env_a.close(); });
     _exit(prober_child(self, go[0]));
   }
   const pid_t contender = fork();
@@ -250,8 +248,8 @@ TEST(ut_lck_livepid_legacy, byte_is_back_before_the_operational_restore_waits) {
     mdbx_tst::drop_fd(go[1]);
     mdbx_tst::drop_fd(arm[1]);
     mdbx_tst::drop_fd(report[0]);
-    mdbx_env_close(env_b); /* the inherited (atfork-drowned) handles: free them */
-    mdbx_env_close(env_a);
+    mdbx_tst_rc_of([&] { env_b.close(); }); /* the inherited (atfork-drowned) handles: free them */
+    mdbx_tst_rc_of([&] { env_a.close(); });
     _exit(contender_child(arm[0], report[1]));
   }
   /* The parent keeps the opposite ends of the pipes it talks through. */
@@ -282,7 +280,7 @@ TEST(ut_lck_livepid_legacy, byte_is_back_before_the_operational_restore_waits) {
    * restore of lck_destroy() then waits for the contender's exclusive byte,
    * and the prober watches the liveness byte meanwhile. */
   const auto close_begin = std::chrono::steady_clock::now();
-  ASSERT_EQ(env_a.close(), MDBX_SUCCESS);
+  ASSERT_NO_THROW(env_a.close());
   const auto close_micros =
       std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - close_begin).count();
   mdbx_tst::drop_fd(go[1]) /* the prober's samples now span the hold */;
@@ -299,7 +297,7 @@ TEST(ut_lck_livepid_legacy, byte_is_back_before_the_operational_restore_waits) {
 
   /* The sibling goes before the raw descriptor: the descriptor's close
    * would drop what the sibling still holds. */
-  EXPECT_EQ(env_b.close(), MDBX_SUCCESS);
+  EXPECT_NO_THROW(env_b.close());
 }
 
 /* The FUTEX flavor's heal of the leftovers of a crash (src/lck-futex.c) runs
@@ -317,56 +315,57 @@ TEST(ut_lck_livepid_legacy, heal_leaves_the_live_sibling_alone) {
   const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
 
-  mdbx_tst::scoped_env first, second;
-  first.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
+  /* The holder's environment and its write transaction stay raw with no
+   * owner: on the defect path below (the sibling takes the lock) they are
+   * left open on purpose, and a handle left open on purpose has no managed
+   * counterpart. On the paths the test takes they are closed below; a
+   * failed check in between leaves them open until the process ends. */
+  MDBX_env *first = nullptr;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&first));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(first, kDb, MDBX_NOSUBDIR, 0644));
 
   /* The first environment holds the write lock: its word is the generation of
    * this process, the stamp every environment of the process carries. */
   MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_guard(&txn);
-  ASSERT_EQ(mdbx_txn_begin(first, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(first, nullptr, MDBX_TXN_READWRITE, &txn));
   uint64_t holder = 0;
   ASSERT_EQ(mdbx_tst_lck_wrt_lock_bytes(first, &holder, sizeof(holder)), (ptrdiff_t)sizeof(holder));
   ASSERT_NE(holder, UINT64_C(0));
 
   /* The second environment opens while the first one holds: its heal reads
    * the words, and the generation of its own process is no leftover. */
-  second.create_and_open(kDb, MDBX_NOSUBDIR, 0644);
+  mdbx::env_managed second(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                           mdbx::operate_parameters().write_file_io(), false);
 
   uint64_t word = UINT64_C(0xDEADBEEF) /* anything but a healed zero */;
-  ASSERT_EQ(mdbx_tst_lck_wrt_lock_bytes(second, &word, sizeof(word)), (ptrdiff_t)sizeof(word));
+  ASSERT_EQ(mdbx_tst_lck_wrt_lock_bytes(second.handle(), &word, sizeof(word)), (ptrdiff_t)sizeof(word));
   EXPECT_EQ(word, holder) << "the open of the sibling environment healed the word of the live holder";
 
   /* The sibling sees the word as the generation of its own process: its
    * try-lock answers MDBX_BUSY at once, never a takeover. */
-  MDBX_txn *probe = nullptr;
-  const int try_rc = mdbx_txn_begin(second, nullptr, MDBX_TXN_READWRITE | MDBX_TXN_TRY, &probe);
+  mdbx::txn_managed probe;
+  const int try_rc = mdbx_tst_rc_of([&] { probe = second.start_write(true); });
   if (try_rc != MDBX_BUSY) {
-    if (probe /* the defect: the sibling took the lock */) {
-      /* The robbed holder is left as it is, transaction and environment: its
-       * unlock would come after the sibling's own, on a word that is no
-       * longer ours - and a failed unlock is a panic. */
-      txn_guard.release();
-      first.release();
+    if (!probe) {
+      /* nothing was taken: the holder ends in the ordinary way, as the owners it had would end it */
+      mdbx_txn_abort(txn);
+      mdbx_env_close(first);
     }
-    txn_handle_guard probe_guard(&probe);
+    /* The robbed holder (the defect: the sibling took the lock) is left as it is, transaction and environment: its
+     * unlock would come after the sibling's own, on a word that is no longer ours - and a failed unlock is a panic. */
     FAIL() << "the sibling environment's try-lock answered " << try_rc << " instead of MDBX_BUSY"
            << (probe ? ": it took the lock the first one holds" : "");
   }
-  ASSERT_EQ(probe, nullptr);
+  ASSERT_EQ(probe.handle(), nullptr);
 
   /* The holder's commit releases the word, and the sibling takes it in the
-   * ordinary way. Each guard is released before the call it would repeat
-   * (tests/AGENTS.md, section 4). */
-  txn_guard.release();
+   * ordinary way. */
   ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
   {
-    txn_handle_guard probe_guard(&probe);
-    ASSERT_EQ(mdbx_txn_begin(second, nullptr, MDBX_TXN_READWRITE, &probe), MDBX_SUCCESS);
-    probe_guard.release();
-    ASSERT_EQ(mdbx_txn_abort(probe), MDBX_SUCCESS);
+    probe = second.start_write();
+    ASSERT_NO_THROW(probe.abort());
   }
 
-  ASSERT_EQ(second.close(), MDBX_SUCCESS);
-  ASSERT_EQ(first.close(), MDBX_SUCCESS);
+  ASSERT_NO_THROW(second.close());
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(first));
 }

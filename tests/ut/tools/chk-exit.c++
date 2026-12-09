@@ -12,7 +12,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
@@ -112,30 +112,24 @@ uint64_t to_be64(uint64_t v) {
  * Fills ASSERT failures on every error and leaves the cleanup to the
  * test's env_files_guard. */
 void make_bulk_db() {
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  env_handle_guard env_guard{&env};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDbName, MDBX_NOSUBDIR, 0644));
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  txn_handle_guard txn_guard{&txn};
+  mdbx::env_managed env(kDbName, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_db_flags_t(0), &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi));
   uint64_t key_be = 0;
   for (unsigned long i = 0; i < kBulkRecords; ++i) {
     uint64_t be = to_be64(++key_be);
     MDBX_val key = {&be, sizeof(be)};
     MDBX_val value = {nullptr, 0};
-    const int rc = mdbx_put(txn, dbi, &key, &value, MDBX_APPEND);
+    const int rc = mdbx_put(txn.handle(), dbi, &key, &value, MDBX_APPEND);
     if (rc != MDBX_SUCCESS) {
       ADD_FAILURE() << "mdbx_put() #" << i << " failed with " << rc;
       return;
     }
   }
-  txn_guard.release();
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-  env_guard.release();
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  ASSERT_NO_THROW(txn.commit());
+  ASSERT_NO_THROW(env.close());
 }
 
 /* Reads the child's combined output until `marker` appears or the deadline

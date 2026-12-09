@@ -21,7 +21,7 @@
 // end of the call; the cycles themselves keep the non-sync mode of the environment.
 
 #include "../../support/env-guard.h++"
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/timeout-skip.h++"
@@ -70,38 +70,33 @@ int on_progress(void *ctx, const MDBX_defrag_result_t *progress) MDBX_CXX17_NOEX
 
 /* One record to a page, every second one deleted: the free pages are below the data, and the defragmentation moves the
  * end of the data down and cuts it off. */
-void fill_and_delete(MDBX_env *env) {
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard owner(&txn);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+void fill_and_delete(mdbx::env_managed &env) {
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, kTable, MDBX_CREATE, &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), kTable, MDBX_CREATE, &dbi));
   const std::string value(kValueBytes, 'v');
   for (unsigned i = 0; i < kRecords; ++i) {
     MDBX_val k = {&i, sizeof(i)};
     MDBX_val v = {const_cast<char *>(value.data()), value.size()};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT));
   }
   for (unsigned i = 0; i < kRecords; i += 2) {
     MDBX_val k = {&i, sizeof(i)};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_del(txn, dbi, &k, nullptr));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_del(txn.handle(), dbi, &k, nullptr));
   }
-  owner.release();
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  ASSERT_NO_THROW(txn.commit());
 }
 
 /* Every odd record is read back and checked; the even ones are gone. */
-void verify(MDBX_env *env) {
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard owner(&txn);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+void verify(mdbx::env_managed &env) {
+  mdbx::txn_managed txn = env.start_read();
   MDBX_dbi dbi;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, kTable, MDBX_DB_DEFAULTS, &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), kTable, MDBX_DB_DEFAULTS, &dbi));
   const std::string value(kValueBytes, 'v');
   for (unsigned i = 0; i < kRecords; ++i) {
     MDBX_val k = {&i, sizeof(i)};
     MDBX_val v = {nullptr, 0};
-    const int rc = mdbx_get(txn, dbi, &k, &v);
+    const int rc = mdbx_get(txn.handle(), dbi, &k, &v);
     if (i & 1) {
       ASSERT_EQ(MDBX_SUCCESS, rc) << "record " << i;
       ASSERT_EQ(value.size(), v.iov_len) << "record " << i;
@@ -113,12 +108,12 @@ void verify(MDBX_env *env) {
 
 /* The environment of the tests: a small shrink threshold, so that the free tail is cut off at the end of a call. */
 void create_database(const char *path) {
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  env_handle_guard owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 4));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, 64 << 10, -1, 64 << 20, 128 << 10, 64 << 10, -1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, path, MDBX_NOSTICKYTHREADS, 0644));
+  mdbx::env_managed env(path,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(64 << 10, -1, 64 << 20, 128 << 10, 64 << 10, -1))
+                            .set_use_subdirectory()
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).no_sticky_threads().write_file_io(), false);
   fill_and_delete(env);
 }
 
@@ -133,24 +128,25 @@ TEST(ut_defrag_steady, lazy_mode_call_truncates_at_the_end_and_keeps_the_durabil
   /* the database is filled by a durable environment, so a steady checkpoint is written */
   create_database(kPath);
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  env_handle_guard owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 4));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, 64 << 10, -1, 64 << 20, 128 << 10, 64 << 10, -1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kPath, MDBX_UTTERLY_NOSYNC | MDBX_NOSTICKYTHREADS, 0644));
+  mdbx::env_managed env(kPath,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(64 << 10, -1, 64 << 20, 128 << 10, 64 << 10, -1))
+                            .set_use_subdirectory()
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).no_sticky_threads().whole_fragile().write_file_io(),
+                        false);
 
   uint64_t steady_txnid = 0;
   int is_steady = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_steady_checkpoint(env, &steady_txnid, &is_steady));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_steady_checkpoint(env.handle(), &steady_txnid, &is_steady));
   ASSERT_NE(0, is_steady) << "the durable environment left a steady checkpoint to keep, txnid=" << steady_txnid;
   ASSERT_GT(steady_txnid, 0u);
 
-  const size_t size_before = current_size(env);
-  notification note = {env, {}, 0, ~0u};
+  const size_t size_before = current_size(env.handle());
+  notification note = {env.handle(), {}, 0, ~0u};
   MDBX_defrag_result_t result;
   memset(&result, 0, sizeof(result));
-  const int rc = mdbx_env_defrag(env, 0, 0, 0, 0, -1, 48, on_progress, &note, &result);
+  const int rc = mdbx_env_defrag(env.handle(), 0, 0, 0, 0, -1, 48, on_progress, &note, &result);
   EXPECT_EQ(MDBX_SUCCESS, rc) << "stopping_reasons=" << result.stopping_reasons;
   EXPECT_EQ(0u, result.stopping_reasons & MDBX_defrag_error);
   EXPECT_GT(result.cycles, 1u) << "the call takes more than one cycle";
@@ -165,12 +161,12 @@ TEST(ut_defrag_steady, lazy_mode_call_truncates_at_the_end_and_keeps_the_durabil
   for (size_t i = 0; i < last; ++i)
     EXPECT_GE(note.sizes[i], size_before) << "the datafile shrank in the middle of the call";
 
-  const size_t size_after = current_size(env);
+  const size_t size_after = current_size(env.handle());
   EXPECT_LT(size_after, size_before) << "the datafile became smaller at the end of the call";
   EXPECT_GT(result.pages_shrinked, intptr_t(0)) << "pages_shrinked";
 
   /* the call keeps the durability it found */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_steady_checkpoint(env, &steady_txnid, &is_steady));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_steady_checkpoint(env.handle(), &steady_txnid, &is_steady));
   EXPECT_NE(0, is_steady) << "the call left a steady checkpoint behind, as it found one";
 
   verify(env);
@@ -178,7 +174,7 @@ TEST(ut_defrag_steady, lazy_mode_call_truncates_at_the_end_and_keeps_the_durabil
   /* nothing is left to move */
   MDBX_defrag_result_t again;
   memset(&again, 0, sizeof(again));
-  const int again_rc = mdbx_env_defrag(env, 0, 0, 0, 0, -1, 0, nullptr, nullptr, &again);
+  const int again_rc = mdbx_env_defrag(env.handle(), 0, 0, 0, 0, -1, 0, nullptr, nullptr, &again);
   EXPECT_TRUE(again_rc == MDBX_SUCCESS || again_rc == MDBX_RESULT_TRUE) << "again_rc=" << again_rc;
   EXPECT_EQ(0u, again.stopping_reasons & MDBX_defrag_error);
   EXPECT_EQ(0u, again.pages_moved);
@@ -195,23 +191,23 @@ TEST(ut_defrag_steady, caller_transaction_with_relaxed_durability_defers_the_shr
 
   create_database(path);
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  env_handle_guard owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 4));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, 64 << 10, -1, 64 << 20, 128 << 10, 64 << 10, -1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, path, MDBX_NOSTICKYTHREADS, 0644));
+  mdbx::env_managed env(path,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(64 << 10, -1, 64 << 20, 128 << 10, 64 << 10, -1))
+                            .set_use_subdirectory()
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).no_sticky_threads().write_file_io(), false);
 
+  /* MDBX_TXN_NOSYNC has no managed begin: the caller's transaction stays a raw handle */
   MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE | MDBX_TXN_NOSYNC, &txn));
-  txn_handle_guard txn_owner(&txn);
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE | MDBX_TXN_NOSYNC, &txn));
   const MDBX_txn_flags_t txn_flags = mdbx_txn_flags(txn);
 
-  const size_t size_before = current_size(env);
-  notification note = {env, {}, 0, ~0u};
+  const size_t size_before = current_size(env.handle());
+  notification note = {env.handle(), {}, 0, ~0u};
   MDBX_defrag_result_t result;
   memset(&result, 0, sizeof(result));
-  const int rc = mdbx_env_defrag(env, 0, 0, 0, 0, -1, 48, on_progress, &note, &result);
+  const int rc = mdbx_env_defrag(env.handle(), 0, 0, 0, 0, -1, 48, on_progress, &note, &result);
   EXPECT_EQ(MDBX_SUCCESS, rc) << "stopping_reasons=" << result.stopping_reasons;
   EXPECT_EQ(0u, result.stopping_reasons & MDBX_defrag_error);
   EXPECT_GT(result.cycles, 1u) << "the call takes more than one cycle";
@@ -222,17 +218,16 @@ TEST(ut_defrag_steady, caller_transaction_with_relaxed_durability_defers_the_shr
     EXPECT_GE(note.sizes[i], note.sizes[i - 1]) << "the datafile shrank in the middle of the call";
   for (size_t i = 0; i < last; ++i)
     EXPECT_GE(note.sizes[i], size_before) << "the datafile shrank in the middle of the call";
-  EXPECT_LT(current_size(env), size_before) << "the datafile became smaller at the end of the call";
+  EXPECT_LT(current_size(env.handle()), size_before) << "the datafile became smaller at the end of the call";
 
   /* the transaction is still the caller's, with the flags it was started with */
   EXPECT_EQ(txn_flags, mdbx_txn_flags(txn)) << "the flags of the caller's transaction are left as they were";
 
   uint64_t steady_txnid = 0;
   int is_steady = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_steady_checkpoint(env, &steady_txnid, &is_steady));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_steady_checkpoint(env.handle(), &steady_txnid, &is_steady));
   EXPECT_NE(0, is_steady) << "the call left a steady checkpoint behind, as it found one";
 
-  txn_owner.release();
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
   verify(env);
 }
