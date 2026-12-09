@@ -19,8 +19,7 @@
   branches and the format-corpus regressions (incl. the 32-bit
   crafted-meta-v023) are not covered there until a plain-C fallback for those
   cells is decided on; the plain-C units (the probes) keep running.
-- `tests/support/env-guard.h++` — the `env_files_guard` RAII helper and the
-  `env_handle_guard` / `txn_handle_guard` scoped-ownership helpers (see the
+- `tests/support/env-guard.h++` — the `env_files_guard` RAII helper (see the
   "Test hygiene & cleanup" section below).
 - `tests/support/sigpipe-guard.h++` — the `sigpipe_guard` RAII helper of a test
   that commands a child through a pipe (POSIX only): a child gone before its
@@ -100,7 +99,10 @@
   (the `rkl-full` shape); the `t_issues-*` clusters have none, so their
   whole-binary health is checked manually (as the
   [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656) review did) —
-  adding per-cluster unfiltered entries is the owner's decision.
+  adding per-cluster unfiltered entries is the owner's decision. The process
+  environment variables are such state too: their set/restore goes through
+  `mdbx_tst_setenv()`/`mdbx_tst_unsetenv()` of
+  [tests/ut/test-env.h++](ut/test-env.h++).
 
 - **Interim mapping (until
   [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656) renames the
@@ -154,12 +156,12 @@ leave nothing behind on success either. This is enforced, not encouraged.
   the `TEST()` body (the constructor removes leftovers of an earlier crashed
   run, the destructor deletes the files on every exit path through
   `mdbx_env_delete()`, including the `-lck` companions and directory
-  environments). Scope helpers: `env_handle_guard` / `txn_handle_guard` —
-  declare them **after** the file guard, so handles are closed/released before
-  the files are deleted; use `release()` before a successful close/commit that
-  is part of the test's own assertions.
-  Examples: `tests/ut/issues/issue_gh0345.c++`, `issue_gh0056.c++`,
-  `issue_gh0179.c++`, `issue_gh0312.c++`.
+  environments). The environment, its transactions and their cursors are the
+  managed classes of the C++ API, declared **after** the file guard and each
+  after its owner, so they are closed before the files are deleted (see
+  "Hygiene and handles" below).
+  Examples: `tests/ut/issues/issue_gh0173.c++`, `issue_gh0069.c++`,
+  `issue_gh0309.c++`.
   Caveat: when a `TEST()` body re-runs itself as a spawned child (see
   `issue_gh0217.c++`), the child must not construct the guard — put it after
   the child-mode check.
@@ -649,19 +651,25 @@ it is extended and refactored as part of that work, not postponed.
 
 - **Hygiene and handles** ([tests/support/env-guard.h++](support/env-guard.h++),
   [tests/support/lck-unwritable.h++](support/lck-unwritable.h++)):
-  `env_files_guard` (the database-file cleanup on every exit path, §4),
-  `env_handle_guard`/`txn_handle_guard` (the handle release before the
-  files are deleted), `release()` for the successful closes that are part
-  of the test's own assertions. Never hand-roll `mdbx_env_delete()` calls
-  or trailing closes. `mdbx_tst::lck_unwritable` for the chmod-induction
+  `env_files_guard` (the database-file cleanup on every exit path, §4).
+  Never hand-roll `mdbx_env_delete()` calls or trailing closes. A unit owns
+  its env/txn/cursor through the managed C++ API classes
+  (`mdbx::env_managed`/`txn_managed`/`cursor_managed`,
+  the constructor-with-parameters idiom), never through a hand-rolled owner
+  of a raw handle (a guard struct, a `unique_ptr` with a closer, an `env_ptr`
+  alias). The entry points without a C++ wrapper stay C calls on `handle()`;
+  a site that cannot own a managed object — a forked child, a thread
+  function, a handle left open on purpose, an open whose geometry the
+  constructor would change, an open flag the parameters have no counterpart
+  for, an environment created but never opened, a transaction that
+  `mdbx_txn_rollback()` frees when its restart fails — keeps the C calls on
+  a raw handle, the reason at the site. The units still opening their environment through the C API are
+  tracked in
+  [#818](https://github.com/Mithril-mine/libmdbx-devel/issues/818).
+  `mdbx_tst::lck_unwritable` for the chmod-induction
   of the lck-less mode (saves and restores the lck file's mode; pair it
   with the behavioral engagement check `mdbx_env_info_ex().mi_numreaders
-  == INT32_MAX`, for root bypasses the file permissions). A unit owns its
-  env/txn/cursor through the managed C++ API classes
-  (`mdbx::env_managed`/`txn_managed`/`cursor_managed`,
-  the constructor-with-parameters idiom), and the raw-handle guards remain
-  only for the units not yet converted, tracked in
-  [#813](https://github.com/Mithril-mine/libmdbx-devel/issues/813).
+  == INT32_MAX`, for root bypasses the file permissions).
 - **Armed faults** ([tests/ut/probe-ctl.h++](ut/probe-ctl.h++)):
   `mdbx_tst::arm_fault()` arms a FAULT site with a code, `mdbx_tst::faults_guard`
   disarms the sites when the scope ends, a failed assertion included — an
@@ -718,20 +726,6 @@ it is extended and refactored as part of that work, not postponed.
   [tests/support/check.h++](support/check.h++) only where it carries
   information: compared with a value other than `MDBX_SUCCESS`, or
   guarding a failure branch.
-- **The scoped test environment** ([tests/support/scoped-env.h++](support/scoped-env.h++)):
-  `mdbx_tst::scoped_env` is the RAII owner of a test database environment
-  (the create/maxdbs/geometry/open sequence and the guaranteed close -
-  the ~115-unit boilerplate it removes; `close()` for an explicit close
-  whose result the test checks - the twin of `scoped_txn::commit()` - and
-  `release()` to leave the handle open on purpose, as the handle guards'
-  `release()` does). It has nothing to do with process-global environment
-  variables: their set/restore follows the same RAII rule as every
-  process-global state (§2), with `mdbx_tst_setenv()`/`mdbx_tst_unsetenv()`
-  as the helpers. This is the C-API-era machinery of the units not yet
-  converted: a unit owns its environment through the managed C++ API
-  classes (see "Hygiene and handles" above), and
-  `scoped_env`/`scoped_txn` retire with their users
-  ([#813](https://github.com/Mithril-mine/libmdbx-devel/issues/813)).
 - **Build machinery** (the helpers of [cmake/testing.cmake](../cmake/testing.cmake)):
   `add_gtest()`/`add_ut()`, `add_gtest_merged()`/`add_gtest_unit()` (the
   merged clusters and the per-suite CTest entries, issue
