@@ -57,9 +57,10 @@
 /// as a failed check, missing values of a successfully committed opener or
 /// unexpected keys. Every iteration's outcome is logged to stderr.
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -115,6 +116,7 @@ bool put_record(MDBX_txn *txn, MDBX_dbi dbi, const char *key, const char *value)
   return mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT) == MDBX_SUCCESS;
 }
 
+/* Raw handles: the function runs in the spawned opener child, nothing may throw there. */
 bool write_txns(MDBX_env *env, unsigned slot, unsigned count) {
   MDBX_txn *txn = nullptr;
   MDBX_dbi dbi = 0;
@@ -142,7 +144,8 @@ bool write_txns(MDBX_env *env, unsigned slot, unsigned count) {
  * The exit code reports the outcome: 0 - the environment was opened and all
  * the writes were committed; 3 - the open failed; 4 - a write failed;
  * 5 - an internal setup failure. The files are owned by the parent, so the
- * child must only close its own handles on every exit path. */
+ * child must only close its own handles on every exit path. A spawned
+ * child: the C calls stay raw, nothing may throw before its exit. */
 void run_opener_child(unsigned slot, unsigned iteration) {
   MDBX_env *env = nullptr;
   if (mdbx_env_create(&env) != MDBX_SUCCESS)
@@ -321,16 +324,16 @@ bool restore_lck_fresh() {
  * committed opener must be present with exact values, and no unexpected
  * keys may exist. Returns false when a corruption signature was seen. */
 bool verify_integrity(unsigned iteration, unsigned committed_mask) {
-  MDBX_env *env = nullptr;
-  const env_handle_guard env_owner(&env);
-  if (mdbx_env_create(&env) != MDBX_SUCCESS) {
-    fprintf(stderr, "lck-race: iter %u: the verification env create failed\n", iteration);
-    return false;
-  }
-  const int open_rc = mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644);
+  mdbx::env_managed env;
+  const auto open = [&] {
+    env = mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                            mdbx::operate_parameters().write_file_io(), false);
+  };
+  const int open_rc = mdbx_tst_rc_of(open);
   if (open_rc != MDBX_SUCCESS) {
-    fprintf(stderr, "lck-race: iter %u: CORRUPTION signature, the reopen failed rc %d (%s)\n", iteration, open_rc,
-            mdbx_strerror(open_rc));
+    /* the constructor creates and opens in one step: one report serves a failure of either */
+    fprintf(stderr, "lck-race: iter %u: the verification env failed to create or open, rc %d (%s)\n", iteration,
+            open_rc, mdbx_strerror(open_rc));
     return false;
   }
 
@@ -338,21 +341,21 @@ bool verify_integrity(unsigned iteration, unsigned committed_mask) {
   std::memset(&cb, 0, sizeof cb); /* a zeroed callbacks instance is silent */
   MDBX_chk_context_t ctx;
   std::memset(&ctx, 0, sizeof ctx);
-  const int chk_rc = mdbx_env_chk(env, &cb, &ctx, MDBX_CHK_DEFAULTS, MDBX_chk_result, 0);
+  const int chk_rc = mdbx_env_chk(env.handle(), &cb, &ctx, MDBX_CHK_DEFAULTS, MDBX_chk_result, 0);
   if (chk_rc != MDBX_SUCCESS || ctx.result.total_problems != 0) {
     fprintf(stderr, "lck-race: iter %u: CORRUPTION signature, chk rc %d, problems %zu\n", iteration, chk_rc,
             ctx.result.total_problems);
     return false;
   }
 
-  MDBX_txn *txn = nullptr;
-  const txn_handle_guard txn_owner(&txn);
-  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn) != MDBX_SUCCESS) {
+  mdbx::txn_managed txn;
+  const auto begin_read = [&] { txn = env.start_read(); };
+  if (mdbx_tst_rc_of(begin_read) != MDBX_SUCCESS) {
     fprintf(stderr, "lck-race: iter %u: the verification read txn failed\n", iteration);
     return false;
   }
   MDBX_dbi dbi = 0;
-  if (mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS) {
+  if (mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS) {
     fprintf(stderr, "lck-race: iter %u: the verification dbi open failed\n", iteration);
     return false;
   }
@@ -360,20 +363,20 @@ bool verify_integrity(unsigned iteration, unsigned committed_mask) {
   unsigned seeds_seen = 0;
   unsigned child_seen[kOpeners] = {0, 0};
   size_t records = 0;
-  MDBX_cursor *cursor = nullptr;
-  if (mdbx_cursor_open(txn, dbi, &cursor) != MDBX_SUCCESS) {
+  mdbx::cursor_managed cursor;
+  if (mdbx_cursor_bind(txn.handle(), cursor.handle(), dbi) != MDBX_SUCCESS) {
     fprintf(stderr, "lck-race: iter %u: the verification cursor open failed\n", iteration);
     return false;
   }
   MDBX_val k, v;
-  int rc = mdbx_cursor_get(cursor, &k, &v, MDBX_FIRST);
+  int rc = mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_FIRST);
   while (rc == MDBX_SUCCESS) {
     ++records;
     /* the key data is not NUL-terminated: take a local copy for the scan */
     char key[64];
     if (k.iov_len >= sizeof(key)) {
       fprintf(stderr, "lck-race: iter %u: CORRUPTION signature, oversized key\n", iteration);
-      mdbx_cursor_close(cursor);
+      cursor.close();
       return false;
     }
     std::memcpy(key, k.iov_base, k.iov_len);
@@ -384,7 +387,7 @@ bool verify_integrity(unsigned iteration, unsigned committed_mask) {
       std::snprintf(expected, sizeof(expected), "writer-%u-value-%02u", slot, index);
       if (v.iov_len != std::strlen(expected) || std::memcmp(v.iov_base, expected, v.iov_len) != 0) {
         fprintf(stderr, "lck-race: iter %u: CORRUPTION signature, wrong value of key %s\n", iteration, key);
-        mdbx_cursor_close(cursor);
+        cursor.close();
         return false;
       }
       ++child_seen[slot];
@@ -393,18 +396,18 @@ bool verify_integrity(unsigned iteration, unsigned committed_mask) {
       std::snprintf(expected, sizeof(expected), "seed-value-%02u", index);
       if (v.iov_len != std::strlen(expected) || std::memcmp(v.iov_base, expected, v.iov_len) != 0) {
         fprintf(stderr, "lck-race: iter %u: CORRUPTION signature, wrong value of key %s\n", iteration, key);
-        mdbx_cursor_close(cursor);
+        cursor.close();
         return false;
       }
       ++seeds_seen;
     } else {
       fprintf(stderr, "lck-race: iter %u: CORRUPTION signature, unexpected key %s\n", iteration, key);
-      mdbx_cursor_close(cursor);
+      cursor.close();
       return false;
     }
-    rc = mdbx_cursor_get(cursor, &k, &v, MDBX_NEXT);
+    rc = mdbx_cursor_get(cursor.handle(), &k, &v, MDBX_NEXT);
   }
-  mdbx_cursor_close(cursor);
+  cursor.close();
   if (rc != MDBX_NOTFOUND) {
     fprintf(stderr, "lck-race: iter %u: CORRUPTION signature, the read pass ended with rc %d\n", iteration, rc);
     return false;
@@ -440,29 +443,37 @@ iteration_result run_iteration(unsigned iteration) {
 
   /* 1. Cleanup of the previous iteration, then the live world A. */
   mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE);
-  MDBX_env *envA = nullptr;
-  env_handle_guard envA_owner(&envA);
-  if (mdbx_env_create(&envA) != MDBX_SUCCESS || mdbx_env_open(envA, kDb, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
+  mdbx::env_managed envA;
+  const auto open_setup = [&] {
+    envA = mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                             mdbx::operate_parameters().write_file_io(), false);
+  };
+  if (mdbx_tst_rc_of(open_setup) != MDBX_SUCCESS) {
     fprintf(stderr, "lck-race: iter %u: the setup env failed\n", iteration);
     return result;
   }
-  MDBX_txn *txn = nullptr;
+  mdbx::txn_managed txn;
   MDBX_dbi dbi = 0;
   for (unsigned i = 0; i < kSeedRecords; ++i) {
     char key[32], value[64];
     std::snprintf(key, sizeof(key), "seed-%02u", i);
     std::snprintf(value, sizeof(value), "seed-value-%02u", i);
-    if (mdbx_txn_begin(envA, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS) {
+    if (mdbx_tst_rc_of([&] { txn = envA.start_write(); }) != MDBX_SUCCESS) {
       fprintf(stderr, "lck-race: iter %u: the setup seed txn failed\n", iteration);
       return result;
     }
-    if (i == 0 && mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS) {
-      mdbx_txn_abort(txn);
+    if (i == 0 && mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS) {
+      EXPECT_NO_THROW(txn.abort());
       fprintf(stderr, "lck-race: iter %u: the setup seed dbi failed\n", iteration);
       return result;
     }
-    if (!put_record(txn, dbi, key, value) || mdbx_txn_commit(txn) != MDBX_SUCCESS) {
-      mdbx_txn_abort(txn);
+    if (!put_record(txn.handle(), dbi, key, value)) {
+      EXPECT_NO_THROW(txn.abort());
+      fprintf(stderr, "lck-race: iter %u: the setup seed commit failed\n", iteration);
+      return result;
+    }
+    if (mdbx_tst_rc_of([&] { txn.commit(); }) != MDBX_SUCCESS) {
+      /* the failed commit has ended the transaction itself, or changed nothing and left it to the destructor */
       fprintf(stderr, "lck-race: iter %u: the setup seed commit failed\n", iteration);
       return result;
     }
@@ -479,9 +490,7 @@ iteration_result run_iteration(unsigned iteration) {
    * (no FILE_SHARE_DELETE in the MDBX_OPEN_LCK ShareMode). The restored-copy
    * replacement follows; every 4th iteration restores nothing, leaving the
    * fresh empty replacement as the defusal control. */
-  envA_owner.release();
-  mdbx_env_close(envA);
-  envA = nullptr;
+  EXPECT_NO_THROW(envA.close());
   const bool fresh_variant = (iteration % 4 == 3);
   if (!(fresh_variant ? restore_lck_fresh() : restore_lck_copy(image))) {
     fprintf(stderr, "lck-race: iter %u: the %s replacement setup failed\n", iteration,
