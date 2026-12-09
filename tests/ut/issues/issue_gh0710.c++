@@ -12,11 +12,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
-#include "../../support/scoped-env.h++"
 #include "../../support/timeout-skip.h++"
 
 #include <atomic>
@@ -71,6 +70,7 @@ struct shared_state {
   MDBX_dbi dbi;
 };
 
+/* Thread functions: the transactions stay raw C calls over `st->env`, nothing may throw here. */
 void reader_loop(shared_state *st, unsigned seed) {
   std::minstd_rand rnd(seed);
   while (!st->stop.load(std::memory_order_relaxed)) {
@@ -89,6 +89,7 @@ void reader_loop(shared_state *st, unsigned seed) {
   }
 }
 
+/* A thread function as well: raw C calls, nothing may throw here. */
 void writer_loop(shared_state *st, unsigned seed) {
   std::minstd_rand rnd(seed);
   uint64_t i = rnd() % kKeys;
@@ -121,26 +122,27 @@ TEST(nonwritemap_meta_torn_read_gh0710, readers_survive_concurrent_commits) {
   MDBX_TST_TIMEOUT_SKIP();
 
   const env_files_guard guard({kDbPath});
-  mdbx_tst::scoped_env env;
-  mdbx_tst::geometry geo;
-  geo.size_upper = static_cast<intptr_t>(1) << 30;
-  env.create_and_open(kDbPath, MDBX_UTTERLY_NOSYNC, 0644, 0, geo);
+  mdbx::env_managed env(kDbPath,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry().set_size_upper(static_cast<intptr_t>(1) << 30))
+                            .set_use_subdirectory()
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().whole_fragile(), false);
 
   MDBX_dbi dbi;
   {
-    mdbx_tst::scoped_txn seed_txn;
-    seed_txn.begin(env.get());
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(seed_txn.get(), nullptr, MDBX_DB_DEFAULTS, &dbi));
+    mdbx::txn_managed seed_txn = env.start_write();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(seed_txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi));
     for (uint64_t i = 0; i < kKeys; ++i) {
       MDBX_val key = {&i, sizeof(i)};
       MDBX_val value = {&i, sizeof(i)};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(seed_txn.get(), dbi, &key, &value, MDBX_UPSERT));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(seed_txn.handle(), dbi, &key, &value, MDBX_UPSERT));
     }
-    ASSERT_EQ(MDBX_SUCCESS, seed_txn.commit());
+    ASSERT_NO_THROW(seed_txn.commit());
   }
 
   shared_state st;
-  st.env = env.get();
+  st.env = env.handle();
   st.dbi = dbi;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(kWindows * kWindowSeconds);
   std::vector<std::thread> threads;

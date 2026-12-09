@@ -35,13 +35,12 @@ Observed with MDBX_DEBUG=1:
 */
 
 #include "../../support/env-guard.h++"
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../test-env.h++"
 
 #include "../../support/check.h++"
-#include "../../support/scoped-env.h++"
 #include "../../support/timeout-skip.h++"
 
 #include <stdio.h>
@@ -70,30 +69,30 @@ static void reopen_old_name(MDBX_txn *txn) {
     MDBX_TST_CHECK(rc, "mdbx_dbi_open old name");
 }
 
-static void run_top(MDBX_env *env) {
-  MDBX_txn *txn = NULL;
-  MDBX_TST_CHECK(mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &txn), "mdbx_txn_begin top");
-  create_put_rename(txn);
-  reopen_old_name(txn);
+static void run_top(mdbx::env_managed &env) {
+  mdbx::txn_managed txn;
+  ASSERT_NO_THROW(txn = env.start_write()) << "mdbx_txn_begin top";
+  create_put_rename(txn.handle());
+  reopen_old_name(txn.handle());
   puts("top: rename succeeded; committing");
   fflush(stdout);
-  MDBX_TST_CHECK(mdbx_txn_commit(txn), "mdbx_txn_commit top");
+  ASSERT_NO_THROW(txn.commit()) << "mdbx_txn_commit top";
   puts("top: commit succeeded");
 }
 
-static void run_nested(MDBX_env *env) {
-  MDBX_txn *parent = NULL;
-  MDBX_txn *child = NULL;
-  MDBX_TST_CHECK(mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &parent), "mdbx_txn_begin parent");
-  MDBX_TST_CHECK(mdbx_txn_begin(env, parent, (MDBX_txn_flags_t)0, &child), "mdbx_txn_begin child");
-  create_put_rename(child);
-  reopen_old_name(child);
+static void run_nested(mdbx::env_managed &env) {
+  mdbx::txn_managed parent;
+  ASSERT_NO_THROW(parent = env.start_write()) << "mdbx_txn_begin parent";
+  mdbx::txn_managed child;
+  ASSERT_NO_THROW(child = parent.start_nested()) << "mdbx_txn_begin child";
+  create_put_rename(child.handle());
+  reopen_old_name(child.handle());
   puts("nested: rename succeeded; committing child");
   fflush(stdout);
-  MDBX_TST_CHECK(mdbx_txn_commit(child), "mdbx_txn_commit child");
+  ASSERT_NO_THROW(child.commit()) << "mdbx_txn_commit child";
   puts("nested: child commit succeeded; committing parent");
   fflush(stdout);
-  MDBX_TST_CHECK(mdbx_txn_commit(parent), "mdbx_txn_commit parent");
+  ASSERT_NO_THROW(parent.commit()) << "mdbx_txn_commit parent";
   puts("nested: parent commit succeeded");
 }
 
@@ -104,15 +103,15 @@ TEST(rename_dbi, all) {
   MDBX_TST_CHECK(mdbx_env_delete(path, MDBX_ENV_JUST_DELETE), "mdbx_env_delete");
 
   {
-    mdbx_tst::scoped_env env;
-    env.create_and_open(path, MDBX_NOSUBDIR, 0660, 16);
+    mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0660),
+                          mdbx::operate_parameters().set_max_maps(16).write_file_io(), false);
     run_top(env);
   }
   MDBX_TST_CHECK(mdbx_env_delete(path, MDBX_ENV_JUST_DELETE), "mdbx_env_delete");
 
   {
-    mdbx_tst::scoped_env env;
-    env.create_and_open(path, MDBX_NOSUBDIR, 0660, 16);
+    mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0660),
+                          mdbx::operate_parameters().set_max_maps(16).write_file_io(), false);
     run_nested(env);
   }
   MDBX_TST_CHECK(mdbx_env_delete(path, MDBX_ENV_JUST_DELETE), "mdbx_env_delete");

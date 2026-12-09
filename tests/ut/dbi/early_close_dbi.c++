@@ -19,7 +19,6 @@
 
 #include "../test-env.h++"
 
-#include "../../support/scoped-env.h++"
 #include "../../support/timeout-skip.h++"
 
 #include <iostream>
@@ -35,84 +34,74 @@ int doit() {
 
   MDBX_MAYBE_UNUSED int err = 0;
   {
-    mdbx_tst::geometry geo;
-    geo.size_lower = 0;
-    geo.size_now = 0;
-    geo.size_upper = mdbx::env::geometry::GiB / 2;
-    geo.growth_step = 128 * mdbx::env::geometry::MiB;
-    geo.shrink_threshold = 256 * mdbx::env::geometry::MiB;
-    MDBX_env_flags_t flags(MDBX_NOSUBDIR | MDBX_WRITEMAP | MDBX_LIFORECLAIM | MDBX_NORDAHEAD);
-    mdbx_tst::scoped_env environment;
     // The raw sequence also set MDBX_opt_max_readers = 2 before the open;
-    // dropped here (create_and_open has no pre-open option hook): the
-    // transactions below are strictly sequential, so the tight reader
-    // table was never exercised.
-    environment.create_and_open(db_filename.string().c_str(), flags, 0644, /*max_dbs*/ 2, geo);
+    // dropped here: the transactions below are strictly sequential, so the
+    // tight reader table was never exercised.
+    mdbx::env_managed environment(
+        db_filename.string().c_str(),
+        mdbx::env_managed::create_parameters()
+            .set_geometry(mdbx::geometry(0, 0, mdbx::env::geometry::GiB / 2, 128 * mdbx::env::geometry::MiB,
+                                         256 * mdbx::env::geometry::MiB))
+            .set_file_mode_bits(0644),
+        mdbx::operate_parameters().set_max_maps(/*max_dbs*/ 2).write_mapped_io().lifo().disable_readahead(), false);
 
     // ---
 
-    MDBX_txn *transaction;
-    err = mdbx_txn_begin(environment, nullptr, MDBX_TXN_READWRITE, &transaction);
-    assert(err == MDBX_SUCCESS);
+    mdbx::txn_managed transaction = environment.start_write();
 
     MDBX_dbi textindex;
-    err = mdbx_dbi_open(transaction, "testdb", MDBX_DB_DEFAULTS, &textindex);
+    err = mdbx_dbi_open(transaction.handle(), "testdb", MDBX_DB_DEFAULTS, &textindex);
     assert(err == MDBX_NOTFOUND);
-    err = mdbx_dbi_open(transaction, "testdb", MDBX_CREATE, &textindex);
+    err = mdbx_dbi_open(transaction.handle(), "testdb", MDBX_CREATE, &textindex);
     assert(err == MDBX_SUCCESS);
 
     MDBX_val mdbxkey{(void *)testkey, std::strlen(testkey)}, mdbxval{};
-    err = mdbx_get(transaction, textindex, &mdbxkey, &mdbxval);
+    err = mdbx_get(transaction.handle(), textindex, &mdbxkey, &mdbxval);
     assert(err == MDBX_NOTFOUND);
 
     unsigned dbi_flags, dbi_state;
-    err = mdbx_dbi_flags_ex(transaction, textindex, &dbi_flags, &dbi_state);
+    err = mdbx_dbi_flags_ex(transaction.handle(), textindex, &dbi_flags, &dbi_state);
     assert(err == MDBX_SUCCESS);
     assert((dbi_state & (MDBX_DBI_CREAT | MDBX_DBI_DIRTY)) != 0);
-    err = mdbx_dbi_close(environment, textindex);
+    err = mdbx_dbi_close(environment.handle(), textindex);
     assert(err == MDBX_DANGLING_DBI);
 
-    err = mdbx_txn_commit(transaction);
-    assert(err == MDBX_SUCCESS);
+    EXPECT_NO_THROW(transaction.commit());
 
     // ---
 
-    err = mdbx_txn_begin(environment, nullptr, MDBX_TXN_READWRITE, &transaction);
-    assert(err == MDBX_SUCCESS);
+    transaction = environment.start_write();
 
     MDBX_val mdbxput{&testval, sizeof(uint64_t)};
-    err = mdbx_put(transaction, textindex, &mdbxkey, &mdbxput, MDBX_NOOVERWRITE);
+    err = mdbx_put(transaction.handle(), textindex, &mdbxkey, &mdbxput, MDBX_NOOVERWRITE);
     assert(err == MDBX_SUCCESS);
-    err = mdbx_get(transaction, textindex, &mdbxkey, &mdbxval);
+    err = mdbx_get(transaction.handle(), textindex, &mdbxkey, &mdbxval);
     assert(err == MDBX_SUCCESS);
     assert(testval == mdbx::slice(mdbxval).as_uint64());
 
-    err = mdbx_put(transaction, textindex, &mdbxkey, &mdbxput, MDBX_NOOVERWRITE);
+    err = mdbx_put(transaction.handle(), textindex, &mdbxkey, &mdbxput, MDBX_NOOVERWRITE);
     assert(err == MDBX_KEYEXIST);
-    err = mdbx_get(transaction, textindex, &mdbxkey, &mdbxval);
+    err = mdbx_get(transaction.handle(), textindex, &mdbxkey, &mdbxval);
     assert(err == MDBX_SUCCESS);
     assert(testval == mdbx::slice(mdbxval).as_uint64());
 
-    err = mdbx_dbi_flags_ex(transaction, textindex, &dbi_flags, &dbi_state);
+    err = mdbx_dbi_flags_ex(transaction.handle(), textindex, &dbi_flags, &dbi_state);
     assert(err == MDBX_SUCCESS);
     assert((dbi_state & MDBX_DBI_DIRTY) != 0);
-    err = mdbx_dbi_close(environment, textindex);
+    err = mdbx_dbi_close(environment.handle(), textindex);
     assert(err == MDBX_DANGLING_DBI);
-    err = mdbx_txn_commit(transaction);
-    assert(err == MDBX_SUCCESS);
+    EXPECT_NO_THROW(transaction.commit());
 
     // ---
 
-    err = mdbx_txn_begin(environment, nullptr, MDBX_TXN_RDONLY, &transaction);
-    assert(err == MDBX_SUCCESS);
-    err = mdbx_get(transaction, textindex, &mdbxkey, &mdbxval);
+    transaction = environment.start_read();
+    err = mdbx_get(transaction.handle(), textindex, &mdbxkey, &mdbxval);
     assert(err == MDBX_SUCCESS);
     assert(testval == mdbx::slice(mdbxval).as_uint64());
 
-    err = mdbx_dbi_close(environment, textindex);
+    err = mdbx_dbi_close(environment.handle(), textindex);
     assert(err == MDBX_SUCCESS);
-    err = mdbx_txn_commit(transaction);
-    assert(err == MDBX_SUCCESS);
+    EXPECT_NO_THROW(transaction.commit());
   }
 
   // -------------------------------------------------------------------------
@@ -130,11 +119,11 @@ int doit() {
   txn.drop_map(dbi2);
   txn.commit();
 
-  err = mdbx_dbi_close(env, dbi);
+  err = mdbx_dbi_close(env.handle(), dbi);
   assert(err == MDBX_BAD_DBI);
   if (err != MDBX_BAD_DBI)
     return 1;
-  err = mdbx_dbi_close(env, dbi2);
+  err = mdbx_dbi_close(env.handle(), dbi2);
   assert(err == MDBX_BAD_DBI);
   if (err != MDBX_BAD_DBI)
     return 2;
