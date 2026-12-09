@@ -13,9 +13,10 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../test-env.h++"
 
 #include <atomic>
@@ -55,14 +56,6 @@ struct files_guard {
   ~files_guard() { mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE); }
 };
 
-struct env_guard {
-  MDBX_env *env = nullptr;
-  ~env_guard() {
-    if (env)
-      mdbx_env_close(env);
-  }
-};
-
 struct seen_ctx {
   MDBX_dbi kept;
   int found, wrong_handle;
@@ -80,6 +73,8 @@ int find_kept(void *ctx, const MDBX_txn *, const MDBX_val *name, MDBX_db_flags_t
 }
 
 int create_tables(MDBX_env *env, const char *const *names, size_t count, MDBX_dbi *dbis) {
+  /* the env arrives as the caller's raw MDBX_env *: the transaction stays on
+   * the C calls here, its codes are the function's return values */
   MDBX_txn *txn = nullptr;
   int rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn);
   if (rc != MDBX_SUCCESS)
@@ -106,27 +101,26 @@ TEST(enumerate_tables_race_gh0341, enumerate_tables_while_handles_change) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
   files_guard files;
-  env_guard db;
-  ASSERT_EQ(mdbx_env_create(&db.env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(db.env, 8), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(db.env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed db(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                       mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
 
   /* "kept" and "high" stay open; the slot of "other", below "high", is reused by "temp" and "other" in the loop */
   const char *const names[] = {"kept", "other", "spare", "high"};
   MDBX_dbi dbis[4] = {0, 0, 0, 0};
-  int rc = create_tables(db.env, names, 4, dbis);
+  int rc = create_tables(db.handle(), names, 4, dbis);
   ASSERT_EQ(rc, MDBX_SUCCESS) << mdbx_strerror(rc);
-  ASSERT_EQ(mdbx_dbi_close(db.env, dbis[1]), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_close(db.env, dbis[2]), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_close(db.handle(), dbis[1]), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_close(db.handle(), dbis[2]), MDBX_SUCCESS);
   const MDBX_dbi kept = dbis[0];
 
   std::atomic<bool> stop{false};
   std::atomic<int> enum_rc{MDBX_SUCCESS}, missed{0}, wrong_handle{0};
   std::atomic<long> enumerations{0};
   std::thread enumerator([&] {
+    /* a thread function: nothing may throw out of it, the transaction stays on the C calls */
     do {
       MDBX_txn *rtxn = nullptr;
-      int err = mdbx_txn_begin(db.env, nullptr, MDBX_TXN_RDONLY, &rtxn);
+      int err = mdbx_txn_begin(db.handle(), nullptr, MDBX_TXN_RDONLY, &rtxn);
       seen_ctx seen = {kept, 0, 0};
       if (err == MDBX_SUCCESS) {
         MDBX_dbi high = 0; /* binds the stable handle above the changing slots to this transaction */
@@ -146,7 +140,7 @@ TEST(enumerate_tables_race_gh0341, enumerate_tables_while_handles_change) {
     } while (!stop.load());
   });
 
-  MDBX_txn *txn = nullptr;
+  mdbx::txn_managed txn;
   int changes = 0, change_rc = MDBX_SUCCESS;
   const auto start = std::chrono::steady_clock::now();
   while (change_rc == MDBX_SUCCESS && enum_rc.load() == MDBX_SUCCESS) {
@@ -154,21 +148,22 @@ TEST(enumerate_tables_race_gh0341, enumerate_tables_while_handles_change) {
     if (elapsed > std::chrono::seconds(10) || (elapsed > std::chrono::seconds(1) && enumerations.load() >= 100))
       break;
     /* a table created and then aborted: its handle's name is cleared */
-    change_rc = mdbx_txn_begin(db.env, nullptr, MDBX_TXN_READWRITE, &txn);
+    change_rc = mdbx_tst_rc_of([&] { txn = db.start_write(); });
     if (change_rc == MDBX_SUCCESS) {
       MDBX_dbi temp = 0;
-      change_rc = mdbx_dbi_open(txn, "temp", MDBX_CREATE, &temp);
-      mdbx_txn_abort(txn);
+      change_rc = mdbx_dbi_open(txn.handle(), "temp", MDBX_CREATE, &temp);
+      /* EXPECT, not ASSERT, inside the loop: an early return would leave the enumerator thread joinable */
+      EXPECT_NO_THROW(txn.abort());
     }
     /* a handle opened for the first time in a read transaction, then closed */
     if (change_rc == MDBX_SUCCESS)
-      change_rc = mdbx_txn_begin(db.env, nullptr, MDBX_TXN_RDONLY, &txn);
+      change_rc = mdbx_tst_rc_of([&] { txn = db.start_read(); });
     if (change_rc == MDBX_SUCCESS) {
       MDBX_dbi other = 0;
-      change_rc = mdbx_dbi_open(txn, "other", MDBX_DB_DEFAULTS, &other);
-      mdbx_txn_abort(txn);
+      change_rc = mdbx_dbi_open(txn.handle(), "other", MDBX_DB_DEFAULTS, &other);
+      EXPECT_NO_THROW(txn.abort());
       if (change_rc == MDBX_SUCCESS)
-        change_rc = mdbx_dbi_close(db.env, other);
+        change_rc = mdbx_dbi_close(db.handle(), other);
     }
     ++changes;
   }
@@ -189,17 +184,15 @@ TEST(enumerate_tables_race_gh0341, audit_with_named_table) {
   if (build_checking() < 3)
     GTEST_SKIP() << "the audit needs a MDBX_CHECKING=3 build (" << mdbx_build.options << ")";
   files_guard files;
-  env_guard db;
-  ASSERT_EQ(mdbx_env_create(&db.env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(db.env, 8), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(db.env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed db(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                       mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
 
   const int previous = mdbx_setup_debug(
       MDBX_LOG_DONTCHANGE, static_cast<MDBX_debug_flags_t>(MDBX_DBG_ASSERT | MDBX_DBG_AUDIT), MDBX_LOGGER_DONTCHANGE);
   ASSERT_GE(previous, 0);
   const char *const names[] = {"named"};
   MDBX_dbi dbi = 0;
-  const int rc = create_tables(db.env, names, 1, &dbi); /* the commit audits the database */
+  const int rc = create_tables(db.handle(), names, 1, &dbi); /* the commit audits the database */
   /* the previous debug flags are in bits 0-15 */
   mdbx_setup_debug(MDBX_LOG_DONTCHANGE, static_cast<MDBX_debug_flags_t>(previous & 0xffff), MDBX_LOGGER_DONTCHANGE);
   EXPECT_EQ(rc, MDBX_SUCCESS) << mdbx_strerror(rc);

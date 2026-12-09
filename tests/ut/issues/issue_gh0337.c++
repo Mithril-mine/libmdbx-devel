@@ -13,9 +13,10 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../test-env.h++"
 
 #include <atomic>
@@ -62,16 +63,11 @@ struct files_guard {
   }
 };
 
-struct env_guard {
-  MDBX_env *env = nullptr;
-  ~env_guard() {
-    if (env)
-      mdbx_env_close(env);
-  }
-};
-
 /* Rewrites every record in each transaction; returns the first error other than MDBX_MAP_FULL. */
 int rewrite_all(MDBX_env *env, MDBX_dbi dbi, unsigned round) {
+  /* the env arrives as the caller's raw MDBX_env *: the transaction stays on
+   * the C calls here, its exact code (MDBX_MAP_FULL below) is what the
+   * function returns */
   MDBX_txn *txn = nullptr;
   int rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn);
   if (rc != MDBX_SUCCESS)
@@ -106,22 +102,28 @@ size_t site_hits() {
  * that round must be newer than round 0 of the snapshot the copy started with. Returns a description of the first
  * problem, or an empty string. */
 std::string check_copy(const char *path) {
-  env_guard copy;
-  if (mdbx_env_create(&copy.env) != MDBX_SUCCESS ||
-      mdbx_env_open(copy.env, path, MDBX_NOSUBDIR | MDBX_RDONLY, 0644) != MDBX_SUCCESS)
+  mdbx::env_managed copy;
+  const auto open_copy = [&] {
+    copy = mdbx::env_managed(path,
+                             mdbx::env_managed::create_parameters()
+                                 .set_geometry(mdbx::geometry(kSize, kSize, kSize, -1, -1, 4096))
+                                 .set_file_mode_bits(0644),
+                             mdbx::operate_parameters().readonly(), false);
+  };
+  if (mdbx_tst_rc_of(open_copy) != MDBX_SUCCESS)
     return "the copy cannot be opened";
-  MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(copy.env, nullptr, MDBX_TXN_RDONLY, &txn) != MDBX_SUCCESS)
+  mdbx::txn_managed txn;
+  if (mdbx_tst_rc_of([&] { txn = copy.start_read(); }) != MDBX_SUCCESS)
     return "no read transaction on the copy";
   std::string problem;
   MDBX_dbi dbi = 0;
-  int rc = mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi);
+  int rc = mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi);
   char round_char = 0;
   for (int i = 0; rc == MDBX_SUCCESS && problem.empty() && i < kRecords; ++i) {
     char key[16];
     snprintf(key, sizeof key, "k%06d", i);
     MDBX_val k = {key, strlen(key)}, v = {nullptr, 0};
-    rc = mdbx_get(txn, dbi, &k, &v);
+    rc = mdbx_get(txn.handle(), dbi, &k, &v);
     if (rc != MDBX_SUCCESS)
       break;
     const char *const bytes = static_cast<const char *>(v.iov_base);
@@ -134,7 +136,7 @@ std::string check_copy(const char *path) {
     problem = std::string("reading the copy: ") + mdbx_strerror(rc);
   else if (problem.empty() && round_char == 'a')
     problem = "the copy holds the snapshot from before the restart";
-  mdbx_txn_abort(txn);
+  EXPECT_NO_THROW(txn.abort());
   return problem;
 }
 
@@ -154,23 +156,23 @@ TEST(copy_renew_ousted_gh0337, renew_txn_restarts_an_ousted_parked_copy) {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started_at).count();
   };
   files_guard files;
-  env_guard src;
-  ASSERT_EQ(mdbx_env_create(&src.env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_geometry(src.env, kSize, kSize, kSize, -1, -1, 4096), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(src.env, kSrc, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(mdbx_txn_begin(src.env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  mdbx::env_managed src(kSrc,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(kSize, kSize, kSize, -1, -1, 4096))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
+  mdbx::txn_managed txn = src.start_write();
   MDBX_dbi dbi = 0;
-  int rc = mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi);
+  int rc = mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi);
   if (rc == MDBX_SUCCESS)
-    rc = mdbx_txn_commit(txn);
+    rc = mdbx_tst_rc_of([&] { txn.commit(); });
   else
-    mdbx_txn_abort(txn);
+    ASSERT_NO_THROW(txn.abort());
   ASSERT_EQ(rc, MDBX_SUCCESS) << mdbx_strerror(rc);
-  ASSERT_EQ(rewrite_all(src.env, dbi, 0), MDBX_SUCCESS);
+  ASSERT_EQ(rewrite_all(src.handle(), dbi, 0), MDBX_SUCCESS);
 
-  ASSERT_EQ(mdbx_txn_begin(src.env, nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
-  const uint64_t snapshot = mdbx_txn_id(txn);
+  txn = src.start_read();
+  const uint64_t snapshot = mdbx_txn_id(txn.handle());
 
   /* The writer starts once the copy stalls parked, makes enough rounds to oust it, and only then ends the stall: a
    * writer still running after the stall could oust the copy again at its later (throttling) unparks, which do not
@@ -189,7 +191,7 @@ TEST(copy_renew_ousted_gh0337, renew_txn_restarts_an_ousted_parked_copy) {
     while (!stop.load() && site_hits() == 0)
       std::this_thread::yield();
     for (unsigned round = 1; !stop.load() && round <= 10; ++round) {
-      const int err = rewrite_all(src.env, dbi, round);
+      const int err = rewrite_all(src.handle(), dbi, round);
       if (err != MDBX_SUCCESS) {
         writer_rc.store(err);
         break;
@@ -203,13 +205,13 @@ TEST(copy_renew_ousted_gh0337, renew_txn_restarts_an_ousted_parked_copy) {
   });
 
   if (rc == MDBX_SUCCESS)
-    rc = mdbx_txn_copy2pathname(txn, kCopy, MDBX_CP_THROTTLE_MVCC | MDBX_CP_RENEW_TXN);
+    rc = mdbx_txn_copy2pathname(txn.handle(), kCopy, MDBX_CP_THROTTLE_MVCC | MDBX_CP_RENEW_TXN);
   mdbx_probe_ctl("fault copy_parked_stall_ms none", reply, sizeof reply);
-  const uint64_t restarted = mdbx_txn_id(txn);
+  const uint64_t restarted = mdbx_txn_id(txn.handle());
   std::cout << "gh0337: the copy resumed (txn " << restarted << ") after " << elapsed_ms() << " ms" << std::endl;
   stop.store(true);
   writer.join();
-  mdbx_txn_abort(txn);
+  ASSERT_NO_THROW(txn.abort());
 
   ASSERT_EQ(writer_rc.load(), MDBX_SUCCESS) << "the writer failed after " << rounds.load() << " rounds";
   ASSERT_EQ(rc, MDBX_SUCCESS) << "mdbx_txn_copy2pathname(MDBX_CP_THROTTLE_MVCC | MDBX_CP_RENEW_TXN): "

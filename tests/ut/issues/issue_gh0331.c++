@@ -13,7 +13,7 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../test-env.h++"
@@ -51,14 +51,6 @@ struct files_guard {
   }
 };
 
-struct env_guard {
-  MDBX_env *env = nullptr;
-  ~env_guard() {
-    if (env)
-      mdbx_env_close(env);
-  }
-};
-
 unsigned mode_of(const char *path) {
   struct stat st;
   return stat(path, &st) ? 0u : static_cast<unsigned>(st.st_mode & 07777);
@@ -68,16 +60,15 @@ unsigned mode_of(const char *path) {
  * the modes of the copies. */
 void check_copy_modes(unsigned source_mode, unsigned expected, unsigned chmod_to = 0) {
   files_guard files;
-  env_guard src;
-  ASSERT_EQ(mdbx_env_create(&src.env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(src.env, kSrc, MDBX_NOSUBDIR, static_cast<mdbx_mode_t>(source_mode)), MDBX_SUCCESS);
+  mdbx::env_managed src(kSrc, mdbx::env_managed::create_parameters().set_file_mode_bits(source_mode),
+                        mdbx::operate_parameters().write_file_io(), false);
   ASSERT_EQ(mode_of(kSrc), source_mode & ~022u);
   if (chmod_to) {
     ASSERT_EQ(chmod(kSrc, chmod_to), 0);
     source_mode = chmod_to;
   }
-  ASSERT_EQ(mdbx_env_copy(src.env, kCopy, MDBX_CP_DEFAULTS), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_copy(src.env, kCopyCompact, MDBX_CP_COMPACT), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_env_copy(src.handle(), kCopy, MDBX_CP_DEFAULTS), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_env_copy(src.handle(), kCopyCompact, MDBX_CP_COMPACT), MDBX_SUCCESS);
   EXPECT_EQ(mode_of(kCopy), expected) << "as-is copy of a 0" << std::oct << source_mode << " source";
   EXPECT_EQ(mode_of(kCopyCompact), expected) << "compacting copy of a 0" << std::oct << source_mode << " source";
 }

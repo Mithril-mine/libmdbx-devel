@@ -13,9 +13,10 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../test-env.h++"
 
 #include <cerrno>
@@ -60,14 +61,6 @@ struct files_guard {
   }
 };
 
-struct env_guard {
-  MDBX_env *env = nullptr;
-  ~env_guard() {
-    if (env)
-      mdbx_env_close(env);
-  }
-};
-
 /* Returns the hits of the FAULT site, or 0 when it was never reached. */
 size_t site_hits() {
   char reply[512];
@@ -103,19 +96,22 @@ void copy_and_verify(MDBX_env *src, MDBX_copy_flags_t flags, const char *what) {
   }
   ASSERT_EQ(rc, MDBX_SUCCESS) << what << ": " << mdbx_strerror(rc);
 
-  env_guard copy;
-  ASSERT_EQ(mdbx_env_create(&copy.env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(copy.env, kCopy, MDBX_NOSUBDIR | MDBX_RDONLY, 0644), MDBX_SUCCESS) << what;
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(mdbx_txn_begin(copy.env, nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS) << what;
+  mdbx::env_managed copy;
+  const auto open_copy = [&] {
+    copy = mdbx::env_managed(kCopy, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                             mdbx::operate_parameters().readonly(), false);
+  };
+  ASSERT_NO_THROW(open_copy()) << what;
+  mdbx::txn_managed txn;
+  ASSERT_NO_THROW(txn = copy.start_read()) << what;
   MDBX_dbi dbi = 0;
   MDBX_val key = {const_cast<char *>("key"), 3}, data = {nullptr, 0};
-  int err = mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi);
+  int err = mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi);
   if (err == MDBX_SUCCESS)
-    err = mdbx_get(txn, dbi, &key, &data);
+    err = mdbx_get(txn.handle(), dbi, &key, &data);
   const std::string value =
       (err == MDBX_SUCCESS) ? std::string(static_cast<const char *>(data.iov_base), data.iov_len) : std::string();
-  mdbx_txn_abort(txn);
+  ASSERT_NO_THROW(txn.abort());
   ASSERT_EQ(err, MDBX_SUCCESS) << what << ": " << mdbx_strerror(err);
   EXPECT_EQ(value, "value") << what;
 }
@@ -127,24 +123,22 @@ TEST(copy_create_direct_gh0331, copy_to_new_path_without_direct_io) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
   files_guard files;
-  env_guard src;
-  ASSERT_EQ(mdbx_env_create(&src.env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(src.env, kSrc, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(mdbx_txn_begin(src.env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  mdbx::env_managed src(kSrc, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
+  mdbx::txn_managed txn = src.start_write();
   MDBX_dbi dbi = 0;
   MDBX_val key = {const_cast<char *>("key"), 3}, data = {const_cast<char *>("value"), 5};
-  int rc = mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi);
+  int rc = mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi);
   if (rc == MDBX_SUCCESS)
-    rc = mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT);
+    rc = mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT);
   if (rc == MDBX_SUCCESS)
-    rc = mdbx_txn_commit(txn);
+    rc = mdbx_tst_rc_of([&] { txn.commit(); });
   else
-    mdbx_txn_abort(txn);
+    ASSERT_NO_THROW(txn.abort());
   ASSERT_EQ(rc, MDBX_SUCCESS) << mdbx_strerror(rc);
 
-  copy_and_verify(src.env, MDBX_CP_DEFAULTS, "as-is copy");
+  copy_and_verify(src.handle(), MDBX_CP_DEFAULTS, "as-is copy");
   if (IsSkipped() || HasFatalFailure())
     return;
-  copy_and_verify(src.env, MDBX_CP_COMPACT, "compacting copy");
+  copy_and_verify(src.handle(), MDBX_CP_COMPACT, "compacting copy");
 }
