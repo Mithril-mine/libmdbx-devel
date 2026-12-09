@@ -567,8 +567,6 @@ else()
     add_ut(rkl SOURCE ut/details/details_rkl.c++)
     set_tests_properties(rkl PROPERTIES LABELS "ut;ut.details;ut.gc")
     add_gtest_unit(t_details-engines troika-fsm SUITE troika_fsm LABELS "ut;ut.details;ut.env")
-    add_ut(walk-contracts SOURCE ut/api/walk_contracts.c++)
-    set_tests_properties(walk-contracts PROPERTIES LABELS "ut;ut.api;ut.gc;ut.cursor")
     if(MDBX_ENABLE_BIGFOOT)
       # the store-slicing contract under test is BIGFOOT-specific
       add_ut(gc-store-retired SOURCE ut/details/details_gc_store_retired.c++)
@@ -669,6 +667,9 @@ else()
           ut/dbi/rename_dbi.c++ ut/dbi/nested_drop_abort.c++)
       add_gtest_unit(t_dbi-capi rename-dbi SUITE rename_dbi LABELS "ut;ut.dbi")
       add_gtest_unit(t_dbi-capi nested-drop-abort SUITE nested_drop_abort LABELS "ut;ut.dbi;ut.txn")
+      # walk-contracts owns its handles through the C++ API as well: placed as the blocks above.
+      add_ut(walk-contracts SOURCE ut/api/walk_contracts.c++)
+      set_tests_properties(walk-contracts PROPERTIES LABELS "ut;ut.api;ut.gc;ut.cursor")
       if(NOT WIN32 OR NOT MDBX_CXX_STANDARD LESS 17)
         # The cursor-section merged binaries (the t_api-surface scheme of
         # issue https://github.com/Mithril-mine/libmdbx-devel/issues/656): one executable per cluster, the per-unit ctest entries

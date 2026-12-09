@@ -12,11 +12,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
-#include "../../support/scoped-env.h++"
 #include "../../support/timeout-skip.h++"
 
 #include <cstdint>
@@ -96,22 +95,22 @@ const table_snapshot *find(const std::vector<table_snapshot> &tables, const std:
 
 /* Builds the shape-rich database on the given path (see the file comment);
  * reports the actual page size via the out parameter. */
-static void build_shape_db(const char *path, mdbx_tst::scoped_env &env, uint32_t &ps) {
-  env.create_and_open(path, MDBX_NOSUBDIR, 0644, /*max_dbs*/ 4);
+static void build_shape_db(const char *path, mdbx::env_managed &env, uint32_t &ps) {
+  env = mdbx::env_managed(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
 
   MDBX_envinfo info;
   std::memset(&info, 0, sizeof info);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.get(), nullptr, &info, sizeof info));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof info));
   ps = info.mi_dxb_pagesize;
   ASSERT_GE(ps, 256u);
 
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi mix, dupsort, dupfix;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "mix", MDBX_CREATE, &mix));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "dupsort", MDBX_DUPSORT | MDBX_CREATE, &dupsort));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "dupfix", MDBX_DUPSORT | MDBX_DUPFIXED | MDBX_CREATE, &dupfix));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "mix", MDBX_CREATE, &mix));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "dupsort", MDBX_DUPSORT | MDBX_CREATE, &dupsort));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "dupfix", MDBX_DUPSORT | MDBX_DUPFIXED | MDBX_CREATE, &dupfix));
 
     std::vector<char> val(6 * ps + 64);
     /* five overflow chains of exactly 2..6 pages: bytes2pgno(PAGEHDRSZ-1+ds)+1
@@ -120,7 +119,7 @@ static void build_shape_db(const char *path, mdbx_tst::scoped_env &env, uint32_t
       char key[16];
       const int klen = std::snprintf(key, sizeof key, "big-%u", k);
       MDBX_val kv = {key, size_t(klen)}, vv = {val.data(), size_t(k + 2) * ps - 100};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, mix, &kv, &vv, MDBX_UPSERT));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), mix, &kv, &vv, MDBX_UPSERT));
     }
     /* enough small keys for a multi-level tree on any page size: the count
      * scales with the page size (a fixed count would fit a single 64 KiB
@@ -130,7 +129,7 @@ static void build_shape_db(const char *path, mdbx_tst::scoped_env &env, uint32_t
       char key[16];
       const int klen = std::snprintf(key, sizeof key, "key-%04u", k);
       MDBX_val kv = {key, size_t(klen)}, vv = {val.data(), 16};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, mix, &kv, &vv, MDBX_UPSERT));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), mix, &kv, &vv, MDBX_UPSERT));
     }
     /* a dupset large enough to become a nested sub-tree (N_TREE) */
     MDBX_val bush_big = {const_cast<char *>("bush-big"), 8};
@@ -139,7 +138,7 @@ static void build_shape_db(const char *path, mdbx_tst::scoped_env &env, uint32_t
       char vb[24];
       const int vlen = std::snprintf(vb, sizeof vb, "value-%06u", i);
       MDBX_val dv = {vb, size_t(vlen)};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dupsort, &bush_big, &dv, MDBX_APPENDDUP));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dupsort, &bush_big, &dv, MDBX_APPENDDUP));
     }
     /* and a small bush stored as a sub-page (N_DUP) */
     MDBX_val bush_small = {const_cast<char *>("bush-small"), 10};
@@ -147,7 +146,7 @@ static void build_shape_db(const char *path, mdbx_tst::scoped_env &env, uint32_t
       char vb[8];
       const int vlen = std::snprintf(vb, sizeof vb, "s-%u", i);
       MDBX_val dv = {vb, size_t(vlen)};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dupsort, &bush_small, &dv, MDBX_APPENDDUP));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dupsort, &bush_small, &dv, MDBX_APPENDDUP));
     }
     /* dupfix duplicates: the small bushes stay sub-pages; the values are
      * big-endian so the byte-string order equals the integer order for any
@@ -162,7 +161,7 @@ static void build_shape_db(const char *path, mdbx_tst::scoped_env &env, uint32_t
       for (unsigned i = 0; i < dupfix_per_key; ++i) {
         uint32_t v = be32(i);
         MDBX_val dv = {&v, sizeof v};
-        ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dupfix, &kv, &dv, MDBX_APPENDDUP));
+        ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dupfix, &kv, &dv, MDBX_APPENDDUP));
       }
     }
     {
@@ -170,10 +169,10 @@ static void build_shape_db(const char *path, mdbx_tst::scoped_env &env, uint32_t
       for (unsigned i = 0; i < ps / 8; ++i) {
         uint32_t v = be32(i);
         MDBX_val dv = {&v, sizeof v};
-        ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dupfix, &kv, &dv, MDBX_APPENDDUP));
+        ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dupfix, &kv, &dv, MDBX_APPENDDUP));
       }
     }
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    ASSERT_NO_THROW(txn.commit());
   }
 }
 
@@ -182,7 +181,7 @@ static void build_shape_db(const char *path, mdbx_tst::scoped_env &env, uint32_t
 TEST(walk_contracts, shape_accounting_exact) {
   MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
-  mdbx_tst::scoped_env env;
+  mdbx::env_managed env;
   uint32_t ps = 0;
   build_shape_db(kDb, env, ps);
   (void)ps;
@@ -194,7 +193,7 @@ TEST(walk_contracts, shape_accounting_exact) {
   cb.table_conclude = &chk_capture::on_table_conclude;
   MDBX_chk_context_t ctx;
   std::memset(&ctx, 0, sizeof ctx);
-  const int rc = mdbx_env_chk(env.get(), &cb, &ctx, MDBX_CHK_DEFAULTS, MDBX_chk_result, 0);
+  const int rc = mdbx_env_chk(env.handle(), &cb, &ctx, MDBX_CHK_DEFAULTS, MDBX_chk_result, 0);
   chk_capture::current = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, rc);
   EXPECT_EQ(0u, ctx.result.total_problems)
@@ -228,12 +227,11 @@ TEST(walk_contracts, shape_accounting_exact) {
 TEST(walk_contracts, raw_visitor_byte_accounting) {
   MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
-  mdbx_tst::scoped_env env;
+  mdbx::env_managed env;
   uint32_t ps = 0;
   build_shape_db(kDb, env, ps);
 
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &txn));
+  mdbx::txn_managed txn = env.start_read();
 
   struct raw_stats {
     size_t visits, pages_summed, large_visits, large_pages, subpage_visits, branch_visits;
@@ -292,9 +290,9 @@ TEST(walk_contracts, raw_visitor_byte_accounting) {
     return 0;
   };
 
-  const int rc = mdbx_tst_walk_pages(txn, visitor, &st, 0 /* full checks */);
-  const uint64_t fua = mdbx_tst_geo_first_unallocated(txn);
-  mdbx_txn_abort(txn);
+  const int rc = mdbx_tst_walk_pages(txn.handle(), visitor, &st, 0 /* full checks */);
+  const uint64_t fua = mdbx_tst_geo_first_unallocated(txn.handle());
+  ASSERT_NO_THROW(txn.abort());
 
   ASSERT_EQ(MDBX_SUCCESS, rc);
   EXPECT_FALSE(st.bad_sum) << "LEM-V4-4: payload+header+unused == page_size for every visit";
