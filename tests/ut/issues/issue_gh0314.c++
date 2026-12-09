@@ -13,7 +13,7 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/timeout-skip.h++"
@@ -22,7 +22,6 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
-#include <memory>
 #include <string>
 
 // Regression test for https://github.com/Mithril-mine/libmdbx-devel/issues/314
@@ -52,10 +51,6 @@ void remove_db() {
 struct db_remover {
   db_remover() { remove_db(); }
   ~db_remover() { remove_db(); }
-};
-
-struct env_closer {
-  void operator()(MDBX_env *env) const { mdbx_env_close(env); }
 };
 
 /* The failing callback counts its calls and fails the `fail_at`-th one (1-based; 0 never fails). */
@@ -144,40 +139,36 @@ int run_chk(MDBX_env *env, MDBX_chk_severity_t verbosity, int at) {
 TEST(chk_callback_error_gh0314, chk_survives_a_failing_callback) {
   MDBX_TST_TIMEOUT_SKIP();
   const db_remover cleanup;
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  const std::unique_ptr<MDBX_env, env_closer> env_owner(env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 4));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi = 0;
     MDBX_val key = {(void *)"key", 3}, data = {(void *)"value", 5};
-    const int rc = mdbx_dbi_open(txn, "table", MDBX_CREATE, &dbi);
-    if (rc != MDBX_SUCCESS || mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT) != MDBX_SUCCESS) {
-      mdbx_txn_abort(txn);
+    const int rc = mdbx_dbi_open(txn.handle(), "table", MDBX_CREATE, &dbi);
+    if (rc != MDBX_SUCCESS || mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT) != MDBX_SUCCESS) {
+      ASSERT_NO_THROW(txn.abort());
       FAIL() << "could not fill the database";
     }
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    ASSERT_NO_THROW(txn.commit());
   }
 
   for (const MDBX_chk_severity_t verbosity : {MDBX_chk_result, MDBX_chk_extra}) {
     for (const bool stage : {false, true}) {
       fail_stage_begin = stage;
       const char *const what = stage ? "stage_begin" : "scope_push";
-      ASSERT_EQ(MDBX_SUCCESS, run_chk(env, verbosity, 0))
+      ASSERT_EQ(MDBX_SUCCESS, run_chk(env.handle(), verbosity, 0))
           << "a clean check, counting the " << what << " calls, verbosity " << verbosity;
       const int total = calls;
       ASSERT_GT(total, 1) << what;
       EXPECT_EQ(entered, left) << "a clean check, verbosity " << verbosity;
       /* the first call is the issue's case: the check stops and returns the callback's error */
-      EXPECT_EQ(MDBX_EINTR, run_chk(env, verbosity, 1)) << what << ", verbosity " << verbosity;
+      EXPECT_EQ(MDBX_EINTR, run_chk(env.handle(), verbosity, 1)) << what << ", verbosity " << verbosity;
       /* the error must be counted as a problem, not silently lost */
       EXPECT_GE(last_total_problems, 1) << what << ", verbosity " << verbosity;
       /* a later call must not crash or corrupt the heap either; the check may go on or stop */
       for (int at = 1; at <= total; ++at) {
-        run_chk(env, verbosity, at);
+        run_chk(env.handle(), verbosity, at);
         EXPECT_EQ(entered, left) << what << " #" << at << " failed, verbosity " << verbosity;
       }
     }
@@ -190,31 +181,27 @@ TEST(chk_callback_error_gh0314, chk_survives_a_failing_callback) {
 TEST(chk_callback_error_gh0314, chk_accounts_a_declined_scope) {
   MDBX_TST_TIMEOUT_SKIP();
   const db_remover cleanup;
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  const std::unique_ptr<MDBX_env, env_closer> env_owner(env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 4));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi = 0;
     MDBX_val key = {(void *)"key", 3}, data = {(void *)"value", 5};
-    const int rc = mdbx_dbi_open(txn, "table", MDBX_CREATE, &dbi);
-    if (rc != MDBX_SUCCESS || mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT) != MDBX_SUCCESS) {
-      mdbx_txn_abort(txn);
+    const int rc = mdbx_dbi_open(txn.handle(), "table", MDBX_CREATE, &dbi);
+    if (rc != MDBX_SUCCESS || mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT) != MDBX_SUCCESS) {
+      ASSERT_NO_THROW(txn.abort());
       FAIL() << "could not fill the database";
     }
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    ASSERT_NO_THROW(txn.commit());
   }
 
   for (const MDBX_chk_severity_t verbosity : {MDBX_chk_result, MDBX_chk_extra}) {
-    ASSERT_EQ(MDBX_SUCCESS, run_chk_full(env, verbosity, nullptr, 0, 0, MDBX_chk_none, false, false, false))
+    ASSERT_EQ(MDBX_SUCCESS, run_chk_full(env.handle(), verbosity, nullptr, 0, 0, MDBX_chk_none, false, false, false))
         << "a clean check, verbosity " << verbosity;
     const int total = calls;
     ASSERT_GT(total, 1) << "verbosity " << verbosity;
     for (int at = 1; at <= total; ++at) {
-      const int rc = run_chk_full(env, verbosity, nullptr, 0, at, MDBX_chk_none, false, true, false);
+      const int rc = run_chk_full(env.handle(), verbosity, nullptr, 0, at, MDBX_chk_none, false, true, false);
       EXPECT_EQ(MDBX_PROBLEM, rc) << "scope_push #" << at << " declined, verbosity " << verbosity;
       EXPECT_GE(last_total_problems, 1) << "scope_push #" << at << " declined, verbosity " << verbosity;
       EXPECT_EQ(entered, left) << "scope_push #" << at << " declined, verbosity " << verbosity;
@@ -229,27 +216,23 @@ TEST(chk_callback_error_gh0314, chk_accounts_a_declined_scope) {
 TEST(chk_callback_error_gh0314, chk_declined_gc_scope_has_no_phantom_problems) {
   MDBX_TST_TIMEOUT_SKIP();
   const db_remover cleanup;
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  const std::unique_ptr<MDBX_env, env_closer> env_owner(env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 4));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi = 0;
     MDBX_val key = {(void *)"key", 3}, data = {(void *)"value", 5};
-    const int rc = mdbx_dbi_open(txn, "table", MDBX_CREATE, &dbi);
-    if (rc != MDBX_SUCCESS || mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT) != MDBX_SUCCESS) {
-      mdbx_txn_abort(txn);
+    const int rc = mdbx_dbi_open(txn.handle(), "table", MDBX_CREATE, &dbi);
+    if (rc != MDBX_SUCCESS || mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT) != MDBX_SUCCESS) {
+      ASSERT_NO_THROW(txn.abort());
       FAIL() << "could not fill the database";
     }
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    ASSERT_NO_THROW(txn.commit());
   }
 
   MDBX_chk_context_t ctx;
   for (const MDBX_chk_severity_t verbosity : {MDBX_chk_result, MDBX_chk_extra}) {
-    const int rc = run_chk_full(env, verbosity, &ctx, 0, 1, MDBX_chk_gc, false, true, false);
+    const int rc = run_chk_full(env.handle(), verbosity, &ctx, 0, 1, MDBX_chk_gc, false, true, false);
     EXPECT_EQ(MDBX_PROBLEM, rc) << "verbosity " << verbosity;
     EXPECT_GE(ctx.result.problems_gc, 1) << "verbosity " << verbosity;
     EXPECT_GE(last_total_problems, 1) << "verbosity " << verbosity;
@@ -263,14 +246,11 @@ TEST(chk_callback_error_gh0314, chk_declined_gc_scope_has_no_phantom_problems) {
 TEST(chk_callback_error_gh0314, chk_declined_tree_scope_skips_gc_and_kv) {
   MDBX_TST_TIMEOUT_SKIP();
   const db_remover cleanup;
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  const std::unique_ptr<MDBX_env, env_closer> env_owner(env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 4));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
 
   MDBX_chk_context_t ctx;
-  const int rc = run_chk_full(env, MDBX_chk_extra, &ctx, 0, 1, MDBX_chk_tree, false, true, false);
+  const int rc = run_chk_full(env.handle(), MDBX_chk_extra, &ctx, 0, 1, MDBX_chk_tree, false, true, false);
   EXPECT_EQ(MDBX_PROBLEM, rc);
   EXPECT_GE(ctx.result.tree_problems, 1);
   EXPECT_GE(ctx.result.gc_tree_problems, 1) << "the GC stage must be seeded from the declined B-Trees";
@@ -284,14 +264,11 @@ TEST(chk_callback_error_gh0314, chk_declined_tree_scope_skips_gc_and_kv) {
 TEST(chk_callback_error_gh0314, chk_declined_meta_scope_stops_the_check) {
   MDBX_TST_TIMEOUT_SKIP();
   const db_remover cleanup;
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  const std::unique_ptr<MDBX_env, env_closer> env_owner(env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 4));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
 
   MDBX_chk_context_t ctx;
-  const int rc = run_chk_full(env, MDBX_chk_extra, &ctx, 0, 1, MDBX_chk_meta, false, true, false);
+  const int rc = run_chk_full(env.handle(), MDBX_chk_extra, &ctx, 0, 1, MDBX_chk_meta, false, true, false);
   EXPECT_EQ(MDBX_PROBLEM, rc);
   EXPECT_GE(ctx.result.problems_meta, 1);
   EXPECT_EQ(entered, left);
