@@ -550,8 +550,6 @@ else()
     if(UNIX)
       add_ut(upsert-alldups SOURCE ut/api/upsert_alldups.c++)
       set_tests_properties(upsert-alldups PROPERTIES LABELS "ut;ut.api;ut.dbi")
-      add_ut(dupfix-addodd SOURCE ut/api/dupfix_addodd.c++)
-      set_tests_properties(dupfix-addodd PROPERTIES LABELS "ut;ut.api;ut.dbi")
       add_ut(dbi-nested-txn SOURCE ut/dbi/dbi_nested_txn.c++)
       set_tests_properties(dbi-nested-txn PROPERTIES LABELS "ut;ut.dbi;ut.txn")
     endif()
@@ -636,14 +634,6 @@ else()
     add_ut(global-init SOURCE ut/api/global_init.c++ LIBRARY mdbx-static)
     set_tests_properties(global-init PROPERTIES LABELS "ut;ut.api;ut.env")
 
-    # The dbi pre-gate pair merged into one binary (the t_api-surface
-    # scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656): the region sits outside the MDBX_BUILD_CXX
-    # gate exactly as the two standalone registrations did, keeping the
-    # cxx-off and pre-std17 Windows compile coverage.
-    add_gtest_merged(t_dbi-capi SOURCES
-        ut/dbi/rename_dbi.c++ ut/dbi/nested_drop_abort.c++)
-    add_gtest_unit(t_dbi-capi rename-dbi SUITE rename_dbi LABELS "ut;ut.dbi")
-    add_gtest_unit(t_dbi-capi nested-drop-abort SUITE nested_drop_abort LABELS "ut;ut.dbi;ut.txn")
     # The C++ API gate: a unit that uses mdbx.h++ is registered below, never above. The cells built
     # with MDBX_BUILD_CXX=OFF (the Linux cxx-off and the Windows mscrt-off ones) build and link
     # everything registered above this line without the C++ API.
@@ -666,6 +656,19 @@ else()
       # the https://github.com/Mithril-mine/libmdbx-devel/issues/636 RW-leg crafted-meta regression: crafted-meta-v636
       add_gtest_unit(t_details-meta-corpus crafted-meta-v636 SUITE crafted_meta_v636
           LABELS "ut;ut.details;ut.env")
+      # dupfix-addodd and the dbi pair merged into one binary (the t_api-surface scheme of
+      # https://github.com/Mithril-mine/libmdbx-devel/issues/656) sat before the gates while they were plain C,
+      # for the cxx-off and pre-std17 Windows compile coverage. They own their handles through the C++ API
+      # now: inside the MDBX_BUILD_CXX gate, before the standard gate, so the pre-std17 Windows compile
+      # coverage stays.
+      if(UNIX)
+        add_ut(dupfix-addodd SOURCE ut/api/dupfix_addodd.c++)
+        set_tests_properties(dupfix-addodd PROPERTIES LABELS "ut;ut.api;ut.dbi")
+      endif()
+      add_gtest_merged(t_dbi-capi SOURCES
+          ut/dbi/rename_dbi.c++ ut/dbi/nested_drop_abort.c++)
+      add_gtest_unit(t_dbi-capi rename-dbi SUITE rename_dbi LABELS "ut;ut.dbi")
+      add_gtest_unit(t_dbi-capi nested-drop-abort SUITE nested_drop_abort LABELS "ut;ut.dbi;ut.txn")
       if(NOT WIN32 OR NOT MDBX_CXX_STANDARD LESS 17)
         # The cursor-section merged binaries (the t_api-surface scheme of
         # issue https://github.com/Mithril-mine/libmdbx-devel/issues/656): one executable per cluster, the per-unit ctest entries

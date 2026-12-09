@@ -23,10 +23,9 @@
 #include <sys/time.h>
 
 #include "../../support/env-guard.h++"
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
-#include "../../support/scoped-env.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
@@ -48,12 +47,11 @@ TEST(dupfix_addodd, all) {
   const char *db_filename = "./test-dupfix-addodd";
   mdbx_env_delete(db_filename, MDBX_ENV_JUST_DELETE);
 
-  mdbx_tst::scoped_env env;
-  env.create_and_open(db_filename, MDBX_NOSUBDIR | MDBX_LIFORECLAIM, 0664, /*max_dbs*/ 1);
-  mdbx_tst::scoped_txn txn;
-  txn.begin(env);
+  mdbx::env_managed env(db_filename, mdbx::env_managed::create_parameters().set_file_mode_bits(0664),
+                        mdbx::operate_parameters().set_max_maps(/*max_dbs*/ 1).write_file_io().lifo(), false);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "test", MDBX_DUPSORT | MDBX_DUPFIXED | MDBX_CREATE, &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "test", MDBX_DUPSORT | MDBX_DUPFIXED | MDBX_CREATE, &dbi));
 
   char key_bytes[32] = {0};
   MDBX_val key = {key_bytes, 32};
@@ -61,7 +59,7 @@ TEST(dupfix_addodd, all) {
   for (unsigned idx = 0; idx < 129; idx++) {
     unsigned char data_bytes[15] = {static_cast<unsigned char>(idx)};
     MDBX_val data = {data_bytes, 15};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &data, (MDBX_put_flags_t)0));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &data, (MDBX_put_flags_t)0));
   }
 
   /* the repro's "this will fail" narrative described the original crash;
@@ -69,7 +67,7 @@ TEST(dupfix_addodd, all) {
    * the plain success, exactly as the legacy code demanded */
   unsigned char data_bytes[15] = {129};
   MDBX_val data = {data_bytes, 15};
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &data, (MDBX_put_flags_t)0));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &data, (MDBX_put_flags_t)0));
 
-  ASSERT_EQ(MDBX_SUCCESS, txn.commit());
+  ASSERT_NO_THROW(txn.commit());
 }

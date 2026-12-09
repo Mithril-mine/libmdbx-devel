@@ -12,11 +12,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
-#include "../../support/scoped-env.h++"
 #include "../../support/timeout-skip.h++"
 
 #include <cstdio>
@@ -120,29 +119,24 @@ pair_view read_pair(const MDBX_val &key, const MDBX_val &data) {
  * every leg, reporting each mismatch of the returned pair and of the
  * MDBX_GET_CURRENT position. */
 void check_legs(MDBX_db_flags_t flags) {
-  MDBX_env *env = nullptr;
+  mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
   MDBX_dbi dbi;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_max_db, 1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDbPath, MDBX_NOSUBDIR, 0644));
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "dups", MDBX_CREATE | flags, &dbi));
+    mdbx::txn_managed txn = env.start_write();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "dups", MDBX_CREATE | flags, &dbi));
     for (const char *pair : kPairs) {
       MDBX_val key = {const_cast<char *>(pair), 1};
       char value[kValueLength];
       memset(value, pair[1], sizeof(value));
       MDBX_val data = {value, sizeof(value)};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT));
     }
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    EXPECT_NO_THROW(txn.commit());
   }
 
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
+  mdbx::txn_managed txn = env.start_read();
+  mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
 
   /* the legs run sequentially on the same cursor, exactly the way the
    * issue's reproducer walks the matrix: this is the usage pattern whose
@@ -153,7 +147,7 @@ void check_legs(MDBX_db_flags_t flags) {
     MDBX_val key, data;
     make_needle(l.needle_value, keybuf, value, key, data);
 
-    const int err = mdbx_cursor_get(cursor, &key, &data, l.op);
+    const int err = mdbx_cursor_get(cursor.handle(), &key, &data, l.op);
     EXPECT_EQ(MDBX_SUCCESS, err) << l.op_name << " " << l.needle_key << l.needle_value << ": result " << err;
     const pair_view got = read_pair(key, data);
     EXPECT_TRUE(got.valid && got.key == l.want[0] && got.value == l.want[1])
@@ -161,16 +155,16 @@ void check_legs(MDBX_db_flags_t flags) {
         << l.want;
 
     MDBX_val ck, cv;
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &ck, &cv, MDBX_GET_CURRENT));
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &ck, &cv, MDBX_GET_CURRENT));
     const pair_view current = read_pair(ck, cv);
     EXPECT_TRUE(current.valid && current.key == l.want[0] && current.value == l.want[1])
         << l.op_name << " " << l.needle_key << l.needle_value << ": wrong cursor position " << current.key
         << current.value << ", expected " << l.want;
   }
 
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  cursor.close();
+  ASSERT_NO_THROW(txn.abort());
+  EXPECT_NO_THROW(env.close());
 }
 
 /* ------------------------------------------------------------------------ */
@@ -194,10 +188,10 @@ int counting_predicate(void *calls, MDBX_val *key, MDBX_val *value, void *arg) n
  * the result, the predicate call count and that the cursor survived
  * (the poisoned-transaction symptom of the issue was MDBX_BAD_TXN from
  * the next cursor_get()). */
-void run_leg(const char *name, MDBX_env *env, MDBX_dbi dbi, bool from_seek, MDBX_cursor_op pos_op,
+void run_leg(const char *name, mdbx::env_managed &env, MDBX_dbi dbi, bool from_seek, MDBX_cursor_op pos_op,
              MDBX_cursor_op turn_op, int want_calls) {
-  MDBX_txn *txn = nullptr;
-  MDBX_cursor *cursor = nullptr;
+  mdbx::txn_managed txn = env.start_read();
+  mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
   char keybuf = 'a';
   char value[kValueLength];
   memset(value, '1', sizeof(value));
@@ -206,68 +200,60 @@ void run_leg(const char *name, MDBX_env *env, MDBX_dbi dbi, bool from_seek, MDBX
   int calls = 0;
   int rc;
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &key, &data, pos_op));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &key, &data, pos_op));
   /* mdbx_cursor_scan() takes only the positioning-free start ops: a seek is
    * performed by the mdbx_cursor_get() above and the scan resumes from the
    * current position. */
   const MDBX_cursor_op scan_start = (pos_op == MDBX_FIRST) ? MDBX_FIRST : MDBX_GET_CURRENT;
   if (from_seek) {
-    rc = mdbx_cursor_scan_from(cursor, counting_predicate, &calls, pos_op, &key, &data, turn_op, nullptr);
+    rc = mdbx_cursor_scan_from(cursor.handle(), counting_predicate, &calls, pos_op, &key, &data, turn_op, nullptr);
   } else {
-    rc = mdbx_cursor_scan(cursor, counting_predicate, &calls, scan_start, turn_op, nullptr);
+    rc = mdbx_cursor_scan(cursor.handle(), counting_predicate, &calls, scan_start, turn_op, nullptr);
   }
   EXPECT_EQ(MDBX_RESULT_FALSE, rc) << name << ": result " << rc;
   EXPECT_EQ(want_calls, calls) << name << ": predicate calls " << calls << ", expected " << want_calls;
 
   /* the transaction must not be poisoned by the failed scan */
   MDBX_val ck, cv;
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &ck, &cv, MDBX_FIRST)) << name << ": cursor poisoned";
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &ck, &cv, MDBX_FIRST)) << name << ": cursor poisoned";
+  cursor.close();
+  ASSERT_NO_THROW(txn.abort());
 }
 
 /* Fills a named table with the single key "a" carrying a single value - the
  * minimal broken case of the issue (no nested tree, the inner cursor stays
  * fresh after a seek). */
 void make_single_value_table(const char *path, const char *name, MDBX_db_flags_t extra) {
-  MDBX_env *env = nullptr;
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_max_db, 1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, name, MDBX_CREATE | extra, &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), name, MDBX_CREATE | extra, &dbi));
   MDBX_val key = {const_cast<char *>("a"), 1};
   MDBX_val data = {const_cast<char *>("1111"), 4};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT));
+  EXPECT_NO_THROW(txn.commit());
+  EXPECT_NO_THROW(env.close());
 }
 
 /* Fills a named table with the key "a" carrying the three values "1", "2",
  * "3" - to verify that the dup iteration keeps visiting every value of the
  * current key on multi-value keys. */
 void make_multi_value_table(const char *path, const char *name) {
-  MDBX_env *env = nullptr;
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_max_db, 1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, name, MDBX_CREATE | MDBX_DUPSORT, &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), name, MDBX_CREATE | MDBX_DUPSORT, &dbi));
   for (char v : {'1', '2', '3'}) {
     MDBX_val key = {const_cast<char *>("a"), 1};
     char value[kValueLength];
     memset(value, v, sizeof(value));
     MDBX_val data = {value, sizeof(value)};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT));
   }
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  EXPECT_NO_THROW(txn.commit());
+  EXPECT_NO_THROW(env.close());
 }
 
 } /* namespace */
@@ -293,16 +279,13 @@ TEST(dupsort_seek_value_gh0378, gh0695_seek_rows_single_value) {
   const env_files_guard guard({kScanDupDbPath});
   make_single_value_table(kScanDupDbPath, "d", MDBX_DUPSORT);
 
-  MDBX_env *env = nullptr;
+  mdbx::env_managed env(kScanDupDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
   MDBX_dbi dbi;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_max_db, 1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kScanDupDbPath, MDBX_NOSUBDIR, 0644));
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "d", MDBX_DUPSORT, &dbi));
-    mdbx_txn_abort(txn);
+    mdbx::txn_managed txn = env.start_read();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "d", MDBX_DUPSORT, &dbi));
+    ASSERT_NO_THROW(txn.abort());
   }
 
   run_leg("dupsort: SET_KEY, scan(GET_CURRENT, NEXT_DUP)", env, dbi, false, MDBX_SET_KEY, MDBX_NEXT_DUP, 1);
@@ -312,7 +295,7 @@ TEST(dupsort_seek_value_gh0378, gh0695_seek_rows_single_value) {
   /* the control row that already worked before the fix */
   run_leg("dupsort: scan(FIRST, NEXT_DUP)", env, dbi, false, MDBX_FIRST, MDBX_NEXT_DUP, 1);
 
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  EXPECT_NO_THROW(env.close());
 }
 
 /* The second problem of the issue: on a table without MDBX_DUPSORT the dup
@@ -323,16 +306,13 @@ TEST(dupsort_seek_value_gh0378, gh0695_plain_table) {
   const env_files_guard guard({kScanPlainDbPath});
   make_single_value_table(kScanPlainDbPath, "p", MDBX_db_flags_t());
 
-  MDBX_env *env = nullptr;
+  mdbx::env_managed env(kScanPlainDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
   MDBX_dbi dbi;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_max_db, 1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kScanPlainDbPath, MDBX_NOSUBDIR, 0644));
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "p", MDBX_db_flags_t(), &dbi));
-    mdbx_txn_abort(txn);
+    mdbx::txn_managed txn = env.start_read();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "p", MDBX_db_flags_t(), &dbi));
+    ASSERT_NO_THROW(txn.abort());
   }
 
   run_leg("plain: scan(FIRST, NEXT_DUP)", env, dbi, false, MDBX_FIRST, MDBX_NEXT_DUP, 1);
@@ -340,7 +320,7 @@ TEST(dupsort_seek_value_gh0378, gh0695_plain_table) {
    * and must keep doing so */
   run_leg("plain: scan(FIRST, NEXT)", env, dbi, false, MDBX_FIRST, MDBX_NEXT, 1);
 
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  EXPECT_NO_THROW(env.close());
 }
 
 /* The semantics control: on multi-value keys the dup iteration must still
@@ -351,22 +331,19 @@ TEST(dupsort_seek_value_gh0378, gh0695_multi_value_iteration) {
   const env_files_guard guard({kScanDupDbPath});
   make_multi_value_table(kScanDupDbPath, "d");
 
-  MDBX_env *env = nullptr;
+  mdbx::env_managed env(kScanDupDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
   MDBX_dbi dbi;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_max_db, 1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kScanDupDbPath, MDBX_NOSUBDIR, 0644));
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "d", MDBX_DUPSORT, &dbi));
-    mdbx_txn_abort(txn);
+    mdbx::txn_managed txn = env.start_read();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "d", MDBX_DUPSORT, &dbi));
+    ASSERT_NO_THROW(txn.abort());
   }
 
   run_leg("dupsort multi: scan(FIRST, NEXT_DUP)", env, dbi, false, MDBX_FIRST, MDBX_NEXT_DUP, 3);
   run_leg("dupsort multi: SET_KEY, scan(GET_CURRENT, NEXT_DUP)", env, dbi, false, MDBX_SET_KEY, MDBX_NEXT_DUP, 3);
 
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  EXPECT_NO_THROW(env.close());
 }
 
 /* ------------------------------------------------------------------------ */
@@ -425,27 +402,25 @@ op_result run_after_op(MDBX_cursor *cursor, char op) {
 /* Moves the cursor to the end of the table (a mdbx_cursor_get() loop or
  * mdbx_cursor_scan() with a never-stopping predicate, as in the issue's two
  * columns), runs the "after" sequence, returns the op results. */
-std::vector<op_result> run_leg(MDBX_env *env, MDBX_dbi dbi, bool use_scan, const std::vector<char> &after) {
-  MDBX_txn *txn = nullptr;
-  MDBX_cursor *cursor = nullptr;
+std::vector<op_result> run_leg(mdbx::env_managed &env, MDBX_dbi dbi, bool use_scan, const std::vector<char> &after) {
+  mdbx::txn_managed txn = env.start_write();
+  mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
   MDBX_val key, value;
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
   if (use_scan) {
     EXPECT_EQ(MDBX_RESULT_FALSE,
-              mdbx_cursor_scan(cursor, never_stopping_predicate, nullptr, MDBX_FIRST, MDBX_NEXT, nullptr));
+              mdbx_cursor_scan(cursor.handle(), never_stopping_predicate, nullptr, MDBX_FIRST, MDBX_NEXT, nullptr));
   } else {
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &key, &value, MDBX_FIRST));
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &key, &value, MDBX_FIRST));
     int rc;
-    while ((rc = mdbx_cursor_get(cursor, &key, &value, MDBX_NEXT)) == MDBX_SUCCESS) {
+    while ((rc = mdbx_cursor_get(cursor.handle(), &key, &value, MDBX_NEXT)) == MDBX_SUCCESS) {
     }
     EXPECT_EQ(MDBX_NOTFOUND, rc);
   }
   std::vector<op_result> results;
   for (char op : after)
-    results.push_back(run_after_op(cursor, op));
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
+    results.push_back(run_after_op(cursor.handle(), op));
+  cursor.close();
+  EXPECT_NO_THROW(txn.abort());
   return results;
 }
 
@@ -454,21 +429,18 @@ std::vector<op_result> run_leg(MDBX_env *env, MDBX_dbi dbi, bool use_scan, const
  * get-loop semantics (a successful deletion of the last record, the position
  * on the penultimate one, MDBX_NOTFOUND past the tail). */
 void check_matrix(const char *name, MDBX_db_flags_t extra) {
-  MDBX_env *env = nullptr;
+  mdbx::env_managed env(kScanEofDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
   MDBX_dbi dbi;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_max_db, 1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kScanEofDbPath, MDBX_NOSUBDIR, 0644));
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, name, MDBX_CREATE | extra, &dbi));
+    mdbx::txn_managed txn = env.start_write();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), name, MDBX_CREATE | extra, &dbi));
     for (char i = '1'; i <= '3'; ++i) {
       MDBX_val key = {&i, 1};
       MDBX_val value = {&i, 1};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &value, MDBX_UPSERT));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &value, MDBX_UPSERT));
     }
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    EXPECT_NO_THROW(txn.commit());
   }
 
   struct after_seq {
@@ -490,7 +462,7 @@ void check_matrix(const char *name, MDBX_db_flags_t extra) {
     EXPECT_EQ(by_get, by_scan) << name << " " << s.name << ": the scan column differs from the get loop";
     EXPECT_EQ(by_get, s.want) << name << " " << s.name << ": neither column holds the get-loop semantics";
   }
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  EXPECT_NO_THROW(env.close());
 }
 
 } /* namespace gh0707 */
@@ -531,24 +503,21 @@ struct step {
 
 /* Fills the environment with a=v and b=v0, v1, v2; returns it with the
  * main table's dbi. */
-MDBX_env *make_env(MDBX_dbi &dbi) {
-  MDBX_env *env = nullptr;
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 1));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDupAfterDelDbPath, MDBX_NOSUBDIR, 0644));
-  mdbx_tst::scoped_txn txn;
-  txn.begin(env);
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "d", MDBX_CREATE | MDBX_DUPSORT, &dbi));
+mdbx::env_managed make_env(MDBX_dbi &dbi) {
+  mdbx::env_managed env(kDupAfterDelDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+  mdbx::txn_managed txn = env.start_write();
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "d", MDBX_CREATE | MDBX_DUPSORT, &dbi));
   MDBX_val a = {const_cast<char *>("a"), 1};
   MDBX_val va = {const_cast<char *>("v"), 1};
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &a, &va, MDBX_UPSERT));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &a, &va, MDBX_UPSERT));
   const MDBX_val b = {const_cast<char *>("b"), 1};
   for (char suffix = '0'; suffix <= '2'; ++suffix) {
     char buf[2] = {'v', suffix};
     MDBX_val vb = {buf, 2};
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &b, &vb, MDBX_UPSERT));
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &b, &vb, MDBX_UPSERT));
   }
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  EXPECT_NO_THROW(txn.commit());
   return env;
 }
 
@@ -556,24 +525,23 @@ MDBX_env *make_env(MDBX_dbi &dbi) {
  * front of it, or by deleting its middle value "v1"), runs the FIRST_DUP/
  * LAST_DUP positioning and the following steps, checking every result
  * against the get-loop semantics. */
-void check_leg(MDBX_env *env, MDBX_dbi dbi, int by_delete, const std::vector<step> &steps, const char *name) {
-  MDBX_txn *txn = nullptr;
-  MDBX_cursor *cursor = nullptr;
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
+void check_leg(mdbx::env_managed &env, MDBX_dbi dbi, int by_delete, const std::vector<step> &steps, const char *name) {
+  mdbx::txn_managed txn = env.start_write();
+  mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
 
   char keybuf = (by_delete == 1) ? 'a' : 'b';
   MDBX_val key = {&keybuf, 1};
   char vbuf[2] = {'v', '1'};
   MDBX_val value = {vbuf, 2};
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &key, &value, (by_delete == 2) ? MDBX_GET_BOTH : MDBX_SET_KEY));
+  EXPECT_EQ(MDBX_SUCCESS,
+            mdbx_cursor_get(cursor.handle(), &key, &value, (by_delete == 2) ? MDBX_GET_BOTH : MDBX_SET_KEY));
   if (by_delete) {
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(cursor, MDBX_CURRENT));
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(cursor.handle(), MDBX_CURRENT));
   }
 
   for (const step &s : steps) {
     MDBX_val k, v;
-    const int rc = mdbx_cursor_get(cursor, &k, &v, s.op);
+    const int rc = mdbx_cursor_get(cursor.handle(), &k, &v, s.op);
     char got = 0;
     if (rc == MDBX_SUCCESS && v.iov_len >= 1)
       got = static_cast<const char *>(v.iov_base)[v.iov_len - 1];
@@ -583,8 +551,8 @@ void check_leg(MDBX_env *env, MDBX_dbi dbi, int by_delete, const std::vector<ste
                                    << "'";
     }
   }
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
+  cursor.close();
+  ASSERT_NO_THROW(txn.abort());
 }
 
 /* The three ways to position on "b" must give the same results: the
@@ -593,7 +561,7 @@ void check_leg(MDBX_env *env, MDBX_dbi dbi, int by_delete, const std::vector<ste
 void check_matrix() {
   for (const int by_delete : {0, 1, 2}) {
     MDBX_dbi dbi;
-    MDBX_env *env = make_env(dbi);
+    mdbx::env_managed env = make_env(dbi);
     /* the surviving values of "b": v0,v1,v2 for the SET_KEY and DEL-a modes,
      * v0,v2 for the DEL-of-the-middle-value mode */
     const char prev = (by_delete == 2) ? '0' : '1';
@@ -616,7 +584,6 @@ void check_matrix() {
       check_leg(env, dbi, by_delete, steps, *name);
       ++name;
     }
-    mdbx_env_close(env);
   }
 }
 
