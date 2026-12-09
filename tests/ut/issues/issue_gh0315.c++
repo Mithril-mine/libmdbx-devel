@@ -13,6 +13,7 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
@@ -55,8 +56,6 @@ namespace {
 constexpr intptr_t kMiB = intptr_t(1) << 20;
 constexpr intptr_t kUpper = 16 * kMiB;
 constexpr int kRecords = 2000;
-/* no durability is needed; the child process of the warmup case must open with the same mode */
-constexpr MDBX_env_flags_t kOpenFlags = MDBX_env_flags_t(MDBX_NOSUBDIR | MDBX_SAFE_NOSYNC);
 const char kValue[] = "a value read before the resize and dereferenced after it";
 
 /* Reserves the address range right after the mapping of the environment until destruction. When the reservation
@@ -104,14 +103,6 @@ public:
   }
 };
 
-struct cursor_guard {
-  MDBX_cursor *cursor = nullptr;
-  ~cursor_guard() {
-    if (cursor)
-      mdbx_cursor_close(cursor);
-  }
-};
-
 /* Opens the unnamed (main) table per the public API: the same handle the
  * internal MAIN_DBI refers to. */
 MDBX_dbi main_dbi(MDBX_txn *txn) {
@@ -120,48 +111,52 @@ MDBX_dbi main_dbi(MDBX_txn *txn) {
   return dbi;
 }
 
-void open_env(const char *path, intptr_t upper, MDBX_env **env) {
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(*env, -1, kMiB, upper, kMiB, -1, -1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(*env, path, kOpenFlags, 0644));
+/* no durability is needed; the child process of the warmup case must open with the same mode */
+void open_env(const char *path, intptr_t upper, mdbx::env_managed &env) {
+  env = mdbx::env_managed(path,
+                          mdbx::env_managed::create_parameters()
+                              .set_geometry(mdbx::geometry(-1, kMiB, upper, kMiB, -1, -1))
+                              .set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 }
 
 /* Like open_env(), but creates the datafile notably larger than the data written afterwards and with a
  * fine-grained grow/shrink granularity: the shrink target is aligned up to the growth step (a coarse 1MiB step
  * would align the truncation away), and the shrink predicate requires a gap between the file size and the used
  * size, which appears when the data is deleted below a file that was grown beforehand. */
-void open_env_fine(const char *path, intptr_t upper, MDBX_env **env) {
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(*env, -1, 15 * kMiB, upper, intptr_t(1) << 16, intptr_t(1) << 18, -1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(*env, path, kOpenFlags, 0644));
+void open_env_fine(const char *path, intptr_t upper, mdbx::env_managed &env) {
+  env = mdbx::env_managed(
+      path,
+      mdbx::env_managed::create_parameters()
+          .set_geometry(mdbx::geometry(-1, 15 * kMiB, upper, intptr_t(1) << 16, intptr_t(1) << 18, -1))
+          .set_file_mode_bits(0644),
+      mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 }
 
-void seed(MDBX_env *env) {
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_owner(&txn);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  const MDBX_dbi dbi = main_dbi(txn);
+void seed(mdbx::env_managed &env) {
+  mdbx::txn_managed txn = env.start_write();
+  const MDBX_dbi dbi = main_dbi(txn.handle());
   for (int i = 0; i < kRecords; ++i) {
     char key[16];
     const int n = std::snprintf(key, sizeof(key), "k%08d", i);
     MDBX_val k = {key, size_t(n)}, v = {const_cast<char *>(kValue), sizeof(kValue)};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT));
   }
-  txn_owner.release();
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  ASSERT_NO_THROW(txn.commit());
 }
 
-/* Opens a cursor in `txn`, positions it at the first record and returns the value it points to. */
-void position_first(MDBX_txn *txn, cursor_guard &cursor, MDBX_val *held) {
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, main_dbi(txn), &cursor.cursor));
+/* Binds `cursor`, which its constructor has created, to `txn`, positions it at the first record and returns
+ * the value it points to. */
+void position_first(mdbx::txn_managed &txn, mdbx::cursor_managed &cursor, MDBX_val *held) {
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_bind(txn.handle(), cursor.handle(), main_dbi(txn.handle())));
   MDBX_val key;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.cursor, &key, held, MDBX_FIRST));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &key, held, MDBX_FIRST));
   ASSERT_EQ(sizeof(kValue), held->iov_len);
 }
 
 /* Raises the upper bound while `txn` holds the cursor and the value read through it. The mapping must stay where it
  * is, and both must remain usable afterwards. */
-void resize_under_live_txn(MDBX_env *env, MDBX_txn *txn, cursor_guard &cursor, const MDBX_val &held, bool park) {
+void resize_under_live_txn(MDBX_env *env, MDBX_txn *txn, MDBX_cursor *cursor, const MDBX_val &held, bool park) {
   const block_after_mapping block(env);
   void *base = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env, &base, nullptr, nullptr));
@@ -178,7 +173,7 @@ void resize_under_live_txn(MDBX_env *env, MDBX_txn *txn, cursor_guard &cursor, c
   ASSERT_EQ(base, base_after) << "the mapping moved under a live transaction";
   EXPECT_EQ(0, std::memcmp(held.iov_base, kValue, sizeof(kValue)));
   MDBX_val key, value;
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.cursor, &key, &value, MDBX_NEXT));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &key, &value, MDBX_NEXT));
 }
 
 /* Without live transactions the resize may move the mapping again: a stale reader slot must not veto it. */
@@ -194,20 +189,17 @@ void resize_without_txn(MDBX_env *env) {
 }
 
 void resize_under_read_txn(const char *path, bool park) {
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_NO_FATAL_FAILURE(open_env(path, kUpper, &env));
+  mdbx::env_managed env;
+  ASSERT_NO_FATAL_FAILURE(open_env(path, kUpper, env));
   ASSERT_NO_FATAL_FAILURE(seed(env));
   {
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard txn_owner(&txn);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
-    cursor_guard cursor;
+    mdbx::txn_managed txn = env.start_read();
+    mdbx::cursor_managed cursor;
     MDBX_val held;
     ASSERT_NO_FATAL_FAILURE(position_first(txn, cursor, &held));
-    ASSERT_NO_FATAL_FAILURE(resize_under_live_txn(env, txn, cursor, held, park));
+    ASSERT_NO_FATAL_FAILURE(resize_under_live_txn(env.handle(), txn.handle(), cursor.handle(), held, park));
   }
-  ASSERT_NO_FATAL_FAILURE(resize_without_txn(env));
+  ASSERT_NO_FATAL_FAILURE(resize_without_txn(env.handle()));
 }
 
 MDBX_envinfo measure_env(MDBX_env *env) {
@@ -255,27 +247,23 @@ TEST(geometry_mapping_gh0315, geometry_keeps_mapping_of_parked_read_txn) {
 TEST(geometry_mapping_gh0315, geometry_keeps_mapping_of_write_txn_in_calling_thread) {
   const env_files_guard guard({"issue315-write.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_NO_FATAL_FAILURE(open_env("issue315-write.mdbx", kUpper, &env));
+  mdbx::env_managed env;
+  ASSERT_NO_FATAL_FAILURE(open_env("issue315-write.mdbx", kUpper, env));
   ASSERT_NO_FATAL_FAILURE(seed(env));
   {
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard txn_owner(&txn);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     {
-      cursor_guard cursor;
+      mdbx::cursor_managed cursor;
       MDBX_val held;
       ASSERT_NO_FATAL_FAILURE(position_first(txn, cursor, &held));
-      ASSERT_NO_FATAL_FAILURE(resize_under_live_txn(env, txn, cursor, held, false));
+      ASSERT_NO_FATAL_FAILURE(resize_under_live_txn(env.handle(), txn.handle(), cursor.handle(), held, false));
     }
     /* the write transaction stays usable */
     MDBX_val k = {const_cast<char *>("after"), 5}, v = {const_cast<char *>(kValue), sizeof(kValue)};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, main_dbi(txn), &k, &v, MDBX_UPSERT));
-    txn_owner.release();
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main_dbi(txn.handle()), &k, &v, MDBX_UPSERT));
+    ASSERT_NO_THROW(txn.commit());
   }
-  ASSERT_NO_FATAL_FAILURE(resize_without_txn(env));
+  ASSERT_NO_FATAL_FAILURE(resize_without_txn(env.handle()));
 }
 
 /* Checks the shrink chain end-to-end: a committing transaction must truncate the oversized datafile down to
@@ -283,48 +271,40 @@ TEST(geometry_mapping_gh0315, geometry_keeps_mapping_of_write_txn_in_calling_thr
 TEST(geometry_mapping_gh0315, commit_shrinks_file) {
   const env_files_guard guard({"issue315-shrink.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_NO_FATAL_FAILURE(open_env_fine("issue315-shrink.mdbx", kUpper, &env));
-  const MDBX_envinfo grown = measure_env(env);
+  mdbx::env_managed env;
+  ASSERT_NO_FATAL_FAILURE(open_env_fine("issue315-shrink.mdbx", kUpper, env));
+  const MDBX_envinfo grown = measure_env(env.handle());
   ASSERT_GT(uint64_t(grown.mi_dxb_fsize), uint64_t(kUpper) * 3 / 4) << "the datafile was not created oversized";
   void *base = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env, &base, nullptr, nullptr));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env.handle(), &base, nullptr, nullptr));
   {
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard txn_owner(&txn);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     MDBX_val k = {const_cast<char *>("kept"), 4}, v = {const_cast<char *>(kValue), sizeof(kValue)};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, main_dbi(txn), &k, &v, MDBX_UPSERT));
-    txn_owner.release();
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main_dbi(txn.handle()), &k, &v, MDBX_UPSERT));
+    ASSERT_NO_THROW(txn.commit());
   }
-  const MDBX_envinfo shrunk = measure_env(env);
+  const MDBX_envinfo shrunk = measure_env(env.handle());
   EXPECT_LT(uint64_t(shrunk.mi_dxb_fsize), uint64_t(grown.mi_dxb_fsize) - 8 * kMiB)
       << "the committing transaction did not truncate the datafile";
   void *base_after = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env, &base_after, nullptr, nullptr));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env.handle(), &base_after, nullptr, nullptr));
   EXPECT_EQ(base, base_after) << "the shrink moved the mapping base";
   const MDBX_val key = {const_cast<char *>("kept"), 4};
   MDBX_val value;
   {
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard txn_owner(&txn);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn, main_dbi(txn), &key, &value));
+    mdbx::txn_managed txn = env.start_read();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), main_dbi(txn.handle()), &key, &value));
     EXPECT_EQ(sizeof(kValue), value.iov_len);
     EXPECT_EQ(0, std::memcmp(value.iov_base, kValue, sizeof(kValue)));
   }
   {
     /* the environment reopens consistently over the truncated file */
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
-    env = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, "issue315-shrink.mdbx", kOpenFlags, 0644));
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard txn_owner(&txn);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn, main_dbi(txn), &key, &value));
+    /* the database carries the geometry open_env_fine() created it with and nothing changed it since, so
+     * the same helper passes that geometry again (the C form of this reopen passed none) */
+    ASSERT_NO_THROW(env.close());
+    ASSERT_NO_FATAL_FAILURE(open_env_fine("issue315-shrink.mdbx", kUpper, env));
+    mdbx::txn_managed txn = env.start_read();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), main_dbi(txn.handle()), &key, &value));
     EXPECT_EQ(sizeof(kValue), value.iov_len);
     EXPECT_EQ(0, std::memcmp(value.iov_base, kValue, sizeof(kValue)));
   }
@@ -336,46 +316,36 @@ TEST(geometry_mapping_gh0315, commit_shrinks_file) {
 TEST(geometry_mapping_gh0315, commit_shrink_with_parked_reader) {
   const env_files_guard guard({"issue315-shrink-parked.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_NO_FATAL_FAILURE(open_env_fine("issue315-shrink-parked.mdbx", kUpper, &env));
-  const MDBX_envinfo grown = measure_env(env);
+  mdbx::env_managed env;
+  ASSERT_NO_FATAL_FAILURE(open_env_fine("issue315-shrink-parked.mdbx", kUpper, env));
+  const MDBX_envinfo grown = measure_env(env.handle());
   ASSERT_GT(uint64_t(grown.mi_dxb_fsize), uint64_t(kUpper) * 3 / 4) << "the datafile was not created oversized";
   {
-    MDBX_txn *reader = nullptr;
-    txn_handle_guard reader_owner(&reader);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &reader));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_park(reader, false));
+    mdbx::txn_managed reader = env.start_read();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_park(reader.handle(), false));
     {
-      MDBX_txn *txn = nullptr;
-      txn_handle_guard txn_owner(&txn);
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+      mdbx::txn_managed txn = env.start_write();
       MDBX_val k = {const_cast<char *>("kept"), 4}, v = {const_cast<char *>(kValue), sizeof(kValue)};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, main_dbi(txn), &k, &v, MDBX_UPSERT));
-      txn_owner.release();
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main_dbi(txn.handle()), &k, &v, MDBX_UPSERT));
+      ASSERT_NO_THROW(txn.commit());
     }
 #if !defined(_WIN32)
-    EXPECT_TRUE(measure_env(env).mi_dxb_fsize < grown.mi_dxb_fsize - 8 * kMiB)
+    EXPECT_TRUE(measure_env(env.handle()).mi_dxb_fsize < grown.mi_dxb_fsize - 8 * kMiB)
         << "a parked reader must not block the in-place shrink";
 #endif
     /* the reader either survives, or is ousted/reset as a GC laggard by design */
-    const int unpark_rc = mdbx_txn_unpark(reader, false);
+    const int unpark_rc = mdbx_txn_unpark(reader.handle(), false);
     ASSERT_TRUE(unpark_rc == MDBX_SUCCESS || unpark_rc == MDBX_OUSTED) << unpark_rc;
-    reader_owner.release();
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_abort(reader));
+    ASSERT_NO_THROW(reader.abort());
   }
   /* on Windows the attempt was deferred until the reader released the remap-lock: a later commit completes it */
   {
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard txn_owner(&txn);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     MDBX_val k = {const_cast<char *>("touch"), 5}, v = {const_cast<char *>(kValue), sizeof(kValue)};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, main_dbi(txn), &k, &v, MDBX_UPSERT));
-    txn_owner.release();
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main_dbi(txn.handle()), &k, &v, MDBX_UPSERT));
+    ASSERT_NO_THROW(txn.commit());
   }
-  EXPECT_LT(uint64_t(measure_env(env).mi_dxb_fsize), uint64_t(grown.mi_dxb_fsize) - 8 * kMiB)
+  EXPECT_LT(uint64_t(measure_env(env.handle()).mi_dxb_fsize), uint64_t(grown.mi_dxb_fsize) - 8 * kMiB)
       << "the shrink did not settle";
 }
 
@@ -387,36 +357,33 @@ TEST(geometry_mapping_gh0315, DISABLED_grow_database) {
     GTEST_SKIP() << "runs only as the child process of warmup_stays_within_mapping";
     return;
   }
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kGrowPath, kOpenFlags, 0644));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 4 * kUpper, -1, -1, -1));
+  /* the database was created by the parent through open_env() and nothing changed it before this open, so
+   * the same helper passes that geometry here (the C form of this open passed none); the open shares the
+   * parent's lock, so the database's own geometry is taken in any case */
+  mdbx::env_managed env;
+  ASSERT_NO_FATAL_FAILURE(open_env(kGrowPath, kUpper, env));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env.handle(), -1, -1, 4 * kUpper, -1, -1, -1));
   MDBX_envinfo info;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &info, sizeof(info)));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof(info)));
   /* sized in pages: the element size, not the count, absorbs the page size */
   const std::vector<char> value(size_t(info.mi_dxb_pagesize) * 4, 'g');
   const int count = int(kUpper * 3 / 2 / intptr_t(value.size()));
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_owner(&txn);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  const MDBX_dbi dbi = main_dbi(txn);
+  mdbx::txn_managed txn = env.start_write();
+  const MDBX_dbi dbi = main_dbi(txn.handle());
   for (int i = 0; i < count; ++i) {
     char key[16];
     const int n = std::snprintf(key, sizeof(key), "g%08d", i);
     MDBX_val k = {key, size_t(n)}, v = {const_cast<char *>(value.data()), value.size()};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT));
   }
-  txn_owner.release();
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  ASSERT_NO_THROW(txn.commit());
 }
 
 TEST(geometry_mapping_gh0315, warmup_stays_within_mapping) {
   const env_files_guard guard({kGrowPath});
   MDBX_TST_TIMEOUT_SKIP();
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_NO_FATAL_FAILURE(open_env(kGrowPath, kUpper, &env));
+  mdbx::env_managed env;
+  ASSERT_NO_FATAL_FAILURE(open_env(kGrowPath, kUpper, env));
   ASSERT_NO_FATAL_FAILURE(seed(env));
 
   /* CTest passes the path of this executable, since executable_dir() falls back to "." where /proc/self/exe is
@@ -436,14 +403,14 @@ TEST(geometry_mapping_gh0315, warmup_stays_within_mapping) {
   }
 
   MDBX_envinfo info;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &info, sizeof(info)));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof(info)));
   ASSERT_GT((info.mi_last_pgno + 1) * info.mi_dxb_pagesize, info.mi_mapsize)
       << "the database did not grow past the mapping of this process";
-  const block_after_mapping block(env);
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_warmup(env, nullptr, MDBX_warmup_force, 0));
+  const block_after_mapping block(env.handle());
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_warmup(env.handle(), nullptr, MDBX_warmup_force, 0));
   /* the readahead edge set before touching the pages must lie within the mapping, so the test does not depend on
    * the touch past the mapping to fault */
   size_t current = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env, nullptr, nullptr, &current));
-  EXPECT_LE(mdbx_tst_env_readahead_bytes(env), uint64_t(current));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env.handle(), nullptr, nullptr, &current));
+  EXPECT_LE(mdbx_tst_env_readahead_bytes(env.handle()), uint64_t(current));
 }

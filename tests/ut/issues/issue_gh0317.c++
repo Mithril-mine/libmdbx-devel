@@ -31,9 +31,11 @@
 // POSIX-only: the cases use fork(), file permissions and alarm() to bound a hung open. Every case fails
 // within a bounded time on the unfixed code, so a regression fails the test instead of hanging the CI cell.
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include <cerrno>
@@ -69,22 +71,21 @@ constexpr int kOpenIterations = 3000;
   } while (0)
 
 void make_db(const char *path) {
-  MDBX_env *env = nullptr;
-  MUST_SILENT(mdbx_env_create(&env));
-  MUST_SILENT(mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644));
-  MDBX_txn *txn = nullptr;
-  MUST_SILENT(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  MUST_SILENT(mdbx_dbi_open(txn, nullptr, MDBX_db_flags_t(0), &dbi));
+  MUST_SILENT(mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi));
   MDBX_val key = {const_cast<char *>("key"), 3}, value = {const_cast<char *>("value"), 5};
-  MUST_SILENT(mdbx_put(txn, dbi, &key, &value, MDBX_UPSERT));
-  MUST_SILENT(mdbx_txn_commit(txn));
-  MUST_SILENT(mdbx_env_close(env));
+  MUST_SILENT(mdbx_put(txn.handle(), dbi, &key, &value, MDBX_UPSERT));
+  ASSERT_NO_THROW(txn.commit());
+  ASSERT_NO_THROW(env.close());
 }
 
 /* A child that keeps the environment open in the without-lck mode (MDBX_RDONLY|MDBX_EXCLUSIVE on read-only
  * files), i.e. holds the data file exclusively while nobody holds the lock file. */
 [[noreturn]] void without_lck_holder(int ack_fd, int go_fd) {
+  /* a forked child: nothing may throw across _exit(), the env stays on the C calls */
   MDBX_env *env = nullptr;
   MUST_SILENT(mdbx_env_create(&env));
   const int rc = mdbx_env_open(env, kDbPath, MDBX_env_flags_t(MDBX_NOSUBDIR | MDBX_RDONLY | MDBX_EXCLUSIVE), 0);
@@ -102,6 +103,7 @@ void make_db(const char *path) {
  * BUSY wait alone becomes minutes under the memcheck sweep's slowdown). */
 [[noreturn]] void bounded_opener(int expected_rc) {
   alarm(mdbx_tst_running_on_valgrind() ? 15 * 42 : 15);
+  /* a forked child: nothing may throw across _exit(), the env stays on the C calls */
   MDBX_env *env = nullptr;
   MUST_SILENT(mdbx_env_create(&env));
   const int rc = mdbx_env_open(env, kDbPath, MDBX_NOSUBDIR, 0644);
@@ -112,6 +114,7 @@ void make_db(const char *path) {
 std::atomic<int> g_done[2];
 const char *g_junk_path = nullptr;
 
+/* a thread function: nothing may throw out of it, the env stays on the C calls */
 void opener_thread(const int n) {
   for (int i = 0; i < kOpenIterations; ++i) {
     MDBX_env *env = nullptr;
@@ -369,6 +372,7 @@ TEST(env_open_contention_gh0317, accede_writer_is_not_readonly) {
   if (reader == 0) {
     ::close(go[1]);
     ::close(ack[0]);
+    /* a forked child: nothing may throw across _exit(), the env stays on the C calls */
     MDBX_env *env = nullptr;
     MUST_SILENT(mdbx_env_create(&env));
     MUST_SILENT(mdbx_env_open(env, kDbPath, MDBX_env_flags_t(MDBX_NOSUBDIR | MDBX_RDONLY | MDBX_NORDAHEAD), 0));
@@ -384,17 +388,13 @@ TEST(env_open_contention_gh0317, accede_writer_is_not_readonly) {
   char b;
   ASSERT_EQ(1, read(ack[0], &b, 1)) << "the reader failed to start";
 
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDbPath, MDBX_env_flags_t(MDBX_NOSUBDIR | MDBX_ACCEDE), 0644));
+  mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), true);
   unsigned flags = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_get_flags(env, &flags));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_get_flags(env.handle(), &flags));
   EXPECT_EQ(0u, flags & unsigned(MDBX_RDONLY)) << "the ACCEDE writer inherited MDBX_RDONLY from the first opener";
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_owner(&txn);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn))
-      << "the ACCEDE writer cannot start a write transaction";
+  mdbx::txn_managed txn;
+  ASSERT_NO_THROW(txn = env.start_write()) << "the ACCEDE writer cannot start a write transaction";
 
   ASSERT_EQ(1, write(go[1], "g", 1));
   ::close(go[1]);
@@ -410,28 +410,22 @@ TEST(env_open_contention_gh0317, sibling_open_refused_preserves_holder) {
   const env_files_guard guard({kDbPath});
   MDBX_TST_TIMEOUT_SKIP();
   make_db(kDbPath);
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDbPath, MDBX_env_flags_t(MDBX_NOSUBDIR), 0644));
+  mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
   {
-    MDBX_env *dup = nullptr;
-    env_handle_guard dup_owner(&dup);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&dup));
-    ASSERT_EQ(MDBX_BUSY, mdbx_env_open(dup, kDbPath, MDBX_env_flags_t(MDBX_NOSUBDIR), 0644));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(dup));
-    /* the dup_handle_guard still owns the handle: clear it after the close,
-     * or the guard would close the dangling pointer once again (UAF) */
-    dup = nullptr;
+    mdbx::env_managed dup;
+    const auto open_dup = [&] {
+      dup = mdbx::env_managed(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                              mdbx::operate_parameters().write_file_io(), false);
+    };
+    ASSERT_EQ(MDBX_BUSY, mdbx_tst_rc_of(open_dup));
+    /* the refused open leaves `dup` empty: the constructor closes the created handle on the way out */
   }
   /* the holder survived the refusal and remains usable */
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_owner(&txn);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  mdbx::txn_managed txn = env.start_write();
   MDBX_val k = {const_cast<char *>("kept"), 4}, v = {const_cast<char *>(kValue), sizeof(kValue)};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, 1, &k, &v, MDBX_UPSERT));
-  txn_owner.release();
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), 1, &k, &v, MDBX_UPSERT));
+  ASSERT_NO_THROW(txn.commit());
 }
 
 /* Without-lck readers coexist: a without-lck (e.g. on a read-only or inaccessible lock file) reader
@@ -453,37 +447,32 @@ TEST(env_open_contention_gh0317, lckless_readers_coexist) {
   ASSERT_EQ(0, ::chmod(lck_path, 0444));
 
   /* the first reader runs in the without-lck mode */
-  MDBX_env *first = nullptr;
-  env_handle_guard first_owner(&first);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&first));
-  EXPECT_EQ(MDBX_SUCCESS,
-            mdbx_env_open(first, kDbPath, MDBX_env_flags_t(MDBX_NOSUBDIR | MDBX_RDONLY | MDBX_EXCLUSIVE), 0))
-      << "the without-lck reader failed to open";
+  mdbx::env_managed first;
+  const auto open_lckless = [&] {
+    first = mdbx::env_managed(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0),
+                              mdbx::operate_parameters().readonly().exclusive(), false);
+  };
+  EXPECT_NO_THROW(open_lckless()) << "the without-lck reader failed to open";
   ASSERT_EQ(0, ::chmod(lck_path, 0644));
   {
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard txn_owner(&txn);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(first, nullptr, MDBX_TXN_RDONLY, &txn));
+    mdbx::txn_managed txn = first.start_read();
     MDBX_val key = {const_cast<char *>("key"), 3}, value;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn, 1, &key, &value));
-    txn_owner.release();
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_abort(txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), 1, &key, &value));
+    ASSERT_NO_THROW(txn.abort());
   }
 
   /* the second reader gets the lock file, but must not be refused by the without-lck sibling */
-  MDBX_env *second = nullptr;
-  env_handle_guard second_owner(&second);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&second));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_open(second, kDbPath, MDBX_env_flags_t(MDBX_NOSUBDIR | MDBX_RDONLY), 0))
-      << "a reader was refused by a without-lck sibling";
+  mdbx::env_managed second;
+  const auto open_second = [&] {
+    second = mdbx::env_managed(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0),
+                               mdbx::operate_parameters().readonly(), false);
+  };
+  EXPECT_NO_THROW(open_second()) << "a reader was refused by a without-lck sibling";
   {
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard txn_owner(&txn);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(second, nullptr, MDBX_TXN_RDONLY, &txn));
+    mdbx::txn_managed txn = second.start_read();
     MDBX_val key = {const_cast<char *>("key"), 3}, value;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn, 1, &key, &value));
-    txn_owner.release();
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_abort(txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), 1, &key, &value));
+    ASSERT_NO_THROW(txn.abort());
   }
   ASSERT_EQ(0, ::chmod(lck_path, 0644));
 }
@@ -498,30 +487,22 @@ TEST(env_open_contention_gh0317, exclusive_refused_against_lckless_sibling) {
   std::snprintf(lck_path, sizeof(lck_path), "%s-lck", kDbPath);
   ASSERT_EQ(0, ::chmod(lck_path, 0444));
 
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS,
-            mdbx_env_open(env, kDbPath, MDBX_env_flags_t(MDBX_NOSUBDIR | MDBX_RDONLY | MDBX_EXCLUSIVE), 0));
+  mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0),
+                        mdbx::operate_parameters().readonly().exclusive(), false);
   {
-    MDBX_env *dup = nullptr;
-    env_handle_guard dup_owner(&dup);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&dup));
-    ASSERT_EQ(MDBX_BUSY, mdbx_env_open(dup, kDbPath, MDBX_env_flags_t(MDBX_NOSUBDIR | MDBX_RDONLY | MDBX_EXCLUSIVE), 0))
-        << "an exclusive opener must be refused by the without-lck sibling";
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(dup));
-    /* the dup_handle_guard still owns the handle: clear it after the close,
-     * or the guard would close the dangling pointer once again (UAF) */
-    dup = nullptr;
+    mdbx::env_managed dup;
+    const auto open_dup = [&] {
+      dup = mdbx::env_managed(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0),
+                              mdbx::operate_parameters().readonly().exclusive(), false);
+    };
+    ASSERT_EQ(MDBX_BUSY, mdbx_tst_rc_of(open_dup)) << "an exclusive opener must be refused by the without-lck sibling";
+    /* the refused open leaves `dup` empty: the constructor closes the created handle on the way out */
   }
   /* the holder survived the refusal and remains usable */
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_owner(&txn);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+  mdbx::txn_managed txn = env.start_read();
   MDBX_val key = {const_cast<char *>("key"), 3}, value;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn, 1, &key, &value));
-  txn_owner.release();
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_abort(txn));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), 1, &key, &value));
+  ASSERT_NO_THROW(txn.abort());
   ASSERT_EQ(0, ::chmod(lck_path, 0644));
 }
 
@@ -533,27 +514,20 @@ TEST(env_open_contention_gh0317, same_dxb_another_lck_refused) {
   MDBX_TST_TIMEOUT_SKIP();
   make_db(kDbPath);
   ASSERT_EQ(0, ::link(kDbPath, copy_path)) << "hardlink: " << strerror(errno);
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kDbPath, MDBX_env_flags_t(MDBX_NOSUBDIR), 0644));
+  mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
   {
-    MDBX_env *dup = nullptr;
-    env_handle_guard dup_owner(&dup);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&dup));
-    ASSERT_EQ(MDBX_BUSY, mdbx_env_open(dup, copy_path, MDBX_env_flags_t(MDBX_NOSUBDIR), 0644))
-        << "the same datafile via another pathname must be refused";
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(dup));
-    /* the dup_handle_guard still owns the handle: clear it after the close,
-     * or the guard would close the dangling pointer once again (UAF) */
-    dup = nullptr;
+    mdbx::env_managed dup;
+    const auto open_dup = [&] {
+      dup = mdbx::env_managed(copy_path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                              mdbx::operate_parameters().write_file_io(), false);
+    };
+    ASSERT_EQ(MDBX_BUSY, mdbx_tst_rc_of(open_dup)) << "the same datafile via another pathname must be refused";
+    /* the refused open leaves `dup` empty: the constructor closes the created handle on the way out */
   }
   /* the holder survived and remains usable */
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_owner(&txn);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+  mdbx::txn_managed txn = env.start_read();
   MDBX_val key = {const_cast<char *>("key"), 3}, value;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn, 1, &key, &value));
-  txn_owner.release();
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_abort(txn));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), 1, &key, &value));
+  ASSERT_NO_THROW(txn.abort());
 }

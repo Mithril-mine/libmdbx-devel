@@ -45,8 +45,10 @@
 // needs about 130 cycles. Every cycle moves pages closer to the beginning, so every one of them makes progress: the
 // call must go on to its goal, and the stall detection must not stop it on the way.
 
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -126,58 +128,54 @@ bool ok(int rc) {
   return rc == MDBX_SUCCESS;
 }
 
-/* Commits a transaction of the guard's scope. The guard gives the handle away right before the commit, since the
- * commit ends the transaction both ways: it frees the handle on success and aborts it on failure. */
-bool commit(MDBX_txn *txn, txn_handle_guard &owner) {
-  owner.release();
-  return ok(mdbx_txn_commit(txn));
+/* Commits a transaction of the caller's scope. */
+bool commit(mdbx::txn_managed &txn) {
+  return ok(mdbx_tst_rc_of([&] { txn.commit(); }));
 }
 
 /* The environment of the stochastic test on the database `path`: the smallest pages and the mode of the test. */
-MDBX_env *open_environment(const char *path) {
-  MDBX_env *env = nullptr;
-  if (mdbx_env_create(&env) != MDBX_SUCCESS)
-    return nullptr;
-  mdbx_env_set_maxdbs(env, 8);
-  mdbx_env_set_maxreaders(env, 42);
+/* A failed create/set/open throws and so fails the test. */
+mdbx::env_managed open_environment(const char *path) {
   /* The sequences need a few hundred kilobytes. The upper limit is kept far below the limit of the mapping, which
    * under the sanitizers is bounded by the memory of the machine: a larger one is refused there. */
   const intptr_t upper = static_cast<intptr_t>(64) << 20;
-  const MDBX_env_flags_t mode =
-      MDBX_UTTERLY_NOSYNC | MDBX_NOSUBDIR | MDBX_NOSTICKYTHREADS | MDBX_LIFORECLAIM | MDBX_ACCEDE;
-  if (mdbx_env_set_geometry(env, -1, -1, upper, -1, -1, mdbx_limits_pgsize_min()) != MDBX_SUCCESS ||
-      mdbx_env_open(env, path, mode, 0644) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return nullptr;
-  }
-  return env;
+  return mdbx::env_managed(path,
+                           mdbx::env_managed::create_parameters()
+                               .set_geometry(mdbx::geometry(-1, -1, upper, -1, -1, mdbx_limits_pgsize_min()))
+                               .set_file_mode_bits(0644),
+                           mdbx::operate_parameters()
+                               .set_max_maps(8)
+                               .set_max_readers(42)
+                               .write_file_io()
+                               .whole_fragile()
+                               .no_sticky_threads()
+                               .lifo(),
+                           true);
 }
 
 /* The table of the tests in a fresh database. */
-bool open_table(MDBX_env *env, MDBX_dbi *dbi) {
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard owner(&txn);
-  if (!ok(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn)))
+bool open_table(mdbx::env_managed &env, MDBX_dbi *dbi) {
+  mdbx::txn_managed txn;
+  if (!ok(mdbx_tst_rc_of([&] { txn = env.start_write(); })))
     return false;
-  if (!ok(mdbx_dbi_open(txn, kTable, MDBX_CREATE, dbi)))
+  if (!ok(mdbx_dbi_open(txn.handle(), kTable, MDBX_CREATE, dbi)))
     return false;
-  return commit(txn, owner);
+  return commit(txn);
 }
 
 /* The number of the records of the table. */
-bool count_records(MDBX_env *env, MDBX_dbi dbi, size_t *count) {
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard owner(&txn);
-  if (!ok(mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn)))
+bool count_records(mdbx::env_managed &env, MDBX_dbi dbi, size_t *count) {
+  mdbx::txn_managed txn;
+  if (!ok(mdbx_tst_rc_of([&] { txn = env.start_read(); })))
     return false;
   MDBX_stat stat;
   memset(&stat, 0, sizeof(stat));
-  const bool stated = ok(mdbx_dbi_stat(txn, dbi, &stat, sizeof(stat)));
+  const bool stated = ok(mdbx_dbi_stat(txn.handle(), dbi, &stat, sizeof(stat)));
   *count = static_cast<size_t>(stat.ms_entries);
   return stated;
 }
 
-bool put(MDBX_env *env, MDBX_dbi dbi, uint64_t tag) {
+bool put(mdbx::env_managed &env, MDBX_dbi dbi, uint64_t tag) {
   record rec;
   rec.length = rnd_range(70, 100);
   const unsigned value_bytes = rnd_range(600, 1100);
@@ -191,25 +189,23 @@ bool put(MDBX_env *env, MDBX_dbi dbi, uint64_t tag) {
   for (unsigned j = 0; j < value_bytes; ++j)
     rec.value[j] = static_cast<char>(rnd());
 
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard owner(&txn);
-  if (!ok(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn)))
+  mdbx::txn_managed txn;
+  if (!ok(mdbx_tst_rc_of([&] { txn = env.start_write(); })))
     return false;
   MDBX_val k = {rec.key, rec.length}, v = {rec.value.data(), rec.value.size()};
-  if (!ok(mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT)) || !commit(txn, owner))
+  if (!ok(mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT)) || !commit(txn))
     return false;
   records.push_back(std::move(rec));
   return true;
 }
 
-bool del(MDBX_env *env, MDBX_dbi dbi) {
+bool del(mdbx::env_managed &env, MDBX_dbi dbi) {
   const size_t index = rnd() % records.size();
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard owner(&txn);
-  if (!ok(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn)))
+  mdbx::txn_managed txn;
+  if (!ok(mdbx_tst_rc_of([&] { txn = env.start_write(); })))
     return false;
   MDBX_val k = {records[index].key, records[index].length};
-  if (!ok(mdbx_del(txn, dbi, &k, nullptr)) || !commit(txn, owner))
+  if (!ok(mdbx_del(txn.handle(), dbi, &k, nullptr)) || !commit(txn))
     return false;
   records[index] = std::move(records.back());
   records.pop_back();
@@ -219,7 +215,7 @@ bool del(MDBX_env *env, MDBX_dbi dbi) {
 /* The first transactions of the sequence of the jitter testcase from its seed, with a defragmentation after every
  * second one. Gives whether every step went well; the answer about the defragmentations is in the counters of the
  * callback. */
-bool run_sequence(MDBX_env *env, MDBX_dbi dbi, defrag_way way) {
+bool run_sequence(mdbx::env_managed &env, MDBX_dbi dbi, defrag_way way) {
   rng_state = kSeed * 0x9E3779B97F4A7C15ull + 0x123456789ABCDEFull;
   const unsigned tables = rnd_range(1, 4);
   /* The seed gives one table: the test has no use for the others. */
@@ -245,7 +241,7 @@ bool run_sequence(MDBX_env *env, MDBX_dbi dbi, defrag_way way) {
     if (!done)
       return false;
     if (step & 1) {
-      const int rc = defrag(env, way);
+      const int rc = defrag(env.handle(), way);
       if (stopped_by_the_test) {
         ADD_FAILURE() << "step " << step << ": the defragmentation went beyond " << kCycleLimit << " cycles";
         return false;
@@ -258,18 +254,17 @@ bool run_sequence(MDBX_env *env, MDBX_dbi dbi, defrag_way way) {
 }
 
 /* Every record of the table is read back and compared with what was put. */
-bool verify_records(MDBX_env *env, MDBX_dbi dbi) {
+bool verify_records(mdbx::env_managed &env, MDBX_dbi dbi) {
   size_t count = 0;
   if (!count_records(env, dbi, &count))
     return false;
   EXPECT_EQ(records.size(), count);
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard owner(&txn);
-  if (!ok(mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn)))
+  mdbx::txn_managed txn;
+  if (!ok(mdbx_tst_rc_of([&] { txn = env.start_read(); })))
     return false;
   for (record &rec : records) {
     MDBX_val k = {rec.key, rec.length}, v;
-    const int rc = mdbx_get(txn, dbi, &k, &v);
+    const int rc = mdbx_get(txn.handle(), dbi, &k, &v);
     EXPECT_EQ(MDBX_SUCCESS, rc) << mdbx_strerror(rc);
     if (rc == MDBX_SUCCESS) {
       EXPECT_EQ(rec.value.size(), v.iov_len);
@@ -287,9 +282,8 @@ TEST(defrag_no_progress_gh0614, defragmentation_does_not_repeat_its_cycles) {
   const env_files_guard guard({kPath});
   MDBX_TST_TIMEOUT_SKIP();
 
-  MDBX_env *env = open_environment(kPath);
-  env_handle_guard env_owner(&env);
-  ASSERT_NE(nullptr, env);
+  mdbx::env_managed env = open_environment(kPath);
+  ASSERT_NE(nullptr, env.handle());
   MDBX_dbi dbi;
   ASSERT_TRUE(open_table(env, &dbi));
 
@@ -304,9 +298,8 @@ TEST(defrag_no_progress_gh0614, defragmentation_under_a_time_limit_does_not_repe
 
   /* The oscillation of the sequence used to go on until the limit of time, cycle by cycle, although the batch was
    * left to the library. */
-  MDBX_env *env = open_environment(kPath);
-  env_handle_guard env_owner(&env);
-  ASSERT_NE(nullptr, env);
+  mdbx::env_managed env = open_environment(kPath);
+  ASSERT_NE(nullptr, env.handle());
   MDBX_dbi dbi;
   ASSERT_TRUE(open_table(env, &dbi));
 
@@ -320,32 +313,29 @@ TEST(defrag_no_progress_gh0614, hundreds_of_cycles_in_one_call) {
   const env_files_guard guard({kPath});
   MDBX_TST_TIMEOUT_SKIP();
 
-  MDBX_env *env = open_environment(kPath);
-  env_handle_guard env_owner(&env);
-  ASSERT_NE(nullptr, env);
+  mdbx::env_managed env = open_environment(kPath);
+  ASSERT_NE(nullptr, env.handle());
   MDBX_dbi dbi;
   ASSERT_TRUE(open_table(env, &dbi));
 
   /* A record of half a page: one record to a page. Every second one is deleted. */
   MDBX_envinfo info;
   memset(&info, 0, sizeof(info));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &info, sizeof(info)));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof(info)));
   const std::string value(info.mi_dxb_pagesize / 2, 'v');
   {
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard owner(&txn);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     for (uint32_t i = 0; i < kSpacedRecords; ++i) {
       MDBX_val k = {&i, sizeof(i)}, v = {const_cast<char *>(value.data()), value.size()};
-      if (!ok(mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT)))
+      if (!ok(mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT)))
         return;
     }
     for (uint32_t i = 0; i < kSpacedRecords; i += 2) {
       MDBX_val k = {&i, sizeof(i)};
-      if (!ok(mdbx_del(txn, dbi, &k, nullptr)))
+      if (!ok(mdbx_del(txn.handle(), dbi, &k, nullptr)))
         return;
     }
-    if (!commit(txn, owner))
+    if (!commit(txn))
       return;
   }
 
@@ -354,7 +344,7 @@ TEST(defrag_no_progress_gh0614, hundreds_of_cycles_in_one_call) {
   stopped_by_the_test = false;
   MDBX_defrag_result_t result;
   memset(&result, 0, sizeof(result));
-  const int rc = mdbx_env_defrag(env, 0, 0, 0, 0, -1, 1, on_progress, nullptr, &result);
+  const int rc = mdbx_env_defrag(env.handle(), 0, 0, 0, 0, -1, 1, on_progress, nullptr, &result);
   EXPECT_TRUE(rc == MDBX_SUCCESS || rc == MDBX_RESULT_TRUE) << "rc " << rc << " (" << mdbx_strerror(rc) << ")";
   EXPECT_FALSE(stopped_by_the_test) << "the defragmentation went beyond " << kCycleLimit << " cycles";
   EXPECT_EQ(0u, result.stopping_reasons & MDBX_defrag_error);
@@ -366,13 +356,11 @@ TEST(defrag_no_progress_gh0614, hundreds_of_cycles_in_one_call) {
   size_t count = 0;
   ASSERT_TRUE(count_records(env, dbi, &count));
   EXPECT_EQ(kSpacedRecords / 2, static_cast<uint32_t>(count));
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard owner(&txn);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+  mdbx::txn_managed txn = env.start_read();
   for (uint32_t i = 1; i < kSpacedRecords; i += 2) {
     uint32_t key = i;
     MDBX_val k = {&key, sizeof(key)}, v;
-    const int got = mdbx_get(txn, dbi, &k, &v);
+    const int got = mdbx_get(txn.handle(), dbi, &k, &v);
     EXPECT_EQ(MDBX_SUCCESS, got) << mdbx_strerror(got);
     if (got == MDBX_SUCCESS) {
       EXPECT_EQ(value.size(), v.iov_len);

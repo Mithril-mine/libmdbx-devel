@@ -13,8 +13,10 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -130,45 +132,40 @@ MDBX_dbi main_dbi(MDBX_txn *txn) {
 }
 
 void create_database() {
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, kMiB, kUpper, kMiB, -1, -1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kPath, MDBX_NOSUBDIR | MDBX_SAFE_NOSYNC, 0644));
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_owner(&txn);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  const MDBX_dbi dbi = main_dbi(txn);
+  mdbx::env_managed env(kPath,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, kMiB, kUpper, kMiB, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
+  mdbx::txn_managed txn = env.start_write();
+  const MDBX_dbi dbi = main_dbi(txn.handle());
   for (int i = 0; i < kRecords; ++i) {
     char key[16];
     const int n = std::snprintf(key, sizeof(key), "k%08d", i);
     MDBX_val k = {key, size_t(n)}, v = {const_cast<char *>(kValue), sizeof(kValue)};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT));
   }
-  txn_owner.release();
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  ASSERT_NO_THROW(txn.commit());
 }
 
 /* Starts a read transaction; when it succeeds, reads every record, which touches the whole used part of the
  * database. Either way the recorded size must not exceed the mapping. */
-void read_all(MDBX_env *env) {
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_owner(&txn);
-  const int rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn);
+void read_all(mdbx::env_managed &env) {
+  mdbx::txn_managed txn;
+  const int rc = mdbx_tst_rc_of([&] { txn = env.start_read(); });
   ASSERT_TRUE(rc == MDBX_SUCCESS || rc == MDBX_UNABLE_EXTEND_MAPSIZE) << rc << " " << mdbx_strerror(rc);
   size_t limit = 0, current = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env, nullptr, &limit, &current));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env.handle(), nullptr, &limit, &current));
   ASSERT_LE(current, limit) << "the recorded size exceeds the mapping";
   if (rc != MDBX_SUCCESS)
     return;
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, main_dbi(txn), &cursor));
+  mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(main_dbi(txn.handle())));
   MDBX_val key, value;
   size_t count = 0;
-  for (int err = mdbx_cursor_get(cursor, &key, &value, MDBX_FIRST); err == MDBX_SUCCESS;
-       err = mdbx_cursor_get(cursor, &key, &value, MDBX_NEXT))
+  for (int err = mdbx_cursor_get(cursor.handle(), &key, &value, MDBX_FIRST); err == MDBX_SUCCESS;
+       err = mdbx_cursor_get(cursor.handle(), &key, &value, MDBX_NEXT))
     count += value.iov_len;
-  mdbx_cursor_close(cursor);
+  cursor.close();
   EXPECT_GT(count, size_t(0));
 }
 
@@ -182,28 +179,29 @@ TEST(mapsize_fail_ro_gh0334, DISABLED_grow_database) {
     GTEST_SKIP() << "runs only as the child process of read_only_size_stays_within_mapping";
     return;
   }
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kPath, MDBX_NOSUBDIR | MDBX_SAFE_NOSYNC, 0644));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 4 * kUpper, -1, -1, -1));
+  /* the database was created by create_database() with its geometry and nothing changed it before this
+   * open, so the same geometry is passed here (the C form of this open passed none; the open shares the
+   * parent's lock, so the database's own geometry is taken in any case) */
+  mdbx::env_managed env(kPath,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, kMiB, kUpper, kMiB, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env.handle(), -1, -1, 4 * kUpper, -1, -1, -1));
   MDBX_envinfo info;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &info, sizeof(info)));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof(info)));
   /* sized in pages: the element size, not the count, absorbs the page size */
   const std::vector<char> value(size_t(info.mi_dxb_pagesize) * 4, 'g');
   const int count = int(kUpper * 3 / 2 / intptr_t(value.size()));
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_owner(&txn);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  const MDBX_dbi dbi = main_dbi(txn);
+  mdbx::txn_managed txn = env.start_write();
+  const MDBX_dbi dbi = main_dbi(txn.handle());
   for (int i = 0; i < count; ++i) {
     char key[16];
     const int n = std::snprintf(key, sizeof(key), "g%08d", i);
     MDBX_val k = {key, size_t(n)}, v = {const_cast<char *>(value.data()), value.size()};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT));
   }
-  txn_owner.release();
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  ASSERT_NO_THROW(txn.commit());
 }
 
 TEST(mapsize_fail_ro_gh0334, read_only_size_stays_within_mapping) {
@@ -211,10 +209,14 @@ TEST(mapsize_fail_ro_gh0334, read_only_size_stays_within_mapping) {
   MDBX_TST_TIMEOUT_SKIP();
   ASSERT_NO_FATAL_FAILURE(create_database());
 
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kPath, MDBX_NOSUBDIR | MDBX_RDONLY, 0644));
+  /* the database carries the geometry create_database() gave it and nothing changed it at this open,
+   * so the same geometry is passed (the C form of this read-only open passed none; a read-only open
+   * takes the database's own geometry in any case) */
+  mdbx::env_managed env(kPath,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, kMiB, kUpper, kMiB, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().readonly(), false);
   ASSERT_NO_FATAL_FAILURE(read_all(env));
 
   /* CTest passes the path of this executable, since executable_dir() falls back to "." where /proc/self/exe is
@@ -234,11 +236,11 @@ TEST(mapsize_fail_ro_gh0334, read_only_size_stays_within_mapping) {
   }
 
   MDBX_envinfo info;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &info, sizeof(info)));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof(info)));
   ASSERT_GT((info.mi_last_pgno + 1) * info.mi_dxb_pagesize, info.mi_mapsize)
       << "the database did not grow past the read-only mapping";
 
-  const block_after_mapping block(env);
+  const block_after_mapping block(env.handle());
   ASSERT_NO_FATAL_FAILURE(read_all(env));
   ASSERT_NO_FATAL_FAILURE(read_all(env));
 }
