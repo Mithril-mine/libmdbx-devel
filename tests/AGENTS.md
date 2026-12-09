@@ -36,7 +36,8 @@
   restarted on EINTR (POSIX only).
 - `tests/support/thread-guard.h++` — the `mdbx_tst::thread_releaser` RAII
   helper of a test that starts a thread of its own: joins it on every exit
-  path.
+  path, and joins on request (`release_and_join()`) when the test reads the
+  threads' final state before leaving the scope.
 - [`tests/test-timeouts.cmake`](test-timeouts.cmake) — the per-test CTest
   `TIMEOUT` registry (see the "Test timeouts" section below).
 - `tests/ut/tools/cleanup-tool.c++` — `te_cleanup_tool`: FIXTURES_CLEANUP
@@ -661,7 +662,8 @@ it is extended and refactored as part of that work, not postponed.
   test is dropped by `mdbx_tst::drop_fd()`, the rest is closed on every exit
   path), `mdbx_tst::xwrite()`/`mdbx_tst::xread()` for the bytes through them
   (one call, restarted on EINTR), `mdbx_tst::thread_releaser` to join the
-  threads of a choreography on every exit path, and `mdbx_tst::child_guard`
+  threads of a choreography on every exit path (or on request, before
+  reading their final state), and `mdbx_tst::child_guard`
   to kill and reap a forked child when the test leaves before its normal
   exit.
 - **Runtime budget and timeouts** ([tests/support/timeout-skip.h++](support/timeout-skip.h++),
