@@ -14,6 +14,7 @@
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
 #include "../probe-ctl.h++"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
@@ -126,23 +127,20 @@ TEST(mapsize_fail_remap_gh0334, failed_remap_keeps_size_within_mapping) {
 #if defined(_WIN32)
   GTEST_SKIP() << "Windows has its own osal_mresize() without these syscalls";
 #else
-  MDBX_env *env = nullptr;
-  env_handle_guard env_owner(&env);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
   /* an explicit lower bound, since the default one is 4 MiB with 64 KiB pages and would block the shrink below */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, kMiB, 4 * kMiB, 8 * kMiB, kMiB, -1, -1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, kPath, MDBX_NOSUBDIR | MDBX_SAFE_NOSYNC, 0644));
+  mdbx::env_managed env(kPath,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(kMiB, 4 * kMiB, 8 * kMiB, kMiB, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   {
-    MDBX_txn *txn = nullptr;
-    txn_handle_guard txn_owner(&txn);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     MDBX_val k = {const_cast<char *>("key"), 3}, v = {const_cast<char *>("value"), 5};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, main_dbi(txn), &k, &v, MDBX_UPSERT));
-    txn_owner.release();
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main_dbi(txn.handle()), &k, &v, MDBX_UPSERT));
+    ASSERT_NO_THROW(txn.commit());
   }
 
-  const neighbour_mapping neighbour(env, 8 * kMiB);
+  const neighbour_mapping neighbour(env.handle(), 8 * kMiB);
   {
     /* disarms the FAULT sites on every exit path */
     const mdbx_tst::faults_guard faults{kSites};
@@ -157,28 +155,26 @@ TEST(mapsize_fail_remap_gh0334, failed_remap_keeps_size_within_mapping) {
     ASSERT_EQ(0, mdbx_probe_ctl(enomem.c_str(), reply, sizeof reply)) << reply;
     /* grow past the limit: mremap() fails, the append fails at the busy address, mapping the whole range fails,
      * and the old mapping is restored */
-    const int rc = mdbx_env_set_geometry(env, -1, 16 * kMiB, 32 * kMiB, -1, -1, -1);
+    const int rc = mdbx_env_set_geometry(env.handle(), -1, 16 * kMiB, 32 * kMiB, -1, -1, -1);
     EXPECT_EQ(MDBX_UNABLE_EXTEND_MAPSIZE, rc) << mdbx_strerror(rc);
   }
   ASSERT_GT(site_hits("mresize_mmap_errno"), size_t(0)) << "the whole-range remap was not reached";
   size_t limit = 0, current = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env, nullptr, &limit, &current));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env.handle(), nullptr, &limit, &current));
   ASSERT_LE(current, limit) << "the recorded size exceeds the restored mapping";
 
   /* the shrink discards pages from the recorded size down to the new one */
-  const int rc = mdbx_env_set_geometry(env, -1, 2 * kMiB, 8 * kMiB, -1, -1, -1);
+  const int rc = mdbx_env_set_geometry(env.handle(), -1, 2 * kMiB, 8 * kMiB, -1, -1, -1);
   EXPECT_EQ(MDBX_SUCCESS, rc) << mdbx_strerror(rc);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env, nullptr, &limit, &current));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env.handle(), nullptr, &limit, &current));
   EXPECT_LE(current, limit);
   if (neighbour.placed()) {
     EXPECT_EQ(size_t(0), neighbour.changed_bytes()) << "the shrink discarded memory after the mapping";
   }
 
-  MDBX_txn *txn = nullptr;
-  txn_handle_guard txn_owner(&txn);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+  mdbx::txn_managed txn = env.start_read();
   MDBX_val k = {const_cast<char *>("key"), 3}, v;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn, main_dbi(txn), &k, &v));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), main_dbi(txn.handle()), &k, &v));
   EXPECT_EQ(0, std::memcmp(v.iov_base, "value", 5));
 #endif /* !_WIN32 */
 }

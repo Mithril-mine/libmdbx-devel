@@ -35,6 +35,9 @@
 //                                       (split/merge/rebalance/empty-tree/nested-txn/txn-end);
 // based on the contract-measure.c++ measuring program by Alkoyd (branch contract/cursor).
 
+#include "mdbx.h++"
+
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 
 #include <cstdio>
@@ -738,35 +741,31 @@ std::vector<call> make_calls(const opinfo &o, const table &t, size_t maxkey) {
 // The runner
 
 struct setup_ctx {
-  MDBX_env *env = nullptr;
+  mdbx::env_managed env;
   std::vector<table> tabs;
   size_t maxkey_plain = 0, maxkey_dup = 0;
   size_t psize = 0;
   int setup_failures = 0;
   int scenarios = 0;
 
-  ~setup_ctx() {
-    if (env)
-      mdbx_env_close(env);
-  }
-
   bool open_env(const char *db) {
-    if (env) /* the shared environment is opened once for all the TESTs */
+    if (env.handle()) /* the shared environment is opened once for all the TESTs */
       return drop_and_refill();
-    if (mdbx_env_create(&env) != MDBX_SUCCESS)
-      return false;
-    if (mdbx_env_set_maxdbs(env, 16) != MDBX_SUCCESS)
-      return false;
-    if (mdbx_env_set_geometry(env, -1, -1, 64 << 20, -1, -1, -1) != MDBX_SUCCESS)
-      return false;
-    if (mdbx_env_open(env, db, MDBX_NOSUBDIR | MDBX_UTTERLY_NOSYNC, 0644) != MDBX_SUCCESS)
+    const auto open = [&] {
+      env = mdbx::env_managed(db,
+                              mdbx::env_managed::create_parameters()
+                                  .set_geometry(mdbx::geometry(-1, -1, 64 << 20, -1, -1, -1))
+                                  .set_file_mode_bits(0644),
+                              mdbx::operate_parameters().set_max_maps(16).whole_fragile().write_file_io(), false);
+    };
+    if (mdbx_tst_rc_of(open) != MDBX_SUCCESS)
       return false;
     MDBX_stat st;
-    if (mdbx_env_stat_ex(env, nullptr, &st, sizeof(st)) != MDBX_SUCCESS)
+    if (mdbx_env_stat_ex(env.handle(), nullptr, &st, sizeof(st)) != MDBX_SUCCESS)
       return false;
     psize = st.ms_psize;
-    maxkey_plain = size_t(mdbx_env_get_maxkeysize_ex(env, MDBX_DB_DEFAULTS));
-    maxkey_dup = size_t(mdbx_env_get_maxkeysize_ex(env, MDBX_DUPSORT));
+    maxkey_plain = size_t(mdbx_env_get_maxkeysize_ex(env.handle(), MDBX_DB_DEFAULTS));
+    maxkey_dup = size_t(mdbx_env_get_maxkeysize_ex(env.handle(), MDBX_DUPSORT));
     // Tables. Values are sized from the page size so that the "multi" tables get several leaf pages.
     tabs.push_back(make_table("plain_small", false, 5, 4));
     tabs.push_back(make_table("plain_multi", false, 60, psize / 6));
@@ -783,26 +782,28 @@ struct setup_ctx {
    * of a previous binary run) and fills them from scratch, so the per-phase
    * digests stay deterministic for every TEST sharing this environment. */
   bool drop_and_refill() {
-    MDBX_txn *txn = nullptr;
-    if (mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
+    mdbx::txn_managed txn;
+    if (mdbx_tst_rc_of([&] { txn = env.start_write(); }) != MDBX_SUCCESS)
       return false;
     bool ok = true;
     for (auto &t : tabs) {
-      if (mdbx_dbi_open(txn, t.name, t.dup ? (MDBX_CREATE | MDBX_DUPSORT) : MDBX_CREATE, &t.dbi) != MDBX_SUCCESS)
+      if (mdbx_dbi_open(txn.handle(), t.name, t.dup ? (MDBX_CREATE | MDBX_DUPSORT) : MDBX_CREATE, &t.dbi) !=
+          MDBX_SUCCESS)
         return false;
-      if (mdbx_drop(txn, t.dbi, true) != MDBX_SUCCESS)
+      if (mdbx_drop(txn.handle(), t.dbi, true) != MDBX_SUCCESS)
         return false;
-      if (mdbx_dbi_open(txn, t.name, t.dup ? (MDBX_CREATE | MDBX_DUPSORT) : MDBX_CREATE, &t.dbi) != MDBX_SUCCESS)
+      if (mdbx_dbi_open(txn.handle(), t.name, t.dup ? (MDBX_CREATE | MDBX_DUPSORT) : MDBX_CREATE, &t.dbi) !=
+          MDBX_SUCCESS)
         return false;
-      fill(txn, t);
+      fill(txn.handle(), t);
       MDBX_stat ds;
-      if (mdbx_dbi_stat(txn, t.dbi, &ds, sizeof(ds)) != MDBX_SUCCESS)
+      if (mdbx_dbi_stat(txn.handle(), t.dbi, &ds, sizeof(ds)) != MDBX_SUCCESS)
         return false;
       t.depth = ds.ms_depth;
       if (t.n() > 5 && t.depth < 2)
         ok = false; // the tree must have more than one leaf page
     }
-    if (mdbx_txn_commit(txn) != MDBX_SUCCESS)
+    if (mdbx_tst_rc_of([&] { txn.commit(); }) != MDBX_SUCCESS)
       ok = false;
     const std::string env_line = "CM|env page_size=" + std::to_string(psize) +
                                  " maxkey_plain=" + std::to_string(maxkey_plain) +
@@ -843,7 +844,7 @@ struct ctx {
 
 void print_start(setup_ctx &x, const table &t, const start &s) {
   MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(x.env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
+  if (mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
     return;
   MDBX_cursor *c = nullptr;
   if (mdbx_cursor_open(txn, t.dbi, &c) == MDBX_SUCCESS) {
@@ -858,7 +859,7 @@ void print_start(setup_ctx &x, const table &t, const start &s) {
 
 void run_scenario(setup_ctx &x, const table &t, const start &s, const opinfo &o, const call &k) {
   MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(x.env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS) {
+  if (mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS) {
     ++x.setup_failures;
     return;
   }
@@ -1060,7 +1061,7 @@ TEST(ut_cursor_mechanics_measure, put_del) {
   }
 
   ctx x;
-  x.env = xp->env;
+  x.env = xp->env.handle();
   cm_begin_phase("put_del");
 
   MDBX_stat st;
@@ -1179,7 +1180,7 @@ struct mcs {
   int scenarios = 0;
 
   ~mcs() {
-    // the env is owned by the env_handle_guard of the TEST, not by this struct
+    // the env is owned by the shared setup_ctx of the TESTs, not by this struct
     env = nullptr;
     dbi = 0;
   }
@@ -1222,7 +1223,7 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
   }
 
   mcs x;
-  x.env = xp->env;
+  x.env = xp->env.handle();
   MDBX_stat st;
   ASSERT_EQ(mdbx_env_stat_ex(x.env, nullptr, &st, sizeof(st)), MDBX_SUCCESS);
   const size_t pad = st.ms_psize / 6;
@@ -1623,7 +1624,7 @@ namespace {
 
 void run_bunch(setup_ctx &x, const table &t, const start &s, MDBX_bunch_action_t action, const char *aname) {
   MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(x.env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS) {
+  if (mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS) {
     ++x.setup_failures;
     return;
   }
@@ -1770,7 +1771,7 @@ TEST(ut_cursor_mechanics_measure, put_flags_lifecycle) {
   // --- RESERVE: plain ok, DUPSORT INCOMPATIBLE
   {
     MDBX_txn *txn = nullptr;
-    ASSERT_EQ(mdbx_txn_begin(x.env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
     MDBX_cursor *c = nullptr;
     ASSERT_EQ(mdbx_cursor_open(txn, plain.dbi, &c), MDBX_SUCCESS);
     const std::string ks(mid_miss(plain)), dv("r");
@@ -1778,13 +1779,14 @@ TEST(ut_cursor_mechanics_measure, put_flags_lifecycle) {
     const int rc_reserve = mdbx_cursor_put(c, &k, &d, MDBX_RESERVE);
     if (rc_reserve == MDBX_SUCCESS && d.iov_base)
       memset(d.iov_base, 'R', d.iov_len); // the reserved space is the caller's to fill
-    probe_print(x.env, "putflag", "reserve_plain", plain.name, "RESERVE_new", c, false, txn, plain.dbi, rc_reserve);
+    probe_print(x.env.handle(), "putflag", "reserve_plain", plain.name, "RESERVE_new", c, false, txn, plain.dbi,
+                rc_reserve);
     mdbx_cursor_close(c);
     mdbx_txn_abort(txn);
   }
   {
     MDBX_txn *txn = nullptr;
-    ASSERT_EQ(mdbx_txn_begin(x.env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
     MDBX_cursor *c = nullptr;
     ASSERT_EQ(mdbx_cursor_open(txn, dup.dbi, &c), MDBX_SUCCESS);
     const std::string ks(mid_miss(dup)), dv("r");
@@ -1792,20 +1794,20 @@ TEST(ut_cursor_mechanics_measure, put_flags_lifecycle) {
     const int rc_reserve = mdbx_cursor_put(c, &k, &d, MDBX_RESERVE);
     if (rc_reserve == MDBX_SUCCESS && d.iov_base)
       memset(d.iov_base, 'R', d.iov_len);
-    probe_print(x.env, "putflag", "reserve_dup", dup.name, "RESERVE_new", c, true, txn, dup.dbi, rc_reserve);
+    probe_print(x.env.handle(), "putflag", "reserve_dup", dup.name, "RESERVE_new", c, true, txn, dup.dbi, rc_reserve);
     mdbx_cursor_close(c);
     mdbx_txn_abort(txn);
   }
   // --- MULTIPLE without DUPFIXED
   {
     MDBX_txn *txn = nullptr;
-    ASSERT_EQ(mdbx_txn_begin(x.env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
     MDBX_cursor *c = nullptr;
     ASSERT_EQ(mdbx_cursor_open(txn, dup.dbi, &c), MDBX_SUCCESS);
     const std::string dv(std::string(dup.pad, 'm'));
     MDBX_val k = val_of(dup.keys[1]);
     MDBX_val d = val_of(dv);
-    probe_print(x.env, "putflag", "multiple_nodupfix", dup.name, "MULTIPLE_batch", c, true, txn, dup.dbi,
+    probe_print(x.env.handle(), "putflag", "multiple_nodupfix", dup.name, "MULTIPLE_batch", c, true, txn, dup.dbi,
                 mdbx_cursor_put(c, &k, &d, MDBX_MULTIPLE));
     mdbx_cursor_close(c);
     mdbx_txn_abort(txn);
@@ -1822,43 +1824,43 @@ TEST(ut_cursor_mechanics_measure, put_flags_lifecycle) {
     ASSERT_NE(s, nullptr);
     {
       MDBX_txn *txn = nullptr;
-      ASSERT_EQ(mdbx_txn_begin(x.env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
       MDBX_cursor *c = nullptr;
       ASSERT_EQ(mdbx_cursor_open(txn, plain.dbi, &c), MDBX_SUCCESS);
       ASSERT_TRUE(s->run(txn, c, plain));
       const std::string ks(plain.keys[plain.n() / 2]), ds("same");
       MDBX_val k = val_of(ks), d = val_of(ds);
       const int rc = mdbx_cursor_put(c, &k, &d, MDBX_CURRENT);
-      probe_print(x.env, "putflag", ("current_from_" + std::string(sn)).c_str(), plain.name, "CURRENT", c, false, txn,
-                  plain.dbi, rc);
+      probe_print(x.env.handle(), "putflag", ("current_from_" + std::string(sn)).c_str(), plain.name, "CURRENT", c,
+                  false, txn, plain.dbi, rc);
       mdbx_cursor_close(c);
       mdbx_txn_abort(txn);
     }
     {
       MDBX_txn *txn = nullptr;
-      ASSERT_EQ(mdbx_txn_begin(x.env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
       MDBX_cursor *c = nullptr;
       ASSERT_EQ(mdbx_cursor_open(txn, plain.dbi, &c), MDBX_SUCCESS);
       ASSERT_TRUE(s->run(txn, c, plain));
       const std::string ks(plain.keys[plain.n() / 2]), ds("zz");
       MDBX_val k = val_of(ks), d = val_of(ds);
       const int rc = mdbx_cursor_put(c, &k, &d, MDBX_NOOVERWRITE);
-      probe_print(x.env, "putflag", ("noover_existing_from_" + std::string(sn)).c_str(), plain.name, "NOOVERWRITE", c,
-                  false, txn, plain.dbi, rc);
+      probe_print(x.env.handle(), "putflag", ("noover_existing_from_" + std::string(sn)).c_str(), plain.name,
+                  "NOOVERWRITE", c, false, txn, plain.dbi, rc);
       mdbx_cursor_close(c);
       mdbx_txn_abort(txn);
     }
     {
       MDBX_txn *txn = nullptr;
-      ASSERT_EQ(mdbx_txn_begin(x.env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
       MDBX_cursor *c = nullptr;
       ASSERT_EQ(mdbx_cursor_open(txn, plain.dbi, &c), MDBX_SUCCESS);
       ASSERT_TRUE(s->run(txn, c, plain));
       const std::string ks(plain.keys[plain.n() - 1]), ds("eq");
       MDBX_val k = val_of(ks), d = val_of(ds);
       const int rc = mdbx_cursor_put(c, &k, &d, MDBX_APPEND);
-      probe_print(x.env, "putflag", ("append_key_equal_last_from_" + std::string(sn)).c_str(), plain.name, "APPEND", c,
-                  false, txn, plain.dbi, rc);
+      probe_print(x.env.handle(), "putflag", ("append_key_equal_last_from_" + std::string(sn)).c_str(), plain.name,
+                  "APPEND", c, false, txn, plain.dbi, rc);
       mdbx_cursor_close(c);
       mdbx_txn_abort(txn);
     }
@@ -1866,13 +1868,13 @@ TEST(ut_cursor_mechanics_measure, put_flags_lifecycle) {
   // --- ALLDUPS without CURRENT on a plain table
   {
     MDBX_txn *txn = nullptr;
-    ASSERT_EQ(mdbx_txn_begin(x.env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
     MDBX_cursor *c = nullptr;
     ASSERT_EQ(mdbx_cursor_open(txn, plain.dbi, &c), MDBX_SUCCESS);
     ASSERT_TRUE(OK_(cget(c, MDBX_SET, plain.keys[1])));
     const std::string dz("z");
     MDBX_val k = val_of(plain.keys[1]), d = val_of(dz);
-    probe_print(x.env, "putflag", "alldups_plain", plain.name, "ALLDUPS_put", c, false, txn, plain.dbi,
+    probe_print(x.env.handle(), "putflag", "alldups_plain", plain.name, "ALLDUPS_put", c, false, txn, plain.dbi,
                 mdbx_cursor_put(c, &k, &d, MDBX_ALLDUPS));
     mdbx_cursor_close(c);
     mdbx_txn_abort(txn);
@@ -1882,17 +1884,17 @@ TEST(ut_cursor_mechanics_measure, put_flags_lifecycle) {
     MDBX_cursor *u = mdbx_cursor_create(nullptr);
     ASSERT_NE(u, nullptr);
     MDBX_cursor *dst = mdbx_cursor_create(nullptr);
-    probe_print(x.env, "lifecycle", "copy_from_unbound", "-", "copy_U", dst, false, nullptr, 0,
+    probe_print(x.env.handle(), "lifecycle", "copy_from_unbound", "-", "copy_U", dst, false, nullptr, 0,
                 mdbx_cursor_copy(u, dst));
     MDBX_val k = {nullptr, 0}, d = {nullptr, 0};
-    probe_print(x.env, "lifecycle", "invalid_op", "-", "op=999", u, false, nullptr, 0,
+    probe_print(x.env.handle(), "lifecycle", "invalid_op", "-", "op=999", u, false, nullptr, 0,
                 mdbx_cursor_get(u, &k, &d, (MDBX_cursor_op)999));
     mdbx_cursor_close(dst);
     mdbx_cursor_close(u);
   }
   {
     MDBX_txn *txn = nullptr;
-    ASSERT_EQ(mdbx_txn_begin(x.env, nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
     MDBX_dbi free_dbi = 0;
     ASSERT_EQ(mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &free_dbi), MDBX_SUCCESS);
     MDBX_cursor *c = nullptr;
@@ -1902,7 +1904,7 @@ TEST(ut_cursor_mechanics_measure, put_flags_lifecycle) {
      * the environment's lifetime (it grows with every committed transaction
      * of the shared environment) and would make the phase digest depend on
      * the run history instead of the cursor behavior. */
-    probe_print(x.env, "lifecycle", "gc_get_read", "FREE_DBI", "FIRST", c, false, nullptr, free_dbi,
+    probe_print(x.env.handle(), "lifecycle", "gc_get_read", "FREE_DBI", "FIRST", c, false, nullptr, free_dbi,
                 mdbx_cursor_get(c, &k, &d, MDBX_FIRST));
     mdbx_cursor_close(c);
     mdbx_txn_abort(txn);
@@ -1919,7 +1921,7 @@ TEST(ut_cursor_mechanics_measure, put_flags_lifecycle) {
         }
       ASSERT_NE(s, nullptr);
       MDBX_txn *txn = nullptr;
-      ASSERT_EQ(mdbx_txn_begin(x.env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
       MDBX_cursor *c = nullptr;
       ASSERT_EQ(mdbx_cursor_open(txn, plain.dbi, &c), MDBX_SUCCESS);
       ASSERT_TRUE(s->run(txn, c, plain));
@@ -1939,7 +1941,7 @@ TEST(ut_cursor_mechanics_measure, put_flags_lifecycle) {
   // --- release_all_cursors_ex: unbind=true keeps objects ready4dispose
   {
     MDBX_txn *txn = nullptr;
-    ASSERT_EQ(mdbx_txn_begin(x.env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
     MDBX_cursor *c = nullptr;
     ASSERT_EQ(mdbx_cursor_open(txn, plain.dbi, &c), MDBX_SUCCESS);
     ASSERT_TRUE(OK_(cget(c, MDBX_SET, plain.keys[1])));
