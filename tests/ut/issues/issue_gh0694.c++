@@ -12,13 +12,12 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/lck-unwritable.h++"
-#include "../../support/scoped-env.h++"
 #include "../../support/timeout-skip.h++"
 
 #if !defined(_WIN32)
@@ -54,34 +53,32 @@ const char *const kLck = "issue_gh0694.db-lck";
 
 /* seeds the database file with the three records; asserts nothing (an
  * ASSERT in a helper would only leave the helper) - reports through the
- * bool, the guards unwind the opened handles */
+ * bool, the destructors unwind the opened handles */
 bool make_db(const char *path) {
-  MDBX_env *env = nullptr;
-  if (!mdbx_tst_expect_ok(mdbx_env_create(&env), "mdbx_env_create(seed)"))
+  mdbx::env_managed env;
+  const auto open = [&] {
+    env = mdbx::env_managed(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                            mdbx::operate_parameters().write_file_io(), false);
+  };
+  if (!mdbx_tst_expect_ok(mdbx_tst_rc_of(open), "mdbx_env_open(seed)"))
     return false;
-  env_handle_guard env_owner(&env);
-  if (!mdbx_tst_expect_ok(mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644), "mdbx_env_open(seed)"))
+  mdbx::txn_managed txn;
+  if (!mdbx_tst_expect_ok(mdbx_tst_rc_of([&] { txn = env.start_write(); }), "mdbx_txn_begin(seed)"))
     return false;
-  MDBX_txn *txn = nullptr;
-  if (!mdbx_tst_expect_ok(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), "mdbx_txn_begin(seed)"))
-    return false;
-  txn_handle_guard txn_owner(&txn);
   MDBX_dbi dbi;
-  if (!mdbx_tst_expect_ok(mdbx_dbi_open(txn, nullptr, (MDBX_db_flags_t)0, &dbi), "mdbx_dbi_open(seed)"))
+  if (!mdbx_tst_expect_ok(mdbx_dbi_open(txn.handle(), nullptr, (MDBX_db_flags_t)0, &dbi), "mdbx_dbi_open(seed)"))
     return false;
   char kb[8], vb[8];
   for (unsigned k = 0; k < 3; ++k) {
     snprintf(kb, sizeof kb, "k%u", k);
     snprintf(vb, sizeof vb, "v%u", k);
     MDBX_val key = {kb, strlen(kb)}, data = {vb, strlen(vb)};
-    if (!mdbx_tst_expect_ok(mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT), "mdbx_put(seed)"))
+    if (!mdbx_tst_expect_ok(mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT), "mdbx_put(seed)"))
       return false;
   }
-  txn_owner.release();
-  if (!mdbx_tst_expect_ok(mdbx_txn_commit(txn), "mdbx_txn_commit(seed)"))
+  if (!mdbx_tst_expect_ok(mdbx_tst_rc_of([&] { txn.commit(); }), "mdbx_txn_commit(seed)"))
     return false;
-  env_owner.release();
-  return mdbx_tst_expect_ok(mdbx_env_close(env), "mdbx_env_close(seed)");
+  return mdbx_tst_expect_ok(mdbx_tst_rc_of([&] { env.close(); }), "mdbx_env_close(seed)");
 }
 
 /* the behavioral engagement check of the lck-less induction: a lck-less
@@ -139,22 +136,24 @@ TEST(txn_amend_ro_env_gh0694, with_lockfile) {
   const env_files_guard guard({kDb});
   ASSERT_TRUE(make_db(kDb));
 
-  mdbx_tst::scoped_env env;
-  env.create_and_open(kDb, MDBX_NOSUBDIR | MDBX_RDONLY, 0);
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0),
+                        mdbx::operate_parameters().readonly(), false);
   /* the locked environment has a reader table: the engagement of this leg */
   MDBX_envinfo info = {};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &info, sizeof(info)));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof(info)));
   ASSERT_NE(INT32_MAX, info.mi_numreaders) << "the locked mode was not reached";
 
-  mdbx_tst::scoped_txn txn;
-  txn.begin(env, MDBX_TXN_RDONLY);
+  mdbx::txn_managed txn = env.start_read();
   {
+    /* the amendment is pinned to refuse (MDBX_EACCESS, before the park and
+     * the lock): the read handle stays the transaction's own, so the raw
+     * call on the managed handle is safe here */
     MDBX_txn *wtxn = nullptr;
-    EXPECT_EQ(MDBX_EACCESS, mdbx_txn_amend(txn, &wtxn, (MDBX_txn_flags_t)0, nullptr));
+    EXPECT_EQ(MDBX_EACCESS, mdbx_txn_amend(txn.handle(), &wtxn, (MDBX_txn_flags_t)0, nullptr));
     EXPECT_EQ(nullptr, wtxn);
   }
-  ASSERT_TRUE(must_be_usable(txn));
-  must_refuse_again(txn, (MDBX_txn_flags_t)0);
+  ASSERT_TRUE(must_be_usable(txn.handle()));
+  must_refuse_again(txn.handle(), (MDBX_txn_flags_t)0);
 }
 
 /* the lck-less read-only environment: without MDBX_TXN_TRY the park
@@ -169,21 +168,23 @@ TEST(txn_amend_ro_env_gh0694, lckless_try) {
   const env_files_guard guard({kDb});
   ASSERT_TRUE(make_db(kDb));
 
-  /* declared before the environment handle guard: on the unwind the
-   * environment closes first and the lck mode is restored after */
+  /* declared before the environment: on the unwind the environment closes
+   * first and the lck mode is restored after */
   const mdbx_tst::lck_unwritable induction(kLck);
 
-  mdbx_tst::scoped_env env;
-  env.create_and_open(kDb, MDBX_NOSUBDIR | MDBX_RDONLY | MDBX_EXCLUSIVE, 0);
-  ASSERT_TRUE(must_be_lckless(env));
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0),
+                        mdbx::operate_parameters().readonly().exclusive(), false);
+  ASSERT_TRUE(must_be_lckless(env.handle()));
 
-  mdbx_tst::scoped_txn txn;
-  txn.begin(env, MDBX_TXN_RDONLY);
+  mdbx::txn_managed txn = env.start_read();
   {
+    /* the amendment is pinned to refuse (MDBX_EACCESS, before the park and
+     * the lock): the read handle stays the transaction's own, so the raw
+     * call on the managed handle is safe here */
     MDBX_txn *wtxn = nullptr;
-    EXPECT_EQ(MDBX_EACCESS, mdbx_txn_amend(txn, &wtxn, MDBX_TXN_TRY, nullptr));
+    EXPECT_EQ(MDBX_EACCESS, mdbx_txn_amend(txn.handle(), &wtxn, MDBX_TXN_TRY, nullptr));
     EXPECT_EQ(nullptr, wtxn);
   }
-  ASSERT_TRUE(must_be_usable(txn));
-  must_refuse_again(txn, MDBX_TXN_TRY);
+  ASSERT_TRUE(must_be_usable(txn.handle()));
+  must_refuse_again(txn.handle(), MDBX_TXN_TRY);
 }

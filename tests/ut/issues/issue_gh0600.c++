@@ -30,8 +30,10 @@
 // The layouts reach these states at every page size tried (256 bytes to 64 KiB): values of pagesize/22 or pagesize/11
 // bytes, every second record deleted.
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -78,7 +80,7 @@ bool expect_ok(int rc) {
 
 /* The database of a layout: `records` records, every second one deleted. */
 class database {
-  MDBX_env *env_ = nullptr;
+  mdbx::env_managed env_;
 
 public:
   const layout l;
@@ -88,27 +90,20 @@ public:
      * cost a FlushFileBuffers() round-trip - the dominant term on the slow
      * runners (the arm64 Windows cells, see the gh0600 timeouts). The same
      * pattern as tests/ut/gc/defrag-steady.c++. */
-    if (!expect_ok(mdbx_env_create(&env_)) || !expect_ok(mdbx_env_set_maxdbs(env_, 2)) ||
-        !expect_ok(mdbx_env_open(env_, kPath, MDBX_NOSUBDIR | MDBX_UTTERLY_NOSYNC, 0644)))
-      return;
+    env_ = mdbx::env_managed(kPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                             mdbx::operate_parameters().set_max_maps(2).write_file_io().whole_fragile(), false);
 
     MDBX_dbi dbi;
     {
       /* The table is created by a transaction of its own, as the other defragmentation tests do. */
-      MDBX_txn *txn = nullptr;
-      if (!expect_ok(mdbx_txn_begin(env_, nullptr, MDBX_TXN_READWRITE, &txn)))
+      mdbx::txn_managed txn = env_.start_write();
+      if (!expect_ok(mdbx_dbi_open(txn.handle(), kTable, MDBX_CREATE, &dbi)) ||
+          !expect_ok(mdbx_tst_rc_of([&] { txn.commit(); })))
         return;
-      txn_handle_guard txn_owner(&txn);
-      if (!expect_ok(mdbx_dbi_open(txn, kTable, MDBX_CREATE, &dbi)) || !expect_ok(mdbx_txn_commit(txn)))
-        return;
-      txn_owner.release();
     }
     {
-      MDBX_txn *txn = nullptr;
-      if (!expect_ok(mdbx_txn_begin(env_, nullptr, MDBX_TXN_READWRITE, &txn)))
-        return;
-      txn_handle_guard txn_owner(&txn);
-      if (!expect_ok(mdbx_dbi_open(txn, kTable, MDBX_DB_DEFAULTS, &dbi)))
+      mdbx::txn_managed txn = env_.start_write();
+      if (!expect_ok(mdbx_dbi_open(txn.handle(), kTable, MDBX_DB_DEFAULTS, &dbi)))
         return;
       std::vector<char> value((l.large_bytes > l.value_bytes) ? l.large_bytes : l.value_bytes);
       for (uint32_t i = 0; i < l.records; ++i) {
@@ -116,48 +111,36 @@ public:
         for (size_t j = 0; j < bytes; ++j)
           value[j] = value_byte(i, j);
         MDBX_val key{&i, sizeof(i)}, data{value.data(), bytes};
-        if (!expect_ok(mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT)))
+        if (!expect_ok(mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT)))
           return;
       }
-      if (expect_ok(mdbx_txn_commit(txn)))
-        txn_owner.release();
+      expect_ok(mdbx_tst_rc_of([&] { txn.commit(); }));
     }
     {
-      MDBX_txn *txn = nullptr;
-      if (!expect_ok(mdbx_txn_begin(env_, nullptr, MDBX_TXN_READWRITE, &txn)))
-        return;
-      txn_handle_guard txn_owner(&txn);
-      if (!expect_ok(mdbx_dbi_open(txn, kTable, MDBX_DB_DEFAULTS, &dbi)))
+      mdbx::txn_managed txn = env_.start_write();
+      if (!expect_ok(mdbx_dbi_open(txn.handle(), kTable, MDBX_DB_DEFAULTS, &dbi)))
         return;
       for (uint32_t i = 0; i < l.records; i += 2) {
         MDBX_val key{&i, sizeof(i)};
-        if (!expect_ok(mdbx_del(txn, dbi, &key, nullptr)))
+        if (!expect_ok(mdbx_del(txn.handle(), dbi, &key, nullptr)))
           return;
       }
-      if (expect_ok(mdbx_txn_commit(txn)))
-        txn_owner.release();
+      expect_ok(mdbx_tst_rc_of([&] { txn.commit(); }));
     }
   }
   database(const database &) = delete;
-  ~database() {
-    if (env_)
-      mdbx_env_close(env_);
-  }
-  MDBX_env *env() const { return env_; }
+  MDBX_env *env() { return env_.handle(); }
 
   /* Reads the table back and checks that exactly the odd records remain, each with an intact value. */
   void check() const {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env_, nullptr, MDBX_TXN_RDONLY, &txn));
-    txn_handle_guard txn_owner(&txn);
+    mdbx::txn_managed txn = env_.start_read();
     MDBX_dbi dbi;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, kTable, MDBX_DB_DEFAULTS, &dbi));
-    MDBX_cursor *cursor = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), kTable, MDBX_DB_DEFAULTS, &dbi));
+    mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
     std::vector<bool> seen(l.records, false);
     uint32_t count = 0;
     MDBX_val key, data;
-    int rc = mdbx_cursor_get(cursor, &key, &data, MDBX_FIRST);
+    int rc = mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_FIRST);
     while (rc == MDBX_SUCCESS && count <= l.records) {
       uint32_t record = l.records;
       EXPECT_EQ(sizeof(uint32_t), key.iov_len);
@@ -174,9 +157,9 @@ public:
         for (size_t j = 0; j < bytes && j < data.iov_len; ++j)
           EXPECT_EQ(value_byte(record, j), static_cast<const char *>(data.iov_base)[j]) << "record " << record;
       }
-      rc = mdbx_cursor_get(cursor, &key, &data, MDBX_NEXT);
+      rc = mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_NEXT);
     }
-    mdbx_cursor_close(cursor);
+    cursor.close();
     EXPECT_EQ(MDBX_NOTFOUND, rc) << "more records than expected";
     EXPECT_EQ(l.records / 2, count);
   }
@@ -184,14 +167,14 @@ public:
 
 /* The defragmentation of the issue: no goals, no limit on the size of a cycle, and `slack` as the residual of free
  * pages the caller accepts. */
-int defrag(const database &db, intptr_t slack, MDBX_defrag_result_t *result) {
+int defrag(database &db, intptr_t slack, MDBX_defrag_result_t *result) {
   std::memset(result, 0, sizeof *result);
   return mdbx_env_defrag(db.env(), 0, 0, 0, 0, slack, 0, nullptr, nullptr, result);
 }
 
 /* No residual is accepted, and the structure of the trees allows no more pages to be moved: the defragmentation stops
  * without MDBX_defrag_error, names the page that stays, and a repeated call has no work. */
-void stops_at_the_limit_of_the_structure(const database &db) {
+void stops_at_the_limit_of_the_structure(database &db) {
   MDBX_TST_TIMEOUT_SKIP();
   MDBX_defrag_result_t result;
   const int rc = defrag(db, 0, &result);
@@ -216,7 +199,7 @@ void stops_at_the_limit_of_the_structure(const database &db) {
 }
 
 /* The defragmentation completes, a repeated one has no work, and the data is intact. */
-void defragmented_completely(const database &db) {
+void defragmented_completely(database &db) {
   MDBX_TST_TIMEOUT_SKIP();
   MDBX_defrag_result_t result;
   const int rc = defrag(db, kAcceptableSlack, &result);
