@@ -22,7 +22,7 @@
 /// The pwrite family is wrapped at link time (--wrap), so every write fails with EIO while the test
 /// flag is set. Requires the static libmdbx link, skipped for other configurations.
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include <cerrno>
@@ -30,44 +30,10 @@
 #include <cstring>
 #include <string>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
-
-namespace {
-
-struct env_ptr {
-  MDBX_env *env = nullptr;
-  ~env_ptr() {
-    if (env)
-      mdbx_env_close(env);
-  }
-  MDBX_env **operator&() { return &env; }
-  MDBX_env *get() const { return env; }
-  void close() {
-    if (env) {
-      mdbx_env_close(env);
-      env = nullptr;
-    }
-  }
-};
-
-struct txn_ptr {
-  MDBX_txn *txn = nullptr;
-  ~txn_ptr() {
-    if (txn)
-      mdbx_txn_abort(txn);
-  }
-  MDBX_txn **operator&() { return &txn; }
-  MDBX_txn *get() const { return txn; }
-  MDBX_txn *release() {
-    MDBX_txn *t = txn;
-    txn = nullptr;
-    return t;
-  }
-};
-
-} /* namespace */
 
 extern "C" {
 int mdbx_test_io_fail = 0;
@@ -117,28 +83,28 @@ TEST(commit_write_error_gh0321, commit_reports_write_error_without_heap_corrupti
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0321.mdbx";
   const env_files_guard guard({db.c_str()});
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_geometry(env.get(), -1, -1, INT64_C(1) << 30, INT64_C(1) << 24, -1, 256), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_option(env.get(), MDBX_opt_txn_dp_limit, UINT64_C(1) << 20), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(db,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, INT64_C(1) << 30, INT64_C(1) << 24, -1, 256))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
+  ASSERT_NO_THROW(env.set_extra_option(mdbx::env::extra_runtime_option::dp_limit, UINT64_C(1) << 20));
 
-  txn_ptr txn;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
   char key[16], val[300];
   memset(val, 'v', sizeof(val));
   MDBX_val k, v = {val, sizeof(val)};
   for (unsigned i = 0; i < 70000; ++i) {
     k.iov_len = (size_t)snprintf(key, sizeof(key), "%08u", i);
     k.iov_base = key;
-    ASSERT_EQ(mdbx_put(txn.get(), dbi, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
   }
 
   mdbx_test_io_fail = 1;
-  MDBX_txn *const committing = txn.release();
-  const int rc = mdbx_txn_commit(committing);
+  MDBX_txn *const committing = txn.handle();
+  const int rc = mdbx_tst_rc_of([&] { txn.commit(); });
   mdbx_test_io_fail = 0;
   EXPECT_NE(rc, MDBX_SUCCESS) << "the write error must be reported";
   EXPECT_EQ(rc, MDBX_EIO) << "the injected EIO must be reported";
@@ -146,14 +112,13 @@ TEST(commit_write_error_gh0321, commit_reports_write_error_without_heap_corrupti
   EXPECT_NE(mdbx_txn_abort(committing), MDBX_SUCCESS) << "the failed commit has ended the transaction";
 
   /* the database must survive and stay openable/readable */
-  env.close();
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR | MDBX_RDONLY, 0644), MDBX_SUCCESS);
-  txn_ptr rd;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &rd), MDBX_SUCCESS);
+  EXPECT_NO_THROW(env.close());
+  env = mdbx::env_managed(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().readonly(), false);
+  mdbx::txn_managed rd = env.start_read();
   MDBX_dbi dbi_rd = 0;
-  ASSERT_EQ(mdbx_dbi_open(rd.get(), nullptr, MDBX_DB_DEFAULTS, &dbi_rd), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(rd.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi_rd), MDBX_SUCCESS);
   MDBX_val chk_k = {const_cast<void *>(static_cast<const void *>("00000000")), 8}, chk_v;
-  ASSERT_EQ(mdbx_get(rd.get(), dbi_rd, &chk_k, &chk_v), MDBX_NOTFOUND) << "nothing was committed";
+  ASSERT_EQ(mdbx_get(rd.handle(), dbi_rd, &chk_k, &chk_v), MDBX_NOTFOUND) << "nothing was committed";
 #endif /* MDBX_TEST_PWRITE_WRAP */
 }

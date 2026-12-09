@@ -1,4 +1,4 @@
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
@@ -31,40 +31,25 @@
 
 namespace {
 
-struct env_ptr {
-  MDBX_env *env = nullptr;
-  ~env_ptr() {
-    if (env)
-      mdbx_env_close(env);
-  }
-  MDBX_env **operator&() { return &env; }
-  MDBX_env *get() const { return env; }
-};
-
 uint16_t read_u16(const uint8_t *p) { return uint16_t(p[0] | (uint16_t(p[1]) << 8)); }
 
 /* Creates the database: one DUPSORT key "K" with a page-size-scaled number
  * of duplicates, so the dupset is stored as a nested sub-DB (N_TREE). */
 void create_db(const char *path, unsigned dup_count) {
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), path, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(mdbx_dbi_open(txn, "t", MDBX_DUPSORT | MDBX_CREATE, &dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t", MDBX_DUPSORT | MDBX_CREATE, &dbi), MDBX_SUCCESS);
   MDBX_val key = {const_cast<void *>(static_cast<const void *>("K")), 1};
   for (unsigned j = 0; j < dup_count; ++j) {
-    MDBX_cursor *mc = nullptr;
-    ASSERT_EQ(mdbx_cursor_open(txn, dbi, &mc), MDBX_SUCCESS);
+    mdbx::cursor_managed mc = txn.open_cursor(mdbx::map_handle(dbi));
     char vb[16];
     MDBX_val data = {vb, (size_t)std::snprintf(vb, sizeof vb, "v-%06u", j)};
-    const int rc = mdbx_cursor_put(mc, &key, &data, MDBX_APPENDDUP);
+    const int rc = mdbx_cursor_put(mc.handle(), &key, &data, MDBX_APPENDDUP);
     EXPECT_TRUE(rc == MDBX_SUCCESS || rc == MDBX_KEYEXIST);
-    mdbx_cursor_close(mc);
   }
-  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
 }
 
 /* Patches the dupset node's tree_t height to 255 (beyond CURSOR_STACK_SIZE).
@@ -123,46 +108,42 @@ struct wrong_size_key_result {
 };
 
 wrong_size_key_result run_wrong_size_key(bool positioned, size_t key_len) {
-  wrong_size_key_result r{0, 0};
-  MDBX_env *env = nullptr;
+  wrong_size_key_result r = {0, 0};
+  mdbx::env_managed env("wrong_size_key_gh0690.mdbx", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  MDBX_txn *txn = nullptr;
-  MDBX_cursor *cursor = nullptr;
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 1));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_open(env, "wrong_size_key_gh0690.mdbx", MDBX_NOSUBDIR, 0644));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "intkeys", MDBX_CREATE | MDBX_INTEGERKEY, &dbi));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "intkeys", MDBX_CREATE | MDBX_INTEGERKEY, &dbi));
   for (uint64_t i = 1; i <= 5; ++i) {
     MDBX_val key = {&i, sizeof(i)};
     MDBX_val value = {&i, sizeof(i)};
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &value, MDBX_UPSERT));
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &value, MDBX_UPSERT));
   }
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  EXPECT_NO_THROW(txn.commit());
 
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &cursor));
+  txn = env.start_write();
+  mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
   MDBX_val key, value;
   uint64_t anchor = 3;
   if (positioned) {
     key = {&anchor, sizeof(anchor)};
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &key, &value, MDBX_SET));
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor.handle(), &key, &value, MDBX_SET));
   }
   char junk[9];
   std::memset(junk, 0x5A, sizeof(junk));
   key = {junk, key_len};
-  r.rc = mdbx_cursor_get(cursor, &key, &value, MDBX_SET);
+  r.rc = mdbx_cursor_get(cursor.handle(), &key, &value, MDBX_SET);
   if (r.rc == MDBX_SUCCESS && value.iov_len == sizeof(uint64_t))
     r.current = *static_cast<const uint64_t *>(value.iov_base);
   else if (positioned) {
     /* the release-build semantics: the cursor keeps its position */
     key = {&anchor, sizeof(anchor)};
-    if (mdbx_cursor_get(cursor, &key, &value, MDBX_GET_CURRENT) == MDBX_SUCCESS && value.iov_len == sizeof(uint64_t))
+    if (mdbx_cursor_get(cursor.handle(), &key, &value, MDBX_GET_CURRENT) == MDBX_SUCCESS &&
+        value.iov_len == sizeof(uint64_t))
       r.current = *static_cast<const uint64_t *>(value.iov_base);
   }
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  cursor.close();
+  EXPECT_NO_THROW(txn.abort());
   return r;
 }
 
@@ -200,34 +181,25 @@ TEST(dupset_height_seek_gh0454, crafted_dupset_height_returns_corrupted) {
   /* probe the actual page size from the created database */
   uint32_t pagesize = 0;
   {
-    env_ptr probe;
-    ASSERT_EQ(mdbx_env_create(&probe), MDBX_SUCCESS);
-    ASSERT_EQ(mdbx_env_open(probe.get(), kDb, MDBX_NOSUBDIR | MDBX_RDONLY, 0644), MDBX_SUCCESS);
+    mdbx::env_managed probe(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                            mdbx::operate_parameters().readonly(), false);
     MDBX_envinfo info;
     std::memset(&info, 0, sizeof info);
-    ASSERT_EQ(mdbx_env_info_ex(probe.get(), nullptr, &info, sizeof info), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_env_info_ex(probe.handle(), nullptr, &info, sizeof info), MDBX_SUCCESS);
     pagesize = info.mi_dxb_pagesize;
     ASSERT_GE(pagesize, 256u);
   }
   ASSERT_TRUE(craft_height(kDb, pagesize)) << "the nested dupset tree node must be found and patched";
 
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+  mdbx::txn_managed txn = env.start_read();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(mdbx_dbi_open(txn, "t", MDBX_DUPSORT, &dbi), MDBX_SUCCESS);
-  MDBX_cursor *mc = nullptr;
-  ASSERT_EQ(mdbx_cursor_open(txn, dbi, &mc), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t", MDBX_DUPSORT, &dbi), MDBX_SUCCESS);
+  mdbx::cursor_managed mc = txn.open_cursor(mdbx::map_handle(dbi));
   MDBX_val key = {const_cast<void *>(static_cast<const void *>("K")), 1}, data = {nullptr, 0};
-  const int rc = mdbx_cursor_get(mc, &key, &data, MDBX_SET);
-  mdbx_cursor_close(mc);
-  mdbx_txn_abort(txn);
-  /* the env is closed exactly once, by the env_ptr destructor: an explicit
-   * close here would leave the destructor closing the freed handle again
-   * (use-after-free under ASan, silent UB otherwise) */
+  const int rc = mdbx_cursor_get(mc.handle(), &key, &data, MDBX_SET);
+  mc.close();
 
   ASSERT_EQ(MDBX_CORRUPTED, rc)
       << "a crafted dupset height must be rejected with MDBX_CORRUPTED, not abort the process";

@@ -15,7 +15,9 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
+#include "../../support/thread-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
@@ -106,11 +108,12 @@ void reader_thread(reader_ctx *ctx) {
 
 /* RAII wrapper for the reader thread: a fatal gtest assertion inside the test
  * body must never leave the thread running, otherwise ~std::thread() would
- * call std::terminate(). The destructor stops the loop, joins the thread and
- * reports the abort result. */
+ * call std::terminate() - the thread_releaser member owns that. The abort
+ * result is reported through abort_rc(). */
 struct reader_guard {
   reader_ctx ctx;
   std::thread thr;
+  mdbx_tst::thread_releaser releaser{thr, ctx.stop};
 
   reader_guard(MDBX_env *env, MDBX_dbi dbi) : ctx{env, dbi, nullptr, {false}, {false}, {0}, {0}}, thr() {}
 
@@ -121,77 +124,78 @@ struct reader_guard {
     return ctx.rc.load(std::memory_order_acquire) == MDBX_SUCCESS;
   }
 
-  void stop_and_join() {
-    ctx.stop.store(true, std::memory_order_release);
-    if (thr.joinable())
-      thr.join();
-  }
+  void stop_and_join() { releaser.release_and_join(); }
 
   int abort_rc() const { return ctx.rc.load(std::memory_order_acquire); }
   int reads_ok() const { return ctx.reads_ok.load(std::memory_order_relaxed); }
-
-  ~reader_guard() { stop_and_join(); }
 };
 
 void env_remove(const char *path) {
   try {
     mdbx::env::remove(mdbx::path(path));
-  } catch (const mdbx::error &) {
+  } catch (const mdbx::exception &) {
     /* not required to exist beforehand */
   }
 }
 
 /* Dynamic geometry with grow/shrink steps and a shrink threshold. */
-bool open_env(MDBX_env **out_env, MDBX_dbi *out_dbi, const char *path = kTestPath) {
-  MDBX_env *env = nullptr;
-  if (mdbx_env_create(&env) != MDBX_SUCCESS)
-    return false;
-  mdbx_env_set_maxdbs(env, 4);
-  /* lower 256KiB, upper 64MiB, grow/shrink step 64KiB, shrink threshold 64KiB */
-  mdbx_env_set_geometry(env, 256 << 10, -1, 64 << 20, 64 << 10, 64 << 10, -1);
-  /* issue https://github.com/Mithril-mine/libmdbx-devel/issues/170: disable the shrink-attempt throttling, this test
-   * relies on the deferred shrink being applied by the very next commit after the reader is gone (see
-   * shrink_retry_option_gh0170 for the throttling behavior itself). */
-  mdbx_env_set_option(env, MDBX_opt_shrink_retry_period, 0);
-  if (mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
+bool open_env(mdbx::env_managed &out_env, MDBX_dbi *out_dbi, const char *path = kTestPath) {
+  try {
+    /* lower 256KiB, upper 64MiB, grow/shrink step 64KiB, shrink threshold 64KiB */
+    mdbx::env_managed env(path,
+                          mdbx::env_managed::create_parameters()
+                              .set_geometry(mdbx::geometry(256 << 10, -1, 64 << 20, 64 << 10, 64 << 10, -1))
+                              .set_file_mode_bits(0644),
+                          mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+    /* issue https://github.com/Mithril-mine/libmdbx-devel/issues/170: disable the shrink-attempt throttling, this test
+     * relies on the deferred shrink being applied by the very next commit after the reader is gone (see
+     * shrink_retry_option_gh0170 for the throttling behavior itself). */
+    env.set_extra_option(mdbx::env::extra_runtime_option::shrink_retry_period, 0);
+    /* the destructors unwind the begun transaction first, then the env */
+    mdbx::txn_managed txn = env.start_write();
+    MDBX_dbi dbi = 0;
+    if (mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS)
+      return false;
+    txn.commit();
+    out_env = std::move(env);
+    *out_dbi = dbi;
+    return true;
+  } catch (const std::exception &err) {
+    ADD_FAILURE() << err.what();
     return false;
   }
-  MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return false;
-  }
-  MDBX_dbi dbi = 0;
-  if (mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS || mdbx_txn_commit(txn) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return false;
-  }
-  *out_env = env;
-  *out_dbi = dbi;
-  return true;
 }
 
-bool fill(MDBX_env *env, MDBX_dbi dbi, int from, int to, char filler, size_t vsize = 512) {
-  MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
+bool fill(mdbx::env_managed &env, MDBX_dbi dbi, int from, int to, char filler, size_t vsize = 512) {
+  mdbx::txn_managed txn;
+  try {
+    txn = env.start_write();
+  } catch (const std::exception &err) {
+    ADD_FAILURE() << err.what();
     return false;
+  }
   std::vector<char> val(vsize, filler);
   for (int i = from; i < to; ++i) {
     char key[24];
     std::snprintf(key, sizeof key, "k%06d", i);
     MDBX_val k = {key, std::strlen(key)}, v = {val.data(), val.size()};
-    if (mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT) != MDBX_SUCCESS) {
-      mdbx_txn_abort(txn);
+    if (mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT) != MDBX_SUCCESS) {
+      EXPECT_NO_THROW(txn.abort());
       return false;
     }
   }
-  return mdbx_txn_commit(txn) == MDBX_SUCCESS;
+  try {
+    txn.commit();
+    return true;
+  } catch (const std::exception &err) {
+    ADD_FAILURE() << err.what();
+    return false;
+  }
 }
 
-bool fetch_info(MDBX_env *env, MDBX_envinfo &info) {
+bool fetch_info(const mdbx::env_managed &env, MDBX_envinfo &info) {
   std::memset(&info, 0, sizeof info);
-  return mdbx_env_info_ex(env, nullptr, &info, sizeof info) == MDBX_SUCCESS;
+  return mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof info) == MDBX_SUCCESS;
 }
 
 } // namespace
@@ -200,9 +204,9 @@ TEST(deferred_shrink_converge_gh0173, deferred_shrink_logical_lt_physical_then_c
   const env_files_guard guard({"issue173.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
   env_remove(kTestPath);
-  MDBX_env *env = nullptr;
+  mdbx::env_managed env;
   MDBX_dbi dbi = 0;
-  ASSERT_TRUE(open_env(&env, &dbi)) << "must open the env with a shrink-capable geometry";
+  ASSERT_TRUE(open_env(env, &dbi)) << "must open the env with a shrink-capable geometry";
   /* Keep the dataset small: the deferred-shrink gap below is created by the
    * explicit grow, not by the data volume, so a few hundred records is enough
    * and keeps this test cheap on the slowest CI cells. */
@@ -216,7 +220,7 @@ TEST(deferred_shrink_converge_gh0173, deferred_shrink_logical_lt_physical_then_c
   /* Explicitly grow the file well past the data extent while no reader holds
    * the remap-lock: first_unallocated stays small, but the physical file becomes
    * large, so the next commit sees an implicit shrink as warranted. */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, 8 << 20, -1, -1, -1, -1))
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env.handle(), -1, 8 << 20, -1, -1, -1, -1))
       << "explicit grow without a reader must succeed";
   ASSERT_TRUE(fetch_info(env, info));
   ASSERT_GT(info.mi_dxb_fsize, physical_before) << "the explicit grow must enlarge the physical file";
@@ -225,7 +229,7 @@ TEST(deferred_shrink_converge_gh0173, deferred_shrink_logical_lt_physical_then_c
   /* Open a long-lived reader BEFORE the committing put: on Windows it holds
    * remap_lock shared for its whole lifetime, so the shrink attempted by the
    * next commit must be deferred. */
-  reader_guard reader(env, dbi);
+  reader_guard reader(env.handle(), dbi);
   ASSERT_TRUE(reader.start()) << "reader must start";
 
   /* A committing put: dxb_sync_locked() sees the shrink warranted (large
@@ -234,14 +238,14 @@ TEST(deferred_shrink_converge_gh0173, deferred_shrink_logical_lt_physical_then_c
    * SUCCEED, the env must stay usable, and the logical size (mi_geo.current)
    * must now be smaller than the physical one. */
   MDBX_val k = {(void *)"alive", 5}, v = {(void *)"yes", 3};
-  MDBX_txn *txn = nullptr;
+  mdbx::txn_managed txn;
   bool committed = false;
   {
-    const int begin_rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn);
+    const int begin_rc = mdbx_tst_rc_of([&] { txn = env.start_write(); });
     EXPECT_EQ(MDBX_SUCCESS, begin_rc);
     if (begin_rc == MDBX_SUCCESS) {
-      EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
-      const int commit_rc = mdbx_txn_commit(txn);
+      EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT));
+      const int commit_rc = mdbx_tst_rc_of([&] { txn.commit(); });
       EXPECT_EQ(MDBX_SUCCESS, commit_rc) << "the commit must succeed while the shrink is deferred";
       committed = (commit_rc == MDBX_SUCCESS);
     }
@@ -257,25 +261,23 @@ TEST(deferred_shrink_converge_gh0173, deferred_shrink_logical_lt_physical_then_c
      * stays readable while the physical file keeps its larger size — the
      * mapping covers the whole file, so both the pre-grow data and the new
      * key are visible to a fresh read transaction. */
-    MDBX_txn *ro_txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &ro_txn));
+    mdbx::txn_managed ro_txn = env.start_read();
     MDBX_val got;
     MDBX_val probe_k = {(void *)"k000001", 7};
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_get(ro_txn, dbi, &probe_k, &got))
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_get(ro_txn.handle(), dbi, &probe_k, &got))
         << "the pre-grow data must stay readable during the deferred-shrink gap";
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_get(ro_txn, dbi, &k, &got)) << "the new key must be readable during the gap";
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_abort(ro_txn));
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_get(ro_txn.handle(), dbi, &k, &got)) << "the new key must be readable during the gap";
+    EXPECT_NO_THROW(ro_txn.abort());
 
     /* The pinned reader must have kept reading its own snapshot all this time. */
     EXPECT_GT(reader.reads_ok(), 0) << "the pinned reader must survive the deferred shrink";
 
     /* The env must stay fully usable (not poisoned). */
-    txn = nullptr;
-    const int begin2_rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn);
+    const int begin2_rc = mdbx_tst_rc_of([&] { txn = env.start_write(); });
     EXPECT_NE(MDBX_PANIC, begin2_rc) << "env was poisoned by the deferred shrink";
     ASSERT_EQ(MDBX_SUCCESS, begin2_rc);
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn)) << "post-deferral commit must succeed";
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT));
+    EXPECT_NO_THROW(txn.commit()) << "post-deferral commit must succeed";
   }
 
   reader.stop_and_join();
@@ -285,32 +287,35 @@ TEST(deferred_shrink_converge_gh0173, deferred_shrink_logical_lt_physical_then_c
    * `geometry.now` while the physical file keeps its larger size, and neither
    * close nor reopen reconciles it — only a later write commit re-attempts the
    * shrink (env_sync on close skips dxb_sync_locked for a steady head meta). */
-  mdbx_env_close(env);
-  env = nullptr;
+  /* the close of the close/reopen this paragraph describes */
+  ASSERT_NO_THROW(env.close());
 
-  MDBX_env *ro_env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&ro_env));
-  mdbx_env_set_maxdbs(ro_env, 4);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(ro_env, kTestPath, MDBX_NOSUBDIR | MDBX_RDONLY, 0644))
-      << "the database with a deferred shrink pending must open cleanly";
-  if (committed) {
-    MDBX_envinfo reopen_info;
-    ASSERT_TRUE(fetch_info(ro_env, reopen_info));
-    EXPECT_LT(reopen_info.mi_geo.current, reopen_info.mi_dxb_fsize)
-        << "the logical < physical gap must survive a close/reopen";
-  }
-  mdbx_env_close(ro_env);
+  {
+    mdbx::env_managed ro_env;
+    const auto reopen_readonly = [&] {
+      ro_env = mdbx::env_managed(kTestPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                                 mdbx::operate_parameters().set_max_maps(4).readonly(), false);
+    };
+    ASSERT_NO_THROW(reopen_readonly()) << "the database with a deferred shrink pending must open cleanly";
+    if (committed) {
+      MDBX_envinfo reopen_info;
+      ASSERT_TRUE(fetch_info(ro_env, reopen_info));
+      EXPECT_LT(reopen_info.mi_geo.current, reopen_info.mi_dxb_fsize)
+          << "the logical < physical gap must survive a close/reopen";
+    }
+  } /* ro_env is closed by the scope */
 
   /* Reopen read-write and commit once more: with no reader holding the
    * remap-lock, the shrink must be re-attempted and applied — the logical and
    * physical sizes converge and the file actually shrinks. */
-  ASSERT_TRUE(open_env(&env, &dbi)) << "the read-write reopen must succeed";
+  ASSERT_TRUE(open_env(env, &dbi)) << "the read-write reopen must succeed";
   ASSERT_TRUE(fill(env, dbi, 20000, 20010, 'z')) << "commit after the reader must succeed";
   ASSERT_TRUE(fetch_info(env, info));
   EXPECT_EQ(info.mi_geo.current, info.mi_dxb_fsize) << "the deferred shrink must be applied once the reader is gone";
   EXPECT_LT(info.mi_dxb_fsize, physical_grown) << "the physical file must actually shrink";
 
-  mdbx_env_close(env);
+  /* closed before the remove: the destructor would run after env_remove() */
+  ASSERT_NO_THROW(env.close());
   env_remove(kTestPath);
 }
 #else

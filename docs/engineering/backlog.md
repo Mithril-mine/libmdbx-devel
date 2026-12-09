@@ -35,7 +35,7 @@ state (§2.6). The first item of the owner's previous order, the refactoring of 
 | --- | --- | --- | --- |
 | [#736](https://github.com/Mithril-mine/libmdbx-devel/pull/736) | [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) | the cut APIs act on the record `MDBX_GET_CURRENT` returns, or refuse with `MDBX_ENODATA` | draft |
 | [#741](https://github.com/Mithril-mine/libmdbx-devel/pull/741) | [#687](https://github.com/Mithril-mine/libmdbx-devel/issues/687) | `MDBX_NEXT_MULTIPLE` from a fresh cursor returns `MDBX_NOTFOUND` on a single-value first key | ready for review |
-| [#744](https://github.com/Mithril-mine/libmdbx-devel/pull/744) | [#743](https://github.com/Mithril-mine/libmdbx-devel/issues/743) | `oldest-reader-scan-gh0325` gates on the churn actually running | draft |
+| [#810](https://github.com/Mithril-mine/libmdbx-devel/pull/810) | [#809](https://github.com/Mithril-mine/libmdbx-devel/issues/809), [#743](https://github.com/Mithril-mine/libmdbx-devel/issues/743) | the issue-regression units own their resources through the C++ API; `oldest-reader-scan-gh0325` gates on the churn actually running | ready for review |
 | [#748](https://github.com/Mithril-mine/libmdbx-devel/pull/748) | [#694](https://github.com/Mithril-mine/libmdbx-devel/issues/694) | `mdbx_txn_amend()` refuses a read-only environment with `MDBX_EACCESS` | ready for review |
 | [#756](https://github.com/Mithril-mine/libmdbx-devel/pull/756) | [#750](https://github.com/Mithril-mine/libmdbx-devel/issues/750), [#722](https://github.com/Mithril-mine/libmdbx-devel/issues/722) | the Python tests of `tests/ci` run in the `validate-config` job and by `make test-ci-config` | draft |
 

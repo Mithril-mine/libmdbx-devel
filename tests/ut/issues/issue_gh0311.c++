@@ -25,7 +25,7 @@
 /// reused, contrary to the mdbx_dbi_sequence() contract. Now a whole-tree
 /// range delete keeps the sequence.
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include <cstdio>
@@ -38,41 +38,6 @@
 
 namespace {
 
-struct env_ptr {
-  MDBX_env *env = nullptr;
-  ~env_ptr() {
-    if (env)
-      mdbx_env_close(env);
-  }
-  MDBX_env **operator&() { return &env; }
-  MDBX_env *get() const { return env; }
-};
-
-struct txn_ptr {
-  MDBX_txn *txn = nullptr;
-  ~txn_ptr() {
-    if (txn)
-      mdbx_txn_abort(txn);
-  }
-  MDBX_txn **operator&() { return &txn; }
-  MDBX_txn *get() const { return txn; }
-  MDBX_txn *release() {
-    MDBX_txn *t = txn;
-    txn = nullptr;
-    return t;
-  }
-};
-
-struct cursor_ptr {
-  MDBX_cursor *cursor = nullptr;
-  ~cursor_ptr() {
-    if (cursor)
-      mdbx_cursor_close(cursor);
-  }
-  MDBX_cursor **operator&() { return &cursor; }
-  MDBX_cursor *get() const { return cursor; }
-};
-
 void must_put(MDBX_txn *txn, MDBX_dbi dbi, const char *key, const void *value, size_t len) {
   MDBX_val k = {const_cast<void *>(static_cast<const void *>(key)), strlen(key)};
   MDBX_val v = {const_cast<void *>(value), len};
@@ -82,24 +47,35 @@ void must_put(MDBX_txn *txn, MDBX_dbi dbi, const char *key, const void *value, s
 /* the MAIN_DBI, i.e. the table of the named tables */
 constexpr MDBX_dbi main_table = 1;
 
-/* deletes [from..to] with two positioned cursors, as the issue's repro does */
+/* deletes [from..to] with two positioned cursors, as the issue's repro does.
+ * The cursors are closed on every exit path: the refused transaction of pp1
+ * ends without freeing the cursors its helper left open, which the ASan cell
+ * reports as leaks (the cursor_ptr owner of the pre-refactor code closed
+ * them exactly for that). The signature stays on the raw handle, since the
+ * refused transaction must reach mdbx_txn_commit() raw for the exact
+ * MDBX_RESULT_TRUE that txn_managed::commit() does not return. */
 int delete_range(MDBX_txn *txn, MDBX_dbi dbi, MDBX_val *from, MDBX_cursor_op from_op, MDBX_val *to,
                  MDBX_cursor_op to_op, uint64_t *deleted) {
-  cursor_ptr b, n;
+  MDBX_cursor *b = nullptr, *n = nullptr;
   MDBX_val v;
   int rc = mdbx_cursor_open(txn, dbi, &b);
   if (rc != MDBX_SUCCESS)
     return rc;
   rc = mdbx_cursor_open(txn, dbi, &n);
-  if (rc != MDBX_SUCCESS)
+  if (rc != MDBX_SUCCESS) {
+    mdbx_cursor_close(b);
     return rc;
-  rc = mdbx_cursor_get(b.get(), from, &v, from_op);
+  }
+  rc = mdbx_cursor_get(b, from, &v, from_op);
   if (rc != MDBX_SUCCESS)
-    return rc;
-  rc = mdbx_cursor_get(n.get(), to, &v, to_op);
+    goto done;
+  rc = mdbx_cursor_get(n, to, &v, to_op);
   if (rc != MDBX_SUCCESS)
-    return rc;
-  rc = mdbx_cursor_delete_range(b.get(), n.get(), true, deleted);
+    goto done;
+  rc = mdbx_cursor_delete_range(b, n, true, deleted);
+done:
+  mdbx_cursor_close(b);
+  mdbx_cursor_close(n);
   return rc;
 }
 
@@ -109,53 +85,55 @@ TEST(range_delete_semantics_gh0311, pp1_failed_range_delete_makes_txn_uncommitta
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0311f.mdbx";
   const env_files_guard guard({db.c_str()});
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_geometry(env.get(), -1, INT64_C(1) << 20, INT64_C(1) << 28, INT64_C(1) << 20, -1, 4096),
-            MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(
+      db,
+      mdbx::env_managed::create_parameters()
+          .set_geometry(mdbx::geometry(-1, INT64_C(1) << 20, INT64_C(1) << 28, INT64_C(1) << 20, -1, 4096))
+          .set_file_mode_bits(0644),
+      mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
 
   static char large[20000];
   memset(large, 'L', sizeof(large));
   const char smallbuf[] = "valuevaluevaluevaluevaluevaluevaluevaluevaluevalue";
   char key[32];
-  txn_ptr txn;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  mdbx::txn_managed txn = env.start_write();
   for (int i = 0; i < 2000; ++i) {
     snprintf(key, sizeof(key), "a%05d", i);
-    must_put(txn.get(), main_table, key, smallbuf, sizeof(smallbuf) - 1);
+    must_put(txn.handle(), main_table, key, smallbuf, sizeof(smallbuf) - 1);
     snprintf(key, sizeof(key), "z%05d", i);
-    must_put(txn.get(), main_table, key, smallbuf, sizeof(smallbuf) - 1);
+    must_put(txn.handle(), main_table, key, smallbuf, sizeof(smallbuf) - 1);
   }
   /* a large page makes the cutoff take the guarded path */
-  must_put(txn.get(), main_table, "k1-large", large, sizeof(large));
+  must_put(txn.handle(), main_table, "k1-large", large, sizeof(large));
   /* a named table's record inside the coming range */
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "k2-table", MDBX_CREATE, &dbi), MDBX_SUCCESS);
-  must_put(txn.get(), dbi, "x", "y", 1);
-  ASSERT_EQ(mdbx_txn_commit(txn.release()), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "k2-table", MDBX_CREATE, &dbi), MDBX_SUCCESS);
+  must_put(txn.handle(), dbi, "x", "y", 1);
+  ASSERT_NO_THROW(txn.commit());
 
-  /* the range delete must fail on the named table's record */
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  /* the range delete must fail on the named table's record. This transaction
+   * is refused (and thereby ended) by mdbx_txn_commit() itself, whose exact
+   * MDBX_RESULT_TRUE code the C++ txn_managed::commit() does not return, so
+   * it stays a raw handle here. */
+  MDBX_txn *refused = nullptr;
+  ASSERT_EQ(mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &refused), MDBX_SUCCESS);
   MDBX_val from = {const_cast<void *>(static_cast<const void *>("a00010")), 6};
   MDBX_val to = {const_cast<void *>(static_cast<const void *>("z01990")), 6};
   uint64_t deleted = 0;
-  EXPECT_EQ(delete_range(txn.get(), main_table, &from, MDBX_SET_KEY, &to, MDBX_SET_KEY, &deleted), MDBX_INCOMPATIBLE);
+  EXPECT_EQ(delete_range(refused, main_table, &from, MDBX_SET_KEY, &to, MDBX_SET_KEY, &deleted), MDBX_INCOMPATIBLE);
 
   /* the commit must refuse the transaction with the partially cut tree */
-  EXPECT_EQ(mdbx_txn_commit(txn.release()), MDBX_RESULT_TRUE);
+  EXPECT_EQ(mdbx_txn_commit(refused), MDBX_RESULT_TRUE);
 
   /* the database must be intact: nothing was deleted */
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
+  txn = env.start_read();
   MDBX_dbi main_dbi = 0;
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), nullptr, MDBX_DB_DEFAULTS, &main_dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &main_dbi), MDBX_SUCCESS);
   MDBX_val k = {const_cast<void *>(static_cast<const void *>("a00010")), 6}, v;
-  ASSERT_EQ(mdbx_get(txn.get(), main_dbi, &k, &v), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_get(txn.handle(), main_dbi, &k, &v), MDBX_SUCCESS);
   k.iov_base = const_cast<void *>(static_cast<const void *>("z01990"));
-  ASSERT_EQ(mdbx_get(txn.get(), main_dbi, &k, &v), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "k2-table", MDBX_DB_ACCEDE, &dbi), MDBX_SUCCESS);
-  mdbx_txn_abort(txn.release());
+  ASSERT_EQ(mdbx_get(txn.handle(), main_dbi, &k, &v), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "k2-table", MDBX_DB_ACCEDE, &dbi), MDBX_SUCCESS);
 }
 
 /* Item 2 of 3: a range delete that covers every item must keep the
@@ -164,38 +142,34 @@ TEST(range_delete_semantics_gh0311, pp2_range_delete_all_keeps_sequence) {
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0311s.mdbx";
   const env_files_guard guard({db.c_str()});
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
 
-  txn_ptr txn;
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "t", MDBX_CREATE, &dbi), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_sequence(txn.get(), dbi, nullptr, 100), MDBX_SUCCESS);
-  must_put(txn.get(), dbi, "a", "1", 1);
-  must_put(txn.get(), dbi, "b", "2", 1);
-  must_put(txn.get(), dbi, "c", "3", 1);
-  ASSERT_EQ(mdbx_txn_commit(txn.release()), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t", MDBX_CREATE, &dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_sequence(txn.handle(), dbi, nullptr, 100), MDBX_SUCCESS);
+  must_put(txn.handle(), dbi, "a", "1", 1);
+  must_put(txn.handle(), dbi, "b", "2", 1);
+  must_put(txn.handle(), dbi, "c", "3", 1);
+  ASSERT_NO_THROW(txn.commit());
 
   /* delete every item of the table by a range */
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  txn = env.start_write();
   MDBX_val from, to;
   uint64_t deleted = 0;
-  ASSERT_EQ(delete_range(txn.get(), dbi, &from, MDBX_FIRST, &to, MDBX_LAST, &deleted), MDBX_SUCCESS);
+  ASSERT_EQ(delete_range(txn.handle(), dbi, &from, MDBX_FIRST, &to, MDBX_LAST, &deleted), MDBX_SUCCESS);
   EXPECT_EQ(deleted, 3u);
-  ASSERT_EQ(mdbx_txn_commit(txn.release()), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
 
   /* the sequence must survive the purge */
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "t", MDBX_DB_ACCEDE, &dbi), MDBX_SUCCESS);
+  txn = env.start_read();
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t", MDBX_DB_ACCEDE, &dbi), MDBX_SUCCESS);
   uint64_t sequence = 0;
-  ASSERT_EQ(mdbx_dbi_sequence(txn.get(), dbi, &sequence, 0), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_sequence(txn.handle(), dbi, &sequence, 0), MDBX_SUCCESS);
   EXPECT_EQ(sequence, 100u);
   MDBX_val k = {const_cast<void *>(static_cast<const void *>("a")), 1}, v;
-  EXPECT_EQ(mdbx_get(txn.get(), dbi, &k, &v), MDBX_NOTFOUND);
-  mdbx_txn_abort(txn.release());
+  EXPECT_EQ(mdbx_get(txn.handle(), dbi, &k, &v), MDBX_NOTFOUND);
 }
 
 /* pp10: mdbx_drop() для MAIN_DBI отказывает, пока в MAIN есть именованные
@@ -205,49 +179,44 @@ TEST(range_delete_semantics_gh0311, pp10_drop_main_with_named_tables_refused) {
   const std::string db = "issue0311m.mdbx";
   const env_files_guard guard({db.c_str()});
   MDBX_TST_TIMEOUT_SKIP();
-  env_ptr env;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env.get(), 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env.get(), db.c_str(), MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
 
-  txn_ptr txn;
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi u = 0, main_dbi = 0;
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "u", MDBX_CREATE, &u), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), nullptr, MDBX_DB_ACCEDE, &main_dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "u", MDBX_CREATE, &u), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_ACCEDE, &main_dbi), MDBX_SUCCESS);
   char key[32], val[64];
   for (int i = 0; i < 500; ++i) {
     snprintf(key, sizeof(key), "k%08d", i);
     snprintf(val, sizeof(val), "value-%08d", i);
     MDBX_val k = {key, strlen(key)}, v = {val, strlen(val)};
-    ASSERT_EQ(mdbx_put(txn.get(), u, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
-    ASSERT_EQ(mdbx_put(txn.get(), main_dbi, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_put(txn.handle(), u, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_put(txn.handle(), main_dbi, &k, &v, MDBX_UPSERT), MDBX_SUCCESS);
   }
-  ASSERT_EQ(mdbx_txn_commit(txn.release()), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
 
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "u", MDBX_DB_ACCEDE, &u), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), nullptr, MDBX_DB_ACCEDE, &main_dbi), MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_drop(txn.get(), main_dbi, false), MDBX_INCOMPATIBLE);
-  EXPECT_EQ(mdbx_drop(txn.get(), main_dbi, true), MDBX_INCOMPATIBLE);
+  txn = env.start_write();
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "u", MDBX_DB_ACCEDE, &u), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_ACCEDE, &main_dbi), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_drop(txn.handle(), main_dbi, false), MDBX_INCOMPATIBLE);
+  EXPECT_EQ(mdbx_drop(txn.handle(), main_dbi, true), MDBX_INCOMPATIBLE);
   /* транзакция остаётся работоспособной после отказа */
   MDBX_val k = {const_cast<void *>(static_cast<const void *>("k00000000")), 9}, v;
-  ASSERT_EQ(mdbx_get(txn.get(), u, &k, &v), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_get(txn.handle(), u, &k, &v), MDBX_SUCCESS);
 
   /* явный путь: дроп каждой именованной таблицы, затем очистка MAIN */
-  ASSERT_EQ(mdbx_drop(txn.get(), u, true), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_drop(txn.get(), main_dbi, false), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_commit(txn.release()), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_drop(txn.handle(), u, true), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_drop(txn.handle(), main_dbi, false), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
 
-  ASSERT_EQ(mdbx_txn_begin(env.get(), nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), "u", MDBX_DB_ACCEDE, &u), MDBX_NOTFOUND);
-  ASSERT_EQ(mdbx_dbi_open(txn.get(), nullptr, MDBX_DB_ACCEDE, &main_dbi), MDBX_SUCCESS);
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(mdbx_cursor_open(txn.get(), main_dbi, &cursor), MDBX_SUCCESS);
+  txn = env.start_read();
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "u", MDBX_DB_ACCEDE, &u), MDBX_NOTFOUND);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_ACCEDE, &main_dbi), MDBX_SUCCESS);
+  mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(main_dbi));
   MDBX_val rk, rv;
-  EXPECT_EQ(mdbx_cursor_get(cursor, &rk, &rv, MDBX_FIRST), MDBX_NOTFOUND) << "MAIN must be empty";
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn.release());
+  EXPECT_EQ(mdbx_cursor_get(cursor.handle(), &rk, &rv, MDBX_FIRST), MDBX_NOTFOUND) << "MAIN must be empty";
+  cursor.close();
 }
 
 } /* namespace */
