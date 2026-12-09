@@ -13,7 +13,7 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../test-env.h++"
@@ -59,14 +59,6 @@ struct files_guard {
   }
 };
 
-struct env_guard {
-  MDBX_env *env = nullptr;
-  ~env_guard() {
-    if (env)
-      mdbx_env_close(env);
-  }
-};
-
 /* Returns the hits of the FAULT site, or 0 when it was never reached. */
 size_t site_hits() {
   char reply[512];
@@ -93,21 +85,24 @@ void copy_and_verify(MDBX_env *src, int err, const char *what) {
   if (site_hits() < 2)
     GTEST_SKIP() << "copy_file_range() was not used for the copy (" << what << ")";
 
-  env_guard copy;
-  ASSERT_EQ(mdbx_env_create(&copy.env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(copy.env, kCopy, MDBX_NOSUBDIR | MDBX_RDONLY, 0644), MDBX_SUCCESS) << what;
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(mdbx_txn_begin(copy.env, nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS) << what;
+  mdbx::env_managed copy;
+  const auto open_copy = [&] {
+    copy = mdbx::env_managed(kCopy, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                             mdbx::operate_parameters().readonly(), false);
+  };
+  ASSERT_NO_THROW(open_copy()) << what;
+  mdbx::txn_managed txn;
+  ASSERT_NO_THROW(txn = copy.start_read()) << what;
   MDBX_dbi dbi = 0;
   int bad = 0, first_bad = -1, first_err = MDBX_SUCCESS;
-  int err_dbi = mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi);
+  int err_dbi = mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi);
   char v[kValueLen];
   for (int i = 0; err_dbi == MDBX_SUCCESS && i < kRecords; ++i) {
     char k[16];
     snprintf(k, sizeof k, "k%06d", i);
     MDBX_val mk = {k, strlen(k)}, mv;
     value_of(i, v);
-    const int got = mdbx_get(txn, dbi, &mk, &mv);
+    const int got = mdbx_get(txn.handle(), dbi, &mk, &mv);
     if (got != MDBX_SUCCESS || mv.iov_len != kValueLen || memcmp(mv.iov_base, v, kValueLen) != 0) {
       if (bad++ == 0) {
         first_bad = i;
@@ -117,7 +112,7 @@ void copy_and_verify(MDBX_env *src, int err, const char *what) {
         break;
     }
   }
-  mdbx_txn_abort(txn);
+  ASSERT_NO_THROW(txn.abort());
   EXPECT_EQ(err_dbi, MDBX_SUCCESS) << what;
   EXPECT_EQ(bad, 0) << what << ": the copy is corrupt, first bad record k" << first_bad << ": "
                     << (first_err == MDBX_SUCCESS ? "wrong value" : mdbx_strerror(first_err));
@@ -130,30 +125,28 @@ TEST(copy_range_fallback_gh0327, copy_survives_a_failure_after_a_partial_copy_fi
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
   files_guard files;
-  env_guard src;
-  ASSERT_EQ(mdbx_env_create(&src.env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(src.env, kSrc, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(mdbx_txn_begin(src.env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  mdbx::env_managed src(kSrc, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
+  mdbx::txn_managed txn = src.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
   char v[kValueLen];
   for (int i = 0; i < kRecords; ++i) {
     char k[16];
     snprintf(k, sizeof k, "k%06d", i);
     value_of(i, v);
     MDBX_val mk = {k, strlen(k)}, mv = {v, kValueLen};
-    ASSERT_EQ(mdbx_put(txn, dbi, &mk, &mv, MDBX_UPSERT), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_put(txn.handle(), dbi, &mk, &mv, MDBX_UPSERT), MDBX_SUCCESS);
   }
-  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
 
   /* EXDEV and EINVAL switch only this copy to the fallback; ENOSYS marks
    * copy_file_range() as unavailable for the whole process, so it goes last. */
-  copy_and_verify(src.env, EXDEV, "EXDEV");
+  copy_and_verify(src.handle(), EXDEV, "EXDEV");
   if (IsSkipped() || HasFatalFailure())
     return;
-  copy_and_verify(src.env, EINVAL, "EINVAL");
+  copy_and_verify(src.handle(), EINVAL, "EINVAL");
   if (HasFatalFailure())
     return;
-  copy_and_verify(src.env, ENOSYS, "ENOSYS");
+  copy_and_verify(src.handle(), ENOSYS, "ENOSYS");
 }
