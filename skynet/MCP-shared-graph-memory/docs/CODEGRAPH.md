@@ -324,6 +324,7 @@ python3 tools/scan_all.py --configs linux,win32 \
 | `merge` | `scan_symbols.py --merge {linux,win32,macos}` + `scan_uncovered.py` | `--skip-merge` |
 | `project` | `scan_project.py --repo $REPO` | `--skip-project` |
 | `probes` | `scan_probes.py --src src --probe-bus docs/engineering/probe-bus.md` | `--skip-probes` |
+| `anchors` | `scan_anchors.py --root .` | `--skip-anchors` |
 | `validate` | `validate_map.py --map merged --tus fixture`; `--validate-full` включает дополнительно `--tus full` | `--skip-validate` |
 | `load` | pin-бэкап БД (`mcp.cli backup`, флаг `--skip-backup`) → `load_map.py --replace --map merged --project project-map --db …` | `--skip-load` |
 | `report` | счётчики по конфигам, coverage_pct, uncovered | — |

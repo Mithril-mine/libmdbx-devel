@@ -83,6 +83,27 @@ def test_win32_scan_uses_mingw_target(fake_run, tmp_path):
     assert "--target" in win[0] and win[0][win[0].index("--target") + 1] == "x86_64-w64-windows-gnu", win[0]
 
 
+def test_anchors_step_runs_after_probes(fake_run, tmp_path):
+    """anchors — шаг оркестратора сразу после probes; --skip-anchors убирает его."""
+    _write_artifact(tmp_path, "codegraph-linux.json", 3)
+    _write_artifact(tmp_path, "codegraph-win32.json", 3)
+    sa.main(_argv())
+    cmds = [str(c) for c in fake_run]
+    probes_i = next(i for i, c in enumerate(cmds) if "scan_probes.py" in c)
+    anchors = [c for c in fake_run
+               if any(str(x).endswith("scan_anchors.py") for x in c)]
+    assert anchors, "ожидался вызов scan_anchors.py"
+    cmd = anchors[0]
+    assert "--root" in cmd, "якоря собираются от корня репозитория"
+    out_i = cmd.index("--out")
+    assert str(cmd[out_i + 1]).endswith("anchors.json"), cmd
+    assert probes_i < cmds.index(str(cmd)), "anchors должен идти после probes"
+    fake_run.clear()
+    sa.main(_argv(skip_anchors=True))
+    assert not any(any(str(x).endswith("scan_anchors.py") for x in c)
+                   for c in fake_run), "--skip-anchors убирает шаг"
+
+
 def test_macos_without_ci_artifact_fails(fake_run):
     """macos без --artifacts-from-ci — понятная ошибка (локально нет SDK)."""
     with pytest.raises(SystemExit) as exc:
