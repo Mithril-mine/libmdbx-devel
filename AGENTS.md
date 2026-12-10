@@ -384,6 +384,8 @@ aliasing mistakes that compile quietly on the other platform.
 - **Stale references** are bugs: after moving or renaming anything, `git grep`
   the old path and update the comments in `src/**`, `tests/api.*`,
   `docs/engineering/*` and the lint pin lists in the same commit.
+- **A place inside a function is cited by its anchor, never by a line number**
+  (§8.7): the tag moves with the place, so a move repairs no reference.
 
 ### 8.6 Change discipline
 
@@ -454,6 +456,21 @@ change therefore runs one cycle, proportionately to what it touches.
     store's grammar and whose summary is in the slug language (§13), pointing
     at the git-held statement and linked to the keys of what it relates —
     records and code symbols — so that a walk from either end finds it.
+- **A place inside a function is named by an explicit code anchor, never by a
+  line number**: the source carries a tag — a comment alone on the line right
+  before the place, `/* @anchor: slug */` or `// @anchor: slug` in C/C++, a
+  hash comment of the same shape in Python, CMake, YAML, shell and make — and
+  a document cites it by a code span of `@anchor:` and the slug. The slug is
+  `[a-z0-9-]+`, unique in the repository, named by meaning (§13) and carrying
+  the prefix of its area, e.g. `cursor-put-alldups-seek`; a whole function is
+  cited by its name. A tag stays out of Doxygen comments — the strict audit
+  fails on an unknown command. The scanner `tools/scan_anchors.py` of the memory
+  module (§10.5) is the grammar: it builds the registry (file, line, the
+  enclosing symbol, the context), refuses a malformed or duplicate tag and
+  resolves every reference of the documents (`--check`; a CI gate). In the
+  store the registry is the table `anchors`, and `anchor:{slug}` is a node a
+  record links to (`link(record, "related-to", "anchor:<slug>")`). A line
+  number appears only in generated tables.
 - **A non-trivial algorithm is stated, not left to reverse-engineering**: a
   protocol, a state machine or a hand-tuned loop carries the idea and the
   invariants it relies on in a comment block at its entry point; the full
@@ -484,7 +501,8 @@ change therefore runs one cycle, proportionately to what it touches.
   ([docs/engineering/build.md](docs/engineering/build.md) §7).
 - After a rename, a move or a registration change, `git grep` the old name
   before pushing: a stale reference in `src/*.h` comments, in
-  `docs/engineering/*` or in a lint pin list is a defect (§8.5).
+  `docs/engineering/*` or in a lint pin list is a defect (§8.5); an anchor
+  reference that resolves to nothing is caught by the scanner (§8.7).
 - A red cell is diagnosed from its log, not re-run; the PR body carries the
   verification evidence (§8.6), and a "green but skipped" unit is not evidence
   at all. A check is reported as passed only if it ran — a platform or level
@@ -534,6 +552,7 @@ ctest --test-dir $B -L hygiene                                                # 
 ```sh
 tests/ci/check-clang-format.sh                       # tracked C/C++ vs .clang-format (`make reformat` applies it)
 tests/ci/check-testing-api.py                        # testing-API pins and the sanctioned src/ inclusions
+python3 skynet/MCP-shared-graph-memory/tools/scan_anchors.py --check . --no-out   # anchor tags and references (§8.7)
 python3 tests/ci/validate-config.py check-structure  # CI cell registry; then with check-coverage
 make test-doxygen                                    # strict audit of the public-header Doxygen comments (doxygen >= 1.18)
 make check                                           # clean, smoke+assertions, dist, install, test, ctest, doxygen
@@ -621,7 +640,8 @@ per harness — the roles, not installation paths:
   (path set via the `SHARED_GRAPH_MEMORY_PATH` environment variable).
 - **Purpose**: project-wide knowledge store — persistent facts, decisions,
   procedures, and archives managed across agent sessions; includes backup
-  tiers, scan/coverage tools, and `SKILL.md` for memory procedures.
+  tiers, scan/coverage tools, the registry of the explicit code anchors
+  (§8.7), and `SKILL.md` for memory procedures.
 - **Repository source**: `skynet/MCP-shared-graph-memory/` — Store,
   scan/coverage tools, [SKILL.md](skynet/MCP-shared-graph-memory/SKILL.md),
   [CODEGRAPH.md](skynet/MCP-shared-graph-memory/docs/CODEGRAPH.md),
@@ -728,6 +748,8 @@ carry the long form.
   (§8.4);
 - [ ] `-Wall -Wextra -Werror` clean and `tests/ci/check-clang-format.sh` clean;
 - [ ] every moved/renamed path is updated in comments, docs and lint pins;
+- [ ] a place inside a function is cited by a resolving anchor, never by a line
+      number;
 - [ ] the interrelations of the change were enumerated before the code (§8.7)
   and the enumeration in the PR body is closed — each contract restated
   wherever it was stated (the ChangeLog where §7 admits it), each twin and
@@ -892,8 +914,8 @@ order:
    repeats gets one proposal in the report — a record, a check or a rule
    change; a rule ignored twice is replaced; a rule without an incident is
    proposed for removal.
-3. **Repair** — the stale references: links, identifiers, line references and
-   lemma names that no longer resolve.
+3. **Repair** — the stale references: links, identifiers, anchor references,
+   line references and lemma names that no longer resolve.
 4. **Document** — one slice of the known gaps (§10), chosen by evidence: where
    the rework happened, what changed most, what the hot paths rely on.
 5. **Report** — in the round's draft PR: the links recorded by kind and level,
