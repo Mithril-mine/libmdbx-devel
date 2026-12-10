@@ -4,7 +4,7 @@
 Связывает существующие инструменты в детерминированную последовательность:
 
     configure → scan (linux/win32[/macos]) → merge → uncovered
-             → project → probes → validate → load (pin-бэкап → --replace) → report
+             → project → probes → anchors → validate → load (pin-бэкап → --replace) → report
 
 Локально воспроизводит то, что делает CI (`.github/workflows/ci-codegraph.yml`),
 включая кросс-скан win32 через clang → mingw-w64. macOS-артефакт локально
@@ -85,6 +85,7 @@ def main(argv=None):
     ap.add_argument("--skip-merge", action="store_true")
     ap.add_argument("--skip-project", action="store_true")
     ap.add_argument("--skip-probes", action="store_true")
+    ap.add_argument("--skip-anchors", action="store_true")
     ap.add_argument("--skip-system-deps", action="store_true",
                     help="пропустить скан системного include-графа")
     ap.add_argument("--skip-validate", action="store_true")
@@ -202,6 +203,11 @@ def main(argv=None):
              "--src", os.path.join(REPO_ROOT, "src"),
              "--probe-bus", os.path.join(REPO_ROOT, "docs", "engineering", "probe-bus.md"),
              "--out", _artifact("probes.json"), "--dry-run"], "probes", args.dry_run)
+
+    # anchors — явные якоря кода (теги в исходниках)
+    if not args.skip_anchors:
+        _sh([sys.executable, _tool("scan_anchors.py"), "--root", REPO_ROOT,
+             "--out", _artifact("anchors.json")], "anchors", args.dry_run)
 
     # validate
     merged = _artifact("codegraph.json")

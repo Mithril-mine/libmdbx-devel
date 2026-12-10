@@ -112,6 +112,14 @@ jobs:
           set -euo pipefail
           python3 tests/ci/validate-config.py check-structure
           python3 tests/ci/validate-config.py check-coverage
+      - name: the anchors of the code
+        # Every tag of an explicit code anchor is well-formed and unique, and
+        # every reference of the documents resolves (AGENTS.md §8.7). The
+        # scanner is pure Python: no build and no database.
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 skynet/MCP-shared-graph-memory/tools/scan_anchors.py --check . --no-out --quiet
       - name: the Python tests of tests/ci
         # tests/ci/test_orchestrate.py - the anchor, the selection of the cells,
         # the supersession and the fail-safe of the orchestrator;
