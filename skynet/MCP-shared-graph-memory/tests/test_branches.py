@@ -538,6 +538,9 @@ def test_schema_outdated_other_families_raise(tmp_path):
         ("coverage_gaps", ()),
         ("coverage_blocks_get", ("t1", "fn:m:a")),
         ("probe_list", ()),
+        ("anchor_get", ("slug",)),
+        ("anchor_list", ()),
+        ("anchor_batch", ([],)),
         ("probe_add", ("tag",)),
         ("trace_observed", ()),
         ("trace_path", ("fn:a", "fn:b")),
@@ -567,6 +570,8 @@ def test_schema_outdated_other_families_raise(tmp_path):
     s2 = Store(db2, readonly=True)
     assert s2.coverage_get("t1") == {}
     assert s2.probe_get("tag") == {}
+    assert s2.anchor_get("slug") == {}
+    assert s2.anchor_list() == []
     assert s2.ci_jobs_all() == []
     s2.close()
 

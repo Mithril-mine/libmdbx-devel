@@ -2,7 +2,7 @@
 
 import json
 
-from tests.conftest import seed_vocab
+from tests.conftest import seed_crypto, seed_vocab
 
 
 def test_map_put_and_read_symbol(store):
@@ -230,6 +230,28 @@ def test_map_refresh_stale_removes_dangling_symbol_links(store):
     g = store.graph("bug:crypto:alignment", depth=1)
     outs = [rel.get("object") for rel in g.get("edges", [])]
     assert "fn:gone" not in str(outs)
+
+
+def test_map_refresh_stale_keeps_sibling_links(store):
+    """refresh_stale снимает только ребро на исчезнувший символ: соседние
+    связи субъекта с тем же предикатом — на живой символ и на запись — остаются.
+
+    Удаление по одному ключу DUPSORT-таблицы links сносило все значения ключа
+    субъекта с предикатом — вместе с живыми связями.
+    """
+    seed_crypto(store)
+    store.cg_put_symbol("fn:gone", {"kind": "function", "name": "gone"})
+    store.link("bug:crypto:alignment-arm64", "related-to", "fn:gone")
+    store.cg_load_batch({"fn:alive": {"kind": "function", "name": "alive"}},
+                        [], {}, replace=True)
+    store.link("bug:crypto:alignment-arm64", "related-to", "fn:alive")
+    store.link("bug:crypto:alignment-arm64", "related-to",
+               "fact:platform:android-abi")
+    assert store.cg_refresh_stale() == {"removed_links": 1,
+                                        "redirected_links": 0}
+    outs = {rel["object"]
+            for rel in store.graph("bug:crypto:alignment-arm64", depth=1)["edges"]}
+    assert outs == {"fn:alive", "fact:platform:android-abi"}
 
 
 def test_map_alias_set_and_target(store):

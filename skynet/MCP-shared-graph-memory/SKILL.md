@@ -72,6 +72,8 @@ shared-graph-memory.mdbx — персистентная память роя на
 | `probe_add(tag, kind, ...)` / `probe_batch(probes)` | Реестр зондов (SystemMap): регистрация, dedup по семантическому тегу |
 | `probe_get(tag)` / `probe_list(prefix?, kind?)` | Зонд / список зондов |
 | `probe_status(tag, status)` / `probe_remove(tag)` | Смена статуса / удаление |
+| `anchor_batch(anchors, replace?)` | Явные якоря кода: загрузка пакета из `scan_anchors.py`; `replace` — пакет полон |
+| `anchor_get(slug)` / `anchor_list(prefix?, file?, symbol?)` | Якорь по слагу / список: файл, строка, объемлющий символ карты, контекст |
 | `trace_ingest(caller, callee, count?, label?)` | Наблюдаемый вызов (runtime), инкремент счётчика |
 | `trace_ingest_batch(pairs, layer?)` | Батчевый ingest (одна txn) из дампа probe-bus |
 | `trace_observed(caller?)` | Наблюдаемые вызовы (по префиксу caller) |
@@ -108,9 +110,10 @@ shared-graph-memory.mdbx — персистентная память роя на
   `expected_prev` — CAS-защита от гонки активаций в рое;
 - `branch_remove(layer)` — убрать запись реестра; `branch_purge(layer,
   expected_current?)` — удалить слой **со всеми данными**
-  (symbols/edges/coverage/probes/traces + sym_id-пары); базовый слой purge
-  запрещён; АКТИВНЫЙ слой purge тоже запрещён — сначала переключите ветку
-  (`branch_activate`), иначе `meta.branch_current` укажет на мёртвый слой;
+  (symbols/edges/coverage/probes/anchors/traces + sym_id-пары);
+  базовый слой purge запрещён; АКТИВНЫЙ слой purge тоже запрещён —
+  сначала переключите ветку (`branch_activate`), иначе
+  `meta.branch_current` укажет на мёртвый слой;
   `expected_current` — CAS-защита окна гонки purge/activate (проверяется
   ВНУТРИ той же write-txn, атомарно): если активный слой не совпал с
   ожидаемым — `CONFLICT`;
@@ -132,7 +135,7 @@ shared-graph-memory.mdbx — персистентная память роя на
   per-branch.
 - **Активная ветка**: после `branch_activate(layer)` все инструменты о
   состоянии кода — `map_*`, `coverage_*` (insert/batch/remove/get/all/
-  symbols/summary/gaps/blocks), `probe_*`, `trace_*` — по умолчанию
+  symbols/summary/gaps/blocks), `probe_*`, `anchor_*`, `trace_*` — по умолчанию
   читают/пишут ЭТОТ слой; аргумент `layer` перебивает активную ветку.
   Коллекторы (`collect_coverage.py`, `gcov_to_coverage.py`, `load_map.py`)
   принимают `--layer`. Знания (curated-слой: records/links/vocab/adr/
@@ -157,11 +160,12 @@ shared-graph-memory.mdbx — персистентная память роя на
   `Store` откажется открывать БД ошибкой `SCHEMA_TOO_NEW`) / `schema_outdated`
   (БД старше модуля — методы опциональных таблиц дают `SCHEMA_OUTDATED`,
   «переключитесь в rw-режим (`db_set_mode readonly=false`) для миграции»).
-- КОНТРАКТ `SCHEMA_OUTDATED` — ЕДИНЫЙ для всех методов опциональных таблиц
-  (branch_*, coverage_*, probe_*, trace_*, test_metrics, ci_jobs): на старой
-  схеме они бросают ошибку, а НЕ возвращают `{}`/`[]` (иначе «пусто = нет
-  данных» — молчаливая потеря). На актуальной схеме + read-only старт
-  (таблица не создана) — прежняя толерантность (пустой результат).
+- КОНТРАКТ `SCHEMA_OUTDATED` — ЕДИНЫЙ для всех методов опциональных
+  таблиц (branch_*, coverage_*, probe_*, anchor_*, trace_*,
+  test_metrics, ci_jobs): на старой схеме они бросают ошибку, а НЕ
+  возвращают `{}`/`[]` (иначе «пусто = нет данных» — молчаливая потеря).
+  На актуальной схеме + read-only старт (таблица не создана) — прежняя
+  толерантность (пустой результат).
 - Старая схема репозитория (schema_ver=1) — breaking change: `branch_list`
   больше не `[]`, а `SCHEMA_OUTDATED`; миграция — переход в rw.
 
@@ -242,6 +246,23 @@ union-AST), но не отвечает на вопрос «что реально
   через `vocab_add` (сначала `vocab_find`).
 - **Тема**: kebab-case, ≤ 30 символов, 1–3 слова, **без цифр/версий/дат**
   (например `alignment`, но НЕ `alignment-arm64` — «arm64» отбрасывается).
+
+### Явные якоря кода (Explicit Code Anchors)
+
+Место внутри функции называют слагом, а не номером строки: в исходнике стоит
+тег — комментарий на отдельной строке непосредственно перед местом
+(`/* @anchor: slug */` или `// @anchor: slug` в C/C++; в Python, CMake, YAML,
+shell и make — решётка вместо скобок). Грамматика и проверка —
+`tools/scan_anchors.py` (`--check .` сверяет ссылки документов), устройство —
+раздел «anchors» в `docs/CODEGRAPH.md`.
+
+- `anchor_get(slug)` — файл, строка, объемлющий символ карты, контекст;
+  `anchor_list(prefix?, file?, symbol?)` — список; `anchor_batch` — загрузка
+  пакета сканера (`--db`; `replace` — пакет полон).
+- Связь записи с местом в коде: `link(record, "related-to", "anchor:<slug>")` —
+  объект `anchor:{slug}` наравне с символом карты (`fn:…`), слаг любого слоя;
+  `graph(record)` показывает ребро. Мост к codebase-memory —
+  `cbm_link("anchor:<slug>", <узел CBM>)`.
 
 ### Допустимые предикаты `link`
 

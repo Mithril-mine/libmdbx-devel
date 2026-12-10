@@ -74,8 +74,9 @@
 - **Перегенерируемый слой** (всё, что описывает состояние кода ветки) — с
   префиксом `{layer}/` в ключе (базовый — без префикса): `symbols`,
   `call_edges(+rev)`, `groups`, `coverage`, `covered_by`, `coverage_blocks`,
-  `probes`, `call_traces(+rev)`. Все MCP-методы этих семейств принимают
-  `layer` (пустой → активная ветка); префиксация — единая точка в Store.
+  `probes`, `anchors`, `call_traces(+rev)`. Все MCP-методы этих семейств
+  принимают `layer` (пустой → активная ветка); префиксация — единая
+  точка в Store.
   **НЕ слоистые (общие на все ветки, пока не реализована layer-изоляция):**
   `regions`, `uncovered`, `project_files`, `file_deps` — `load_map.py`
   режет их загрузку для feature-слоя.
@@ -96,8 +97,8 @@
 - `layer=` принимают: `cg_symbol(s)`, `cg_edges_of`, `cg_callers_of`,
   `cg_put_edge`, `cg_put_symbol`, `coverage_insert/batch/remove/get/all`,
   `coverage_symbols`, `coverage_summary`, `coverage_gaps`,
-  `coverage_blocks_insert/batch/get`, `probe_*`, `trace_*` (project — пока
-  нет, см. «НЕ слоистые»).
+  `coverage_blocks_insert/batch/get`, `probe_*`, `anchor_*`, `trace_*`
+  (project — пока нет, см. «НЕ слоистые»).
 - `load_map.py --layer <layer>` — загрузка карты в слой (базовый — без
   префикса).
 
@@ -135,8 +136,8 @@ python3 tools/load_map.py --map .../codegraph-${BRANCH}.json \
 ### Работа агента
 
 - В feature-ветке: все инструменты, описывающие состояние кода
-  (`map_*`, `coverage_*`, `probe_*`, `trace_*`) резолвят активную ветку
-  или явный `layer`; **коллекторы** (`collect_coverage.py`,
+  (`map_*`, `coverage_*`, `probe_*`, `anchor_*`, `trace_*`) резолвят
+  активную ветку или явный `layer`; **коллекторы** (`collect_coverage.py`,
   `gcov_to_coverage.py`, `load_map.py`) принимают `--layer`. Префиксация
   ключей — единая точка в Store, вызывающий не добавляет префикс вручную.
 - **Активная ветка** (`branch_activate`) задаёт слой по умолчанию для всех
