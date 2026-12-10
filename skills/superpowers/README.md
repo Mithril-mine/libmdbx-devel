@@ -22,7 +22,7 @@
 | 2 | `receiving-code-review` | ✅ take | Completes the review loop |
 | 2 | `using-git-worktrees` | ✅ take | Parallel branches without context switches; standard for multiple in-flight tasks |
 | 2 | `finishing-a-development-branch` | ✅ take | Merge/PR decision workflow — maps to SourceCraft PublishPullRequest/MergePullRequest |
-| 3 (deferred) | `subagent-driven-development` | ⏸ defer | Subagent-per-task dispatch does not map cleanly to this environment; `executing-plans` covers the flow today. Revisit if subagent tooling becomes available |
+| 3 (deferred) | `subagent-driven-development` | ⏸ defer | Not taken: subagents are dispatched by the owner's cycle, [`skynet/fix-review-cycle.md`](../../skynet/fix-review-cycle.md) |
 | 3 | `dispatching-parallel-agents` | ⏸ defer | Parallel subagents on a single-writer C engine risk interference; low near-term value |
 | 3 | `writing-skills` | ⏸ defer | Meta-skill for authoring new skills; load it when we need to write our own SKILL.md files |
 | — | `using-superpowers` (bootstrap) | ♻️ replaced | Original relies on Claude Code hooks/CLAUDE.md; its essence (when each skill triggers) is captured here and in `../AGENTS.md` |
@@ -62,6 +62,8 @@ flowchart LR
 
 ## 5. Skipped skills — revisit triggers
 
-- `subagent-driven-development` — enable if the platform gains a reliable subagent dispatch API.
+- `subagent-driven-development` — the platform has a subagent dispatch, and the owner's cycle
+  ([`skynet/fix-review-cycle.md`](../../skynet/fix-review-cycle.md)) is its local form; taking this
+  upstream skill is the owner's decision.
 - `dispatching-parallel-agents` — revisit for independent, file-disjoint tasks (e.g., doc work).
 - `writing-skills` — load from upstream when authoring a new project skill.

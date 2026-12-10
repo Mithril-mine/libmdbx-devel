@@ -162,6 +162,7 @@ def write_map(path: str, records, links, vocab) -> None:
          "| этот файл | карта знаний (мета) |",
          "| `skynet/MCP-shared-graph-memory/` | модуль памяти (Store, схема, SKILL, тулзы) |",
          "| `skynet/git-history-policy.md` | правило перезаписи истории/публикации |",
+         "| `skynet/fix-review-cycle.md` | цикл «правка — ревью» субагентов: роли, шаги, промпт ревьюера |",
          "| вне git: `~/skynet/` | роевое (протоколы, роли, миссия, координация) + BOOTSTRAP (операционная точка входа) |",
          "",
          "## Словарь доменов",

@@ -97,6 +97,12 @@ Canonical policy: [skynet/git-history-policy.md](skynet/git-history-policy.md).
 
 - Method: [superpowers](skills/superpowers/README.md) — brainstorm → plan →
   worktree → TDD → review → finish.
+- Fix-and-review cycle: the coordinator plans a change and hands it to a coder
+  subagent; two reviewer subagents review it in turn, the remarks going back to
+  the coder until none is left; then CI and the first reviewer once more, and
+  the pull request is made ready for review (§5). The roles with their models,
+  the steps and the reviewer's brief:
+  [skynet/fix-review-cycle.md](skynet/fix-review-cycle.md).
 - Work by git-flow: branch → PR → review/CI. Before merging: the history is
   clean (fix commits folded into their sources) and **all** reviewer and bot
   comments are resolved.
@@ -552,6 +558,8 @@ Test rules that bind every change (the rest is in
   PR/review flow, local validation, CI triggers.
 - [skynet/git-history-policy.md](skynet/git-history-policy.md) — history
   rewrite policy.
+- [skynet/fix-review-cycle.md](skynet/fix-review-cycle.md) — the fix-and-review
+  cycle of subagents: the roles, the steps, the reviewer's brief.
 - [docs/engineering/changelog-codex.md](docs/engineering/changelog-codex.md),
   [docs/engineering/issues-pr-codex.md](docs/engineering/issues-pr-codex.md) —
   comms and ChangeLog codexes.
