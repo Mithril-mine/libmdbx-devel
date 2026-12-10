@@ -60,8 +60,10 @@
 //   close     parent: mdbx_env_set_geometry();       child: resurrect, close
 //   dbiclose  parent: open a closed table + close;  child: close (no resurrect)
 // A child that has not finished within 15 seconds counts as hung and is killed;
-// a child must exit with status 0. The defect is timing-dependent, but without
-// the fix most modes fail within the first few forks.
+// a child must exit with status 0. A child killed by SIGKILL was killed from
+// outside the test and is retried (bounded), as in issue_gh0324.c++. The defect
+// is timing-dependent, but without the fix most modes fail within the first
+// few forks.
 //
 // fork_while_a_logger_under_remap_lock_joins_a_thread: the fork handler must not
 // wait for one of these mutexes while it holds rthc_mutex. A shrink by
@@ -212,7 +214,7 @@ void run_mode(mode m) {
     }
   });
 
-  int forks = 0, failure_status = 0, fork_errno = 0, trap_kills = 0;
+  int forks = 0, failure_status = 0, fork_errno = 0, trap_kills = 0, outside_kills = 0;
   bool hung = false;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   for (; forks < 100 && std::chrono::steady_clock::now() < deadline; ++forks) {
@@ -234,6 +236,15 @@ void run_mode(mode m) {
     if (!child_exits(pid, status)) {
       hung = true;
       break;
+    }
+    if (WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL) {
+      /* Nothing in libmdbx or this test sends SIGKILL to a child: a hung one is killed by the watchdog above and
+       * reported as a hang. So it was killed from outside, as the children of issue_gh0324.c++ are on the loaded CI
+       * runners, and the kill tells nothing about the defect being tested: retry the fork, as that unit does. */
+      if (++outside_kills >= 4)
+        break;
+      --forks;
+      continue;
     }
     if (WIFSIGNALED(status) && (WTERMSIG(status) == SIGILL || WTERMSIG(status) == SIGTRAP)) {
       /* macOS 26 (Tahoe): a forked child of a multithreaded parent dies
@@ -260,6 +271,8 @@ void run_mode(mode m) {
 
   EXPECT_EQ(fork_errno, 0) << mode_name[m] << ": fork " << forks + 1 << " failed: " << strerror(fork_errno);
   EXPECT_FALSE(hung) << mode_name[m] << ": fork " << forks + 1 << ": the child hung";
+  EXPECT_LT(outside_kills, 4) << mode_name[m] << ": " << outside_kills
+                              << " children were killed from outside (the last at fork " << forks + 1 << ")";
   if (failure_status)
     ADD_FAILURE() << mode_name[m] << ": fork " << forks + 1 << ": the child failed, " << status_string(failure_status);
   EXPECT_GT(forks, 0) << mode_name[m];
