@@ -610,6 +610,9 @@ case.
   `ci-dispatch.yml`.
 - [docs/engineering/probe-bus.md](../docs/engineering/probe-bus.md) — probe
   conventions.
+- [AGENTS.md](../AGENTS.md) §8.7 — a place of the library cited from the
+  comment of a test is cited by an explicit code anchor (`@anchor:` and the
+  slug), never by a line number.
 
 ## 14. Pre-publish checklist (tests)
 
