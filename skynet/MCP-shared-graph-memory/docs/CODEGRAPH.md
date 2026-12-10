@@ -27,8 +27,9 @@
    заполняются детерминированными автогенераторами из исходников и прогонов;
    регенерация после каждого коммита самоизлечивает дрейф координат.
 3. **Устойчивые идентификаторы**: привязка к символу и структурному блоку
-   (`symbol#block-id`), а не к номерам строк; строки — перегенерируемые метаданные.
-4. **Мост с курируемым слоем**: `link(record, "related-to", "fn:...")`;
+   (`symbol#block-id`), а не к номерам строк; строки — перегенерируемые
+   метаданные; место внутри функции — явный якорь (`anchor:{slug}`).
+4. **Мост с курируемым слоем**: `link(record, "related-to", "fn:..." / "anchor:<slug>")`;
    ссылки на исчезнувшие символы помечаются `stale` при регенерации.
 5. **Единый API доступа/обновления** к обоим слоям — против рассинхрона.
 
@@ -43,6 +44,7 @@
 | `sym_ids` | DEFAULTS | symbol_key → uint64 id (стабильный, не чистится) |
 | `sym_id2key` | INTEGERKEY | uint64 id → symbol_key (для links/моста) |
 | `probes` | DEFAULTS | `probe:{symbol}#{block-id}` → JSON |
+| `anchors` | DEFAULTS | `anchor:{tag}` → JSON (раздел «anchors») |
 | `coverage` | DUPSORT | `test_id` → set symbol_id |
 | `ci_jobs` | DEFAULTS | `{workflow}/{job}` → JSON |
 | `test_metrics` | DEFAULTS | `test_id` → JSON (окно истории) |
@@ -152,6 +154,34 @@ group:task:B63            → {символы, тесты, записи, док�
   паритетность.
 - Источники реестра: `docs/engineering/probe-bus.md` (devel), контур B3/B17b.
 
+### anchors (явные якоря кода — Explicit Code Anchors)
+
+```json
+{"slug": "wal-sync-barrier", "file": "src/osal.c", "line": 120,
+ "symbol": "fn:osal_sync", "context": "mdbx_txn_sync(txn);"}
+```
+
+- **Грамматика тега** — в docstring `tools/scan_anchors.py`: комментарий
+  отдельной строкой, содержащий `@anchor:` и слаг (`[a-z0-9-]+`, уникален
+  в репозитории) непосредственно перед местом; в C/C++ — блочный или
+  строчный комментарий, в Python/CMake/YAML/shell/make — комментарий с
+  решёткой. Док-комментарии Doxygen тег не принимают.
+- `line` — номер строки места (строки сразу после тега); `context` — та
+  строка, `strip()`, до 120 символов; `symbol` — объемлющий символ карты
+  (определение слоя, покрывающее `line`; из вложенных — с наибольшим `l0`),
+  пуст, если определения нет.
+- Слоистость — как у probes: ключ `anchor:{layer/}{slug}`; наполняется
+  ТОЛЬКО сканером (`scan_anchors.py --db`); `--replace` — пакет полон:
+  якоря слоя, чьих слагов нет в пакете, удаляются.
+- **Мост**: `link(record, "related-to", "anchor:wal-sync-barrier")` —
+  объект связи `anchor:{slug}` — слаг любого слоя, записи знаний общие
+  для слоёв; связь живёт, пока слаг есть в anchors любого слоя,
+  исчезнувшие чистит `cg_refresh_stale`; тот же объект
+  уходит в codebase-memory через `cbm_link` (как для символов карты).
+- **Ссылка в документе** (`*.md`) — код-спан: `@anchor:` и сразу слаг,
+  без пробела; сканер проверяет её формой слага и существованием якоря
+  (`--check`, E_REF_FORM / E_REF_UNKNOWN).
+
 ### coverage, ci_jobs, test_metrics
 
 - `coverage`: тест → какие символы покрывает (из коллектора).
@@ -176,6 +206,7 @@ group:task:B63            → {символы, тесты, записи, док�
 | `map_ci_jobs.py` | ci_jobs | `.github/workflows/*.yml` |
 | `refresh_stale.py` | пометка `stale` | diff между генерациями |
 | `scan_system_deps.py` | `sys_headers`, `sys_refs`, `sys_uses(+body)` | clang AST per-header + `-E -dD` file-marks TU |
+| `scan_anchors.py` | anchors | теги `@anchor` в исходниках (regex) |
 
 Паттерн исполнения — как `tools/build_libmdbx.py`; детерминированный прогон,
 сверка счётчиков с эталонным подмножеством (валидатор генератора).

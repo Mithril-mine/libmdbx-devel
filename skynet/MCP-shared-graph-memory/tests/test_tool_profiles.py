@@ -34,7 +34,8 @@ def test_knowledge_profile_lists_only_its_tools():
     names = _names(server)
     assert names == allowed
     assert {"safe_store", "recall", "search", "db_set_mode"} <= names
-    assert not names & {"cg_symbols", "coverage_insert", "probe_add", "branch_register"}
+    assert not names & {"cg_symbols", "coverage_insert", "probe_add",
+                        "anchor_list", "branch_register"}
 
 
 def test_hidden_tool_is_not_callable():

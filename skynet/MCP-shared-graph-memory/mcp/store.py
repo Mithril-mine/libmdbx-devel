@@ -107,6 +107,13 @@ SCHEMA_VERSION = "2"
 PROBE_KINDS = ("usdt", "bookmark", "injected", "dev_assert", "collect", "watch")
 # status: жизненный цикл зонда по probe-bus.md §4 (реестр).
 PROBE_STATUSES = ("candidate", "inserted", "validated")
+# явный якорь кода (Explicit Code Anchors): слаг [a-z0-9-]+, уникален в
+# репозитории; грамматика тега — в tools/scan_anchors.py
+ANCHOR_SLUG_RE = re.compile(r"[a-z0-9-]+")
+ANCHOR_KEY_PREFIX = "anchor:"
+# префиксы ключей структурных объектов связей (мост curated↔structural):
+# символы карты и явные якоря; их числовые id живут в sym_ids/sym_id2key
+STRUCTURAL_OBJECT_PREFIXES = ("fn:", "type:", "macro:", "anchor:")
 # Статусы портирования C→C++ (поле cpp_status тела символа карты):
 # none — не начат; mapped — есть C++-каркас/декларация; partial — частично
 # переписан; done — эквивалент подтверждён (cpp_eq). cg_port_status и
@@ -241,6 +248,8 @@ class Store:
         "file_deps": mdbx.DB_DEFAULTS,   # file:rel -> JSON [dep_rel]
         # --- реестр probes/SystemMap ---
         "probes": mdbx.DB_DEFAULTS,      # probe:{tag} -> JSON {kind, mechanism, symbol, test_theme, status}
+        # --- явные якоря кода (tools/scan_anchors.py) ---
+        "anchors": mdbx.DB_DEFAULTS,     # anchor:{tag} -> JSON {file, line, symbol, context}
         # --- наблюдаемые вызовы (runtime traces) ---
         "call_traces": mdbx.DB_DEFAULTS,   # caller -> JSON {callee: count}
         "call_traces_rev": mdbx.DUPSORT,  # callee -> caller (обратные рёбра)
@@ -1990,28 +1999,7 @@ class Store:
                 raise invalid("субъект %r не существует" % skey,
                               "сначала сохраните запись через safe_store")
             sid = json.loads(sv.decode()).get("_id")
-            # объект может быть либо записью знаний, либо символом карты
-            # (fn:/type:/macro: из symbols — мост curated ↔ structural)
-            okey = object_.strip()
-            if okey.startswith(("fn:", "type:", "macro:")):
-                _, okey2 = txn.get(self.dbi(txn, "sym_ids"), okey.encode())
-                if okey2 is None or len(okey2) != 8:
-                    # символа ещё нет в карте, но ключ существует в symbols?
-                    rc3, _ = txn.get(self.dbi(txn, "symbols"), okey.encode())
-                    if rc3 != mdbx.RC_SUCCESS:
-                        raise invalid(
-                            "символ %r не существует" % okey,
-                            "сначала загрузите карту через load_map")
-                    oid = self._sym_id_locked(txn, okey)
-                else:
-                    oid = _unpack_u64(okey2)
-            else:
-                okey = self.norm.normalize(okey)
-                _, ov = txn.get(rec_dbi, okey.encode())
-                if ov is None:
-                    raise invalid("объект %r не существует" % okey,
-                                  "сначала сохраните запись через safe_store")
-                oid = json.loads(ov.decode()).get("_id")
+            oid = self._link_object_id_locked(txn, object_, create=True)
             links_dbi = self.dbi(txn, "links")
             fwd = _pack_u64(sid) + b"\0" + predicate.encode()
             back = _pack_u64(oid) + b"\0" + b"back:" + predicate.encode()
@@ -2026,16 +2014,16 @@ class Store:
 
     def unlink(self, subject: str, predicate: str, object_: str) -> dict:
         skey = self.norm.normalize(subject)
-        okey = self.norm.normalize(object_)
         predicate = predicate.strip().lower()
         with self._begin_write() as txn:
             rec_dbi = self.dbi(txn, "records")
             _, sv = txn.get(rec_dbi, skey.encode())
-            _, ov = txn.get(rec_dbi, okey.encode())
-            if sv is None or ov is None:
+            if sv is None:
                 return {"result": "notfound"}
             sid = json.loads(sv.decode()).get("_id")
-            oid = json.loads(ov.decode()).get("_id")
+            oid = self._link_object_id_locked(txn, object_, create=False)
+            if oid is None:
+                return {"result": "notfound"}
             links_dbi = self.dbi(txn, "links")
             fwd = _pack_u64(sid) + b"\0" + predicate.encode()
             back = _pack_u64(oid) + b"\0" + b"back:" + predicate.encode()
@@ -2044,6 +2032,45 @@ class Store:
             if r1:
                 self._links_in_delta(txn, oid, -1)
             return {"result": "unlinked" if r1 else "notfound"}
+
+    def _link_object_id_locked(self, txn, object_: str, create: bool):
+        """Числовой id объекта связи или None, если объект неизвестен.
+
+        Объект — запись знаний (канонический ключ) либо структурный объект:
+        символ карты (`fn:`/`type:`/`macro:`) или явный якорь (`anchor:{slug}`
+        — слаг есть в anchors любого слоя, записи знаний общие для слоёв).
+        Структурным объектам id выделяется из общего счётчика next_id
+        (`_sym_id_locked`) — мост curated↔structural.
+        `create=False` только разрешает уже известные id: снятие связи не
+        должно заводить id и требовать живого объекта — связь на исчезнувший
+        символ или якорь снимается, а не остаётся висеть.
+        """
+        okey = object_.strip()
+        if not okey.startswith(STRUCTURAL_OBJECT_PREFIXES):
+            okey = self.norm.normalize(okey)
+            _, ov = txn.get(self.dbi(txn, "records"), okey.encode())
+            if ov is None:
+                if create:
+                    raise invalid("объект %r не существует" % okey,
+                                  "сначала сохраните запись через safe_store")
+                return None
+            return json.loads(ov.decode()).get("_id")
+        _, packed = txn.get(self.dbi(txn, "sym_ids"), okey.encode())
+        if packed is not None and len(packed) == 8:
+            return _unpack_u64(packed)
+        if not create:
+            return None
+        if okey.startswith(ANCHOR_KEY_PREFIX):
+            ok = okey[len(ANCHOR_KEY_PREFIX):] in self._anchor_slugs_locked(txn)
+            what, how = "якорь", ("сначала загрузите якоря: "
+                                  "tools/scan_anchors.py --db <путь к хранилищу>")
+        else:
+            rc, _ = txn.get(self.dbi(txn, "symbols"), okey.encode())
+            ok = rc == mdbx.RC_SUCCESS
+            what, how = "символ", "сначала загрузите карту через load_map"
+        if not ok:
+            raise invalid("%s %r не существует" % (what, okey), how)
+        return self._sym_id_locked(txn, okey)
 
     def graph(self, key: str, depth: int = 1):
         depth = max(0, min(int(depth), 3))
@@ -2786,7 +2813,8 @@ class Store:
 
     def cg_refresh_stale(self) -> dict:
         """Чистит висячие ссылки моста: объекты-символы в links, чьих ключей
-        больше нет в symbols (после регенерации карты).
+        больше нет в symbols, и объекты-якоря, чьих слагов больше нет в
+        anchors (после регенерации карты/якорей).
 
         Ссылка на исчезнувший символ с алиасом (`cg_alias`) перенаправляется
         на цель алиаса; без алиаса — удаляется. Возвращает счётчики.
@@ -2800,13 +2828,19 @@ class Store:
 
             # символьные id, чей ключ есть в symbols (живые)
             alive = set()
+            anchor_slugs = None
             with txn.cursor(sym_id2key_dbi) as cur:
                 rc, k, v = cur.get(mdbx.CURSOR_FIRST)
                 while rc == mdbx.RC_SUCCESS:
                     sid = _unpack_u64(k)
                     key = v.decode() if v else ""
-                    rc2, _ = txn.get(syms_dbi, key.encode())
-                    if rc2 == mdbx.RC_SUCCESS:
+                    if key.startswith(ANCHOR_KEY_PREFIX):
+                        if anchor_slugs is None:
+                            anchor_slugs = self._anchor_slugs_locked(txn)
+                        ok = key[len(ANCHOR_KEY_PREFIX):] in anchor_slugs
+                    else:
+                        ok = txn.get(syms_dbi, key.encode())[0] == mdbx.RC_SUCCESS
+                    if ok:
                         alive.add(sid)
                     rc, k, v = cur.get(mdbx.CURSOR_NEXT)
 
@@ -2828,20 +2862,23 @@ class Store:
                 key = key.decode() if key else ""
                 target = self._alias_target_locked(txn, al_dbi, key)
                 back_key = _pack_u64(oid) + b"\0" + b"back:" + predicate.encode()
+                # снимается РОВНО ребро на мёртвый объект (ключ + значение):
+                # удаление по одному ключу DUPSORT-таблицы сносит все его
+                # значения — вместе с живыми связями субъекта того же предиката
                 if target:
                     tid = self._sym_id_locked(txn, target)
                     if tid is not None and tid != oid:
                         # перецепить прямую ссылку и обратное ребро
-                        txn.delete(links_dbi, fwd_key)
-                        txn.delete(links_dbi, back_key)
+                        txn.delete(links_dbi, fwd_key, _pack_u64(oid))
+                        txn.delete(links_dbi, back_key, _pack_u64(sid))
                         nk = _pack_u64(sid) + b"\0" + predicate.encode()
                         txn.put(links_dbi, nk, _pack_u64(tid))
                         nbk = _pack_u64(tid) + b"\0" + b"back:" + predicate.encode()
                         txn.put(links_dbi, nbk, _pack_u64(sid))
                         redirected += 1
                         continue
-                txn.delete(links_dbi, fwd_key)
-                txn.delete(links_dbi, back_key)
+                txn.delete(links_dbi, fwd_key, _pack_u64(oid))
+                txn.delete(links_dbi, back_key, _pack_u64(sid))
                 removed += 1
         return {"removed_links": removed, "redirected_links": redirected}
 
@@ -3631,6 +3668,188 @@ class Store:
                 return {"result": "notfound"}
             txn.delete(dbi, key)
             return {"result": "removed"}
+
+    # --- явные якоря кода (Explicit Code Anchors) ----------------------------
+    def anchor_batch(self, anchors: list, layer: str = "",
+                     replace: bool = False) -> dict:
+        """Батчевая загрузка явных якорей кода (из tools/scan_anchors.py).
+
+        Невалидные записи пропускаются с отчётом (как probe_batch): одна
+        бракованная строка не роняет загрузку пакета. Тело пишется ЦЕЛИКОМ
+        из пакета (якорь перегенерируем — сохранять «старое» нечего);
+        отсутствующий `symbol` заполняется объемлющим символом карты.
+        `replace=True`: пакет полон — якоря слоя, чьих слагов нет в пакете,
+        удаляются.
+        """
+        self._check_opt_table("anchors")
+        layer = self._effective_layer(layer)
+        pre = self.layer_prefix(layer)
+        n, removed = 0, 0
+        skipped = []
+        valid = []
+        for a in anchors:
+            slug = a.get("slug")
+            if not isinstance(slug, str) or not slug:
+                skipped.append({"reason": "empty-slug", "entry": str(a)[:80]})
+                continue
+            if not ANCHOR_SLUG_RE.fullmatch(slug):
+                skipped.append({"reason": "bad-slug:%s" % slug, "slug": slug})
+                continue
+            f = a.get("file")
+            if not isinstance(f, str) or not f:
+                skipped.append({"reason": "bad-file", "slug": slug})
+                continue
+            line = a.get("line")
+            if isinstance(line, bool) or not isinstance(line, int) or line < 1:
+                skipped.append({"reason": "bad-line", "slug": slug})
+                continue
+            valid.append((slug, f, line, a))
+        # объемлющие символы — по карте и до write-txn: проход по symbols
+        # не должен держать writer-лок
+        need = {v[1] for v in valid if not v[3].get("symbol")}
+        if need:
+            with self.env.begin(readonly=True) as txn:
+                spans = self._symbol_spans_locked(txn, pre, need)
+        else:
+            spans = {}
+        with self._begin_write() as txn:
+            dbi = self.dbi(txn, "anchors")
+            if replace:
+                scan_pre = "anchor:" + pre
+                keep = {v[0] for v in valid}
+                doomed = []
+                with txn.cursor(dbi) as cur:
+                    rc, k, _ = cur.get(mdbx.CURSOR_SET_RANGE, scan_pre.encode())
+                    while rc == mdbx.RC_SUCCESS:
+                        key = k.decode("utf-8", "replace")
+                        if not key.startswith(scan_pre):
+                            break
+                        slug_k = key[len(scan_pre):]
+                        if not (not pre and _LAYER_KEY_RE.match(slug_k)) \
+                                and slug_k not in keep:
+                            doomed.append(k)
+                        rc, k, _ = cur.get(mdbx.CURSOR_NEXT)
+                for k in doomed:
+                    txn.delete(dbi, k)
+                    removed += 1
+            for slug, f, line, a in valid:
+                body = {"slug": slug, "file": f, "line": line,
+                        "symbol": a.get("symbol") or "",
+                        "context": a.get("context") or ""}
+                if not body["symbol"]:
+                    body["symbol"] = self._enclosing_symbol(spans, f, line)
+                txn.put(dbi, ("anchor:" + pre + slug).encode(),
+                        json.dumps(body, ensure_ascii=False).encode())
+                n += 1
+            return {"anchors": n, "removed": removed, "skipped": skipped}
+
+    def anchor_get(self, slug: str, layer: str = "") -> dict:
+        # единый контракт: SCHEMA_OUTDATED на старой схеме
+        self._check_opt_table("anchors")
+        layer = self._effective_layer(layer)
+        pre = self.layer_prefix(layer)
+        with self.env.begin(readonly=True) as txn:
+            dbi = self._opt_dbi(txn, "anchors")
+            if dbi is None:
+                return {}
+            rc, val = txn.get(dbi, ("anchor:" + pre + slug).encode())
+            if val is None:
+                return {}
+            return json.loads(val.decode())
+
+    def anchor_list(self, prefix: str = "", file: str = "", symbol: str = "",
+                    limit: int = None, layer: str = "") -> list:
+        """Якоря слоя. `prefix` — начало слага (после layer-префикса);
+        `file` и `symbol` — точное равенство по телу."""
+        self._check_opt_table("anchors")
+        layer = self._effective_layer(layer)
+        pre = self.layer_prefix(layer)
+        out = []
+        with self.env.begin(readonly=True) as txn:
+            dbi = self._opt_dbi(txn, "anchors")
+            if dbi is None:
+                return []  # старая БД без anchors
+            scan_pre = "anchor:" + pre
+            with txn.cursor(dbi) as cur:
+                rc, k, v = cur.get(mdbx.CURSOR_SET_RANGE, scan_pre.encode())
+                while rc == mdbx.RC_SUCCESS:
+                    key = k.decode("utf-8", "replace")
+                    if not key.startswith(scan_pre):
+                        break
+                    slug = key[len(scan_pre):]
+                    # базовый слой не видит чужие feature-якоря
+                    if not pre and _LAYER_KEY_RE.match(slug):
+                        rc, k, v = cur.get(mdbx.CURSOR_NEXT)
+                        continue
+                    body = json.loads(v)
+                    if slug.startswith(prefix) \
+                            and (not file or body.get("file") == file) \
+                            and (not symbol or body.get("symbol") == symbol):
+                        out.append({"slug": slug, "body": body})
+                        if limit and len(out) >= limit:
+                            break
+                    rc, k, v = cur.get(mdbx.CURSOR_NEXT)
+        return out
+
+    def _anchor_slugs_locked(self, txn) -> set:
+        """Слаги якорей всех слоёв: один проход по anchors (слаги из тел);
+        таблицы нет — пустое множество."""
+        dbi = self._opt_dbi(txn, "anchors")
+        if dbi is None:
+            return set()
+        out = set()
+        with txn.cursor(dbi) as cur:
+            rc, _, v = cur.get(mdbx.CURSOR_FIRST)
+            while rc == mdbx.RC_SUCCESS:
+                try:
+                    slug = json.loads(v.decode()).get("slug")
+                except ValueError:
+                    slug = None
+                if slug:
+                    out.add(slug)
+                rc, _, v = cur.get(mdbx.CURSOR_NEXT)
+        return out
+
+    def _symbol_spans_locked(self, txn, pre: str, files) -> dict:
+        """Диапазоны определений слоя для файлов `files`: один проход по
+        symbols → {"file": [(l0, l1, key), ...]}. Ключи — без префикса слоя;
+        базовый слой не видит чужие feature-ключи (_LAYER_KEY_RE);
+        запись без числовых l0/l1 диапазона не даёт."""
+        spans: dict = {}
+        wanted = set(files or [])
+        if not wanted:
+            return spans
+        with txn.cursor(self.dbi(txn, "symbols")) as cur:
+            rc, k, v = cur.get(mdbx.CURSOR_FIRST)
+            while rc == mdbx.RC_SUCCESS:
+                key = k.decode("utf-8", "replace")
+                if (not pre and _LAYER_KEY_RE.match(key)) or \
+                        (pre and not key.startswith(pre)):
+                    rc, k, v = cur.get(mdbx.CURSOR_NEXT)
+                    continue
+                try:
+                    body = json.loads(v)
+                except ValueError:
+                    rc, k, v = cur.get(mdbx.CURSOR_NEXT)
+                    continue
+                l0, l1 = body.get("l0"), body.get("l1")
+                if body.get("is_definition") and body.get("file") in wanted \
+                        and isinstance(l0, int) and not isinstance(l0, bool) \
+                        and isinstance(l1, int) and not isinstance(l1, bool):
+                    spans.setdefault(body["file"], []).append(
+                        (l0, l1, key[len(pre):] if pre else key))
+                rc, k, v = cur.get(mdbx.CURSOR_NEXT)
+        return spans
+
+    @staticmethod
+    def _enclosing_symbol(spans: dict, file: str, line: int) -> str:
+        """Объемлющий символ: определение с l0 <= line <= l1 в том же файле;
+        из нескольких — с наибольшим l0 (при равенстве — с наименьшим l1)."""
+        best = None
+        for l0, l1, key in spans.get(file, ()):
+            if l0 <= line <= l1 and (best is None or (l0, -l1) > (best[0], best[1])):
+                best = (l0, -l1, key)
+        return best[2] if best else ""
 
     # --- наблюдаемые вызовы (runtime traces) ---------------------------------
     @staticmethod

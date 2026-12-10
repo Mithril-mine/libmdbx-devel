@@ -436,6 +436,25 @@ class McpServer:
               "properties": {"tag": {"type": "string"},
                              "layer": {"type": "string"}},
               "required": ["tag"]}),
+            ("anchor_batch", "Батчевая загрузка явных якорей кода "
+             "(scan_anchors.py).", ["anchors"],
+             {"type": "object",
+              "properties": {"anchors": {"type": "array"},
+                             "layer": {"type": "string"},
+                             "replace": {"type": "boolean"}},
+              "required": ["anchors"]}),
+            ("anchor_get", "Якорь по слагу (layer).", ["slug"],
+             {"type": "object",
+              "properties": {"slug": {"type": "string"},
+                             "layer": {"type": "string"}},
+              "required": ["slug"]}),
+            ("anchor_list", "Якоря по префиксу слага / файлу / символу.", [],
+             {"type": "object",
+              "properties": {"prefix": {"type": "string"},
+                             "file": {"type": "string"},
+                             "symbol": {"type": "string"},
+                             "limit": {"type": "integer"},
+                             "layer": {"type": "string"}}}),
             ("trace_ingest", "Наблюдаемый вызов (runtime): caller → callee.",
              ["caller", "callee"], {"type": "object",
                                     "properties": {"caller": {"type": "string"},
@@ -921,6 +940,18 @@ class McpServer:
                                   layer=args.get("layer", ""))
         if name == "probe_remove":
             return s.probe_remove(args["tag"], layer=args.get("layer", ""))
+        if name == "anchor_batch":
+            return s.anchor_batch(args.get("anchors") or [],
+                                  layer=args.get("layer", ""),
+                                  replace=bool(args.get("replace", False)))
+        if name == "anchor_get":
+            return s.anchor_get(args["slug"], layer=args.get("layer", ""))
+        if name == "anchor_list":
+            return {"anchors": s.anchor_list(args.get("prefix", ""),
+                                             file=args.get("file", ""),
+                                             symbol=args.get("symbol", ""),
+                                             limit=args.get("limit"),
+                                             layer=args.get("layer", ""))}
         if name == "trace_ingest":
             return s.trace_ingest(args["caller"], args["callee"],
                                   count=int(args.get("count", 1)),
