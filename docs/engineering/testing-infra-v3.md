@@ -10,7 +10,7 @@
 
 ## 1. Components
 
-- **Registry** — `tests/ci/config.json`, single source of truth: 195 build/test cells
+- **Registry** — `tests/ci/config.json`, single source of truth: 193 build/test cells
   (`id`, `runs-on`, `cmake` args incl. the `flag|value` pair form, `ctest`
   regex/exclude/runtime, `env`, optional `coverage`/`build_only`/`ndk`/`emulator`/
   `expected_sec`/`build_parallel`), profiles, and `common_prefixes` (12 entries).
@@ -27,15 +27,14 @@
   `make dist` job keeps ubuntu-24.04). `MDBX_LOCKING` is fixed on Windows (a platform
   limitation), so the POSIX LOCKING flavor matrix is Linux-only; macOS carries
   the futex (wait-on-address) flavor cells: `macos-lock-futex` (in the gate and in the
-  nightly), its alloy-build twin `macos-lock-futex-alloy`, a Release build
-  `macos-lock-futex-release` and an Intel leg `macos-lock-futex-intel-relwithdebinfo`
-  (the last three in the nightly only). All four build with
+  nightly), its alloy-build twin `macos-lock-futex-alloy` and a Release build
+  `macos-lock-futex-release` (the last two in the nightly only). All three build with
   `MDBX_TEST_EXPECT_LOCKING=6`: a unit of that flavor that would skip turns into a
   failure, so the cell cannot be green without its flavor (a cell that built another
   flavor fails every unit of the declared one).
 - **The memory order of the arm64 cells** — the arm64 runners of the registry
   (`macos-latest` and `xcode-27` on macOS, `ubuntu-26.04-arm`,
-  `windows-11-vs2026-arm`; the third macOS label, `macos-26-intel`, is x86_64) emulate
+  `windows-11-vs2026-arm`) emulate
   arm64 on x86_64 hosts, by the owner's word of 2026-12-07: their memory model is
   effectively that of x86_64 — TSO — and not the relaxed memory order of a real ARM64
   processor (the owner's note of 2026-12-08), so a defect of the weak order does not
