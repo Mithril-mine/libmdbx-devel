@@ -163,14 +163,16 @@ def test_block_id_stability_under_insertion():
         code = f.read()
     # собираем блоки исходной фикстуры
     with tempfile.NamedTemporaryFile("w", suffix=".c", dir=FIXTURES,
-                                     delete=False) as tmp:
+                                     delete=False,
+                                     encoding="utf-8") as tmp:
         tmp.write(code)
         tmp_path = tmp.name
     col1, _, _, _ = _scan(tmp_path)
     os.unlink(tmp_path)
     # та же структура, но +40 строк выше (имитация правок до функции)
     with tempfile.NamedTemporaryFile("w", suffix=".c", dir=FIXTURES,
-                                     delete=False) as tmp:
+                                     delete=False,
+                                     encoding="utf-8") as tmp:
         tmp.write(prefix + code)
         tmp_path2 = tmp.name
     col2, _, _, _ = _scan(tmp_path2)
