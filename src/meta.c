@@ -564,6 +564,7 @@ __cold int meta_validate(MDBX_env *env, meta_t *const meta, const page_t *const 
       geo_upper = MAX_PAGENO + 1;
   }
 
+  /* @anchor: meta-validate-geo-upper-follows-first-unallocated */
   if (geo_upper < meta->geometry.first_unallocated) {
     WARNING("meta[%u] has too less max-mapsize (%" PRIu64 "), "
             "but size of allocated space still acceptable (%" PRIu64 ")",
@@ -585,6 +586,7 @@ __cold int meta_validate(MDBX_env *env, meta_t *const meta, const page_t *const 
    * Copy-with-compaction by old version of libmdbx could produce DB-file less than meta.geo.lower bound, in case actual
    * filling is low or no data at all. This is not a problem as there is no damage or loss of data. Therefore it is
    * better not to consider such situation as an error, but silently correct it. */
+  /* @anchor: meta-validate-geo-now-clamped-unconditional */
   pgno_t geo_now = meta->geometry.now;
   if (geo_now < geo_lower)
     geo_now = geo_lower;
