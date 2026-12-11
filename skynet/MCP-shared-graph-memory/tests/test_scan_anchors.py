@@ -1351,3 +1351,634 @@ def test_section_ref_fenced_form_is_flagged(tmp_path, capsys):
                   "--check", str(tmp_path)])
     assert rc == 1
     assert "docs/r.md:2: E_SECTION_REF:" in capsys.readouterr().out
+
+
+def test_relative_links_resolved(tmp_path, capsys):
+    """Живые формы резолвятся: файл, каталог, файл с фрагментом,
+    проценты-кодирование цели, картинка; relative_links — число
+    проверенных целей."""
+    _write(tmp_path, "README.md",
+           "[файл](AGENTS.md)",
+           "[каталог](docs/engineering)",
+           "[фрагмент](docs/engineering/x.md#раздел)",
+           "[проценты](mdbx.h%2B%2B)",
+           "![картинка](docs/img.png)")
+    _write(tmp_path, "AGENTS.md", "правила")
+    _write(tmp_path, "docs/engineering/x.md", "документ")
+    _write(tmp_path, "mdbx.h++", "// api")
+    _write(tmp_path, "docs/img.png", "png")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 0
+    summary = json.loads(_summary_line(capsys.readouterr().out))
+    assert summary["relative_links"] == 5
+    assert summary["errors"] == 0
+
+
+def test_relative_link_dead_fail(tmp_path, capsys):
+    """Мёртвая относительная ссылка → E_LINK_DEAD с верными файлом и
+    строкой, сообщение называет цель; фрагмент не спасает; через main() —
+    код выхода 1."""
+    _write(tmp_path, "README.md",
+           "живая [файл](AGENTS.md).",
+           "мёртвая [нет](no-such.md).",
+           "с фрагментом [нет](no-such.md#раздел).")
+    _write(tmp_path, "AGENTS.md", "правила")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if "E_LINK_DEAD" in l]
+    assert len(flagged) == 2
+    assert flagged[0].startswith("README.md:2:")
+    assert "no-such.md" in flagged[0]
+    assert flagged[1].startswith("README.md:3:")
+
+
+def test_relative_links_scope(tmp_path, capsys):
+    """Проверяются только документы из LINK_SCOPE: мёртвая ссылка в файле
+    вне набора (skills/, docs/other) — не проверяется; skynet/** в наборе
+    с этим изменением — проверяется, как и подкаталог docs/engineering."""
+    _write(tmp_path, "docs/other/x.md", "[вне набора](missing.md)")
+    _write(tmp_path, "skills/x.md", "[вне набора](missing.md)")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 0
+    _write(tmp_path, "skynet/x.md", "[в наборе](missing.md)")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if "E_LINK_DEAD" in l]
+    assert len(flagged) == 1
+    assert flagged[0].startswith("skynet/x.md:1:")
+    _write(tmp_path, "docs/engineering/sub/x.md", "[подкаталог](missing.md)")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if "E_LINK_DEAD" in l]
+    assert len(flagged) == 2
+    assert flagged[0].startswith("docs/engineering/sub/x.md:1:")
+    assert flagged[1].startswith("skynet/x.md:1:")
+
+
+def test_relative_links_guards(tmp_path, capsys):
+    """Формы, которые ссылкой на файл репозитория не являются, не
+    проверяются: цель-фрагмент, внешние со схемой, абсолютная, с
+    заголовком, с незакрытой скобкой в пути, ведущая вне репозитория."""
+    _write(tmp_path, "README.md",
+           "[фрагмент](#раздел)",
+           "[внешняя](https://host/x.md)",
+           "[почта](mailto:a@b.c)",
+           "[абсолютная](/etc/x.md)",
+           "[заголовок](x.md \"титул\")",
+           "[скобка](x(1).md)",
+           "[угловая](<a>b>)",
+           "[вне](../outside.md)")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 0
+    summary = json.loads(_summary_line(capsys.readouterr().out))
+    assert summary["relative_links"] == 0
+    assert summary["errors"] == 0
+
+
+def test_relative_links_angle_target_with_space(tmp_path, capsys):
+    """Угловая форма цели допускает пробелы (CommonMark): такая ссылка
+    проверяется — живая резолвится, мёртвая ловится."""
+    _write(tmp_path, "docs/engineering/x.md",
+           "живая [файл](<../my file.md>).",
+           "мёртвая [нет](<no-such file.md>).")
+    _write(tmp_path, "docs/my file.md", "с пробелом")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if "E_LINK_DEAD" in l]
+    assert len(flagged) == 1
+    assert flagged[0].startswith("docs/engineering/x.md:2:")
+    assert "no-such file.md" in flagged[0]
+
+
+def test_relative_link_to_root(tmp_path, capsys):
+    """Ссылка на корень репозитория (../.. из документа второго уровня) —
+    цель внутри репозитория, проверяется и резолвится."""
+    _write(tmp_path, "docs/engineering/x.md", "[корень](../..)")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 0
+    summary = json.loads(_summary_line(capsys.readouterr().out))
+    assert summary["relative_links"] == 1
+    assert summary["errors"] == 0
+
+
+def test_relative_links_fenced_code(tmp_path, capsys):
+    """Ссылки внутри ограждённых блоков кода — примеры, не ссылки; после
+    закрывающего ограждения проверяются снова; ~~~ тоже ограждение."""
+    _write(tmp_path, "docs/engineering/x.md",
+           "```text",
+           "[внутри](missing-inside.md)",
+           "```",
+           "[снаружи](missing-outside.md)",
+           "~~~",
+           "[тильда](missing-tilde.md)",
+           "~~~")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if "E_LINK_DEAD" in l]
+    assert len(flagged) == 1
+    assert flagged[0].startswith("docs/engineering/x.md:4:")
+
+
+def test_relative_links_not_in_code_spans(tmp_path, capsys):
+    """Ссылка внутри инлайн код-спана — не ссылка: одиночные и двойные
+    бэктики, спан через строку (незакрытый ран закрывается на следующей);
+    та же ссылка вне спана на той же строке ловится."""
+    _write(tmp_path, "README.md",
+           "спан: `[x](dead-code.md)` и [нет](dead-out.md).",
+           "двойной: ``[x](dead-dd.md)`` [нет](dead-out2.md).",
+           "через строку: `",
+           "[x](dead-cross.md)` [нет](dead-out3.md).",
+           "закрытый перед: `раз` [нет](dead-out4.md)")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if "E_LINK_DEAD" in l]
+    assert [l.split(":")[1] for l in flagged] == ["1", "2", "4", "5"]
+    assert all("dead-code" not in l and "dead-dd" not in l
+               and "dead-cross" not in l for l in flagged)
+
+
+def test_relative_links_not_in_html_comment(tmp_path, capsys):
+    """Ссылка внутри HTML-комментария — не ссылка: однострочный и
+    многострочный; ссылка после закрытия ловится — на той же строке и
+    на строке после многострочного комментария."""
+    _write(tmp_path, "README.md",
+           "однострочный: <!-- [x](dead-html.md) --> [нет](dead-out.md).",
+           "многострочный: <!--",
+           "[x](dead-html-ml.md)",
+           "всё ещё комментарий --> [нет](dead-out2.md).")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if "E_LINK_DEAD" in l]
+    assert [l.split(":")[1] for l in flagged] == ["1", "4"]
+    assert all("dead-html" not in l for l in flagged)
+
+
+def test_relative_links_nested_fence(tmp_path, capsys):
+    """Ограждение закрывается раном того же символа не меньшей длины,
+    чем открывшее: ``` внутри ```` не закрывает — ссылка во вложенном
+    ограждении не проверяется; после закрытия внешнего — ловится."""
+    _write(tmp_path, "docs/engineering/x.md",
+           "````text",
+           "```python",
+           "[внутри](missing-nested.md)",
+           "```",
+           "````",
+           "[снаружи](missing-outside.md)")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if "E_LINK_DEAD" in l]
+    assert len(flagged) == 1
+    assert flagged[0].startswith("docs/engineering/x.md:6:")
+
+
+def test_relative_links_indented_fence_is_literal(tmp_path, capsys):
+    """Строка ограды с отступом от четырёх пробелов или с табуляцией
+    ограждения не открывает и не закрывает (CommonMark: это код, признак
+    тот же, что у _scan_md), и её ран — литерал: ссылка на следующей
+    строке проверяется и мёртвая отчётится; внутри открытого ограждения
+    такая строка закрывающей не считается — ссылка до закрытия скрыта,
+    после закрытия ловится."""
+    _write(tmp_path, "README.md",
+           "абзац.",
+           "    ```",
+           "мёртвая [нет](no-such.md).",
+           "\t```python",
+           "тоже литерал — [нет](no-such-2.md) после кода-отступа.",
+           "```",
+           "    ``` не закрывает",
+           "[нет](no-such-inside.md).",
+           "```",
+           "[нет](no-such-after-close.md).")
+    _write(tmp_path, "AGENTS.md", "правила")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if ": E_LINK_DEAD:" in l]
+    assert [l.split(":")[1] for l in flagged] == ["3", "5", "10"]
+
+
+def test_relative_links_span_blank_and_comment_order(tmp_path, capsys):
+    """Пустая строка кончает абзац: незакрытый одиночный бэктик —
+    литерал, ссылка на следующей строке проверяется. HTML-комментарий
+    ищется до вырезания спанов: бэктик внутри комментария строку не
+    режет — ссылка после закрытия комментария ловится, внутри — нет."""
+    _write(tmp_path, "README.md",
+           "незакрытый: `",
+           "",
+           "[нет](missing-after-blank.md).",
+           "коммент: <!-- код ` и [нет](missing-in-cmt.md) -->",
+           "после: [нет](missing-after-cmt.md).")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if ": E_LINK_DEAD:" in l]
+    assert [l.split(":")[1] for l in flagged] == ["3", "5"]
+
+
+def test_relative_links_fence_in_blockquote(tmp_path, capsys):
+    """Ограждение в цитате распознаётся: `> ```` открывает и закрывает,
+    ссылка между ними не проверяется; содержимое цитаты вне ограждения
+    проверяется как текст."""
+    _write(tmp_path, "docs/engineering/x.md",
+           "> ````",
+           "> [внутри](missing-quote.md)",
+           "> ````",
+           "живая [файл](../../AGENTS.md).")
+    _write(tmp_path, "AGENTS.md", "правила")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 0
+    summary = json.loads(_summary_line(capsys.readouterr().out))
+    assert summary["relative_links"] == 1
+    assert summary["errors"] == 0
+
+
+def test_relative_links_fence_in_blockquote_deep_indent(tmp_path, capsys):
+    """Ограда в цитате с отступом от четырёх пробелов (после маркера
+    «> ») — код, ограды не открывает: ссылка на следующей строке
+    проверяется и мёртвая отчётится."""
+    _write(tmp_path, "README.md",
+           ">     ```",
+           "[нет](missing-deep-quote.md).")
+    _write(tmp_path, "AGENTS.md", "правила")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if ": E_LINK_DEAD:" in l]
+    assert [l.split(":")[1] for l in flagged] == ["2"]
+
+
+def test_relative_links_quote_line_not_top_closer(tmp_path, capsys):
+    """Строка цитаты `> ``` ` внутри ограждения верхнего уровня —
+    содержимое: ограду не кончает, ссылка до закрытия скрыта, мёртвая
+    после закрытия ловится."""
+    _write(tmp_path, "README.md",
+           "```",
+           "> ```",
+           "внутри: [нет](missing-inside-top.md).",
+           "```",
+           "[нет](missing-after-top.md).")
+    _write(tmp_path, "AGENTS.md", "правила")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if ": E_LINK_DEAD:" in l]
+    assert [l.split(":")[1] for l in flagged] == ["5"]
+
+
+def test_relative_links_quote_fence_ends_with_quote(tmp_path, capsys):
+    """Ограждение в цитате кончается с концом цитаты: строка без
+    маркера судится заново — ссылка на ней проверяется и мёртвая
+    отчётится."""
+    _write(tmp_path, "README.md",
+           "> ```",
+           "> внутри",
+           "[нет](missing-after-quote-end.md).")
+    _write(tmp_path, "AGENTS.md", "правила")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if ": E_LINK_DEAD:" in l]
+    assert [l.split(":")[1] for l in flagged] == ["3"]
+
+
+def test_relative_links_query_and_short_scheme(tmp_path, capsys):
+    """`?query` цели отсекается — путь проверяется без неё; схема короче
+    двух символов схемой не считается (CommonMark). Цель вида `a:имя.md`
+    — относительная, но хост судит её по-своему: на POSIX это имя файла
+    внутри корня — мёртвая отчётится; на Windows тот же текст — путь с
+    дисководом (`a:`), join сбрасывает корень и гарда «цель вне
+    репозитория» её пропускает — отчёта нет (та же цель, тот же вердикт
+    формы, различие только в разметке пути хостом)."""
+    _write(tmp_path, "README.md",
+           "живая [файл](AGENTS.md?x=1).",
+           "мёртвая [нет](missing.md?x=1).",
+           "короткая схема [нет](a:missing.md).")
+    _write(tmp_path, "AGENTS.md", "правила")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if ": E_LINK_DEAD:" in l]
+    expected = ["2", "3"] if os.name == "posix" else ["2"]
+    assert [l.split(":")[1] for l in flagged] == expected
+
+
+def test_relative_links_fence_info_backtick(tmp_path, capsys):
+    """Backtick-ограда с backtick'ом в info-строке ограды не открывает
+    (CommonMark) — ссылка на следующей строке проверяется и мёртвая
+    отчётится."""
+    _write(tmp_path, "README.md",
+           "```a`b",
+           "[нет](missing-info.md).")
+    _write(tmp_path, "AGENTS.md", "правила")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if ": E_LINK_DEAD:" in l]
+    assert [l.split(":")[1] for l in flagged] == ["2"]
+
+
+def test_doc_path_extension_set(tmp_path, capsys):
+    """Расширение из множества сканера, длинные раньше коротких:
+    `.c++` и `.h++` матчатся целиком — усечённое `.c`/`.h` отсечено
+    lookahead'ом после расширения; пути резолвятся."""
+    _write(tmp_path, "docs/engineering/tool.c++", "реализация")
+    _write(tmp_path, "docs/engineering/api.h++", "интерфейс")
+    _write(tmp_path, "src/i.c",
+           "// see docs/engineering/tool.c++ и docs/engineering/api.h++",
+           "int x;")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 0
+    summary = json.loads(_summary_line(capsys.readouterr().out))
+    assert summary["doc_paths"] == 2
+
+
+def test_gate_error_output_order(tmp_path, capsys):
+    """Порядок вывода: E_LINK_DEAD и E_PATH_DEAD печатаются до
+    отложенных E_LINE_REF/E_SECTION_REF — документ с мёртвой ссылкой,
+    комментарий src/** с мёртвым путём docs/** и ссылкой «файл:строка»
+    называют их в этом порядке."""
+    _write(tmp_path, "README.md",
+           "место `" + _MARK + "anchor-x` и [нет](missing.md) и file.c:12.")
+    _write(tmp_path, "reg.c", "/* " + _MARK + " anchor-x */", "int a;")
+    _write(tmp_path, "src/dead.c",
+           "// see docs/engineering/gone.md",
+           "int z;")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    err_lines = [l for l in capsys.readouterr().out.splitlines()
+                 if ": E_" in l]
+    codes = [l.split(": ")[1].split(":")[0] for l in err_lines]
+    assert codes == ["E_LINK_DEAD", "E_PATH_DEAD", "E_LINE_REF"]
+
+
+def test_case_exact_ignores_case_insensitive_hit(tmp_path, monkeypatch):
+    """Имя цели сверяется с фактическим с точностью до байта, каждый
+    компонент ниже корня: цель или промежуточный каталог в другом регистре
+    (exists() отвечает на нечувствительной к регистру ФС) не считаются
+    существующими — listdir каталога-родителя возвращает реальные имена;
+    точное имя — да; компонент мимо listing'а — нет; нечитаемый каталог —
+    сверить нельзя, существование уже установлено exists() — да."""
+    _write(tmp_path, "docs/engineering/Alive.md", "документ")
+    root = str(tmp_path)
+    listings = {}
+    assert sa._case_exact(
+        os.path.join(root, "docs", "engineering", "Alive.md"),
+        listings, root) is True
+    assert sa._case_exact(
+        os.path.join(root, "docs", "engineering", "alive.md"),
+        listings, root) is False
+    # промежуточный каталог в другом регистре: проверка одного лишь
+    # последнего имени пропустила бы — listdir каталога цели вернул бы
+    # реальные имена нечувствительной ФС
+    assert sa._case_exact(
+        os.path.join(root, "docs", "Engineering", "Alive.md"),
+        listings, root) is False
+    assert sa._case_exact(
+        os.path.join(root, "no-such", "x.md"),
+        listings, root) is False
+
+    def unreadable(path):
+        raise OSError(13, "permission denied")
+
+    monkeypatch.setattr(sa.os, "listdir", unreadable)
+    assert sa._case_exact(
+        os.path.join(root, "docs", "Locked", "x.md"), {}, root) is True
+
+
+def test_case_exact_call_is_load_bearing(tmp_path, capsys, monkeypatch):
+    """Вызов _case_exact в обоих гейтах существенен: сверка имён, отвечающая
+    «ложь» на СУЩЕСТВУЮЩЕЙ цели, делает оба гейта красными — E_LINK_DEAD
+    для ссылки и E_PATH_DEAD для пути в комментарии; удаление вызова
+    оставило бы гейт безусловно зелёным на любом регистре."""
+    _write(tmp_path, "docs/engineering/alive.md", "документ")
+    _write(tmp_path, "docs/engineering/x.md", "[живая](alive.md)")
+    _write(tmp_path, "src/a.c", "/* see docs/engineering/alive.md */")
+    monkeypatch.setattr(sa, "_case_exact", lambda *args: False)
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    out = capsys.readouterr().out.splitlines()
+    dead = [l for l in out if "E_LINK_DEAD" in l]
+    path_dead = [l for l in out if "E_PATH_DEAD" in l]
+    assert len(dead) == 1 and "docs/engineering/x.md:1:" in dead[0]
+    assert len(path_dead) == 1 and "src/a.c:1:" in path_dead[0]
+
+
+def test_exclude_link_dead_suppresses(tmp_path, capsys, monkeypatch):
+    """Пара (файл, цель) из списка исключений не проверяется и не считается
+    (relative_links == 0); без списка — E_LINK_DEAD, цель считается
+    (relative_links == 1) (список только сокращается)."""
+    _write(tmp_path, "docs/engineering/x.md", "[d](missing.md)")
+    pair = ("docs/engineering/x.md", "missing.md")
+    monkeypatch.setattr(sa, "EXCLUDE_LINK_DEAD", frozenset({pair}))
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 0
+    summary = json.loads(_summary_line(capsys.readouterr().out))
+    assert summary["relative_links"] == 0
+    monkeypatch.setattr(sa, "EXCLUDE_LINK_DEAD", frozenset())
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    out = capsys.readouterr().out
+    summary = json.loads(_summary_line(out))
+    assert summary["relative_links"] == 1
+    assert "E_LINK_DEAD" in out
+
+
+def test_exclude_link_dead_entries_are_alive():
+    """Инвариант списка исключений ссылок: файл существует, содержит
+    ссылку на цель, и цель по-прежнему не существует — иначе запись
+    мёртвая, удаляется из списка (список только сокращается)."""
+    for rel, target in sorted(sa.EXCLUDE_LINK_DEAD):
+        path = os.path.join(sa.REPO_ROOT, rel.replace("/", os.sep))
+        assert os.path.isfile(path), "мёртвая запись: нет файла: %s" % rel
+        resolved = os.path.normpath(
+            os.path.join(os.path.dirname(path), target))
+        assert not os.path.exists(resolved), \
+            "исключение разрешилось, верните проверку: %s -> %s" % (rel,
+                                                                    target)
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            body = fh.read()
+        targets = [sa._md_link_target(m.group(1))
+                   for m in sa._MD_LINK_RE.finditer(body)]
+        assert target in targets, \
+            "мёртвая запись: нет ссылки: %s -> %s" % (rel, target)
+
+
+def test_link_scope_entries_are_alive():
+    """Инвариант набора LINK_SCOPE: каждый корень существует в
+    репозитории — иначе мёртвая запись набора."""
+    for entry in sa.LINK_SCOPE:
+        assert os.path.exists(
+            os.path.join(sa.REPO_ROOT, entry.replace("/", os.sep))), entry
+
+
+def test_doc_paths_resolved(tmp_path, capsys):
+    """Живой путь docs/** и skynet/** в комментарии src/** резолвится;
+    doc_paths — число проверенных путей."""
+    _write(tmp_path, "docs/engineering/probe-bus.md", "каталог маркеров")
+    _write(tmp_path, "skynet/tools/probes.py", "# инструмент")
+    _write(tmp_path, "src/a.c",
+           "/* see docs/engineering/probe-bus.md */",
+           "// skynet/tools/probes.py — инструмент",
+           "int x;")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 0
+    summary = json.loads(_summary_line(capsys.readouterr().out))
+    assert summary["doc_paths"] == 2
+
+
+def test_doc_path_dead_fail(tmp_path, capsys):
+    """Мёртвый путь в комментарии src/** → E_PATH_DEAD с верными файлом и
+    строкой, сообщение называет путь; через main() — код выхода 1."""
+    _write(tmp_path, "src/b.c",
+           "/* see skynet/probes.md */",
+           "int y;")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if "E_PATH_DEAD" in l]
+    assert len(flagged) == 1
+    assert flagged[0].startswith("src/b.c:1:")
+    assert "skynet/probes.md" in flagged[0]
+
+
+def test_doc_path_scope_limits(tmp_path, capsys):
+    """Комментарии src/** и верхнего уровня tests/ (*.h, *.c) проверяются;
+    глубже tests/ и вне их — нет."""
+    _write(tmp_path, "docs/engineering/alive.md", "документ")
+    _write(tmp_path, "tests/ut/x.c++", "// docs/engineering/missing.md",
+           "int x;")
+    _write(tmp_path, "examples/e.c", "// docs/engineering/missing.md",
+           "int x;")
+    _write(tmp_path, "tests/api.h", "// docs/engineering/missing.md")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if "E_PATH_DEAD" in l]
+    assert [l.split(":")[0] for l in flagged] == ["tests/api.h"]
+
+
+def test_doc_path_guards(tmp_path, capsys):
+    """Формы, которые указателем на файл репозитория не являются, не
+    проверяются: путь внутри URL, содержимое литерала, .html страницы
+    сайта (в том числе усечённое «…index.h»), префикс вне docs|skynet,
+    путь без расширения."""
+    _write(tmp_path, "src/g.c",
+           "// url https://android.googlesource.com/platform/bionic/+/master"
+           "/docs/32-bit-abi.md",
+           'const char *lit = "docs/missing.md";',
+           "// страница сайта docs/en/overview/index.html",
+           "// префикс docsx/missing.md и docs/missing без расширения",
+           "// не множество docs/missing.mdq",
+           "int z;")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 0
+    summary = json.loads(_summary_line(capsys.readouterr().out))
+    assert summary["doc_paths"] == 0
+
+
+def test_doc_path_extension_continuation(tmp_path, capsys):
+    """Подчёркивание после расширения продолжает имя файла:
+    `docs/real.md_old` не матчится как `docs/real.md` — ложной ошибки
+    нет; мёртвый путь той же формы в соседней строке находится."""
+    _write(tmp_path, "docs/engineering/real.md_old", "старая копия")
+    _write(tmp_path, "src/h.c",
+           "// see docs/engineering/real.md_old",
+           "// see docs/engineering/gone.md",
+           "int x;")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if "E_PATH_DEAD" in l]
+    assert len(flagged) == 1
+    assert flagged[0].startswith("src/h.c:2:")
+    assert "gone.md" in flagged[0] and "real.md" not in flagged[0]
+
+
+def _wall_budget(seconds):
+    """Настенный бюджет замера масштабируется тем же фактором, что и
+    CTest TIMEOUT (tests/AGENTS.md, "Test timeouts"):
+    MDBX_TEST_TIMEOUT_SCALE из окружения, экспортируемого регистрацией
+    mcp_pytest, — матрица ci-mcp (Darwin/Windows, Debug, переопределение)
+    не ловит ложный провал медленной машины на несмасштабированном
+    бюджете. ×42-ножка схемы (memcheck) бюджетом не берётся: клетки
+    ci-mcp под валгриндом не работают, а локальный `make test-memcheck`
+    из Python не виден — RUNNING_ON_VALGRIND валгринда это
+    скомпилированный клиентский запрос; ×42 ложится только на hard
+    TIMEOUT (см. комментарий регистрации mcp_pytest)."""
+    try:
+        scale = int(os.environ.get("MDBX_TEST_TIMEOUT_SCALE", "1"))
+    except ValueError:
+        scale = 1
+    return seconds * max(scale, 1)
+
+
+def test_new_regexes_no_catastrophic_backtracking(tmp_path, capsys):
+    """Новые регулярные выражения и строчный разбор на незакрытых
+    ограничителях завершаются за доли секунды: 10 000 символов без
+    закрывающей скобки, без ограждения блока, без конца расширения; стек
+    открывающих скобок; незакрытый HTML-комментарий — хвост на 100 000+
+    символов и 20 000 открывающих `<!--` с код-спанами и ссылкой до них:
+    ссылка до комментария проверяется, открытый хвост regex-ом не
+    сканируется."""
+    import time
+    cases = (
+        "[" + "a" * 10000 + "](" + "b" * 10000,
+        "[t](" + " " * 10000,
+        "docs/" + "c" * 10000,
+        "docs/x." + "d" * 10000,
+        "[" * 5000 + "(" * 5000,
+    )
+    started = time.monotonic()
+    for text in cases:
+        for m in sa._MD_LINK_RE.finditer(text):
+            sa._md_link_target(m.group(1))
+        list(sa._DOC_PATH_RE.finditer(text))
+    _write(tmp_path, "docs/engineering/x.md",
+           "`sp` [x](missing-a.md) `sp` <!-- " + "t" * 100000
+           + " <!-- " * 20000,
+           " --> [z](missing-c.md)")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if "E_LINK_DEAD" in l]
+    assert rc == 1
+    assert [l.split(":")[1] for l in flagged] == ["1", "2"]
+    assert time.monotonic() - started < _wall_budget(2.0)

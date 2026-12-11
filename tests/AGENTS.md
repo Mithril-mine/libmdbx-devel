@@ -368,7 +368,8 @@ cell's.
   enabled, additionally by ×42. Both factors are applied by the
   `mdbx_scale_dir_test_timeouts()` call ([cmake/utils.cmake](../cmake/utils.cmake))
   at the end of each registering CMakeLists (`tests/CMakeLists.txt`,
-  `tests/ut/issues/CMakeLists.txt`, `examples/CMakeLists.txt`); repeated
+  `tests/ut/issues/CMakeLists.txt`, `examples/CMakeLists.txt`,
+  `skynet/MCP-shared-graph-memory/CMakeLists.txt`); repeated
   calls are idempotent, each applied factor leaves its own mark on the test.
   Never raise a manifest value (or a registration-site `TIMEOUT`) because a
   slower platform/configuration kills a test — that double-counts with the

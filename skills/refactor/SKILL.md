@@ -117,16 +117,16 @@ When refactoring this repository, the generic process above is layered onto proj
 
 1. **Project index first**: Start from [`docs/engineering/README.md`](../../docs/engineering/README.md) for orientation; it is the agent entry point and map for this repo.
 2. **Style gate**: The repo mandates LLVM code style (`clang-format`, `.clang-format` at repo root). Run `clang-format` on every edited C/C++ file; do not introduce formatting inconsistent with the surrounding file.
-3. **Invariants before touching internals**: Read [`architecture.md`](../../docs/engineering/architecture.md) §8 (Key invariants to preserve during refactoring) before editing engine internals — page-state machine, two-phase meta update, frozen disk format (`MDBX_DATA_VERSION`), rthc TLS destructor contract, wait-free reader guarantees.
+3. **Invariants before touching internals**: Read [`subsystem-map.md`](../../docs/engineering/subsystem-map.md), section "Инварианты подсистем" (the subsystem invariants checklist; the full list lives in [`libmdbx-invariants.md`](../../docs/engineering/libmdbx-invariants.md)) before editing engine internals — page-state machine, two-phase meta update, frozen disk format (`MDBX_DATA_VERSION`), rthc TLS destructor contract, wait-free reader guarantees.
 4. **Interface refactoring rules**: Cross-module exports go through `src/proto.h` and module headers; read [`module-interfaces.md`](../../docs/engineering/module-interfaces.md) §5 before moving/deleting/renaming exported symbols or changing include dependencies (known cycles are listed there).
 5. **C ↔ C++ bridge**: The C++ API (`mdbx.h++`, `mdbx++/`) wraps the C core; exceptions must never cross the C boundary (`error::success_or_throw`, `exception_thunk`). See [`cxx-api.md`](../../docs/engineering/cxx-api.md) §4 before refactoring the bridge.
 6. **Tests gate every step — with the repo's verification levels** (see `AGENTS.md`):
-   - L1: the specific test guarding the touched module (find it via [`test-coverage.md`](../../docs/engineering/test-coverage.md) §7);
+   - L1: the specific test guarding the touched module (locate it by `ctest -N -L '<label>'`; the former `test-coverage.md` map is deleted with no successor);
    - L2: full `ctest` when the change touches more than one module;
    - L3+: `make check`, sanitizer builds (`test-ubsan`/`test-asan`), `test-memcheck`, `stochastic.sh`, and human-controlled `battery-tmux.sh` for increasingly broad/expensive verification. Use CMake + CTest for builds (primary build system); GNU Make is legacy.
    - Never skip tests "just this once"; a failing step means revert, not fix-forward.
 7. **Amalgamation guard**: Keep build-file changes out of the amalgamated `dist/` output (`dist-cutoff-begin/end` markers, `DIST_SRC`/`DIST_EXTRA`); see [`build.md`](../../docs/engineering/build.md) §7. Do not add files between cutoff markers unless the amalgamation pipeline is updated.
-8. **Known debt is a target list, not a fix list**: [`techdebt.md`](../../docs/engineering/techdebt.md) inventories the TODO/FIXME/workaround markers (e.g. the io_uring stub in `osal.c`, the incoherent page-cache cluster). Use it to pick refactoring candidates, but do not fix bugs while refactoring — separate concerns per the core contract.
+8. **Known debt is a target list, not a fix list**: the `TODO`/`FIXME`/`workaround` markers of `src/` inventory the known debt (e.g. the io_uring stub in `src/osal/posix/osal-ioring.c`, the incoherent page-cache cluster). Use them to pick refactoring candidates, but do not fix bugs while refactoring — separate concerns per the core contract.
 9. **Disk format and ABI are frozen**: behavior-preserving changes must not alter the on-disk layout (`MDBX_DATA_VERSION`) or the public C/C++ API surface without explicit user opt-in.
 
 ---

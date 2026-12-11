@@ -19,12 +19,25 @@ if(Python3_FOUND AND MDBX_CAN_RUN_HOST_TESTS)
                    --output ${CMAKE_CURRENT_SOURCE_DIR}/mcp/_lib)
   set_tests_properties(mcp_prepare PROPERTIES
                        FIXTURES_SETUP mcp_fixture
-                       LABELS "mcp-shared-graph-memory")
+                       LABELS "mcp-shared-graph-memory"
+                       TIMEOUT 600)
 
   # The actual module test-suite.
   # -rs: the short summary lists every skip with its reason - under the
   # ini's bare `-q` the skips (and the platform gates' causes) are
   # invisible in the CI log.
+  # The in-test wall-clock budgets (the scanner's backtracking guard)
+  # scale by the platform factor of the reference-calibration scheme
+  # (tests/AGENTS.md, "Test timeouts" - the reference calibration +
+  # platform scale scheme), exported to the pytest process via the
+  # environment; the hard TIMEOUT is lifted by mdbx_scale_dir_test_timeouts()
+  # below by the same factor - plus the scheme's memcheck x42, which lifts
+  # the hard TIMEOUT only: the ci-mcp cells never run under valgrind, and a
+  # local `make test-memcheck` (which does drive this suite under valgrind
+  # when the module is enabled) cannot be seen from Python - valgrind's
+  # RUNNING_ON_VALGRIND is a compiled client request, so the in-test budgets
+  # do not take the x42 leg (the budget helper carries the same caveat).
+  mdbx_test_timeout_scale_factor(MDBX_MCP_TEST_TIMEOUT_SCALE)
   add_test(NAME mcp_pytest
            COMMAND ${CMAKE_COMMAND} -E env
                    PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
@@ -32,9 +45,10 @@ if(Python3_FOUND AND MDBX_CAN_RUN_HOST_TESTS)
                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/)
   set_tests_properties(mcp_pytest PROPERTIES
                        FIXTURES_REQUIRED mcp_fixture
-                       ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR};MALLOC_CHECK_=7;MALLOC_PERTURB_=42"
+                       ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR};MALLOC_CHECK_=7;MALLOC_PERTURB_=42;MDBX_TEST_TIMEOUT_SCALE=${MDBX_MCP_TEST_TIMEOUT_SCALE}"
                        LABELS "mcp-shared-graph-memory"
                        TIMEOUT 600)
+  mdbx_scale_dir_test_timeouts()
 else()
   if(NOT Python3_FOUND)
     message(WARNING "shared-graph-memory: Python3 not found, mcp-shared-graph-memory tests skipped")
