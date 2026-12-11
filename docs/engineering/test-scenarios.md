@@ -1133,8 +1133,8 @@ WATCH-пробники как самоутверждение покрытия); 
 
 **Сценарий:**
 1. Для каждого flavour'а сборки (POSIX 1988/2001/2008, SysV, semaphore; на macOS 14.4+ — FUTEX,
-   клетки `macos-lock-futex`, `macos-lock-futex-alloy`, `macos-lock-futex-release`
-   и `macos-lock-futex-intel-relwithdebinfo`): два процесса на одном
+   клетки `macos-lock-futex`, `macos-lock-futex-alloy`
+   и `macos-lock-futex-release`): два процесса на одном
    env — сериализация писателей, таблица читателей согласована, детент общий.
 2. Писатель держит блокировку → второй писатель корректно ждёт/получает busy-код
    (таймаутные ожидания — по документации).

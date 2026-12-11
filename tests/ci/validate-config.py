@@ -23,7 +23,7 @@ REGISTRY = REPO_ROOT / "tests" / "ci" / "config.json"
 KNOWN_RUNNERS = {
     "ubuntu-24.04", "ubuntu-latest", "ubuntu-26.04-arm",
     "windows-latest", "windows-2022", "windows-11-vs2026-arm",
-    "macos-latest", "macos-26-intel", "xcode-27",
+    "macos-latest", "xcode-27",
 }
 
 
@@ -44,7 +44,7 @@ def parse_axes(cell: dict) -> dict:
     elif i.startswith("macos"):
         a["os"] = "macos"
         a["toolset"] = "apple-clang"
-        a["arch"] = "intel" if "intel" in i else "arm64"
+        a["arch"] = "arm64"
     elif i.startswith("android"):
         a["os"] = "android"
         a["toolset"] = "ndk"
