@@ -183,6 +183,15 @@ def test_store_persistence_matrix(tmp_path, sync_mode, mode):
     """A2 (Store): режимы sync × способы завершения."""
     if mode == "kill9" and os.name == "nt":
         pytest.skip("POSIX SIGKILL")
+    if mode == "sigterm" and os.name == "nt":
+        # На Windows send_signal(SIGTERM) -> os.kill -> TerminateProcess:
+        # процесс убивается безусловно (консольным событием доставляются
+        # только CTRL_C_EVENT/CTRL_BREAK_EVENT), graceful-обработчик
+        # _on_term в writer-е не вызывается — flush/close не происходит,
+        # исход ноги = kill9 (меты unsteady, RO-открытие даёт
+        # WANNA_RECOVERY). Контракт ноги — graceful SIGTERM-close,
+        # он на Windows недостижим.
+        pytest.skip("SIGTERM на Windows — TerminateProcess, не graceful")
     db = str(tmp_path / "t.mdbx")
     proc = subprocess.Popen(
         [sys.executable, _writer_script(tmp_path), db, sync_mode, "0",
