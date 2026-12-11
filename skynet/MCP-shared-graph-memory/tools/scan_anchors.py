@@ -21,8 +21,20 @@ Doxygen-аудит падает на неизвестной команде. Ст
 положении (хвостовой комментарий после кода, строковый литерал) тегом не
 является — ссылка на него падает ошибкой E_REF_UNKNOWN.
 
-Ссылка в документе (*.md) — код-спан: `@anchor:` и сразу слаг, без пробела,
-внутри одних обратных кавычек.
+Ссылка — код-спан: `@anchor:` и сразу слаг, без пробела, внутри одних обратных
+кавычек. При `--check` ссылки проверяются в документах (*.md) и в комментариях
+исходников (те же файлы, что и для тегов). В C/C++ комментарием считается
+блочный `/* … */` и строчный `// …` в любом месте строки — в том числе
+комментарий после кода и внутри док-блока Doxygen; содержимое строковых и
+символьных литералов комментарием не является, поэтому код-спан в литерале
+или в коде ссылкой не считается. В hash-семействе комментарием считается
+часть строки от первого `#` до конца (как для тегов); кавычки не учитываются:
+`#` внутри строкового литерала делает хвост строки комментарием — известное
+ограничение. Строковый и символьный литералы и строчный комментарий
+продолжаются на следующую строку только при нечётном числе обратных слешей
+в конце строки (склейка строк): чётное число — последний слеш уже
+экранирован парой. Сырая строка лексится по своему завершителю `)delim"`
+и может занимать несколько строк, кавычки внутри неё — обычные символы.
 
 Использование:
   scan_anchors.py [--root DIR] [--src DIR] [--exclude REL] [--out FILE]
@@ -56,10 +68,16 @@ DEFAULT_EXCLUDES = (".git", ".skynet", ".zcode", "dist")
 SLUG_RE = re.compile(r"[a-z0-9-]+")
 CONTEXT_MAX = 120
 
+
+def _trailing_backslashes(text: str) -> int:
+    """Число обратных слешей в конце строки (нечётное — склейка строк)."""
+    return len(text) - len(text.rstrip("\\"))
+
 _C_BLOCK_TAG_RE = re.compile(r"^\s*/\*\s*@anchor:\s*([^\s*]+)\s*\*/\s*$")
 _C_LINE_TAG_RE = re.compile(r"^\s*//\s*@anchor:\s*([^\s]+)\s*$")
 _HASH_TAG_RE = re.compile(r"^\s*#\s*@anchor:\s*([^\s]+)\s*$")
 _REF_RE = re.compile(r"`@anchor:([^`\s]+)`")
+_RAW_STR_RE = re.compile(r'(?:u8|[uUL])?R"([^()\\\s]*)\(')
 
 
 def family_of(filename: str) -> str:
@@ -119,25 +137,133 @@ def _accept(anchors: list, errors: list, rel: str, lines: list, i: int,
                     "context": nxt.strip()[:CONTEXT_MAX]})
 
 
-def _scan_c(lines: list, rel: str) -> tuple:
-    anchors, errors = [], []
-    in_doxy = False
-    for i, raw in enumerate(lines, 1):
+def _lex_c(lines: list) -> tuple:
+    """Единственный механизм отслеживания комментариев C/C++.
+
+    Возвращает (doxy_open, segments). doxy_open[i] — открыт ли док-блок
+    `/**`/`/*!` перед строкой i; блок открывает только строка, начинающаяся
+    с `/**` или `/*!`, закрывает — первая строка, содержащая `*/`
+    (грамматика тегов и док-блоков этим не меняется). segments — [(i, текст)]
+    — все сегменты комментариев по строкам: блочные (в том числе док-блоки),
+    строчные и комментарии после кода; содержимое строковых и символьных
+    литералов, сырых строк и кода сегментом не считается. Строковый и
+    символьный литералы и строчный комментарий продолжаются на следующую
+    строку только при нечётном числе обратных слешей в конце строки
+    (склейка строк): чётное число — последний слеш уже экранирован парой.
+    Сырая строка лексится по своему завершителю `)delim"` и может занимать
+    несколько строк.
+    """
+    doxy_block = False
+    doxy_open = [False] * len(lines)
+    segments = []
+    state = "code"  # code | str | chr | block | raw
+    raw_closer = ""
+    line_cont = False
+    for i, raw in enumerate(lines):
+        doxy_open[i] = doxy_block
         s = raw.strip()
-        if in_doxy:
+        if line_cont:
+            # хвост строчного комментария, склеенного `\`-ом с предыдущей
+            segments.append((i, raw))
+            line_cont = _trailing_backslashes(raw) % 2 == 1
+            continue
+        if doxy_block:
+            if "*/" in s:
+                doxy_block = False
+        elif s.startswith(("/**", "/*!")) and "*/" not in s:
+            doxy_block = True
+        seg = 0 if state == "block" else None
+        ranges = []
+        j = 0
+        while j < len(raw):
+            if state == "raw":
+                end = raw.find(raw_closer, j)
+                if end == -1:
+                    j = len(raw)
+                else:
+                    state = "code"
+                    j = end + len(raw_closer)
+            elif state == "block":
+                if raw[j:j + 2] == "*/":
+                    state = "code"
+                    ranges.append((seg, j + 2))
+                    seg = None
+                j += 1
+            elif state in ("str", "chr"):
+                if raw[j] == "\\":
+                    j += 1
+                elif raw[j] == ('"' if state == "str" else "'"):
+                    state = "code"
+                j += 1
+            elif raw[j:j + 2] == "//":
+                ranges.append((j, len(raw)))
+                line_cont = _trailing_backslashes(raw) % 2 == 1
+                break
+            elif raw[j:j + 2] == "/*":
+                state = "block"
+                seg = j
+                j += 1
+            else:
+                m = _RAW_STR_RE.match(raw, j)
+                if m is not None and (j == 0 or not (raw[j - 1].isalnum()
+                                                     or raw[j - 1] == "_")):
+                    state = "raw"
+                    raw_closer = ")" + m.group(1) + '"'
+                    j = m.end()
+                    continue
+                if raw[j] == '"':
+                    state = "str"
+                elif raw[j] == "'":
+                    state = "chr"
+                j += 1
+        if state in ("str", "chr") and _trailing_backslashes(raw) % 2 == 0:
+            state = "code"
+        if state == "block" and seg is not None:
+            ranges.append((seg, len(raw)))
+        segments.extend((i, raw[a:b]) for a, b in ranges)
+    return doxy_open, segments
+
+
+def _read_lines(fpath: str, rel: str, errors: list):
+    """Строки файла; при ошибке чтения — None и E_IO в errors."""
+    try:
+        with open(fpath, encoding="utf-8", errors="replace") as fh:
+            return fh.read().splitlines()
+    except OSError as e:
+        errors.append(_err(rel, 0, "E_IO", "файл не читается: %s" % e.strerror))
+        return None
+
+
+def _validate_references(rel: str, pairs: list, slugs: set) -> tuple:
+    """Пары (номер строки, текст) → (errors, число проверенных ссылок)."""
+    errors, checked = [], 0
+    for i, text in pairs:
+        for m in _REF_RE.finditer(text):
+            checked += 1
+            slug = m.group(1)
+            if SLUG_RE.fullmatch(slug) is None:
+                errors.append(_err(rel, i, "E_REF_FORM",
+                                   "слаг ссылки не соответствует [a-z0-9-]+"))
+            elif slug not in slugs:
+                errors.append(_err(rel, i, "E_REF_UNKNOWN",
+                                   "слаг не найден среди якорей"))
+    return errors, checked
+
+
+def _scan_c(lines: list, rel: str, doxy_open: list) -> tuple:
+    anchors, errors = [], []
+    for i, raw in enumerate(lines, 1):
+        s = _REF_RE.sub("", raw.strip())
+        if doxy_open[i - 1]:
             # док-комментарий Doxygen: тег не принимается в любой его строке
             if "@anchor:" in s:
                 errors.append(_err(rel, i, "E_DOXYGEN",
                                    "тег в док-комментарии Doxygen"))
-            if "*/" in s:
-                in_doxy = False
             continue
         if s.startswith(("/**", "/*!")):
             if "@anchor:" in s:
                 errors.append(_err(rel, i, "E_DOXYGEN",
                                    "тег в док-комментарии Doxygen"))
-            if "*/" not in s:
-                in_doxy = True
             continue
         if s.startswith(("///", "//!")):
             if "@anchor:" in s:
@@ -149,14 +275,14 @@ def _scan_c(lines: list, rel: str) -> tuple:
         # строки с маркером тега, не начавшиеся с комментария (код,
         # строковые литералы), тегом не считаются
         if s.startswith("/*"):
-            m = _C_BLOCK_TAG_RE.match(s)
+            m = _C_BLOCK_TAG_RE.match(raw.strip())
             if m is None:
                 errors.append(_err(rel, i, "E_FORM",
                                    "тег не по форме блочного комментария"))
                 continue
             _accept(anchors, errors, rel, lines, i, m.group(1), ("/*", "//"))
         elif s.startswith("//"):
-            m = _C_LINE_TAG_RE.match(s)
+            m = _C_LINE_TAG_RE.match(raw.strip())
             if m is None:
                 errors.append(_err(rel, i, "E_FORM",
                                    "тег не по форме строчного комментария"))
@@ -180,26 +306,38 @@ def _scan_hash(lines: list, rel: str) -> tuple:
     return anchors, errors
 
 
-def scan_file(path: str, rel: str) -> tuple:
-    """Разбор одного файла → (anchors, errors)."""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            lines = fh.read().splitlines()
-    except OSError as e:
-        return [], [_err(rel, 0, "E_IO", "файл не читается: %s" % e.strerror)]
+def scan_file(path: str, rel: str, comment_segments: list = None) -> tuple:
+    """Разбор одного файла → (anchors, errors). Когда передан
+    comment_segments, собранные сегменты комментариев файла попадают в этот
+    список как (rel, [(номер строки, текст)]): файл лексится один раз, теги
+    и проверка ссылок пользуются одним результатом."""
+    errors = []
+    lines = _read_lines(path, rel, errors)
+    if lines is None:
+        return [], errors
     if family_of(os.path.basename(path)) == "c":
-        return _scan_c(lines, rel)
-    return _scan_hash(lines, rel)
+        doxy_open, segments = _lex_c(lines)
+        anchors, errors = _scan_c(lines, rel, doxy_open)
+    else:
+        # hash-семейство: комментарий — от первого `#` до конца строки;
+        # кавычки не учитываются (см. docstring)
+        segments = [(i, raw[raw.find("#"):])
+                    for i, raw in enumerate(lines) if "#" in raw]
+        anchors, errors = _scan_hash(lines, rel)
+    if comment_segments is not None:
+        comment_segments.append((rel, [(i + 1, t) for i, t in segments]))
+    return anchors, errors
 
 
-def scan(roots: list, excludes: list, root: str) -> tuple:
+def scan(roots: list, excludes: list, root: str,
+         comment_segments: list = None) -> tuple:
     """Обход roots → (anchors, errors); E_DUP у повторных слагов (дубликат
     в anchors не попадает), якоря отсортированы по (file, line)."""
     anchors, errors = [], []
     first: dict = {}
     for fpath in iter_source_files(roots, excludes):
         rel = os.path.relpath(fpath, root).replace(os.sep, "/")
-        file_anchors, file_errors = scan_file(fpath, rel)
+        file_anchors, file_errors = scan_file(fpath, rel, comment_segments)
         errors.extend(file_errors)
         for a in file_anchors:
             seen = first.get(a["slug"])
@@ -235,23 +373,26 @@ def check_references(doc_roots: list, slugs: set, root: str) -> tuple:
     for doc_root in doc_roots:
         for fpath in _iter_doc_files(doc_root):
             rel = os.path.relpath(fpath, root).replace(os.sep, "/")
-            try:
-                with open(fpath, encoding="utf-8", errors="replace") as fh:
-                    lines = fh.read().splitlines()
-            except OSError as e:
-                errors.append(_err(rel, 0, "E_IO",
-                                   "файл не читается: %s" % e.strerror))
+            doc_errors = []
+            lines = _read_lines(fpath, rel, doc_errors)
+            errors.extend(doc_errors)
+            if lines is None:
                 continue
-            for i, raw in enumerate(lines, 1):
-                for m in _REF_RE.finditer(raw):
-                    checked += 1
-                    slug = m.group(1)
-                    if SLUG_RE.fullmatch(slug) is None:
-                        errors.append(_err(rel, i, "E_REF_FORM",
-                                           "слаг ссылки не соответствует [a-z0-9-]+"))
-                    elif slug not in slugs:
-                        errors.append(_err(rel, i, "E_REF_UNKNOWN",
-                                           "слаг не найден среди якорей"))
+            file_errors, file_checked = _validate_references(
+                rel, enumerate(lines, 1), slugs)
+            errors.extend(file_errors)
+            checked += file_checked
+    return errors, checked
+
+
+def check_comment_references(file_segments: list, slugs: set) -> tuple:
+    """Ссылки в комментариях исходников из сегментов, собранных scan()
+    (один лексинг на файл): (errors, число проверенных ссылок)."""
+    errors, checked = [], 0
+    for rel, pairs in file_segments:
+        file_errors, file_checked = _validate_references(rel, pairs, slugs)
+        errors.extend(file_errors)
+        checked += file_checked
     return errors, checked
 
 
@@ -271,7 +412,8 @@ def main(argv=None) -> int:
     ap.add_argument("--no-out", action="store_true",
                     help="не писать артефакт")
     ap.add_argument("--check", action="append", default=[], metavar="PATH",
-                    help="корень документов для проверки ссылок (повторяемый)")
+                    help="корень проверки ссылок: документы и комментарии "
+                         "исходников (повторяемый)")
     ap.add_argument("--db", default=None,
                     help="если задан — загрузить якоря в хранилище "
                          "(anchor_batch)")
@@ -290,12 +432,16 @@ def main(argv=None) -> int:
             sys.stderr.write("корень не найден: %s\n" % r)
             return 2
     excludes = [os.path.join(args.root, e) for e in args.exclude]
-    anchors, errors = scan(roots, excludes, args.root)
+    comment_segments = [] if args.check else None
+    anchors, errors = scan(roots, excludes, args.root, comment_segments)
     references = 0
     if args.check:
-        ref_errors, references = check_references(
-            args.check, {a["slug"] for a in anchors}, args.root)
+        slugs = {a["slug"] for a in anchors}
+        ref_errors, references = check_references(args.check, slugs, args.root)
         errors.extend(ref_errors)
+        cmt_errors, cmt_refs = check_comment_references(comment_segments, slugs)
+        errors.extend(cmt_errors)
+        references += cmt_refs
     if not args.quiet:
         for a in anchors:
             print("%s:%d: anchor: %s" % (a["file"], a["line"], a["slug"]))

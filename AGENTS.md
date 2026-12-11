@@ -467,7 +467,8 @@ change therefore runs one cycle, proportionately to what it touches.
   fails on an unknown command. The scanner `tools/scan_anchors.py` of the memory
   module (§10.5) is the grammar: it builds the registry (file, line, the
   enclosing symbol, the context), refuses a malformed or duplicate tag and
-  resolves every reference of the documents (`--check`; a CI gate). In the
+  resolves every reference of the documents and of the source comments
+  (`--check`; a CI gate). In the
   store the registry is the table `anchors`, and `anchor:{slug}` is a node a
   record links to (`link(record, "related-to", "anchor:<slug>")`). A line
   number appears only in generated tables.
