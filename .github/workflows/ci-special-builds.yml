@@ -6,7 +6,10 @@ name: ci-special-builds
 # locking and the raw fallocate() branch of osal_fsetsize() with the
 # probe-bus; see tests/special-builds/README.md and its subdirectories.
 # SysV IPC and the POSIX-1988 semaphores are POSIX mechanisms, and the
-# fallocate() branch is Linux-only, so only Linux cells are run.
+# fallocate() branch is Linux-only, so only Linux cells are run. Every
+# ctest below passes --no-tests=error: the cells register their tests
+# unconditionally, so an empty selection is a broken registration and
+# must fail the cell instead of passing a run of nothing.
 
 on:
   push:
@@ -52,7 +55,7 @@ jobs:
           MALLOC_CHECK_: "7"
           MALLOC_PERTURB_: "42"
         run: |
-          ctest --test-dir @ci-special-locking-sysv --output-on-failure
+          ctest --test-dir @ci-special-locking-sysv --output-on-failure --no-tests=error
 
   locking-posix1988:
     runs-on: ubuntu-latest
@@ -81,7 +84,7 @@ jobs:
           MALLOC_CHECK_: "7"
           MALLOC_PERTURB_: "42"
         run: |
-          ctest --test-dir @ci-special-locking-posix1988 --output-on-failure
+          ctest --test-dir @ci-special-locking-posix1988 --output-on-failure --no-tests=error
 
   fallocate-range:
     runs-on: ubuntu-latest
@@ -110,4 +113,4 @@ jobs:
           MALLOC_CHECK_: "7"
           MALLOC_PERTURB_: "42"
         run: |
-          ctest --test-dir @ci-special-fallocate-range --output-on-failure
+          ctest --test-dir @ci-special-fallocate-range --output-on-failure --no-tests=error
