@@ -12,6 +12,11 @@ from typing import Optional, Tuple
 
 from cffi import FFI
 
+# Один предикат платформы для всех *W-развилок (env_open, preopen_snapinfo,
+# open_for_recovery, txn_copy2pathname): вычисляется один раз, и Windows-ветки
+# не могут разойтись из-за двух разных проверок os.name.
+_IS_WINDOWS = os.name == "nt"
+
 ffi = FFI()
 
 ffi.cdef(
@@ -469,9 +474,9 @@ def preopen_snapinfo(path: str, mode: int = MDBX_PREOPEN_PROPERLY) -> dict:
     """
     mode = int(mode)
     info = ffi.new("struct MDBX_envinfo *")
-    if os.name == "nt":
+    if _IS_WINDOWS:
         rc = _get_lib().mdbx_preopen_snapinfo_exW(
-            ctypes.c_wchar_p(path), mode, info, ffi.sizeof("struct MDBX_envinfo"))
+            path, mode, info, ffi.sizeof("struct MDBX_envinfo"))
     else:
         rc = _get_lib().mdbx_preopen_snapinfo_ex(
             path.encode(), mode, info, ffi.sizeof("struct MDBX_envinfo"))
@@ -511,9 +516,9 @@ def open_for_recovery_probe(path: str, target_meta: int = 0) -> dict:
         raise ValueError("target_meta must be 0..2")
     env = ffi.new("void **")
     check(_get_lib().mdbx_env_create(env), "mdbx_env_create")
-    if os.name == "nt":
+    if _IS_WINDOWS:
         rc = _get_lib().mdbx_env_open_for_recoveryW(
-            env[0], ctypes.c_wchar_p(path), target_meta, False)
+            env[0], path, target_meta, False)
     else:
         rc = _get_lib().mdbx_env_open_for_recovery(
             env[0], path.encode(), target_meta, False)
@@ -567,8 +572,6 @@ def _val_bytes(val: object) -> bytes:
 class Env:
     """Обёртка над MDBX_env с автоматическим закрытием."""
 
-    _IS_WINDOWS = os.name == "nt"
-
     def __init__(self, path: str, maxdbs: int = 32, create: bool = True,
                  sync_bytes: int = 64 << 20, sync_period: int = 60,
                  readonly: bool = False, exclusive: bool = False,
@@ -618,9 +621,10 @@ class Env:
 
     def _env_open(self, path: str, mode: int) -> int:
         """Открытие env; на Windows — wchar-вариант (mdbx_env_openW)."""
-        if self._IS_WINDOWS:
-            return _get_lib().mdbx_env_openW(
-                self._env, ctypes.c_wchar_p(path), self.flags, mode)
+        if _IS_WINDOWS:
+            # cffi принимает unicode str для wchar_t * напрямую; объекты
+            # ctypes (c_wchar_p) он не преобразует и отклоняет TypeError'ом.
+            return _get_lib().mdbx_env_openW(self._env, path, self.flags, mode)
         return _get_lib().mdbx_env_open(self._env, path.encode(), self.flags, mode)
 
     # --- интроспекция ----------------------------------------------------------
@@ -903,9 +907,8 @@ class Txn:
         """
         if self._done:
             raise RuntimeError("txn already finished")
-        if os.name == "nt":
-            rc = _get_lib().mdbx_txn_copy2pathnameW(
-                self._txn, ctypes.c_wchar_p(dest), flags)
+        if _IS_WINDOWS:
+            rc = _get_lib().mdbx_txn_copy2pathnameW(self._txn, dest, flags)
         else:
             rc = _get_lib().mdbx_txn_copy2pathname(self._txn, dest.encode(), flags)
         check(rc, "mdbx_txn_copy2pathname")
