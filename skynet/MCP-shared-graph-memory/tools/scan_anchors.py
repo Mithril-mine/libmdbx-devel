@@ -41,30 +41,22 @@ Doxygen-аудит падает на неизвестной команде. Ст
 и может занимать несколько строк, кавычки внутри неё — обычные символы.
 
 При `--check` гейт отказывает и ссылкам на номер строки — форме
-`путь.расширение:N` с диапазоном, списком или тире после двоеточия
-(E_LINE_REF; файл из списка исключений EXCLUDE_LINE_REF не проверяется).
-Расширения — ровно множества сканера плюс `*.md`; гарды: абсолютные пути,
-пути внутри URL и пути с сегментом-версией (`…/12.2.0/…`) не считаются.
-Те же по смыслу ссылки других форм детектируются на тех же текстах
-(документы и комментарии исходников, вне EXCLUDE_LINE_REF), каждое
-семейство со своим именем: `function:number` — `функция:число` без
-расширения файла (URL `//хост:порт` не считается); `bare:number` —
-код-спан `:N`, `:N-M`, `:N,M`, наследующий файл от предыдущей ссылки;
-`line:call` — `line N`, `lines N-M`, `(line N)` (регистр слова
-не учитывается). По умолчанию находки
-только печатаются после итоговой строки (отчёт «other line-reference
-forms», счёт по каждому семейству и до 50 находок на семейство) — код
-возврата и число ошибок не меняют; с `--strict-line-ref-forms` каждая
-находка — ошибка E_LINE_REF_FORM. По-прежнему не видны: `lines ~N`,
-форма с русским словом (`строки N–M`), форма с пробелом после двоеточия
-(`файл.c: 12`) и путь с версионным хвостом без распознанного расширения
-(`libfoo.so.1.2:3`) — ограничение до ручного прохода. Список исключений
-задан относительно корня репозитория и рассчитан на запуск с корнем
-по умолчанию (`--check .`), как в гейте.
+`путь.расширение:N` с диапазоном, списком или тире после двоеточия, а
+также код-спану `:N`, `:N-M`, `:N,M`, наследующему файл от предыдущей
+ссылки, — тем же кодом E_LINE_REF (файл из списка исключений
+EXCLUDE_LINE_REF не проверяется). Расширения — ровно множества сканера
+плюс `*.md`; гарды: абсолютные пути, пути внутри URL и пути с
+сегментом-версией (`…/12.2.0/…`) не считаются. Другие формы той же
+ссылки — «функция:число», «line N» — гейт не видит: в дереве они
+совпадают с 25 местами, которые не ссылки (цитаты вывода библиотеки,
+учебные примеры, «имя:значение»), а проверка, сообщающая не-ссылки,
+обесценивает гейт. Список исключений задан относительно корня
+репозитория и рассчитан на запуск с корнем по умолчанию (`--check .`),
+как в гейте.
 
 Использование:
   scan_anchors.py [--root DIR] [--src DIR] [--exclude REL] [--out FILE]
-                  [--no-out] [--check PATH] [--strict-line-ref-forms]
+                  [--no-out] [--check PATH]
                   [--db PATH] [--layer LAYER] [--replace] [--quiet]
 Пишет tools/artifacts/anchors.json (список якорей, как probes.json);
 `--db` грузит якоря в хранилище (Store.anchor_batch). Код возврата:
@@ -129,31 +121,14 @@ _LINE_REF_RE = re.compile(
     + "):"
     + "(?P<nums>" + _NUMS_PAT + ")")
 
-# прочие формы ссылки на номер строки, которые _LINE_REF_RE не видит:
-# каждое семейство — имя и регулярное выражение; по умолчанию находки идут
-# в отчёт после итоговой строки, с --strict-line-ref-forms каждая —
-# ошибка E_LINE_REF_FORM
-_OTHER_LINE_REF_RES = (
-    # `функция:число` без расширения файла; имя без точки, поэтому `path.ext:N`
-    # не совпадает (и его хвост отсечён точкой в гарде — дважды не считается)
-    ("function:number",
-     re.compile(_REF_LEFT_GUARD + "[a-z_][A-Za-z0-9_]*:\\d+")),
-    # код-спан `:N`, `:N-M`, `:N,M` — имя файла наследуется от предыдущей
-    # ссылки; закрывающая кавычка обязательна (`:Nabc` — не ссылка).
-    # Грамматика чисел здесь своя, с единственным разбором: общий
-    # _NUMS_PAT даёт два пути на каждом «,N-M» сегменте (диапазон после
-    # `,N` или `,N` и отдельный `-M`), и на незакрытой кавычке длинного
-    # списка возврат растёт как 2^n — сканер и гейт подвисают
-    ("bare:number",
-     re.compile("`:(\\d+(?:\\s*(?:,|-|–|—|\\.\\.)\\s*\\d+)*)`")),
-    # вызов строки: `line N`, `lines N-M`, скобки необязательны; слово
-    # без учёта регистра («Line» с заглавной в начале предложения),
-    # граница слова отсекает `deadline`/`baseline`
-    ("line:call",
-     re.compile("\\(?\\b(?i:lines?)\\s+(" + _NUMS_PAT + ")\\s*\\)?")),
-)
-# предел находок одного семейства в отчёте (счёт в заголовке — полный)
-_REPORT_MAX = 50
+# та же ссылка без имени файла: код-спан `:N`, `:N-M`, `:N,M` — файл
+# наследуется от предыдущей ссылки; та же ошибка E_LINE_REF. Грамматика
+# чисел здесь своя, с единственным разбором: общий _NUMS_PAT даёт два
+# пути на каждом «,N-M» сегменте (диапазон после `,N` или `,N` и
+# отдельный `-M`), и на незакрытой кавычке длинного списка возврат
+# растёт как 2^n — сканер и гейт подвисают
+_BARE_LINE_REF_RE = re.compile(
+    "`:(\\d+(?:\\s*(?:,|-|–|—|\\.\\.)\\s*\\d+)*)`")
 
 # файлы, где ссылки «файл:строка» пока разрешены (исторический снимок,
 # генерируемый экспорт хранилища): список только сокращается, мёртвая
@@ -336,15 +311,17 @@ def _validate_references(rel: str, pairs: list, slugs: set) -> tuple:
 
 
 def _is_line_ref(text: str) -> bool:
-    """Строка содержит ссылку «файл:строка» (с диапазоном/списком после
-    двоеточия). Гарды: абсолютные пути и пути с сегментом-версией
-    (`…/12.2.0/…`) не считаются — цитаты диагностики компилятора и логов."""
+    """Строка содержит ссылку «файл:строка»: `путь.расширение:N` (с
+    диапазоном/списком после двоеточия) или код-спан `:N`/`:N-M`/`:N,M`,
+    наследующий файл от предыдущей ссылки. Гарды: абсолютные пути и пути
+    с сегментом-версией (`…/12.2.0/…`) не считаются — цитаты диагностики
+    компилятора и логов; кавычка код-спана — гард самой формы."""
     for m in _LINE_REF_RE.finditer(text):
         path = m.group("path")
         if path.startswith("/") or re.search(r"/\d+(?:\.\d+)+/", path):
             continue
         return True
-    return False
+    return _BARE_LINE_REF_RE.search(text) is not None
 
 
 def _line_ref_errors(rel: str, pairs: list) -> list:
@@ -356,41 +333,6 @@ def _line_ref_errors(rel: str, pairs: list) -> list:
                  "ссылка на номер строки — назовите место якорем или "
                  "именем (AGENTS.md §8.7)")
             for i, text in pairs if _is_line_ref(text)]
-
-
-def _other_line_ref_findings(rel: str, pairs: list) -> list:
-    """Находки «прочих форм» ссылки на номер строки по парам (номер
-    строки, текст): dicts с file/line/family/fragment; файлы из
-    EXCLUDE_LINE_REF не проверяются, как у E_LINE_REF. По умолчанию это
-    материал отчёта, с --strict-line-ref-forms — ошибки E_LINE_REF_FORM."""
-    if rel in EXCLUDE_LINE_REF:
-        return []
-    found = []
-    for i, text in pairs:
-        for family, regex in _OTHER_LINE_REF_RES:
-            for _ in regex.finditer(text):
-                found.append({"file": rel, "line": i, "family": family,
-                              "fragment": text.strip()[:CONTEXT_MAX]})
-    return found
-
-
-def _print_other_forms(findings: list) -> None:
-    """Отчёт «прочих форм» после итоговой строки: счёт по каждому
-    семейству и до _REPORT_MAX находок на семейство
-    (`файл:строка: фрагмент`); код возврата и число ошибок не меняет."""
-    if not findings:
-        return
-    order = [name for name, _ in _OTHER_LINE_REF_RES]
-    by_family: dict = {}
-    for f in findings:
-        by_family.setdefault(f["family"], []).append(f)
-    print("other line-reference forms (report only; --strict-line-ref-forms "
-          "fails on them): %s" % ", ".join(
-              "%s %d" % (name, len(by_family.get(name, []))) for name in order))
-    for name in order:
-        for f in by_family.get(name, [])[:_REPORT_MAX]:
-            print("  %s %s:%d: %s"
-                  % (name, f["file"], f["line"], f["fragment"]))
 
 
 def _scan_c(lines: list, rel: str, doxy_open: list) -> tuple:
@@ -510,12 +452,10 @@ def _iter_doc_files(root: str):
 
 
 def check_references(doc_roots: list, slugs: set, root: str,
-                     line_ref_out: list = None,
-                     other_out: list = None) -> tuple:
+                     line_ref_out: list = None) -> tuple:
     """Ссылки в документах (*.md под корнями; корень может быть файлом):
     (errors, число проверенных ссылок). Путь в ошибке — относительно root.
-    Ссылки «файл:строка» накапливаются в line_ref_out, прочие формы —
-    в other_out (если переданы)."""
+    Ссылки «файл:строка» накапливаются в line_ref_out (если передан)."""
     errors, checked = [], 0
     for doc_root in doc_roots:
         for fpath in _iter_doc_files(doc_root):
@@ -531,17 +471,13 @@ def check_references(doc_roots: list, slugs: set, root: str,
             checked += file_checked
             if line_ref_out is not None:
                 line_ref_out.extend(_line_ref_errors(rel, pairs))
-            if other_out is not None:
-                other_out.extend(_other_line_ref_findings(rel, pairs))
     return errors, checked
 
 
 def check_comment_references(file_segments: list, slugs: set,
-                             line_ref_out: list = None,
-                             other_out: list = None) -> tuple:
+                             line_ref_out: list = None) -> tuple:
     """Ссылки в комментариях исходников из сегментов, собранных scan()
-    (один лексинг на файл): (errors, число проверенных ссылок). Прочие
-    формы ссылок накапливаются в other_out (если передан)."""
+    (один лексинг на файл): (errors, число проверенных ссылок)."""
     errors, checked = [], 0
     for rel, pairs in file_segments:
         file_errors, file_checked = _validate_references(rel, pairs, slugs)
@@ -549,8 +485,6 @@ def check_comment_references(file_segments: list, slugs: set,
         checked += file_checked
         if line_ref_out is not None:
             line_ref_out.extend(_line_ref_errors(rel, pairs))
-        if other_out is not None:
-            other_out.extend(_other_line_ref_findings(rel, pairs))
     return errors, checked
 
 
@@ -572,10 +506,6 @@ def main(argv=None) -> int:
     ap.add_argument("--check", action="append", default=[], metavar="PATH",
                     help="корень проверки ссылок: документы и комментарии "
                          "исходников (повторяемый)")
-    ap.add_argument("--strict-line-ref-forms", action="store_true",
-                    help="прочие формы ссылок «файл:строка» (функция:число, "
-                         "голое число, вызов строки) — ошибки E_LINE_REF_FORM; "
-                         "без опции — только отчёт")
     ap.add_argument("--db", default=None,
                     help="если задан — загрузить якоря в хранилище "
                          "(anchor_batch)")
@@ -585,8 +515,8 @@ def main(argv=None) -> int:
                     help="пакет полон: якоря слоя, чьих слагов нет в пакете, "
                          "удаляются")
     ap.add_argument("--quiet", action="store_true",
-                    help="без списка якорей (ошибки, итоговая строка и "
-                         "отчёт прочих форм остаются)")
+                    help="без списка якорей (ошибки и итоговая строка "
+                         "остаются)")
     args = ap.parse_args(argv)
 
     roots = args.src or [args.root]
@@ -597,27 +527,19 @@ def main(argv=None) -> int:
     excludes = [os.path.join(args.root, e) for e in args.exclude]
     comment_segments = [] if args.check else None
     line_ref_out = [] if args.check else None
-    other_out = [] if args.check else None
     anchors, errors = scan(roots, excludes, args.root, comment_segments)
     references = 0
     if args.check:
         slugs = {a["slug"] for a in anchors}
         ref_errors, references = check_references(
-            args.check, slugs, args.root, line_ref_out, other_out)
+            args.check, slugs, args.root, line_ref_out)
         errors.extend(ref_errors)
         cmt_errors, cmt_refs = check_comment_references(
-            comment_segments, slugs, line_ref_out, other_out)
+            comment_segments, slugs, line_ref_out)
         errors.extend(cmt_errors)
         references += cmt_refs
-        # E_LINE_REF печатаются после ошибок E_REF_*; прочие формы — за
-        # ними: без опции отчётом, с --strict-line-ref-forms ошибками
+        # E_LINE_REF печатаются после ошибок E_REF_*
         errors.extend(line_ref_out)
-        if args.strict_line_ref_forms:
-            errors.extend(
-                _err(f["file"], f["line"], "E_LINE_REF_FORM",
-                     "прочая форма ссылки на номер строки (%s) — назовите "
-                     "место якорем или именем (AGENTS.md §8.7)" % f["family"])
-                for f in other_out)
     if not args.quiet:
         for a in anchors:
             print("%s:%d: anchor: %s" % (a["file"], a["line"], a["slug"]))
@@ -628,8 +550,6 @@ def main(argv=None) -> int:
                       "files": len({a["file"] for a in anchors}),
                       "references": references,
                       "errors": len(errors)}, ensure_ascii=False))
-    if args.check and not args.strict_line_ref_forms:
-        _print_other_forms(other_out)
     if errors:
         return 1
     if not args.no_out:
