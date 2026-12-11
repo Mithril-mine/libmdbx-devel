@@ -345,6 +345,17 @@ def test_kill9_nosync_readonly_wants_recovery(tmp_path):
 
 def test_server_main_sigterm_flushes(tmp_path):
     """A3: MCP-сервер (main) по SIGTERM делает close -> force sync."""
+    if os.name == "nt":
+        # Тот же механизм, что в матрице выше: send_signal(SIGTERM) на
+        # Windows -> os.kill -> TerminateProcess — graceful close сервера
+        # не происходит. Пропуск вскрывает вакуум: тест проходит здесь
+        # лишь потому, что единственная запись закоммичена внешним
+        # Store(db).close() ДО старта сервера, а проверка требует только
+        # «БД читается» — контракт «SIGTERM -> close -> flush» не
+        # проверяется вовсе; честная Windows-нога потребовала бы
+        # обработчика CTRL_BREAK в самом сервере — новая семантика модуля.
+        pytest.skip("SIGTERM на Windows — TerminateProcess, контракт "
+                    "недостижим")
     # запускаем реальный сервер в подпроцессе со stdin pipe (loop ждёт строк)
     import subprocess as sp
     env = dict(os.environ)
