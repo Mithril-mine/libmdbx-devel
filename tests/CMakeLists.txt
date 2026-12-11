@@ -958,6 +958,18 @@ else()
           add_gtest_merged(t_durability-crash SOURCES
               ut/durability/crash-storm.c++ ut/durability/crash-windows.c++
               ut/durability/lock-events.c++)
+          if(MDBX_PROBES)
+            # Same as t_get-cached: C++ test TUs do not see the internal
+            # config-cmake.h define, and the crash_storm/crash_windows
+            # scenarios compile their bodies only under it (without it the
+            # binary carries their disabled_without_probes skip stubs alone;
+            # lock-events reads the probe availability at runtime).
+            if(TARGET t_durability-crash)
+              # no target without GoogleTest (the requested C++ standard below
+              # its minimum)
+              target_compile_definitions(t_durability-crash PRIVATE MDBX_PROBES)
+            endif()
+          endif()
           add_gtest_unit(t_durability-crash crash-storm SUITE crash_storm LABELS "ut;ut.durability")
           if(MDBX_PROBES)
             # APPEND: the exported MDBX_TEST_TIMEOUT_SCALE must survive (the
