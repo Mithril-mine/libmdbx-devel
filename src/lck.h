@@ -147,6 +147,23 @@ MDBX_INTERNAL int lck_init(MDBX_env *env, MDBX_env *inprocess_neighbor, int glob
 /// \return Error code (MDBX_PANIC) or zero on success.
 MDBX_INTERNAL int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t current_pid);
 
+/// \brief Takes the classic (non-OFD) fcntl-locks of an in-process sibling
+///   environment back after a close of a descriptor of its lck-file: any such
+///   close drops ALL the per-process locks of the process on that file, the
+///   sibling's operational byte (offset 0) and process-liveness byte (offset
+///   pid) included, and a live process without its byte reads as dead.
+///   The process-liveness byte is taken back first, by the non-blocking
+///   F_SETLK; the operational byte follows. A failed restore flags the sibling
+///   with ENV_FATAL_ERROR, for nothing then stays held for an environment that
+///   can no longer run.
+/// \param sibling is the in-process sibling environment found by
+///   rthc_sibling_find() under the held rthc_lock(), which also pins it
+///   against a concurrent close for the duration of the restore.
+/// \note On Windows there are no classic per-process locks: a descriptor close
+///   drops nothing of the sibling's locks, so the function is a no-op there.
+/// \return Error code or zero (MDBX_SUCCESS) on success.
+MDBX_INTERNAL int lck_sibling_restore(MDBX_env *sibling);
+
 /// \brief Connects to shared interprocess locking objects and tries to acquire
 ///   the maximum lock level (shared if exclusive is not available)
 ///   Depending on implementation or/and platform (Windows) this function may
