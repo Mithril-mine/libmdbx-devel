@@ -4216,6 +4216,7 @@ class Store:
         cmd.append(_json.dumps(args, ensure_ascii=False))
         try:
             p = _sp.run(cmd, capture_output=True, text=True,
+                        encoding="utf-8", errors="replace",
                         timeout=timeout, check=False)
         except Exception as e:  # noqa: BLE001
             return {"unavailable": True, "reason": "cbm cli error: %s" % e}

@@ -255,7 +255,7 @@ def test_server_startup_wants_recovery(tmp_path):
             "s.vocab_add('practice', 'durability-aa')\n"
             "s.safe_store('fact:practice:durability-aa', 'fact', 'x', 0.5)\n"
             "open(sys.argv[2], 'w').close()\n"  # READY: коммит сделан
-            "time.sleep(30)\n" % mod)
+            "time.sleep(30)\n" % mod, encoding="utf-8")
         proc = subprocess.Popen([sys.executable, str(writer), db, ready],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
@@ -305,7 +305,8 @@ def test_server_startup_wants_recovery(tmp_path):
                SHARED_GRAPH_MEMORY_PATH=db,
                SHARED_GRAPH_MEMORY_READONLY="1")
     p = subprocess.run([sys.executable, "-m", "mcp.mcp_server"],
-                       capture_output=True, text=True, env=env, timeout=30)
+                       capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", env=env, timeout=30)
     assert p.returncode == 2, (p.returncode, p.stderr)
     assert "recovery" in p.stderr.lower(), p.stderr
 
@@ -317,7 +318,8 @@ def test_server_startup_log(tmp_path):
     env = dict(os.environ, PYTHONPATH=mod, SHARED_GRAPH_MEMORY_PATH=db)
     p = subprocess.run([sys.executable, "-m", "mcp.mcp_server"],
                        input='{"jsonrpc":"2.0","id":1,"method":"ping"}\n',
-                       capture_output=True, text=True, env=env, timeout=30)
+                       capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", env=env, timeout=30)
     assert p.returncode == 0
     assert "shared-graph-memory started" in p.stderr, p.stderr
     assert "CREATED-NEW" in p.stderr

@@ -246,7 +246,7 @@ def main(argv=None):
 
     # report
     if os.path.exists(merged):
-        with open(merged) as f:
+        with open(merged, encoding="utf-8") as f:
             a = json.load(f)
         print("=== report ===")
         print("configs:", a.get("configs"))

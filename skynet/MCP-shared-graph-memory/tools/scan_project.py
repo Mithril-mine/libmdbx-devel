@@ -124,7 +124,7 @@ def scan_doc_deps(rel: str, root: str, files: dict) -> list:
     deps = []
     path = os.path.join(root, rel)
     try:
-        with open(path, errors="replace") as fh:
+        with open(path, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     except OSError:
         return deps
@@ -167,7 +167,7 @@ def scan_cmake_deps(rel: str, root: str, files: dict) -> list:
     deps = []
     path = os.path.join(root, rel)
     try:
-        with open(path, errors="replace") as fh:
+        with open(path, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     except OSError:
         return deps
@@ -199,7 +199,7 @@ def scan_script_deps(rel: str, root: str, files: dict) -> list:
     deps = []
     path = os.path.join(root, rel)
     try:
-        with open(path, errors="replace") as fh:
+        with open(path, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     except OSError:
         return deps
@@ -249,7 +249,7 @@ def scan_symbols(rel: str, root: str, files: dict) -> dict:
     kind, lang = files.get(rel, {}).get("kind"), files.get(rel, {}).get("lang")
     path = os.path.join(root, rel)
     try:
-        with open(path, errors="replace") as fh:
+        with open(path, encoding="utf-8", errors="replace") as fh:
             lines = fh.readlines()
     except OSError:
         return syms
@@ -348,7 +348,7 @@ def main():
         "groups": {k: sorted(v) for k, v in groups.items()},
     }
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
-    with open(args.out, "w") as fh:
+    with open(args.out, "w", encoding="utf-8") as fh:
         json.dump(artifact, fh, ensure_ascii=False, indent=1)
     print(json.dumps(counts, indent=1))
     print("written:", args.out, "(%.1fs)" % (time.time() - t0))

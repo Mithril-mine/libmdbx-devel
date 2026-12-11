@@ -42,7 +42,7 @@ def parse_lcov(path: str) -> dict:
     """lcov → {abs_file: set(covered_line)}."""
     files = {}
     cur = None
-    with open(path, errors="replace") as fh:
+    with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             line = line.rstrip()
             if line.startswith("SF:"):
@@ -69,7 +69,7 @@ def parse_llvm_cov_json(path: str) -> dict:
     гэпа не добавляются в covered (иначе фальшивое покрытие).
     """
     files = {}
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
     for f in data.get("data", []):
         for fld in f.get("files", []):
@@ -231,7 +231,7 @@ def main():
         print("map не найден: %s (запустите scan_symbols.py --merge)" % args.map,
               file=sys.stderr)
         return 2
-    with open(args.map) as fh:
+    with open(args.map, encoding="utf-8") as fh:
         artifact = json.load(fh)
     symbols = artifact.get("symbols", {})
     hits, blocks = symbol_hits(files, symbols)

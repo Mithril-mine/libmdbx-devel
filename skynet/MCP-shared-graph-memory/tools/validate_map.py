@@ -47,7 +47,8 @@ def scan_fixtures(args) -> dict:
         import subprocess
         p = subprocess.run(
             [args_clang(), "-Xclang", "-ast-dump=json", "-fsyntax-only",
-             path], capture_output=True, text=True)
+             path], capture_output=True, text=True,
+            encoding="utf-8", errors="replace")
         ast = json.loads(p.stdout)
         col.default_file = os.path.abspath(path)
         col.tu_dir = os.path.dirname(os.path.abspath(path))
@@ -97,7 +98,7 @@ def main():
     if args.tus == "full":
         # Диагностический режим: те же счётчики по ядру, что раньше
         # сверялись с golden. Зависят от объёма ядра, поэтому сверок нет.
-        with open(args.cc) as fh:
+        with open(args.cc, encoding="utf-8") as fh:
             cc = json.load(fh)
         tus = s.select_tus(cc)
         cfg = s.ScanConfig()
@@ -135,7 +136,7 @@ def main():
             got["regions"] = None
         if args.map:
             try:
-                with open(args.map) as f:
+                with open(args.map, encoding="utf-8") as f:
                     json.load(f)
                 print("map artifact readable: %s" % args.map)
             except OSError as e:

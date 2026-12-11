@@ -47,7 +47,7 @@ def test_hidden_tool_is_not_callable():
 
 def test_profile_from_path_ignores_comments(tmp_path):
     p = tmp_path / "mine.txt"
-    p.write_text("# memory only\nrecall\n\nsafe_store  # write path\n")
+    p.write_text("# memory only\nrecall\n\nsafe_store  # write path\n", encoding="utf-8")
     assert load_tool_profile(str(p)) == {"recall", "safe_store"}
 
 

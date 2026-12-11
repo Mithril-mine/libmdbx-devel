@@ -62,7 +62,8 @@ def test_load_map_cli_real_artifact(tmp_path):
     p = subprocess.run(
         [sys.executable, os.path.join(TOOLS, "load_map.py"),
          "--db", db, "--replace"],
-        capture_output=True, text=True, env=env, timeout=300)
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        env=env, timeout=300)
     assert p.returncode == 0, p.stderr[-2000:]
     with Store(db, readonly=True, _skip_sync_thread=True) as s:
         assert len(s.cg_symbols()) >= 4000
@@ -87,7 +88,8 @@ def test_reopen_reloads_vocab(tmp_path):
                 "print(s.vocab_add('practice','vocab-reopen')['result']); s.close()"
                 % mod)
         p = subprocess.run([sys.executable, "-c", code, db],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=60)
         assert p.returncode == 0, p.stderr
         # строгий режим (auto_vocab=False): без переоткрытия тема из внешнего
         # процесса неизвестна -> контрактная ошибка invalid

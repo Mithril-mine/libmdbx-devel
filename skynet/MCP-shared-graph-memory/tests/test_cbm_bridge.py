@@ -32,7 +32,9 @@ def test_cbm_search_uses_binary_and_returns_envelope(store, tmp_path, monkeypatc
     monkeypatch.setattr(store, "cbm_binary", staticmethod(lambda: "fake-cbm"))
     calls = {}
 
-    def fake_run(cmd, capture_output=True, text=True, timeout=60, check=False):
+    # сигнатура зеркалит subprocess.run: код путей передаёт encoding/errors
+    def fake_run(cmd, capture_output=True, text=True, encoding=None,
+                 errors=None, timeout=60, check=False):
         calls["cmd"] = cmd
         out = '{"content":[{"type":"text","text":"ok fake"}],"isError":false}'
         return sp.CompletedProcess(cmd, 0, stdout=out, stderr="")

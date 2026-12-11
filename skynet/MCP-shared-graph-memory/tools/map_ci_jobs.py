@@ -36,7 +36,7 @@ def iter_jobs(workflow_path: str):
     """Извлекает (workflow_name, job_id, job_body) из YAML."""
     if yaml is None:
         raise SystemExit("PyYAML не установлен (pip install pyyaml)")
-    with open(workflow_path) as fh:
+    with open(workflow_path, encoding="utf-8") as fh:
         data = yaml.safe_load(fh) or {}
     name = data.get("name") or os.path.basename(workflow_path)
     jobs = data.get("jobs") or {}
@@ -117,7 +117,7 @@ def summarize(workflow_name: str, jid: str, body: dict,
 
 def load_cells(path: str) -> list:
     try:
-        with open(path) as fh:
+        with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
         return data.get("cells", []) if isinstance(data, dict) else []
     except (OSError, ValueError):

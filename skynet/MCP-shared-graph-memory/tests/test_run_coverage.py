@@ -51,7 +51,9 @@ def _fake_ctest(monkeypatch, stdout_text, returncode=0):
 
     calls = {}
 
-    def fake_run(cmd, capture_output=False, text=False):
+    # сигнатура зеркалит subprocess.run: код путей передаёт encoding/errors
+    def fake_run(cmd, capture_output=False, text=False, encoding=None,
+                 errors=None):
         calls["cmd"] = cmd
         return type("FakeProc", (), {"returncode": returncode,
                                      "stdout": stdout_text,

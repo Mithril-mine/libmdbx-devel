@@ -55,7 +55,7 @@ def main():
                     help="сверка только: не писать в БД")
     args = ap.parse_args()
 
-    with open(args.map) as f:
+    with open(args.map, encoding="utf-8") as f:
         artifact = json.load(f)
 
     symbols = artifact["symbols"]
@@ -128,7 +128,7 @@ def _run_load(store, args, db, symbols, edges, regions, uncovered) -> int:
             print("warning: project-map пропущен для feature-слоя "
                   "(пока не слоистый)", file=sys.stderr)
         else:
-            with open(args.project) as f:
+            with open(args.project, encoding="utf-8") as f:
                 pj = json.load(f)
             r = store.project_load(pj.get("files") or {}, pj.get("edges") or [],
                                    replace=args.replace)
@@ -138,7 +138,7 @@ def _run_load(store, args, db, symbols, edges, regions, uncovered) -> int:
             print("warning: system-deps пропущены для feature-слоя "
                   "(пока не слоистые)", file=sys.stderr)
         else:
-            with open(args.system_deps) as f:
+            with open(args.system_deps, encoding="utf-8") as f:
                 sd = json.load(f)
             r = store.sys_deps_load(sd.get("headers") or {},
                                     sd.get("uses") or {},

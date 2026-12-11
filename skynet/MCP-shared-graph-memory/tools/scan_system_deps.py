@@ -81,7 +81,7 @@ def collect_header_marks(tu_list, clang, cfg: ScanConfig):
             args = cfg.args_for(entry, entry["file"])
         cmd = [clang, "-E", "-dD"] + args + [entry["file"]]
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+            r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         except OSError as e:
             print("scan_system_deps: preprocess %s failed: %s" % (name, e),
                   file=sys.stderr)
@@ -135,7 +135,7 @@ def scan_header_provides(clang, header_path, args=None):
     last_err = ""
     for extra in attempts:
         cmd = base + extra + ["-x", "c", header_path]
-        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         try:
             ast = json.loads(r.stdout)
         except ValueError:
@@ -179,7 +179,7 @@ def scan_header_macros(clang, header_path, args=None):
     if args:
         cmd += _drop_multi_arch(args)
     cmd += ["-x", "c", header_path]
-    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     cur = None
     out = []
     for line in r.stdout.splitlines():
@@ -322,7 +322,7 @@ def main():
             # препроцессорных file-marks всех TU (clang -E -dD).
             cc_data = []
             if os.path.getsize(args.cc):
-                with open(args.cc) as fh:
+                with open(args.cc, encoding="utf-8") as fh:
                     cc_data = json.load(fh)
             tu_list = select_tus(cc_data) if cc_data else []
             if not tu_list:
@@ -334,7 +334,7 @@ def main():
                 headers = dict(list(headers.items())[:args.limit_headers])
         else:
             entries = []  # (requested, display_name)
-            with open(args.headers_list) as fh:
+            with open(args.headers_list, encoding="utf-8") as fh:
                 for line in fh:
                     line = line.strip()
                     if not line or line.startswith("#"):
@@ -356,7 +356,7 @@ def main():
             if entries:
                 args0 = []
                 if args.cc and os.path.isfile(args.cc) and os.path.getsize(args.cc):
-                    with open(args.cc) as fh:
+                    with open(args.cc, encoding="utf-8") as fh:
                         cc = json.load(fh)
                     tu_list = select_tus(cc) if cc else []
                     if tu_list:
@@ -371,12 +371,12 @@ def main():
                 for hpath, hname in entries:
                     probe = os.path.join(tmpdir_hdr,
                                          "_sysdeps-probe-%s.c" % args.config)
-                    with open(probe, "w") as f:
+                    with open(probe, "w", encoding="utf-8") as f:
                         f.write("#include <%s>\n" % hpath)
                     try:
                         r = subprocess.run([clang, "-E", "-H"] + args0 + [probe],
                                            capture_output=True, text=True,
-                                           errors="replace")
+                                           encoding="utf-8", errors="replace")
                     except FileNotFoundError:
                         resolve_debug.append("clang binary not found: %r" % clang)
                         break
@@ -442,20 +442,20 @@ def main():
             }
             if args.limit_headers and (i + 1) >= args.limit_headers:
                 break
-        with open(out_path, "w") as fh:
+        with open(out_path, "w", encoding="utf-8") as fh:
             json.dump(result, fh, ensure_ascii=False, indent=1)
         print("scan_system_deps: %d headers -> %s" % (len(result["headers"]), out_path))
         return 0
 
 
     if args.mode == "scan-uses":
-        with open(args.cc) as fh:
+        with open(args.cc, encoding="utf-8") as fh:
             cc = json.load(fh)
         tu_list = select_tus(cc)
         provides_index = {}
         for p in (args.provides_from or "").split(","):
             if p and os.path.exists(p):
-                with open(p) as fh:
+                with open(p, encoding="utf-8") as fh:
                     art = json.load(fh)
                 for key, h in art.get("headers", {}).items():
                     for kind, names in h.get("provides", {}).items():
@@ -468,12 +468,12 @@ def main():
         carried_headers = {}
         for p in (args.provides_from or "").split(","):
             if p and os.path.exists(p):
-                with open(p) as fh:
+                with open(p, encoding="utf-8") as fh:
                     art = json.load(fh)
                 for key, h in art.get("headers", {}).items():
                     carried_headers[key] = h
         result = {"config": args.config, "headers": carried_headers, "uses": uses}
-        with open(out_path, "w") as fh:
+        with open(out_path, "w", encoding="utf-8") as fh:
             json.dump(result, fh, ensure_ascii=False, indent=1)
         n_res = sum(len(u["sys_refs"]) for u in uses.values())
         n_unres = sum(len(u["unresolved"]) for u in uses.values())
@@ -485,14 +485,14 @@ def main():
         scans = []
         for p in (args.scans or "").split(","):
             if p and os.path.exists(p):
-                with open(p) as fh:
+                with open(p, encoding="utf-8") as fh:
                     scans.append(json.load(fh))
         if len(scans) < 2:
             print("scan_system_deps: merge требует ≥2 артефактов", file=sys.stderr)
             return 1
         result = merge_configs(scans)
         result["configs"] = [s["config"] for s in scans]
-        with open(out_path, "w") as fh:
+        with open(out_path, "w", encoding="utf-8") as fh:
             json.dump(result, fh, ensure_ascii=False, indent=1)
         print("scan_system_deps: merged %d configs, %d headers, %d files -> %s"
               % (len(scans), len(result["headers"]), len(result["uses"]), out_path))
@@ -510,7 +510,7 @@ def main():
         """
         cc = []
         if os.path.getsize(args.cc):
-            with open(args.cc) as fh:
+            with open(args.cc, encoding="utf-8") as fh:
                 cc = json.load(fh)
         tu_list = select_tus(cc) if cc else []
         if not tu_list:
@@ -545,11 +545,11 @@ def main():
         # 2) резолв: clang -E -H по минимальному TU, включающему их все
         probe = os.path.join(os.path.dirname(out_path) or ".",
                              "_sysdeps-probe-%s.c" % args.config)
-        with open(probe, "w") as f:
+        with open(probe, "w", encoding="utf-8") as f:
             for inc in sorted(angle):
                 f.write("#include <%s>\n" % inc)
         cmd = [clang, "-E", "-H"] + args0 + [probe]
-        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         os.unlink(probe)
         resolved, failed = [], []
         for line in (r.stderr or "").splitlines():
@@ -567,7 +567,7 @@ def main():
                        for p in resolved):
                 failed.append(inc)
         lines = ["%s %s" % (p, os.path.basename(p)) for p in sorted(resolved)]
-        with open(out_path, "w") as f:
+        with open(out_path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + ("\n" if lines else ""))
         print("scan_system_deps: collect-includes: %d resolved, %d not-found "
               "(%s) -> %s" % (len(resolved), len(failed),

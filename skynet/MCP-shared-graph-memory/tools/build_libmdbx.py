@@ -64,7 +64,8 @@ def _git_describe(src):
     try:
         out = subprocess.run(
             ["git", "-C", src, "describe", "--tags", "--always"],
-            capture_output=True, text=True, check=True,
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", check=True,
         )
         return out.stdout.strip()
     except Exception:
@@ -130,7 +131,7 @@ def build(src: str, build_dir: str, output: str, extra_args: list = None) -> str
     os.makedirs(output, exist_ok=True)
     dest = os.path.join(output, os.path.basename(artifact))
     shutil.copyfile(artifact, dest)
-    with open(os.path.join(output, "VERSION.txt"), "w") as f:
+    with open(os.path.join(output, "VERSION.txt"), "w", encoding="utf-8") as f:
         f.write("%s\n" % _git_describe(src))
     print("shared-graph-memory: libmdbx => %s (%s)" % (dest, _git_describe(src)))
     return dest

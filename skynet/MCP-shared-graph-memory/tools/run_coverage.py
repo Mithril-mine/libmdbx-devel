@@ -44,7 +44,8 @@ def ctest_list(build_dir: str, filt: str = "") -> list:
     cmd = ["ctest", "--test-dir", build_dir, "-N"]
     if filt:
         cmd += ["-R", filt]
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    p = subprocess.run(cmd, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
     if p.returncode != 0:
         print("ctest -N failed: %s" % p.stderr[:300], file=sys.stderr)
         return []
@@ -78,7 +79,8 @@ def run_one_test(build_dir: str, test_name: str, timeout: int = 600) -> bool:
     # где '+' — квантификатор); без экранирования ctest -R находил ноль тестов.
     cmd = ["ctest", "--test-dir", build_dir, "-R",
            "^%s$" % re.escape(test_name), "--timeout", str(timeout)]
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    p = subprocess.run(cmd, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
     return p.returncode == 0
 
 
@@ -129,7 +131,7 @@ def main():
         print("карта не найдена: %s (запустите scan_symbols.py)" % args.map,
               file=sys.stderr)
         return 2
-    with open(args.map) as fh:
+    with open(args.map, encoding="utf-8") as fh:
         symbol_map = json.load(fh).get("symbols", {})
 
     t0 = time.time()

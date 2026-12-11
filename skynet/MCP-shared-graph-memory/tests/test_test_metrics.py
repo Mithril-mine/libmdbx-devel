@@ -154,7 +154,7 @@ def test_map_ci_jobs_cells_resolve_tests(tmp_path):
     shutil.copy(os.path.join(FIXTURES, "workflow-fixture.yml"), wf)
     cfg = tmp_path / "config.json"
     cfg.write_text('{"cells": [{"id": "linux-gcc-cursor", '
-                   '"ctest": ["ut/api/cursor", "ut/cursor"]}]}')
+                   '"ctest": ["ut/api/cursor", "ut/cursor"]}]}', encoding="utf-8")
     cells = mci.load_cells(str(cfg))
     jobs = list(mci.iter_jobs(wf))
     s = mci.summarize(jobs[0][0], jobs[0][1], jobs[0][2], cells=cells)
