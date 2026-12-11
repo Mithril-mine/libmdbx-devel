@@ -1115,9 +1115,15 @@ def test_file_lock_degradation_warns(tmp_path, monkeypatch):
         def _throw(*_a, **_kw):
             raise OSError(95, "Operation not supported")
 
-        monkeypatch.setattr("fcntl.flock", _throw)
-        monkeypatch.setattr("fcntl.LOCK_EX", 1)
-        monkeypatch.setattr("fcntl.LOCK_UN", 4)
+        if os.name == "nt":
+            # Windows-нога того же механизма (_file_lock, ветка os.name
+            # == "nt"): msvcrt.locking вместо flock; путь деградации
+            # (except OSError -> warnings.warn) общий для обеих ног.
+            monkeypatch.setattr("msvcrt.locking", _throw)
+        else:
+            monkeypatch.setattr("fcntl.flock", _throw)
+            monkeypatch.setattr("fcntl.LOCK_EX", 1)
+            monkeypatch.setattr("fcntl.LOCK_UN", 4)
         with _file_lock(state):
             pass
     assert any("state lock недоступен" in str(x.message) for x in w), \
@@ -1320,6 +1326,11 @@ def test_file_lock_different_paths_independent(tmp_path):
     per-thread dict по path — p2 должен реально flock'нуться (не reentrant
     для p1), оба освобождаются.
     """
+    if os.name == "nt":
+        # проба физического лока через fcntl.flock — контракт POSIX;
+        # Windows-нога (msvcrt.locking LK_NBLCK на втором handle того же
+        # процесса) требует отдельной верификации семантики конфликтов.
+        pytest.skip("fcntl.flock-проба физического лока — только POSIX")
     import fcntl
     from mcp.store import _file_lock
     p1 = str(tmp_path / "l1")
@@ -1350,6 +1361,11 @@ def test_auto_lock_released_during_backup(tmp_path, monkeypatch):
     Q6 держал лок на весь AUTO-блок включая backup() — before_call
     блокировал рой на время копии. Claim/reserve: копия вне лока.
     """
+    if os.name == "nt":
+        # проба освобождения лока через fcntl.flock — контракт POSIX;
+        # Windows-нога (msvcrt.locking LK_NBLCK) требует отдельной
+        # верификации семантики конфликтов handle-локов.
+        pytest.skip("fcntl.flock-проба освобождения лока — только POSIX")
     import fcntl
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "1")
