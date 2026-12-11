@@ -1,6 +1,9 @@
 *[~#]
 @*
+# agent-session working material: the session tree, the harness state, the worktrees
 .skynet/
+.zcode/
+/wt/
 *.[ao]
 *.autosave
 *.bak
