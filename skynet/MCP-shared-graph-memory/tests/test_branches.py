@@ -707,6 +707,10 @@ def test_state_merge_real_race_no_lost_flag(tmp_path, monkeypatch):
     между read и save родителя; флаг родителя не теряется (merge под локом)."""
     import os
     import time as _t
+    import pytest
+
+    if not hasattr(os, "fork"):
+        pytest.skip("os.fork() отсутствует на Windows")
     signal = str(tmp_path / "state-gate")
     # файл-барьер: потомок ждёт его появления
     barrier = signal + ".start"

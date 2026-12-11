@@ -181,6 +181,8 @@ def _verify(db_path, expected):
 @pytest.mark.parametrize("mode", ["close", "sigterm", "kill9"])
 def test_store_persistence_matrix(tmp_path, sync_mode, mode):
     """A2 (Store): режимы sync × способы завершения."""
+    if mode == "kill9" and os.name == "nt":
+        pytest.skip("POSIX SIGKILL")
     db = str(tmp_path / "t.mdbx")
     proc = subprocess.Popen(
         [sys.executable, _writer_script(tmp_path), db, sync_mode, "0",
@@ -226,6 +228,8 @@ def test_store_persistence_matrix(tmp_path, sync_mode, mode):
 
 def test_store_persistence_flush_each(tmp_path):
     """A2: safe_nosync + flush после КАЖДОЙ записи переживает SIGKILL."""
+    if os.name == "nt":
+        pytest.skip("POSIX SIGKILL")
     db = str(tmp_path / "t.mdbx")
     proc = subprocess.Popen(
         [sys.executable, _writer_script(tmp_path), db, "safe_nosync", "1",
@@ -271,6 +275,8 @@ def test_kill9_nosync_readonly_wants_recovery(tmp_path):
     ОС-флаша (меты успели лечь steady целиком) поглощается bounded-retry:
     до 4 попыток на свежих БД.
     """
+    if os.name == "nt":
+        pytest.skip("POSIX SIGKILL")
     db = None
     for attempt in range(4):
         db = str(tmp_path / ("t%d.mdbx" % attempt))
