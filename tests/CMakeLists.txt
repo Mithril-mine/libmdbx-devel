@@ -904,6 +904,16 @@ else()
         # cursor-mechanics.md §9)
         add_ut(mechanics-measure SOURCE ut/cursor/mechanics-measure.c++)
         set_tests_properties(mechanics-measure PROPERTIES LABELS "ut;ut.cursor")
+        # Make the runtime-limit guard of the measuring matrix real
+        # (tests/AGENTS.md, section 6): without an export the in-test
+        # MDBX_GTEST_IS_EXECUTION_TIMEOUT() checks are a dead letter - the
+        # run-cell.py default limit (540s) never fires before the ctest kill.
+        # 270 is 3/4 of the manifest value (360, whose base is the slowest
+        # Windows full cell - see the derivation in tests/test-timeouts.cmake):
+        # on a night slower than that base the matrix truncates into a skip,
+        # the cell stays green and the hygiene-scan clean; the full golden
+        # digest runs on the faster cells.
+        set_property(TEST mechanics-measure APPEND PROPERTY ENVIRONMENT "GTEST_RUNTIME_LIMIT=270")
         add_gtest_unit(t_cursor-nav key-comparators SUITE ut_key_comparators LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav foliage-nav SUITE ut_foliage_nav LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav foliage-dupfix SUITE ut_foliage_dupfix LABELS "ut;ut.cursor")
