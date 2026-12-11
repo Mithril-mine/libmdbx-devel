@@ -304,6 +304,7 @@ int mdbx_put(MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val *key, MDBX_val *data, M
             txn->cursors[dbi] = cx.outer.next;
             return LOG_IFERR(MDBX_BAD_VALSIZE);
           }
+          /* @anchor: api-put-current-alldups-decode */
           flags -= MDBX_CURRENT;
           rc = cursor_del(&cx.outer, MDBX_ALLDUPS);
         }

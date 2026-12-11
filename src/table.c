@@ -182,6 +182,7 @@ int tbl_purge(MDBX_cursor *mc) {
     mc->txn->flags |= MDBX_TXN_DIRTY;
 
     /* Invalidate the dropped DB's cursors */
+    /* @anchor: table-purge-dbi-cursors-poor */
     const size_t dbi = cursor_dbi(mc);
     for (mc = mc->txn->cursors[dbi]; mc; mc = mc->next)
       be_poor(mc);

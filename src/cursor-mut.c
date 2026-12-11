@@ -24,6 +24,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
      * Проверяем что переданный ключ совпадает со значением в текущей позиции
      * курсора. Здесь проще вызвать cursor_ops(), так как для обслуживания
      * таблиц с MDBX_DUPSORT также требуется текущий размер данных. */
+    /* @anchor: cursor-put-current-get-ekeymismatch */
     MDBX_val current_key, current_data;
     err = cursor_ops(mc, &current_key, &current_data, MDBX_GET_CURRENT);
     if (unlikely(err != MDBX_SUCCESS))
@@ -31,9 +32,11 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
     if (mc->clc->k.cmp(key, &current_key) != 0)
       return MDBX_EKEYMISMATCH;
 
+    /* @anchor: cursor-put-multiple-leg */
     if (unlikely((flags & MDBX_MULTIPLE))) {
       if (unlikely(!mc->subcur))
         return MDBX_EINVAL;
+      /* @anchor: cursor-put-multiple-del-then-insert */
       err = cursor_del(mc, flags & MDBX_ALLDUPS);
       if (unlikely(err != MDBX_SUCCESS))
         return err;
@@ -51,12 +54,14 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
          * отличается, то вместо обновления требуется удаление и
          * последующая вставка. */
         if (mc->subcur->nested_tree.items > 1 || current_data.iov_len != data->iov_len) {
+          /* @anchor: cursor-put-current-replace-values */
           err = cursor_del(mc, flags & MDBX_ALLDUPS);
           if (unlikely(err != MDBX_SUCCESS))
             return err;
           flags -= MDBX_CURRENT;
           goto skip_check_samedata;
         }
+        /* @anchor: cursor-put-current-oversize-node-del */
       } else if (unlikely(node_size(key, data) > env->leaf_nodemax)) {
         /* Уже есть пара key-value хранящаяся в обычном узле. Новые данные
          * слишком большие для размещения в обычном узле вместе с ключом, но
@@ -78,6 +83,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
   if (unlikely(flags & MDBX_MULTIPLE)) {
     MPROBE_WATCH(cursor_multiple_put, 1);
     batch_dupfix_given = data[1].iov_len;
+    /* @anchor: cursor-put-multiple-zero-len-success */
     if (unlikely(data[1].iov_len == 0))
       return /* nothing todo */ MDBX_SUCCESS;
     batch_dupfix_done = &data[1].iov_len;
@@ -92,6 +98,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
   } else if ((flags & MDBX_CURRENT) == 0) {
     bool exact = false;
     MDBX_val old_data;
+    /* @anchor: cursor-put-append-block */
     if ((flags & MDBX_APPEND) && mc->tree->items > 0) {
       MDBX_val last_key;
       old_data.iov_base = nullptr;
@@ -127,6 +134,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
       if (!fast_end) {
         rc = (mc->flags & z_inner) ? inner_last(mc, &last_key) : outer_last(mc, &last_key, &old_data);
       }
+      /* @anchor: cursor-put-append-equal-update-inplace */
       if (likely(rc == MDBX_SUCCESS)) {
         const int cmp = mc->clc->k.cmp(key, &last_key);
         if (likely(cmp > 0)) {
@@ -153,6 +161,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
     }
     if (exact) {
       cASSERT0(mc, rc == MDBX_SUCCESS);
+      /* @anchor: cursor-put-nooverwrite-keyexist */
       if (unlikely(flags & MDBX_NOOVERWRITE)) {
         DEBUG("duplicate key [%s]", DKEY_DEBUG(key));
         *data = old_data;
@@ -162,6 +171,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
         /* nested subtree of DUPSORT-database with the same key, nothing to update */
         return (flags & MDBX_NODUPDATA) ? MDBX_KEYEXIST : MDBX_SUCCESS;
       }
+      /* @anchor: cursor-put-alldups-replace-values */
       if (unlikely(flags & MDBX_ALLDUPS) && mc->subcur) {
         /* Replace all the values of the key with the new one. Only a DUPSORT table has the sub-cursor (§2 of
          * docs/engineering/cursor-mechanics.md), so the mc->subcur guard confines this to where the flag acts. */
@@ -185,6 +195,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
          * cast as by the seek above, for the reason given there */
         rc = (mc->tree->height == 0) ? MDBX_NO_ROOT : cursor_seek(mc, (MDBX_val *)key, nullptr, MDBX_SET).err;
         cASSERT0(mc, rc == MDBX_NO_ROOT || rc == MDBX_NOTFOUND);
+        /* @anchor: cursor-put-dupsort-deletion-txn-error */
         if (unlikely(rc != MDBX_NO_ROOT && rc != MDBX_NOTFOUND)) {
           /* a key found again after its deletion is impossible: without the assertion it must not pass for a put
            * that succeeded and wrote nothing. The values are deleted already, so no failure here may leave the
@@ -213,6 +224,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
             return csr.err;
           }
         }
+        /* @anchor: cursor-put-samedata-noop */
       } else if (!(flags & (MDBX_RESERVE | MDBX_MULTIPLE))) {
         if (unlikely(eq_fast(data, &old_data))) {
           cASSERT1(mc, mc->clc->v.cmp(data, &old_data) == 0);
@@ -221,6 +233,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
         }
         cASSERT1(mc, mc->clc->v.cmp(data, &old_data) != 0);
       }
+      /* @anchor: cursor-put-current-deletion-no-spoil */
     } else if (unlikely(rc != MDBX_NOTFOUND))
       return rc; /* the transaction is not spoiled here after a CURRENT leg's deletion, unlike the ALLDUPS leg (L-9) */
   }
@@ -420,6 +433,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
         /* Was a single item before, must convert now */
         if (!(node_flags(node) & N_DUP)) {
           /* does data match? */
+          /* @anchor: cursor-put-appenddup-ekeymismatch */
           if (flags & MDBX_APPENDDUP) {
             const int cmp = mc->clc->v.cmp(data, &old_data);
             cASSERT1(mc, cmp != 0 || eq_fast(data, &old_data));
@@ -856,6 +870,7 @@ insert_node:;
     return rc;
 
   dupsort_error:
+    /* @anchor: cursor-put-nested-hive-problem */
     if (unlikely(rc == MDBX_KEYEXIST)) {
       /* should not happen, we deleted that item */
       ERROR("Unexpected %i error while put to nested dupsort's hive", rc);
@@ -868,6 +883,7 @@ insert_node:;
 
 int cursor_check_multiple(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsigned flags) {
   (void)key;
+  /* @anchor: cursor-check-multiple-flags */
   if (unlikely(flags & MDBX_RESERVE))
     return MDBX_EINVAL;
   if (unlikely(!(mc->tree->flags & MDBX_DUPFIXED)))
@@ -885,6 +901,7 @@ int cursor_check_multiple(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, 
 
 __hot int cursor_put_checklen(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsigned flags) {
   cASSERT0(mc, (mc->flags & z_inner) == 0);
+  /* @anchor: cursor-put-checklen-key-size */
   if (unlikely(key->iov_len > mc->clc->k.lmax || key->iov_len < mc->clc->k.lmin))
     return MDBX_BAD_VALSIZE;
   if (unlikely(data->iov_len > mc->clc->v.lmax || data->iov_len < mc->clc->v.lmin))
@@ -948,6 +965,7 @@ __hot int cursor_put_checklen(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *da
 }
 
 __hot int cursor_del(MDBX_cursor *mc, unsigned flags) {
+  /* @anchor: cursor-del-not-filled-enodata */
   if (unlikely(!is_filled(mc))) {
     if (!F_ISSET(mc->flags, z_inner | z_eof_hard))
       return MDBX_ENODATA;
@@ -1004,6 +1022,7 @@ __hot int cursor_del(MDBX_cursor *mc, unsigned flags) {
       }
       PROBE_AGAINST_DANGLING_DBI(mc);
       /* If sub-DB still has entries, we're done */
+      /* @anchor: cursor-del-nested-tree-update */
       if (mc->subcur->nested_tree.items) {
         if (node_flags(node) & N_TREE) {
           /* update table info */
@@ -1145,6 +1164,7 @@ del_key:
     if (top > m3->top || m3->pg[top] != mp)
       continue;
     /* if m3 points past last node in page, find next sibling */
+    /* @anchor: cursor-del-inner-past-end */
     if (m3->ki[top] >= nkeys) {
       rc = cursor_sibling_right(m3);
       if (rc == MDBX_NOTFOUND) {

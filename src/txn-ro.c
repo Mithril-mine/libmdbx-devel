@@ -422,6 +422,7 @@ int txn_ro_unpark(MDBX_txn *txn) {
     return MDBX_SUCCESS;
   }
 
+  /* @anchor: txn-ro-unpark-ousted-reset */
   const bool broken = (txn->flags & MDBX_TXN_ERROR) != 0;
   int err = txn_ro_reset(txn);
   return (err != MDBX_SUCCESS) ? err : broken ? MDBX_BAD_TXN : MDBX_OUSTED;

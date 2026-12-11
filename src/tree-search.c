@@ -44,6 +44,7 @@ __hot int tree_search(MDBX_cursor *mc, const MDBX_val *key, int flags) {
   }
 
   const pgno_t root = mc->tree->root;
+  /* @anchor: tree-search-empty-root-notfound */
   if (unlikely(root == P_INVALID)) {
     DEBUG("%s", "tree is empty");
     cASSERT0(mc, is_poor(mc));
