@@ -54,6 +54,27 @@ EXCLUDE_LINE_REF не проверяется). Расширения — ровн
 репозитория и рассчитан на запуск с корнем по умолчанию (`--check .`),
 как в гейте.
 
+При `--check` гейт проверяет и указатели на файлы репозитория.
+Относительные markdown-ссылки (`[текст](цель)`) документов из LINK_SCOPE:
+цель должна существовать в репозитории относительно каталога документа —
+иначе E_LINK_DEAD, и имя цели сверяется с фактическим с точностью до
+байта: на нечувствительной к регистру ФС (macOS CI, Windows) exists()
+отвечает и для цели в другом регистре, и гейт дал бы ложный пропуск там,
+где Linux видит мёртвую ссылку (`os.listdir` каталога цели, кэш на
+каталог). Не проверяются формы, которые ни с чем не путаются, но
+ссылкой на файл не являются (цели-фрагменты `#…`, внешние со схемой,
+абсолютные, с заголовком или незакрытой скобкой в пути), содержимое
+инлайн код-спанов, HTML-комментариев `<!-- … -->` и ограждённых блоков
+кода — ограждение закрывает ран того же символа не меньшей длины, чем
+открывшее (` внутри ```` не закрывает), — а пары (файл, цель) из
+EXCLUDE_LINK_DEAD пропускаются — их место решает владелец, список
+только сокращается; skills/** вне LINK_SCOPE, причина — у комментария
+LINK_SCOPE.
+Пути `docs/**` и `skynet/**` с расширением из множества сканера (один
+источник с E_LINE_REF) в комментариях `src/**` и верхнего уровня `tests/`
+(`*.h`, `*.c`) должны существовать — иначе E_PATH_DEAD; гард начала
+отсекает пути внутри URL, содержимое литералов комментарием не является.
+
 Использование:
   scan_anchors.py [--root DIR] [--src DIR] [--exclude REL] [--out FILE]
                   [--no-out] [--check PATH]
@@ -69,6 +90,7 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 
 TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
 MODULE_DIR = os.path.dirname(TOOLS_DIR)
@@ -103,6 +125,10 @@ _RAW_STR_RE = re.compile(r'(?:u8|[uUL])?R"([^()\\\s]*)\(')
 # обобщённым путём (обобщённая ветка имена без расширения не матчит)
 _LINE_REF_EXTS = sorted(set(C_EXTS) | set(HASH_EXTS) | {".md"},
                         key=len, reverse=True)
+# расширения единым чередованием — один источник для _LINE_REF_RE и
+# _DOC_PATH_RE (§8.3); длинные раньше коротких, чтобы `.c++` не съедался
+# как `.c` — даёт sorted() выше
+_EXTS_ALT = "|".join(re.escape(ext[1:]) for ext in _LINE_REF_EXTS)
 _LINE_REF_NAMES = tuple(re.escape(n) for n in HASH_NAMES)
 # общий гард начала имени: позиция не внутри слова, пути и URL
 # (`//хост:порт` отсечён слешем), не хвост идентификатора с точкой/долларом
@@ -116,7 +142,7 @@ _LINE_REF_RE = re.compile(
     + "(?P<path>"
     + "(?:" + "|".join(_LINE_REF_NAMES) + ")"
     + "|[A-Za-z0-9_][A-Za-z0-9_.+\\-/]*\\.(?:"
-    + "|".join(re.escape(ext[1:]) for ext in _LINE_REF_EXTS)
+    + _EXTS_ALT
     + ")"
     + "):"
     + "(?P<nums>" + _NUMS_PAT + ")")
@@ -130,6 +156,37 @@ _LINE_REF_RE = re.compile(
 _BARE_LINE_REF_RE = re.compile(
     "`:(\\d+(?:\\s*(?:,|-|–|—|\\.\\.)\\s*\\d+)*)`")
 
+# markdown-ссылка: цель — всё до первой закрывающей скобки, разбор в
+# Python (единственный квантификатор — возврата, растущего как 2^n, нет)
+_MD_LINK_RE = re.compile(r"!?\[[^\[\]]*\]\(([^)]*)\)")
+
+# ограждение блока кода: ран из 3+ одинаковых символов (` или ~) в начале
+# строки; закрывает ограждение ран того же символа не меньшей длины, чем
+# открывшее (` внутри ```` не закрывает — вложенное ограждение)
+_FENCE_RE = re.compile(r"^(`{3,}|~{3,})")
+# ран бэктиков инлайн код-спана (строчный разбор — _strip_code_spans)
+_CODE_RUN_RE = re.compile(r"`+")
+# HTML-комментарий разбирается строковым поиском (find "<!--"/"-->"), не
+# regex-ом: шаблон `<!--.*?-->` похож на HTML-фильтр и обходится
+# (CodeQL "Bad HTML filtering regexp"), а строковый проход и линеен
+
+# путь к файлу репозитория (docs/**, skynet/**) в комментарии исходника:
+# расширения — ровно множество сканера (один источник с _LINE_REF_RE), в
+# множестве нет .html страниц сайта и порождаемых документов; гард начала
+# отсекает пути внутри URL (`…/master/docs/32-bit-abi.md`), lookahead
+# после расширения — усечённое совпадение: продолжение имени файла
+# отсечено вместе с буквенно-цифровыми (`…index.html` не ловится
+# как «…index.h», `…real.md_old` — как «…real.md»); точка после
+# расширения не отсечена — на дереве это конец предложения
+# (замер: «…probe-bus.md.» ×2), отсечение дало бы пропуск живого пути
+_DOC_PATH_RE = re.compile(
+    _REF_LEFT_GUARD
+    + "((?:docs|skynet)/[A-Za-z0-9_][A-Za-z0-9_.+\\-/]*\\.(?:"
+    + _EXTS_ALT + "))(?![A-Za-z0-9_])")
+
+# схема внешней цели markdown-ссылки (https://, mailto:, …)
+_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
+
 # файлы, где ссылки «файл:строка» пока разрешены (исторический снимок,
 # генерируемый экспорт хранилища): список только сокращается, мёртвая
 # запись удаляется тестом-инвариантом
@@ -137,6 +194,30 @@ EXCLUDE_LINE_REF = frozenset((
     "docs/engineering/structure-review.md",
     "skynet/knowledge-map.md",
     "skynet/knowledge-records.yaml",
+))
+
+# документы, относительные markdown-ссылки которых проверяет гейт
+# (E_LINK_DEAD): фиксированный набор, цели — файлы и каталоги репозитория.
+# skills/** намеренно вне набора: включение SKILL.md/README.md даёт на
+# дереве восемь мёртвых ссылок сверх чинимых этим изменением
+# (architecture.md → docs/{en,ru}/deep-dive/architecture.md по истории,
+# test-coverage.md и references/approach-bank.md без преемника) —
+# перенацеливание решает владелец, а не гейт
+LINK_SCOPE = ("README.md", "AGENTS.md", "tests/AGENTS.md", "docs/engineering")
+
+# ссылки, чьё место решает владелец: цель не существует, а её преемник не
+# прослеживается по истории git (документ не написан или удалён без
+# преемника); пара (файл документа, цель как написано), список только
+# сокращается, мёртвая запись удаляется тестом-инвариантом
+EXCLUDE_LINK_DEAD = frozenset((
+    ("docs/engineering/README.md", "test-coverage.md"),
+    ("docs/engineering/README.md", "coverage-pilot-inventory.md"),
+    ("docs/engineering/README.md", "techdebt.md"),
+    ("docs/engineering/README.md", "skynet-protocol.md"),
+    ("docs/engineering/README.md", "sourcecraft/README.md"),
+    ("docs/engineering/workflows.md", "sourcecraft/README.md"),
+    ("docs/engineering/debugging-methodology.md", "techdebt.md"),
+    ("docs/engineering/test-scenarios.md", "test-coverage.md"),
 ))
 
 
@@ -488,6 +569,195 @@ def check_comment_references(file_segments: list, slugs: set,
     return errors, checked
 
 
+def _md_link_target(raw: str) -> str:
+    """Цель markdown-ссылки или None (форма, ссылками не проверяемая):
+    пустая, с заголовком, с пробелами внутри, с остатком угловой формы."""
+    s = raw.strip()
+    if s.startswith("<") and s.endswith(">") and ">" not in s[:-1]:
+        s = s[1:-1].strip()
+    if not s or len(s.split()) != 1 or "<" in s or ">" in s:
+        return None
+    return s
+
+
+def _strip_code_spans(text: str, opened: int = 0) -> tuple:
+    """Инлайн код-спаны вырезаются из строки: ран бэктиков длины N
+    закрывается следующим раном длины не меньше N; opened — длина рана,
+    оставшегося незакрытым на предыдущей строке (0 — нет). Возвращает
+    (текст без спанов, длина рана, оставшегося незакрытым к концу
+    строки): содержимое спана ссылками не проверяется, хвост строки
+    после незакрытого рана может закрыться на следующей."""
+    out, pos, i, need = [], 0, 0, opened
+    while True:
+        m = _CODE_RUN_RE.search(text, i)
+        if need:
+            while m is not None and len(m.group()) < need:
+                m = _CODE_RUN_RE.search(text, m.end())
+            if m is None:
+                return "".join(out), need  # вся строка внутри спана
+            i = pos = m.end()
+            need = 0
+            continue
+        if m is None:
+            return "".join(out) + text[pos:], 0
+        m2 = _CODE_RUN_RE.search(text, m.end())
+        while m2 is not None and len(m2.group()) < len(m.group()):
+            m2 = _CODE_RUN_RE.search(text, m2.end())
+        if m2 is None:
+            # незакрытый ран: хвост строки — спан, закрывающийся дальше
+            out.append(text[pos:m.start()])
+            return "".join(out), len(m.group())
+        out.append(text[pos:m.start()])
+        pos = m2.end()
+        i = pos
+
+
+def _case_exact(resolved: str, listings: dict) -> bool:
+    """Имя цели совпадает с фактическим с точностью до байта: на
+    нечувствительной к регистру ФС (macOS CI, Windows) exists() отвечает
+    и для цели в другом регистре, и гейт дал бы ложный пропуск там, где
+    Linux видит мёртвую ссылку. Нечитаемый каталог — существование уже
+    проверено exists()."""
+    parent = os.path.dirname(resolved)
+    listing = listings.get(parent)
+    if listing is None:
+        try:
+            listing = frozenset(os.listdir(parent))
+        except OSError:
+            return True
+        listings[parent] = listing
+    return os.path.basename(resolved) in listing
+
+
+def check_relative_links(root: str) -> tuple:
+    """Относительные markdown-ссылки документов из LINK_SCOPE: цель —
+    существование файла или каталога репозитория относительно каталога
+    документа (иначе E_LINK_DEAD), имя цели — с точностью до байта
+    (_case_exact). Не проверяются — формы, которые ни с чем не путаются,
+    но ссылкой на файл репозитория не являются: цели-фрагменты (`#…`),
+    внешние (со схемой), абсолютные (`/…`), с заголовком или незакрытой
+    скобкой в пути (URL вида `…_(Unix_shell))`), содержимое инлайн
+    код-спанов, HTML-комментариев и ограждённых блоков кода — примеры,
+    не ссылки (ограждение закрывается раном не меньшей длины, чем
+    открывшее; ограждение прерывает абзац — незакрытый код-спан остаётся
+    литералом, незакрытый HTML-комментарий длится дальше); цель вне
+    репозитория — тоже. Пары (файл, цель) из EXCLUDE_LINK_DEAD
+    пропускаются (список только сокращается)."""
+    errors, checked = [], 0
+    root = os.path.abspath(root)
+    listings = {}
+    for entry in LINK_SCOPE:
+        base = os.path.join(root, entry.replace("/", os.sep))
+        for fpath in _iter_doc_files(base):
+            rel = os.path.relpath(fpath, root).replace(os.sep, "/")
+            doc_errors = []
+            lines = _read_lines(fpath, rel, doc_errors)
+            errors.extend(doc_errors)
+            if lines is None:
+                continue
+            fenced = None      # None — вне ограждения; (символ, длина) — внутри
+            code_open = 0      # длина рана незакрытого код-спана (0 — нет)
+            html_open = False  # внутри HTML-комментария
+            for i, raw in enumerate(lines, 1):
+                stripped = raw.lstrip()
+                m = _FENCE_RE.match(stripped)
+                if fenced is not None:
+                    if (m is not None and m.group(1)[0] == fenced[0]
+                            and len(m.group(1)) >= fenced[1]
+                            and not stripped[m.end():].strip()):
+                        fenced = None
+                    continue
+                if m is not None:
+                    fenced = (m.group(1)[0], len(m.group(1)))
+                    code_open = 0
+                    continue
+                text, code_open = _strip_code_spans(stripped, code_open)
+                if html_open:
+                    end = text.find("-->")
+                    if end == -1:
+                        continue
+                    html_open = False
+                    text = text[end + 3:]
+                start = text.find("<!--")
+                while start != -1:
+                    end = text.find("-->", start + 4)
+                    if end == -1:
+                        # незакрытый комментарий — до конца строки: хвост
+                        # вырезается одним проходом, пересканирования нет
+                        html_open = True
+                        text = text[:start]
+                        break
+                    # диапазон замещается пробелами равной длины: текст —
+                    # одна строка, переводов строк внутри нет, номера строк
+                    # не съезжают; содержимое ссылками не проверяется
+                    text = (text[:start] + " " * (end + 3 - start)
+                            + text[end + 3:])
+                    start = text.find("<!--", start)
+                for m in _MD_LINK_RE.finditer(text):
+                    target = _md_link_target(m.group(1))
+                    if target is None:
+                        continue
+                    path_part = target.partition("#")[0]
+                    if (not path_part or path_part.startswith("/")
+                            or "(" in path_part
+                            or _SCHEME_RE.match(path_part) is not None):
+                        continue
+                    resolved = os.path.normpath(os.path.join(
+                        os.path.dirname(fpath),
+                        urllib.parse.unquote(path_part)))
+                    if not resolved.startswith(root + os.sep):
+                        continue
+                    checked += 1
+                    if (rel, path_part) in EXCLUDE_LINK_DEAD:
+                        continue
+                    if (not os.path.exists(resolved)
+                            or not _case_exact(resolved, listings)):
+                        errors.append(_err(rel, i, "E_LINK_DEAD",
+                                           "цель не существует: %s" % target))
+    return errors, checked
+
+
+def _doc_path_scope(rel: str) -> bool:
+    """Файлы, комментарии которых гейт проверяет на пути docs/** и
+    skynet/**: src/** и верхний уровень tests/ (*.h, *.c — testing API)."""
+    if rel.startswith("src/"):
+        return True
+    if rel.startswith("tests/"):
+        rest = rel[len("tests/"):]
+        return "/" not in rest and rest.endswith((".h", ".c"))
+    return False
+
+
+def check_doc_paths(root: str, file_segments: list) -> tuple:
+    """Пути к файлам репозитория (docs/**, skynet/**) в комментариях
+    src/** и верхнего уровня tests/ (*.h, *.c): цель — существование
+    файла или каталога относительно корня (иначе E_PATH_DEAD). Форма —
+    как у названных мёртвыми указателей: путь с расширением из множества
+    сканера (один источник с _LINE_REF_RE) и существующим префиксом
+    каталога; гард начала отсекает пути внутри URL, содержимое
+    литералов комментарием не является; имя цели — с точностью до байта
+    (_case_exact), чтобы вердикт не зависел от нечувствительной к регистру
+    ФС (macOS CI, Windows). Другие формы того же рода —
+    пути под src/** и tests/** в комментариях — в дереве совпадают с
+    десятками мест, которые не указатели на документацию (цитаты старых
+    имён файлов, примеры), и гейтом не проверяются."""
+    errors, checked = [], 0
+    listings = {}
+    for rel, pairs in file_segments:
+        if not _doc_path_scope(rel):
+            continue
+        for i, text in pairs:
+            for m in _DOC_PATH_RE.finditer(text):
+                checked += 1
+                path = m.group(1)
+                target = os.path.join(root, path.replace("/", os.sep))
+                if (not os.path.exists(target)
+                        or not _case_exact(target, listings)):
+                    errors.append(_err(rel, i, "E_PATH_DEAD",
+                                       "путь не существует: %s" % path))
+    return errors, checked
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         description="Сбор явных якорей кода (Explicit Code Anchors)")
@@ -528,7 +798,7 @@ def main(argv=None) -> int:
     comment_segments = [] if args.check else None
     line_ref_out = [] if args.check else None
     anchors, errors = scan(roots, excludes, args.root, comment_segments)
-    references = 0
+    references = links = paths = 0
     if args.check:
         slugs = {a["slug"] for a in anchors}
         ref_errors, references = check_references(
@@ -538,7 +808,11 @@ def main(argv=None) -> int:
             comment_segments, slugs, line_ref_out)
         errors.extend(cmt_errors)
         references += cmt_refs
-        # E_LINE_REF печатаются после ошибок E_REF_*
+        link_errors, links = check_relative_links(args.root)
+        errors.extend(link_errors)
+        path_errors, paths = check_doc_paths(args.root, comment_segments)
+        errors.extend(path_errors)
+        # E_LINE_REF печатаются после ошибок E_REF_*, E_LINK_DEAD, E_PATH_DEAD
         errors.extend(line_ref_out)
     if not args.quiet:
         for a in anchors:
@@ -549,6 +823,8 @@ def main(argv=None) -> int:
     print(json.dumps({"anchors": len(anchors),
                       "files": len({a["file"] for a in anchors}),
                       "references": references,
+                      "relative_links": links,
+                      "doc_paths": paths,
                       "errors": len(errors)}, ensure_ascii=False))
     if errors:
         return 1
