@@ -372,9 +372,10 @@ if(MDBX_PROBES)
       "issue_gh0325.c++"
       "issue_gh0326.c++"
       "issue_gh0334_remap.c++"
-      "issue_gh0448.c++")
+      "issue_gh0448.c++"
+      "issue_gh0757.c++")
 
-  # The five units drive the probe-bus through probe-ctl.h++, whose
+  # The six units drive the probe-bus through probe-ctl.h++, whose
   # declarations gate on MDBX_PROBES: the definition moves to the merged
   # target (the five standalone targets carried it individually).
   if(TARGET t_issues-probes-defs)
@@ -409,6 +410,9 @@ if(MDBX_PROBES)
     ENVIRONMENT "MDBX_PROBES=1")
   add_gtest_unit(t_issues-probes-defs nested-begin-geo-undo-gh0448 SUITE nested_begin_geo_undo_gh0448 LABELS "ut;ut.issues")
   set_property(TEST nested-begin-geo-undo-gh0448 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
+  add_gtest_unit(t_issues-probes-defs del-put-error-poisons-txn-gh0757 SUITE del_put_error_poisons_txn_gh0757 LABELS "ut;ut.issues")
+  set_property(TEST del-put-error-poisons-txn-gh0757 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
 endif()
 

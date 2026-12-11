@@ -7,6 +7,17 @@
 
 #include "internals.h"
 
+/* A failed audit validation of a mutating cursor operation marks the transaction as failed,
+ * whether the operation's change was already applied or not: the internal inconsistency the
+ * validation detected is itself the reason to refuse the transaction, and a caller that ignores
+ * the returned error must not keep the change (or the partially done one) committable - unlike
+ * the non-validation exits, where nothing was detected and nothing was changed yet.
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/757 */
+__cold static int cursor_validate_failed(MDBX_cursor *mc, int rc) {
+  mc->txn->flags |= MDBX_TXN_ERROR;
+  return rc;
+}
+
 __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsigned flags) {
   int err;
   DKBUF_DEBUG;
@@ -331,7 +342,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
       if (CHECKS2_ENABLED()) {
         err = cursor_validate(mc);
         if (unlikely(err != MDBX_SUCCESS))
-          return err;
+          return cursor_validate_failed(mc, err);
       }
       return MDBX_SUCCESS;
     }
@@ -342,7 +353,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
     if (CHECKS2_ENABLED()) {
       err = cursor_validate(mc);
       if (unlikely(err != MDBX_SUCCESS))
-        return err;
+        return cursor_validate_failed(mc, err);
     }
     node_t *const node = page_node(mc->pg[mc->top], mc->ki[mc->top]);
 
@@ -402,7 +413,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
         if (CHECKS2_ENABLED()) {
           err = cursor_validate(mc);
           if (unlikely(err != MDBX_SUCCESS))
-            return err;
+            return cursor_validate_failed(mc, err);
         }
         return MDBX_SUCCESS;
       }
@@ -683,7 +694,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
         if (CHECKS2_ENABLED()) {
           err = cursor_validate(mc);
           if (unlikely(err != MDBX_SUCCESS))
-            return err;
+            return cursor_validate_failed(mc, err);
         }
         PROBE_AGAINST_DANGLING_DBI(mc);
         return MDBX_SUCCESS;
@@ -699,8 +710,11 @@ insert_node:;
   size_t nsize = is_dupfix_leaf(mc->pg[mc->top]) ? key->iov_len : leaf_size(env, key, ref_data);
   if (page_room(mc->pg[mc->top]) < nsize) {
     rc = page_split(mc, key, ref_data, P_INVALID, insert_key ? naf : naf | MDBX_SPLIT_REPLACE);
-    if (rc == MDBX_SUCCESS && CHECKS2_ENABLED())
+    if (rc == MDBX_SUCCESS && CHECKS2_ENABLED()) {
       rc = insert_key ? cursor_validate(mc) : cursor_validate_updating(mc);
+      if (unlikely(rc != MDBX_SUCCESS))
+        return cursor_validate_failed(mc, rc);
+    }
     cASSERT0(mc, rc || mc->stash == 0);
   } else {
     /* There is room already in this leaf page. */
@@ -862,6 +876,13 @@ insert_node:;
       }
       if (CHECKS2_ENABLED())
         rc = cursor_validate(mc);
+      /* A fault site for the exit where the record is written and an error
+       * returns: the validation above is the one a build with the audit has.
+       * The failing result, the validation's own or the site's injection, marks
+       * the transaction like any other error exit of the operation. */
+      MPROBE_FAULT(cursor_put_after_put_err, rc);
+      if (unlikely(rc != MDBX_SUCCESS))
+        return cursor_validate_failed(mc, rc);
     }
     return rc;
 
@@ -1219,8 +1240,12 @@ del_key:
   if (CHECKS2_ENABLED())
     rc = cursor_validate(mc);
   /* A fault site for the exit where the record is deleted and an error
-   * returns: the validation above is the one a build with the audit has. */
+   * returns: the validation above is the one a build with the audit has.
+   * The failing result, the validation's own or the site's injection, marks
+   * the transaction like any other error exit of the operation. */
   MPROBE_FAULT(cursor_del_after_delete_err, rc);
+  if (unlikely(rc != MDBX_SUCCESS))
+    return cursor_validate_failed(mc, rc);
   return rc;
 
 fail:

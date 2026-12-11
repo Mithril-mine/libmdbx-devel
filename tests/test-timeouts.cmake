@@ -89,6 +89,7 @@ set(MDBX_TEST_TIMEOUTS
   "defrag-no-progress-gh0614=30"
   "defrag-shared-page-gh0082=360"
   "defrag-steady=90"
+  "del-put-error-poisons-txn-gh0757=30"
   "delete-after-tail=30"
   "delete-range-contracts=300"
   "depthmask-height-gh0485=30"
