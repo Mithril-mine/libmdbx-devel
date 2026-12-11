@@ -56,7 +56,7 @@ L4 sanitizer sweeps → L5 memcheck → L6 `stochastic.sh` → L7 human-controll
 | L6 | `make test-stochastic` or targeted `tests/stochastic.sh` | stochastic parameter sweep, bounded iterations |
 | L7 | `tests/battery-tmux.sh`, `make test-long` | human-supervised extended soak (hours/days) |
 | +style | `make reformat` | `clang-format` (LLVM, `.clang-format`); must be idempotent |
-| +anchors | `python3 skynet/MCP-shared-graph-memory/tools/scan_anchors.py --check . --no-out` | explicit code anchors: tags well-formed and unique, document references resolve (AGENTS.md §8.7) |
+| +anchors | `python3 skynet/MCP-shared-graph-memory/tools/scan_anchors.py --check . --no-out` | explicit code anchors: tags well-formed and unique, document and source-comment references resolve (AGENTS.md §8.7) |
 | +locking | `make check-posix-locking` | SYSV/1988/2001/2008 variants |
 | +doxygen | `make doxygen` | **always run when changing doxygen comments**; keep fixable warnings at zero (parity with master). Config-option warnings of a non-latest doxygen are not "fixes" — do NOT touch `docs/Doxyfile` |
 

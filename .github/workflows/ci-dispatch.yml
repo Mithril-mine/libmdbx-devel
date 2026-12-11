@@ -114,8 +114,9 @@ jobs:
           python3 tests/ci/validate-config.py check-coverage
       - name: the anchors of the code
         # Every tag of an explicit code anchor is well-formed and unique, and
-        # every reference of the documents resolves (AGENTS.md §8.7). The
-        # scanner is pure Python: no build and no database.
+        # every reference of the documents and of the source comments resolves
+        # (AGENTS.md §8.7). The scanner is pure Python: no build and no
+        # database.
         shell: bash
         run: |
           set -euo pipefail

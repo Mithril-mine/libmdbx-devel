@@ -256,7 +256,182 @@ def test_main_tag_error_rc1_no_artifact(tmp_path):
     assert not artifact.exists()
 
 
+def test_char_literal_is_not_a_reference(tmp_path):
+    """Спан внутри символьного литерала — не ссылка (случай спецификации)."""
+    _write(tmp_path, "a.c",
+           "const char c = '`" + _MARK + "chr-lit`';",
+           "int x;")
+    segments = []
+    anchors, errors = sa.scan([str(tmp_path)], [], str(tmp_path), segments)
+    assert anchors == [] and errors == []
+    ref_errors, checked = sa.check_comment_references(segments, set())
+    assert ref_errors == [] and checked == 0
+
+
+def test_comment_splice_backslash_parity(tmp_path):
+    """Продолжение строчного комментария — только при нечётном числе
+    хвостовых слешей: два слеша — экранированный слеш, следующая строка
+    код (её спан в коде — не ссылка); три — экранированный слеш и склейка,
+    следующая строка целиком комментарий (её спан — ссылка)."""
+    _write(tmp_path, "a.c",
+           "// path C:\\\\",
+           'char *a = "`' + _MARK + 'no-continuation`";',
+           "// foo \\",
+           "// see `" + _MARK + "cont-two`",
+           "// path D:\\\\\\",
+           'char *b = "`' + _MARK + 'swallowed`";')
+    segments = []
+    sa.scan([str(tmp_path)], [], str(tmp_path), segments)
+    errors, checked = sa.check_comment_references(segments, {"cont-two"})
+    # no-continuation (строка 2) сидит в коде — не ссылка; swallowed (строка 6)
+    # внутри склеенного комментария — ссылка на незарегистрированный слаг
+    assert checked == 2
+    assert [(e["file"], e["line"], e["code"]) for e in errors] == \
+        [("a.c", 6, "E_REF_UNKNOWN")]
+
+
+def test_string_literal_escape_parity(tmp_path):
+    """Два слеша на конце строки литерала съедаются парами как escape —
+    литерал не переходит на следующую строку: комментарий на следующей
+    строке — настоящий комментарий, ссылка проверяется."""
+    _write(tmp_path, "a.c",
+           'const char *s = "abc\\\\',
+           "// see `" + _MARK + "after-escaped`",
+           "int x;")
+    segments = []
+    sa.scan([str(tmp_path)], [], str(tmp_path), segments)
+    errors, checked = sa.check_comment_references(segments, {"after-escaped"})
+    assert errors == [] and checked == 1
+
+
+def test_raw_strings_and_line_continuation(tmp_path):
+    """Сырая строка лексится по завершителю (кавычки внутри — обычные
+    символы) и продолжается на следующие строки; незакрытый литерал
+    возвращается в код на следующей строке; строчный комментарий
+    продолжается обратным слешем на следующую строку. Комментарий-ссылка
+    после всего этого проверяется."""
+    _write(tmp_path, "a.c",
+           'auto q = R"(SELECT "x")";',
+           "// see `" + _MARK + "raw-next`",
+           'auto sql = R"(multi',
+           'line "quoted")";',
+           "// see `" + _MARK + "raw-ml`",
+           'char *broken = "no close;',
+           "// see `" + _MARK + "after-broken`",
+           "// продолжение комментария: \\",
+           "ещё текст `" + _MARK + "line-cont`",
+           "int y;")
+    slugs = {"raw-next", "raw-ml", "after-broken", "line-cont"}
+    segments = []
+    sa.scan([str(tmp_path)], [], str(tmp_path), segments)
+    errors, checked = sa.check_comment_references(segments, slugs)
+    assert errors == [] and checked == 4
+
+
+def test_doc_block_reference_is_checked_not_doxygen(tmp_path):
+    """Ссылка в док-блоке проверяется как ссылка (E_REF_UNKNOWN),
+    а не отвергается как тег (E_DOXYGEN)."""
+    _write(tmp_path, "a.c",
+           "/**",
+           " * see `" + _MARK + "no-such-doc`",
+           " */",
+           "int x;")
+    segments = []
+    anchors, tag_errors = sa.scan([str(tmp_path)], [], str(tmp_path), segments)
+    assert anchors == [] and tag_errors == []
+    ref_errors, checked = sa.check_comment_references(segments, set())
+    assert [(e["file"], e["line"], e["code"]) for e in ref_errors] == \
+        [("a.c", 2, "E_REF_UNKNOWN")]
+    assert checked == 1
+
+
 def test_scan_module_itself_is_clean():
     anchors, errors = sa.scan([MODULE_DIR], [], MODULE_DIR)
     assert anchors == []
     assert errors == []
+
+
+def test_comment_references_resolve(tmp_path):
+    """Ссылка в комментарии исходника резолвится: блочный и строчный
+    комментарии, комментарий после кода, док-блок, hash Python и CMake."""
+    _write(tmp_path, "a.c",
+           "/* see `" + _MARK + "cmt-block` */",
+           "// see `" + _MARK + "cmt-line`",
+           "int x; /* see `" + _MARK + "cmt-tail` */",
+           "/** doc: `" + _MARK + "cmt-doc` */",
+           "int y;")
+    _write(tmp_path, "m.py", "# see `" + _MARK + "cmt-py`", "x = 1")
+    _write(tmp_path, "CMakeLists.txt", "# see `" + _MARK + "cmt-cmake`",
+           "project(x)")
+    slugs = {"cmt-block", "cmt-line", "cmt-tail", "cmt-doc", "cmt-py",
+             "cmt-cmake"}
+    segments = []
+    sa.scan([str(tmp_path)], [], str(tmp_path), segments)
+    errors, checked = sa.check_comment_references(segments, slugs)
+    assert errors == [] and checked == 6
+
+
+def test_comment_reference_unknown_fails(tmp_path):
+    """Независимый слаг в каждом виде комментария → E_REF_UNKNOWN с верными
+    файлом и строкой; через main() — код выхода 1."""
+    _write(tmp_path, "a.c",
+           "/* see `" + _MARK + "no-such-block` */",
+           "// see `" + _MARK + "no-such-line`",
+           "int x; /* see `" + _MARK + "no-such-tail` */",
+           "/** doc: `" + _MARK + "no-such-doc` */")
+    _write(tmp_path, "m.py", "# see `" + _MARK + "no-such-py`", "x = 1")
+    _write(tmp_path, "CMakeLists.txt", "# see `" + _MARK + "no-such-cmake`",
+           "project(x)")
+    segments = []
+    sa.scan([str(tmp_path)], [], str(tmp_path), segments)
+    errors, checked = sa.check_comment_references(segments, set())
+    assert checked == 6
+    assert len(errors) == 6
+    assert {e["code"] for e in errors} == {"E_REF_UNKNOWN"}
+    places = {(e["file"], e["line"]) for e in errors}
+    assert places == {("a.c", 1), ("a.c", 2), ("a.c", 3), ("a.c", 4),
+                      ("m.py", 1), ("CMakeLists.txt", 1)}
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+
+
+def test_code_and_literals_are_not_references(tmp_path):
+    """Спан в строковом литерале C, после символьного литерала со кавычкой
+    внутри, в коде Python и в Python-строке до `#` — не ссылки."""
+    _write(tmp_path, "a.c",
+           "const char nl = '\\n';",
+           'const char *s = "see `" + _MARK + "in-str`";',
+           "const char q = '\"';",
+           'int t = 1;')
+    _write(tmp_path, "m.py",
+           'note = "see `' + _MARK + 'py-str`"',
+           'x = "see `' + _MARK + 'py-before`"  # пример')
+    segments = []
+    sa.scan([str(tmp_path)], [], str(tmp_path), segments)
+    errors, checked = sa.check_comment_references(segments, set())
+    assert errors == [] and checked == 0
+
+
+def test_references_count_sums_documents_and_comments(tmp_path, capsys):
+    """`references` итоговой строки — сумма ссылок документов и комментариев."""
+    _write(tmp_path, "reg.c",
+           "/* @anchor: sum-one */", "int a;", "/* @anchor: sum-two */", "int b;")
+    _write(tmp_path, "a.c", "// see `" + _MARK + "sum-one`", "int x;")
+    docs = tmp_path / "docs"
+    _write(docs, "r.md", "см. `" + _MARK + "sum-two`.")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 0
+    summary = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert summary["references"] == 2
+    assert summary["errors"] == 0
+
+
+def test_without_check_comments_are_not_checked(tmp_path, capsys):
+    """Без `--check` ссылки в комментариях не проверяются."""
+    _write(tmp_path, "a.c", "// see `" + _MARK + "no-such`", "int x;")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet"])
+    assert rc == 0
+    summary = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert summary["references"] == 0
