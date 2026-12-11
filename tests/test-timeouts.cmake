@@ -159,7 +159,20 @@ set(MDBX_TEST_TIMEOUTS
   "managed-lifecycle=30"
   "mapsize-fail-remap-gh0334=30"
   "mapsize-fail-ro-gh0334=30"
-  "mechanics-measure=120"
+  # mechanics-measure: calibrated from the slowest cell that runs the unit,
+  # not from the x86-64 Linux reference - the Windows full cells have no
+  # platform scale and run this measuring matrix at 0.34s..113.71s across the
+  # seven cells that run it (the reference runtime is 0.68s; the cell-metrics
+  # artifacts of the ci-windows nightly, 2026-12-01..2026-12-11, which was
+  # killed at the former 120s limit on eight of the eleven nights:
+  # https://github.com/Mithril-mine/libmdbx-devel/issues/749,
+  # https://github.com/Mithril-mine/libmdbx-devel/issues/747). Base: the
+  # slowest completed run - win-cxx-v145-winlatest-win32-debug-std23,
+  # 113.71s (2026-12-09); ~3x rounds up to the 30s boundary. The registration
+  # exports GTEST_RUNTIME_LIMIT=270 (3/4 of this value), so a heavier night
+  # truncates the matrix into a skip instead of the kill (see tests/AGENTS.md,
+  # "Test timeouts").
+  "mechanics-measure=360"
   "meta-validate-corpus=30"
   "multi-page-nav=30"
   "multivalue-nav=30"
