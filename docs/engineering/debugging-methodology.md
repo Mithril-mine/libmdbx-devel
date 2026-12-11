@@ -128,7 +128,7 @@ top-level транзакции (`mdbx.h`).
 
 CMake-опции (`cmake/profile.cmake`):
 
-- `ENABLE_ASAN` (`cmake/profile.cmake`), `ENABLE_UBSAN` (`:44`) — Address/UB
+- `ENABLE_ASAN` (`cmake/profile.cmake`), `ENABLE_UBSAN` — Address/UB
   санитайзеры; поддерживаются GCC/CLANG/MSVC (`cmake/compiler.cmake`).
 - `ENABLE_MEMCHECK` — интеграция valgrind/memcheck.h (`cmake/profile.cmake`);
   нужен установленный заголовок valgrind. Готовый `valgrind.supp` лежит в корне.
