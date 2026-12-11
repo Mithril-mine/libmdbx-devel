@@ -207,6 +207,7 @@ set(MDBX_TEST_TIMEOUTS
   "retired-pages-reserve-gh0605=30"
   "reverse-insertions=600"
   "rkl=30"
+  "ro-txn-corrupted-under-commit-gh0380=90"
   "roundtrip-fuzz=90"
   "rthc-lckless-dtor-gh0016=30"
   "safe-middle-overflow-gh0028=30"

@@ -878,6 +878,66 @@ static pgno_t dxb_shrink_bottom(const MDBX_env *env, const meta_t *const pending
   return (bottom < filesize_pgno) ? bottom : 0;
 }
 
+/* Writes a meta to the disk in two steps: the draft with the identity erased, then the complete
+ * image with the actual identity. The readers see the meta-page through the mapping while pwrite()
+ * copies it, and the copy is NOT
+ * ordered: the kernel copies with fast-string operations (rep movsb on the CPUs with ERMS), whose
+ * stores may become visible out of address order on any architecture, TSO included (Intel SDM Vol. 3A,
+ * "Fast-String Operation and Out-of-Order Stores"; issues https://github.com/Mithril-mine/libmdbx-devel/issues/710
+ * and https://github.com/Mithril-mine/libmdbx/issues/380). A reader consumes a meta only through the
+ * troika selection, which takes the greatest valid txnid, and the page being updated here is the
+ * troika's tail - the oldest one - so while its txnid pair reads the previous values, no reader can
+ * select it, whatever mixture of the old and new fields is visible mid-copy. Therefore the draft write
+ * erases the identity (both txnid_a and txnid_b zeroed, the weak sign) and puts all the other fields,
+ * so no transition state is selectable; the commit write then puts the identity (the actual txnid pair
+ * and the sign) onto the already-complete image, whose other fields it rewrites with the same values
+ * the draft has put - any state visible during it is the complete new meta. The draft goes through
+ * the lazy descriptor, for it is scratch not to be pushed through the write-through handle; except
+ * the Windows exclusive-fastpath, where the persistent per-handle byte-range lock of the meta region
+ * is held through fd4meta and a locked region may be written only through the lock owner
+ * (lck-windows.c). The identity write always goes through fd4meta, which is the write-through
+ * dsync descriptor when the durability requires the meta to persist immediately. Called only for
+ * the troika's tail; the head's sign-only re-commit is handled by the caller. The two copies are
+ * ordered for the readers by the syscall boundary itself - the first write's bytes are complete in
+ * the page cache before the second write issues its stores - so the fence between them is
+ * belt-and-suspenders for the thread-local aspect of the two buffered writes. */
+static int dxb_pwrite_meta_draft_then_commit(MDBX_env *env, const meta_t *const target, const meta_t *const src) {
+  meta_t draft = *src;
+  memset(draft.txnid_a, 0, sizeof(draft.txnid_a));
+  memset(draft.txnid_b, 0, sizeof(draft.txnid_b));
+  unaligned_poke_u64(4, draft.sign, DATASIGN_WEAK);
+  int rc = osal_pwrite(env_exclusive_fastpath(env) ? env->fd4meta : env->lazy_fd, &draft, sizeof(draft),
+                       ptr_dist(target, env->dxb_mmap.base));
+  if (likely(rc == MDBX_SUCCESS)) {
+    /* The fence orders the draft's stores before the commit write: between the two writes every
+     * observable state has either the zeroed txnid pair (the meta reads an invalid/zero txnid) or the
+     * original oldest one (unselectable), so no reader can take an inconsistent meta. */
+    osal_fence_producer();
+    rc = osal_pwrite(env->fd4meta, src, sizeof(meta_t), ptr_dist(target, env->dxb_mmap.base));
+  }
+  return rc;
+}
+
+/* Rewrites a meta to the disk on the failure path of dxb_sync_locked(). Unlike the commit path above,
+ * the undo may start from the target holding the PENDING identity - the greatest valid txnid, one a
+ * reader can select - for the commit write may have failed after the identity landed, or the meta-sync
+ * may fail after the whole write succeeded. So the undo erases the identity FIRST by zeroing txnid_b
+ * alone: the meta then reads invalid (a half-zeroed pair, or the zero txnid below MIN_TXNID) whatever
+ * the rest of the copy holds, the draft with the old fields follows under this invalidity, and the
+ * final write restores the original identity - the troika's oldest pair, unselectable again - onto the
+ * already-complete old image. The handles are those of the commit path: the lazy descriptor except
+ * the Windows exclusive-fastpath, as above. */
+static int dxb_pwrite_meta_undo(MDBX_env *env, const meta_t *const target, const meta_t *const src) {
+  const uint64_t zero_txnid = 0;
+  int rc = osal_pwrite(env_exclusive_fastpath(env) ? env->fd4meta : env->lazy_fd, &zero_txnid, sizeof(zero_txnid),
+                       ptr_dist(target->txnid_b, env->dxb_mmap.base));
+  if (likely(rc == MDBX_SUCCESS)) {
+    osal_fence_producer();
+    rc = dxb_pwrite_meta_draft_then_commit(env, target, src);
+  }
+  return rc;
+}
+
 int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika_t *const troika) {
   eASSERT0(env, ((env->flags ^ flags) & MDBX_WRITEMAP) == 0);
   eASSERT0(env, pending->trees.gc.flags == MDBX_INTEGERKEY);
@@ -1211,31 +1271,41 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
     eASSERT0(env, pending->trees.gc.flags == MDBX_INTEGERKEY);
     eASSERT0(env, check_table_flags(pending->trees.main.flags));
     MPROBE_COLLECT(commit_meta_update_begin, 0);
-    if (MDBX_ARCH_TSO) {
-      rc = osal_pwrite(env->fd4meta, pending, sizeof(meta_t), ptr_dist(target, env->dxb_mmap.base));
+    if (target == head.ptr_c) {
+      /* The sign-only re-commit of the head meta (the weak-to-steady upgrade): `legal4overwrite`
+       * above proved the image differs from the target by the 8-byte sign alone, and both signs of
+       * this complete image are legitimate for the readers, so a single write of the sign suffices -
+       * the in-place store the WRITEMAP branch makes here (meta_sign_as_steady()). The
+       * draft-then-commit protocol below is for the troika's tail; this page is the head. A failed
+       * write leaves the old weak sign of a complete meta, there is nothing to undo. */
+      rc = osal_pwrite(env->fd4meta, pending->sign, sizeof(pending->sign), ptr_dist(target->sign, env->dxb_mmap.base));
+      if (unlikely(rc != MDBX_SUCCESS))
+        goto fail; /* the old weak sign of this complete meta is still in place, nothing to undo */
     } else {
-      /* The readers see the meta-page through the mapping while pwrite() copies it, and the copy
-       * is not ordered: a reader could see the new txnid_a and txnid_b with the old trees, take
-       * them as a valid snapshot and let the writer reclaim the pages it is still reading (issue
-       * https://github.com/Mithril-mine/libmdbx-devel/issues/710). So on the relaxed-memory-order architectures the
-       * meta goes in two writes, as meta_update_begin()/meta_update_end() do for MDBX_WRITEMAP: first with txnid_b
-       * zeroed, which keeps the meta invalid while it changes, then txnid_b alone. */
-      meta_t image = *pending;
-      memset(image.txnid_b, 0, sizeof(image.txnid_b));
-      rc = osal_pwrite(env->fd4meta, &image, sizeof(meta_t), ptr_dist(target, env->dxb_mmap.base));
-      if (likely(rc == MDBX_SUCCESS)) {
-        osal_fence_producer();
-        rc = osal_pwrite(env->fd4meta, pending->txnid_b, sizeof(pending->txnid_b),
-                         ptr_dist(target->txnid_b, env->dxb_mmap.base));
+      /* the draft-then-commit write, see dxb_pwrite_meta_draft_then_commit() above */
+      rc = dxb_pwrite_meta_draft_then_commit(env, target, pending);
+      if (unlikely(rc != MDBX_SUCCESS)) {
+      undo:
+        DEBUG("%s", "write failed, disk error?");
+        if (target == head.ptr_c) {
+          /* The head target: the only way here is a failed fsync after a successful sign-only write,
+           * so the head holds the complete steady image - the newest, selectable meta. Erasing its
+           * identity, as the tail's undo below does, would transiently invalidate the newest meta and
+           * make a reader miss the data this thread has just committed (the effect measured and
+           * reported on the issue's thread). The old and new images differ by the sign alone and both
+           * signs of a complete image are legitimate, so the head's undo is a single write of the old
+           * weak sign - no identity erasure, no invalidation window. */
+          LOG_IFERR(osal_pwrite(env->fd4meta, undo_meta.sign, sizeof(undo_meta.sign),
+                                ptr_dist(target->sign, env->dxb_mmap.base)));
+        } else {
+          /* On a failure, the pagecache still contains the new data.
+           * Try write some old data back, to prevent it from being used: the undo write, whose
+           * pre-zeroing of txnid_b handles the case of the pending identity already landed. The undo is
+           * best-effort - its own failure is logged, and the commit's original rc keeps propagating. */
+          LOG_IFERR(dxb_pwrite_meta_undo(env, target, &undo_meta));
+        }
+        goto fail;
       }
-    }
-    if (unlikely(rc != MDBX_SUCCESS)) {
-    undo:
-      DEBUG("%s", "write failed, disk error?");
-      /* On a failure, the pagecache still contains the new data.
-       * Try write some old data back, to prevent it from being used. */
-      osal_pwrite(env->fd4meta, &undo_meta, sizeof(meta_t), ptr_dist(target, env->dxb_mmap.base));
-      goto fail;
     }
     osal_flush_incoherent_mmap(target, sizeof(meta_t), globals.sys_pagesize);
     MPROBE_COLLECT(commit_meta_update_done, 0);

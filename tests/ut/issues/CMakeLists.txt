@@ -102,6 +102,7 @@ add_gtest_merged(t_issues-env-io SOURCES
         "issue_gh0173.c++"
         "issue_gh0179.c++"
         "issue_gh0182.c++"
+        "issue_gh0380.c++"
         "issue_gh0450.c++"
         "issue_gh0485_sync_bytes_range.c++"
         "issue_gh0485_open_damaged_meta0.c++"
@@ -187,6 +188,7 @@ add_gtest_merged(t_issues-fork SOURCES
         "issue_gh0345.c++")
 add_gtest_unit(t_issues-fork api-contract-gh0319 SUITE api_contract_gh0319 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree dupsort-seek-value-gh0378 SUITE dupsort_seek_value_gh0378 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-env-io ro-txn-corrupted-under-commit-gh0380 SUITE ro_txn_corrupted_under_commit_gh0380 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree next-multiple-fresh-gh0687 SUITE next_multiple_fresh_gh0687 LABELS "ut;ut.issues")
 if(NOT WIN32 AND NOT APPLE)
   # the pwrite-family wrapping requires the GNU ld --wrap feature
