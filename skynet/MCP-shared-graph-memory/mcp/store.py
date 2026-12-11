@@ -624,7 +624,18 @@ class Store:
         return out
 
     def fileinfo(self) -> dict:
-        """fstat(fd) файла БД + признаки удаления (для db_fileinfo)."""
+        """fstat(fd) файла БД + признаки удаления (для db_fileinfo).
+
+        На Windows — контрактная ошибка: mdbx_env_get_fd там отдаёт HANDLE,
+        а Env.file_stat() делает os.fstat(int) — 8-байтовый HANDLE в
+        4-байтовый int cdef-привязки (порча памяти). Сам механизм
+        (LIFELINE/детекция удаления) на nt отключён — README/ARCHITECTURE.
+        """
+        if os.name == "nt":
+            raise invalid("db_fileinfo недоступен на Windows: fd БД — "
+                          "HANDLE, os.fstat по нему невозможен",
+                          "используйте db_status; защита от удаления "
+                          "файла БД на nt не действует")
         fs = self.env.file_stat()
         fs["path"] = self.path
         fs["path_exists"] = os.path.exists(self.path)

@@ -199,8 +199,8 @@ class McpServer:
              "ВНУТРИ backup-каталога (pin-*): учитывается в лимите, НЕ ротируется. "
              "skip=true — ответ на PROMPT-запрос (пропустить); force=true — обойти "
              "лимит каталога. Для экспорта наружу — db_export. "
-             "Если установлен PROMPT-таймер (SHARED_GRAPH_MEMORY_PROMPT_BACKUP_SECONDS) "
-             "и агент получил notice — спросите пользователя и вызовите "
+             "Если установлен PROMPT-таймер (SHARED_GRAPH_MEMORY_PROMPT_BACKUP_SECONDS; "
+             "не-Windows) и агент получил notice — спросите пользователя и вызовите "
              "db_backup (сделать) или db_backup skip=true (пропустить).",
              [], {"type": "object",
                   "properties": {"skip": {"type": "boolean"},
@@ -225,7 +225,8 @@ class McpServer:
                                  "confirm": {"type": "boolean"},
                                  "keep": {"type": "integer"}}}),
             ("db_fileinfo", "fstat(fd) файла БД: st_nlink/st_size/inode/mtime + "
-             "признак удаления файла (предохранитель LIFELINE).", [], {"type": "object"}),
+             "признак удаления файла (предохранитель LIFELINE; не-Windows: "
+             "fd — HANDLE, механизм недоступен).", [], {"type": "object"}),
             ("db_latency", "Commit-латентности последних write-транзакций по стадиям "
              "(preparation/gc/write/sync/ending/whole в µs) + сводка по окну. "
              "gc_prof заполняется только в сборках с MDBX_ENABLE_PROFGC.",
