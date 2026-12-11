@@ -402,6 +402,11 @@ cross key boundaries):
 A lonely key: a value comparison, an `outer_prev/next` step when the bound
 is not met. The EQUAL-miss normalization — as in 5.10 (L-6). The
 past-end-miss cells — by the anchor class, as in 5.2 (`Xa`/`Xb`/`Xv`).
+The exception: the `GREATER_*` misses on a DUPSORT multi key leave the
+hybrid `Xb.Vx` — the outer past the end of the last key, the inner in the
+past-the-tail Vx; GET_CURRENT=`NOTFOUND` (via the inner), GCK=the outer
+key (@code `@anchor:cursor-ops-pair-greater-outer-next`,
+`@anchor:cursor-ops-nodup-descend-subcur`; measured, 128 log lines).
 
 ### 5.12 `mdbx_cursor_put` — post-states and flags
 
