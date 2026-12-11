@@ -319,7 +319,7 @@ MDBX_MAYBE_UNUSED static inline char sanitizer_kind_of_poison(const void *addr, 
  *  - a single generic DTRACE marker fired at every site (external tracers).
  *
  * Contract & methodology: docs/engineering/testing-methodology.md (ch. 9-10);
- * catalog of existing USDT/DTrace markers: docs/engineering/probes.md.
+ * catalog of existing USDT/DTrace markers: docs/engineering/probe-bus.md.
  * Enabled by the MDBX_PROBES build option (dev-only, OFF in dist). Runtime
  * activation via env MDBX_PROBES=1 or MDBX_PROBE_CTL=<dir>.
  * ------------------------------------------------------------------------- */
