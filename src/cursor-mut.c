@@ -107,7 +107,6 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
        * after the previous append already holds the whole right edge of the tree in its stack, so the last key is read
        * from that leaf directly instead of re-descending from the root via outer_last()/inner_last(). The extra descent
        * was pure overhead: one full tree_search per appended key. */
-      bool fast_end = false;
       if (unlikely(is_pointed(mc) && !(mc->flags & (z_inner | z_hollow)))) {
         intptr_t i;
         for (i = 0; i < mc->top; i++)
@@ -126,14 +125,11 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
             goto append_done;
           }
           /* exact or smaller: the generic path must see the true last value */
-          fast_end = false;
           old_data.iov_base = nullptr;
           old_data.iov_len = 0;
         }
       }
-      if (!fast_end) {
-        rc = (mc->flags & z_inner) ? inner_last(mc, &last_key) : outer_last(mc, &last_key, &old_data);
-      }
+      rc = (mc->flags & z_inner) ? inner_last(mc, &last_key) : outer_last(mc, &last_key, &old_data);
       /* @anchor: cursor-put-append-equal-update-inplace */
       if (likely(rc == MDBX_SUCCESS)) {
         const int cmp = mc->clc->k.cmp(key, &last_key);
