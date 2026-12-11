@@ -612,7 +612,8 @@ case.
   conventions.
 - [AGENTS.md](../AGENTS.md) §8.7 — a place of the library cited from the
   comment of a test is cited by an explicit code anchor (`@anchor:` and the
-  slug), never by a line number.
+  slug), never by a line number; the gate rejects a line number in a test
+  comment (E_LINE_REF).
 
 ## 14. Pre-publish checklist (tests)
 

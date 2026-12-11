@@ -435,3 +435,141 @@ def test_without_check_comments_are_not_checked(tmp_path, capsys):
     assert rc == 0
     summary = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert summary["references"] == 0
+
+
+def test_line_ref_forms_fail(tmp_path, capsys):
+    """Четыре формы «файл:строка» в документе → E_LINE_REF с верными
+    файлом и строкой, код выхода 1."""
+    docs = tmp_path / "docs"
+    _write(docs, "r.md",
+           "основа — file.c:12.",
+           "диапазон file.c:12-20.",
+           "список file.c:12, 14-16.",
+           "эн-дэш file.c:12–20.")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = sorted(l for l in capsys.readouterr().out.splitlines()
+                     if "E_LINE_REF" in l)
+    assert len(flagged) == 4
+    assert [l.split(":")[1] for l in flagged] == ["1", "2", "3", "4"]
+    assert all(l.startswith("docs/r.md:") for l in flagged)
+
+
+def test_line_ref_in_comments_fail(tmp_path, capsys):
+    """Та же форма в комментариях: блочном, строчном, hash → E_LINE_REF."""
+    _write(tmp_path, "a.c",
+           "/* x.c:12 */",
+           "// y.c:30-31",
+           "int z;")
+    _write(tmp_path, "m.py", "# " + "w" + ".c:5", "x = 1")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = sorted(l for l in capsys.readouterr().out.splitlines()
+                     if "E_LINE_REF" in l)
+    assert len(flagged) == 3
+    assert [l.split(":")[0] for l in flagged] == ["a.c", "a.c", "m.py"]
+    assert [l.split(":")[1] for l in flagged] == ["1", "2", "1"]
+
+
+def test_line_ref_ignores_literals_and_code(tmp_path, capsys):
+    """Форма в строковом литерале C и в Python-коде до `#` — не ссылка."""
+    _write(tmp_path, "a.c",
+           'const char *s = "x.c:12";',
+           "int y;")
+    _write(tmp_path, "m.py",
+           'v = "see q.c:7"  # комментарий',
+           "w = 1")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 0
+    summary = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert summary["errors"] == 0 and summary["references"] == 0
+
+
+def test_line_ref_excluded_file_and_shrink(tmp_path, capsys, monkeypatch):
+    """Файл из списка исключений не проверяется; список сократился —
+    файл вне списка снова ловится."""
+    docs = tmp_path / "docs"
+    _write(docs, "x.md", "см. old.c:9.")
+    monkeypatch.setattr(sa, "EXCLUDE_LINE_REF", frozenset({"docs/x.md"}))
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 0
+    monkeypatch.setattr(sa, "EXCLUDE_LINE_REF", frozenset())
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    assert "E_LINE_REF" in capsys.readouterr().out
+
+
+def test_line_ref_without_filename_not_caught(tmp_path, capsys):
+    """Формы без имени файла гейт не видит (ограничение — тестом)."""
+    docs = tmp_path / "docs"
+    _write(docs, "r.md",
+           "охват lines 12-20.",
+           "русские строки 12–20.",
+           "вызов func:123.")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 0
+    summary = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert summary["errors"] == 0
+
+
+def test_line_ref_guards(tmp_path, capsys):
+    """Абсолютный путь, сегмент-версия и путь внутри URL — не ссылки."""
+    docs = tmp_path / "docs"
+    _write(docs, "r.md",
+           "версия gcc/12.2.0/include/x.h:1.",
+           "абсолютный /usr/include/x.h:42.",
+           "url https://host/o/r/blob/master/x.c:12.")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 0
+    summary = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert summary["errors"] == 0
+
+
+def test_line_ref_extension_sets(tmp_path, capsys):
+    """Расширения — ровно множества сканера: `.bash` и `.inc` ловятся,
+    шаблон `.in` — нет."""
+    docs = tmp_path / "docs"
+    _write(docs, "r.md",
+           "скрипт runner.bash:12.",
+           "заголовок header.inc:12.",
+           "шаблон version.c.in:12.")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    flagged = sorted(l for l in capsys.readouterr().out.splitlines()
+                     if "E_LINE_REF" in l)
+    assert len(flagged) == 2
+    assert flagged[0].startswith("docs/r.md:1:")
+    assert flagged[1].startswith("docs/r.md:2:")
+
+
+def test_exclude_line_ref_entries_are_alive():
+    """Инвариант списка исключений: каждый путь существует и содержит хотя
+    бы одну форму «файл:строка» — иначе запись мёртвая, удаляется из
+    списка (список только сокращается)."""
+    for rel in sorted(sa.EXCLUDE_LINE_REF):
+        path = os.path.join(sa.REPO_ROOT, rel.replace("/", os.sep))
+        assert os.path.isfile(path), "мёртвая запись: нет файла: %s" % rel
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            body = fh.read()
+        assert sa._is_line_ref(body), "мёртвая запись: нет форм: %s" % rel
+
+
+def test_line_ref_counted_in_errors_references_unchanged(tmp_path, capsys):
+    """E_LINE_REF входит в итоговый errors и не портит подсчёт references."""
+    docs = tmp_path / "docs"
+    _write(docs, "r.md", "место `" + _MARK + "doc-anchor` и file.c:12.")
+    _write(tmp_path, "reg.c", "/* @anchor: doc-anchor */", "int a;")
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    summary = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert summary["references"] == 1
+    assert summary["errors"] == 1

@@ -36,6 +36,18 @@ Doxygen-аудит падает на неизвестной команде. Ст
 экранирован парой. Сырая строка лексится по своему завершителю `)delim"`
 и может занимать несколько строк, кавычки внутри неё — обычные символы.
 
+При `--check` гейт отказывает и ссылкам на номер строки — форме
+`путь.расширение:N` с диапазоном, списком или тире после двоеточия
+(E_LINE_REF; файл из списка исключений EXCLUDE_LINE_REF не проверяется).
+Расширения — ровно множества сканера плюс `*.md`; гарды: абсолютные пути,
+пути внутри URL и пути с сегментом-версией (`…/12.2.0/…`) не считаются.
+Формы без имени файла (`lines ~N`, `строки N–M`, `функция:число`), форма
+с пробелом после двоеточия (`файл.c: 12`) и путь с версионным хвостом
+без распознанного расширения (`libfoo.so.1.2:3`) гейт не видит —
+ограничение до ручного прохода. Список исключений задан относительно
+корня репозитория и рассчитан на запуск с корнем по умолчанию
+(`--check .`), как в гейте.
+
 Использование:
   scan_anchors.py [--root DIR] [--src DIR] [--exclude REL] [--out FILE]
                   [--no-out] [--check PATH] [--db PATH] [--layer LAYER]
@@ -78,6 +90,45 @@ _C_LINE_TAG_RE = re.compile(r"^\s*//\s*@anchor:\s*([^\s]+)\s*$")
 _HASH_TAG_RE = re.compile(r"^\s*#\s*@anchor:\s*([^\s]+)\s*$")
 _REF_RE = re.compile(r"`@anchor:([^`\s]+)`")
 _RAW_STR_RE = re.compile(r'(?:u8|[uUL])?R"([^()\\\s]*)\(')
+
+# ссылки «файл:строка»: расширения — ровно множества сканера плюс документы
+# (один источник множества), длинные раньше коротких, чтобы `.c++` не
+# съедался как `.c`; имена без расширения — отдельной альтернативой ПЕРЕД
+# обобщённым путём (обобщённая ветка имена без расширения не матчит)
+_LINE_REF_EXTS = sorted(set(C_EXTS) | set(HASH_EXTS) | {".md"},
+                        key=len, reverse=True)
+_LINE_REF_NAMES = tuple(re.escape(n) for n in HASH_NAMES)
+_LINE_REF_RE = re.compile(
+    "(?<![\\w@.$/])"
+    "(?P<path>"
+    "(?:" + "|".join(_LINE_REF_NAMES) + ")"
+    "|[A-Za-z0-9_][A-Za-z0-9_.+\\-/]*\\.(?:"
+    + "|".join(re.escape(ext[1:]) for ext in _LINE_REF_EXTS)
+    + ")"
+    "):"
+    "(?P<nums>"
+    "\\d+(?:\\s*,\\s*\\d+(?:\\s*(?:-|–|—|\\.\\.)\\s*\\d+)?"
+    "|\\s*(?:-|–|—|\\.\\.)\\s*\\d+)*"
+    ")")
+
+# файлы, где ссылки «файл:строка» пока разрешены (исторический снимок,
+# документы до своей миграции, комментарии тестов до их миграции,
+# генерируемый экспорт хранилища): список только сокращается, мёртвая
+# запись удаляется тестом-инвариантом
+EXCLUDE_LINE_REF = frozenset((
+    "docs/engineering/structure-review.md",
+    "docs/engineering/cursor-mechanics.md",
+    "docs/engineering/cursor-mechanics.en.md",
+    "tests/api.c",
+    "tests/support/env-guard.h++",
+    "tests/ut/durability/lck-less.c++",
+    "tests/ut/durability/windows-lck-race.c++",
+    "tests/exploits/pos-badgeo-oos.c",
+    "skynet/knowledge-map.md",
+    "skynet/knowledge-records.yaml",
+    "cmake/testing.cmake",
+    "skynet/MCP-shared-graph-memory/mcp/store.py",
+))
 
 
 def family_of(filename: str) -> str:
@@ -250,6 +301,29 @@ def _validate_references(rel: str, pairs: list, slugs: set) -> tuple:
     return errors, checked
 
 
+def _is_line_ref(text: str) -> bool:
+    """Строка содержит ссылку «файл:строка» (с диапазоном/списком после
+    двоеточия). Гарды: абсолютные пути и пути с сегментом-версией
+    (`…/12.2.0/…`) не считаются — цитаты диагностики компилятора и логов."""
+    for m in _LINE_REF_RE.finditer(text):
+        path = m.group("path")
+        if path.startswith("/") or re.search(r"/\d+(?:\.\d+)+/", path):
+            continue
+        return True
+    return False
+
+
+def _line_ref_errors(rel: str, pairs: list) -> list:
+    """Ошибки E_LINE_REF по парам (номер строки, текст); файлы из
+    EXCLUDE_LINE_REF не проверяются (список только сокращается)."""
+    if rel in EXCLUDE_LINE_REF:
+        return []
+    return [_err(rel, i, "E_LINE_REF",
+                 "ссылка на номер строки — назовите место якорем или "
+                 "именем (AGENTS.md §8.7)")
+            for i, text in pairs if _is_line_ref(text)]
+
+
 def _scan_c(lines: list, rel: str, doxy_open: list) -> tuple:
     anchors, errors = [], []
     for i, raw in enumerate(lines, 1):
@@ -366,9 +440,11 @@ def _iter_doc_files(root: str):
                 yield os.path.abspath(os.path.join(dirpath, fname))
 
 
-def check_references(doc_roots: list, slugs: set, root: str) -> tuple:
+def check_references(doc_roots: list, slugs: set, root: str,
+                     line_ref_out: list = None) -> tuple:
     """Ссылки в документах (*.md под корнями; корень может быть файлом):
-    (errors, число проверенных ссылок). Путь в ошибке — относительно root."""
+    (errors, число проверенных ссылок). Путь в ошибке — относительно root.
+    Ссылки «файл:строка» накапливаются в line_ref_out (если передан)."""
     errors, checked = [], 0
     for doc_root in doc_roots:
         for fpath in _iter_doc_files(doc_root):
@@ -378,14 +454,17 @@ def check_references(doc_roots: list, slugs: set, root: str) -> tuple:
             errors.extend(doc_errors)
             if lines is None:
                 continue
-            file_errors, file_checked = _validate_references(
-                rel, enumerate(lines, 1), slugs)
+            pairs = list(enumerate(lines, 1))
+            file_errors, file_checked = _validate_references(rel, pairs, slugs)
             errors.extend(file_errors)
             checked += file_checked
+            if line_ref_out is not None:
+                line_ref_out.extend(_line_ref_errors(rel, pairs))
     return errors, checked
 
 
-def check_comment_references(file_segments: list, slugs: set) -> tuple:
+def check_comment_references(file_segments: list, slugs: set,
+                             line_ref_out: list = None) -> tuple:
     """Ссылки в комментариях исходников из сегментов, собранных scan()
     (один лексинг на файл): (errors, число проверенных ссылок)."""
     errors, checked = [], 0
@@ -393,6 +472,8 @@ def check_comment_references(file_segments: list, slugs: set) -> tuple:
         file_errors, file_checked = _validate_references(rel, pairs, slugs)
         errors.extend(file_errors)
         checked += file_checked
+        if line_ref_out is not None:
+            line_ref_out.extend(_line_ref_errors(rel, pairs))
     return errors, checked
 
 
@@ -433,15 +514,20 @@ def main(argv=None) -> int:
             return 2
     excludes = [os.path.join(args.root, e) for e in args.exclude]
     comment_segments = [] if args.check else None
+    line_ref_out = [] if args.check else None
     anchors, errors = scan(roots, excludes, args.root, comment_segments)
     references = 0
     if args.check:
         slugs = {a["slug"] for a in anchors}
-        ref_errors, references = check_references(args.check, slugs, args.root)
+        ref_errors, references = check_references(
+            args.check, slugs, args.root, line_ref_out)
         errors.extend(ref_errors)
-        cmt_errors, cmt_refs = check_comment_references(comment_segments, slugs)
+        cmt_errors, cmt_refs = check_comment_references(
+            comment_segments, slugs, line_ref_out)
         errors.extend(cmt_errors)
         references += cmt_refs
+        # E_LINE_REF печатаются после ошибок E_REF_*
+        errors.extend(line_ref_out)
     if not args.quiet:
         for a in anchors:
             print("%s:%d: anchor: %s" % (a["file"], a["line"], a["slug"]))
