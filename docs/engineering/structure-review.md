@@ -39,7 +39,7 @@
 | `docs/` (13 файлов) | Doxygen: `Doxyfile.in`, `_*.md`, CSS/HTML, `ld+json`, `title`, `sitemap.add` | upstream (канон) |
 | `examples/` (75 исходников + READMEs, включая `c/pcrf/`) | Примеры + PCRF-симулятор | upstream |
 | `.github/workflows/` (7 yml), `.sourcecraft/ci.yaml` | CI | upstream |
-| `tests/` (112 файлов) | Тесты (framework/ut/issues/exploits/docs) | **наш слой** |
+| `tests/` (112 файлов) | Тесты (framework/ut/issues/docs) | **наш слой** |
 | `skynet/` (67 файлов) | Рой-доки и SKILLS | **наш слой** |
 | `.codeassistant/` (44 файла) + `.codeassistantmodes` (итого 45) | Конфиг/скиллы CodeAssist | **наш слой** |
 
@@ -78,7 +78,6 @@ upstream `master`.
 | `tests/framework/` (32 ф.) | Каркас `mdbx_test` (base, config, keygen, log, chrono, fork, nested, copy, dead, hill, jitter, ttl, try, main, cases, append, test, osal-*, stub/) |
 | `tests/ut/api|cursor|cxx|dbi|env|gc|txn/` | Модульные тесты по областям (62 ф., GoogleTest) |
 | `tests/ut/issues/` | Регрессии по issues: `gh0010…gh0033` (+ собственный `CMakeLists.txt`) |
-| `tests/exploits/` | PoC-и: `poc-node_ds-oob.c`, `pos-badgeo-oos.c` |
 | `tests/ci/` | CI: `ci.sh` (вход; используется `.github/workflows/*.yml` и `.sourcecraft/ci.yaml` как `test*/ci/ci.sh`), `config.json` + `run-cell.sh` (TASK-28 testing-infra-v2) |
 | `tests/*.sh` (корень) | `stochastic.sh`, `select-tests.sh`, `battery-tmux.sh`, `probes-check.sh`, `dump-load.sh` |
 | `tests/*` (корень, прочее) | `probe-mdbx-multiple-iovlen.c`, `tmux.conf`, `.gdbinit`, `with.gdb`, `README.md`, `mdbx-test-options.md`, `LICENCE`, `CMakeLists.txt` |

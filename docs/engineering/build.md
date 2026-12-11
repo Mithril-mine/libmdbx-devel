@@ -158,8 +158,7 @@ The testing stack has four layers:
    in a loop, verifying each DB with `mdbx_chk`.
 3. **`tests/battery-tmux.sh`** — parallel runner of several `stochastic.sh` instances in tmux.
 4. **Small C/C++ tests** — `tests/ut/` (areas: `api|cursor|cxx|dbi|details|env|gc|txn|issues`,
-   layout с TASK-36 C2), `tests/exploits/` registered in CTest,
-   plus a few `mdbx_test` scenarios wired into CTest.
+   layout с TASK-36 C2), plus a few `mdbx_test` scenarios wired into CTest.
 
 ### 6.1 `mdbx_test` — the stochastic test framework
 
@@ -466,7 +465,7 @@ DIST_EXTRA:= LICENSE NOTICE COPYRIGHT README.md TODO.md CMakeLists.txt GNUmakefi
              docs/textbook/{en,ru}/** (both textbook localizations)
 ```
 
-NOT shipped: `tests/**` (framework, ut, issues, exploits, scripts), `src/**` except the tool
+NOT shipped: `tests/**` (framework, ut, issues, scripts), `src/**` except the tool
 sources inlined into `mdbx_<tool>.c`, internal docs (`docs/engineering/`, `docs/textbook` except
 the shipped `en/`+`ru/`), `.github/`, `.sourcecraft/`, `.codeassistant/`, `skynet/`.
 `mdbx.h` is generated via `dist-extra-rule` (cutoff removal) — **note**: the dev

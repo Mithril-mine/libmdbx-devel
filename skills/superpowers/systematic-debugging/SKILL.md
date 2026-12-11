@@ -60,7 +60,6 @@ One hypothesis at a time. Make it falsifiable.
 
 - Changing random things until it "looks fixed" (no root cause).
 - Fixing the symptom (e.g., suppressing an assert) instead of the cause.
-- Ignoring "cannot happen" paths — in this engine they happen (see `tests/exploits/`).
 - Skipping the failing-test proof (a fix that cannot be regression-tested is unverified).
 
 ## Project notes (libmdbx)
@@ -71,4 +70,3 @@ One hypothesis at a time. Make it falsifiable.
 - Known-hard areas (from history): incoherent unified page cache (#269, `coherency.c`), glibc
   TLS destructor bugs (#21031/#21032, `rthc.c`), reader lag vs GC (`mvcc_kick_laggards`),
   spilling vs cursor tracking (`PROBE_AGAINST_DANGLING_*` in `proto.h`).
-- Fuzzing-like PoCs live in `tests/exploits/`; new findings should get a PoC + regression.

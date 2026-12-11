@@ -16,7 +16,7 @@
 | 1 | `writing-plans` | ✅ take | Bite-sized actionable tasks (exact files, verification steps) — the backbone of the whole workflow |
 | 1 | `executing-plans` | ✅ take | Batch execution with human checkpoints; maps cleanly onto this platform's task/todo flow |
 | 1 | `test-driven-development` | ✅ take | RED-GREEN-REFACTOR is mandatory here: heavy test culture (ut/, issues/, stochastic), any fix must be proven by a failing test first |
-| 1 | `systematic-debugging` | ✅ take | The repo ships exploits/ and issue regressions; root-cause discipline fits ASAN/UBSAN/gdb work |
+| 1 | `systematic-debugging` | ✅ take | The issue regressions; root-cause discipline fits ASAN/UBSAN/gdb work |
 | 1 | `verification-before-completion` | ✅ take | Pairs with debugging: "prove it's fixed" via mdbx_chk, sanitizers, stochastic runs |
 | 2 (collaboration) | `requesting-code-review` | ✅ take | SourceCraft has full PR-review tooling (SetDecision, comments) |
 | 2 | `receiving-code-review` | ✅ take | Completes the review loop |

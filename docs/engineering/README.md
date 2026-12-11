@@ -54,7 +54,7 @@ Author: Leonid Yuriev \<leo@yuriev.ru\>. Home site: <https://libmdbx.dqdkfa.ru>.
 | [`mdbx.h++`](../../mdbx.h++) | Public C++ API (single header) |
 | [`mdbx++/`](../../mdbx++) | C++ API implementation/declaration headers included by `mdbx.h++` |
 | [`src/mdbx.c++`](../../src/mdbx.c++) | Non-inline part of the C++ API |
-| [`tests/`](../../tests) | Test framework (`framework/`), unit tests (`ut/`), issue regressions (`issues/`), exploits, stochastic/battery scripts |
+| [`tests/`](../../tests) | Test framework (`framework/`), unit tests (`ut/`), issue regressions (`issues/`), stochastic/battery scripts |
 | [`examples/`](../../examples) | C and C++ usage examples, PCRF simulator |
 | [`docs/`](../../docs) | Doxygen configuration and custom HTML/CSS for generated docs |
 | [`cmake/`](../../cmake) | CMake helper modules (`compiler.cmake`, `profile.cmake`, `utils.cmake`) |

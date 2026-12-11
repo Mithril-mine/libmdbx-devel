@@ -21,7 +21,6 @@ the library license information.
 | [`issues/`](issues) | Regression tests for specific reported issues (`issue_gh*`), each being a self-contained googletest test-case tagged with `ut.issues`. |
 | [`framework/`](framework) | The stochastic/actor-based test framework: testcase actors (`hill`, `try`, `append`, `jitter`, `ttl`, `nested`, `fork`, `dead`, `copy`), key/value generators, OS abstraction and the `mdbx_test` entry point. Used by the smoke scenarios and the long stochastic runs. |
 | [`ci/`](ci) | CI helper scripts, primarily `ci.sh` which performs the CMake/Make build-and-test pipeline used by CI workflows. |
-| [`exploits/`](exploits) | Proof-of-concept programs for historically reported vulnerabilities, kept for reference. |
 | `stochastic.sh` | Driver for the long stochastic test scenario. |
 | `dump-load.sh` | Helper for dump/load round-trip testing. |
 | `battery-tmux.sh`, `tmux.conf` | Helpers for running test batteries inside `tmux`. |
