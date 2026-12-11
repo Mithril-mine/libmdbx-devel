@@ -95,7 +95,7 @@ TEST(ut_put_matrix, dupsort_table) {
   }
 
   /* CURRENT on multiple values replaces the whole set with one value
-   * (mdbx.h matrix line 142 says EMULTIVAL, but current code overwrites;
+   * (mdbx_put() matrix in mdbx.h says EMULTIVAL, but current code overwrites;
    * EMULTIVAL is returned for CURRENT|NOOVERWRITE below). */
   txn.upsert(multi, "k2", "x");
   txn.upsert(multi, "k2", "y");

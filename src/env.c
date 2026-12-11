@@ -436,6 +436,7 @@ __cold int env_open(MDBX_env *env, mdbx_mode_t mode) {
          ((mode & S_IRGRP) ? /* +write if readable by group */ S_IWGRP : 0) |
          ((mode & S_IROTH) ? /* +write if readable by others */ S_IWOTH : 0);
 #endif /* !Windows */
+  /* @anchor: env-open-lck-rc-propagate */
   const int lck_rc = lck_setup(env, mode);
   if (unlikely(MDBX_IS_ERROR(lck_rc)))
     return LOG_IFERR(lck_rc);

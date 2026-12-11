@@ -116,20 +116,12 @@ _LINE_REF_RE = re.compile(
     ")")
 
 # файлы, где ссылки «файл:строка» пока разрешены (исторический снимок,
-# документы до своей миграции, комментарии тестов до их миграции,
 # генерируемый экспорт хранилища): список только сокращается, мёртвая
 # запись удаляется тестом-инвариантом
 EXCLUDE_LINE_REF = frozenset((
     "docs/engineering/structure-review.md",
-    "tests/api.c",
-    "tests/support/env-guard.h++",
-    "tests/ut/durability/lck-less.c++",
-    "tests/ut/durability/windows-lck-race.c++",
-    "tests/exploits/pos-badgeo-oos.c",
     "skynet/knowledge-map.md",
     "skynet/knowledge-records.yaml",
-    "cmake/testing.cmake",
-    "skynet/MCP-shared-graph-memory/mcp/store.py",
 ))
 
 

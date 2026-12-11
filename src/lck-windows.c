@@ -520,6 +520,7 @@ int lck_seize(MDBX_env *env) {
      *  - we need an exclusive lock for do so;
      *  - we can't lock meta-pages, otherwise other process could get an error
      *    while opening db in valid (non-conflict) mode. */
+    /* @anchor: lck-seize-win-dontwait-check */
     int err = flock_dxb(env, LCK_EXCLUSIVE | LCK_DONTWAIT, DXB_WHOLE);
     if (err != MDBX_SUCCESS) {
       ERROR("%s, err %u", "lock-against-without-lck", err);

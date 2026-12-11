@@ -16,18 +16,18 @@
 /// finding of the verification campaign (https://github.com/Mithril-mine/libmdbx-devel/issues/485, follow-up issue
 /// https://github.com/Mithril-mine/libmdbx-devel/issues/549, model-verified only, never reproduced at runtime).
 ///
-/// The claimed mechanics (lck-posix.c:286-419 at the campaign time, the same
-/// lines today): with the lck file replaced by a restored COPY of a previously
+/// The claimed mechanics (lck_seize() of lck-posix.c, unchanged since the
+/// campaign): with the lck file replaced by a restored COPY of a previously
 /// captured lck (valid magic/format/size, which bypasses the "too short"
 /// check_fstat defusal), two racing openers can steer the second one into the
 /// shared-return path of lck_seize(): opener A holds the byte0 RDLCK (after
 /// its exclusive-dxb attempt collided with the old world), so opener B's
 /// exclusive retry fails with a sharing violation and B returns
-/// MDBX_RESULT_FALSE at lck-posix.c:418 WITHOUT ever taking the dxb exclusive
+/// MDBX_RESULT_FALSE at lck-posix.c `@anchor:lck-seize-shared-return-false` WITHOUT ever taking the dxb exclusive
 /// lock. Two coordination worlds then coexist and their writers may corrupt
 /// the database silently. A FRESH (empty) replacement is defused by the
-/// 2-second dxb-collision deadline (lck-posix.c:358-362), since the old
-/// world's persistent dxb byte-pid locks (lck-posix.c:410) block every
+/// 2-second dxb-collision deadline (lck-posix.c `@anchor:lck-seize-dxb-collision-deadline`), since the old
+/// world's persistent dxb byte-pid locks (lck-posix.c `@anchor:lck-seize-lock-against-without-lck`) block every
 /// new-world exclusive seize.
 ///
 /// On Windows the scenario is only approachable in a weakened form, and this
@@ -41,11 +41,11 @@
 ///    lower half enter the shared state only through the exclusive (E-E) path
 ///    or after another opener's exclusive seize, so exactly one opener per
 ///    world always performs the full lck re-initialization (memset at
-///    src/lck.c:88), which wipes the restored copy;
+///    src/lck.c `@anchor:lck-setup-locked-memset-wipe`), which wipes the restored copy;
 ///  - there is no 2-second deadline on Windows: the analogous defusal is the
-///    immediate LCK_DONTWAIT dxb-whole check (src/lck-windows.c:523-534), and
+///    immediate LCK_DONTWAIT dxb-whole check (src/lck-windows.c `@anchor:lck-seize-win-dontwait-check`), and
 ///    the lck replacement itself is not detected on Windows at all (the
-///    fileid re-verification at src/lck.c:207 is POSIX-only).
+///    fileid re-verification at src/lck.c `@anchor:lck-fileid-reverify-posix-only` is POSIX-only).
 ///
 /// Therefore the race is expected NOT to fire; this stress is best-effort
 /// evidence collection: it loops iterations of "capture the live lck, close
@@ -101,7 +101,7 @@ constexpr DWORD kReapMs = 1000;
 /* Launch offsets (ms) between the two openers' permission-to-open events,
  * swept per iteration: back-to-back, the sub-10ms seize windows,
  * TIMEOUT_SHORT_MS (121) of internal_seize_lck(), and the neighborhood of the
- * 2-second defusal deadline (lck-posix.c:361, the finding's window). */
+ * 2-second defusal deadline (lck-posix.c `@anchor:lck-seize-dxb-collision-deadline`, the finding's window). */
 constexpr unsigned kOffsetsMs[] = {0, 1, 4, 16, 64, 121, 300, 700, 1200, 1800, 2100, 2600};
 
 std::string event_name(const char *what, unsigned iteration, unsigned slot) {

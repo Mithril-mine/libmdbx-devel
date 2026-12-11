@@ -355,6 +355,7 @@ retry:
 
     /* Bound the retries: a without-lck holder of the dxb never goes away, so spinning forever here would
      * freeze the whole process (the whole flow runs under rthc_lock()). */
+    /* @anchor: lck-seize-dxb-collision-deadline */
     const uint64_t now = osal_monotime();
     if (!dxb_collision_since)
       dxb_collision_since = now;
@@ -407,6 +408,7 @@ retry:
   }
 
   /* Lock against another process operating in without-lck or exclusive mode. */
+  /* @anchor: lck-seize-lock-against-without-lck */
   rc = lck_setlk_with3retries(env->lazy_fd, (env->flags & MDBX_RDONLY) ? F_RDLCK : F_WRLCK, env->pid, 1);
   if (rc != MDBX_SUCCESS) {
     ERROR("%s, err %u", "lock-against-without-lck", rc);
@@ -415,6 +417,7 @@ retry:
   }
 
   /* Done: return with shared locking. */
+  /* @anchor: lck-seize-shared-return-false */
   return MDBX_RESULT_FALSE;
 }
 
