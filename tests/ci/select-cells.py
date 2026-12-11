@@ -1,26 +1,33 @@
 #!/usr/bin/env python3
-# Infra v3 (C1): diff -> cell selection (CI v3.5 model, no path_zones).
-#
-# Maps the changed paths onto a two-tier policy:
-#   * any change touching a "common prefix" (src/, cmake/, CMakeLists.txt,
-#     mdbx.h, mdbx.h++, mdbx++/, GNUmakefile, Makefile, tests/ut/,
-#     tests/framework/, tests/ci/, .github/workflows/) -> the change-addressed
-#     gate = union(push-quick, win-gate);
-#   * otherwise (docs/, skynet/, isolated files) -> push-quick.
-# A gate covers the full Windows axis matrix (see validate-config.py), so a
-# breakage in common code is always seen on every platform/toolset.
-#
-# Usage:
-#   tests/ci/select-cells.py [--base <ref>] [path...]
-#   tests/ci/select-cells.py                    # changed = git diff vs base
-#   tests/ci/select-cells.py src/cursor.c        # explicit paths
-#   tests/ci/select-cells.py --profile NAME      # fixed profile (gate/others)
-#   tests/ci/select-cells.py --profile fail-safe # the gate plus `full` (the fail-safe)
-#   tests/ci/select-cells.py --cap N             # shrink to N diverse cells
-#
-# Output: newline-separated cell ids on stdout; stats on stderr.
-# Exit: 0 = ok (non-empty selection ensured), 1 = nothing selected,
-#       2 = usage/error.
+"""Infra v3 (C1): diff -> cell selection (CI v3.5 model, no path_zones).
+
+Maps the changed paths onto a two-tier policy:
+  * any change touching a "common prefix" (src/, cmake/, CMakeLists.txt,
+    mdbx.h, mdbx.h++, mdbx++/, GNUmakefile, Makefile, tests/ut/,
+    tests/framework/, tests/ci/, .github/workflows/) -> the change-addressed
+    gate = union(push-quick, win-gate);
+  * otherwise (docs/, skynet/, isolated files) -> push-quick.
+A gate covers the full Windows axis matrix (see validate-config.py), so a
+breakage in common code is always seen on every platform/toolset.
+
+Usage:
+  tests/ci/select-cells.py [--base <ref>] [path...]
+  tests/ci/select-cells.py                    # changed = git diff vs base
+  tests/ci/select-cells.py src/cursor.c        # explicit paths
+  tests/ci/select-cells.py --profile NAME      # fixed profile (gate/others)
+  tests/ci/select-cells.py --profile fail-safe # the gate plus `full` (the fail-safe)
+  tests/ci/select-cells.py --cap N             # shrink to N diverse cells
+
+--profile NAME names one profile of the cell registry (tests/ci/config.json)
+or one of the composed names, each standing for a union of profiles (see
+COMPOSED_PROFILES below):
+  change-addressed   union(push-quick, win-gate): the gate a common change runs
+  fail-safe          union(push-quick, win-gate, full): never less than an
+                     ordinary push
+
+Output: newline-separated cell ids on stdout; stats on stderr.
+Exit: 0 = ok (non-empty selection ensured), 1 = nothing selected,
+      2 = usage/error."""
 
 import argparse
 import json
