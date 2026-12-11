@@ -817,6 +817,12 @@ int mdbx_txn_amend(MDBX_txn *rtxn, MDBX_txn **ptxn, MDBX_txn_flags_t flags, void
   if (!F_ISSET(flags, MDBX_TXN_RDONLY_PREPARE))
     txn_ro_free(rtxn);
   env->basal_txn->userctx = context;
+  /* the basal transaction is created zeroed and each of its starts must set the signature itself, as
+   * mdbx_txn_begin_ex() and mdbx_gc_defrag() do: without it the returned handle answers MDBX_EBADSIGN
+   * on every call and keeps the write lock until the environment is closed. The end+restart twin
+   * txn_basal_checkpoint() (src/txn-basal.c) needs no store of its own: it resumes the same object and
+   * the basal handle's signature is nowhere reset */
+  env->basal_txn->signature = txn_signature;
   *ptxn = env->basal_txn;
   return MDBX_SUCCESS;
 }
