@@ -212,6 +212,7 @@ set(MDBX_TEST_TIMEOUTS
   "safe-middle-overflow-gh0028=30"
   "scan4seq=30"
   "second-open-locks-gh0059=30"
+  "set-range-past-end-gh689=30"
   "shrink-retry-option-gh0170=30"
   "shrink-retry-throttle-gh0170=60"
   "shrink-throttle-scope-gh0217=60"

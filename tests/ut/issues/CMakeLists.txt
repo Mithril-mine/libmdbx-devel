@@ -51,7 +51,8 @@ add_gtest_merged(t_issues-cursor-tree SOURCES
         "issue_gh0485_put_dangling_cursor.c++"
         "issue_gh0485_depthmask_height.c++"
         "issue_gh0687.c++"
-        "issue_gh0688.c++")
+        "issue_gh0688.c++"
+        "issue_gh0689.c++")
 add_gtest_unit(t_issues-cursor-tree subtree-root-corrupt-gh0017 SUITE subtree_root_corrupt_gh0017 LABELS "ut;ut.issues")
 # t_issues-cxx-api: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-cxx-api SOURCES
@@ -231,6 +232,7 @@ add_gtest_unit(t_issues-gc-defrag retired-pages-reserve-gh0605 SUITE retired_pag
 add_gtest_unit(t_issues-gc-defrag defrag-no-progress-gh0614 SUITE defrag_no_progress_gh0614 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-gc-defrag gc-list-walk-gh0619 SUITE gc_list_walk_gh0619 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree alldups-single-value-gh0688 SUITE alldups_single_value_gh0688 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree set-range-past-end-gh689 SUITE set_range_past_end_gh689 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-env-io nonwritemap-meta-torn-read-gh0710 SUITE nonwritemap_meta_torn_read_gh0710 LABELS "ut;ut.issues")
 
 # load-nul-byte-silent-truncation/load-purge-multitable-trailing-main of https://github.com/Mithril-mine/libmdbx-devel/issues/485 need the dump/load tool binaries (the gh0070 pattern).
