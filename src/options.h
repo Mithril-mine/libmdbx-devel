@@ -54,9 +54,12 @@
 #endif /* MDBX_ENV_CHECKPID */
 
 /** The target architecture provides the TSO (Total Store Ordering) memory model: x86 and SPARC do,
- * most others (arm64, riscv, ppc, mips) are weaker. With the TSO the preliminary write of the
- * meta-page is unnecessary: the multi-field update of the mapped meta-page is perceived by the
- * readers in the program order of the writer's stores (issue https://github.com/Mithril-mine/libmdbx-devel/issues/710).
+ * most others (arm64, riscv, ppc, mips) are weaker. Today this option no longer affects the engine's
+ * code paths: since the stepped write of the meta (issues
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/710 and
+ * https://github.com/Mithril-mine/libmdbx/issues/380) the commit discipline is the same on every
+ * architecture, and the option remains only as the build-info report item of `mdbx_build.options`.
+ * Its removal is the owner's decision.
  */
 #ifndef MDBX_ARCH_TSO
 #if defined(__ia32__) || defined(__amd64__) || defined(__sparc__) || defined(__sparc64__)

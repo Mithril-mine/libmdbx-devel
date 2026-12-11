@@ -190,7 +190,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed the C++ `buffer_pair_spec` allocator constructor being unconditionally `noexcept` ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
     - Fixed `mdbx_cursor_del()` and `MDBX_PREV` misbehaving after `mdbx_cursor_scan()` reached the end ([#707](https://github.com/Mithril-mine/libmdbx-devel/issues/707)).
     - Fixed `mdbx_cursor_del()` and `MDBX_PREV` after an empty delete of the records following the cursor ([#814](https://github.com/Mithril-mine/libmdbx-devel/issues/814)).
-    - Fixed readers getting spurious `MDBX_CORRUPTED` while a writer commits without `MDBX_WRITEMAP` ([#710](https://github.com/Mithril-mine/libmdbx-devel/issues/710)).
+    - Fixed readers getting spurious `MDBX_CORRUPTED` while a writer commits without `MDBX_WRITEMAP` ([#710](https://github.com/Mithril-mine/libmdbx-devel/issues/710), [Mithril-mine/libmdbx#380](https://github.com/Mithril-mine/libmdbx/issues/380)).
     - Fixed `MDBX_FIRST_DUP`/`MDBX_LAST_DUP` after a delete leaving `MDBX_GET_CURRENT` on a stale state ([#713](https://github.com/Mithril-mine/libmdbx-devel/issues/713)).
 
  - Platform-specific:
@@ -275,6 +275,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - [AskAlexSharov](https://github.com/AskAlexSharov) for fixing the System V locking semaphore-set leak on a failed open, and for reporting the inconsistent cursor state after `mdbx_cursor_scan()` reached the end of the data.
  - [azhmur](https://github.com/azhmur) for reporting the `mdbx_cursor_get()` defect with the `MDBX_TO_*_GREATER_*` operations on DUPSORT tables, with a reproducer and the fix suggestion.
  - [Zabrane](https://github.com/Zabrane) for reporting the readers' spurious `MDBX_CORRUPTED` during non-WRITEMAP commits, with a reproducer and the two-step meta-page write fix.
+ - [pragmaxim](https://github.com/pragmaxim) for reporting the readers' `MDBX_CORRUPTED` failures on the ERMS CPUs, with a reproducer and the follow-up root-cause analysis of the fast-string store reordering ([Mithril-mine/libmdbx#380](https://github.com/Mithril-mine/libmdbx/issues/380)).
  - [Andrea Lanfranchi](https://github.com/AndreaLanfranchi) for extensive bug reporting and assistance with fixing most of the issues below.
  - [Omar Gylyjov](https://github.com/dahiAbi) for reporting and fixing the Android database-open failure.
  - [wangkaiyi](https://github.com/wangkaiyi) for reporting the compacting-copy hang.
