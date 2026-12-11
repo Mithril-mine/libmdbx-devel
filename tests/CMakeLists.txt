@@ -791,6 +791,19 @@ else()
           set_tests_properties(lck-livepid PROPERTIES LABELS "ut;ut.env")
           add_ut(lck-livepid-legacy SOURCE ut/env/lck-livepid-legacy.c++)
           set_tests_properties(lck-livepid-legacy PROPERTIES LABELS "ut;ut.env")
+          # The fileid-failure case arms a probe-bus fault site through the
+          # testing API (probe-ctl.h++, whose declarations gate on the
+          # MDBX_PROBES compile definition - the t_get-cached scheme) and the
+          # bus needs the runtime activation (MDBX_PROBES=1 below). The case's
+          # body is guarded by the same definition in the source, the
+          # error-paths scheme: without the compile-time probes the case
+          # compiles and self-skips, the rest of the unit runs everywhere.
+          if(MDBX_PROBES)
+            if(TARGET t_lck-livepid-legacy)
+              target_compile_definitions(t_lck-livepid-legacy PRIVATE MDBX_PROBES)
+            endif()
+          endif()
+          set_property(TEST lck-livepid-legacy APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
         endif()
         # The cxx-section merged binaries (the t_api-surface scheme of
         # issue https://github.com/Mithril-mine/libmdbx-devel/issues/656): one executable per cluster, the per-unit ctest entries

@@ -129,6 +129,26 @@ __cold static int lck_setup_locked(MDBX_env *env, int lck_seize_rc) {
   return lck_seize_rc;
 }
 
+/* Closes the given descriptor of a lck-file and takes an in-process sibling's
+ * classic locks back, see lck.h for the contract. */
+__cold void lck_closefile_restoring_sibling(MDBX_env *const key_holder, const mdbx_filehandle_t fd) {
+  rthc_lock();
+  MDBX_env *const sibling = osal_fileid_is_set(&key_holder->lck_fileid) ? rthc_sibling_find(key_holder) : nullptr;
+  const int close_rc = osal_closefile(fd);
+  if (unlikely(close_rc != MDBX_SUCCESS))
+    ERROR("%s, err %u", "close of a lck-file descriptor", close_rc);
+  /* The restore follows a failed close as well: whether that close dropped the
+   * bytes is what a failed close leaves unknown, and taking back locks the
+   * process still holds changes nothing. The code is dropped on purpose: the
+   * failure is logged and the sibling is failed by lck_sibling_restore()
+   * itself, while the result of the caller's own operation (an open failing
+   * for its own reason, a removal done or refused) is not the restore's to
+   * change. */
+  if (sibling)
+    (void)lck_sibling_restore(sibling);
+  rthc_unlock();
+}
+
 /* @anchor: lck-setup-entry-conditions */
 __cold int lck_setup(MDBX_env *env, mdbx_mode_t mode) {
   eASSERT0(env, env->lazy_fd != INVALID_HANDLE_VALUE);
@@ -204,8 +224,25 @@ __cold int lck_setup(MDBX_env *env, mdbx_mode_t mode) {
     bool should_check_neighbors = IS_WINDOWS;
     const osal_fileid_t previous = env->lck_fileid;
     err = osal_fileid_by_fd(lck_fd, &env->lck_fileid);
+    /* Test-only fault site: inject the failure of the identity query of the
+     * just-opened lck descriptor, reaching the failure branch below. */
+    MPROBE_FAULT(lck_setup_fileid_err, err);
+    /* @anchor: lck-setup-fileid-failure-restore */
     if (unlikely(err != MDBX_SUCCESS)) {
-      osal_closefile(lck_fd);
+      /* The failed query's result is discarded, not saved over the pending
+       * lck-fileid: the restore looks the sibling up by the pending identity,
+       * the one formed early by the pathname stat in env_open(). The lookup
+       * may miss for two reasons, and they are not the same. The pending
+       * identity was never set (the pathname stat's failure is ignored in
+       * env_open(), e.g. for a just-created lck-file): there is nothing to
+       * look up, the restore is skipped. The identity is stale (the lck-file
+       * has been replaced between the stat and the open, which the success
+       * path re-verifies below): the lookup can find a sibling registered
+       * with that stale identity - of the replaced file, whose locks this
+       * close of the new file did not drop - and the restore then acts on
+       * that sibling without the drop that justifies it. */
+      env->lck_fileid = previous;
+      lck_closefile_restoring_sibling(env, lck_fd);
       return err;
     }
     /* Re-verify the actuality of the lck-fileid captured early by the pathname stat
