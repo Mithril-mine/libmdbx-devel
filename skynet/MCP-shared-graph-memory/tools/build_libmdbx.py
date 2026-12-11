@@ -83,11 +83,23 @@ def build(src: str, build_dir: str, output: str, extra_args: list = None) -> str
     if os.environ.get("CMAKE_GENERATOR"):
         generator_args = ["-G", os.environ["CMAKE_GENERATOR"]]
     elif system == "win32":
-        # Visual Studio multi-config; MinGW fallback.
+        # Ninja here only in a developer shell with both ninja and cl on
+        # PATH; a CI runner has no cl outside a VS dev prompt, so in CI
+        # the default below does the work.
         if _have("ninja") and _have("cl"):
             generator_args = ["-G", "Ninja"]
-        else:
-            generator_args = ["-G", "Visual Studio 17 2022"]
+        # No -G otherwise: CMake picks its default - the newest installed
+        # Visual Studio (multi-config; with no VS present, NMake Makefiles).
+        # That default matches the module's own configure only while that
+        # passes no -G either (the CI path). A pinned name ("Visual Studio
+        # 17 2022") breaks when the image or the local installation moves
+        # to the next VS. A specific Visual Studio is chosen with
+        # CMAKE_GENERATOR:
+        # the helper takes it from the environment verbatim, so the name's
+        # spaces survive (through MDBX_MODULE_CMAKE_ARGS only a single
+        # token passes, e.g. -DCMAKE_GENERATOR=Ninja, for its value is
+        # split on whitespace); `-A`/`-T` select the platform and the
+        # toolset, not the generator, and go through MDBX_MODULE_CMAKE_ARGS.
     else:
         if _have("ninja"):
             generator_args = ["-G", "Ninja"]
