@@ -5,6 +5,7 @@ Visual Studio (см. _clang_candidates); при отсутствии подхо�
 pytest.skip.
 """
 
+import glob
 import json
 import os
 import re
@@ -35,22 +36,26 @@ _CXX_SUFFIXES = (".cxx", ".cpp", ".cc", ".c++", ".C", ".h++", ".hpp")
 def _clang_candidates():
     """clang в порядке предпочтения: сначала из состава установленного
     Visual Studio — та же инструментальная цепочка, что собирает
-    библиотеку, и её MSVC STL совместима с этим clang по построению (те же
-    расположения, что пробует ci-run.yml для llvm-profdata), затем отдельно
-    установленный clang из PATH, чей релиз отстаёт от STL установленного
-    VS. Элементы: (из_состава_VS, путь_или_None)."""
+    библиотеку (те же корни Program Files, что пробует ci-run.yml для
+    llvm-profdata), затем отдельно установленный clang из PATH.
+    Glob по Llvm\\*\\bin вместо перечня выпусков/версий/arch-каталогов:
+    ARM64-хост, новое имя выпуска или номер VS не выпадают из поиска
+    (несовместимую версию всё равно отклоняет version-gate _clang).
+    Заявленное ограничение раскладки: VS вне обоих корней Program Files
+    не находится — такой хост громко пропускается («нет подходящего
+    clang»), а не читается как «clang не установлен»."""
     if sys.platform != "win32":
-        return [(False, shutil.which("clang"))]
-    vs = []
-    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
-    for major in ("18", "17"):
-        for edition in ("Enterprise", "Community", "Professional"):
-            path = os.path.join(pf, "Microsoft Visual Studio", major, edition,
-                                "VC", "Tools", "Llvm", "x64", "bin",
-                                "clang.exe")
-            if os.path.isfile(path):
-                vs.append(path)
-    return [(True, p) for p in vs] + [(False, shutil.which("clang"))]
+        return [shutil.which("clang")]
+    out = []
+    for root in (os.environ.get("ProgramFiles", r"C:\Program Files"),
+                 os.environ.get("ProgramFiles(x86)",
+                                r"C:\Program Files (x86)")):
+        found = glob.glob(os.path.join(root, "Microsoft Visual Studio", "*",
+                                       "*", "VC", "Tools", "Llvm", "*",
+                                       "bin", "clang.exe"))
+        out.extend(sorted(found, reverse=True))
+    out.append(shutil.which("clang"))
+    return out
 
 
 def _clang_major(path):
@@ -69,16 +74,25 @@ def _clang_major(path):
 
 
 def _clang(cxx=False):
-    """clang для AST-дампа. Для C++-фикстуры на Windows отдельно
-    установленный clang принимается только если его версия >= минимума
-    MSVC STL установленного VS, иначе STL1000 — вместо красного прогона
-    громкий пропуск."""
+    """clang для AST-дампа. Для C++-фикстуры на Windows ЛЮБОЙ кандидат —
+    из состава VS или отдельно установленный — принимается только при
+    версии >= минимума MSVC STL (_MSVC_STL_MIN_CLANG), иначе STL1000:
+    вместо красного прогона громкий пропуск. Bundled clang младшего VS
+    (например 17-го при установленной VS 18) совместим «по построению»
+    только со СВОЕЙ STL — против STL более нового VS он краснеет так же,
+    как отдельный.
+    Допущение: минимум общий для всех кандидатов — число из утверждения
+    STL установленной VS 18 (STL, против которой компилируется фикстура
+    на CI-образе); если на хосте установлен только более старый VS, его
+    STL требует меньший clang, и фикстура будет громко пропущена вместо
+    компиляции — видимая потеря покрытия, а не молчаливая подгонка
+    порога."""
     rejected = []
     unresolved = []
-    for bundled, path in _clang_candidates():
+    for path in _clang_candidates():
         if not path:
             continue
-        if sys.platform == "win32" and cxx and not bundled:
+        if sys.platform == "win32" and cxx:
             major = _clang_major(path)
             if major is None:
                 unresolved.append(path)
@@ -91,8 +105,7 @@ def _clang(cxx=False):
         reasons = rejected + ["%s (clang --version не ответил: таймаут "
                               "или ошибка запуска)" % p for p in unresolved]
         pytest.skip("нет подходящего clang для C++-фикстуры: %s — младше "
-                    "минимума MSVC STL установленного VS (clang >= %d, "
-                    "STL1000); clang из состава VS не найден или clang "
+                    "минимума MSVC STL (clang >= %d, STL1000) или clang "
                     "не ответил"
                     % (", ".join(reasons), _MSVC_STL_MIN_CLANG))
     pytest.skip("clang not in PATH")
