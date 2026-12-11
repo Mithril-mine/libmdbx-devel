@@ -1130,6 +1130,8 @@ def test_file_lock_degradation_warns(tmp_path, monkeypatch):
         "деградация должна быть заметной (warnings.warn)"
 
 
+@pytest.mark.skipif(not hasattr(os, "fork"),
+                    reason="os.fork() отсутствует на Windows")
 def test_state_merge_two_processes(tmp_path, monkeypatch):
     """Ревью https://github.com/Mithril-mine/libmdbx-devel/pull/175: merge-семантика state-файла ДВА процесса.
 
