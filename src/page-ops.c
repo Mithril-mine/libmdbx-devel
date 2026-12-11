@@ -174,6 +174,7 @@ __hot int page_touch_unmodifiable(MDBX_txn *txn, MDBX_cursor *mc, const page_t *
       return rc;
     }
 
+    /* @anchor: page-touch-unmodifiable-pnl-append */
     rc = pnl_append(&txn->wr.retired_pages, mp->pgno);
     if (unlikely(rc != MDBX_SUCCESS))
       goto fail;

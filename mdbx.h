@@ -174,6 +174,7 @@ as a duplicates or as like a multiple values corresponds to keys.
 #endif /* assert */
 
 #if defined(_WIN32) || defined(_WIN64)
+/* @anchor: mdbx-h-windows-h-include */
 #include <windows.h>
 #include <winnt.h>
 #ifndef __mode_t_defined

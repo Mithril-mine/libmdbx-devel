@@ -85,6 +85,7 @@ __cold static int lck_setup_locked(MDBX_env *env, int lck_seize_rc) {
   lck_t *lck = env->lck_mmap.lck;
   if (lck_seize_rc == MDBX_RESULT_TRUE) {
     /* If we succeed got exclusive lock, then nobody is using the lock region and we should initialize LCK-file. */
+    /* @anchor: lck-setup-locked-memset-wipe */
     memset(lck, 0, (size_t)size);
     jitter4testing(false);
     lck->magic_and_version = MDBX_LOCK_MAGIC;
@@ -128,6 +129,7 @@ __cold static int lck_setup_locked(MDBX_env *env, int lck_seize_rc) {
   return lck_seize_rc;
 }
 
+/* @anchor: lck-setup-entry-conditions */
 __cold int lck_setup(MDBX_env *env, mdbx_mode_t mode) {
   eASSERT0(env, env->lazy_fd != INVALID_HANDLE_VALUE);
   eASSERT0(env, env->lck_mmap.fd == INVALID_HANDLE_VALUE);
@@ -163,15 +165,18 @@ __cold int lck_setup(MDBX_env *env, mdbx_mode_t mode) {
   MPROBE_FAULT(lck_setup_eacces, err);
   if (err != MDBX_SUCCESS) {
     switch (err) {
+    /* @anchor: lck-setup-eaccess-exclusive-branch */
     case MDBX_EACCESS:
     case MDBX_EPERM:
       if (F_ISSET(env->flags, MDBX_RDONLY | MDBX_EXCLUSIVE))
         break;
       __fallthrough /* fall through */;
+    /* @anchor: lck-setup-rofs-verdict */
     case MDBX_ENOFILE:
     case MDBX_EROFS:
       if (env->flags & MDBX_RDONLY) {
         /* ENSURE the file system is read-only */
+        /* @anchor: lck-setup-rofs-check-call */
         int err_rofs = osal_check_fs_rdonly(env->lazy_fd, env->pathname.lck, err);
         if (err_rofs == MDBX_SUCCESS ||
             /* ignore ERROR_NOT_SUPPORTED for exclusive mode */
@@ -181,18 +186,21 @@ __cold int lck_setup(MDBX_env *env, mdbx_mode_t mode) {
           err = err_rofs;
       }
       __fallthrough /* fall through */;
+    /* @anchor: lck-setup-clean-failure-default */
     default:
       ERROR("unable to open lck-file %" MDBX_PRIsPATH ", env-flags 0x%X, err %d", env->pathname.lck, env->flags, err);
       return err;
     }
 
     /* LY: without-lck mode (e.g. exclusive or on read-only filesystem) */
+    /* @anchor: lck-setup-without-lck-entry */
     env->lck_mmap.fd = INVALID_HANDLE_VALUE;
     /* and there is nothing to match the neighbors by */
     env->lck_fileid.a = env->lck_fileid.b = 0;
     NOTICE("continue %" MDBX_PRIsPATH " within without-lck mode, env-flags 0x%X, lck-error %d", env->pathname.dxb,
            env->flags, err);
   } else {
+    /* @anchor: lck-setup-locked-normal-path */
     bool should_check_neighbors = IS_WINDOWS;
     const osal_fileid_t previous = env->lck_fileid;
     err = osal_fileid_by_fd(lck_fd, &env->lck_fileid);
@@ -204,6 +212,7 @@ __cold int lck_setup(MDBX_env *env, mdbx_mode_t mode) {
      * (a concurrent rename/replace could swap the file in-between), and publish the fileid
      * before the descriptor, separated by the producer fence: any opener that sees the descriptor
      * will see the matching fileid after the acquire barrier in the neighbors-check. */
+    /* @anchor: lck-fileid-reverify-posix-only */
     if (osal_fileid_is_set(&previous) && !IS_WINDOWS && !osal_fileid_eq(&env->lck_fileid, &previous)) {
       WARNING("%s", "the lck-file has been replaced after its identity was captured, using the opened one");
       should_check_neighbors = true;

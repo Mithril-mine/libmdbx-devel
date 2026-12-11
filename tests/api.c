@@ -330,7 +330,7 @@ int tst_cursor_put_stub(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, un
   assert(tst_txn && mc->txn == tst_txn);
   assert(flags == MDBX_RESERVE && key->iov_len == sizeof(uint64_t));
   if (tst_put_counter == tst_grow_at_put && tst_grow_amount) {
-    /* the engine's frozen-page CoW: pnl_append tail-appends (page-ops.c:177);
+    /* the engine's frozen-page CoW: pnl_append tail-appends (`@anchor:page-touch-unmodifiable-pnl-append`);
      * the crafted pnl has alloclen headroom, so no realloc happens */
     for (unsigned i = 0; i < tst_grow_amount; ++i) {
       const int rc = pnl_append(&tst_txn->wr.retired_pages, (uint32_t)(tst_appended_hi - i));

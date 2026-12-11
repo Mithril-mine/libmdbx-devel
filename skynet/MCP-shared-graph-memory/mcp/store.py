@@ -915,7 +915,7 @@ class Store:
         # под ОДНИМ И КОРОТКИМ _file_lock; сама ГБ-копия — ВНЕ лока.
         # Раунд-3 Q6 держал flock на весь AUTO-блок, включая backup()
         # (copy2pathname COMPACT ~ГБ) и _prune_auto — before_call (hook
-        # ПЕРЕД каждым tool-call, store.py:590) блокировал весь рой на
+        # ПЕРЕД каждым tool-call) блокировал весь рой на
         # время копии; на Windows msvcrt через ~10с бросал OSError → у
         # здоровых агентов ложная «деградация лока» (R2-notice).
         # Claim: решаем + бронируем (last_auto=now) атомарно под локом →

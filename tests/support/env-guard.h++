@@ -36,7 +36,7 @@
 
 #ifdef _WIN32
 /* Windows-header hygiene, the same set test-env.h++ uses before <windows.h>:
- * mdbx.h pulls <windows.h> on Windows (mdbx.h:177) and without NOMINMAX its
+ * mdbx.h pulls <windows.h> on Windows (mdbx.h `@anchor:mdbx-h-windows-h-include`) and without NOMINMAX its
  * min/max macros break the mdbx++ headers parsed right after us (the
  * env-guard include often precedes "mdbx.h++" in the test). When this header
  * is included after <windows.h> was pulled without the hygiene (e.g. by
