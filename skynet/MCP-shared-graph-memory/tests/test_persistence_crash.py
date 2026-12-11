@@ -117,7 +117,7 @@ def _writer_script(dir=None):
     import tempfile
     d = str(dir) if dir is not None else tempfile.mkdtemp(prefix="persist-writer-")
     path = os.path.join(d, "writer.py")
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(WRITER_TEMPLATE.format(moddir=MODULE_DIR))
     return path
 
@@ -349,7 +349,7 @@ def test_server_main_sigterm_flushes(tmp_path):
         main([])
         """.format(moddir=MODULE_DIR, db=db))
     spath = tmp_path / "server_script.py"
-    spath.write_text(script)
+    spath.write_text(script, encoding="utf-8")
     p = sp.Popen([sys.executable, str(spath)],
                  stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE)
     try:

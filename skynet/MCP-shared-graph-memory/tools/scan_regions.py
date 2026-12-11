@@ -197,7 +197,7 @@ def build_regions(files) -> list:
     """Строит дерево регионов для списка файлов."""
     out = []
     for path in files:
-        with open(path, errors="replace") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
         rb = RegionBuilder(path)
         out.extend(rb.parse(lines))
@@ -212,7 +212,7 @@ def collect_source_files(include_tests=False):
     files = []
     alloy = os.path.join(SRC_DIR, "alloy.c")
     if os.path.exists(alloy):
-        with open(alloy) as fh:
+        with open(alloy, encoding="utf-8") as fh:
             alloy_src = fh.read()
         for m in re.finditer(r'#include "([^"]+)"', alloy_src):
             files.append(os.path.join(SRC_DIR, m.group(1)))
@@ -299,10 +299,10 @@ def main():
 
     artifact = {}
     if os.path.exists(args.out):
-        with open(args.out) as f:
+        with open(args.out, encoding="utf-8") as f:
             artifact = json.load(f)
     artifact["regions"] = regions
-    with open(args.out, "w") as f:
+    with open(args.out, "w", encoding="utf-8") as f:
         json.dump(artifact, f, ensure_ascii=False, indent=1)
     print("regions: %d -> %s" % (len(regions), args.out))
 

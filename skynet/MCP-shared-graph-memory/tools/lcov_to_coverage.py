@@ -40,7 +40,7 @@ def parse_lcov(info_path: str) -> dict:
     files = {}
     cur = None
     covered = None
-    with open(info_path, errors="replace") as fh:
+    with open(info_path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             line = line.rstrip("\n")
             m = _SF_RE.match(line)
@@ -88,7 +88,7 @@ def main():
     if not os.path.exists(args.map):
         print("map not found: %s" % args.map, file=sys.stderr)
         return 2
-    with open(args.map) as fh:
+    with open(args.map, encoding="utf-8") as fh:
         symbols = json.load(fh).get("symbols", {})
     hits, blocks = symbol_hits(files, symbols)
     print("coverage: %d symbols hit, %d block-records" % (len(hits),

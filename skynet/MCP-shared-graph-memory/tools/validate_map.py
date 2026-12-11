@@ -97,7 +97,7 @@ def main():
     if args.tus == "full":
         # Диагностический режим: те же счётчики по ядру, что раньше
         # сверялись с golden. Зависят от объёма ядра, поэтому сверок нет.
-        with open(args.cc) as fh:
+        with open(args.cc, encoding="utf-8") as fh:
             cc = json.load(fh)
         tus = s.select_tus(cc)
         cfg = s.ScanConfig()
@@ -135,7 +135,7 @@ def main():
             got["regions"] = None
         if args.map:
             try:
-                with open(args.map) as f:
+                with open(args.map, encoding="utf-8") as f:
                     json.load(f)
                 print("map artifact readable: %s" % args.map)
             except OSError as e:
