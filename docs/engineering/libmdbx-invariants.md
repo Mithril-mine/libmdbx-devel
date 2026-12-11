@@ -161,7 +161,7 @@ S2/S3/S4/S6/S7/S11/S14 (B+tree↔CoW↔GC↔Txn↔Cursor↔Overflow↔WAF) —
 | Two-phase-reader-safety | Читатель через `meta_snap()` (двойное чтение a/b + acq/rel) видит цельную старую или новую мету при всех трёх транспортах записи; false-valid требует `new ≡ old (mod 2³²)` — невозможно при +1/+2 инкрементах |
 | L6 | Протокол `meta_update_begin/end`: `txnid_b←0` → `txnid_a←txnid` → `txnid_b←txnid`; bootid пишется до release-store `txnid_b` |
 | meta-validate-branches | Все 14 reject/skip-ветвей `meta_validate()` полны; цепочка коррекций геометрии сохраняет `lower ≤ upper`, `fua ≤ now ≤ upper`; эквивалентности height/root/leaf/branch (issue [#454](https://github.com/Mithril-mine/libmdbx-devel/issues/454)) полны |
-| sync-locked-exit-map | Каждый отказ `dxb_sync_locked()` ставит ENV_FATAL_ERROR **кроме** discard-scan madvise early-return (dxb.c:959, задокументированное исключение) |
+| sync-locked-exit-map | Каждый отказ `dxb_sync_locked()` ставит ENV_FATAL_ERROR **кроме** игнорируемого discard-scan madvise EINVAL (`dxb.c` `@anchor:dxb-sync-locked-madvise-einval-ignore`, задокументированное исключение) |
 | shrink-two-phase | `dxb_shrink_bottom ≥ largest ≥ fua` — shrink никогда не режет живые данные; нулевой сентинелл коллизионно-свободен |
 | fetch-head-protocol | Цикл coherency [#269](https://github.com/Mithril-mine/libmdbx/issues/269): validate-after-read корректен; bailout 100 мс (6553 × 16.16) |
 | troika-tie-rule | Полный tie тройки ⇒ старший индекс; tie-состояния = clashed (недостижимы при `meta_eq_mask == 0`) |
@@ -185,7 +185,7 @@ S2/S3/S4/S6/S7/S11/S14 (B+tree↔CoW↔GC↔Txn↔Cursor↔Overflow↔WAF) —
 | ID | Инвариант |
 |----|-----------|
 | L7 | Зоны Z0–Z3 младшего байта flags: fastpath/slowpath одним сравнением; знак combo_state ⇔ poor/pointed (STATIC_ASSERT) |
-| PAIR-N4 | Вложенный курсор всегда имеет `subcur == nullptr`; гейт `!m3->subcur` в cursor-mut.c:1148 несущий |
+| PAIR-N4 | Вложенный курсор всегда имеет `subcur == nullptr`; гейт `!m3->subcur` в `cursor-mut.c` `@anchor:cursor-del-subcur-gate` несущий |
 | PAIR-N5 | `F_ISSET` — ALL-bits: advance-ветка `cursor_del` недостижима для не-filled outer-состояний |
 | INV-CC4/CC5 | Каждая явная регистрация временного курсора в `txn->cursors[dbi]` обязана париться на каждом выходе (23 сайта проверены; единственное нарушение — cursor-put-current-dangling-registration, исправлен) |
 | INV-CB1..CB6 | Границы роста sub-page (subpage_limit ≤ leaf_nodemax−NODESIZE); dupfix size bound; «отравленный» txn содержит курсоры; clc pin discipline; двойная кодировка past-end; full-collapse навигация |
@@ -233,7 +233,7 @@ S2/S3/S4/S6/S7/S11/S14 (B+tree↔CoW↔GC↔Txn↔Cursor↔Overflow↔WAF) —
 | INV-CXX1..CXX3 | managed-обёртки C++: матрица null-on-death/keep-on-mismatch на всех выходах; ctor exception safety делегированием; пользовательские исключения пересекают C-границу только через exception_thunk |
 | LEM-V9-CACHE-SEQLOCK | MT-публикация get-cached — корректный seqlock (poison → поля → publish) |
 | LEM-V9-VSIZE-CAP | `valsize_max ≤ 0x7FF00000` — валидирует `(int)`-геттеры лимитов и uint32-хранение длины кэша |
-| L8 | Отказ `dxb_sync_locked()` ⇒ ENV_FATAL_ERROR (исключение — madvise discard early-return, dxb.c:959) |
+| L8 | Отказ `dxb_sync_locked()` ⇒ ENV_FATAL_ERROR (исключение — игнорируемый madvise discard EINVAL, `dxb.c` `@anchor:dxb-sync-locked-madvise-einval-ignore`) |
 
 ### 7.8 Производительность (проверено оптимальным; негативные результаты — тоже результат)
 

@@ -915,6 +915,7 @@ __cold static int copy2pathname(MDBX_txn *txn, const pathchar_t *dest_path, MDBX
 
   /* A lock conflict means that another process (e.g. a concurrent copy) owns
    * the file, even if this call has just created it. */
+  /* @anchor: api-copy-locked-by-other-branch */
   const bool locked_by_other = osal_is_sharing_violation_error(rc);
 #endif /* Windows / POSIX */
 

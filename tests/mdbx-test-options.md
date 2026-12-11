@@ -20,10 +20,11 @@ mdbx_test --nops=1K --prng-seed=42 --mode=+nosync-safe --hill
 
 - `prng_seed` is stored in `config.params.prng_seed`
   (`config.c++`), and `prng_seed()` seeds the global PRNG state
-  (`utils.c++:145`).
+  (`tests/framework/utils.c++`, `prng_seed()`).
 - For every table/actor space, the per-space seed is derived deterministically:
-  `params.prng_seed += bleach64(space_id)` (`cases.c++:93`). So a fixed base
-  seed yields the **same per-actor operation sequence** across runs.
+  `params.prng_seed += unsigned(bleach64(space_id));`
+  (`tests/framework/cases.c++` `@anchor:cases-per-space-seed-derive`). So a fixed
+  base seed yields the **same per-actor operation sequence** across runs.
 - In **single-process** actor runs (`--hill`, `--nested`, `--ttl`, ...) the whole
   log is reproducible. In the multi-process `basic` case the per-actor sequences
   are still deterministic, but the interleaving of concurrent children is not
@@ -72,7 +73,7 @@ The long-term direction is to **gradually lower the level of nondeterminism**:
 ## Termination control
 
 Termination is decided per actor in `testcase::should_continue()`
-(`test.c++:576`):
+(`tests/framework/test.c++`, `testcase::should_continue()`):
 
 - `--duration=N[s|m|h|d]` — stop after N seconds of wall time (default `0` = off).
 - `--nops=N[K|M|G|T]` — stop after the actor completed N operations

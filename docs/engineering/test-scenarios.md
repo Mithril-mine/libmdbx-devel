@@ -639,7 +639,7 @@ txn-lifecycle-stress-gh0011; нет прямых сценариев LRU/прио
 ## 3.6. Партия 3: CRUD и курсоры
 
 > База для SC-27/SC-32 — таблица «Quick Reference» семантики put/del в `mdbx.h`
-> (строки ~100–150): матрицу нужно превратить в табличный тест, а не в набор «случайных» кейсов.
+> (док-таблица Quick Reference в `mdbx.h`): матрицу нужно превратить в табличный тест, а не в набор «случайных» кейсов.
 
 ### SC-27. Семантика put/del по матрице (single vs multi-value)
 
@@ -1283,7 +1283,7 @@ rthc-lckless-dtor-gh0016.
 
 **Пробники:**
 - `tree_search`/`search`, `node_search`, `page_get_by_index` (переходы по уровням);
-- mprobe `MPROBE_WATCH(cursor_tree_search)` (src/tree-search.c:29).
+- mprobe `MPROBE_WATCH(cursor_tree_search)` (`src/tree-search.c` `@anchor:cursor-tree-search-mprobe-watch`).
 
 **Speed:** unit. **Sync:** nosync-safe. **Диск:** /dev/shm.
 
@@ -1306,7 +1306,7 @@ rthc-lckless-dtor-gh0016.
 отсутствующих.
 
 **Пробники:** `cmp_dups`, `node_search` (dup-итератор); mprobes
-`cursor_multiple_*` (src/cursor.c:2275-2325), `cursor_tree_search`.
+`cursor_multiple_*` (`src/cursor-seek.c`, `src/cursor-mut.c`; `@anchor:cursor-multiple-mprobe-watch`), `cursor_tree_search`.
 
 > Замечание (найдено при реализации SC-61/62): повторное открытие
 > DUPSORT-таблицы в read-транзакции через `txn.open_map("name")` БЕЗ

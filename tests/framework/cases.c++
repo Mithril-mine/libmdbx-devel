@@ -83,6 +83,7 @@ void configure_actor(unsigned &last_space_id, const actor_testcase testcase, con
   log_trace("configure_actor: space %lu for %s", space_id, testcase2str(testcase));
   global::actors.emplace_back(actor_config(testcase, params, unsigned(space_id), wait4id));
   global::databases.insert(params.pathname_db);
+  /* @anchor: cases-per-space-seed-derive */
   params.prng_seed += unsigned(bleach64(space_id));
 }
 

@@ -1019,6 +1019,7 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
 #endif
           if (unlikely(MDBX_IS_ERROR(err))) {
             const uint32_t mlocks_after = atomic_load32(&env->lck->mlcnt[0], mo_Relaxed);
+            /* @anchor: dxb-sync-locked-madvise-einval-ignore */
             if (err == MDBX_EINVAL) {
               const int severity = (mlocks_after - munlocks_before) ? MDBX_LOG_NOTICE : MDBX_LOG_WARN;
               if (LOG_ENABLED(severity))

@@ -221,6 +221,7 @@ typedef mode_t mdbx_mode_t;
 #pragma warning(pop)
 #endif
 
+/* @anchor: mdbx-h-amalgamated-source-flip */
 #define MDBX_AMALGAMATED_SOURCE 1
 // > dist-cutoff-begin
 #undef MDBX_AMALGAMATED_SOURCE

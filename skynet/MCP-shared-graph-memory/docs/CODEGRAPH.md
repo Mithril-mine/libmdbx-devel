@@ -385,8 +385,9 @@ POSIX-ветки `#if`.
 
 - `-include errno.h` в win32-скане — **костыль, запрещён**: он маскировал
   реальную хрупкость кода (POSIX-коды вне `#if`), а не исправлял её.
-  Корень был в `api-copy.c:846` (`locked_by_other = rc == EWOULDBLOCK ||
-  rc == EAGAIN` вне `#if IS_WINDOWS`, добавлено [#112](https://github.com/Mithril-mine/libmdbx-devel/issues/112)): clang-mingw честно
+  Корень был в `api-copy.c` `@anchor:api-copy-locked-by-other-branch`
+  (`const bool locked_by_other = osal_is_sharing_violation_error(rc);` вне
+  `#if IS_WINDOWS`, добавлено [#112](https://github.com/Mithril-mine/libmdbx-devel/issues/112)): clang-mingw честно
   падал (`EWOULDBLOCK` undeclared), mingw-gcc/MSVC проходили лишь из-за
   транзитивного `<errno.h>`. Исправлено в ядре (`cc98781e`): строка
   перенесена в POSIX-ветку, Windows получил `locked_by_other = false`.

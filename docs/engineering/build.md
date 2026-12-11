@@ -53,7 +53,7 @@ Anything else → `FATAL_ERROR "The set of libmdbx source code files is incomple
 | `MDBX_BUILD_EXAMPLES` | `${MDBX_AMALGAMATED_SOURCE}` | Build the examples with the tests: ON in the amalgamated sources (the dist gate runs them as an extra control level), OFF for the development builds by default |
 | `MDBX_BUILD_CXX` | ON if C++11+ | Build C++ API |
 | `MDBX_BUILD_TOOLS` | ON (OFF on iOS) | Build `mdbx_chk/copy/drop/dump/load/stat/defrag` |
-| `MDBX_BUILD_SHARED_LIBRARY` | platform | Shared vs static; `mdbx-static` naming logic (~line 1234) |
+| `MDBX_BUILD_SHARED_LIBRARY` | platform | Shared vs static; `mdbx-static` naming logic (`@anchor:cmake-mdbx-static-output-name`) |
 | `MDBX_MANAGE_BUILD_FLAGS` | per mode | libmdbx manages its own flags |
 | `MDBX_WITHOUT_MSVC_CRT` | OFF | No MSVC CRT dependency |
 | `MDBX_CHECKING` | 2 (DEBUG) / 0 else | Internal checking level (-1..3); gates `CHECKS0/1/2` |
@@ -409,8 +409,8 @@ markers** or by simply not being listed in `DIST_SRC`/`DIST_EXTRA`.
 ### 7.1 The `dist-cutoff` markers
 
 Regions between `dist-cutoff-begin` and `dist-cutoff-end` are **deleted** when the file is
-refined for `dist/`. Four comment syntaxes are recognized (see `dist-extra-rule`, GNUmakefile
-lines ~930-934):
+refined for `dist/`. Four comment syntaxes are recognized (see the `dist-extra-rule`
+target of `GNUmakefile`):
 
 | Syntax | Used in |
 | --- | --- |
@@ -419,7 +419,7 @@ lines ~930-934):
 | `/* > dist-cutoff-begin */` … `/* < dist-cutoff-end */` | block comments (covered for future use) |
 | `<!-- dist-cutoff-begin -->` … `<!-- dist-cutoff-end -->` | HTML/XML comments: `README.md` (dev-only banner, stochastic-test notes) |
 
-Concrete examples found by scan: `README.md` (dev banner lines 1-8, stochastic notes),
+Concrete examples found by scan: `README.md` (dev banner inside `<!-- dist-cutoff-begin -->`…`<!-- dist-cutoff-end -->`, stochastic notes),
 `GNUmakefile` (help text for dev-only targets, amalgamated-vs-dev conditional branches,
 `TEST_TARGETS`/`build-stochastic`, ALLOY/dist rules), `CMakeLists.txt` (the whole
 development-layout `elseif` branch, tests/examples wiring, `MDBX_ALLOY_BUILD` block),
@@ -467,7 +467,7 @@ sources inlined into `mdbx_<tool>.c`, internal docs (`docs/engineering/`, `docs/
 the shipped `en/`+`ru/`), `.github/`, `.sourcecraft/`, `.codeassistant/`, `skynet/`.
 `mdbx.h` is generated via `dist-extra-rule` (cutoff removal) — **note**: the dev
 `mdbx.h` must stay valid after cutoff deletion, and the `MDBX_AMALGAMATED_SOURCE` value flips
-from 0 to 1 in the shipped copy (lines 196-201 of `mdbx.h`).
+from 0 to 1 in the shipped copy (`mdbx.h` `@anchor:mdbx-h-amalgamated-source-flip`).
 
 ### 7.4 The alloy mechanism
 

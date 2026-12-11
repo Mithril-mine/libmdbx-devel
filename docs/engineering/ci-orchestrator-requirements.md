@@ -20,7 +20,7 @@ exactly one gate. *(orchestrate.py docstring; ci-dispatch.yml header)*
 ORCH-2. **Sole ownership of cancellation.** The orchestrator is the only component that
 cancels runs; ci-dispatch deliberately has no native `concurrency` group, because a
 native cancel-in-progress group would blindly cancel queued/just-started runs on every
-event — including runs the orchestrator intended to keep or skip. *(ci-dispatch.yml:23–26;
+event — including runs the orchestrator intended to keep or skip. *(`ci-dispatch.yml`, the `# No native concurrency group` comment above `permissions:`;
 workflows.md §4a; testing-infra-v3.md §1)*
 
 ORCH-3. **Change addressing.** "Do not run what has not changed": the changed-path set

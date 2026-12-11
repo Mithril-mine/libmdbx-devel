@@ -1145,6 +1145,7 @@ del_key:
       if (unlikely(rc != MDBX_SUCCESS))
         goto fail;
     }
+    /* @anchor: cursor-del-subcur-gate */
     if (!m3->subcur)
       continue;
     if (!is_filled(m3)) {
