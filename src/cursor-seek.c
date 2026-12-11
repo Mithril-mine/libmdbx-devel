@@ -92,6 +92,7 @@ __hot csr_t cursor_seek(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, MDBX_cur
 
       /* Если в стеке курсора есть страницы справа, то продолжим искать там. */
       cASSERT0(mc, mc->tree->height > mc->top);
+      /* @anchor: cursor-seek-eof-right-edge */
       for (intptr_t i = 0; i < mc->top; i++)
         if ((size_t)mc->ki[i] + 1 < page_numkeys(mc->pg[i]))
           goto continue_other_pages;
@@ -147,6 +148,7 @@ search_node:
     if (op < MDBX_SET_RANGE)
       goto target_not_found;
 
+    /* @anchor: cursor-seek-inexact-leaf-sibling */
     if (node == nullptr) {
       DEBUG("%s", "===> inexact leaf not found, goto sibling");
       ret.err = cursor_sibling_right(mc);
@@ -162,6 +164,7 @@ search_node:
 got_node:
   cASSERT0(mc, is_pointed(mc) && !inner_pointed(mc));
   cASSERT0(mc, mc->ki[mc->top] < page_numkeys(mc->pg[mc->top]));
+  /* @anchor: cursor-seek-leaf-type-check */
   if (!MDBX_DISABLE_VALIDATION && unlikely(!check_leaf_type(mc, mp))) {
     ERROR("unexpected leaf-page #%" PRIaPGNO " type 0x%x seen by cursor", mp->pgno, mp->flags);
     ret.err = MDBX_CORRUPTED;
@@ -216,8 +219,10 @@ got_node:
       if (op == MDBX_GET_BOTH && !ret.exact)
         goto target_not_found;
     }
+    /* @anchor: cursor-seek-dupsort-range-leg */
   } else if (likely(data)) {
     if (op <= MDBX_GET_BOTH_RANGE) {
+      /* @anchor: cursor-seek-dupsort-badvalsize */
       if (unlikely(data->iov_len < mc->clc->v.lmin || data->iov_len > mc->clc->v.lmax)) {
         ret.err = MDBX_BAD_VALSIZE;
         return ret;
@@ -284,6 +289,7 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
     if (unlikely(!is_filled(mc))) {
       if (is_hollow(mc))
         return MDBX_ENODATA;
+      /* @anchor: cursor-ops-ki-numkeys-notfound */
       if (mc->ki[mc->top] >= page_numkeys(mc->pg[mc->top]))
         return MDBX_NOTFOUND;
     }
@@ -297,11 +303,13 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
        * mark implies the eof state, i.e. the inner is not filled */
       return outer_next(mc, key, data, MDBX_NEXT);
     else {
+      /* @anchor: cursor-ops-get-current-node-read */
       const page_t *mp = mc->pg[mc->top];
       const node_t *node = page_node(mp, mc->ki[mc->top]);
       get_key_optional(node, key);
       if (!data)
         return MDBX_SUCCESS;
+      /* @anchor: cursor-ops-nodup-descend-subcur */
       if (node_flags(node) & N_DUP) {
         if (!MDBX_DISABLE_VALIDATION && unlikely(!mc->subcur))
           return unexpected_dupsort(mc);
@@ -326,6 +334,7 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
 
   case MDBX_GET_BOTH:
   case MDBX_GET_BOTH_RANGE:
+    /* @anchor: cursor-ops-multival-args-checks */
     if (unlikely(data == nullptr))
       return MDBX_EINVAL;
     if (unlikely(mc->subcur == nullptr))
@@ -431,6 +440,7 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
   case MDBX_NEXT:
   case MDBX_NEXT_NODUP:
     rc = outer_next(mc, key, data, op);
+    /* @anchor: cursor-seek-eof-hard-downgrade */
     if (unlikely(rc != MDBX_SUCCESS)) {
       /* The z_eof_hard downgrade is required only on an unsuccess path:
        * after a success be_filled() has already reset the flags, so the
@@ -504,6 +514,7 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
       }
       if (rc == MDBX_SUCCESS && !csr.exact)
         rc = MDBX_RESULT_TRUE;
+      /* @anchor: cursor-ops-upperbound-fixups */
       if (unlikely(op == MDBX_SET_UPPERBOUND)) {
         /* minor fixups for MDBX_SET_UPPERBOUND */
         if (rc == MDBX_RESULT_TRUE)
@@ -531,10 +542,13 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
         cASSERT0(mc, csr.err == MDBX_SUCCESS);
         if (op == MDBX_TO_KEY_LESSER_THAN)
           rc = outer_prev(mc, key, data, MDBX_PREV_NODUP);
+        /* @anchor: cursor-ops-to-key-greater-raw-next */
         else if (op == MDBX_TO_KEY_GREATER_THAN)
           rc = outer_next(mc, key, data, MDBX_NEXT_NODUP);
+        /* @anchor: cursor-ops-nodup-outer-steps */
       } else if (op < MDBX_TO_KEY_EQUAL && (rc == MDBX_NOTFOUND || rc == MDBX_SUCCESS))
         rc = outer_prev(mc, key, data, MDBX_PREV_NODUP);
+      /* @anchor: cursor-ops-to-key-equal-notfound */
       else if (op == MDBX_TO_KEY_EQUAL && rc == MDBX_SUCCESS)
         rc = MDBX_NOTFOUND;
     }
@@ -556,6 +570,7 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
       if (rc == MDBX_SUCCESS) {
         cASSERT0(mc, csr.exact);
         if (inner_pointed(mc)) {
+          /* @anchor: cursor-ops-inner-dupsort-seek */
           MDBX_cursor *const mx = &mc->subcur->cursor;
           csr = cursor_seek(mx, &save_data, nullptr, MDBX_SET_RANGE);
           rc = csr.err;
@@ -646,6 +661,7 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
             rc = outer_prev(mc, key, data, MDBX_PREV);
           else if (op == MDBX_TO_PAIR_EQUAL && rc == MDBX_SUCCESS)
             rc = MDBX_NOTFOUND;
+          /* @anchor: cursor-ops-pair-greater-outer-next */
           else if (op > MDBX_TO_PAIR_EQUAL && rc == MDBX_NOTFOUND)
             rc = outer_next(mc, key, data, MDBX_NEXT);
           if (op == MDBX_TO_PAIR_EQUAL && rc == MDBX_NOTFOUND) {
@@ -692,6 +708,7 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
     }
     return rc;
 
+  /* @anchor: cursor-ops-default-unhandled */
   default:
     DEBUG("unhandled/unimplemented cursor operation %u", op);
     return MDBX_EINVAL;
@@ -876,6 +893,7 @@ int cursor_distribute(const MDBX_cursor *begin, const MDBX_cursor *end, MDBX_cur
   cursor_copy_position(begin, iter);
   size_t processed = 0;
   for (size_t i = 0; i < array_size; ++i) {
+    /* @anchor: cursor-distribute-poor-behind */
     MDBX_cursor *const mc = array[i];
     if (unlikely(processed >= amount)) {
       be_poor(mc);

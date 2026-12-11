@@ -1290,6 +1290,7 @@ int defrag_cycle(dfc_t *dfc) {
 
   ASSERT(dfc->cycle_pages_scheduled == dfc->cycle_pages_moved);
   if (dfc->cycle_pages_moved) {
+    /* @anchor: defrag-cycle-tables-poor */
     dfc->total_pages_moved += dfc->cycle_pages_moved;
     TXN_FOREACH_DBI_ALL(txn, dbi) {
       if ((txn->dbi_state[dbi] & (DBI_VALID | DBI_LINDO | DBI_STALE)) == (DBI_VALID | DBI_LINDO) &&

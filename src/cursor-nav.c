@@ -166,6 +166,7 @@ static __always_inline int cursor_step(const bool inner, const bool forward, MDB
       else
         return inner ? inner_last(mc, key) : outer_last(mc, key, data);
     }
+    /* @anchor: cursor-step-after-delete-notfound */
     mc->flags = inner ? z_inner | z_poor_mark : z_poor_mark;
     return (state & z_after_delete) ? MDBX_NOTFOUND : MDBX_ENODATA;
   }

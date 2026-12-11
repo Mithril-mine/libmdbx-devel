@@ -507,6 +507,7 @@ static __always_inline pgr_t page_get_inline(const uint16_t ILL, const MDBX_curs
       return check_page_complete(ILL, r.page, mc, front);
   }
 
+  /* @anchor: page-get-leaf-txn-error */
   txn->flags |= MDBX_TXN_ERROR;
   return r;
 }

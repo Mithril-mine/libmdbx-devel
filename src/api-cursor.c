@@ -27,6 +27,7 @@ MDBX_cursor *mdbx_cursor_create(void *context) {
 }
 
 static int cursor_rebind(MDBX_txn *txn, MDBX_cursor *mc, MDBX_dbi dbi) {
+  /* @anchor: cursor-rebind-free-dbi-eaccess */
   if (unlikely(dbi == FREE_DBI) && ((txn->flags & txn_ro_both) == 0 || txn->parent))
     return LOG_IFERR(MDBX_EACCESS);
 
@@ -37,6 +38,7 @@ static int cursor_rebind(MDBX_txn *txn, MDBX_cursor *mc, MDBX_dbi dbi) {
   if (mc->signature == cur_signature_live) {
     if (mc->txn == txn && cursor_dbi(mc) == dbi)
       return MDBX_SUCCESS;
+    /* @anchor: cursor-rebind-backup-einval */
     if (unlikely(mc->backup)) /* Cursor from parent transaction */
       return LOG_IFERR(MDBX_EINVAL);
     rc = mdbx_cursor_unbind(mc);
@@ -103,6 +105,7 @@ int mdbx_cursor_unbind(MDBX_cursor *mc) {
   if (unlikely(mc->signature != cur_signature_live))
     return (mc->signature == cur_signature_ready4dispose) ? MDBX_SUCCESS : LOG_IFERR(MDBX_EBADSIGN);
 
+  /* @anchor: api-cursor-unbind-backup-todo-einval */
   if (unlikely(mc->backup)) /* Cursor from parent transaction */
     /* TODO: реализовать при переходе на двусвязный список курсоров */
     return LOG_IFERR(MDBX_EINVAL);
@@ -467,6 +470,7 @@ __hot static int scan_continue(MDBX_cursor *mc, MDBX_predicate_func predicate, v
   case MDBX_NEXT_DUP:
   case MDBX_NEXT_NODUP:
     for (;;) {
+      /* @anchor: api-cursor-scan-predicate-return */
       rc = predicate(context, key, value, arg);
       if (rc != MDBX_RESULT_FALSE)
         return rc;
@@ -597,6 +601,7 @@ int mdbx_cursor_get_batch(MDBX_cursor *mc, size_t *count, MDBX_val *pairs, size_
     return LOG_IFERR(MDBX_EINVAL);
   }
 
+  /* @anchor: api-cursor-get-batch-eof */
   const page_t *mp = mc->pg[mc->top];
   size_t nkeys = page_numkeys(mp);
   size_t ki = mc->ki[mc->top];
@@ -681,6 +686,7 @@ MDBX_dbi mdbx_cursor_dbi(const MDBX_cursor *mc) {
 /*----------------------------------------------------------------------------*/
 
 int mdbx_cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, MDBX_put_flags_t flags) {
+  /* @anchor: api-cursor-put-args-validation */
   if (unlikely(key == nullptr || data == nullptr))
     return LOG_IFERR(MDBX_EINVAL);
 
@@ -698,6 +704,7 @@ int mdbx_cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, MDBX_p
       return LOG_IFERR(rc);
   }
 
+  /* @anchor: api-cursor-reserve-incompatible */
   if (flags & MDBX_RESERVE) {
     if (unlikely(mc->tree->flags & (MDBX_DUPSORT | MDBX_REVERSEDUP | MDBX_INTEGERDUP | MDBX_DUPFIXED)))
       return LOG_IFERR(MDBX_INCOMPATIBLE);

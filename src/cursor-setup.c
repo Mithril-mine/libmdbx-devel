@@ -254,6 +254,7 @@ MDBX_cursor *cursor_eot(MDBX_cursor *cursor, MDBX_txn *txn) {
       }
     } else {
       /* Restore from backup, i.e. rollback/abort nested txn */
+      /* @anchor: cursor-setup-nested-restore-shadow */
       *cursor = *shadow;
       cursor->signature = stage /* Promote (cur_signature_wait4eot) state to parent txn */;
       if (subcur)
@@ -533,6 +534,7 @@ int cursor_check(const MDBX_cursor *mc, int txn_bad_bits) {
   if (unlikely(mc == nullptr))
     return MDBX_EINVAL;
 
+  /* @anchor: cursor-check-signature-badsign */
   if (unlikely(mc->signature != cur_signature_live)) {
     if (mc->signature != cur_signature_ready4dispose)
       return MDBX_EBADSIGN;
