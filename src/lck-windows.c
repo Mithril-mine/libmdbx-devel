@@ -631,6 +631,14 @@ int lck_init(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_
   return rc;
 }
 
+/* There are no classic per-process locks on Windows: the file locks are bound
+ * to the file handle, so a descriptor close drops nothing of the sibling's
+ * locks and there is nothing to restore. */
+int lck_sibling_restore(MDBX_env *sibling) {
+  (void)sibling;
+  return MDBX_SUCCESS;
+}
+
 int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t current_pid) {
   (void)current_pid;
   /* LY: should unmap before releasing the locks to avoid race condition and
