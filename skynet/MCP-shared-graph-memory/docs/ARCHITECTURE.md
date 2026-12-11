@@ -189,10 +189,10 @@ endif()
 
 | Тир | Имя | Создаёт | Тип | Судьба |
 |---|---|---|---|---|
-| LIFELINE | `current.mdbx` | старт (инвариант `st_nlink ≥ 2`) | жёсткая ссылка (0 места) | никогда не удаляется |
-| EMERGENCY | `snapshot_YYMMDD_HHMMSS_txnidN.db` | детекция удаления файла БД | жёсткая ссылка | никогда автоматически |
-| AUTO | `auto-YYYYMMDD-HHMMSS_txnidN.mdbx` | тихий интервал | реальная копия (`txn_copy2pathname`) | ротация с подтверждением |
-| PIN | `pin-YYYYMMDD-HHMMSS_txnidN.mdbx` | `db_backup` / PROMPT с запросом | реальная копия | никогда не ротируется (закреплённая точка сохранения) |
+| LIFELINE | `current.mdbx` | старт (не-Windows; инвариант `st_nlink ≥ 2`) | жёсткая ссылка (0 места) | никогда не удаляется |
+| EMERGENCY | `snapshot_YYMMDD_HHMMSS_txnidN.db` | детекция удаления файла БД (не-Windows) | жёсткая ссылка | никогда автоматически |
+| AUTO | `auto-YYYYMMDD-HHMMSS_txnidN.mdbx` | тихий интервал (не-Windows) | реальная копия (`txn_copy2pathname`) | ротация с подтверждением |
+| PIN | `pin-YYYYMMDD-HHMMSS_txnidN.mdbx` | `db_backup` / PROMPT с запросом (интервал — не-Windows) | реальная копия | никогда не ротируется (закреплённая точка сохранения) |
 | EXPORT | путь по `dest` (ВНЕ backup_dir) | `db_export` | реальная копия | судьбу решает владелец пути; НЕ учитывается в лимите и tiers |
 
 #### Детекция удаления (не-Windows)
@@ -209,10 +209,14 @@ endif()
 
 #### Интервалы и ротация
 
-- `…_AUTO_BACKUP_SECONDS` (0=выкл): тихо создаёт AUTO-копию на вызове
-  инструмента (синхронно, тестируемо); таймеры в `.backup-state.json`.
-- `…_PROMPT_BACKUP_SECONDS` (0=выкл): выставляет pending → notice «спросите
-  пользователя» → `db_backup` (сделать PIN-точку) / `db_backup skip=true`.
+- **Windows**: оба таймера отключены (`Store.maybe_run_auto_backup`
+  выходит рано при `os.name == "nt"`) — копии только ручные
+  (`db_backup`/`db_export`).
+- `…_AUTO_BACKUP_SECONDS` (0=выкл, не-Windows): тихо создаёт AUTO-копию
+  на вызове инструмента (синхронно, тестируемо); таймеры в `.backup-state.json`.
+- `…_PROMPT_BACKUP_SECONDS` (0=выкл, не-Windows): выставляет pending →
+  notice «спросите пользователя» → `db_backup` (сделать PIN-точку) /
+  `db_backup skip=true`.
 - Кап объёма `…_BACKUP_MAX_MB` (512): при превышении AUTO пропускается +
   notice + ПЕРСИСТЕНТНЫЙ флаг `auto_skipped_limit` в state-файле (виден
   рою). Флаг отражает СОСТОЯНИЕ лимита: снимается успешным auto-бэкапом

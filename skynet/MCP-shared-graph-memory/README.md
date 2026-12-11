@@ -101,8 +101,8 @@ python3 -m mcp.cli --path ~/mem.mdbx gc --dry-run # тиринг hot/warm/cold
 | `SHARED_GRAPH_MEMORY_READONLY` | `1` — старт read-only | `1` |
 | `SHARED_GRAPH_MEMORY_TOOL_PROFILE` | профиль инструментов: имя из `mcp/profiles/` или путь к файлу | пусто (все инструменты) |
 | `SHARED_GRAPH_MEMORY_BACKUP_DIR` | каталог бэкапов (та же ФС!) | `<каталог БД>/backups` |
-| `SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS` | тихий интервал бэкапа | `0` (выкл) |
-| `SHARED_GRAPH_MEMORY_PROMPT_BACKUP_SECONDS` | интервал бэкапа с запросом | `0` (выкл) |
+| `SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS` | тихий интервал бэкапа (не-Windows) | `0` (выкл) |
+| `SHARED_GRAPH_MEMORY_PROMPT_BACKUP_SECONDS` | интервал бэкапа с запросом (не-Windows) | `0` (выкл) |
 | `SHARED_GRAPH_MEMORY_BACKUP_KEEP` | ротация AUTO-копий | `7` |
 | `SHARED_GRAPH_MEMORY_BACKUP_MAX_MB` | кап объёма каталога бэкапов | `512` |
 
@@ -112,17 +112,17 @@ python3 -m mcp.cli --path ~/mem.mdbx gc --dry-run # тиринг hot/warm/cold
 
 | Тир | Имя | Создаёт | Удаление |
 |---|---|---|---|
-| LIFELINE | `current.mdbx` | старт сервера (жёсткая ссылка, инвариант `st_nlink≥2`) | никогда автоматически |
-| EMERGENCY | `snapshot_YYMMDD_HHMMSS_txnidN.db` | детекция удаления файла БД (жёсткая ссылка) | никогда автоматически |
-| AUTO | `auto-YYYYMMDD-HHMMSS_txnidN.mdbx` | тихий интервал (`…_AUTO_BACKUP_SECONDS`) | ротация (`…_BACKUP_KEEP`) с подтверждением |
-| PIN | `pin-YYYYMMDD-HHMMSS_txnidN.mdbx` | `db_backup` / PROMPT-интервал с запросом | никогда автоматически (закреплённая точка сохранения) |
+| LIFELINE | `current.mdbx` | старт сервера (не-Windows; жёсткая ссылка, инвариант `st_nlink≥2`) | никогда автоматически |
+| EMERGENCY | `snapshot_YYMMDD_HHMMSS_txnidN.db` | детекция удаления файла БД (не-Windows; жёсткая ссылка) | никогда автоматически |
+| AUTO | `auto-YYYYMMDD-HHMMSS_txnidN.mdbx` | тихий интервал (не-Windows; `…_AUTO_BACKUP_SECONDS`) | ротация (`…_BACKUP_KEEP`) с подтверждением |
+| PIN | `pin-YYYYMMDD-HHMMSS_txnidN.mdbx` | `db_backup` / PROMPT-интервал с запросом (интервал — не-Windows) | никогда автоматически (закреплённая точка сохранения) |
 | EXPORT | путь по `dest` (ВНЕ `backup_dir`) | `db_export` (внешняя архивация/перенос) | владелец пути назначения; вне лимита и tiers |
 
 - **Детекция удаления** (не-Windows): `mdbx_env_get_fd` + `fstat(st_nlink)`.
   При `st_nlink < 2` и пропаже пути — аварийная жёсткая ссылка в `backup_dir`
   и контрактная ошибка `DB_FILE_DELETED` (предохранитель блокирует операции).
-- **PROMPT-таймер**: сервер выставляет notice «спросите пользователя»;
-  агент вызывает `db_backup` (pin-точка) или `db_backup skip=true`.
+- **PROMPT-таймер** (не-Windows): сервер выставляет notice «спросите
+  пользователя»; агент вызывает `db_backup` (pin-точка) или `db_backup skip=true`.
 - **Лимит каталога** (`…_BACKUP_MAX_MB`): pin/auto сверх лимита → явная
   ошибка (remedy: cleanup / поднять лимит / `force=true`); auto-пропуск
   ставит персистентный флаг `auto_skipped_limit` (виден в `db_backup_status`).
