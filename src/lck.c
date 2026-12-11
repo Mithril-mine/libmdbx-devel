@@ -204,6 +204,10 @@ __cold int lck_setup(MDBX_env *env, mdbx_mode_t mode) {
     bool should_check_neighbors = IS_WINDOWS;
     const osal_fileid_t previous = env->lck_fileid;
     err = osal_fileid_by_fd(lck_fd, &env->lck_fileid);
+    /* Test-only fault site: inject the failure of the identity query of the
+     * just-opened lck descriptor, reaching the failure branch below. */
+    MPROBE_FAULT(lck_setup_fileid_err, err);
+    /* @anchor: lck-setup-fileid-failure-restore */
     if (unlikely(err != MDBX_SUCCESS)) {
       osal_closefile(lck_fd);
       return err;

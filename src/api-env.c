@@ -437,6 +437,7 @@ __cold int mdbx_env_deleteW(const wchar_t *pathname, MDBX_env_delete_mode_t mode
     if (dxb_handle != INVALID_HANDLE_VALUE)
       osal_closefile(dxb_handle);
     if (lck_handle != INVALID_HANDLE_VALUE)
+      /* @anchor: env-delete-lck-close-restore */
       osal_closefile(lck_handle);
 
     if (err == MDBX_SUCCESS && !(dummy_env->flags & MDBX_NOSUBDIR) &&
