@@ -27,7 +27,10 @@
  * page-pgno, page-flags, pagesize, txnid_a != txnid_b, steady-sign, gc-flags, main-flags, txnid range, geo.lower,
  * geo.upper, first_unallocated, allocated-vs-filesize, the mmap_limit bound (made always-reachable through the
  * test-only mdbx_tst_override_mmap_limit), the https://github.com/Mithril-mine/libmdbx-devel/issues/454
- * height/root/leaf/branch equivalences, false-empty trees and mod_txnid.
+ * height/root/leaf/branch equivalences, false-empty trees and mod_txnid, plus the correction of a size upper bound
+ * below the occupied space (the acceptance with the corrected geometry and the neighboring placement-beyond-file
+ * rejection, commit https://github.com/Mithril-mine/libmdbx-devel/commit/b8201042e972cb9d2fafedac72e67efc8bf5bc94,
+ * issue https://github.com/Mithril-mine/libmdbx-devel/issues/848).
  *
  * NOTE: format-dependent by purpose (the corpus walks the on-disk format's
  * reject branches); a format change must revisit the accessor selectors'
@@ -307,6 +310,54 @@ TEST(meta_validate_corpus, geometry) {
     mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_NOW, file_pages + 1);
     mdbx_tst_meta_sign_as_steady(work);
     validate("allocated-beyond-filesize", MDBX_CORRUPTED, env.handle());
+  }
+  {
+    /* The correction of a bad geometry (commit
+     * https://github.com/Mithril-mine/libmdbx-devel/commit/b8201042e972cb9d2fafedac72e67efc8bf5bc94, issue
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/848): a crafted meta declares the size upper bound below
+     * the space its data occupies, while the allocation still fits the file. Without the correction such a meta
+     * passed the validation with the inconsistent geometry left in place (the current size above the declared upper
+     * bound), and the library panicked or aborted at open, or ran out-of-space (the PoC narration in
+     * tests/exploits/pos-badgeo-oos.c). Since the correction a declared upper bound below the occupied place is
+     * raised up to it (meta.c `@anchor:meta-validate-geo-upper-follows-first-unallocated`) and the current size is
+     * clamped to the raised bound unconditionally
+     * (meta.c `@anchor:meta-validate-geo-now-clamped-unconditional`), so the file opens with MDBX_SUCCESS.
+     *
+     * The lower bound is crafted to its minimal legal value (the mirror of MIN_PAGENO), so a declared upper bound
+     * fits between it and the occupied place on every page size; the occupied place is the baseline's own
+     * first_unallocated, left untouched (it fits the file). The expected corrected geometry is stated against the
+     * case's crafted constants, not recomputed by the engine's logic: the upper bound becomes the occupied place,
+     * the current size follows it (crafted above it, so the unconditional clamp is exercised on every platform),
+     * the lower bound stays untouched. On the pre-correction code the case fails at these expectations, for the
+     * meta was accepted uncorrected. */
+    const uint64_t occupied = mdbx_tst_meta_geo_get(baseline, MDBX_TST_META_GEO_FIRST_UNALLOCATED);
+    const uint64_t lower = MDBX_TST_MIN_PAGENO;
+    if (occupied - 1 < lower) {
+      GTEST_SKIP() << "no room for a declared upper bound between the lower bound and the occupied space";
+      return;
+    }
+    copy_page();
+    mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_LOWER, lower);
+    mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_UPPER, occupied - 1);
+    mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_NOW, occupied + 1);
+    mdbx_tst_meta_sign_as_steady(work);
+    validate("geo-upper-below-fua", MDBX_SUCCESS, env.handle());
+    EXPECT_EQ(occupied, mdbx_tst_meta_geo_get(work, MDBX_TST_META_GEO_UPPER)) << "geo-upper-below-fua";
+    EXPECT_EQ(occupied, mdbx_tst_meta_geo_get(work, MDBX_TST_META_GEO_NOW)) << "geo-upper-below-fua";
+    EXPECT_EQ(lower, mdbx_tst_meta_geo_get(work, MDBX_TST_META_GEO_LOWER)) << "geo-upper-below-fua";
+  }
+  {
+    /* The neighboring situation of the same correction (the same commit and issue): the declared occupied space
+     * beyond the real file size stays a rejection with MDBX_CORRUPTED. The declared upper bound below the declared
+     * occupied place puts the correction's precondition in play, so the rejection must win over the correction: a
+     * placement beyond the file is not rescued by raising the upper bound. The allocated-beyond-filesize case above
+     * keeps the upper bound equal to the occupied space, so the correction's precondition is not exercised by it. */
+    copy_page();
+    mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_FIRST_UNALLOCATED, file_pages + 1);
+    mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_UPPER, file_pages);
+    mdbx_tst_meta_geo_set(work, MDBX_TST_META_GEO_NOW, file_pages + 1);
+    mdbx_tst_meta_sign_as_steady(work);
+    validate("geo-upper-below-fua-beyond-filesize", MDBX_CORRUPTED, env.handle());
   }
   {
     /* lower bound mapping above MAX_MAPSIZE64 is rejected; a bound within
