@@ -47,6 +47,8 @@ def test_env_sync_flags_and_options(tmp_path, monkeypatch):
             self.mdbx_env_create = lambda out: 0
             self.mdbx_env_set_option = fake_set_option
             self.mdbx_env_open = fake_open
+            # на Windows Env._env_open вызывает wchar-вариант
+            self.mdbx_env_openW = fake_open
 
     monkeypatch.setattr(mdbx, "_get_lib", lambda: _FakeLib())
     mdbx.Env(os.path.join(str(tmp_path), "t.mdbx"),
