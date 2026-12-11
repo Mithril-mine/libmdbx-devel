@@ -471,6 +471,33 @@ int lck_upgrade(MDBX_env *env, bool dont_wait) {
   return rc;
 }
 
+/* Takes the classic locks of an in-process sibling back after a close of a
+ * descriptor of its lck-file (see lck.h for the contract). Under the
+ * per-descriptor (OFD) locks a close drops nothing of the sibling's locks and
+ * there is nothing to restore. */
+__cold int lck_sibling_restore(MDBX_env *const sibling) {
+#if MDBX_USE_OFDLOCKS
+  if (op_setlk != MDBX_F_SETLK)
+    return MDBX_SUCCESS;
+#endif /* MDBX_USE_OFDLOCKS */
+  /* The process-liveness byte is taken back first, by the non-blocking
+   * F_SETLK: while it is absent the live sibling reads as dead, with all that
+   * follows for a process believed dead - the stale-reader cleanup and the
+   * liveness probes of the flavors that reclaim a dead owner's lock. The
+   * operational byte follows: an opener that has got this byte exclusively in
+   * the meantime (lck_seize) makes its F_SETLKW wait, and the liveness byte
+   * must not be absent for that long. When the liveness restore fails, the
+   * operational byte is not taken back either: the sibling is flagged as
+   * failed, and nothing then stays held for an environment that can no longer
+   * run. */
+  int rc = sibling->registered_livepid ? lck_livepid_set(sibling) : MDBX_SUCCESS;
+  if (rc == MDBX_SUCCESS)
+    rc = lck_op(sibling->lck_mmap.fd, F_SETLKW, F_RDLCK, 0, 1);
+  if (rc != MDBX_SUCCESS)
+    sibling->flags |= ENV_FATAL_ERROR;
+  return rc;
+}
+
 __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t current_pid) {
   eASSERT0(env, osal_getpid() == current_pid);
 
@@ -571,22 +598,11 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
     if (unlikely(close(env->lck_mmap.fd) != 0) && rc == MDBX_SUCCESS)
       rc = errno;
     env->lck_mmap.fd = INVALID_HANDLE_VALUE;
-    if (op_setlk == F_SETLK && inprocess_neighbor && rc == MDBX_SUCCESS) {
+    if (inprocess_neighbor && rc == MDBX_SUCCESS) {
       /* The close has dropped all the classic locks of the process on this
-       * file, the sibling's among them (the per-process lock rule). The
-       * process-liveness byte is taken back first, by the non-blocking
-       * F_SETLK: while it is absent the live sibling reads as dead, with all
-       * that follows for a process believed dead - the stale-reader cleanup
-       * and the liveness probes of the flavors that reclaim a dead owner's
-       * lock. The operational byte follows: an opener that has got this byte
-       * exclusively in the meantime (lck_seize) makes its F_SETLKW wait, and
-       * the liveness byte must not be absent for that long. When the liveness
-       * restore fails, the operational byte is not taken back either: the
-       * sibling is flagged as failed below in both cases, and nothing then
-       * stays held for an environment that can no longer run. */
-      rc = inprocess_neighbor->registered_livepid ? lck_livepid_set(inprocess_neighbor) : MDBX_SUCCESS;
-      if (rc == MDBX_SUCCESS)
-        rc = lck_op(inprocess_neighbor->lck_mmap.fd, F_SETLKW, F_RDLCK, 0, 1);
+       * file, the sibling's among them (the per-process lock rule): they are
+       * taken back by the shared restore, the liveness byte first. */
+      rc = lck_sibling_restore(inprocess_neighbor);
     }
   }
 

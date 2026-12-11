@@ -42,6 +42,21 @@
 /// of the opener's pid only when its stamp is not this process' one. Red when
 /// any word naming the opener's pid is taken for a leftover: the second writer
 /// gets in while the holder lives.
+///
+/// Two more closes of the same class
+/// (https://github.com/Mithril-mine/libmdbx-devel/issues/692) drop the sibling's
+/// byte with no restore at all, and are pinned here by the same probe:
+///  - `byte_survives_the_fileid_failure_close`: the failure branch of the
+///    identity query of the just-opened lck descriptor, reached through a
+///    failing second open with the fault injected by the probe-bus;
+///  - `byte_survives_the_env_delete_close`: the close of the lck descriptor
+///    opened by mdbx_env_delete(), reachable only as a contract violation
+///    (an environment open at the delete time).
+/// The first of them needs the probe-bus compiled in (MDBX_PROBES=ON at
+/// configure time, the registration's per-target define for probe-ctl.h++)
+/// together with its runtime activation (`MDBX_PROBES=1`, exported by the
+/// unit's ENVIRONMENT property) and self-skips without the former; the
+/// second runs everywhere this unit runs.
 
 #include "../../support/check.h++"
 #include "../../support/env-guard.h++"
@@ -51,6 +66,7 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../probe-ctl.h++"
 #include "../test-env.h++"
 #include "lck-livepid-probe.h++"
 
@@ -368,4 +384,114 @@ TEST(ut_lck_livepid_legacy, heal_leaves_the_live_sibling_alone) {
 
   ASSERT_NO_THROW(second.close());
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(first));
+}
+
+/* The failing-open path of the same per-process drop: the failure branch of the
+ * identity query of the just-opened lck descriptor
+ * (`@anchor:lck-setup-fileid-failure-restore`) closes the fresh descriptor and,
+ * before the fix, leaves the live sibling without its byte - from that moment
+ * the live process reads as dead for every other process, with its reader
+ * slots reclaimable and its lock words taken over after two liveness probes.
+ * The query failure is rare in nature (a fstat on an open descriptor) and is
+ * forced by the probe-bus fault site: the case needs the probe-bus compiled in
+ * (MDBX_PROBES=ON at configure time, the registration's per-target define for
+ * probe-ctl.h++) together with its runtime activation (`MDBX_PROBES=1`,
+ * exported by the unit's ENVIRONMENT property - without it the control bus
+ * refuses every request and the arming would fail loudly), and self-skips
+ * without the compile-time probes. */
+TEST(ut_lck_livepid_legacy, byte_survives_the_fileid_failure_close) {
+#if defined(MDBX_PROBES)
+  const env_files_guard guard({kDb});
+  const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
+  ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
+
+  mdbx::env_managed env_a(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io(), false);
+
+  mdbx_tst::arm_fault("lck_setup_fileid_err", MDBX_EIO);
+  const mdbx_tst::faults_guard faults({"lck_setup_fileid_err"});
+
+  /* The second open of the same database passes the neighbors-check (the
+   * legacy mode allows it), opens its own lck descriptor, and its identity
+   * query is forced to fail: the fresh descriptor is closed by the failure
+   * branch, dropping the process's classic locks on the file. */
+  MDBX_env *env_b = nullptr;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env_b));
+  EXPECT_EQ(MDBX_EIO, mdbx_env_open(env_b, kDb, MDBX_NOSUBDIR, 0644))
+      << "the injected identity-query failure did not reach the open";
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_close(env_b));
+
+  const pid_t self = getpid();
+  const pid_t child = fork();
+  ASSERT_GE(child, 0) << "fork() failed";
+  if (child == 0) {
+    mdbx_tst_rc_of([&] { env_a.close(); }); /* the inherited (atfork-drowned) handle: free it */
+    _exit(probe_child(kLck, self));
+  }
+
+  EXPECT_EQ(waited_exit_code(child), 0)
+      << "the live sibling's byte did not survive the failing open's close of the fresh lck descriptor "
+         "(the restore in lck_setup())";
+#else
+  GTEST_SKIP() << "probe-bus is disabled (build without MDBX_PROBES=ON): "
+                  "the identity-query failure cannot be injected";
+#endif /* MDBX_PROBES */
+}
+
+/* The delete path: mdbx_env_delete() opens the lck-file and closes it with no
+ * restore (`@anchor:env-delete-lck-close-restore`). The public contract forbids
+ * an open environment at the delete time, so the case is a contract violation
+ * by the application - pinned for completeness, since the violation strips a
+ * live sibling of its byte exactly the same way. Under the classic locks the
+ * delete's own whole-file lock is a self-replace (the per-process rule), so the
+ * delete proceeds and removes the files; the prober opens its own descriptor
+ * before the delete, for the probe must reach the inode whose name is gone. */
+TEST(ut_lck_livepid_legacy, byte_survives_the_env_delete_close) {
+  const env_files_guard guard({kDb});
+  const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
+  ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+
+  mdbx::env_managed env_a(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io(), false);
+
+  mdbx_tst::pipes_guard<2> pipes;
+  ASSERT_TRUE(pipes.make()) << "pipe() failed, errno " << errno;
+  int (&report)[2] = pipes.ends[0] /* the prober reports "the descriptor is opened" */;
+  int (&go)[2] = pipes.ends[1] /* the parent lets the prober probe after the delete */;
+  const sigpipe_guard sigpipe;
+  ASSERT_TRUE(sigpipe.armed) << "sigaction(SIGPIPE) failed, errno " << errno;
+
+  const pid_t child = fork();
+  ASSERT_GE(child, 0) << "fork() failed";
+  if (child == 0) {
+    mdbx_tst::drop_fd(report[0]);
+    mdbx_tst::drop_fd(go[1]);
+    mdbx_tst_rc_of([&] { env_a.close(); }); /* the inherited (atfork-drowned) handle: free it */
+    const mdbx_tst::fd_guard lck_fd(open(kLck, O_RDONLY));
+    if (lck_fd.fd < 0)
+      _exit(10);
+    if (mdbx_tst::xwrite(report[1], "r", 1) != 1)
+      _exit(11);
+    if (read_byte_within(go[0], handshake_ms()) != 'g')
+      _exit(12);
+    _exit(probe_by_fd(lck_fd.fd, getppid()));
+  }
+  mdbx_tst::drop_fd(report[1]);
+  mdbx_tst::drop_fd(go[0]);
+
+  EXPECT_EQ(read_byte_within(report[0], handshake_ms()), 'r')
+      << "the prober did not open the lck-file before the delete";
+
+  /* The delete removes the files (the contract violation's own consequence)
+   * and closes the lck descriptor it opened; the sibling's byte must be back
+   * when it returns. */
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_delete(kDb, MDBX_ENV_ENSURE_UNUSED));
+
+  EXPECT_EQ(mdbx_tst::xwrite(go[1], "g", 1), 1);
+  const int verdict = waited_exit_code(child);
+  EXPECT_LT(verdict, 10) << "the prober failed, code " << verdict;
+  EXPECT_EQ(verdict, 0) << "the live sibling's byte did not survive mdbx_env_delete()'s close of the lck descriptor";
 }

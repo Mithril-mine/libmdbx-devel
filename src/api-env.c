@@ -409,6 +409,18 @@ __cold int mdbx_env_deleteW(const wchar_t *pathname, MDBX_env_delete_mode_t mode
       if (err == MDBX_SUCCESS) {
         err = osal_openfile(MDBX_OPEN_DELETE, dummy_env, dummy_env->pathname.lck, &lck_handle, 0);
         err = osal_is_pathname_absent_error(err) ? MDBX_SUCCESS : err;
+        if (err == MDBX_SUCCESS && lck_handle != INVALID_HANDLE_VALUE) {
+          const int fileid_err = osal_fileid_by_fd(lck_handle, &dummy_env->lck_fileid);
+          if (unlikely(fileid_err != MDBX_SUCCESS)) {
+            /* The identity is the sibling-lookup key of the restore below; the
+             * query is a fstat on an open descriptor and its failure leaves
+             * nobody to look up. The behavior is unchanged (the restore is
+             * skipped), the failure itself is reported the same way
+             * lck_setup() reports its own identity-query failure. */
+            ERROR("fstat(%s), err %d", "LCK", fileid_err);
+            dummy_env->lck_fileid.a = dummy_env->lck_fileid.b = 0;
+          }
+        }
       }
       if (err == MDBX_SUCCESS && lck_handle != INVALID_HANDLE_VALUE)
         err = osal_lockfile(lck_handle, mode == MDBX_ENV_WAIT_FOR_UNUSED);
@@ -436,8 +448,23 @@ __cold int mdbx_env_deleteW(const wchar_t *pathname, MDBX_env_delete_mode_t mode
      * removed file stays "delete pending", and so in the directory, while a handle to it is open. */
     if (dxb_handle != INVALID_HANDLE_VALUE)
       osal_closefile(dxb_handle);
-    if (lck_handle != INVALID_HANDLE_VALUE)
+    if (lck_handle != INVALID_HANDLE_VALUE) {
+      /* The close drops all the classic locks of the process on the lck-file,
+       * an in-process sibling's among them (the per-process lock rule) - the
+       * same drop the close in lck_destroy() performs. An environment open at
+       * the delete time violates the contract, but the violation must not
+       * strip a live sibling of its bytes: they are taken back the same way,
+       * the liveness one first. The sibling is looked up under the rthc_lock()
+       * and stays pinned by it for the restore, as rthc_drown() does for
+       * lck_destroy(). */
+      /* @anchor: env-delete-lck-close-restore */
+      rthc_lock();
+      MDBX_env *const sibling = osal_fileid_is_set(&dummy_env->lck_fileid) ? rthc_sibling_find(dummy_env) : nullptr;
       osal_closefile(lck_handle);
+      if (sibling)
+        (void)lck_sibling_restore(sibling);
+      rthc_unlock();
+    }
 
     if (err == MDBX_SUCCESS && !(dummy_env->flags & MDBX_NOSUBDIR) &&
         (/* pathname != "." */ pathname[0] != '.' || pathname[1] != 0) &&

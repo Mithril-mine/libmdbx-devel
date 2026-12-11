@@ -14,6 +14,11 @@ MDBX_INTERNAL void rthc_unlock(void);
  * in rthc.c for the refusal semantics. Must be called with rthc_lock() held. */
 MDBX_INTERNAL int rthc_neighbor_check(MDBX_env *env, MDBX_env **out_neighbor);
 
+/* The in-process sibling search by the file identities of the lck-files: the
+ * neighbor that still uses the same lck-file as the given env, or nullptr.
+ * Must be called with rthc_lock() held, with the env's lck-fileid set. */
+MDBX_INTERNAL MDBX_env *rthc_sibling_find(const MDBX_env *const env);
+
 MDBX_INTERNAL int rthc_register(MDBX_env *const env);
 MDBX_INTERNAL int rthc_remove(MDBX_env *const env);
 
