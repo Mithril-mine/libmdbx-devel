@@ -468,7 +468,9 @@ change therefore runs one cycle, proportionately to what it touches.
   module (§10.5) is the grammar: it builds the registry (file, line, the
   enclosing symbol, the context), refuses a malformed or duplicate tag and
   resolves every reference of the documents and of the source comments
-  (`--check`; a CI gate). In the
+  (`--check`; a CI gate) and rejects a new reference to a line number
+  outside the explicit exclusion list (E_LINE_REF) — the list only
+  shrinks. In the
   store the registry is the table `anchors`, and `anchor:{slug}` is a node a
   record links to (`link(record, "related-to", "anchor:<slug>")`). A line
   number appears only in generated tables.
