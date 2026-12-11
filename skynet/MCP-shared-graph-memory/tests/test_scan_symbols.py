@@ -1,10 +1,13 @@
 """Тесты пилотного сканера карты исходников (scan_symbols.py).
 
-Требуют `clang` в PATH; при отсутствии — pytest.skip.
+Требуют clang: на Windows — предпочтительно из состава установленного
+Visual Studio (см. _clang_candidates); при отсутствии подходящего —
+pytest.skip.
 """
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,17 +22,86 @@ import scan_symbols as s  # noqa: E402
 FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                         "tests", "fixtures")
 
+# MSVC STL 14.52 (VS 18 2026) статически требует clang >= 22 — STL1000
+# "Unexpected compiler version, expected Clang 22 or newer" (yvals_core.h).
+# Число взято из самого утверждения STL установленного Visual Studio.
+_MSVC_STL_MIN_CLANG = 22
 
-def _clang():
-    path = shutil.which("clang")
-    if not path:
-        pytest.skip("clang not in PATH")
-    return path
+# C++-суффиксы для version-gate MSVC STL: не только .cxx — фикстура
+# .cpp/.cc/.h++ проскочила бы проверку версии молча.
+_CXX_SUFFIXES = (".cxx", ".cpp", ".cc", ".c++", ".C", ".h++", ".hpp")
+
+
+def _clang_candidates():
+    """clang в порядке предпочтения: сначала из состава установленного
+    Visual Studio — та же инструментальная цепочка, что собирает
+    библиотеку, и её MSVC STL совместима с этим clang по построению (те же
+    расположения, что пробует ci-run.yml для llvm-profdata), затем отдельно
+    установленный clang из PATH, чей релиз отстаёт от STL установленного
+    VS. Элементы: (из_состава_VS, путь_или_None)."""
+    if sys.platform != "win32":
+        return [(False, shutil.which("clang"))]
+    vs = []
+    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+    for major in ("18", "17"):
+        for edition in ("Enterprise", "Community", "Professional"):
+            path = os.path.join(pf, "Microsoft Visual Studio", major, edition,
+                                "VC", "Tools", "Llvm", "x64", "bin",
+                                "clang.exe")
+            if os.path.isfile(path):
+                vs.append(path)
+    return [(True, p) for p in vs] + [(False, shutil.which("clang"))]
+
+
+def _clang_major(path):
+    """Мажорная версия clang; None — версия не снята (таймаут и весь класс
+    ошибок запуска, SubprocessError включает TimeoutExpired): подвисший
+    или задержанный антивирусом clang.exe даёт громкий skip с отдельным
+    текстом «не ответил», а не ложное «младше минимума (LLVM 0)» и не
+    подвешенный или красный прогон."""
+    try:
+        out = subprocess.run([path, "--version"], capture_output=True,
+                             text=True, encoding="utf-8", errors="replace",
+                             timeout=10).stdout
+        return int(re.search(r"clang version (\d+)", out).group(1))
+    except (OSError, subprocess.SubprocessError, AttributeError):
+        return None
+
+
+def _clang(cxx=False):
+    """clang для AST-дампа. Для C++-фикстуры на Windows отдельно
+    установленный clang принимается только если его версия >= минимума
+    MSVC STL установленного VS, иначе STL1000 — вместо красного прогона
+    громкий пропуск."""
+    rejected = []
+    unresolved = []
+    for bundled, path in _clang_candidates():
+        if not path:
+            continue
+        if sys.platform == "win32" and cxx and not bundled:
+            major = _clang_major(path)
+            if major is None:
+                unresolved.append(path)
+                continue
+            if major < _MSVC_STL_MIN_CLANG:
+                rejected.append("%s (LLVM %d)" % (path, major))
+                continue
+        return path
+    if rejected or unresolved:
+        reasons = rejected + ["%s (clang --version не ответил: таймаут "
+                              "или ошибка запуска)" % p for p in unresolved]
+        pytest.skip("нет подходящего clang для C++-фикстуры: %s — младше "
+                    "минимума MSVC STL установленного VS (clang >= %d, "
+                    "STL1000); clang из состава VS не найден или clang "
+                    "не ответил"
+                    % (", ".join(reasons), _MSVC_STL_MIN_CLANG))
+    pytest.skip("clang not in PATH")
+    return None  # pytest.skip() above aborts the run; an explicit return keeps the fall-through warning out
 
 
 def _scan(filepath):
     f = os.path.abspath(filepath)
-    cmd = [_clang(), "-Xclang", "-ast-dump=json",
+    cmd = [_clang(cxx=f.endswith(_CXX_SUFFIXES)), "-Xclang", "-ast-dump=json",
            "-Xclang", "-detailed-preprocessing-record", "-fsyntax-only", f]
     proc = subprocess.run(cmd, capture_output=True, text=True,
                           encoding="utf-8", errors="replace")
