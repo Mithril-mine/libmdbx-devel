@@ -595,7 +595,7 @@ delete на подопытном курсоре и на близнеце).
 | курсор на FREE_DBI (GC) | привязка разрешена в read-транзакции (чтение работает — измерено); в write/nested — `EACCESS` на bind; `put` в любой read → `EACCESS`; `mdbx_put` на FREE_DBI → `BAD_DBI`; `drop(FREE_DBI)` → `EACCESS` (@код `@anchor:cursor-rebind-free-dbi-eaccess`) | |
 | `release_all_cursors_ex(unbind=true)` | все курсоры txn и родителей → drown+`ready4dispose` (переиспользуемы), счётчик; `unbind=false` — освобождение памяти (@код `mdbx_txn_release_all_cursors_ex()`) | |
 | неудачный commit потомка | восстановление курсоров из теней — как abort (З8; @код `@anchor:cursor-setup-nested-restore-shadow`) | |
-| bind/renew/copy родительского курсора, пока он используется активным потомком | `EINVAL` («cursor is used by nested»; @код `api-cursor.c:cursor_check`; контракт LC-9/LC-17/LC-29) | |
+| bind/renew/copy родительского курсора, пока он используется активным потомком | `EINVAL` («cursor is used by nested»; @код `cursor-setup.c:cursor_check`; контракт LC-9/LC-17/LC-29) | |
 | `drop(del=true)` | дескриптор таблицы закрывает вызывающий; курсоры таблицы → poor (см. строку «`drop` таблицы», @код `@anchor:table-purge-dbi-cursors-poor`), ручки закрывает пользователь (OUT-21) | |
 | OUSTED/park (read) | park — курсоры не тронуты; auto-unpark — позиции сохранены; OUSTED → reset транзакции, курсоры → `U` (@код `@anchor:txn-ro-unpark-ousted-reset`) | |
 | `drop` таблицы | все курсоры таблицы → poor; **fresh (`N`) остаётся fresh** (`z_fresh` переживает `be_poor`) и деградирует в FIRST/LAST как раньше (@код `@anchor:table-purge-dbi-cursors-poor`) | |
