@@ -37,7 +37,7 @@ def _slugs(anchors):
 
 
 def _summary_line(out):
-    """Итоговая строка JSON (после неё может идти отчёт прочих форм)."""
+    """Итоговая строка JSON сканера."""
     return next(l for l in out.splitlines() if l.startswith("{"))
 
 
@@ -482,6 +482,7 @@ def test_line_ref_ignores_literals_and_code(tmp_path, capsys):
     """Форма в строковом литерале C и в Python-коде до `#` — не ссылка."""
     _write(tmp_path, "a.c",
            'const char *s = "x.c:12";',
+           'const char *s = "см. `:34`";',
            "int y;")
     _write(tmp_path, "m.py",
            'v = "see q.c:7"  # комментарий',
@@ -509,187 +510,33 @@ def test_line_ref_excluded_file_and_shrink(tmp_path, capsys, monkeypatch):
     assert "E_LINE_REF" in capsys.readouterr().out
 
 
-def test_line_ref_without_filename_reported_not_failed(tmp_path, capsys):
-    """Формы без имени файла гейт не отвергает: они в отчёте прочих форм,
-    код возврата 0; форма с русским словом не детектируется (ограничение)."""
+def test_bare_line_ref_form():
+    """Код-спан `:N`, `:N-M`, `:N,M`, наследующий файл от предыдущей
+    ссылки, — та же ошибка E_LINE_REF; не-ссылки мимо: хвост после числа
+    в спане, число без кавычек, URL с портом, время."""
+    for text in ("`:34`", "`:34-36`", "`:12,15`"):
+        assert sa._is_line_ref("наследует " + text), text
+    for text in ("`:34abc`", ":34", "https://host:8080/path", "в 12:30",
+                 "`:12,15 tail`"):
+        assert not sa._is_line_ref(text), text
+
+
+def test_bare_line_ref_fails(tmp_path, capsys):
+    """Голое число в код-спане в документе и в комментариях исходников —
+    E_LINE_REF: код возврата 1, верные файлы и строки."""
     docs = tmp_path / "docs"
-    _write(docs, "r.md",
-           "охват lines 12-20.",
-           "русские строки 12–20.",
-           "вызов func:123.")
-    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
-                  "--check", str(tmp_path)])
-    assert rc == 0
-    out = capsys.readouterr().out
-    summary = json.loads(_summary_line(out))
-    assert summary["errors"] == 0
-    assert "line:call 1" in out and "function:number 1" in out
-    assert "bare:number 0" in out
-
-
-def test_other_form_families_detected():
-    """Каждое семейство прочих форм — на примерах задачи."""
-    cases = {
-        "function:number": ("dxb_setup:19610", "func:12"),
-        "bare:number": ("`:34`", "`:34-36`", "`:12,15`"),
-        "line:call": ("(line 26940)", "line 142", "lines 12-20",
-                      "(lines 12, 15-20)"),
-    }
-    for family, samples in cases.items():
-        for text in samples:
-            found = sa._other_line_ref_findings("d.md", [(7, text)])
-            assert [f["family"] for f in found] == [family], (family, text)
-            assert found[0]["file"] == "d.md" and found[0]["line"] == 7
-
-
-def test_other_form_negatives():
-    """Негативы: URL с портом, время, path.ext:N (ловит только E_LINE_REF —
-    в прочие формы не попадает ни разом, ни хвостом), key:value без цифр,
-    line без числа, русское слово, абсолютный путь."""
-    for text in ("https://host:8080/path", "в 12:30", "file.c:12",
-                 "key:value", "см. line.", "строки 12–20",
-                 "/usr/include/x.h:42"):
-        assert sa._other_line_ref_findings("d.md", [(1, text)]) == [], text
-
-
-def test_bare_number_closing_backtick_required():
-    """Закрывающая кавычка обязательна и стоит сразу за числом:
-    спан с хвостом после числа и голое число без кавычек — не ссылки."""
-    for text in ("`:34abc`", ":34", "`:12,15 tail`"):
-        assert sa._other_line_ref_findings("d.md", [(1, text)]) == [], text
-
-
-def test_line_call_word_case_insensitive():
-    """Слово вызова строки — без учёта регистра: «Line 7» в начале
-    предложения находится тем же семейством line:call."""
-    for text in ("Line 7.", "(Lines 12, 15-20).", "LINE 9"):
-        found = sa._other_line_ref_findings("d.md", [(1, text)])
-        assert [f["family"] for f in found] == ["line:call"], text
-
-
-def test_other_forms_report_capped_at_report_max(tmp_path, capsys):
-    """В отчёте не более _REPORT_MAX находок семейства; счёт в заголовке
-    — полный."""
-    docs = tmp_path / "docs"
-    _write(docs, "r.md",
-           *("вызов func%d:1." % n for n in range(sa._REPORT_MAX + 5)))
-    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
-                  "--check", str(tmp_path)])
-    assert rc == 0
-    out = capsys.readouterr().out
-    lines = out.splitlines()
-    report = lines[lines.index(_summary_line(out)) + 1:]
-    assert report[0].startswith("other line-reference forms")
-    assert "function:number %d" % (sa._REPORT_MAX + 5) in report[0]
-    printed = [l for l in report if l.startswith("  function:number ")]
-    assert len(printed) == sa._REPORT_MAX
-
-
-def test_strict_without_check_changes_nothing(tmp_path, capsys):
-    """--strict-line-ref-forms без --check ничего не ломает: код возврата
-    и итог — как без опции."""
-    _write(tmp_path, "a.c", "/* @anchor: strict-no-check */", "int x;")
-    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
-                  "--strict-line-ref-forms"])
-    assert rc == 0
-    summary = json.loads(_summary_line(capsys.readouterr().out))
-    assert summary["anchors"] == 1
-    assert summary["errors"] == 0 and summary["references"] == 0
-
-
-def test_other_forms_reported_without_failure(tmp_path, capsys):
-    """Отчёт прочих форм печатается после итоговой строки: счёт по каждому
-    семейству и находки `файл:строка: фрагмент`; код возврата и errors
-    не меняются."""
-    docs = tmp_path / "docs"
-    _write(docs, "r.md",
-           "вызов dxb_setup:19610.",
-           "наследует `:34-36`.",
-           "позиция (line 26940).")
-    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
-                  "--check", str(tmp_path)])
-    assert rc == 0
-    out = capsys.readouterr().out
-    summary = json.loads(_summary_line(out))
-    assert summary["errors"] == 0 and summary["references"] == 0
-    lines = out.splitlines()
-    report = lines[lines.index(_summary_line(out)) + 1:]
-    assert report[0].startswith("other line-reference forms")
-    assert "function:number 1" in report[0]
-    assert "bare:number 1" in report[0]
-    assert "line:call 1" in report[0]
-    assert "  function:number docs/r.md:1: вызов dxb_setup:19610." in report
-    assert "  bare:number docs/r.md:2: наследует `:34-36`." in report
-    assert "  line:call docs/r.md:3: позиция (line 26940)." in report
-
-
-def test_strict_line_ref_forms_fails(tmp_path, capsys):
-    """--strict-line-ref-forms: каждая находка — E_LINE_REF_FORM с верными
-    файлом, строкой и счётом errors; без опции — код возврата 0."""
-    docs = tmp_path / "docs"
-    _write(docs, "r.md",
-           "вызов dxb_setup:19610.",
-           "наследует `:34`.",
-           "позиция (line 26940).")
-    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
-                  "--check", str(tmp_path)])
-    assert rc == 0
-    capsys.readouterr()
-    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
-                  "--check", str(tmp_path), "--strict-line-ref-forms"])
-    assert rc == 1
-    out = capsys.readouterr().out
-    flagged = [l for l in out.splitlines() if "E_LINE_REF_FORM" in l]
-    assert [l.split(":")[1] for l in flagged] == ["1", "2", "3"]
-    assert all(l.startswith("docs/r.md:") for l in flagged)
-    summary = json.loads(_summary_line(out))
-    assert summary["errors"] == 3
-    # строгий режим не печатает отчёт: находки уже ошибки
-    assert not any(l.startswith("other line-reference forms")
-                   for l in out.splitlines())
-
-
-def test_other_forms_in_comments_report_and_strict(tmp_path, capsys):
-    """Прочие формы в комментариях исходников детектируются как в
-    документах: отчёт без опции, E_LINE_REF_FORM с ней."""
-    _write(tmp_path, "a.c", "// см. dxb_setup:19610", "int x;")
-    # маркеры hash-строки собираются по частям, чтобы сканер репозитория
-    # не увидел форму в самом тесте (кавычки hash-лексер не учитывает)
+    _write(docs, "r.md", "наследует `:34-36`.")
+    _write(tmp_path, "a.c", "int x;", "// см. `:34`")
     hash_leader = "#"
-    line_call = " (line 7)"
-    _write(tmp_path, "m.py", hash_leader + " вызов" + line_call, "x = 1")
+    bare = "см. `" + ":12,15" + "`"
+    _write(tmp_path, "m.py", "v = 1  " + hash_leader + " " + bare, "w = 2")
     rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
                   "--check", str(tmp_path)])
-    assert rc == 0
-    out = capsys.readouterr().out
-    assert "function:number 1" in out and "line:call 1" in out
-    assert "  function:number a.c:1: // см. dxb_setup:19610" in out
-    assert "  line:call m.py:1: " + hash_leader + " вызов" + line_call in out
-    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
-                  "--check", str(tmp_path), "--strict-line-ref-forms"])
     assert rc == 1
-    out = capsys.readouterr().out
-    flagged = [l for l in out.splitlines() if "E_LINE_REF_FORM" in l]
-    assert [l.split(":")[0] for l in flagged] == ["a.c", "m.py"]
-    assert [l.split(":")[1] for l in flagged] == ["1", "1"]
-
-
-def test_other_forms_excluded_file(tmp_path, capsys, monkeypatch):
-    """Файл из EXCLUDE_LINE_REF не детектируется и в прочих формах;
-    вне списка — детектируется, код возврата по-прежнему 0."""
-    docs = tmp_path / "docs"
-    _write(docs, "x.md", "вызов dxb_setup:19610.")
-    monkeypatch.setattr(sa, "EXCLUDE_LINE_REF", frozenset({"docs/x.md"}))
-    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
-                  "--check", str(tmp_path)])
-    assert rc == 0
-    assert "other line-reference forms" not in capsys.readouterr().out
-    monkeypatch.setattr(sa, "EXCLUDE_LINE_REF", frozenset())
-    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
-                  "--check", str(tmp_path)])
-    assert rc == 0
-    assert "  function:number docs/x.md:1: вызов dxb_setup:19610." \
-        in capsys.readouterr().out
+    flagged = [l for l in capsys.readouterr().out.splitlines()
+               if "E_LINE_REF" in l]
+    assert [l.split(":")[0] + ":" + l.split(":")[1] for l in flagged] == \
+        ["docs/r.md:1", "a.c:2", "m.py:1"]
 
 
 def test_line_ref_guards(tmp_path, capsys):

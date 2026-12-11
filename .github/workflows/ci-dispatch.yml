@@ -116,8 +116,10 @@ jobs:
         # Every tag of an explicit code anchor is well-formed and unique, and
         # every reference of the documents and of the source comments resolves
         # (AGENTS.md §8.7); a new file-with-line-number reference is rejected
-        # (E_LINE_REF) unless its file is excluded. The scanner is pure
-        # Python: no build and no database.
+        # (E_LINE_REF) unless its file is excluded. A bare number in a code
+        # span (`:N`), which takes the file from the previous reference, is
+        # rejected the same way (E_LINE_REF). The scanner is pure Python:
+        # no build and no database.
         shell: bash
         run: |
           set -euo pipefail
