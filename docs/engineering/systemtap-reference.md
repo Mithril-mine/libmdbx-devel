@@ -125,7 +125,7 @@ Wildcards (`*`) разрешены в именах функций/файлов/�
 Наблюдение, какая ветвь `if` выполнена (user-space):
 
 ```systemtap
-probe process("/path/app").statement("commit@src/txn.c:320") {
+probe process("/path/app").function("commit") {
   if ($dirty_pages > 0)
     printf("fastpath: false, dirty=%d\n", $dirty_pages);
   else
@@ -133,21 +133,23 @@ probe process("/path/app").statement("commit@src/txn.c:320") {
 }
 ```
 
-Чтение локали в точке решения:
+Чтение локальных переменных функции:
 
 ```systemtap
-probe process("/path/app").statement("alloc@src/page.c:95") {
+probe process("/path/app").function("alloc") {
   printf("need=%d source=%d\n", $need, $source);
 }
 ```
 
-Подсчёт попаданий на строку:
+Подсчёт вызовов:
 
 ```systemtap
 global hits;
-probe process("/path/app").statement("store@src/put.c:77") { hits++ }
+probe process("/path/app").function("store") { hits++ }
 probe end { printf("hits=%d\n", hits) }
 ```
+
+Примеры выше условные: имена функций и переменных иллюстративные, пути — произвольные.
 
 Инъекция (единственный рабочий приём — перезапись возврата):
 

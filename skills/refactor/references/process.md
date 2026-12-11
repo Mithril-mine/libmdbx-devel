@@ -59,7 +59,7 @@ Plan:
 ```
 
 4. **Flag any step that touches the public API, serialization, or concurrency.** Ask for explicit confirmation before including it.
-5. Check `safety.md` §3 Red Lines (view only lines 41–101 of `safety.md` to conserve tokens). If any apply, stop and resolve before proceeding.
+5. Check `safety.md` §3 Red Lines (view only the §3 Red Lines section of `safety.md` to conserve tokens). If any apply, stop and resolve before proceeding.
 
 ---
 
