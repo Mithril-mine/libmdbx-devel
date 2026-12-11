@@ -22,7 +22,7 @@ FIXTURE_REL = os.path.relpath(os.path.join(FIXTURES, "scan_regions_fixture.h"),
 
 
 def _parse(fixture):
-    with open(os.path.join(FIXTURES, fixture)) as f:
+    with open(os.path.join(FIXTURES, fixture), encoding="utf-8") as f:
         return RegionBuilder(os.path.join(FIXTURES, fixture)).parse(
             f.read().splitlines())
 

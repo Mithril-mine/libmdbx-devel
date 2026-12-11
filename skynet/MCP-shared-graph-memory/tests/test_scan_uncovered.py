@@ -113,7 +113,7 @@ def test_classify_all_by_regions():
 def test_scan_regions_fixture_islands():
     """Сканер на реальной фикстуре регионов: острова внутри неактивных веток."""
     fixture = os.path.join(FIXTURES, "scan_regions_fixture.h")
-    with open(fixture) as f:
+    with open(fixture, encoding="utf-8") as f:
         from scan_regions import RegionBuilder
         RegionBuilder(fixture).parse(f.read().splitlines())
     rel = os.path.relpath(fixture, REPO_ROOT)

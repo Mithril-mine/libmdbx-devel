@@ -141,7 +141,7 @@ def test_collect_traces_parser(tmp_path):
     from collect_traces import parse_dump
     # текстовый
     t = tmp_path / "t.txt"
-    t.write_text("# comment\nfn:a fn:b 5 ci-run\nfn:c fn:d\n\nfn:e fn:f 2\n")
+    t.write_text("# comment\nfn:a fn:b 5 ci-run\nfn:c fn:d\n\nfn:e fn:f 2\n", encoding="utf-8")
     pairs = parse_dump(str(t))
     assert len(pairs) == 3
     assert pairs[0] == {"caller": "fn:a", "callee": "fn:b", "count": 5,
@@ -149,9 +149,9 @@ def test_collect_traces_parser(tmp_path):
     assert pairs[1] == {"caller": "fn:c", "callee": "fn:d"}
     # json-массив
     j = tmp_path / "t.json"
-    j.write_text('[{"caller":"x","callee":"y","count":7}]')
+    j.write_text('[{"caller":"x","callee":"y","count":7}]', encoding="utf-8")
     assert parse_dump(str(j)) == [{"caller": "x", "callee": "y", "count": 7}]
     # jsonl
     jl = tmp_path / "t.jsonl"
-    jl.write_text('{"caller":"p","callee":"q"}\n{"caller":"r","callee":"s","count":2}\n')
+    jl.write_text('{"caller":"p","callee":"q"}\n{"caller":"r","callee":"s","count":2}\n', encoding="utf-8")
     assert len(parse_dump(str(jl))) == 2

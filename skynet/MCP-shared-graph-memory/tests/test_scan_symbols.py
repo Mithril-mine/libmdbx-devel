@@ -31,7 +31,8 @@ def _scan(filepath):
     f = os.path.abspath(filepath)
     cmd = [_clang(), "-Xclang", "-ast-dump=json",
            "-Xclang", "-detailed-preprocessing-record", "-fsyntax-only", f]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
     assert proc.returncode == 0, proc.stderr[:800]
     ast = json.loads(proc.stdout)
     col = s.Collector(default_file=f, tu_dir=os.path.dirname(f))
@@ -105,7 +106,7 @@ def test_block_id_stability_under_insertion():
     import tempfile
     base = os.path.join(FIXTURES, "block_stability_fixture.c")
     prefix = "/* %s */\n" % "x" * 40  # произвольные строки сверху
-    with open(base) as f:
+    with open(base, encoding="utf-8") as f:
         code = f.read()
     # собираем блоки исходной фикстуры
     with tempfile.NamedTemporaryFile("w", suffix=".c", dir=FIXTURES,

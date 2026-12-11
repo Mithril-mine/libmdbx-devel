@@ -28,7 +28,8 @@ def seeded(store_path):
 def run(args):
     env = dict(os.environ)
     env["PYTHONPATH"] = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    return subprocess.run(CLI + args, capture_output=True, text=True, env=env)
+    return subprocess.run(CLI + args, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", env=env)
 
 
 def test_cli_stats(seeded):

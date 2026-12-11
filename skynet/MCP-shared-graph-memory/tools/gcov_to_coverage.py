@@ -35,7 +35,7 @@ def parse_gcov(path: str) -> tuple:
     """(source_file, covered_lines) из .gcov."""
     src = None
     covered = set()
-    with open(path, errors="replace") as fh:
+    with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             m = re.match(r"^\s*-:\s*0:Source:(.+)$", line)
             if m:
@@ -64,7 +64,8 @@ def run_gcov(gcda_dir: str) -> dict:
             proc = subprocess.run(["gcov", "-b", gcda],
                                   cwd=tmp,
                                   stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.PIPE, text=True)
+                                  stderr=subprocess.PIPE, text=True,
+                                  encoding="utf-8", errors="replace")
             if proc.returncode != 0:
                 # несоответствие версий/отсутствие notes: не молчим — иначе
                 # результат выглядит как «полное отсутствие покрытия»
@@ -104,7 +105,7 @@ def main():
     if not os.path.exists(args.map):
         print("map not found: %s" % args.map, file=sys.stderr)
         return 2
-    with open(args.map) as fh:
+    with open(args.map, encoding="utf-8") as fh:
         symbols = json.load(fh).get("symbols", {})
     hits, blocks = symbol_hits(files, symbols)
     print("coverage: %d symbols hit, %d block-records" % (len(hits),

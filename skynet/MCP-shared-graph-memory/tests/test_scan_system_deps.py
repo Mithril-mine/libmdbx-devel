@@ -36,13 +36,14 @@ def _scan_headers(headers, config="linux", tmpdir=None):
     args = ["--mode", "scan-headers", "--config", config, "--out", out]
     # headers_list: построчный список — собираем одноразовый файл
     lst = os.path.join(tmpdir, "headers.txt")
-    with open(lst, "w") as f:
+    with open(lst, "w", encoding="utf-8") as f:
         f.write("\n".join(headers))
     args += ["--headers-list", lst, "--limit-headers", "0"]
     r = subprocess.run([sys.executable, os.path.join(TOOLS, "scan_system_deps.py"),
-                        *args], capture_output=True, text=True)
+                        *args], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
     assert r.returncode == 0, r.stderr[:800]
-    with open(out) as f:
+    with open(out, encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -84,7 +85,7 @@ def test_uses_resolution(tmp_path):
         "--provides-from", hdrs_path,
         "--out", uses_out,
         "--includes", inc,
-    ], capture_output=True, text=True)
+    ], capture_output=True, text=True, encoding="utf-8", errors="replace")
     # --cc /dev/null не даёт TU: используем прямой вызов python-API вместо CLI
     # (CLI без compile_commands не даёт TU-списка — тест через API):
     sys.path.insert(0, TOOLS)

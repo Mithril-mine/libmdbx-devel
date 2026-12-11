@@ -51,7 +51,7 @@ def parse_gcov(path):
     секции файла.
     """
     sections, src, lines = [], None, {}
-    with open(path, errors="replace") as fh:
+    with open(path, encoding="utf-8", errors="replace") as fh:
         for ln in fh:
             m = _SOURCE_RE.match(ln)
             if m:
