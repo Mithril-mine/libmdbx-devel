@@ -471,7 +471,7 @@ def preopen_snapinfo(path: str, mode: int = MDBX_PREOPEN_PROPERLY) -> dict:
     info = ffi.new("struct MDBX_envinfo *")
     if os.name == "nt":
         rc = _get_lib().mdbx_preopen_snapinfo_exW(
-            ctypes.c_wchar_p(path), mode, info, ffi.sizeof("struct MDBX_envinfo"))
+            path, mode, info, ffi.sizeof("struct MDBX_envinfo"))
     else:
         rc = _get_lib().mdbx_preopen_snapinfo_ex(
             path.encode(), mode, info, ffi.sizeof("struct MDBX_envinfo"))
@@ -513,7 +513,7 @@ def open_for_recovery_probe(path: str, target_meta: int = 0) -> dict:
     check(_get_lib().mdbx_env_create(env), "mdbx_env_create")
     if os.name == "nt":
         rc = _get_lib().mdbx_env_open_for_recoveryW(
-            env[0], ctypes.c_wchar_p(path), target_meta, False)
+            env[0], path, target_meta, False)
     else:
         rc = _get_lib().mdbx_env_open_for_recovery(
             env[0], path.encode(), target_meta, False)
@@ -619,8 +619,9 @@ class Env:
     def _env_open(self, path: str, mode: int) -> int:
         """Открытие env; на Windows — wchar-вариант (mdbx_env_openW)."""
         if self._IS_WINDOWS:
-            return _get_lib().mdbx_env_openW(
-                self._env, ctypes.c_wchar_p(path), self.flags, mode)
+            # cffi принимает unicode str для wchar_t * напрямую; объекты
+            # ctypes (c_wchar_p) он не преобразует и отклоняет TypeError'ом.
+            return _get_lib().mdbx_env_openW(self._env, path, self.flags, mode)
         return _get_lib().mdbx_env_open(self._env, path.encode(), self.flags, mode)
 
     # --- интроспекция ----------------------------------------------------------
@@ -904,8 +905,7 @@ class Txn:
         if self._done:
             raise RuntimeError("txn already finished")
         if os.name == "nt":
-            rc = _get_lib().mdbx_txn_copy2pathnameW(
-                self._txn, ctypes.c_wchar_p(dest), flags)
+            rc = _get_lib().mdbx_txn_copy2pathnameW(self._txn, dest, flags)
         else:
             rc = _get_lib().mdbx_txn_copy2pathname(self._txn, dest.encode(), flags)
         check(rc, "mdbx_txn_copy2pathname")
