@@ -43,7 +43,7 @@ def test_scan_project_cmake_add_test_name(tmp_path):
         "add_library(mdbx foo.c)\n"
         "add_test(NAME mcp_pytest\n"
         "  COMMAND python3 -m pytest)\n"
-        "function(my_func)\nendfunction()\n")
+        "function(my_func)\nendfunction()\n", encoding="utf-8")
     syms = sp.scan_symbols(str(f), str(tmp_path), {str(f): {"kind": "cmake",
                                                             "lang": "cmake"}})
     keys = set(syms.keys())
@@ -61,9 +61,9 @@ def test_run_coverage_helpers(tmp_path):
     import run_coverage as rc
     bd = tmp_path / "build"
     (bd / "a" / "b").mkdir(parents=True)
-    (bd / "a" / "b" / "x.gcda").write_text("d")
-    (bd / "a" / "y.gcda").write_text("d")
-    (bd / "a" / "y.gcno").write_text("n")  # не gcda — остаётся
+    (bd / "a" / "b" / "x.gcda").write_text("d", encoding="utf-8")
+    (bd / "a" / "y.gcda").write_text("d", encoding="utf-8")
+    (bd / "a" / "y.gcno").write_text("n", encoding="utf-8")  # не gcda — остаётся
     dirs = rc.gcda_dirs(str(bd))
     assert len(dirs) == 2
     n = rc.clear_gcda(str(bd))

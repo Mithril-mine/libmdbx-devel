@@ -25,7 +25,7 @@ end_of_record
 
 def test_parse_lcov_covered_and_uncovered_lines(tmp_path):
     p = tmp_path / "lines.info"
-    p.write_text(LCOV_SAMPLE)
+    p.write_text(LCOV_SAMPLE, encoding="utf-8")
     files = lc.parse_lcov(str(p))
     # windows-import.c: строки 12 (1) и 15 (3) покрыты; 14 (0) — нет
     wi = next(files[k] for k in files if k.endswith("windows-import.c"))
@@ -36,14 +36,14 @@ def test_parse_lcov_covered_and_uncovered_lines(tmp_path):
 
 def test_parse_lcov_empty_file(tmp_path):
     p = tmp_path / "empty.info"
-    p.write_text("")
+    p.write_text("", encoding="utf-8")
     assert lc.parse_lcov(str(p)) == {}
 
 
 def test_lcov_symbol_hits_integration(tmp_path):
     """Привязка lcov-покрытия к карте через symbol_hits."""
     p = tmp_path / "lines.info"
-    p.write_text("SF:/src/windows-import.c\nDA:12,1\nend_of_record\n")
+    p.write_text("SF:/src/windows-import.c\nDA:12,1\nend_of_record\n", encoding="utf-8")
     files = lc.parse_lcov(str(p))
 
     # карта: символ, чья l0=12 ложится на покрытую строку
@@ -70,7 +70,7 @@ def test_gcov_dump_info_normalizes_paths(tmp_path, capsys):
     g = tmp_path / "x.c.gcov"
     g.write_text("-:0:Source:/work/src/lck-windows.c\n"
                  "    1:  17:expr;\n"
-                 "#####:  18:dead;\n")
+                 "#####:  18:dead;\n", encoding="utf-8")
     # invoke the script the same way CI does
     from subprocess import run
     r = run([sys.executable, os.path.join(TOOLS, "gcov_dump_info.py"),
@@ -87,7 +87,7 @@ def test_gcov_dump_info_normalizes_paths(tmp_path, capsys):
                   "       12:    5:expr;\n"
                   "    #####:    6:dead;\n"
                   "       3*:    7:partial;\n"
-                  "        -:    8:nocode;\n")
+                  "        -:    8:nocode;\n", encoding="utf-8")
     r = run([sys.executable, os.path.join(TOOLS, "gcov_dump_info.py"),
              "--gcov-glob", str(g2), "--root", "/work"], capture_output=True, text=True)
     assert r.returncode == 0
@@ -105,7 +105,7 @@ def test_gcov_dump_info_normalizes_paths(tmp_path, capsys):
     g3 = tmp_path / "z.c.gcov"
     g3.write_text("        -:    0:Source:D:/work/src/winform.c\r\n"
                   "        4:    9:expr;\r\n"
-                  "    #####:   10:dead;\r\n")
+                  "    #####:   10:dead;\r\n", encoding="utf-8")
     r = run([sys.executable, os.path.join(TOOLS, "gcov_dump_info.py"),
              "--gcov-glob", str(g3), "--root", "/d/work"], capture_output=True, text=True)
     assert r.returncode == 0
@@ -122,7 +122,7 @@ def test_gcov_dump_info_normalizes_paths(tmp_path, capsys):
                   "        7:   10:stmt;\n"
                   "        -:    0:Source:D:/work/src/inline.h\n"
                   "        3:   20:hdr;\n"
-                  "    #####:   21:hdrdead;\n")
+                  "    #####:   21:hdrdead;\n", encoding="utf-8")
     r = run([sys.executable, os.path.join(TOOLS, "gcov_dump_info.py"),
              "--gcov-glob", str(g4), "--root", "/d/work"], capture_output=True, text=True)
     assert r.returncode == 0
@@ -145,7 +145,7 @@ def test_gcov_dump_info_sums_same_source_across_objects(tmp_path):
         g = tmp_path / name
         g.write_text("        -:    0:Source:D:/work/src/shared.c\n"
                      f"    {count}:   30:stmt;\n"
-                     "    #####:   31:dead;\n")
+                     "    #####:   31:dead;\n", encoding="utf-8")
     r = run([sys.executable, os.path.join(TOOLS, "gcov_dump_info.py"),
              "--gcov-glob", str(tmp_path / "*.gcov"), "--root", "/d/work"],
             capture_output=True, text=True)

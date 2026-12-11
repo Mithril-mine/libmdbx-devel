@@ -50,7 +50,7 @@ def parse_last_test_log(path: str) -> list:
     """Fallback: LastTest.log со строками вида '1/42 Test #1: name .... Passed 1.2 sec'."""
     out = []
     try:
-        with open(path, errors="replace") as fh:
+        with open(path, encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 # "1/42 Test #3: some_name ............   Passed   0.12 sec"
                 if line.rstrip() and "Test #" in line:

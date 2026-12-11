@@ -105,7 +105,7 @@ def test_block_id_stability_under_insertion():
     import tempfile
     base = os.path.join(FIXTURES, "block_stability_fixture.c")
     prefix = "/* %s */\n" % "x" * 40  # произвольные строки сверху
-    with open(base) as f:
+    with open(base, encoding="utf-8") as f:
         code = f.read()
     # собираем блоки исходной фикстуры
     with tempfile.NamedTemporaryFile("w", suffix=".c", dir=FIXTURES,

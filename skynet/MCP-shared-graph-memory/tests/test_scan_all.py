@@ -68,7 +68,7 @@ def _write_artifact(tmp_path, name, functions):
                     for i in range(functions)},
         "edges": [], "regions": [], "tus": [], "errors": {},
     }
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(body, f)
     return path
 
@@ -127,7 +127,7 @@ def test_report_prints_merged_counts(fake_run, tmp_path):
     merged = os.path.join(str(tmp_path), "codegraph.json")
     body = {"configs": ["linux", "win32"], "counts": {"functions": 7},
             "uncovered": [], "symbols": {}, "edges": [], "regions": []}
-    with open(merged, "w") as f:
+    with open(merged, "w", encoding="utf-8") as f:
         json.dump(body, f)
     sa.main(_argv())
 
@@ -162,7 +162,7 @@ def test_load_makes_pin_backup_before_replace(fake_run, tmp_path, capsys):
     _write_artifact(tmp_path, "codegraph-win32.json", 3)
     # merged-артефакт для отчёта
     merged = os.path.join(str(tmp_path), "codegraph.json")
-    with open(merged, "w") as f:
+    with open(merged, "w", encoding="utf-8") as f:
         json.dump({"configs": ["linux", "win32"], "counts": {"functions": 7},
                    "uncovered": [], "symbols": {}, "edges": [], "regions": []}, f)
     sa.main(_argv(skip_load=False))
@@ -179,7 +179,7 @@ def test_load_skips_backup_with_skip_backup(fake_run, tmp_path):
     _write_artifact(tmp_path, "codegraph-linux.json", 3)
     _write_artifact(tmp_path, "codegraph-win32.json", 3)
     merged = os.path.join(str(tmp_path), "codegraph.json")
-    with open(merged, "w") as f:
+    with open(merged, "w", encoding="utf-8") as f:
         json.dump({"configs": ["linux", "win32"], "counts": {"functions": 7},
                    "uncovered": [], "symbols": {}, "edges": [], "regions": []}, f)
     sa.main(_argv(skip_load=False, skip_backup=True))

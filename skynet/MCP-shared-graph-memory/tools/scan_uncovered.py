@@ -91,7 +91,7 @@ def find_islands(filepath: str, covered: list) -> list:
     Возвращает список (l0, l1) островов. Покрытые диапазоны — уже
     схлопнутые отсортированные интервалы.
     """
-    with open(filepath, errors="replace") as f:
+    with open(filepath, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
     covered = _merge_spans(covered)
 
@@ -112,7 +112,7 @@ def find_islands(filepath: str, covered: list) -> list:
 
 
 def _island_text(filepath: str, island: dict, n: int = 2) -> list:
-    with open(filepath, errors="replace") as f:
+    with open(filepath, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
     return [lines[i - 1].strip()[:100] for i in range(island["l0"],
                                                       min(island["l1"], island["l0"] + n) + 1)]
@@ -130,7 +130,7 @@ def compute(symbols: dict, regions: list,
         if not rel.startswith(include_repo_dirs):
             continue
         spans = _merge_spans(covered.get(rel, []))
-        with open(path, errors="replace") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
         n_code = sum(1 for line in lines if _code_like(line))
         n_cov = sum(1 for ln, line in enumerate(lines, 1)
@@ -194,7 +194,7 @@ def main():
                     help="только сводка по классам островов")
     args = ap.parse_args()
 
-    with open(args.map) as f:
+    with open(args.map, encoding="utf-8") as f:
         artifact = json.load(f)
     res = compute(artifact["symbols"], artifact["regions"])
     out_path = args.out or args.map
@@ -213,7 +213,7 @@ def main():
               "по классам:", dict(cnt))
         return 0
 
-    with open(out_path, "w") as f:
+    with open(out_path, "w", encoding="utf-8") as f:
         json.dump(artifact, f, ensure_ascii=False, indent=1)
     print("uncovered: %d islands, coverage_pct=%.2f%% -> %s" % (
         len(res["islands"]), res["coverage_pct"], out_path))

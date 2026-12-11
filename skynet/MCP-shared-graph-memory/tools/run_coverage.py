@@ -129,7 +129,7 @@ def main():
         print("карта не найдена: %s (запустите scan_symbols.py)" % args.map,
               file=sys.stderr)
         return 2
-    with open(args.map) as fh:
+    with open(args.map, encoding="utf-8") as fh:
         symbol_map = json.load(fh).get("symbols", {})
 
     t0 = time.time()

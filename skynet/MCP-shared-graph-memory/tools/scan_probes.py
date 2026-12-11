@@ -63,7 +63,7 @@ def scan_src(root: str) -> list:
             fpath = os.path.join(dirpath, fname)
             rel = os.path.relpath(fpath, REPO_ROOT)
             try:
-                with open(fpath, errors="replace") as fh:
+                with open(fpath, encoding="utf-8", errors="replace") as fh:
                     lines = fh.readlines()
             except OSError:
                 continue
@@ -122,7 +122,7 @@ def scan_probe_bus(path: str) -> list:
     out = []
     if not os.path.exists(path):
         return out
-    with open(path, errors="replace") as fh:
+    with open(path, encoding="utf-8", errors="replace") as fh:
         lines = fh.readlines()
     # границы каталога: специфичный заголовок РАЗДЕЛА (§11.4 «Каталог USDT»),
     # а не первый заголовок с USDT (титул документа содержит USDT)
@@ -182,7 +182,7 @@ def main():
     merged = probes + [p for p in usdt if p["tag"] not in {x["tag"] for x in probes}]
     counts = {"mprobe": len(probes), "usdt_from_doc": len(usdt), "total": len(merged)}
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
-    with open(args.out, "w") as fh:
+    with open(args.out, "w", encoding="utf-8") as fh:
         json.dump(merged, fh, ensure_ascii=False, indent=1)
     print(json.dumps(counts))
     print("written:", args.out, "(%.1fs)" % (time.time() - t0))

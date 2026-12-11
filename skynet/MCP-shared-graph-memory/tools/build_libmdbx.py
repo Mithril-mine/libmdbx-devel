@@ -121,7 +121,7 @@ def build(src: str, build_dir: str, output: str, extra_args: list = None) -> str
     os.makedirs(output, exist_ok=True)
     dest = os.path.join(output, os.path.basename(artifact))
     shutil.copyfile(artifact, dest)
-    with open(os.path.join(output, "VERSION.txt"), "w") as f:
+    with open(os.path.join(output, "VERSION.txt"), "w", encoding="utf-8") as f:
         f.write("%s\n" % _git_describe(src))
     print("shared-graph-memory: libmdbx => %s (%s)" % (dest, _git_describe(src)))
     return dest

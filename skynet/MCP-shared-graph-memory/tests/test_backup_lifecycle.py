@@ -255,7 +255,7 @@ def test_server_startup_wants_recovery(tmp_path):
             "s.vocab_add('practice', 'durability-aa')\n"
             "s.safe_store('fact:practice:durability-aa', 'fact', 'x', 0.5)\n"
             "open(sys.argv[2], 'w').close()\n"  # READY: коммит сделан
-            "time.sleep(30)\n" % mod)
+            "time.sleep(30)\n" % mod, encoding="utf-8")
         proc = subprocess.Popen([sys.executable, str(writer), db, ready],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
