@@ -145,7 +145,7 @@ over the Infra v3 cell registry (`tests/ci/config.json`, fast scope).
 ## 6. Testing — in depth
 
 > **Verification levels**: for day-to-day work use the 7-level escalation model defined in
-> [`skills/superpowers/verification-before-completion/SKILL.md`](skills/superpowers/verification-before-completion/SKILL.md):
+> [`skills/superpowers/verification-before-completion/SKILL.md`](../../skills/superpowers/verification-before-completion/SKILL.md):
 > L1 = the specific test; L1-x = that test rebuilt under ASAN/UBSAN/MEMCHECK; L2 = full `ctest`
 > (3–7 min); L3 = `make check` (5–10 min, incl. amalgamation); L4 = + `test-ubsan`/`test-asan`
 > (10–30 min); L5 = + `test-memcheck` (30–90 min); L6 = `stochastic.sh` with a context-chosen
