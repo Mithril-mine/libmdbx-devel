@@ -645,6 +645,7 @@ if(NOT DEFINED MDBX_C_STANDARD)
   endif()
 endif()
 
+# @anchor: cmake-ntdll-extra-import-lib
 if(WIN32 AND EXISTS "${MDBX_SOURCE_DIR}/ntdll.def")
   if(MSVC)
     if(NOT MSVC_LIB_EXE)
@@ -1017,6 +1018,7 @@ endif()
 
 # sources list
 set(LIBMDBX_PUBLIC_HEADERS mdbx.h)
+# @anchor: cmake-libmdbx-sources-list
 set(LIBMDBX_SOURCES mdbx.h "${CMAKE_CURRENT_BINARY_DIR}/config-cmake.h")
 if(MDBX_AMALGAMATED_SOURCE)
   list(APPEND LIBMDBX_SOURCES mdbx.c)
@@ -1024,6 +1026,7 @@ if(MDBX_AMALGAMATED_SOURCE)
 elseif(TRUE)
   # generate version file
   file(REMOVE "${MDBX_SOURCE_DIR}/version.c")
+  # @anchor: cmake-configure-version-c
   configure_file("${MDBX_SOURCE_DIR}/version.c.in" "${CMAKE_CURRENT_BINARY_DIR}/version.c" ESCAPE_QUOTES)
   file(SHA256 "${CMAKE_CURRENT_BINARY_DIR}/version.c" MDBX_SOURCERY_DIGEST)
   string(MAKE_C_IDENTIFIER "${MDBX_GIT_DESCRIBE}" MDBX_SOURCERY_SUFFIX)
@@ -1237,6 +1240,7 @@ if(WIN32
     AND NOT MDBX_NATIVE_SEH)
   if(MSVC)
     enable_language(ASM_MASM)
+    # @anchor: cmake-windows-safeseh-objects
     add_library(mdbx_safeseh OBJECT "${MDBX_SOURCE_DIR}/windows-safeseh-masm.asm")
     set_target_properties(mdbx_safeseh PROPERTIES COMPILE_OPTIONS "/safeseh")
   else()
@@ -1342,6 +1346,7 @@ target_setup_options(mdbx-static)
 
 libmdbx_setup_libs(mdbx-static INTERFACE)
 if(MDBX_BUILD_SHARED_LIBRARY)
+  # @anchor: cmake-mdbx-static-output-name
   set_target_properties(mdbx-static PROPERTIES OUTPUT_NAME mdbx-static)
   set(MDBX_LIBRARY mdbx)
 else()
@@ -1469,6 +1474,7 @@ endif()
 # build mdbx-tools
 if(MDBX_BUILD_TOOLS)
   if(MDBX_AMALGAMATED_SOURCE)
+    # @anchor: cmake-wingetopt-sources
     set(WINGETOPT_SRC ${MDBX_SOURCE_DIR}/mdbx-wingetopt.h)
   else()
     set(WINGETOPT_SRC ${MDBX_SOURCE_DIR}/tools/wingetopt.c ${MDBX_SOURCE_DIR}/tools/wingetopt.h)
@@ -1744,6 +1750,7 @@ endforeach(item)
 
 # provide config-cmake.h for library build info
 file(REMOVE "${MDBX_SOURCE_DIR}/config-cmake.h")
+# @anchor: cmake-configure-config-cmake
 configure_file("${MDBX_SOURCE_DIR}/config.h.in" "${CMAKE_CURRENT_BINARY_DIR}/config-cmake.h" ESCAPE_QUOTES)
 add_definitions(-DMDBX_CONFIG_H="${CMAKE_CURRENT_BINARY_DIR}/config-cmake.h")
 

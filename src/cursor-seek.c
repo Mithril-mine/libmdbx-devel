@@ -352,6 +352,7 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
     return rc;
 
   case MDBX_SEEK_AND_GET_MULTIPLE:
+    /* @anchor: cursor-multiple-mprobe-watch */
     MPROBE_WATCH(cursor_multiple_seek, 1);
     if (unlikely(!key))
       return MDBX_EINVAL;

@@ -31,14 +31,14 @@
 
 | Категория | Декларация | Где именно |
 |---|---|---|
-| Библиотека: C-модули и заголовки | список `LIBMDBX_SOURCES` | `CMakeLists.txt` (dev-layout ветка, строки ~946–1060) |
+| Библиотека: C-модули и заголовки | список `LIBMDBX_SOURCES` | `CMakeLists.txt` (`set(LIBMDBX_SOURCES …)` верхнего уровня; наполнение — в dev-ветке ниже, `@anchor:cmake-libmdbx-sources-list`) |
 | Публичные заголовки | `mdbx.h` в `LIBMDBX_SOURCES`; `mdbx.h++` + `mdbx++/*.h++` | `CMakeLists.txt` (C++ API блок) |
-| Генерируемый `config-cmake.h` | `configure_file(src/config.h.in → build/config-cmake.h)`; файл входит в `LIBMDBX_SOURCES` | `CMakeLists.txt:947,1586–1588`; `src/config.h.in` |
-| Генерируемый `version.c` | `configure_file(src/version.c.in → build/version.c)`; входит в `LIBMDBX_SOURCES` | `CMakeLists.txt:952–954`; `src/version.c.in` |
-| Тест-исходники | `add_gtest`/`add_ut`/`add_simple_test(SOURCE ut/<name>.<ext>)` | `tests/CMakeLists.txt`, `cmake/testing.cmake:347–501` |
+| Генерируемый `config-cmake.h` | `configure_file(src/config.h.in → build/config-cmake.h)`; файл входит в `LIBMDBX_SOURCES` | `CMakeLists.txt` `@anchor:cmake-configure-config-cmake`, `@anchor:cmake-libmdbx-sources-list`; `src/config.h.in` |
+| Генерируемый `version.c` | `configure_file(src/version.c.in → build/version.c)`; входит в `LIBMDBX_SOURCES` | `CMakeLists.txt` `@anchor:cmake-configure-version-c`; `src/version.c.in` |
+| Тест-исходники | `add_gtest`/`add_ut`/`add_simple_test(SOURCE ut/<name>.<ext>)` | `tests/CMakeLists.txt`, `cmake/testing.cmake` `@anchor:testing-cmake-add-test-functions` |
 | Скрипты тестов | явная команда теста (путь в `add_test`) | `tests/CMakeLists.txt` (`stochastic.sh`, `probes-check.sh`) |
-| googletest | `find_package(GTest)`/`gtest_paths`/ExternalProject-fetch | `cmake/testing.cmake:43–136`, `cmake/googletest-download.cmake.in` |
-| Windows-специфика | `windows-safeseh-*.asm/.obj`, `ntdll_extra`, `wingetopt` | `CMakeLists.txt:644,1130–1141`, `src/tools/wingetopt.*` |
+| googletest | `find_package(GTest)`/`gtest_paths`/ExternalProject-fetch | `cmake/testing.cmake` `@anchor:testing-cmake-gtest-discovery`, `cmake/googletest-download.cmake.in` |
+| Windows-специфика | `windows-safeseh-*.asm/.obj`, `ntdll_extra`, `wingetopt` | `CMakeLists.txt` `@anchor:cmake-ntdll-extra-import-lib`, `@anchor:cmake-windows-safeseh-objects`, `@anchor:cmake-wingetopt-sources`, `src/tools/wingetopt.*` |
 
 ### 2.2 Автозависимости компилятора (depfiles)
 

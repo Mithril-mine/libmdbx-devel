@@ -40,6 +40,7 @@ if(BUILD_TESTING)
                                                                 "No emulator to run cross-compiled tests")
   endif()
 
+  # @anchor: testing-cmake-gtest-discovery
   if(NOT GTEST_FOUND AND NOT (DEFINED BUILD_GTEST AND BUILD_GTEST))
     # Expected GTest was already found and/or pointed via ${gtest_root}, otherwise will search at ${gtest_paths}
     # locations, if defined or default ones.
@@ -722,6 +723,7 @@ int main() { return 0; }
     endif()
   endmacro()
 
+  # @anchor: testing-cmake-add-test-functions
   function(add_gtest name)
     set(options DISABLED NO_PCH)
     set(oneValueArgs TIMEOUT PREFIX)
