@@ -15,7 +15,8 @@ FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 
 
 def _tmp_file(content):
-    tmp = tempfile.NamedTemporaryFile("w", suffix=".c", delete=False)
+    tmp = tempfile.NamedTemporaryFile("w", suffix=".c", delete=False,
+                                      encoding="utf-8")
     tmp.write(content)
     tmp.close()
     return tmp.name
