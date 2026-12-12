@@ -421,6 +421,26 @@
  * (src/lck-futex.c), each OS is bound through the osal wait-on-address
  * primitives (src/osal/posix/osal-futex.c); currently only macOS 14.4+
  * (os_sync_wait_on_address) is bound.
+ *
+ * With this locking a call that waits for the write-transaction lock or for
+ * the lock of the reader table (a read transaction takes the latter as well)
+ * may answer \ref MDBX_BUSY in borderline situations. Such an answer is not
+ * a failure of the environment: the environment stays usable and the next
+ * attempt proceeds - a retry is the remedy.
+ * - A blocking take (a transaction started without \ref MDBX_TXN_TRY, and
+ *   every other call that returns the outcome of a wait for one of these
+ *   locks) answers \ref MDBX_BUSY when the liveness probe of a foreign
+ *   holder fails three times in a row, or when the wait primitive fails
+ *   three times in a row and the last failure is a transient one (the host
+ *   is short of memory); every such failure is logged.
+ * - A non-blocking take (\ref MDBX_TXN_TRY, \ref mdbx_txn_lock() with
+ *   `dont_wait=true`, and the rest) answers \ref MDBX_BUSY at the first
+ *   failure of the liveness probe or of the wait primitive of its
+ *   confirmation pause: it does not wait behind a holder whose liveness it
+ *   could not establish. Such a take pauses only to confirm that a holder
+ *   of another process is dead before taking its lock over, and the pause
+ *   is about 10 milliseconds.
+ *
  * One of the methods of \ref MDBX_LOCKING */
 #define MDBX_LOCKING_FUTEX 6
 
