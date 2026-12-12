@@ -22,8 +22,10 @@
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 #include <cerrno>
+#include <chrono>
 
 namespace mdbx_tst {
 
@@ -36,6 +38,30 @@ inline bool waited_status(const pid_t child, int *status) {
     got = waitpid(child, status, 0);
   while (got < 0 && errno == EINTR);
   return got == child;
+}
+
+/// \brief Waits for the forked child without blocking: one WNOHANG waitpid()
+///   attempt, then the deadline check, then a short sleep - so the budget of
+///   seconds (the caller scales it, tests/AGENTS.md, section 6) bounds the
+///   loop and a non-positive budget leaves exactly one attempt. True with
+///   the wait status filled when the child exited within the budget, false
+///   when it still hangs or the wait failed - the caller kills and reaps it
+///   then. The budgeted form of waited_status(): an interrupted waitpid() is
+///   restarted (tests/AGENTS.md, section 10). The poll step is usec_poll
+///   microseconds; a unit with its own calibrated step passes it.
+inline bool waited_status_within(const pid_t child, int *status, const double seconds,
+                                 const unsigned usec_poll = 1000) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+  for (;;) {
+    const pid_t got = waitpid(child, status, WNOHANG);
+    if (got == child)
+      return true;
+    if (got < 0 && errno != EINTR)
+      return false;
+    if (std::chrono::steady_clock::now() >= deadline)
+      return false;
+    usleep(usec_poll);
+  }
 }
 
 /// \brief Kills and reaps the forked child when the test leaves by an exit

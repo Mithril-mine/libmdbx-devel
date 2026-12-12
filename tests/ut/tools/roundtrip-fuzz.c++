@@ -7,6 +7,7 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
 #include "../../support/env-guard.h++"
+#include "../../support/fd-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../issues/tool_runner.h"
 #include "../test-env.h++"
@@ -489,8 +490,7 @@ static void run_pipeline(const std::vector<std::string> &producer_args, const st
   const pid_t pid_write = fork();
   ASSERT_NE(-1, pid_write);
   if (pid_write == 0) {
-    while (dup2(fds[1], STDOUT_FILENO) < 0 && errno == EINTR) {
-    }
+    mdbx_tst::xdup2(fds[1], STDOUT_FILENO);
     close(fds[0]);
     close(fds[1]);
     child_redirect(STDERR_FILENO, producer_stderr);
@@ -500,8 +500,7 @@ static void run_pipeline(const std::vector<std::string> &producer_args, const st
   const pid_t pid_read = fork();
   ASSERT_NE(-1, pid_read);
   if (pid_read == 0) {
-    while (dup2(fds[0], STDIN_FILENO) < 0 && errno == EINTR) {
-    }
+    mdbx_tst::xdup2(fds[0], STDIN_FILENO);
     close(fds[0]);
     close(fds[1]);
     child_redirect(STDOUT_FILENO, consumer_stdout);
