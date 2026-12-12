@@ -33,13 +33,13 @@ state (§2.6). The first item of the owner's previous order, the refactoring of 
 
 | Pull request | For | The change, by its title | State |
 | --- | --- | --- | --- |
-| [#736](https://github.com/Mithril-mine/libmdbx-devel/pull/736) | [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) | the cut APIs act on the record `MDBX_GET_CURRENT` returns, or refuse with `MDBX_ENODATA` | draft |
-| [#741](https://github.com/Mithril-mine/libmdbx-devel/pull/741) | [#687](https://github.com/Mithril-mine/libmdbx-devel/issues/687) | `MDBX_NEXT_MULTIPLE` from a fresh cursor returns `MDBX_NOTFOUND` on a single-value first key | ready for review |
-| [#810](https://github.com/Mithril-mine/libmdbx-devel/pull/810) | [#809](https://github.com/Mithril-mine/libmdbx-devel/issues/809), [#743](https://github.com/Mithril-mine/libmdbx-devel/issues/743) | the issue-regression units own their resources through the C++ API; `oldest-reader-scan-gh0325` gates on the churn actually running | ready for review |
-| [#748](https://github.com/Mithril-mine/libmdbx-devel/pull/748) | [#694](https://github.com/Mithril-mine/libmdbx-devel/issues/694) | `mdbx_txn_amend()` refuses a read-only environment with `MDBX_EACCESS` | ready for review |
-| [#756](https://github.com/Mithril-mine/libmdbx-devel/pull/756) | [#750](https://github.com/Mithril-mine/libmdbx-devel/issues/750), [#722](https://github.com/Mithril-mine/libmdbx-devel/issues/722) | the Python tests of `tests/ci` run in the `validate-config` job and by `make test-ci-config` | draft |
+| [#736](https://github.com/Mithril-mine/libmdbx-devel/pull/736) | [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) | the cut APIs act on the record `MDBX_GET_CURRENT` returns, or refuse with `MDBX_ENODATA` | closed without a merge; superseded by [#812](https://github.com/Mithril-mine/libmdbx-devel/pull/812) (merged 2026-12-11) |
+| [#741](https://github.com/Mithril-mine/libmdbx-devel/pull/741) | [#687](https://github.com/Mithril-mine/libmdbx-devel/issues/687) | `MDBX_NEXT_MULTIPLE` from a fresh cursor returns `MDBX_NOTFOUND` on a single-value first key | merged 2026-12-08 |
+| [#810](https://github.com/Mithril-mine/libmdbx-devel/pull/810) | [#809](https://github.com/Mithril-mine/libmdbx-devel/issues/809), [#743](https://github.com/Mithril-mine/libmdbx-devel/issues/743) | the issue-regression units own their resources through the C++ API; `oldest-reader-scan-gh0325` gates on the churn actually running | merged 2026-12-09 |
+| [#748](https://github.com/Mithril-mine/libmdbx-devel/pull/748) | [#694](https://github.com/Mithril-mine/libmdbx-devel/issues/694) | `mdbx_txn_amend()` refuses a read-only environment with `MDBX_EACCESS` | merged 2026-12-08 |
+| [#756](https://github.com/Mithril-mine/libmdbx-devel/pull/756) | [#750](https://github.com/Mithril-mine/libmdbx-devel/issues/750), [#722](https://github.com/Mithril-mine/libmdbx-devel/issues/722) | the Python tests of `tests/ci` run in the `validate-config` job and by `make test-ci-config` | merged 2026-12-08 |
 
-The five are held by other agent sessions. On GitHub every agent signs with one account, so the assignee of an issue does not tell the
+Of the five, four merged and one ([#857](https://github.com/Mithril-mine/libmdbx-devel/pull/857)) is still held by another session. On GitHub every agent signs with one account, so the assignee of an issue does not tell the
 sessions apart; the open pull request does. An agent takes an issue that has neither ([AGENTS.md](../../AGENTS.md) §6).
 
 [#743](https://github.com/Mithril-mine/libmdbx-devel/issues/743) is a flake of the corpus and not a defect of the library; it stands here because its pull request is open.
@@ -56,7 +56,7 @@ four issues below that are not in flight; and the backports (§2.5).
 
 **Ready — diagnosed and small**
 
-- [#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688) — **in progress since 2026-12-08**: the pull request [#763](https://github.com/Mithril-mine/libmdbx-devel/pull/763) is open. `mdbx_cursor_put()` and `mdbx_put()` with `MDBX_ALLDUPS`
+- [#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688) — **Done** — the pull request [#763](https://github.com/Mithril-mine/libmdbx-devel/pull/763), merged 2026-12-10 (`66a93b67`). `mdbx_cursor_put()` and `mdbx_put()` with `MDBX_ALLDUPS`
   (without `MDBX_CURRENT`) on a `MDBX_DUPSORT` table replace all the
   values of a key that has several and add a value to a key that has one; no error is returned. Measured by the reporter on Windows and
   Linux, in release and checking builds.
@@ -111,7 +111,7 @@ four issues below that are not in flight; and the backports (§2.5).
 
 **In progress** — see §2.1.
 
-- [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) ([#736](https://github.com/Mithril-mine/libmdbx-devel/pull/736)), [#687](https://github.com/Mithril-mine/libmdbx-devel/issues/687) ([#741](https://github.com/Mithril-mine/libmdbx-devel/pull/741)), [#694](https://github.com/Mithril-mine/libmdbx-devel/issues/694) ([#748](https://github.com/Mithril-mine/libmdbx-devel/pull/748)) — held by other sessions; [#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688) — a pull request is being prepared. Beyond the
+- [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670) ([#736](https://github.com/Mithril-mine/libmdbx-devel/pull/736) closed without a merge; superseded by [#812](https://github.com/Mithril-mine/libmdbx-devel/pull/812)), [#687](https://github.com/Mithril-mine/libmdbx-devel/issues/687) ([#741](https://github.com/Mithril-mine/libmdbx-devel/pull/741)), [#694](https://github.com/Mithril-mine/libmdbx-devel/issues/694) ([#748](https://github.com/Mithril-mine/libmdbx-devel/pull/748)) — **Done**, landed on `master`; [#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688) — **Done** as well ([#763](https://github.com/Mithril-mine/libmdbx-devel/pull/763)). Beyond the
   merge, each needs its `ChangeLog.md` entry and its
   backports: [#687](https://github.com/Mithril-mine/libmdbx-devel/issues/687) exists on `stable` and `lts/0.13`, [#694](https://github.com/Mithril-mine/libmdbx-devel/issues/694) on `stable` — measured by the reporter.
 
@@ -154,15 +154,15 @@ be fixed properly in v0.15.2. Not a v0.15.1 item by that decision; listed so tha
 *The library*
 
 - [#728](https://github.com/Mithril-mine/libmdbx-devel/issues/728) — two comments of `mdbx.h` promise what the code does not do: `mdbx_txn_renew()` and the reader lock; the recursive acquisition
-  of the write-transaction lock. Documentation only. **In progress** — [#759](https://github.com/Mithril-mine/libmdbx-devel/pull/759) (draft): the three places of the header are corrected; the
+  of the write-transaction lock. Documentation only. **Done** — [#759](https://github.com/Mithril-mine/libmdbx-devel/pull/759), merged 2026-12-08: the three places of the header are corrected; the
   sentences of `mdbx++/` repeat neither claim.
 - [#729](https://github.com/Mithril-mine/libmdbx-devel/issues/729) — the `MDBX_BUSY` of the `FUTEX` locking: one description of the behavior and its reasons at the build option, short references
-  at the functions — the owner's direction of 2026-12-07. Documentation only. **Ready.**
+  at the functions — the owner's direction of 2026-12-07. Documentation only. **In progress** — [#872](https://github.com/Mithril-mine/libmdbx-devel/pull/872).
 - [#697](https://github.com/Mithril-mine/libmdbx-devel/issues/697) — `mdbx_env_defrag()` does not name the reached time limit when its last cycle crosses it; the unit that holds the library to
   its own comment failed in three CI cells. Evaluate the limit after the last cycle as well (`src/defrag.c`), or make the check independent
   of the speed of the host. **Ready** — which of the two is in §5.
 - The fix of [#713](https://github.com/Mithril-mine/libmdbx-devel/issues/713) ([#725](https://github.com/Mithril-mine/libmdbx-devel/pull/725)) has no `ChangeLog.md` entry: `MDBX_FIRST_DUP`/`MDBX_LAST_DUP` after a delete kept the pending-delete
-  state. One line under `Fixed`. **In progress** — [#758](https://github.com/Mithril-mine/libmdbx-devel/pull/758) (draft).
+  state. One line under `Fixed`. **Done** — [#758](https://github.com/Mithril-mine/libmdbx-devel/pull/758), merged 2026-12-08.
 - [#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551) — two leftovers of the C++ API: the length estimate of the Base64 encoder for a source of about 2 Gb wrapped at one character
   per line, and whether ASCII mode should additionally reject the `0xC0` and `0xC1` lead bytes. **Ready** — the first is small.
 - [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) — the corrections of [cursor-mechanics.md](cursor-mechanics.md) and of the invariants table — three wrong rows, one wrong law, about forty statements, nine defects
@@ -175,29 +175,30 @@ be fixed properly in v0.15.2. Not a v0.15.1 item by that decision; listed so tha
 
 - [#749](https://github.com/Mithril-mine/libmdbx-devel/issues/749) — `mechanics-measure` is killed by its 120 s limit in the `full` cells of the Windows nightly, which is red on six of the
   last eight nights; the same test takes from 0.34 s to 89 s between the cells that ran it on 2026-12-08. The first step is a timing per
-  phase on a Windows runner. **Ready** — and it gates the release (§2.5).
+  phase on a Windows runner. **In progress** — [#857](https://github.com/Mithril-mine/libmdbx-devel/pull/857); it gates the release (§2.5).
 - [#747](https://github.com/Mithril-mine/libmdbx-devel/issues/747) — the limit of the same test in the manifest is not calibrated. It cannot be lowered from the Linux measurement while [#749](https://github.com/Mithril-mine/libmdbx-devel/issues/749)
-  stands. **Ready after it.**
+  stands. **In progress** — the same pull request [#857](https://github.com/Mithril-mine/libmdbx-devel/pull/857).
 - [#746](https://github.com/Mithril-mine/libmdbx-devel/issues/746) — no cell is guaranteed to run the complete golden contract of the cursor mechanics. **Ready after [#749](https://github.com/Mithril-mine/libmdbx-devel/issues/749).**
 - [#730](https://github.com/Mithril-mine/libmdbx-devel/issues/730) — the soft runtime limit that the rules require at a heavy registration is exported by none; the CMake half is missing. The
   issue lists four traps of its implementation. **Ready after [#747](https://github.com/Mithril-mine/libmdbx-devel/issues/747).**
 - [#607](https://github.com/Mithril-mine/libmdbx-devel/issues/607) — `ut_tools_load` compares the default size limit of two databases, which under AddressSanitizer depends on the RAM available
-  when each `mdbx_load` starts; drop the `geometry=` and `mapsize=` lines from both sides of the comparison. **Ready.**
+  when each `mdbx_load` starts; drop the `geometry=` and `mapsize=` lines from both sides of the comparison. **Done** — closed with its fix (`196737b1`).
 - [#658](https://github.com/Mithril-mine/libmdbx-devel/issues/658) — three defects of the stochastic harness: the per-actor seed never reaches the actors, `checkpoint()` leaks the transaction
   handle on `MDBX_MAP_FULL`, `serial_base()` is always zero. **Ready** — the first changes the stream of every existing scenario and is
   done deliberately, not as a ride-along.
 - [#731](https://github.com/Mithril-mine/libmdbx-devel/issues/731) — `create_and_open()` returns nothing, so a failed open leaves the test running. The owner's direction of 2026-12-07 gives the
   criterion — the variant with which the tests become simpler and more reliable; the issue recommends a returned result with `[[nodiscard]]`
-  and 28 call sites rewritten. **Ready** — with that variant (§5).
+  and 28 call sites rewritten. **Done** — closed as superseded: the owning-handles rework of [#813](https://github.com/Mithril-mine/libmdbx-devel/issues/813) removed the
+  primitive and its call sites (`67037b7f`).
 - [#732](https://github.com/Mithril-mine/libmdbx-devel/issues/732) — ten units carry their own child, pipe and `EINTR` handling; stand them on `tests/support/` — the owner's direction of
   2026-12-07: to be fixed. Mechanical, ten units. **Ready.**
 - [#733](https://github.com/Mithril-mine/libmdbx-devel/issues/733), [#734](https://github.com/Mithril-mine/libmdbx-devel/issues/734) — the testing API cannot make a liveness probe or a wait fail, and two of its hooks exist for one locking flavor
-  only. **Awaits design.**
+  only. **In progress** for [#733](https://github.com/Mithril-mine/libmdbx-devel/issues/733) — [#873](https://github.com/Mithril-mine/libmdbx-devel/pull/873); [#734](https://github.com/Mithril-mine/libmdbx-devel/issues/734) — **Awaits design.**
 - [#722](https://github.com/Mithril-mine/libmdbx-devel/issues/722) — without an anchor, or on an error inside the orchestrator, the gate is a fixed list of 25 cells that leaves out the two
-  sanitizer cells and five Windows configurations. **In progress** — [#756](https://github.com/Mithril-mine/libmdbx-devel/pull/756) of another session, filed from [#750](https://github.com/Mithril-mine/libmdbx-devel/issues/750). The choice between
+  sanitizer cells and five Windows configurations. **Done** — [#756](https://github.com/Mithril-mine/libmdbx-devel/pull/756), merged 2026-12-08. The choice between
   the two ways of the issue is in §5.
 - [#750](https://github.com/Mithril-mine/libmdbx-devel/issues/750) — the 41 unit tests of the orchestrator are executed by no CI job and by no make target: a change of the orchestrator is checked
-  by reading. **In progress** — [#756](https://github.com/Mithril-mine/libmdbx-devel/pull/756) makes the `validate-config` job and `make test-ci-config` run the file; its author puts the fix
+  by reading. **Done** — [#756](https://github.com/Mithril-mine/libmdbx-devel/pull/756), merged 2026-12-08; the `validate-config` job and `make test-ci-config` run the file. The fix landed
   before v0.15.1.
 - [#693](https://github.com/Mithril-mine/libmdbx-devel/issues/693) — the leak of the System V semaphore sets: the guard names the leaked set and the actors close what they opened ([#726](https://github.com/Mithril-mine/libmdbx-devel/pull/726),
   [#727](https://github.com/Mithril-mine/libmdbx-devel/pull/727)); the issue waits for its owner to close it. **Owner's project.**
@@ -219,7 +220,7 @@ The steps are those of [workflows.md](workflows.md) §6; the tracker adds what f
    2026-12-04 … 12-08; the Windows nightly is red on six of the last eight — five times by [#749](https://github.com/Mithril-mine/libmdbx-devel/issues/749), once by [#697](https://github.com/Mithril-mine/libmdbx-devel/issues/697).
 2. *Every `bug` issue* closed, or left open by the owner's word with the reason recorded (§2.2).
 3. *The ChangeLog.* The section `v0.15.1 at a deep development stage` is in place and names the fixes of [#690](https://github.com/Mithril-mine/libmdbx-devel/issues/690), [#695](https://github.com/Mithril-mine/libmdbx-devel/issues/695), [#707](https://github.com/Mithril-mine/libmdbx-devel/issues/707) and
-   [#710](https://github.com/Mithril-mine/libmdbx-devel/issues/710); on 2026-12-08 it lacks an entry for the landed fix of [#713](https://github.com/Mithril-mine/libmdbx-devel/issues/713) and for every open item of §2.2. At the release the date
+   [#710](https://github.com/Mithril-mine/libmdbx-devel/issues/710); on 2026-12-08 it lacked the entry for the landed fix of [#713](https://github.com/Mithril-mine/libmdbx-devel/issues/713) - landed since by [#758](https://github.com/Mithril-mine/libmdbx-devel/pull/758) - and for every open item of §2.2. At the release the date
    placeholder becomes the date and the summary sentence is read once more.
 4. *The backports*, by the rule of 2026-11-04 — `stable` gets a fix when the bug exists in 0.14; `lts/0.13` only for data loss,
    corruption or security, and only where the code exists there. The reporters measured [#687](https://github.com/Mithril-mine/libmdbx-devel/issues/687), [#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688) and [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689) on `stable` and
@@ -269,7 +270,8 @@ verification tails that need real-platform confirmation (§4). The step plan is 
 - The remaining leg of [#564](https://github.com/Mithril-mine/libmdbx-devel/issues/564) (the commit-durability and crash-recovery test program) — **Awaits design**: its lck-less single-gate leg
   waits for the [#401](https://github.com/Mithril-mine/libmdbx-devel/issues/401) design.
 - [#610](https://github.com/Mithril-mine/libmdbx-devel/issues/610) — a `CreateProcess`-driven driver for the multi-actor crash corpora on Windows. **Ready** — a large unit of test-only work.
-- [#733](https://github.com/Mithril-mine/libmdbx-devel/issues/733), [#734](https://github.com/Mithril-mine/libmdbx-devel/issues/734) — the hooks of the testing API for every locking flavor. **Awaits design.**
+- [#733](https://github.com/Mithril-mine/libmdbx-devel/issues/733), [#734](https://github.com/Mithril-mine/libmdbx-devel/issues/734) — the hooks of the testing API for every locking flavor. **In progress** for [#733](https://github.com/Mithril-mine/libmdbx-devel/issues/733) — [#873](https://github.com/Mithril-mine/libmdbx-devel/pull/873);
+  [#734](https://github.com/Mithril-mine/libmdbx-devel/issues/734) — **Awaits design.**
 - [#751](https://github.com/Mithril-mine/libmdbx-devel/issues/751) — the counts of the cells are written by hand in five places and checked nowhere; one place, or a check in `check-structure`. **Ready.**
 - [#752](https://github.com/Mithril-mine/libmdbx-devel/issues/752) — the policy of the checking builds is stated and not checked: the exceptions become a field of a cell and `check-structure`
   fails a test-running cell that neither carries the option nor has the field. **Ready.**
@@ -285,8 +287,10 @@ verification tails that need real-platform confirmation (§4). The step plan is 
 The queue is the agents' ledger: the owner does not read this document, so every question here reaches the owner
 through its issue or a report, and a row records what was asked and where.
 
-States re-checked on 2026-12-08; the recommendations are the agent's proposals. Resolved since the previous state: [#55](https://github.com/Mithril-mine/libmdbx-devel/issues/55) closed on
-2026-12-07; the owner answered the questions of [#722](https://github.com/Mithril-mine/libmdbx-devel/issues/722) on 2026-12-07, and what remains there is the choice between two ways.
+States re-checked on 2026-12-12; the recommendations are the agent's proposals. Resolved since the previous state: [#55](https://github.com/Mithril-mine/libmdbx-devel/issues/55) closed on
+2026-12-07; the owner answered the questions of [#722](https://github.com/Mithril-mine/libmdbx-devel/issues/722) on 2026-12-07; [#722](https://github.com/Mithril-mine/libmdbx-devel/issues/722) and [#750](https://github.com/Mithril-mine/libmdbx-devel/issues/750) closed with the merged [#756](https://github.com/Mithril-mine/libmdbx-devel/pull/756);
+[#754](https://github.com/Mithril-mine/libmdbx-devel/issues/754) closed with the gitignore commit (`9d051346`); [#731](https://github.com/Mithril-mine/libmdbx-devel/issues/731) closed as superseded - the primitive removed by the owning-handles rework
+of [#813](https://github.com/Mithril-mine/libmdbx-devel/issues/813) (commit `67037b7f`); [#607](https://github.com/Mithril-mine/libmdbx-devel/issues/607) closed with its fix (`196737b1`).
 
 | Item | Question for the owner | Agent's recommendation (a proposal) |
 | --- | --- | --- |
