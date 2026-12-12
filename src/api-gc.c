@@ -284,6 +284,12 @@ __cold int mdbx_env_defrag(MDBX_env *env, size_t defrag_atleast, size_t time_atl
     }
   }
 
+  /* The walk's exit names what the spent time reports: the checks of the progress are unconditional, and the last
+   * cycle may cross a limit after its last checkpoint - the structural bailout and the accepted residual alike
+   * (https://github.com/Mithril-mine/libmdbx-devel/issues/697). The state-alone checks run once here: no progress
+   * is counted and no notification is given, so the progress callback fires no more often than before. */
+  defrag_name_limits(&dfc, 0);
+
   if (txn && (txn->flags & MDBX_TXN_ERROR) == 0 && dfc.cycle) {
     /* A transaction of the caller is checkpointed by the cycles as well, so the guarantees above are the same for it;
      * its sync flags are restored after the call. */

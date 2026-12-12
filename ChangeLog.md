@@ -142,6 +142,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed `mdbx_cursor_get()` returning a stale value for the `MDBX_TO_*_GREATER_*` DUPSORT operations ([Mithril-mine/libmdbx#378](https://github.com/Mithril-mine/libmdbx/issues/378)).
     - Fixed `mdbx_env_defrag()` reporting success and no obstacles when stuck at an unmovable page ([#550](https://github.com/Mithril-mine/libmdbx-devel/issues/550)).
     - Fixed `mdbx_env_defrag()` ignoring the time limit when the shrink goal is unreachable ([#550](https://github.com/Mithril-mine/libmdbx-devel/issues/550)).
+    - Fixed `mdbx_env_defrag()` not naming the reached time limit when its last cycle crossed it ([#697](https://github.com/Mithril-mine/libmdbx-devel/issues/697)).
     - Fixed `mdbx_env_defrag()` stopping with an error while data pages could still move to free pages ([#600](https://github.com/Mithril-mine/libmdbx-devel/issues/600)).
     - Fixed `mdbx_env_defrag()` cycling without end when free pages remain below the data ([#600](https://github.com/Mithril-mine/libmdbx-devel/issues/600)).
     - Fixed `mdbx_env_defrag()` returning with free pages at the end of the datafile not cut off ([#600](https://github.com/Mithril-mine/libmdbx-devel/issues/600)).
