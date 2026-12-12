@@ -631,11 +631,10 @@ unsigned actor_params::mdbx_datalen_max() const {
 }
 
 bool actor_params::make_keygen_linear() {
-  const auto base = serial_base();
   keygen.mesh = (table_flags & MDBX_DUPSORT) ? 0 : keygen.split;
   keygen.rotate = 0;
   keygen.offset = 0;
-  const auto max_serial = serial_mask(keygen.width) + base;
+  const auto max_serial = serial_mask(keygen.width);
   const auto max_key_serial = (keygen.split && (table_flags & MDBX_DUPSORT)) ? max_serial >> keygen.split : max_serial;
   const auto max_value_serial = (keygen.split && (table_flags & MDBX_DUPSORT)) ? serial_mask(keygen.split) : 0;
 

@@ -81,10 +81,14 @@ void configure_actor(unsigned &last_space_id, const actor_testcase testcase, con
 
   last_space_id = unsigned(space_id);
   log_trace("configure_actor: space %lu for %s", space_id, testcase2str(testcase));
-  global::actors.emplace_back(actor_config(testcase, params, unsigned(space_id), wait4id));
-  global::databases.insert(params.pathname_db);
+  /* The per-space seed derivation must land in the STORED actor config:
+   * params is a by-value copy and actor_config copies it again, so the
+   * diversification goes before the actor is emplaced. The actor applies
+   * the carried seed at its start, in execute_thunk()'s prng_seed(). */
   /* @anchor: cases-per-space-seed-derive */
   params.prng_seed += unsigned(bleach64(space_id));
+  global::actors.emplace_back(actor_config(testcase, params, unsigned(space_id), wait4id));
+  global::databases.insert(params.pathname_db);
 }
 
 void testcase_setup(const char *casename, const actor_params &params, unsigned &last_space_id) {

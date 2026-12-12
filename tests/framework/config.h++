@@ -281,10 +281,13 @@ struct actor_params_pod {
   bool random_writemap{true};
   bool random_treeopts{true};
 
-  uint64_t serial_base() const {
-    // FIXME: TODO
-    return 0;
-  }
+  /* The serial space is not partitioned per actor: every actor owns a private
+   * table (TBL%04u of its space_id), so no per-actor serial base/offset is
+   * needed. A future scenario sharing one table between actors would require
+   * an explicit per-actor partitioning of the serial space - derive it
+   * deliberately then, together with the keylen sizing of
+   * make_keygen_linear() (issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/658). */
   MDBX_PURE_FUNCTION static uint64_t serial_mask(unsigned bits) {
     assert(bits > 0 && bits <= 64);
     return (~(uint64_t)0u) >> (64 - bits);

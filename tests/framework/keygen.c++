@@ -115,10 +115,6 @@ void __hot maker::pair(serial_t serial, const buffer &key, buffer &value, serial
     serial = (serial + mapping.offset) & actor_params::serial_mask(mapping.width);
     log_trace("keygen-pair: offset@%" PRIu64 " => %" PRIu64, mapping.offset, serial);
   }
-  if (base) {
-    serial += base;
-    log_trace("keygen-pair: base@%" PRIu64 " => %" PRIu64, base, serial);
-  }
 
   serial_t key_serial = serial;
   serial_t value_serial = (value_age & value_age_mask) << mapping.split;
@@ -253,7 +249,10 @@ void maker::setup(const config::actor_params_pod &actor, unsigned thread_number)
   assert(value_age_bits >= essentials::value_age_minwidth);
 
   salt = (prng_state ^ (thread_number * 1575554837) * UINT64_C(59386707711075671)) * UINT64_C(14653293970879851569);
-  base = actor.serial_base();
+  /* The serial space is not partitioned per actor: every actor owns a private
+   * table (TBL%04u of its space_id), so no per-actor serial base/offset is
+   * needed - see the note at actor_params_pod in config.h++ about a future
+   * shared-table scenario. */
 }
 
 bool maker::is_unordered() const {

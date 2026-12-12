@@ -104,7 +104,6 @@ buffer alloc(size_t limit);
 
 class maker {
   config::keygen_params_pod mapping;
-  serial_t base{0};
   serial_t salt{0};
 
   struct essentials {
