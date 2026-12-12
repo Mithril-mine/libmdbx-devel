@@ -22,6 +22,13 @@ static rthc_entry_t *rthc_table = rthc_table_static;
  * or nullptr. Must be called with rthc_lock() held. */
 __cold MDBX_env *rthc_sibling_find(const MDBX_env *const env) {
   eASSERT0(env, osal_fileid_is_set(&env->lck_fileid));
+  /* The consumer fence of the publication this search reads: the neighbors'
+   * fileid is published before their lck descriptor (lck_setup()), and the
+   * guarded load of the fileid below pairs with the producers' fences the
+   * same way rthc_neighbor_check()'s one does - without it a weakly-ordered
+   * leg may service the fileid load before the guard and miss a neighbor
+   * whose descriptor is already published. */
+  osal_fence_consumer();
   for (size_t i = 0; i < rthc_count; ++i) {
     MDBX_env *const scan = rthc_table[i].env;
     if (scan == env || scan->lck_mmap.fd == INVALID_HANDLE_VALUE)

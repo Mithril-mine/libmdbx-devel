@@ -49,14 +49,32 @@
 ///  - `byte_survives_the_fileid_failure_close`: the failure branch of the
 ///    identity query of the just-opened lck descriptor, reached through a
 ///    failing second open with the fault injected by the probe-bus;
-///  - `byte_survives_the_env_delete_close`: the close of the lck descriptor
-///    opened by mdbx_env_delete(), reachable only as a contract violation
-///    (an environment open at the delete time).
-/// The first of them needs the probe-bus compiled in (MDBX_PROBES=ON at
-/// configure time, the registration's per-target define for probe-ctl.h++)
-/// together with its runtime activation (`MDBX_PROBES=1`, exported by the
-/// unit's ENVIRONMENT property) and self-skips without the former; the
-/// second runs everywhere this unit runs.
+///  - `delete_refuses_while_the_sibling_is_open`: the refused deletion - under
+///    the classic locks mdbx_env_delete() answers MDBX_BUSY while an
+///    environment of this process is open, and the refusal runs before any
+///    descriptor of the lck-file is opened: the sibling's byte is intact when
+///    the refused call returns;
+///  - `delete_refuses_on_the_identity_query_failure`: a failed query of the
+///    lck-file's identity fails the deletion with the query's error, in both
+///    modes and with the files intact - the query is forced to fail by the
+///    probe-bus, the site's hits prove the queries fired, the answers prove
+///    the injection;
+///  - `delete_refuses_after_the_absent_stat`: the race window of the lookup -
+///    the stat's absence is injected while the file is there by the open, the
+///    refusal keys on the descriptor's query, the close restores the byte it
+///    dropped, and the failure of that query itself is pinned as the
+///    deletion's error answer.
+/// `byte_survives_the_fileid_failure_close` and the two delete cases after
+/// `delete_refuses_while_the_sibling_is_open` need the probe-bus compiled in
+/// (MDBX_PROBES=ON at configure time, the registration's per-target define for
+/// probe-ctl.h++) together with its runtime activation (`MDBX_PROBES=1`,
+/// exported by the unit's ENVIRONMENT property) and self-skip without them;
+/// `delete_refuses_while_the_sibling_is_open` runs everywhere this unit runs.
+/// The delete's close of the descriptor it opens for a proceeding deletion
+/// runs the same restore; the absent-stat case reaches the branch of that
+/// restore finding a live sibling - through the race window's key, the close
+/// of the refused deletion's own descriptor drops the sibling's byte and the
+/// same identity takes it back.
 
 #include "../../support/check.h++"
 #include "../../support/env-guard.h++"
@@ -215,8 +233,12 @@ TEST(ut_lck_livepid_legacy, byte_survives_sibling_close) {
     _exit(probe_child(kLck, self));
   }
 
-  EXPECT_EQ(waited_exit_code(child), 0)
-      << "the live sibling's byte did not survive the sibling-env close (the restore in lck_destroy())";
+  const int verdict = waited_exit_code(child);
+  if (verdict >= 10)
+    ADD_FAILURE() << "the prober itself failed, code " << verdict;
+  else
+    EXPECT_EQ(verdict, 0)
+        << "the live sibling's byte did not survive the sibling-env close (the restore in lck_destroy())";
 }
 
 TEST(ut_lck_livepid_legacy, byte_is_back_before_the_operational_restore_waits) {
@@ -431,29 +453,29 @@ TEST(ut_lck_livepid_legacy, byte_survives_the_fileid_failure_close) {
     _exit(probe_child(kLck, self));
   }
 
-  EXPECT_EQ(waited_exit_code(child), 0)
-      << "the live sibling's byte did not survive the failing open's close of the fresh lck descriptor "
-         "(the restore in lck_setup())";
+  const int verdict = waited_exit_code(child);
+  if (verdict >= 10)
+    ADD_FAILURE() << "the prober itself failed, code " << verdict;
+  else
+    EXPECT_EQ(verdict, 0)
+        << "the live sibling's byte did not survive the failing open's close of the fresh lck descriptor "
+           "(the restore in lck_setup())";
 #else
   GTEST_SKIP() << "probe-bus is disabled (build without MDBX_PROBES=ON): "
                   "the identity-query failure cannot be injected";
 #endif /* MDBX_PROBES */
 }
 
-/* The delete path: mdbx_env_delete() opens the lck-file and closes it with no
- * restore (`@anchor:env-delete-lck-close-restore`). The public contract forbids
- * an open environment at the delete time, so the case is a contract violation
- * by the application - pinned for completeness, since the violation strips a
- * live sibling of its byte exactly the same way. Under the classic locks the
- * delete's own whole-file lock is a self-replace (the per-process rule), so the
- * delete proceeds and removes the files; the prober opens its own descriptor
- * before the delete, for the probe must reach the inode whose name is gone.
- * The removal succeeds here, so the restored bytes sit on an unlinked inode
- * that no other process can reach by name; the case where the restore actually
- * protects a live sibling is a refused removal (the dxb unlink fails, the
- * lck-file remains, the close still runs) - the same code path, uncovered by
- * this unit. */
-TEST(ut_lck_livepid_legacy, byte_survives_the_env_delete_close) {
+/* The delete path (`@anchor:env-delete-lck-close-restore`). Under the classic
+ * locks the delete's own whole-file lock is a self-replace (the per-process
+ * rule), so the lock cannot see an environment of this process: the deletion
+ * looks it up and answers MDBX_BUSY instead of removing the files under it -
+ * what the per-descriptor locks and Windows answer by the conflict of the
+ * lock itself. The lookup runs before any descriptor of the lck-file is
+ * opened, for the close of one drops the process's classic locks on the
+ * file: the refused call opens none, and the sibling's byte is intact when
+ * it returns. */
+TEST(ut_lck_livepid_legacy, delete_refuses_while_the_sibling_is_open) {
   const env_files_guard guard({kDb});
   const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
@@ -464,41 +486,165 @@ TEST(ut_lck_livepid_legacy, byte_survives_the_env_delete_close) {
   mdbx::env_managed env_a(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                           mdbx::operate_parameters().write_file_io(), false);
 
-  mdbx_tst::pipes_guard<2> pipes;
-  ASSERT_TRUE(pipes.make()) << "pipe() failed, errno " << errno;
-  int (&report)[2] = pipes.ends[0] /* the prober reports "the descriptor is opened" */;
-  int (&go)[2] = pipes.ends[1] /* the parent lets the prober probe after the delete */;
-  const sigpipe_guard sigpipe;
-  ASSERT_TRUE(sigpipe.armed) << "sigaction(SIGPIPE) failed, errno " << errno;
+  /* Both modes above the unconditional one answer MDBX_BUSY at once, and the
+   * files stay. */
+  EXPECT_EQ(MDBX_BUSY, mdbx_env_delete(kDb, MDBX_ENV_ENSURE_UNUSED));
+  EXPECT_EQ(MDBX_BUSY, mdbx_env_delete(kDb, MDBX_ENV_WAIT_FOR_UNUSED));
+  ASSERT_EQ(0, access(kDb, F_OK)) << "the refused delete removed the data file";
+  ASSERT_EQ(0, access(kLck, F_OK)) << "the refused delete removed the lock file";
 
+  /* A prober of another process reads the sibling's byte through the name
+   * that still exists. */
+  const pid_t self = getpid();
   const pid_t child = fork();
   ASSERT_GE(child, 0) << "fork() failed";
   if (child == 0) {
-    mdbx_tst::drop_fd(report[0]);
-    mdbx_tst::drop_fd(go[1]);
     mdbx_tst_rc_of([&] { env_a.close(); }); /* the inherited (atfork-drowned) handle: free it */
-    const mdbx_tst::fd_guard lck_fd(open(kLck, O_RDONLY));
-    if (lck_fd.fd < 0)
-      _exit(10);
-    if (mdbx_tst::xwrite(report[1], "r", 1) != 1)
-      _exit(11);
-    if (read_byte_within(go[0], handshake_ms()) != 'g')
-      _exit(12);
-    _exit(probe_by_fd(lck_fd.fd, getppid()));
+    _exit(probe_child(kLck, self));
   }
-  mdbx_tst::drop_fd(report[1]);
-  mdbx_tst::drop_fd(go[0]);
-
-  EXPECT_EQ(read_byte_within(report[0], handshake_ms()), 'r')
-      << "the prober did not open the lck-file before the delete";
-
-  /* The delete removes the files (the contract violation's own consequence)
-   * and closes the lck descriptor it opened; the sibling's byte must be back
-   * when it returns. */
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_delete(kDb, MDBX_ENV_ENSURE_UNUSED));
-
-  EXPECT_EQ(mdbx_tst::xwrite(go[1], "g", 1), 1);
   const int verdict = waited_exit_code(child);
-  EXPECT_LT(verdict, 10) << "the prober failed, code " << verdict;
-  EXPECT_EQ(verdict, 0) << "the live sibling's byte did not survive mdbx_env_delete()'s close of the lck descriptor";
+  if (verdict >= 10)
+    ADD_FAILURE() << "the prober itself failed, code " << verdict;
+  else
+    EXPECT_EQ(verdict, 0) << "the live sibling's byte did not survive the refused delete";
+
+  /* The sibling is none the worse: it takes the write lock and gives it back. */
+  {
+    mdbx::txn_managed txn = env_a.start_write();
+    EXPECT_TRUE(txn);
+    ASSERT_NO_THROW(txn.abort());
+  }
+
+  /* With the environment closed, the same call deletes the environment. */
+  ASSERT_NO_THROW(env_a.close());
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_delete(kDb, MDBX_ENV_ENSURE_UNUSED));
+  EXPECT_NE(0, access(kDb, F_OK)) << "the data file survived the delete";
+}
+
+/* The lookup keys on the identity of the lck-file, and a failed query of it
+ * fails the deletion: nothing is found out about the siblings, so nothing may
+ * be removed. With the query forced to fail (the probe-bus fault site at the
+ * delete's pathname stat) both modes answer the query's error at once and the
+ * files stay; the live sibling is untouched, for the refused call opens no
+ * descriptor. The site's hits prove the queries fired, the answers prove the
+ * injection: with a moved or renamed site the case would answer MDBX_BUSY
+ * instead. The case needs the probe-bus compiled in and self-skips without
+ * it. */
+TEST(ut_lck_livepid_legacy, delete_refuses_on_the_identity_query_failure) {
+#if defined(MDBX_PROBES)
+  const env_files_guard guard({kDb});
+  const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
+  ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
+
+  mdbx::env_managed env_a(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io(), false);
+
+  mdbx_tst::arm_fault("lck_delete_fileid_err", MDBX_EIO);
+  const mdbx_tst::faults_guard faults({"lck_delete_fileid_err"});
+  const size_t hits_before = mdbx_tst::site_hits("lck_delete_fileid_err");
+
+  /* Both modes above the unconditional one answer the query's error at once,
+   * and the files stay. */
+  EXPECT_EQ(MDBX_EIO, mdbx_env_delete(kDb, MDBX_ENV_ENSURE_UNUSED));
+  EXPECT_EQ(MDBX_EIO, mdbx_env_delete(kDb, MDBX_ENV_WAIT_FOR_UNUSED));
+  ASSERT_EQ(0, access(kDb, F_OK)) << "the refused delete removed the data file";
+  ASSERT_EQ(0, access(kLck, F_OK)) << "the refused delete removed the lock file";
+  /* One query per call, each answered by its own injection. */
+  EXPECT_EQ(2u, mdbx_tst::site_hits("lck_delete_fileid_err") - hits_before)
+      << "the identity query did not fail by the injection";
+
+  /* A prober of another process reads the sibling's byte through the name
+   * that still exists. */
+  const pid_t self = getpid();
+  const pid_t child = fork();
+  ASSERT_GE(child, 0) << "fork() failed";
+  if (child == 0) {
+    mdbx_tst_rc_of([&] { env_a.close(); }); /* the inherited (atfork-drowned) handle: free it */
+    _exit(probe_child(kLck, self));
+  }
+  const int verdict = waited_exit_code(child);
+  if (verdict >= 10)
+    ADD_FAILURE() << "the prober itself failed, code " << verdict;
+  else
+    EXPECT_EQ(verdict, 0) << "the live sibling's byte did not survive the refused delete";
+#else
+  GTEST_SKIP() << "probe-bus is disabled (build without MDBX_PROBES=ON): "
+                  "the delete's identity-query failure cannot be injected";
+#endif /* MDBX_PROBES */
+}
+
+/* The race window of the lookup: the stat saw the lck-file absent, and the
+ * file is there by the open - a sibling of this process creating it in that
+ * window. The refusal then keys on the descriptor's query: the injected
+ * absence of the stat drops the identity it wrote, the deletion opens the
+ * descriptor, takes the identity from it, re-checks the refusal and answers
+ * MDBX_BUSY, and the close of the refused deletion's own descriptor restores
+ * the sibling's byte it dropped. The descriptor's query is armed with zero to
+ * count its fires without injecting; the stat's one injects ENOENT. Both
+ * deletions answer MDBX_BUSY at once, the files stay, and the sibling's byte
+ * is intact when they return. The failure of the descriptor's query itself
+ * is pinned in the second phase: with the stat's absence still injected and
+ * the descriptor's query armed with the injected error, both modes answer
+ * the query's error and the files stay - the residual of
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/869 pinned as the
+ * answer it is, the byte not asserted there. The case needs the probe-bus
+ * compiled in and self-skips without it. */
+TEST(ut_lck_livepid_legacy, delete_refuses_after_the_absent_stat) {
+#if defined(MDBX_PROBES)
+  const env_files_guard guard({kDb});
+  const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
+  ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
+
+  mdbx::env_managed env_a(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io(), false);
+
+  mdbx_tst::arm_fault("lck_delete_fileid_err", ENOENT);
+  mdbx_tst::arm_fault("lck_delete_fileid_fd_err", 0);
+  const mdbx_tst::faults_guard faults({"lck_delete_fileid_err", "lck_delete_fileid_fd_err"});
+  const size_t stat_before = mdbx_tst::site_hits("lck_delete_fileid_err");
+  const size_t fd_before = mdbx_tst::site_hits("lck_delete_fileid_fd_err");
+
+  EXPECT_EQ(MDBX_BUSY, mdbx_env_delete(kDb, MDBX_ENV_ENSURE_UNUSED));
+  EXPECT_EQ(MDBX_BUSY, mdbx_env_delete(kDb, MDBX_ENV_WAIT_FOR_UNUSED));
+  ASSERT_EQ(0, access(kDb, F_OK)) << "the refused delete removed the data file";
+  ASSERT_EQ(0, access(kLck, F_OK)) << "the refused delete removed the lock file";
+  EXPECT_EQ(2u, mdbx_tst::site_hits("lck_delete_fileid_err") - stat_before)
+      << "the stat's absence was not injected twice";
+  EXPECT_EQ(2u, mdbx_tst::site_hits("lck_delete_fileid_fd_err") - fd_before)
+      << "the descriptor's query of the window did not run - the refusal keyed the stale way";
+
+  /* A prober of another process reads the sibling's byte through the name
+   * that still exists. */
+  const pid_t self = getpid();
+  const pid_t child = fork();
+  ASSERT_GE(child, 0) << "fork() failed";
+  if (child == 0) {
+    mdbx_tst_rc_of([&] { env_a.close(); }); /* the inherited (atfork-drowned) handle: free it */
+    _exit(probe_child(kLck, self));
+  }
+  const int verdict = waited_exit_code(child);
+  if (verdict >= 10)
+    ADD_FAILURE() << "the prober itself failed, code " << verdict;
+  else
+    EXPECT_EQ(verdict, 0) << "the live sibling's byte did not survive the refused delete";
+
+  /* The second phase: the descriptor's query failing itself. The refusals
+   * answer its error at once, the files stay; the close drops the sibling's
+   * byte with no key to take it back - the residual named above, asserted
+   * neither here nor anywhere. */
+  mdbx_tst::arm_fault("lck_delete_fileid_fd_err", MDBX_EIO);
+  const size_t stat_mid = mdbx_tst::site_hits("lck_delete_fileid_err");
+  const size_t fd_mid = mdbx_tst::site_hits("lck_delete_fileid_fd_err");
+
+  EXPECT_EQ(MDBX_EIO, mdbx_env_delete(kDb, MDBX_ENV_ENSURE_UNUSED));
+  EXPECT_EQ(MDBX_EIO, mdbx_env_delete(kDb, MDBX_ENV_WAIT_FOR_UNUSED));
+  ASSERT_EQ(0, access(kDb, F_OK)) << "the refused delete removed the data file";
+  ASSERT_EQ(0, access(kLck, F_OK)) << "the refused delete removed the lock file";
+  EXPECT_EQ(2u, mdbx_tst::site_hits("lck_delete_fileid_err") - stat_mid) << "the stat's absence was not injected twice";
+  EXPECT_EQ(2u, mdbx_tst::site_hits("lck_delete_fileid_fd_err") - fd_mid)
+      << "the descriptor's query was not injected twice";
+#else
+  GTEST_SKIP() << "probe-bus is disabled (build without MDBX_PROBES=ON): "
+                  "the race window of the lookup cannot be injected";
+#endif /* MDBX_PROBES */
 }

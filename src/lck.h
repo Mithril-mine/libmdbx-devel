@@ -185,8 +185,8 @@ MDBX_INTERNAL int lck_sibling_restore(MDBX_env *sibling);
 ///   restore's to change.
 /// \param key_holder is the environment whose lck-fileid identifies the
 ///   sibling: it is never matched by the lookup itself, so it may be an
-///   unregistered (dummy) environment; an unset fileid means there is nobody
-///   to look up and only the close is performed.
+///   unregistered (dummy) environment; an unset fileid means the lookup
+///   cannot run and only the close is performed.
 /// \note lck_destroy() does not use this helper: on the close path it runs
 ///   under the already-held rthc_lock() with the in-process neighbor already
 ///   found, and on the after-fork path (rthc_afterfork()) it runs in the
@@ -195,6 +195,30 @@ MDBX_INTERNAL int lck_sibling_restore(MDBX_env *sibling);
 ///   close drops nothing of the sibling's locks, so the restore is a no-op
 ///   there, as lck_sibling_restore() is.
 MDBX_INTERNAL void lck_closefile_restoring_sibling(MDBX_env *key_holder, mdbx_filehandle_t fd);
+
+/// \brief Whether this process holds the file locks the classic way: per
+///   process, so that a close of ANY descriptor of a file drops all the locks
+///   the process holds on it, and a lock taken through a fresh descriptor of
+///   the process never conflicts with the process's own.
+/// \note The kind of the locks is the process's one-shot choice, made at its
+///   first use of the lock operations: a call before that makes the choice
+///   itself, with the debug flags of that moment, so a MDBX_DBG_LEGACY_MULTIOPEN
+///   set afterwards no longer applies to this process.
+/// \return False under the per-descriptor (OFD) locks and on Windows, where
+///   the locks belong to the descriptor or the handle.
+MDBX_INTERNAL bool lck_classic_locks(void);
+
+/// \brief Whether an environment of this process is open on the lck-file whose
+///   identity the key_holder carries: the lookup of rthc_sibling_find() under
+///   the rthc_lock(), which the function takes and releases itself. The answer
+///   is a snapshot, not a barrier: the sibling may be closed right after it,
+///   and a sibling may register right after it too - its open publishes the
+///   lck descriptor before the seize, so a deletion between the publication
+///   and the seize finds it and refuses, while a sibling registered before
+///   its descriptor is published is not seen and the deletion goes on. An
+///   unset identity of the key_holder means the lookup cannot run.
+/// \return True when such an environment is registered.
+MDBX_INTERNAL bool lck_inprocess_sibling(const MDBX_env *key_holder);
 
 /// \brief Connects to shared interprocess locking objects and tries to acquire
 ///   the maximum lock level (shared if exclusive is not available)

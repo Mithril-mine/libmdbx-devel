@@ -24,6 +24,8 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <cstdio>
+#include <cstring>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -35,11 +37,36 @@ namespace mdbx_tst {
 
 /// \brief Makes the FAULT site return `code` at its every following hit, until
 /// it is disarmed; the site may not have run yet, the request creates its
-/// record. A refused request fails the test.
+/// record. A zero code arms the site without injecting: its fires count as
+/// hits, the site's own answer stands. A refused request fails the test.
 inline void arm_fault(const char *site, int code) {
   char reply[512];
   const std::string request = "fault " + std::string(site) + " " + std::to_string(code);
   EXPECT_EQ(0, mdbx_probe_ctl(request.c_str(), reply, sizeof reply)) << request << ": " << reply;
+}
+
+/// \brief How many times the site fired with the bus holding its record: the
+///   hits of its record. A FAULT site armed with a non-zero code counts a hit
+///   per injection; one armed with zero - or after a `none` command, which only
+///   zeroes the code - keeps counting its fires without injecting. The hits
+///   prove the site was reached, the injection itself is proven by the
+///   injected answer. The counters stay readable after faults_guard. Answers 0
+///   for a site the probe-bus holds no record of - a name that never ran and
+///   was never armed. A refused query fails the test.
+inline size_t site_hits(const char *site) {
+  char reply[512];
+  const std::string request = "query " + std::string(site);
+  if (mdbx_probe_ctl(request.c_str(), reply, sizeof reply) != 0) {
+    ADD_FAILURE() << request << ": " << reply;
+    return 0;
+  }
+  /* The reply is "ok" and then a "site <name> <kind> <armed> <seen> <hits> ..."
+   * line per matching record; the query matches by the exact name, so the
+   * first line is the site's own. */
+  const char *const line = strstr(reply, "site ");
+  unsigned kind, armed;
+  size_t seen, hits;
+  return (line && sscanf(line, "site %*s %u %u %zu %zu", &kind, &armed, &seen, &hits) == 4) ? hits : 0;
 }
 
 /// \brief Disarms the FAULT sites when the scope ends, a failed assertion

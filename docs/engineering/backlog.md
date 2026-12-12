@@ -120,15 +120,18 @@ four issues below that are not in flight; and the backports (§2.5).
 Four open issues describe a defect of the library and carry no label; the label makes an issue mandatory for the release, so each of the
 four needs the owner's word — fix before v0.15.1, or ship with it open.
 
-- [#692](https://github.com/Mithril-mine/libmdbx-devel/issues/692) — *the classic per-process locks drop a sibling's locks when a descriptor closes.* Two paths close a descriptor of the lock
-  file without restoring the locks of an in-process sibling environment: the failure branch of the identity query in `lck_setup()`
-  (`src/lck.c`) and `mdbx_env_delete()`. A concurrent first open of one database by two threads reaches these paths without the debug
-  option that otherwise forbids two environments for one database in a process. From that moment a live process reads as dead for the
-  others — its reader slots are reclaimable, a lock it holds is taken over — and a second writer on a database that already has one
-  becomes possible. Preconditions: the classic locks (`fcntl(F_SETLK)`) — a build or a file system without the per-descriptor ones — and
+- [#692](https://github.com/Mithril-mine/libmdbx-devel/issues/692) — *the classic per-process locks drop a sibling's locks when a descriptor closes.* The two closes of a descriptor of the lock
+  file without restoring the locks of an in-process sibling environment — the failure branch of the identity query in `lck_setup()`
+  (`src/lck.c`) and `mdbx_env_delete()` — are fixed in https://github.com/Mithril-mine/libmdbx-devel/pull/865: both restore through the shared
+  `lck_sibling_restore()`, and the deletion answers `MDBX_BUSY` while an environment of this process is open on the database. A concurrent
+  first open of one database by two threads reaches these paths without the debug option that otherwise forbids two environments for one
+  database in a process. From that moment a live process reads as dead for the others — its reader slots are reclaimable, a lock it holds
+  is taken over. Preconditions: the classic locks (`fcntl(F_SETLK)`) — a build or a file system without the per-descriptor ones — and
   two environments, or two first opens, in one process. The comments of the issue add more facts — a window inside the restore that
   `lck_destroy()` performs today among them — and propose a structural cure: hand the descriptor over to the sibling and close it with
-  the last environment. **Needs owner decision** (§5).
+  the last environment. The refusal does not see an environment that runs without-lck (its lock file could not be opened); the dxb-close
+  windows of the delete and of the failed-open cleanup are recorded in https://github.com/Mithril-mine/libmdbx-devel/issues/869.
+  **Needs owner decision** (§5).
 - [#657](https://github.com/Mithril-mine/libmdbx-devel/issues/657) — *an unexpected `MDBX_KEYEXIST` from `mdbx_replace()` with `MDBX_CURRENT | MDBX_NODUPDATA | MDBX_NOOVERWRITE`* on a table
   with fixed-size duplicates, caught once in about 8.5 hours of the stochastic battery at storm scale; about 1,100 replays of the same
   configuration in quiet conditions never failed. The caller gets the error and the update is lost; the checker found the preserved
@@ -279,6 +282,12 @@ verification tails that need real-platform confirmation (§4). The step plan is 
   for its first two points; the third is the owner's word (§5).
 - [#195](https://github.com/Mithril-mine/libmdbx-devel/issues/195) (an internal PCH for `src/internals.h` consumers) — **Awaits design** at the stage-3 C++ porting, which defines the interfaces
   such a PCH would wrap.
+- **The probe-bus hits readers** — the shared `mdbx_tst::site_hits()` lives in `tests/ut/probe-ctl.h++`
+  ([#865](https://github.com/Mithril-mine/libmdbx-devel/pull/865)); `issue_gh0334_remap.c++` and `dupfix_multiple.c++` are migrated. The local
+  parsers of the same query reply remain in the standalone C special build `issue_gh0320.c`, in `issue_gh0331_direct.c++`,
+  `issue_gh0327.c++`, `issue_gh0337.c++`, `issue_gh0203.c++` (the `t_issues-probes` merged cluster carries no per-target
+  `MDBX_PROBES` define - its migration starts with that registration) and in `issue_gh0332.c++`, `issue_gh0333.c++`,
+  `issue_gh0882.c++` - each migrates where its target carries the define. **Ready.**
 
 ## 5. Owner's decision queue
 
@@ -292,7 +301,7 @@ States re-checked on 2026-12-08; the recommendations are the agent's proposals. 
 | --- | --- | --- |
 | [#696](https://github.com/Mithril-mine/libmdbx-devel/issues/696) | Set the signature of the basal transaction in `mdbx_txn_amend()`, as the reporter validated, or once in `txn_basal_create()`? | In `txn_basal_create()`: it covers every start path by construction and drops a redundant assignment. It is not validated yet — the two cases of the issue are its acceptance test; if they fail, the variant of the reporter. |
 | [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674), [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689), [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) | Which state follows a failed exact-match seek, per operation; one past-the-end state or three? | The per-operation analysis first, on the measuring harness. One rule to hold in every row: after a failed seek `MDBX_GET_CURRENT` and `mdbx_cursor_put(MDBX_CURRENT)` agree — a record is readable and writable, or neither. For [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689): the tree-search path ends as the fast path does. |
-| [#692](https://github.com/Mithril-mine/libmdbx-devel/issues/692) | How much of the cure goes into v0.15.1? | Into v0.15.1: the restore on the failure path of `lck_setup()`, and no opening of the lock file while the first open of that database by this process is in flight. After it: the hand-over of the descriptor. |
+| [#692](https://github.com/Mithril-mine/libmdbx-devel/issues/692) | How much of the cure goes into v0.15.1? | Into v0.15.1: the restore on the failure path of `lck_setup()`, the delete's refusal while an in-process environment is open, and no opening of the lock file while the first open of that database by this process is in flight. After it: the hand-over of the descriptor. |
 | [#657](https://github.com/Mithril-mine/libmdbx-devel/issues/657) | A hunt with probes before the release, or ship with it open? | Ship with it open and say so in the release notes; hunt after the checks of `stable` and `lts/0.13` end — the storm loads the host. |
 | [#562](https://github.com/Mithril-mine/libmdbx-devel/issues/562) | Does the non-robust POSIX-1988/2001 family block the release? | No: state it as a limitation of the two modes, which the auto-selection avoids. |
 | [#549](https://github.com/Mithril-mine/libmdbx-devel/issues/549) | Did the Windows confirmation of the two findings run? | Run the reproducer on a Windows host before the release; "major if confirmed" should not be shipped unconfirmed. |
