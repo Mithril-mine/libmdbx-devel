@@ -471,6 +471,15 @@ if(MDBX_PROBES)
   add_gtest_unit(t_issues-probes-defs del-put-error-poisons-txn-gh0757 SUITE del_put_error_poisons_txn_gh0757 LABELS "ut;ut.issues")
   set_property(TEST del-put-error-poisons-txn-gh0757 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
+  # The tolerated failed nested commit of the scenario harness
+  # (https://github.com/Mithril-mine/libmdbx-devel/issues/875): the pin
+  # fails every nested commit of the nested actor with MDBX_MAP_FULL
+  # through the probe-bus file IPC, so it needs the sites compiled in.
+  # No MDBX_PROBES=1 set_property, unlike the neighbours: the child is
+  # activated by MDBX_PROBE_CTL alone, which the library's lazy init
+  # treats as ACTIVE|IPC.
+  add_ut(nested-commit-dbfull-gh0875 SOURCE "issue_gh0875.c++" LABELS "ut;ut.issues")
+  set_property(TEST nested-commit-dbfull-gh0875 APPEND PROPERTY ENVIRONMENT "MDBX_TEST_EXE=$<TARGET_FILE:mdbx_test>")
 endif()
 
 # Tests requiring the tools (MDBX_BUILD_TOOLS, the mdbx_dump/load/stat binaries).
