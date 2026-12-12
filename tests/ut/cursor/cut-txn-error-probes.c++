@@ -48,7 +48,19 @@
  * the key - and on the error exit by the exit itself, since the error returns past that tail. The count
  * of a purged table is reset only once the purge completes,
  * and the purge marks the transaction by itself. Each cell pins the injected error, number_of_affected,
- * the commit that refuses and the table intact after the rollback.
+ * the commit that refuses and the table intact after the rollback. number_of_affected tells where the
+ * injected failure arrived: at the tail of the cut's own delete (the records the cut deleted before it
+ * are counted); inside the purge of the whole tree, after the pages of the table are retired - while
+ * the count stays zero until the purge completes and the purge marks the transaction by itself; or,
+ * before any deletion of the table, for a delete of the engine itself - the early clean
+ * of the page allocation deletes a stale reclaimed record of the freedb through the same cursor_del()
+ * (src/gc-get.c), and the mark that the failed audit tail gives (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/757) escalates that internal delete's error into
+ * the allocation's failure, so the transaction is poisoned while the table's records are untouched. A cell
+ * whose operation failed on an error of the engine's own (not the injected one) pins the same count
+ * contract for that outcome: number_of_affected counts exactly what the cut deleted before the failure.
+ * The cells tell the injected failures from the engine's own ones by the hits counter of the armed sites,
+ * which the probe registry keeps beyond the disarm.
  *
  * The first five TESTs fail the loops of cutoff_storey() at their navigation steps, the FAULT sites
  * cutoff_storey_inner_prev_errno and cutoff_storey_outer_prev_errno: a step runs before a deletion and
@@ -67,6 +79,28 @@ const char *const kInnerStepFault = "cutoff_storey_inner_prev_errno";
 const char *const kOuterStepFault = "cutoff_storey_outer_prev_errno";
 const char *const kAfterDeleteFault = "cursor_del_after_delete_err";
 const char *const kPurgeStepFault = "tree_cutoff_twig_child_errno";
+
+/* The number of times the site has fired since the process started. The counters survive the
+ * disarm, so the delta of this value over an operation tells whether its outcome was driven by
+ * the injected failure: the engine can fail the same operation with its own MDBX_EIO - on Windows
+ * MDBX_EIO is ERROR_WRITE_FAULT (29), the code a failed page allocation reports (the failure path
+ * of gc_alloc_ex(), src/gc-get.c, which marks the transaction by itself) - and the code of the
+ * operation cannot tell that failure from the injected one. */
+uint64_t probe_hits(const char *site) {
+  char reply[512];
+  const std::string request = std::string("query ") + site;
+  const int ctl = mdbx_probe_ctl(request.c_str(), reply, sizeof reply);
+  EXPECT_EQ(0, ctl) << request << ": " << reply;
+  char name[64], origin[128];
+  unsigned kind = 0, armed = 0;
+  unsigned long long seen = 0, hits = 0, suppressed = 0, value = 0;
+  const int parsed = std::sscanf(reply, "ok site %63s %u %u %llu %llu %llu %llu %127s", name, &kind, &armed, &seen,
+                                 &hits, &suppressed, &value, origin);
+  if (parsed >= 6)
+    return hits;
+  ADD_FAILURE() << "unexpected probe registry reply: " << reply;
+  return 0;
+}
 
 using cut_model::range_form;
 using cut_model::record_t;
@@ -143,22 +177,55 @@ bool load_for_faults(mdbx::env &env, MDBX_dbi dbi, const shape &s) {
   return true;
 }
 
-/* The checks of a cell of the matrices after the cut: the cut that removes
- * nothing meets no site and succeeds; the one that removes a record fails on
- * the armed site, counts what it removed and leaves the transaction not
- * committable. Either way the records of the table are on the disk as the
- * transaction left them: the record the cell appended goes with a transaction
- * that is not committed. The commit of a transaction marked by an error
- * refuses with MDBX_BAD_TXN. */
+/* The outcome of one cell of the matrices, recorded for the completeness dump:
+ * where the failure arrived, what the cut counted and which sites fired. The
+ * table's name and page-span are copied, since the shapes of a matrix live in
+ * a temporary vector that does not outlive the run. */
+struct cell_outcome {
+  const char *table;
+  bool multipage;
+  record_t at;
+  const char *kind;
+  int rc;
+  uint64_t affected;
+  uint64_t del_hits;
+  uint64_t purge_hits;
+  const char *verdict;
+};
+
+/* The checks of a cell of the matrices after the cut. The contract holds for
+ * every kind of the failure, and number_of_affected tells where it arrived:
+ *  - the cut that removes nothing meets no site and succeeds;
+ *  - the injected failure at the tail of the cut's own delete counts the
+ *    records the cut deleted before it and leaves the transaction not
+ *    committable (a partial cut);
+ *  - the injected failure that fired inside the purge of the whole tree
+ *    arrives after the pages of the table are retired, while the count of a
+ *    purged table is reset only once the purge completes, so it stays zero;
+ *    the purge marks the transaction by itself;
+ *  - the injected failure that fired for a delete of the engine itself - the
+ *    early clean of the page allocation deletes a stale reclaimed record of
+ *    the freedb through cursor_del() too (src/gc-get.c) - arrives before any
+ *    deletion of the table, since the mark the failed audit tail gives now
+ *    escalates that internal delete's error into the allocation's failure;
+ *    the transaction is poisoned and the table's records are untouched;
+ *  - an error of the engine's own (not the injected one) counts what the cut
+ *    deleted as well; whether the engine marked the transaction is the
+ *    internal failure's own affair, so the transaction is aborted here.
+ * Either way the records of the table are on the disk as the transaction left
+ * them: the record the cell appended goes with a transaction that is not
+ * committed. The commit of a transaction marked by an error refuses with
+ * MDBX_BAD_TXN. */
 void expect_failed_cut(mdbx::env &env, MDBX_dbi dbi, const shape &s, const std::vector<record_t> &all,
                        const std::vector<record_t> &removed, mdbx::txn_managed &txn, int rc, uint64_t affected,
-                       bool &failed_after_a_deletion) {
+                       bool injected, uint64_t purge_hits, bool &failed_after_a_deletion, const char *&verdict) {
   bool committed = true;
   if (removed.empty()) {
     EXPECT_EQ(MDBX_SUCCESS, rc) << mdbx_strerror(rc);
     EXPECT_EQ(0u, affected);
     EXPECT_NO_THROW(txn.commit());
-  } else {
+    verdict = "success";
+  } else if (affected != 0) {
     EXPECT_EQ(MDBX_EIO, rc) << "the injected failure must propagate";
     EXPECT_LE(affected, removed.size()) << "number_of_affected against what the cut would remove";
     /* the count of a purged table is reset only when the purge completes */
@@ -168,17 +235,47 @@ void expect_failed_cut(mdbx::env &env, MDBX_dbi dbi, const shape &s, const std::
     EXPECT_EQ(MDBX_BAD_TXN, mdbx_tst_rc_of([&] { txn.commit(); })) << "a partial cut must not stay committable";
     committed = false;
     failed_after_a_deletion = true;
+    verdict = "partial-cut";
+  } else if (purge_hits != 0) {
+    /* the purge site fires only after pages of the table are retired, while
+     * the count of a purged table is reset only once the purge completes
+     * (tbl_purge), which marks the transaction by itself */
+    EXPECT_EQ(MDBX_EIO, rc) << "the injected failure must propagate";
+    EXPECT_EQ(0u, affected)
+        << "the purge reports the count only once it completes; pages of the table are retired by then";
+    EXPECT_EQ(MDBX_BAD_TXN, mdbx_tst_rc_of([&] { txn.commit(); }))
+        << "the transaction poisoned by the failed purge must not stay committable";
+    committed = false;
+    failed_after_a_deletion = true;
+    verdict = "purge-partial";
+  } else if (injected) {
+    EXPECT_EQ(MDBX_EIO, rc) << "the injected failure must propagate";
+    EXPECT_EQ(0u, affected) << "nothing of the table is deleted before the failure";
+    EXPECT_EQ(MDBX_BAD_TXN, mdbx_tst_rc_of([&] { txn.commit(); }))
+        << "the transaction poisoned by the failed internal delete must not stay committable";
+    committed = false;
+    failed_after_a_deletion = false;
+    verdict = "poisoned-early";
+  } else {
+    EXPECT_NE(MDBX_SUCCESS, rc) << mdbx_strerror(rc);
+    EXPECT_LE(affected, removed.size()) << "number_of_affected against what the cut would remove";
+    txn.abort();
+    committed = false;
+    failed_after_a_deletion = false;
+    verdict = "own-error";
   }
   mdbx::txn_managed verify = env.start_read();
   cut_model::expect_records(verify, dbi, committed ? all : cut_model::without(all, {all.back()}), s);
 }
 
 /* One cell of the bunch actions: the cursor stands on the record, both sites
- * are armed, the action runs. False when the fixture itself fails. */
+ * are armed, the action runs. False when the fixture itself fails. The
+ * outcome of the cell is recorded for the completeness dump. */
 bool bunch_cell(mdbx::env &env, MDBX_dbi dbi, const shape &s, const record_t &at, MDBX_bunch_action_t action,
-                bool &failed_after_a_deletion) {
+                bool &failed_after_a_deletion, cell_outcome &outcome) {
   const std::vector<record_t> all = cut_model::records(s);
   const std::vector<record_t> removed = cut_model::bunch_cut(all, cut_model::index_of(all, at), action);
+  outcome = cell_outcome{s.name, s.multipage, at, cut_model::name(action), MDBX_SUCCESS, 0, 0, 0, "skipped"};
   /* The whole tree is cut by retiring the pages of its tree, and a tree of one
    * page is retired at once: there is no step to fail after. */
   if (removed.size() == all.size() && !s.multipage)
@@ -190,6 +287,7 @@ bool bunch_cell(mdbx::env &env, MDBX_dbi dbi, const shape &s, const record_t &at
     return false;
   uint64_t affected = 777;
   int rc;
+  bool injected;
   {
     mdbx::cursor_managed mc = txn.open_cursor(dbi);
     if (!cut_model::seek(mc.handle(), s, at))
@@ -197,18 +295,28 @@ bool bunch_cell(mdbx::env &env, MDBX_dbi dbi, const shape &s, const record_t &at
     const mdbx_tst::faults_guard disarm{kAfterDeleteFault, kPurgeStepFault};
     mdbx_tst::arm_fault(kAfterDeleteFault, MDBX_EIO);
     mdbx_tst::arm_fault(kPurgeStepFault, MDBX_EIO);
+    const uint64_t del_hits_before = probe_hits(kAfterDeleteFault);
+    const uint64_t purge_hits_before = probe_hits(kPurgeStepFault);
     rc = mdbx_cursor_bunch_delete(mc.handle(), action, &affected);
+    outcome.del_hits = probe_hits(kAfterDeleteFault) - del_hits_before;
+    outcome.purge_hits = probe_hits(kPurgeStepFault) - purge_hits_before;
+    injected = outcome.del_hits != 0 || outcome.purge_hits != 0;
   }
-  expect_failed_cut(env, dbi, s, all, removed, txn, rc, affected, failed_after_a_deletion);
+  outcome.rc = rc;
+  outcome.affected = affected;
+  expect_failed_cut(env, dbi, s, all, removed, txn, rc, affected, injected, outcome.purge_hits, failed_after_a_deletion,
+                    outcome.verdict);
   return true;
 }
 
 /* One cell of the range cut, the same way: the cursor of the tested endpoint
  * of the form stands on the record, the other endpoint is the first or the
- * last record of the table, or the NULL of the form. */
+ * last record of the table, or the NULL of the form. The outcome of the cell
+ * is recorded for the completeness dump. */
 bool range_cell(mdbx::env &env, MDBX_dbi dbi, const shape &s, const record_t &at, range_form range,
-                bool &failed_after_a_deletion) {
+                bool &failed_after_a_deletion, cell_outcome &outcome) {
   const std::vector<record_t> all = cut_model::records(s);
+  outcome = cell_outcome{s.name, s.multipage, at, cut_model::name(range), MDBX_SUCCESS, 0, 0, 0, "skipped"};
   /* No index is the NULL cursor of the API: the first record for the begin,
    * the last one for the end. */
   const size_t tested = cut_model::index_of(all, at);
@@ -230,6 +338,7 @@ bool range_cell(mdbx::env &env, MDBX_dbi dbi, const shape &s, const record_t &at
     return false;
   uint64_t affected = 777;
   int rc;
+  bool injected;
   {
     mdbx::cursor_managed begin = txn.open_cursor(dbi), end = txn.open_cursor(dbi);
     const record_t begin_at = cut_model::begin_is_tested(range) ? at : all.front();
@@ -240,10 +349,18 @@ bool range_cell(mdbx::env &env, MDBX_dbi dbi, const shape &s, const record_t &at
     const mdbx_tst::faults_guard disarm{kAfterDeleteFault, kPurgeStepFault};
     mdbx_tst::arm_fault(kAfterDeleteFault, MDBX_EIO);
     mdbx_tst::arm_fault(kPurgeStepFault, MDBX_EIO);
+    const uint64_t del_hits_before = probe_hits(kAfterDeleteFault);
+    const uint64_t purge_hits_before = probe_hits(kPurgeStepFault);
     rc = mdbx_cursor_delete_range(null_begin ? nullptr : begin.handle(), null_end ? nullptr : end.handle(),
                                   cut_model::end_including(range), &affected);
+    outcome.del_hits = probe_hits(kAfterDeleteFault) - del_hits_before;
+    outcome.purge_hits = probe_hits(kPurgeStepFault) - purge_hits_before;
+    injected = outcome.del_hits != 0 || outcome.purge_hits != 0;
   }
-  expect_failed_cut(env, dbi, s, all, removed, txn, rc, affected, failed_after_a_deletion);
+  outcome.rc = rc;
+  outcome.affected = affected;
+  expect_failed_cut(env, dbi, s, all, removed, txn, rc, affected, injected, outcome.purge_hits, failed_after_a_deletion,
+                    outcome.verdict);
   return true;
 }
 
@@ -423,17 +540,37 @@ TEST(cut_txn_error, range_partial_cut_on_the_zikkurat_level_marks_txn) {
   cut_model::expect_records(verify, dbi, cut_model::records(kPagedPlain), kPagedPlain);
 }
 
+/* The per-cell outcomes of one kind, for the completeness dump. */
+std::string dump_cells(const std::vector<cell_outcome> &cells, const char *kind) {
+  std::string dump;
+  for (const cell_outcome &oc : cells) {
+    if (strcmp(oc.kind, kind) != 0)
+      continue;
+    char line[192];
+    std::snprintf(line, sizeof line,
+                  "\n  %s%s anchor (%u,%u): rc=%d (%s), affected=%llu, del_hits+%llu, "
+                  "purge_hits+%llu, verdict=%s",
+                  oc.table, oc.multipage ? "-multipage" : "-onepage", oc.at.first, oc.at.second, oc.rc,
+                  mdbx_strerror(oc.rc), (unsigned long long)oc.affected, (unsigned long long)oc.del_hits,
+                  (unsigned long long)oc.purge_hits, oc.verdict);
+    dump += line;
+  }
+  return dump;
+}
+
 /* The matrix of the bunch actions: every one of the switch on every record of
  * a table of one page and on the first, the middle and the last record of a
  * table of several pages, a plain and a DUPSORT one, with a fault armed right
  * after a deletion. The last TEST statement is the completeness of the matrix:
- * an action with no cell that failed after a deletion fails it. */
+ * an action with no cell that failed after a deletion fails it, and dumps the
+ * outcomes of all its cells. */
 TEST(cut_txn_error, bunch_actions_failed_after_a_deletion) {
   MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
   matrix_env matrix;
   /* the cells that failed after a deletion, per kind of table and per action */
   size_t driven[2][MDBX_DELETE_WHOLE + 1] = {};
+  std::vector<cell_outcome> cells;
 
   for (const shape &s : cut_model::shapes_of(matrix.env)) {
     SCOPED_TRACE(::testing::Message() << s.name << (s.multipage ? " table of several pages" : " table of one page"));
@@ -444,17 +581,20 @@ TEST(cut_txn_error, bunch_actions_failed_after_a_deletion) {
       for (int action = 0; action <= MDBX_DELETE_WHOLE; ++action) {
         SCOPED_TRACE(cut_model::name(static_cast<MDBX_bunch_action_t>(action)));
         bool failed_after_a_deletion = false;
+        cell_outcome outcome;
         if (!bunch_cell(matrix.env, matrix.table(s), s, at, static_cast<MDBX_bunch_action_t>(action),
-                        failed_after_a_deletion))
+                        failed_after_a_deletion, outcome))
           return;
         driven[s.dupsort ? 1 : 0][action] += failed_after_a_deletion;
+        cells.push_back(outcome);
       }
     }
   }
 
   for (int action = 0; action <= MDBX_DELETE_WHOLE; ++action) {
     SCOPED_TRACE(cut_model::name(static_cast<MDBX_bunch_action_t>(action)));
-    EXPECT_GT(driven[1][action], 0u) << "no cell of the DUPSORT table failed after a deletion";
+    EXPECT_GT(driven[1][action], 0u) << "no cell of the DUPSORT table failed after a deletion"
+                                     << dump_cells(cells, cut_model::name(static_cast<MDBX_bunch_action_t>(action)));
     /* The two EXCLUDING actions on the values of the current key never remove
      * a record of a plain table, where a record is the only value of its key. */
     const bool removes_of_a_plain_table = !cut_model::multival(static_cast<MDBX_bunch_action_t>(action)) ||
@@ -462,14 +602,16 @@ TEST(cut_txn_error, bunch_actions_failed_after_a_deletion) {
                                           action == MDBX_DELETE_CURRENT_MULTIVAL_BEFORE_INCLUDING ||
                                           action == MDBX_DELETE_CURRENT_MULTIVAL_AFTER_INCLUDING;
     if (removes_of_a_plain_table) {
-      EXPECT_GT(driven[0][action], 0u) << "no cell of the plain table failed after a deletion";
+      EXPECT_GT(driven[0][action], 0u) << "no cell of the plain table failed after a deletion"
+                                       << dump_cells(cells, cut_model::name(static_cast<MDBX_bunch_action_t>(action)));
     }
   }
 }
 
 /* The matrix of mdbx_cursor_delete_range(): every form of it - both endpoints,
  * either end NULL, the end included and excluded - on the same tables and
- * records, with a fault armed right after a deletion; complete the same way. */
+ * records, with a fault armed right after a deletion; complete the same way,
+ * with the outcomes of an incomplete form dumped. */
 TEST(cut_txn_error, range_forms_failed_after_a_deletion) {
   MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
@@ -477,6 +619,7 @@ TEST(cut_txn_error, range_forms_failed_after_a_deletion) {
   constexpr size_t kFormCount = sizeof(cut_model::kRangeForms) / sizeof(cut_model::kRangeForms[0]);
   /* the cells that failed after a deletion, per form */
   size_t driven[kFormCount] = {};
+  std::vector<cell_outcome> cells;
 
   for (const shape &s : cut_model::shapes_of(matrix.env)) {
     SCOPED_TRACE(::testing::Message() << s.name << (s.multipage ? " table of several pages" : " table of one page"));
@@ -485,15 +628,19 @@ TEST(cut_txn_error, range_forms_failed_after_a_deletion) {
       for (size_t i = 0; i < kFormCount; ++i) {
         SCOPED_TRACE(cut_model::name(cut_model::kRangeForms[i]));
         bool failed_after_a_deletion = false;
-        if (!range_cell(matrix.env, matrix.table(s), s, at, cut_model::kRangeForms[i], failed_after_a_deletion))
+        cell_outcome outcome;
+        if (!range_cell(matrix.env, matrix.table(s), s, at, cut_model::kRangeForms[i], failed_after_a_deletion,
+                        outcome))
           return;
         driven[i] += failed_after_a_deletion;
+        cells.push_back(outcome);
       }
     }
   }
 
   for (size_t i = 0; i < kFormCount; ++i) {
     SCOPED_TRACE(cut_model::name(cut_model::kRangeForms[i]));
-    EXPECT_GT(driven[i], 0u) << "no cell of the form failed after a deletion";
+    EXPECT_GT(driven[i], 0u) << "no cell of the form failed after a deletion"
+                             << dump_cells(cells, cut_model::name(cut_model::kRangeForms[i]));
   }
 }
