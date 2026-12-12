@@ -221,7 +221,10 @@ MDBX_INTERNAL int defrag_init(dfc_t *dfc, MDBX_txn *txn, size_t defrag_atleast_p
                               size_t limit_spend_wallclock_16dot16, intptr_t preferred_move_batch_size);
 MDBX_INTERNAL void defrag_destroy(dfc_t *dfc);
 MDBX_INTERNAL int defrag_cycle(dfc_t *dfc);
-MDBX_INTERNAL void defrag_milestone(dfc_t *dfc);
+MDBX_INTERNAL void defrag_milestone(dfc_t *dfc, uint64_t now_cache);
+/* The limits' evaluation: called by the static defrag_progress() at every checkpoint and once at the walk's exit,
+ * where the notification and the report share the exit's clock read. */
+MDBX_INTERNAL void defrag_name_limits(dfc_t *dfc, uint64_t now_cache);
 
 MDBX_MAYBE_UNUSED static inline bool defrag_discontinued(const dfc_t *dfc) {
   return dfc->stopping_reasons >= MDBX_defrag_discontinued;
