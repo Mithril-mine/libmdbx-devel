@@ -30,12 +30,15 @@
 - `tests/support/exit-code.h++` — the `waited_exit_code()` helper of a test
   that forks a child (POSIX only): the child's `_exit()` code, or -1 on a wait
   error or an abnormal termination; `mdbx_tst::waited_status()` for a test
-  that asks how the child died; and `mdbx_tst::child_guard`, which kills and
-  reaps the child on an exit path that did not wait for it.
+  that asks how the child died; `mdbx_tst::waited_status_within()`, the
+  budgeted form of the same wait for a watchdog that kills a hung child; and
+  `mdbx_tst::child_guard`, which kills and reaps the child on an exit path
+  that did not wait for it.
 - `tests/support/fd-guard.h++` — the `mdbx_tst::fd_guard` and
   `mdbx_tst::pipes_guard<N>` RAII owners of a test's own descriptor and
-  pipes, and the `mdbx_tst::xwrite()`/`mdbx_tst::xread()` I/O through them,
-  restarted on EINTR (POSIX only).
+  pipes, and the `mdbx_tst::xwrite()`/`mdbx_tst::xread()` I/O through them
+  and `mdbx_tst::xdup2()`, the child-side rewiring, all restarted on EINTR
+  (POSIX only).
 - `tests/support/thread-guard.h++` — the `mdbx_tst::thread_releaser` RAII
   helper of a test that starts a thread of its own: joins it on every exit
   path, and joins on request (`release_and_join()`) when the test reads the

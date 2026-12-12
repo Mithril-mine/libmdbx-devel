@@ -16,6 +16,7 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/exit-code.h++"
 #include "../test-env.h++"
 
 #include <cerrno>
@@ -194,20 +195,13 @@ TEST(copy_no_fallocate_gh0330, copy_to_a_filesystem_without_fallocate) {
     _exit(copy_to_ramfs()); /* the ramfs and the copy vanish with the child's mount namespace */
   /* wait up to 60 seconds, then kill the child */
   int status = 0;
-  pid_t got = 0;
-  for (int i = 0; i < 60000 && got == 0; ++i) {
-    got = waitpid(pid, &status, WNOHANG);
-    if (got < 0 && errno == EINTR)
-      got = 0;
-    if (got == 0)
-      usleep(1000);
-  }
-  if (got == 0) {
+  const bool exited = mdbx_tst::waited_status_within(pid, &status, 60);
+  const int wait_errno = errno /* saved before the kill/reap clobbers it */;
+  if (!exited) {
     kill(pid, SIGKILL);
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-    }
+    mdbx_tst::waited_status(pid, &status);
   }
-  ASSERT_EQ(got, pid) << "the child hung or could not be waited for: " << strerror(errno);
+  ASSERT_TRUE(exited) << "the child hung or could not be waited for: " << strerror(wait_errno);
   ASSERT_TRUE(WIFEXITED(status)) << "the child failed, wait status 0x" << std::hex << status;
   if (WEXITSTATUS(status) == kSkip) {
     GTEST_SKIP() << "a ramfs cannot be mounted in an unprivileged user namespace here";

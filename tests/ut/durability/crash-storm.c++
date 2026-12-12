@@ -54,6 +54,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/exit-code.h++"
 #include "../test-env.h++"
 
 #if defined(MDBX_PROBES)
@@ -160,8 +161,7 @@ struct child_reaper {
   ~child_reaper() {
     for (unsigned i = 0; i < count; ++i) {
       int status = 0;
-      while (waitpid(pids[i], &status, 0) < 0 && errno == EINTR) {
-      }
+      mdbx_tst::waited_status(pids[i], &status);
     }
   }
 };

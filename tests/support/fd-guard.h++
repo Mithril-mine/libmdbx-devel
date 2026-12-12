@@ -27,7 +27,8 @@
 /// that ends in _exit() or exec() closes by hand: no destructor runs there.
 /// The bytes through the descriptors go by xwrite() and xread(): one call,
 /// restarted when a signal interrupts it (tests/AGENTS.md, section 10) - a
-/// message no longer than PIPE_BUF is written by one call.
+/// message no longer than PIPE_BUF is written by one call. The dup2() of the
+/// child-side rewiring goes by xdup2() on the same terms.
 
 #pragma once
 
@@ -65,6 +66,17 @@ inline ssize_t xread(const int fd, void *const buf, const size_t len) {
     n = ::read(fd, buf, len);
   while (n < 0 && errno == EINTR);
   return n;
+}
+
+/// \brief One dup2(), restarted when a signal interrupts it (tests/AGENTS.md,
+///   section 10): the result of the call - the caller decides what a failure
+///   means, as with xwrite()/xread().
+inline int xdup2(const int oldfd, const int newfd) {
+  int rc;
+  do
+    rc = ::dup2(oldfd, newfd);
+  while (rc < 0 && errno == EINTR);
+  return rc;
 }
 
 /// \brief The RAII owner of one descriptor: closed on every exit path of the
