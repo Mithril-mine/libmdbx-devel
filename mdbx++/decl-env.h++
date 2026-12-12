@@ -745,7 +745,7 @@ public:
   /// \returns A reference to this environment instance.
   /// \throws mdbx::error on failure.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
 #ifdef MDBX_STD_FILESYSTEM_PATH
   env &copy(const MDBX_STD_FILESYSTEM_PATH &destination, bool compactify, bool force_dynamic_size = false);
 #endif /* MDBX_STD_FILESYSTEM_PATH */
@@ -756,7 +756,7 @@ public:
   /// \param force_dynamic_size  Force the dynamic size (grow/shrink) of the copy.
   /// \returns A reference to this environment instance.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   env &copy(const ::std::wstring &destination, bool compactify, bool force_dynamic_size = false);
   /// \brief Make a copy (backup) of an existing environment to the specified path.
   /// \param destination         The path to the copy to be made.
@@ -764,7 +764,7 @@ public:
   /// \param force_dynamic_size  Force the dynamic size (grow/shrink) of the copy.
   /// \returns A reference to this environment instance.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   env &copy(const wchar_t *destination, bool compactify, bool force_dynamic_size = false);
 #endif /* Windows */
   /// \brief Make a copy (backup) of an existing environment to the specified path.
@@ -773,7 +773,7 @@ public:
   /// \param force_dynamic_size  Force the dynamic size (grow/shrink) of the copy.
   /// \returns A reference to this environment instance.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   env &copy(const ::std::string &destination, bool compactify, bool force_dynamic_size = false);
   /// \brief Make a copy (backup) of an existing environment to the specified path.
   /// \param destination         The path to the copy to be made.
@@ -781,7 +781,7 @@ public:
   /// \param force_dynamic_size  Force the dynamic size (grow/shrink) of the copy.
   /// \returns A reference to this environment instance.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   env &copy(const char *destination, bool compactify, bool force_dynamic_size = false);
 
   /// \brief Copy an environment to the specified file descriptor.
@@ -790,7 +790,7 @@ public:
   /// \param force_dynamic_size  The `force_dynamic_size` argument.
   /// \returns The environment instance.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   env &copy(filehandle fd, bool compactify, bool force_dynamic_size = false);
 
   /// \brief Deletion modes for \ref remove().
@@ -884,7 +884,7 @@ public:
   /// \brief Returns snapshot statistics about the MDBX environment.
   /// \returns The \ref stat snapshot of the environment.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   inline stat get_stat() const;
 
   /// \brief Returns pagesize of this MDBX environment.
@@ -978,7 +978,7 @@ public:
   /// \param bytes  The number of bytes of the source data.
   /// \returns The environment instance.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   inline env &set_sync_threshold(size_t bytes);
 
   /// \brief Gets threshold used to force flush the data buffers to disk, for
@@ -1012,7 +1012,7 @@ public:
   /// \param period  The period in seconds.
   /// \returns The environment instance.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   inline env &set_sync_period(const duration &period);
 
   /// \brief Gets relative period since the last unsteady commit that used to
@@ -1030,7 +1030,7 @@ public:
   /// synchronous flush would be made since the last unsteady commit.
   /// \returns A reference to this environment instance.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   inline env &set_sync_period__seconds_16dot16(unsigned seconds_16dot16);
 
   /// \brief Gets the flush period in 1/65536 of second units.
@@ -1044,7 +1044,7 @@ public:
   /// be made since the last unsteady commit.
   /// \returns A reference to this environment instance.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   inline env &set_sync_period__seconds_double(double seconds);
 
   /// \brief Gets the flush period in seconds.
@@ -1113,7 +1113,7 @@ public:
   /// \param value  The value.
   /// \returns The environment instance.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   inline env &set_extra_option(extra_runtime_option option, uint64_t value);
 
   /// \copybrief mdbx_env_get_option()
@@ -1126,7 +1126,7 @@ public:
   /// \param on_off  The `on_off` argument.
   /// \returns The environment instance.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   inline env &alter_flags(MDBX_env_flags_t flags, bool on_off);
 
   /// \brief Set all size-related parameters of environment.
@@ -1135,15 +1135,14 @@ public:
   /// \param size  The new length of the data.
   /// \returns The environment instance.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   inline env &set_geometry(const geometry &size);
 
   /// \brief Flush the environment data buffers.
   /// \return `True` if sync done or no data to sync; `false` if the
   /// environment is busy by another thread and `nonblock=true` is used.
   /// With `nonblock=false` the call can fail under the
-  /// \ref MDBX_LOCKING_FUTEX locking, for the causes that
-  /// \ref mdbx_txn_begin_ex() lists.
+  /// \ref MDBX_LOCKING_FUTEX locking in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   /// \param force  Force the operation even when it is not required.
   /// \param nonblock  Don't wait if a write transaction is running by another thread.
   inline bool sync_to_disk(bool force = true, bool nonblock = false);
@@ -1224,14 +1223,14 @@ public:
   /// return number of cleared slots.
   /// \returns The number of cleared stale reader slots.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   inline unsigned check_readers();
 
   /// \brief Registers the current thread as a reader for the environment,
   /// i.e. assigns a reader slot.
   /// \returns `false` if the thread was already registered.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   inline bool thread_register();
   /// \brief Unregisters the current thread, i.e. releases its reader slot.
   /// \returns `false` if the thread was not registered.
@@ -1252,7 +1251,7 @@ public:
   /// \brief Restores the environment after `fork()`, dropping all read-write
   /// locks and reader slots of the parent process.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
 #if !defined(_WIN32) && !defined(_WIN64) || defined(DOXYGEN)
   inline void resurrect_after_fork();
 #endif /* !Windows */
@@ -1290,7 +1289,7 @@ public:
   /// \throws mdbx::error on failure.
   /// \see ::mdbx_env_chk()
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   MDBX_NODISCARD inline MDBX_chk_context_t &chk(MDBX_chk_context_t &ctx, const MDBX_chk_callbacks_t *cb = nullptr,
                                                 MDBX_chk_flags_t flags = MDBX_CHK_DEFAULTS,
                                                 MDBX_chk_severity_t verbosity = MDBX_chk_info,
@@ -1328,14 +1327,14 @@ public:
   /// \returns The started managed read transaction.
   /// \throws mdbx::error on failure.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   inline txn_managed start_read() const;
 
   /// \brief Creates but not start read transaction.
   /// \returns The created (not started) managed read transaction.
   /// \throws mdbx::error on failure.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   inline txn_managed prepare_read() const;
 
   /// \brief Starts write (read-write) transaction.
@@ -1347,7 +1346,7 @@ public:
   /// \param dont_wait  Don't wait if the resource is locked by another thread.
   /// \returns The managed transaction instance.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   inline txn_managed start_write(bool dont_wait = false);
 
   /// \brief Tries to start write (read-write) transaction without blocking.
@@ -1368,7 +1367,7 @@ public:
   /// immediately when the lock is held by another thread or process.
   /// With the \ref MDBX_LOCKING_FUTEX locking a pause is possible
   /// (see \ref MDBX_TXN_TRY). With `dont_wait=false` the call can fail under
-  /// the same locking, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// the same locking in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   /// \returns `True` if the lock was acquired, `false` otherwise.
   /// \see txn_unlock() \see ::mdbx_txn_lock()
   inline bool txn_lock(bool dont_wait = false);
@@ -1427,7 +1426,7 @@ public:
   /// \throws mdbx::error on failure (other than stopping reasons above).
   /// \see ::mdbx_env_defrag()
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   template <typename VISITOR>
   inline defrag_result defrag(VISITOR &visitor, size_t defrag_atleast = 0, size_t time_atleast_dot16 = 0,
                               size_t defrag_enough = 0, size_t time_limit_dot16 = 0, intptr_t acceptable_backlash = -1,
@@ -1455,7 +1454,7 @@ public:
   /// \throws mdbx::error on failure (other than stopping reasons above).
   /// \see ::mdbx_env_defrag()
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   inline defrag_result defrag(size_t defrag_atleast = 0, size_t time_atleast_dot16 = 0, size_t defrag_enough = 0,
                               size_t time_limit_dot16 = 0, intptr_t acceptable_backlash = -1,
                               intptr_t preferred_batch = 0);
@@ -1486,7 +1485,7 @@ public:
   ///                    instead of failing on a mismatch.
   /// \throws mdbx::error on failure.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
 #ifdef MDBX_STD_FILESYSTEM_PATH
   env_managed(const MDBX_STD_FILESYSTEM_PATH &pathname, const operate_parameters &params, bool accede = true);
 #endif /* MDBX_STD_FILESYSTEM_PATH */
@@ -1497,7 +1496,7 @@ public:
   /// \param accede    Open with the parameters the database was created with.
   /// \throws mdbx::error on failure.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   env_managed(const ::std::wstring &pathname, const operate_parameters &params, bool accede = true);
   /// \brief Open existing database (the \ref operate_parameters overload for a wide-string path).
   /// \param pathname  The path to the database.
@@ -1505,7 +1504,7 @@ public:
   /// \param accede    Open with the parameters the database was created with.
   /// \throws mdbx::error on failure.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   explicit env_managed(const wchar_t *pathname, const operate_parameters &params, bool accede = true);
 #endif /* Windows */
   /// \brief Open existing database (the \ref operate_parameters overload for a narrow-string path).
@@ -1514,7 +1513,7 @@ public:
   /// \param accede    Open with the parameters the database was created with.
   /// \throws mdbx::error on failure.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   env_managed(const ::std::string &pathname, const operate_parameters &params, bool accede = true);
   /// \brief Open existing database (the \ref operate_parameters overload for a C-string path).
   /// \param pathname  The path to the database.
@@ -1522,7 +1521,7 @@ public:
   /// \param accede    Open with the parameters the database was created with.
   /// \throws mdbx::error on failure.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   explicit env_managed(const char *pathname, const operate_parameters &params, bool accede = true);
 
   /// \brief Additional parameters for creating a new database.
@@ -1569,7 +1568,7 @@ public:
   ///                          with, instead of failing on a mismatch.
   /// \throws mdbx::error on failure.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
 #ifdef MDBX_STD_FILESYSTEM_PATH
   env_managed(const MDBX_STD_FILESYSTEM_PATH &pathname, const create_parameters &create_params,
               const operate_parameters &operate_params, bool accede = true);
@@ -1582,7 +1581,7 @@ public:
   /// \param accede          Open with the parameters the database was created with.
   /// \throws mdbx::error on failure.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   env_managed(const ::std::wstring &pathname, const create_parameters &create_params,
               const operate_parameters &operate_params, bool accede = true);
   /// \brief Create new or open existing database (wide-string path overload).
@@ -1592,7 +1591,7 @@ public:
   /// \param accede          Open with the parameters the database was created with.
   /// \throws mdbx::error on failure.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   explicit env_managed(const wchar_t *pathname, const create_parameters &create_params,
                        const operate_parameters &operate_params, bool accede = true);
 #endif /* Windows */
@@ -1603,7 +1602,7 @@ public:
   /// \param accede          Open with the parameters the database was created with.
   /// \throws mdbx::error on failure.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   env_managed(const ::std::string &pathname, const create_parameters &create_params,
               const operate_parameters &operate_params, bool accede = true);
   /// \brief Create new or open existing database (C-string path overload).
@@ -1613,7 +1612,7 @@ public:
   /// \param accede          Open with the parameters the database was created with.
   /// \throws mdbx::error on failure.
   /// \note With the \ref MDBX_LOCKING_FUTEX locking this blocking call can
-  /// fail with \ref MDBX_BUSY, for the causes that \ref mdbx_txn_begin_ex() lists.
+  /// fail with \ref MDBX_BUSY in the borderline situations of the flavor (see \ref MDBX_LOCKING_FUTEX).
   explicit env_managed(const char *pathname, const create_parameters &create_params,
                        const operate_parameters &operate_params, bool accede = true);
 
