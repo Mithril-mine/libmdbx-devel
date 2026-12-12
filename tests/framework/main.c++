@@ -96,6 +96,7 @@ MDBX_NORETURN void usage(void) {
        "  --keygen.split=N              TBD (see the source code)\n"
        "  --keygen.rotate=N             TBD (see the source code)\n"
        "  --keygen.offset=N             TBD (see the source code)\n"
+       "  --keygen.base=N               TBD (see the source code)\n"
        "  --keygen.case=random          Generator case (only `random` for now)\n"
        "Database operation mode:\n"
        "  --mode={[+-]FLAG}[,[+-]FLAG]...\n"
@@ -166,6 +167,7 @@ void actor_params::set_defaults(const std::string &tmpdir) {
   keygen.split = keygen.width / 2;
   keygen.rotate = 3;
   keygen.offset = 41;
+  keygen.base = 0;
 
   test_duration = 0;
   test_nops = 1000;
@@ -509,6 +511,8 @@ int main(int argc, char *const argv[]) {
     if (config::parse_option(argc, argv, narg, "keygen.rotate", params.keygen.rotate, 0, 63))
       continue;
     if (config::parse_option(argc, argv, narg, "keygen.offset", params.keygen.offset, config::binary))
+      continue;
+    if (config::parse_option(argc, argv, narg, "keygen.base", params.keygen.base, config::binary))
       continue;
     if (config::parse_option(argc, argv, narg, "keygen.case", &value)) {
       keycase_setup(value, params);

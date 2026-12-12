@@ -186,6 +186,14 @@ int testcase_nested::checkpoint() {
   if (MDBX_TST_IS_ERROR(err)) {
     log_verbose("checkpoint-%s level#%zu txn #%" PRIu64 ", serial %" PRIu64 " <- %" PRIu64, "failed", stack.size(),
                 txnid, serial, std::get<1>(stack.top()));
+    /* Nothing is left to clean up: on a failed checkpoint the transaction was
+     * already ended inside mdbx_txn_checkpoint() - the nested child is aborted
+     * and freed by txn_nested_checkpoint()'s txn_nested_abort(), the basal one
+     * is aborted and its writer lock released by txn_basal_checkpoint() - so
+     * the guard merely forgets the dead handle in favor of the parent's one
+     * from the stack. An explicit mdbx_txn_abort() here would be a
+     * use-after-free for the freed nested child and nothing but MDBX_BAD_TXN
+     * for the finished basal transaction. */
     /* coverity[RESOURCE_LEAK] */
     txn_guard.release();
     std::swap(txn_guard, std::get<0>(stack.top()));

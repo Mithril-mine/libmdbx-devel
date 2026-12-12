@@ -224,6 +224,18 @@ struct keygen_params_pod {
    *  последовательности, которые постепенно закроют старшую и младшую
    *  половины диапазона.
    *
+   * base:
+   *  Задает добавку к serial, которая прибавляется после rotate и offset,
+   *  до разделения serial на ключ и значение (split), см maker::pair() в
+   *  keygen.c++; размерная арифметика учитывает ее посредством
+   *  serial_mask(width) + base (make_keygen_linear). Иначе говоря, base
+   *  смещает весь диапазон генерируемых ключей/значений, что позволяет
+   *  разнести serial-пространства акторов при использовании общей таблицы.
+   *  Значение задается cli-параметром --keygen.base и, как остальные
+   *  параметры --keygen.*, действует на акторов, настроенных после него.
+   *  При ширине serial-пространства в 64 бита добавка не помещается в него,
+   *  поэтому такое сочетание отвергается при настройке актора.
+   *
    * split:
    *  Для таблиц без дубликатов (без multi-value ключей) фактически требуется
    *  генерация только ключей, а данные могут быть постоянным. Но для таблиц с
@@ -240,6 +252,7 @@ struct keygen_params_pod {
   uint8_t split{0};
   uint32_t seed{0};
   uint64_t offset{0};
+  uint64_t base{0};
   keygen_case keycase{kc_random};
   bool zero_fill{false};
 };
@@ -281,10 +294,9 @@ struct actor_params_pod {
   bool random_writemap{true};
   bool random_treeopts{true};
 
-  uint64_t serial_base() const {
-    // FIXME: TODO
-    return 0;
-  }
+  /* Низшая граница serial-пространства, задаваемая cli-параметром
+   * --keygen.base (см keygen_params_pod::base). */
+  uint64_t serial_base() const { return keygen.base; }
   MDBX_PURE_FUNCTION static uint64_t serial_mask(unsigned bits) {
     assert(bits > 0 && bits <= 64);
     return (~(uint64_t)0u) >> (64 - bits);
