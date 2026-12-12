@@ -222,6 +222,7 @@ MDBX_INTERNAL int defrag_init(dfc_t *dfc, MDBX_txn *txn, size_t defrag_atleast_p
 MDBX_INTERNAL void defrag_destroy(dfc_t *dfc);
 MDBX_INTERNAL int defrag_cycle(dfc_t *dfc);
 MDBX_INTERNAL void defrag_milestone(dfc_t *dfc);
+MDBX_INTERNAL void defrag_name_limits(dfc_t *dfc, uint64_t now_cache);
 
 MDBX_MAYBE_UNUSED static inline bool defrag_discontinued(const dfc_t *dfc) {
   return dfc->stopping_reasons >= MDBX_defrag_discontinued;

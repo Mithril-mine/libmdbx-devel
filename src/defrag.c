@@ -95,11 +95,10 @@ static void defrag_wait_next_cycle(dfc_t *dfc, const char *reason_prefix, pgno_t
   dfc->stumble_kind = defrag_stumble_obstacle;
 }
 
-static void defrag_progress(dfc_t *dfc, size_t progress_increment) {
-  uint64_t now_cache = (progress_increment && ((dfc->progress_counter += progress_increment) & dfc->notify_watchmask))
-                           ? 0
-                           : defrag_notify(dfc);
-
+/* The checks of the progress, by the state alone: no progress is counted and no
+ * notification is given - the walk's exit re-runs them where no checkpoint
+ * follows (https://github.com/Mithril-mine/libmdbx-devel/issues/697). */
+MDBX_INTERNAL void defrag_name_limits(dfc_t *dfc, uint64_t now_cache) {
   if (dfc->stopping_reasons < MDBX_defrag_discontinued && dfc->txn) {
     /* достижение цели "enough" сообщает об остановке, но с учётом минимального
      * времени, которое должно быть потрачено; заметим, что достижимость края
@@ -111,6 +110,13 @@ static void defrag_progress(dfc_t *dfc, size_t progress_increment) {
     if (dfc->wallclock_detent && (now_cache = defrag_now(now_cache)) >= dfc->wallclock_detent)
       dfc->stopping_reasons |= MDBX_defrag_time_limit;
   }
+}
+
+static void defrag_progress(dfc_t *dfc, size_t progress_increment) {
+  uint64_t now_cache = (progress_increment && ((dfc->progress_counter += progress_increment) & dfc->notify_watchmask))
+                           ? 0
+                           : defrag_notify(dfc);
+  defrag_name_limits(dfc, now_cache);
 }
 
 static bool defrag_should_continue(dfc_t *dfc, size_t progress_increment) {
