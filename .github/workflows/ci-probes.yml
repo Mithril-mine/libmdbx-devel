@@ -57,9 +57,9 @@ jobs:
     - name: build
       shell: bash
       run: |
-        cmake --build @ci-probes --target t_details-probes t_issues-probes t_issues-probes-defs t_reader-lock-failure-gh0332 t_remap-suspend-failure-gh0333 -j 4
+        cmake --build @ci-probes --target t_details-probes t_issues-probes t_issues-probes-defs t_issues-env-io t_reader-lock-failure-gh0332 t_remap-suspend-failure-gh0333 -j 4
 
     - name: test
       shell: bash
       run: |
-        ctest --test-dir @ci-probes -R '^probes$|^probes-ipc$|^nested-rollback-restart-gh0103$|^txn-park-clone-gh0104$|^copy-range-fallback-gh0327$|^reader-lock-failure-gh0332$|^remap-suspend-failure-gh0333$|^copy-renew-ousted-gh0337$|^copy-create-direct-gh0331$|^mapsize-fail-remap-gh0334$' --output-on-failure --schedule-random -j 4
+        ctest --test-dir @ci-probes -R '^probes$|^probes-ipc$|^nested-rollback-restart-gh0103$|^txn-park-clone-gh0104$|^copy-range-fallback-gh0327$|^reader-lock-failure-gh0332$|^remap-suspend-failure-gh0333$|^copy-renew-ousted-gh0337$|^copy-create-direct-gh0331$|^mapsize-fail-remap-gh0334$|^meta-undo-fault-injection-gh0882$' --output-on-failure --schedule-random -j 4

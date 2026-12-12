@@ -481,6 +481,13 @@ struct MDBX_env {
   osal_mmap_t dxb_mmap; /* The main data file */
 #define lazy_fd dxb_mmap.fd
   mdbx_filehandle_t dsync_fd, fd4meta;
+  /* The read-write ALIAS view of the datafile's meta-pages region: a second mapping/view of
+   * the same file, through which the commit without MDBX_WRITEMAP writes the metas with
+   * direct ordered stores. Only the XOR-scrambled base is ever stored and the decoded
+   * pointer exists only as a LOCAL of the commit-path and lifecycle functions - see the
+   * meta-rw-alias lemma of docs/engineering/libmdbx-invariants.md. */
+  uintptr_t meta_rw_scrambled;
+  uintptr_t meta_rw_secret;
 #if IS_WINDOWS
   HANDLE dxb_lock_event;
   HANDLE lck_lock_event;

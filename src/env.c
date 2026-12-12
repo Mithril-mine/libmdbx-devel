@@ -568,6 +568,11 @@ __cold int env_close(MDBX_env *env, bool resurrect_after_fork) {
   if (env->lck)
     munlock_all(env);
 
+  /* the alias view goes FIRST: rthc_remove() below ends in lck_destroy(), which unmaps the main
+   * mapping and releases the locks, and a mapped section must lose ALL its views (the alias is
+   * one of them) before that */
+  meta_rw_alias_destroy(env);
+
   rthc_lock();
   int rc = rthc_remove(env);
   rthc_unlock();

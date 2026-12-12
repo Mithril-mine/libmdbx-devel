@@ -40,8 +40,11 @@
 // particular failure to this tearing is not proven. The fix of the original issue wrote the meta in
 // two steps on the non-TSO architectures only; https://github.com/Mithril-mine/libmdbx/issues/380
 // showed the same tearing on the TSO CPUs and the fix is extended to every architecture: the
-// draft-then-commit write of dxb_pwrite_meta_draft_then_commit() is now the only path, so this unit
-// runs on all cells.
+// draft-then-commit write of dxb_pwrite_meta_draft_then_commit() was the fix's first step, and the
+// phase B of the issue replaced it entirely - the meta is now committed by the direct ordered
+// stores through the read-write alias of the meta pages (the L6 protocol of meta_update_begin/-end),
+// with a single idempotent pwrite through fd4meta for the durability only, so this unit runs on all
+// cells.
 
 namespace {
 
@@ -152,9 +155,10 @@ TEST(nonwritemap_meta_torn_read_gh0710, readers_survive_concurrent_commits) {
   /* the explicit call makes the counters final before the checks; the destructor repeats it as a no-op */
   releaser.release_and_join();
 
-  /* the torn meta-page read is impossible once the meta is written by the draft-then-commit write,
-   * so the corruption count must stay zero regardless of how many commits the bounded window
-   * allowed; the non-zero read/write counts prove the choreography actually ran */
+  /* the torn meta-page read is impossible once the meta is committed by the ordered L6 stores
+   * through the read-write alias, so the corruption count must stay zero regardless of how many
+   * commits the bounded window allowed; the non-zero read/write counts prove the choreography
+   * actually ran */
   std::cout << "[ gh0710 ] reads " << st.reads.load() << ", writes " << st.writes.load() << ", failures "
             << st.failures.load() << ", MDBX_CORRUPTED " << st.corrupted.load() << std::endl;
   EXPECT_GT(st.reads.load(), 0u) << "the reader choreography must actually run";

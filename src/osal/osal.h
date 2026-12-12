@@ -573,6 +573,30 @@ MDBX_INTERNAL int osal_lockfile(mdbx_filehandle_t fd, bool wait);
 MDBX_INTERNAL int osal_mmap(const int flags, osal_mmap_t *map, size_t size, const size_t limit, const unsigned options,
                             const pathchar_t *pathname4logging);
 MDBX_INTERNAL void osal_munmap(osal_mmap_t *map);
+/* The read-write ALIAS view of a mapped file's beginning: a second view of the same file mapping
+ * object (the same section on Windows, the same file on POSIX), covering the first `view_bytes`.
+ * When `fixed_base` is not null the view is mapped exactly there (the reattach after a Windows
+ * un-map/remap, which must keep the address for a writer frozen mid-store), otherwise the system
+ * chooses it. The views of one file mapping object backed by the same file are coherent (MS Learn,
+ * CreateFileMapping), so the stores through the alias are immediately visible to the readers of the
+ * main mapping. */
+/* The read-write alias view: a second view of the same file mapping object (the same section on
+ * Windows, the same file on POSIX), covering the first `view_bytes`. On Windows `fixed_base` is
+ * the exact address the view is mapped at (the reattach after an un-map/remap, which must keep
+ * the address for a writer frozen mid-store); on POSIX it is a pure hint (nothing reattaches
+ * there, and the hint keeps the view out of the main mapping's growth room - the POSIX mremap
+ * in place requires the range above the main mapping free). The views of one file mapping object
+ * backed by the same file are coherent (MS Learn, CreateFileMapping), so the stores through the
+ * alias are immediately visible to the readers of the main mapping. */
+MDBX_INTERNAL int osal_alias_map(const osal_mmap_t *map, size_t view_bytes, void *fixed_base, void **result_base);
+MDBX_INTERNAL int osal_alias_unmap(void *base, size_t view_bytes);
+#if IS_WINDOWS
+/* Reserves an address range (MEM_RESERVE, PAGE_NOACCESS) so that nothing can occupy it while the
+ * alias view is detached for an un-map/remap: a non-zero `hint` requests the exact placement
+ * (reported through `held_base`), zero lets the system choose. osal_address_release() frees it. */
+MDBX_INTERNAL int osal_address_hold(uintptr_t hint, size_t bytes, void **held_base);
+MDBX_INTERNAL int osal_address_release(void *base, size_t bytes);
+#endif /* Windows */
 #define MDBX_MRESIZE_MAY_MOVE txn_mapmove_allowed
 #define MDBX_MRESIZE_MAY_UNMAP txn_unmap_allowed
 #define MDBX_MRESIZE_MAY_SHRINK txn_shrink_allowed

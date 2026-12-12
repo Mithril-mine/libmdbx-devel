@@ -131,11 +131,14 @@ int osal_mmap(const int flags, osal_mmap_t *map, size_t size, const size_t limit
 
   LARGE_INTEGER SectionSize;
   SectionSize.QuadPart = size;
+  /* SECTION_MAP_WRITE accompanies every PAGE_READWRITE section: a writable (non-RDONLY)
+   * environment maps a second read-write ALIAS view of this very section for the meta commit,
+   * so the section must carry the map-write right even when the main view is mapped
+   * read-only (the non-WRITEMAP case). */
   err = NtCreateSection(&map->section,
                         /* DesiredAccess */
-                        (flags & MDBX_WRITEMAP)
-                            ? SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE | SECTION_MAP_WRITE
-                            : SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE,
+                        SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE |
+                            ((flags & MDBX_RDONLY) ? 0 : SECTION_MAP_WRITE),
                         /* ObjectAttributes */ nullptr,
                         /* MaximumSize (InitialSize) */ &SectionSize,
                         /* SectionPageProtection */
@@ -187,6 +190,52 @@ void osal_munmap(osal_mmap_t *map) {
   map->limit = 0;
   map->current = 0;
   map->base = nullptr;
+}
+
+/* The read-write alias view: a second view of the SAME file mapping object (the section that
+ * dxb_mmap uses), which keeps the section alive while mapped. A non-null fixed_base requests
+ * the exact address - the reattach after an un-map/remap must land there, for a writer frozen
+ * by the thread-suspension of dxb_resize() may stand between two protocol stores with the
+ * decoded address in a register. See osal.h for the contract. */
+int osal_alias_map(const osal_mmap_t *map, size_t view_bytes, void *fixed_base, void **result_base) {
+  void *base = fixed_base;
+  SIZE_T ViewSize = view_bytes;
+  const NTSTATUS status = NtMapViewOfSection(map->section, GetCurrentProcess(), &base,
+                                             /* ZeroBits */ 0,
+                                             /* CommitSize */ 0,
+                                             /* SectionOffset */ nullptr, &ViewSize,
+                                             /* InheritDisposition */ ViewUnmap,
+                                             /* AllocationType */ 0,
+                                             /* Win32Protect */ PAGE_READWRITE);
+  if (!NT_SUCCESS(status))
+    return osal_ntstatus2errcode(status);
+  *result_base = base;
+  return MDBX_SUCCESS;
+}
+
+int osal_alias_unmap(void *base, size_t view_bytes) {
+  (void)view_bytes;
+  const NTSTATUS status = NtUnmapViewOfSection(GetCurrentProcess(), base);
+  return NT_SUCCESS(status) ? MDBX_SUCCESS : osal_ntstatus2errcode(status);
+}
+
+int osal_address_hold(uintptr_t hint, size_t bytes, void **held_base) {
+  PVOID BaseAddress = (hint != 0) ? (PVOID)hint : nullptr;
+  SIZE_T RegionSize = bytes;
+  const NTSTATUS status =
+      NtAllocateVirtualMemory(GetCurrentProcess(), &BaseAddress, 0, &RegionSize, MEM_RESERVE, PAGE_NOACCESS);
+  if (!NT_SUCCESS(status))
+    return osal_ntstatus2errcode(status);
+  if (held_base)
+    *held_base = BaseAddress;
+  return MDBX_SUCCESS;
+}
+
+int osal_address_release(void *base, size_t bytes) {
+  PVOID BaseAddress = base;
+  SIZE_T RegionSize = bytes;
+  const NTSTATUS status = NtFreeVirtualMemory(GetCurrentProcess(), &BaseAddress, &RegionSize, MEM_RELEASE);
+  return NT_SUCCESS(status) ? MDBX_SUCCESS : osal_ntstatus2errcode(status);
 }
 
 int osal_mresize(const int flags, osal_mmap_t *map, size_t size, size_t limit) {
@@ -316,11 +365,11 @@ retry_file_and_section:
   }
 
   SectionSize.QuadPart = size;
+  /* SECTION_MAP_WRITE accompanies every PAGE_READWRITE section, see osal_mmap() above. */
   status = NtCreateSection(&map->section,
                            /* DesiredAccess */
-                           (flags & MDBX_WRITEMAP)
-                               ? SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE | SECTION_MAP_WRITE
-                               : SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE,
+                           SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE |
+                               ((flags & MDBX_RDONLY) ? 0 : SECTION_MAP_WRITE),
                            /* ObjectAttributes */ nullptr,
                            /* MaximumSize (InitialSize) */ &SectionSize,
                            /* SectionPageProtection */

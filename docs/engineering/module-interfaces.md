@@ -31,7 +31,7 @@ internals.h ◄── каждый модуль src/*.c
 | --- | --- |
 | audit.c | `audit_ex(txn, retired_stored, dont_filter_gc)` |
 | mvcc-readers.c | `mvcc_bind_slot`, `mvcc_largest_this`, `mvcc_snapshot_largest`, `mvcc_cleanup_dead`, `mvcc_kick_laggards`, `mvcc_snapshot_oldest_rw`, `mvcc_snapshot_oldest_ro` |
-| dxb.c | `dxb_setup`, `dxb_pread/pwrite`, `dxb_read_header`, `dxb_resize`, `dxb_set_readahead`, `dxb_msync/fsync`, `dxb_sync_locked`, `dxb_sanitize_tail` |
+| dxb.c | `dxb_setup`, `dxb_pread/pwrite`, `dxb_read_header`, `dxb_resize`, `dxb_set_readahead`, `dxb_msync/fsync`, `dxb_sync_locked`, `dxb_sanitize_tail`, `meta_rw_alias_destroy` (жизненный цикл alias'а), `meta_rw_alias_coherence` (проверка связности при открытии/reattach) |
 | coherency.c | `coherency_check_meta`, `coherency_fetch_head`, `coherency_check_written`, `coherency_timeout` |
 | histogram.c | `histogram_acc_ex`, `histogram_acc`, `histogram_dist`, `histogram_print` |
 | chk.c (print) | `chk_line_begin/end/feed`, `chk_flush`, `chk_print_wanna`, `chk_puts`, `chk_print`, `chk_print_va`, `chk_println`, `chk_println_va` |
@@ -122,7 +122,7 @@ internals.h ◄── каждый модуль src/*.c
 |---|---|
 | PNL/DML/TXL | `pnl_merge` (флаг дубликата = сумма−1; мусор при флаге), `pnl_cut` (границы proof by call-sites), `pnl_need/append*` (reserve-first), `dml_*` |
 | DPL/RKL | `txn_dpl_append` (pivot-эвристика 42), `dpl_setlen` (сентинелл, НЕ клампит sorted), `rkl_push/pop/hole` (I1–I5) |
-| Мета/dxb | `meta_snap/meta_update_begin/end` (двухфазный протокол), `meta_validate` (14 reject-ветвей), `dxb_sync_locked` (полная карта выходов), `dxb_shrink_*` (two-phase) |
+| Мета/dxb | `meta_snap/meta_update_begin/end` (двухфазный протокол; L6-записи общие для mapping- и alias-ноги, `meta_alias_update_begin/end`), `meta_validate` (14 reject-ветвей), `dxb_sync_locked` (полная карта выходов), `dxb_shrink_*` (two-phase), `meta_rw_alias_*` + `osal_alias_map/unmap/guard_map/guard_unmap` (read-write alias, лемма `meta-rw-alias` `libmdbx-invariants.md` §7.2) |
 | Страницы/node | `page_new/dirty/touch*/unspill/retire_ex/shadow_*`, `page_check` (полнота и unchecked-список), `iov_*`, `node_add*/del/shrink` |
 | Дерево/dbi/table | `tree_search/rebalance/propagate_key/drop`, `tree_cutoff_*`, `walk_pages/tbl/pgno`, `dbi_open/update/import/rename`, `tbl_*` |
 | Курсоры | `cursor_seek/ops` (таблица исходов R1–R5), `cursor_put(MULTIPLE)/del`, `cursor_distance/distribute`, предикаты `cursor.h` |

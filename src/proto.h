@@ -59,6 +59,11 @@ MDBX_INTERNAL bool dxb_shrink_wanted(const geo_t *geo, pgno_t gc_height, size_t 
 
 MDBX_INTERNAL int __must_check_result dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending,
                                                       troika_t *const troika);
+/* The read-write alias of the meta-pages region (the meta-rw-alias lemma of
+ * docs/engineering/libmdbx-invariants.md): the lifecycle for env_close()/rthc_afterfork(), and the
+ * coherence check of the alias view against the main mapping for the open and the Windows reattach. */
+MDBX_INTERNAL void meta_rw_alias_destroy(MDBX_env *env);
+MDBX_INTERNAL int meta_rw_alias_coherence(const MDBX_env *env, const void *alias_base);
 #if defined(ENABLE_MEMCHECK) || defined(__SANITIZE_ADDRESS__)
 MDBX_INTERNAL void dxb_sanitize_head(MDBX_env *env, pgno_t used);
 MDBX_INTERNAL void dxb_sanitize_tail(MDBX_env *env, MDBX_txn *txn);
