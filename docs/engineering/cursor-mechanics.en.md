@@ -41,11 +41,12 @@
   the cursor under observation.
 - **Provenance of statements**: «by L-N» — derived from a law of section 3;
   «measured by CM-…» — confirmed by `tests/ut/cursor/mechanics-measure.c++`
-  (the `CM|` lines): 22,431 lines, of which 22,398 in five golden phases
-  (the line count + the digest of masked lines are pinned in the harness —
-  any behaviour change breaks the golden test): get 21,898, put_del 250,
-  mc 23, bunch 198, put_flags_lifecycle 29; the rest are service lines
-  (env/tables/start recipes/phase totals). Every `CM|` line passes through
+  (the `CM|` lines): 22,398 lines in five golden phases (the line count +
+  the digest of masked lines are pinned in the harness — any behaviour
+  change breaks the golden test): get 21,898, put_del 250,
+  mc 23, bunch 198, put_flags_lifecycle 29; outside the digests are only
+  the 9 setup header lines and the one `put_del` note (see §9). Every
+  `CM|` line passes through
   the platform mask (page size, maxkey, depth, value lengths); the phase
   digest is asserted inline at the end of each phase — the test order does
   not matter (GTEST_SHUFFLE-safe); the scope is `ut.cursor` (not heavy):
@@ -679,11 +680,18 @@ list temporarily and must unregister on every exit (INV-CC4/CC5).
 
 ## 9. Verification
 
-- **Measurement**: `ctest -R '^mechanics-measure$'` prints the `CM|` lines —
-  the full «operation × pre-state × argument → outcome/state» matrix (22,431
-  lines, 5 phases, 0 unmatched states). The tables of section 5 are checked
-  against this log; the statements marked "@code" are verified against the
-  source with anchors.
+- **Measurement**: `ctest -R '^mechanics-measure$'` writes the `CM|` lines
+  to the `mechanics-measure.log` file in the test's working directory. The
+  file holds the phases of the «operation × pre-state × argument →
+  outcome/state» matrix (22,398 lines by the golden digests: get 21,898,
+  put_del 250, mc 23, bunch 198, put_flags_lifecycle 29), the 9 setup
+  header lines and one `put_del` note - 22,408 lines on a green run (5
+  phases, 0 unmatched states); stdout carries only the `CM|golden` lines
+  (line-by-line output through the captured stdout was measured at ~1 ms
+  per line on some runner fleets). The file survives the run; a red cell
+  collects it into the `cell-failure` artifact. The tables of section 5 are
+  checked against this log; the statements marked "@code" are verified
+  against the source with anchors.
 - **Coverage honesty**: the tables §5.1–5.13, §5.15 and the mc/bunch parts
   of §6 are "measured" (the golden digests); §5.16 (scan), parts of §5.14
   and §5.18 are "@code" (the harness does not generate those paths; a scan

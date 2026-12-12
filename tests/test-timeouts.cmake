@@ -207,7 +207,7 @@ set(MDBX_TEST_TIMEOUTS
   "replace-alias-cursor-gh0056=30"
   "resize-with-reader-gh0154=120"
   "retired-pages-reserve-gh0605=30"
-  "reverse-insertions=600"
+  "reverse-insertions=30"
   "rkl=30"
   "ro-txn-corrupted-under-commit-gh0380=90"
   "roundtrip-fuzz=90"

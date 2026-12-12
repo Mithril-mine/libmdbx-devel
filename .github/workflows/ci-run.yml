@@ -518,6 +518,9 @@ jobs:
           path: '@ci-cmake-build/Testing/Temporary/cell-metrics.json'
           if-no-files-found: ignore
 
+      # The per-operation log files the units record (tests/AGENTS.md,
+      # "Per-operation logging goes to a file, never to the captured stdout"):
+      # a red cell carries its records.
       - name: upload failure artifacts
         if: failure()
         uses: actions/upload-artifact@v7
@@ -526,4 +529,5 @@ jobs:
           path: |
             @ci-cmake-build/Testing/Temporary/LastTest.log
             @ci-cmake-build/Testing/Temporary/cell-metrics.json
+            @ci-cmake-build/tests/**/*.log
           if-no-files-found: ignore

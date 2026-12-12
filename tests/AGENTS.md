@@ -19,6 +19,8 @@
   branches and the format-corpus regressions (incl. the 32-bit
   crafted-meta-v023) are not covered there until a plain-C fallback for those
   cells is decided on; the plain-C units (the probes) keep running.
+- `tests/support/log-file.h++` — the `unit_log_file` RAII owner of a unit's
+  per-operation log file (§4, "Per-operation logging goes to a file");
 - `tests/support/env-guard.h++` — the `env_files_guard` RAII helper (see the
   "Test hygiene & cleanup" section below).
 - `tests/support/sigpipe-guard.h++` — the `sigpipe_guard` RAII helper of a test
@@ -178,6 +180,63 @@ leave nothing behind on success either. This is enforced, not encouraged.
   `hygiene-scan` ctest test (`ctest -L hygiene`) — invoke it **after**
   the whole corpus, never in parallel with the tests. If it goes red, the
   culprit test is missing its guard or its cleanup arguments.
+
+### Per-operation logging goes to a file, never to the captured stdout — MANDATORY
+
+A line written to the stdout that ctest captures costs **~1.1 ms** per call
+on the `windows-latest` runner fleet (the Linux CI release legs show 15–30 µs
+of the same printf; the ASan leg ~0.3 ms). Measured inside a unit by timing
+the parts of its scenario on such a runner: the `printf` of one ~250-byte
+line took 1,097,668 ns per scenario, while every engine call around it (a
+write-transaction begin/abort, cursor copies, the operation itself) stayed
+sub-microsecond-and-a-half. The tax is on **write syscalls** in general -
+the first gate of the same work showed 4 KB flush writes to a plain file
+costing milliseconds apiece on some VMs of the fleet - so heavy file I/O
+deserves the same suspicion. The incident: the Windows nightly went red on
+six of eight nights over this
+([issue 749](https://github.com/Mithril-mine/libmdbx-devel/issues/749));
+the same-cell slowness of `crunched-delete` is tracked as a candidate of
+this class separately
+([issue 887](https://github.com/Mithril-mine/libmdbx-devel/issues/887)),
+and the remaining heavy-captured-output units are listed in
+[issue 890](https://github.com/Mithril-mine/libmdbx-devel/issues/890). The
+victims of the fast scope were exactly the units printing tens of
+thousands of lines in the **release** cells (`mechanics-measure`, 22.4k own
+lines - the 120 s kills of the Windows nightly; `reverse-insertions`, 73.5k
+trace lines - 20.8–69.4 s of every such cell), while `get-cached` - 91k
+engine-log lines in a DEBUG run - stayed fast: those lines exist only in
+DEBUG builds, so a unit's chattiness must be judged in the release
+configuration.
+
+Therefore:
+
+- **Per-scenario/per-operation logging is written to a file** in the test's
+  working directory (`<build>/tests`), a file per unit named after the unit
+  (a merged-binary cluster runs unit processes in parallel), with a **large
+  `setvbuf` buffer** (1 MB - the default 4 KB turns 22k lines into ~1400
+  flush syscalls, and a single such write costs milliseconds on some runner
+  VMs); stdout carries only the digest summary lines. Reference
+  implementation: `tests/support/log-file.h++` (the `unit_log_file` owner)
+  used by `tests/ut/cursor/mechanics-measure.c++`.
+- **The log file is part of the evidence**: it survives the run (no removal
+  on exit) and the harness collects `tests/**/*.log` into the `cell-failure`
+  artifact, so a red cell carries its records (`.github/workflows/ci-run.yml`).
+  This is a deliberate exception to the nothing-left-behind rule above: it
+  is a log, not a database file — `hygiene-scan` does not flag it, and a
+  unit must still not let it grow unbounded across its own repeated runs
+  (open with `"w"`, not `"a"`; a hard kill loses the buffered tail, up to
+  the `setvbuf` size). The record assumes a single writer per unit - name
+  the file after the unit, and do not run a whole-binary writer and a
+  per-unit writer of the same unit concurrently. **A unit that cannot
+  write its record fails the test**: the owner latches the first failure
+  and reports it once, and the unit asserts the owner's state at the phase
+  end (`unit_log_file::operator bool`).
+- A trace that is only for interactive use (not part of the measured
+  contract) is additionally gated behind an environment switch, silent by
+  default: `MDBX_REVERSE_VERBOSE` of `tests/ut/txn/reverse_insertions.c++`.
+- Before publishing a heavy unit, look at what it prints in the release
+  configuration: thousands of stdout lines from one unit are a defect by
+  this rule, not a style question.
 
 ## 5. Root-cause fixes over suppressions — MANDATORY
 
@@ -626,6 +685,9 @@ case.
   API (§3, §8);
 - hygiene guards on every `TEST()` that creates files; `hygiene-scan`
   green afterwards (§4);
+- per-operation logging goes to a file collected by the failure artifacts,
+  stdout carries only rare summary lines; nothing prints thousands of
+  lines in the release configuration (§4);
 - the manifest entry is present and the list stays sorted; in-test budgets
   are scaled (§6);
 - the area/label placement is correct and `ctest -N -L '<label>'` shows the
@@ -688,6 +750,9 @@ it is extended and refactored as part of that work, not postponed.
   reading their final state), and `mdbx_tst::child_guard`
   to kill and reap a forked child when the test leaves before its normal
   exit.
+- **Per-operation logging** ([tests/support/log-file.h++](support/log-file.h++)):
+  `unit_log_file` - the buffered per-unit record file of the §4 rule (lazy
+  open, loud one-shot failure reports, no stdout substitution).
 - **Runtime budget and timeouts** ([tests/support/timeout-skip.h++](support/timeout-skip.h++),
   [tests/ut/test-env.h++](ut/test-env.h++)):
   `MDBX_TST_TIMEOUT_SKIP()` (or the explicit
