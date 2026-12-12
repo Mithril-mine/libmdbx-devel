@@ -86,8 +86,11 @@ def build(src: str, build_dir: str, output: str, extra_args: list = None) -> str
         # Visual Studio multi-config; MinGW fallback.
         if _have("ninja") and _have("cl"):
             generator_args = ["-G", "Ninja"]
-        else:
-            generator_args = ["-G", "Visual Studio 17 2022"]
+        # No -G otherwise: CMake picks its default, the newest installed
+        # Visual Studio - the same generator the module's own configure
+        # gets. A pinned name ("Visual Studio 17 2022") breaks when the
+        # image or the local installation moves to the next VS; `-A`/`-T`
+        # go through MDBX_MODULE_CMAKE_ARGS if a specific one is needed.
     else:
         if _have("ninja"):
             generator_args = ["-G", "Ninja"]
