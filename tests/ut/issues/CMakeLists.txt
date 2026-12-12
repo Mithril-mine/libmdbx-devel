@@ -108,7 +108,8 @@ add_gtest_merged(t_issues-env-io SOURCES
         "issue_gh0485_open_damaged_meta0.c++"
         "issue_gh0592.c++"
         "issue_gh0694.c++"
-        "issue_gh0710.c++")
+        "issue_gh0710.c++"
+        "issue_gh0882.c++")
 add_gtest_unit(t_issues-env-io writemap-nosync-flush-gh0065 SUITE writemap_nosync_flush_gh0065 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree append-positioning-gh0066 SUITE append_positioning_gh0066 LABELS "ut;ut.issues")
 # t_issues-gc-defrag: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
@@ -234,6 +235,11 @@ add_gtest_unit(t_issues-gc-defrag defrag-no-progress-gh0614 SUITE defrag_no_prog
 add_gtest_unit(t_issues-gc-defrag gc-list-walk-gh0619 SUITE gc_list_walk_gh0619 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree alldups-single-value-gh0688 SUITE alldups_single_value_gh0688 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-env-io nonwritemap-meta-torn-read-gh0710 SUITE nonwritemap_meta_torn_read_gh0710 LABELS "ut;ut.issues")
+# The fault-injection unit of the meta commit undo paths (tail and head targets) of issue
+# https://github.com/Mithril-mine/libmdbx-devel/issues/882: drives the probe-bus through the testing
+# API and self-skips at runtime when the build has no probes (tests/AGENTS.md §8); the environment
+# still activates the registry for the probe-bus builds (the property below).
+add_gtest_unit(t_issues-env-io meta-undo-fault-injection-gh0882 SUITE meta_undo_fault_injection_gh0882 LABELS "ut;ut.issues")
 
 # load-nul-byte-silent-truncation/load-purge-multitable-trailing-main of https://github.com/Mithril-mine/libmdbx-devel/issues/485 need the dump/load tool binaries (the gh0070 pattern).
 if(MDBX_BUILD_TOOLS)
@@ -365,6 +371,11 @@ if(MDBX_PROBES)
   # at runtime when the build has no probes (tests/AGENTS.md §8); the
   # environment still activates the registry for the probe-bus builds.
   set_property(TEST weak-checkpoint-open-gh0182 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
+  # meta-undo-fault-injection-gh0882 of issue https://github.com/Mithril-mine/libmdbx-devel/issues/882 (registered in t_issues-env-io
+  # above) drives its fault sites through the testing API and self-skips at
+  # runtime when the build has no probes; the environment activates the bus.
+  set_property(TEST meta-undo-fault-injection-gh0882 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
   # t_issues-probes-defs: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
   add_gtest_merged(t_issues-probes-defs SOURCES
