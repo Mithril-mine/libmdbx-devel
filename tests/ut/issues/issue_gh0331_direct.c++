@@ -61,7 +61,10 @@ struct files_guard {
   }
 };
 
-/* Returns the hits of the FAULT site, or 0 when it was never reached. */
+/* Returns the hits of the FAULT site, or 0 when it was never reached. A local
+ * copy of the probe-bus hits reader: mdbx_tst::site_hits() (tests/ut/probe-ctl.h++)
+ * is only compiled for the targets carrying the MDBX_PROBES define, which this
+ * merged cluster does not. */
 size_t site_hits() {
   char reply[512];
   if (mdbx_probe_ctl("query fs_without_direct_io", reply, sizeof reply) != 0)

@@ -794,6 +794,9 @@ public:
   env &copy(filehandle fd, bool compactify, bool force_dynamic_size = false);
 
   /// \brief Deletion modes for \ref remove().
+  /// \note An environment opened in the calling process keeps the database in
+  ///   use the same way as one of another process; the answers of the modes to
+  ///   it are stated by \ref mdbx_env_delete().
   enum remove_mode {
     /// \brief Just delete the environment's files and directory if any.
     /// \note On POSIX systems, processes already working with the database will
@@ -803,7 +806,8 @@ public:
     /// memory mapped.
     just_remove = MDBX_ENV_JUST_DELETE,
     /// \brief Make sure that the environment is not being used by other
-    /// processes, or return an error otherwise.
+    /// processes or by an environment of the calling process, or return an
+    /// error otherwise.
     ensure_unused = MDBX_ENV_ENSURE_UNUSED,
     /// \brief Wait until other processes closes the environment before deletion.
     wait_for_unused = MDBX_ENV_WAIT_FOR_UNUSED

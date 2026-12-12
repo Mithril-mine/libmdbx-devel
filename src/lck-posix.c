@@ -91,14 +91,38 @@ __cold static void choice_fcntl(void) {
   op_setlkw = MDBX_F_SETLKW;
   op_getlk = MDBX_F_GETLK;
 }
+
+/* Makes the process's one-shot choice of the op-codes when it is not made
+ * yet, with the debug flags of this moment: a MDBX_DBG_LEGACY_MULTIOPEN set
+ * later does not apply to the process any more. The paths that can run
+ * before the process's first seize make the choice here: osal_lockfile(),
+ * lck_seize() and lck_classic_locks() would otherwise read the unchosen zero
+ * and mistake the classic locks for the per-descriptor ones, and
+ * lck_sibling_restore() makes it for the early one-shot determinism alone,
+ * its outcome being the same either way. The other users reach the op-codes
+ * only after a seize. */
+__cold static void choice_fcntl_once(void) {
+  if (unlikely(op_setlk == 0))
+    choice_fcntl();
+}
 #else
 #define op_setlk MDBX_F_SETLK
 #define op_setlkw MDBX_F_SETLKW
 #define op_getlk MDBX_F_GETLK
 /* There are no per-descriptor (OFD) locks in the build: only the classic
- * (per-process) fcntl-locks. */
+ * (per-process) fcntl-locks, and nothing to choose. */
 #define classic_locks_p() (true)
+#define choice_fcntl_once() ((void)0)
 #endif /* MDBX_USE_OFDLOCKS */
+
+bool lck_classic_locks(void) {
+  /* The choice is made here too: the deletion reaches this predicate before
+   * the process's first seize when a concurrent first open of another thread
+   * has registered the sibling and published its lck descriptor, but has not
+   * seized yet. */
+  choice_fcntl_once();
+  return classic_locks_p();
+}
 
 int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offset, off_t len) {
   STATIC_ASSERT(sizeof(off_t) >= sizeof(void *) && sizeof(off_t) >= sizeof(size_t));
@@ -183,10 +207,7 @@ static int lck_setlk_with3retries(const mdbx_filehandle_t fd, const int lck, con
 }
 
 int osal_lockfile(mdbx_filehandle_t fd, bool wait) {
-#if MDBX_USE_OFDLOCKS
-  if (unlikely(op_setlk == 0))
-    choice_fcntl();
-#endif /* MDBX_USE_OFDLOCKS */
+  choice_fcntl_once();
   const int rc = lck_op(fd, wait ? op_setlkw : op_setlk, F_WRLCK, 0, OFF_T_MAX);
   return osal_is_sharing_violation_error(rc) ? MDBX_BUSY : rc;
 }
@@ -307,10 +328,7 @@ __cold int lck_seize(MDBX_env *env) {
   }
 #endif /* Linux */
 
-#if MDBX_USE_OFDLOCKS
-  if (unlikely(op_setlk == 0))
-    choice_fcntl();
-#endif /* MDBX_USE_OFDLOCKS */
+  choice_fcntl_once();
 
   if (env->lck_mmap.fd == INVALID_HANDLE_VALUE) {
     /* LY: without-lck mode (e.g. exclusive or on read-only filesystem) */
@@ -483,6 +501,15 @@ int lck_upgrade(MDBX_env *env, bool dont_wait) {
  * per-descriptor (OFD) locks a close drops nothing of the sibling's locks and
  * there is nothing to restore. */
 __cold int lck_sibling_restore(MDBX_env *const sibling) {
+  /* The one-shot choice is made here, before this path reads the op-codes:
+   * a pre-seize sibling - one that has published its descriptor but not
+   * seized yet, the only one this restore can reach unchosen - holds no lck
+   * locks of its own, so the restore's outcome is the same whether the
+   * choice stands or the unchosen op_setlk reads as "not the classic locks"
+   * below. The call makes this path a writer of the op-codes under the held
+   * rthc_lock(), a new site of the choice_fcntl() race class deferred to
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/891. */
+  choice_fcntl_once();
   if (!classic_locks_p())
     return MDBX_SUCCESS;
   /* The process-liveness byte is taken back first, by the non-blocking

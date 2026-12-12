@@ -22,8 +22,6 @@
 #include "../test-env.h++"
 
 #include <cerrno>
-#include <cstdio>
-#include <cstring>
 #include <string>
 #if !defined(_WIN32)
 #include <sys/mman.h>
@@ -62,18 +60,6 @@ MDBX_dbi main_dbi(MDBX_txn *txn) {
   MDBX_dbi dbi = 0;
   EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_db_flags_t(0), &dbi));
   return dbi;
-}
-
-size_t site_hits(const char *site) {
-  char reply[512];
-  const std::string request = std::string("query ") + site;
-  if (mdbx_probe_ctl(request.c_str(), reply, sizeof reply) != 0)
-    return 0;
-  const char *const line = strstr(reply, "site ");
-  char name[64];
-  unsigned kind, armed;
-  size_t seen, hits;
-  return (line && sscanf(line, "site %63s %u %u %zu %zu", name, &kind, &armed, &seen, &hits) == 5) ? hits : 0;
 }
 
 /* Maps memory right after the mapping of the environment and fills it with a pattern, until destruction. When the
@@ -158,7 +144,7 @@ TEST(mapsize_fail_remap_gh0334, failed_remap_keeps_size_within_mapping) {
     const int rc = mdbx_env_set_geometry(env.handle(), -1, 16 * kMiB, 32 * kMiB, -1, -1, -1);
     EXPECT_EQ(MDBX_UNABLE_EXTEND_MAPSIZE, rc) << mdbx_strerror(rc);
   }
-  ASSERT_GT(site_hits("mresize_mmap_errno"), size_t(0)) << "the whole-range remap was not reached";
+  ASSERT_GT(mdbx_tst::site_hits("mresize_mmap_errno"), size_t(0)) << "the whole-range remap was not reached";
   size_t limit = 0, current = 0;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env.handle(), nullptr, &limit, &current));
   ASSERT_LE(current, limit) << "the recorded size exceeds the restored mapping";

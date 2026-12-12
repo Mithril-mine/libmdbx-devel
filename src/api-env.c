@@ -404,24 +404,91 @@ __cold int mdbx_env_deleteW(const wchar_t *pathname, MDBX_env_delete_mode_t mode
     mdbx_filehandle_t lck_handle = INVALID_HANDLE_VALUE, dxb_handle = INVALID_HANDLE_VALUE;
     bool dxb_absent = false, lck_absent = false;
     if (mode > MDBX_ENV_JUST_DELETE) {
-      err = osal_openfile(MDBX_OPEN_DELETE, dummy_env, dummy_env->pathname.dxb, &dxb_handle, 0);
-      err = osal_is_pathname_absent_error(err) ? MDBX_SUCCESS : err;
+      /* @anchor: env-delete-classic-sibling-refusal */
+      if (lck_classic_locks()) {
+        /* An environment of this process open on the database hides from the
+         * whole-file lock below under the classic per-process locks: a process
+         * never conflicts with its own locks, and the removal would go on
+         * under the open environment, taking away the files it works on. The
+         * deletion looks the environment up by the identity of the lck-file
+         * and answers MDBX_BUSY, at once in both modes - under the
+         * per-descriptor locks and on Windows the whole-file lock answers the
+         * same by its own conflict, and nothing is queried there: at once for
+         * MDBX_ENV_ENSURE_UNUSED, after the wait for MDBX_ENV_WAIT_FOR_UNUSED.
+         *
+         * The identity is formed by the pathname stat before any descriptor of
+         * the lck-file is opened, as an open forms its own (env_open(),
+         * src/env.c): closing any descriptor of the file drops all the classic
+         * locks of the process on it, so a refused deletion opens none and
+         * touches nothing of a live sibling. The same identity keys the restore
+         * at the close below, for a sibling registering while the deletion
+         * goes on; a lck-file replaced in between leaves it stale - the class
+         * lck_setup() names for the pending identity of an open. A failed
+         * query fails the deletion: nothing is found out about the siblings,
+         * so nothing may be removed. An absent lck-file has no identity and
+         * holds no locks: the lookup is skipped. The answer of the lookup is a
+         * snapshot, not a barrier (lck_inprocess_sibling(), src/lck.h): any
+         * open that has registered but not published its lck descriptor yet
+         * is not seen either, and the deletion goes on under it, as the
+         * contract there states. */
+        int fileid_err = osal_fileid_by_path(dummy_env->pathname.lck, &dummy_env->lck_fileid);
+        /* Test-only fault site: inject the failure of the identity query,
+         * failing the deletion before anything is opened or removed. */
+        MPROBE_FAULT(lck_delete_fileid_err, fileid_err);
+        if (unlikely(fileid_err != MDBX_SUCCESS)) {
+          if (osal_is_pathname_absent_error(fileid_err)) {
+            /* The written identity is dropped with the absence, so an
+             * injected absence reaches the window below - the pin's way
+             * into it. */
+            dummy_env->lck_fileid.a = dummy_env->lck_fileid.b = 0;
+          } else {
+            ERROR("stat(%s), err %d", "LCK", fileid_err);
+            err = fileid_err;
+          }
+        } else if (lck_inprocess_sibling(dummy_env))
+          err = MDBX_BUSY;
+      }
       if (err == MDBX_SUCCESS) {
         err = osal_openfile(MDBX_OPEN_DELETE, dummy_env, dummy_env->pathname.lck, &lck_handle, 0);
         err = osal_is_pathname_absent_error(err) ? MDBX_SUCCESS : err;
-        if (err == MDBX_SUCCESS && lck_handle != INVALID_HANDLE_VALUE) {
-          const int fileid_err = osal_fileid_by_fd(lck_handle, &dummy_env->lck_fileid);
-          if (unlikely(fileid_err != MDBX_SUCCESS)) {
-            /* The identity is the sibling-lookup key of the restore below, and
-             * the removal itself needs no identity - only the restore does.
-             * So the failed query is logged (an ERROR on this __cold path) and
-             * the removal proceeds: the key is zeroed, the restore is skipped,
-             * for there is nobody to look up. Unlike lck_setup(), whose own
-             * identity-query failure fails the whole open. */
-            ERROR("fstat(%s), err %d", "LCK", fileid_err);
-            dummy_env->lck_fileid.a = dummy_env->lck_fileid.b = 0;
-          }
-        }
+      }
+      if (err == MDBX_SUCCESS && lck_handle != INVALID_HANDLE_VALUE && lck_classic_locks() &&
+          !osal_fileid_is_set(&dummy_env->lck_fileid)) {
+        /* The lck-file appeared after the stat saw it absent: the refusal above
+         * keyed nothing, and a sibling registering in this window would be
+         * removed under, with its byte dropped at the close and nobody to take
+         * it back. The identity is taken from the descriptor, keying the
+         * refusal re-check below and the restore at the close the same way; a
+         * failure of the query fails the deletion, as the stat's one above.
+         * The window is a race of the two syscalls of this one call; the pin
+         * reaches it through an injected absence of the stat (the absent-stat
+         * case of the unit). The residual of this query failing - the close
+         * then drops a live sibling's byte with no key to take it back - is
+         * stated with the other close-windows in
+         * https://github.com/Mithril-mine/libmdbx-devel/issues/869. */
+        int fileid_err = osal_fileid_by_fd(lck_handle, &dummy_env->lck_fileid);
+        /* Test-only fault site: inject the failure of the descriptor's
+         * identity query in the window above. */
+        MPROBE_FAULT(lck_delete_fileid_fd_err, fileid_err);
+        if (unlikely(fileid_err != MDBX_SUCCESS)) {
+          /* The written identity is dropped with the failure, as the
+           * absent-stat branch above drops its one: a genuine failure of the
+           * query writes nothing and leaves no key, and the injection - the
+           * real query has already written on its way to the injected error -
+           * must reproduce the same state, not leave the close below a key to
+           * restore by instead of reaching the residual named above. */
+          dummy_env->lck_fileid.a = dummy_env->lck_fileid.b = 0;
+          ERROR("fstat(%s), err %d", "LCK", fileid_err);
+          err = fileid_err;
+        } else if (lck_inprocess_sibling(dummy_env))
+          err = MDBX_BUSY;
+      }
+      if (err == MDBX_SUCCESS) {
+        /* The dxb descriptor stands behind the refusals above: on a refused
+         * deletion it is never opened, so its close drops no sibling's
+         * data-file lock and nothing of the environment is touched at all. */
+        err = osal_openfile(MDBX_OPEN_DELETE, dummy_env, dummy_env->pathname.dxb, &dxb_handle, 0);
+        err = osal_is_pathname_absent_error(err) ? MDBX_SUCCESS : err;
       }
       if (err == MDBX_SUCCESS && lck_handle != INVALID_HANDLE_VALUE)
         err = osal_lockfile(lck_handle, mode == MDBX_ENV_WAIT_FOR_UNUSED);
@@ -451,10 +518,12 @@ __cold int mdbx_env_deleteW(const wchar_t *pathname, MDBX_env_delete_mode_t mode
       osal_closefile(dxb_handle);
     if (lck_handle != INVALID_HANDLE_VALUE) {
       /* The close drops all the classic locks of the process on the lck-file,
-       * an in-process sibling's among them (the per-process lock rule). An
-       * environment open at the delete time violates the contract, but the
-       * violation must not strip a live sibling of its bytes: they are taken
-       * back the same way, the liveness one first. */
+       * an in-process sibling's among them (the per-process lock rule). The
+       * descriptor is opened after the stat-keyed refusals - a deletion
+       * refused later, by the race window's re-check or by the whole-file
+       * lock's conflict with another process, closes it here all the same;
+       * a sibling registering after the lookups above is found by the same
+       * identity, and its bytes are taken back, the liveness one first. */
       /* @anchor: env-delete-lck-close-restore */
       lck_closefile_restoring_sibling(dummy_env, lck_handle);
     }

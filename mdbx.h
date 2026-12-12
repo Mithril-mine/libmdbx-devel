@@ -2801,7 +2801,8 @@ typedef enum MDBX_env_delete_mode {
    * memory mapped. */
   MDBX_ENV_JUST_DELETE = 0,
   /** \brief Make sure that the environment is not being used by other
-   * processes, or return an error otherwise. */
+   * processes or by an environment of the calling process, or return an error
+   * otherwise. */
   MDBX_ENV_ENSURE_UNUSED = 1,
   /** \brief Wait until other processes closes the environment before deletion. */
   MDBX_ENV_WAIT_FOR_UNUSED = 2,
@@ -2822,10 +2823,24 @@ typedef enum MDBX_env_delete_mode {
  * \note The \ref MDBX_ENV_JUST_DELETE don't supported on Windows since system
  * unable to delete a memory-mapped files.
  *
+ * \note An environment opened in the calling process keeps the database in use
+ * the same way as one of another process: close it before the deletion. With
+ * the \ref MDBX_ENV_ENSURE_UNUSED mode the deletion answers \ref MDBX_BUSY
+ * while one is open. With the \ref MDBX_ENV_WAIT_FOR_UNUSED mode it waits
+ * until another thread closes it, except where the file locks are per-process
+ * (for instance with \ref MDBX_DBG_LEGACY_MULTIOPEN), where it answers
+ * \ref MDBX_BUSY at once. The refusal keys on the lock file's identity, so an
+ * environment that runs without-lck (its lock file could not be opened) is not
+ * seen this way: under the per-process locks the deletion of its database is
+ * not refused. Under the per-process locks a failed query of the identity
+ * fails the deletion with the query's error: nothing is removed.
+ *
  * \returns A non-zero error value on failure and 0 on success,
  *          some possible errors are:
  * \retval MDBX_RESULT_TRUE   No corresponding files or directories were found,
- *                            so no deletion was performed. */
+ *                            so no deletion was performed.
+ * \retval MDBX_BUSY          The environment is in use, by a process or by an
+ *                            environment of the calling process. */
 LIBMDBX_API int mdbx_env_delete(const char *pathname, MDBX_env_delete_mode_t mode);
 
 #if defined(_WIN32) || defined(_WIN64) || defined(DOXYGEN)

@@ -791,13 +791,15 @@ else()
           set_tests_properties(lck-livepid PROPERTIES LABELS "ut;ut.env")
           add_ut(lck-livepid-legacy SOURCE ut/env/lck-livepid-legacy.c++)
           set_tests_properties(lck-livepid-legacy PROPERTIES LABELS "ut;ut.env")
-          # The fileid-failure case arms a probe-bus fault site through the
-          # testing API (probe-ctl.h++, whose declarations gate on the
-          # MDBX_PROBES compile definition - the t_get-cached scheme) and the
-          # bus needs the runtime activation (MDBX_PROBES=1 below). The case's
-          # body is guarded by the same definition in the source, the
-          # error-paths scheme: without the compile-time probes the case
-          # compiles and self-skips, the rest of the unit runs everywhere.
+          # The unit's probe-bus cases (the fileid-failure close and the two
+          # delete refusals) arm fault sites through the testing API
+          # (probe-ctl.h++, whose declarations
+          # gate on the MDBX_PROBES compile definition - the t_get-cached
+          # scheme) and the bus needs the runtime activation (MDBX_PROBES=1
+          # below). The cases' bodies are guarded by the same definition in
+          # the source, the error-paths scheme: without the compile-time
+          # probes they compile and self-skip, the rest of the unit runs
+          # everywhere.
           if(MDBX_PROBES)
             if(TARGET t_lck-livepid-legacy)
               target_compile_definitions(t_lck-livepid-legacy PRIVATE MDBX_PROBES)

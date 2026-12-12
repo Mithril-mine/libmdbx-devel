@@ -742,10 +742,11 @@ it is extended and refactored as part of that work, not postponed.
   with the behavioral engagement check `mdbx_env_info_ex().mi_numreaders
   == INT32_MAX`, for root bypasses the file permissions).
 - **Armed faults** ([tests/ut/probe-ctl.h++](ut/probe-ctl.h++)):
-  `mdbx_tst::arm_fault()` arms a FAULT site with a code, `mdbx_tst::faults_guard`
-  disarms the sites when the scope ends, a failed assertion included — an
-  armed site that outlives its `TEST()` fires in the next unit of the merged
-  binary (§2).
+  `mdbx_tst::arm_fault()` arms a FAULT site with a code (a zero code arms
+  without injecting - the fires count as hits), `mdbx_tst::site_hits()` reads a
+  site's hits counter, `mdbx_tst::faults_guard` disarms the sites when the
+  scope ends, a failed assertion included — an armed site that outlives its
+  `TEST()` fires in the next unit of the merged binary (§2).
 - **Descriptors, pipes, threads and children**
   ([tests/support/fd-guard.h++](support/fd-guard.h++),
   [tests/support/thread-guard.h++](support/thread-guard.h++),

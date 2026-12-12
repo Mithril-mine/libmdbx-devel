@@ -149,6 +149,15 @@ __cold void lck_closefile_restoring_sibling(MDBX_env *const key_holder, const md
   rthc_unlock();
 }
 
+__cold bool lck_inprocess_sibling(const MDBX_env *const key_holder) {
+  if (!osal_fileid_is_set(&key_holder->lck_fileid))
+    return false;
+  rthc_lock();
+  const bool found = rthc_sibling_find(key_holder) != nullptr;
+  rthc_unlock();
+  return found;
+}
+
 /* @anchor: lck-setup-entry-conditions */
 __cold int lck_setup(MDBX_env *env, mdbx_mode_t mode) {
   eASSERT0(env, env->lazy_fd != INVALID_HANDLE_VALUE);

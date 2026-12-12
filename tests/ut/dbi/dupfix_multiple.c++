@@ -18,7 +18,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
-#include <cstring>
 #include <gtest/gtest.h>
 
 #include "../test-env.h++"
@@ -553,28 +552,6 @@ static std::string probe_ctl(const char *request) {
   return std::string(reply);
 }
 
-static size_t probe_hits(const char *tag) {
-  const std::string reply = probe_ctl((std::string("query ") + tag).c_str());
-  size_t pos = reply.find("site ");
-  while (pos != std::string::npos) {
-    char name[128];
-    unsigned kind = 0, armed = 0;
-    unsigned long long seen = 0, hits = 0, suppressed = 0, value = 0;
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996) /* 'sscanf': This function or variable may be unsafe */
-#endif
-    if (sscanf(reply.c_str() + pos, "site %127s %u %u %llu %llu %llu %llu", name, &kind, &armed, &seen, &hits,
-               &suppressed, &value) >= 6 &&
-        std::strcmp(name, tag) == 0)
-      return size_t(hits);
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
-    pos = reply.find("site ", pos + 1);
-  }
-  return 0;
-}
 #endif /* MDBX_PROBES */
 
 /* Self-asserted coverage: every watched dupfix/multiple branch of the engine
@@ -622,14 +599,14 @@ TEST_P(dupfix_multiple, probe_watch) {
   EXPECT_TRUE(wtxn.erase(map, buffer::key_from_u64(1), mdbx::slice::wrap(uint64_t(14))));
   wtxn.commit();
 
-  EXPECT_GT(probe_hits("cursor_multiple_put"), 0);
-  EXPECT_GT(probe_hits("cursor_multiple_seek"), 0);
-  EXPECT_GT(probe_hits("cursor_multiple_get"), 0);
-  EXPECT_GT(probe_hits("cursor_multiple_next"), 0);
-  EXPECT_GT(probe_hits("cursor_multiple_prev"), 0);
-  EXPECT_GT(probe_hits("node_dupfix_add"), 0);
-  EXPECT_GT(probe_hits("node_dupfix_del"), 0);
-  EXPECT_GT(probe_hits("page_split_dupfix"), 0);
+  EXPECT_GT(mdbx_tst::site_hits("cursor_multiple_put"), 0);
+  EXPECT_GT(mdbx_tst::site_hits("cursor_multiple_seek"), 0);
+  EXPECT_GT(mdbx_tst::site_hits("cursor_multiple_get"), 0);
+  EXPECT_GT(mdbx_tst::site_hits("cursor_multiple_next"), 0);
+  EXPECT_GT(mdbx_tst::site_hits("cursor_multiple_prev"), 0);
+  EXPECT_GT(mdbx_tst::site_hits("node_dupfix_add"), 0);
+  EXPECT_GT(mdbx_tst::site_hits("node_dupfix_del"), 0);
+  EXPECT_GT(mdbx_tst::site_hits("page_split_dupfix"), 0);
   probe_ctl("disarm *");
 #else
   GTEST_SKIP() << "probe-bus is disabled (build without MDBX_PROBES=ON)";

@@ -639,6 +639,8 @@ int lck_sibling_restore(MDBX_env *sibling) {
   return MDBX_SUCCESS;
 }
 
+bool lck_classic_locks(void) { return false; }
+
 int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t current_pid) {
   (void)current_pid;
   /* LY: should unmap before releasing the locks to avoid race condition and
