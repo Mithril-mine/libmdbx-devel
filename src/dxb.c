@@ -253,19 +253,31 @@ void dxb_sanitize_tail(MDBX_env *env, MDBX_txn *txn) {
     if (env->pid != osal_getpid()) {
       /* resurrect after fork */
       return;
-    } else if ((env->flags & MDBX_RDONLY) != 0 || !env->basal_txn) {
+    } else if ((env->flags & MDBX_RDONLY) != 0) {
       /* read-only mode, no write-txn, no wlock mutex */
       last = NUM_METAS;
-    } else if ((env->flags & MDBX_NOSTICKYTHREADS) ? (env->basal_txn->owner != 0)
-                                                   : (env->basal_txn->owner == osal_thread_self())) {
-      /* inside write-txn */
-      last = meta_recent(env, &env->basal_txn->wr.troika).ptr_v->geometry.first_unallocated;
+    } else if (env->basal_txn && env->basal_txn->owner == osal_thread_self()) {
+      /* this thread owns the write lock (its own write txn or a manual
+       * mdbx_txn_lock()), so no writer can be mid-commit concurrently: a
+       * fresh tap is race-free here and current even when no txn is live and
+       * the stored troika is stale (mdbx_txn_lock() pins the write lock
+       * outside any txn, so basal_txn->wr.troika may date the last begin) */
+      const troika_t tap = meta_tap(env);
+      last = meta_recent(env, &tap).ptr_v->geometry.first_unallocated;
     } else if (lck_txn_lock(env, true) == MDBX_SUCCESS) {
-      /* no write-txn */
+      /* the write lock is free, so no write txn is live: the readers' edges
+       * bound every live snapshot and NUM_METAS is the safe poison bound */
       last = NUM_METAS;
       should_unlock = true;
     } else {
-      /* write txn is running, therefore shouldn't poison any memory range */
+      /* a write txn is live on another thread: its snapshot pages above the
+       * readers' edges are already unpoisoned by its begin and will be
+       * re-poisoned at its own end (same-thread), so there is nothing to do.
+       * The liveness could not be decided here without the lock: both
+       * env->basal_txn and the troika are mutated by the writer concurrently,
+       * and poisoning by a stale foreign-thread view covers the writer's
+       * snapshot pages (the bogus "unknown-crash" wild-pointer reads, see
+       * https://github.com/Mithril-mine/libmdbx/issues/380) */
       return;
     }
 
