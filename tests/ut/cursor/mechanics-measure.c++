@@ -18,9 +18,11 @@
 // For every combination of table, starting state, operation and argument case it brings a cursor into
 // the starting state with public API calls only, runs the operation, and records the resulting state
 // with the probe set (on mdbx_cursor_copy() copies, so the probes do not move the cursor under test).
-// It PRINTS one line per scenario and does NOT assert today's behaviour: only the setup steps are
-// asserted. Lines start with `CM|`. Every CM| line is also passed through the platform mask
-// (page/maxkey/depth/long-value fields vary per platform) and accumulated into per-phase digests;
+// It RECORDS the matrix into `mechanics-measure.log`: one line per operation case, one `CM|start` per table and
+// start recipe, the 9 setup header lines and the `put_del` service line. Lines start with `CM|`. No row's outcome
+// is asserted - the setup steps are asserted, and the behaviour is pinned by the per-phase digests. The lines
+// emitted while a phase is open are passed through the platform mask
+// (page/maxkey/depth/long-value fields vary per platform) and accumulated into that phase's digest;
 // each phase TEST asserts its digest against the committed constants inline
 // (order-independent), so ANY behaviour change breaks the build until the golden
 // constants and docs/engineering/cursor-mechanics.md are updated together (the
@@ -39,6 +41,7 @@
 
 #include "../../support/check.h++"
 #include "../../support/env-guard.h++"
+#include "../../support/log-file.h++"
 
 #include <cstdio>
 #include <cstring>
@@ -273,9 +276,10 @@ std::string raw(const probes &p) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Golden contract: every CM| line goes through the platform mask and into the
-// phase digest; the golden test asserts the digests against the committed
-// constants below.
+// Golden contract: every CM| line emitted while a phase is open goes through
+// the platform mask and into that phase's digest (the setup header lines and
+// the service notes are record-only); the golden test asserts the digests
+// against the committed constants below.
 
 std::vector<std::string> g_cm_lines;
 const char *g_cm_phase = nullptr;
@@ -322,8 +326,18 @@ std::string cm_mask(const std::string &line) {
   return s;
 }
 
+// The per-scenario CM| record goes to the unit's log file, not to stdout: a
+// runner fleet was measured to cost ~1 ms for every line captured by ctest
+// from the pipe (22k lines made the unit outlive its TIMEOUT there, see the
+// windows cells), while the same writes to a buffered file cost nothing.
+// Only the CM|golden summary lines stay on stdout. The file is the record
+// and survives the run: the harness collects it into the cell-failure
+// artifact on a red cell, and the §9 procedure reads it (tests/AGENTS.md,
+// §4). The digests in memory are unaffected.
+unit_log_file g_cm_record("mechanics-measure.log");
+
 void cm_emit(const std::string &line) {
-  printf("%s\n", line.c_str());
+  g_cm_record.line(line);
   if (g_cm_phase)
     g_cm_lines.push_back(cm_mask(line));
 }
@@ -361,6 +375,10 @@ void cm_end_phase(const char *phase) {
   char got[64];
   snprintf(got, sizeof(got), "%zu/%016llx", g_cm_lines.size(), (unsigned long long)cm_digest(g_cm_lines));
   printf("CM|golden phase=%s got=%s\n", phase, got);
+  g_cm_record.flush();
+  /* the record is part of the unit's contract: one check here covers every
+   * phase TEST, wherever the flush of the buffered lines lands */
+  EXPECT_TRUE(static_cast<bool>(g_cm_record)) << "the CM| record file failed";
   g_cm_phase = nullptr;
   g_cm_lines.clear();
   for (auto &g : kGoldenDigests)
@@ -369,7 +387,8 @@ void cm_end_phase(const char *phase) {
       EXPECT_EQ(std::string(g[0]) + "=" + g[1], std::string(phase) + "=" + got)
           << "the measured behaviour diverged from docs/engineering/"
              "cursor-mechanics.md - update the golden constant AND the doc "
-             "tables together";
+             "tables together (the full CM| record is in "
+             "mechanics-measure.log)";
       return;
     }
   ADD_FAILURE() << "phase " << phase << " has no golden digest constant";
@@ -752,11 +771,11 @@ struct setup_ctx {
     if (env.handle()) /* the shared environment is opened once for all the TESTs */
       return drop_and_refill();
     const auto open = [&] {
-      /* The exclusive mode: the unit is single-process and measures cursor mechanics, not
-       * cooperative locking. A scenario is a write-txn begin/abort cycle, ~45k of them per run, and
-       * each cycle takes the OS range-locks of the lck/dxb files - which the windows-2025 runner
-       * fleet costs milliseconds for. The lck modules short-circuit the per-txn locking for
-       * MDBX_EXCLUSIVE on every platform, so the unit stays sub-second there. */
+      /* The exclusive mode: the unit is single-process and measures cursor
+       * mechanics, not cooperative locking - the per-txn OS locking buys it
+       * nothing here. On Windows the lck path skips those locks for
+       * MDBX_EXCLUSIVE; on POSIX the per-txn ipclock stays, and this unit
+       * keeps it uncontended. */
       env = mdbx::env_managed(db,
                               mdbx::env_managed::create_parameters()
                                   .set_geometry(mdbx::geometry(-1, -1, 64 << 20, -1, -1, -1))
@@ -814,17 +833,11 @@ struct setup_ctx {
     const std::string env_line = "CM|env page_size=" + std::to_string(psize) +
                                  " maxkey_plain=" + std::to_string(maxkey_plain) +
                                  " maxkey_dup=" + std::to_string(maxkey_dup) + " setup_ok=" + std::to_string(ok);
-    if (g_cm_phase)
-      cm_emit(env_line);
-    else
-      printf("%s\n", env_line.c_str());
+    cm_emit(env_line);
     for (const auto &t : tabs) {
       const std::string tl = "CM|table " + std::string(t.name) + " dup=" + std::to_string(t.dup) +
                              " keys=" + std::to_string(t.n()) + " depth=D";
-      if (g_cm_phase)
-        cm_emit(tl);
-      else
-        printf("%s\n", tl.c_str());
+      cm_emit(tl);
     }
     return ok;
   }
@@ -876,7 +889,7 @@ void run_scenario(setup_ctx &x, const table &t, const start &s, const opinfo &o,
     ok = s.run(txn, c, t);
     if (!ok) {
       ++x.setup_failures;
-      printf("CM|SETUP-FAIL tbl=%s start=%s\n", t.name, s.name);
+      g_cm_record.line(std::string("CM|SETUP-FAIL tbl=") + t.name + " start=" + s.name);
     }
     const probes p0 = probe(c);
     s0 = classify(p0, t.dup);
@@ -1090,7 +1103,8 @@ TEST(ut_cursor_mechanics_measure, put_del) {
     }
     ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
   }
-  printf("CM|env page_size=%zu\n", psize);
+  /* a service line: the record-only write keeps it out of the put_del digest */
+  g_cm_record.line("CM|env page_size=" + std::to_string(psize));
 
   // put argument sets: a new key between, an existing key, the tail key, beyond the tail
   struct pvar {

@@ -899,9 +899,9 @@ else()
         add_gtest_unit(t_cursor-ops cursor-api SUITE cursor_api LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav multi-page-nav SUITE ut_multi_page_nav LABELS "ut;ut.cursor")
         # standalone, not merged into t_cursor-ops/t_cursor-nav: the measuring
-        # harness must be runnable in isolation to reproduce the CM| log and to
-        # re-pin the committed golden phase digests (docs/engineering/
-        # cursor-mechanics.md §9)
+        # harness must be runnable in isolation to reproduce the CM| record
+        # (the mechanics-measure.log file) and to re-pin the committed golden
+        # phase digests (docs/engineering/cursor-mechanics.md §9)
         add_ut(mechanics-measure SOURCE ut/cursor/mechanics-measure.c++)
         set_tests_properties(mechanics-measure PROPERTIES LABELS "ut;ut.cursor")
         # The in-test soft budget, 3/4 of the manifest TIMEOUT (tests/AGENTS.md,

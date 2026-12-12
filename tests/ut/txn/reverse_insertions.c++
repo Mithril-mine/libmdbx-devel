@@ -21,6 +21,7 @@
 #include "../../support/timeout-skip.h++"
 
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <random>
 #include <set>
@@ -32,6 +33,16 @@ namespace {
 mdbx::path db_filename = "test-revins";
 
 int doit() {
+  /* The per-iteration trace costs ~1 ms per line on some CI runner fleets
+   * (73k lines made the unit eat minutes of a cell there): it stays available
+   * behind the switch and is silent by default. The engine logger stays
+   * installed in every mode: unlike the per-iteration trace it emits only on
+   * the rare slow-path events, a handful of lines per run. */
+  const bool verbose = getenv("MDBX_REVERSE_VERBOSE") != nullptr;
+  auto trace = [&](const auto &kv) {
+    if (verbose)
+      std::cout << "+" << kv << "\n";
+  };
   mdbx::env::remove(db_filename);
 
   mdbx::env::operate_parameters operateParameters(100, 10);
@@ -55,7 +66,7 @@ int doit() {
     char buf[32];
     size_t kl = snprintf(buf, sizeof(buf), "%04x", unsigned(order));
     const auto kv = mdbx::default_buffer_pair(mdbx::slice(buf, kl), mdbx::slice(""));
-    std::cout << "+" << kv << "\n";
+    trace(kv);
     txn.insert(map1, kv);
     const auto stat = txn.get_map_stat(map1);
     if (prev_height != stat.ms_depth) {
@@ -74,7 +85,7 @@ int doit() {
     char buf[32];
     size_t kl = snprintf(buf, sizeof(buf), "%04x", unsigned(order));
     const auto kv = mdbx::default_buffer_pair(mdbx::slice(buf, kl), mdbx::slice(""));
-    std::cout << "+" << kv << "\n";
+    trace(kv);
     txn.insert(map2, kv);
     const auto stat = txn.get_map_stat(map2);
     if (prev_height != stat.ms_depth) {
@@ -91,7 +102,7 @@ int doit() {
   prev_height = 0;
   for (uint64_t order = 0; order < INT16_MAX; ++order) {
     const auto kv = mdbx::default_buffer_pair(mdbx::slice("key"), mdbx::slice::wrap(order));
-    std::cout << "+" << kv << "\n";
+    trace(kv);
     txn.upsert(map3, kv);
     const auto stat = txn.get_map_stat(map3);
     if (prev_height != stat.ms_depth) {
@@ -108,7 +119,7 @@ int doit() {
   prev_height = 0;
   for (uint64_t order = INT16_MAX; order > 0; --order) {
     const auto kv = mdbx::default_buffer_pair(mdbx::slice("key"), mdbx::slice::wrap(order));
-    std::cout << "+" << kv << "\n";
+    trace(kv);
     txn.upsert(map4, kv);
     const auto stat = txn.get_map_stat(map4);
     if (prev_height != stat.ms_depth) {
