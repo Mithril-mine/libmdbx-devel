@@ -79,6 +79,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed a forged snapshot-age hint letting the writer reuse pages still read by live transactions ([#81](https://github.com/Mithril-mine/libmdbx-devel/issues/81)).
     - Fixed `mdbx_drop()` on the internal free-list handle corrupting the page accounting; now rejected ([#69](https://github.com/Mithril-mine/libmdbx-devel/issues/69)).
     - Fixed a failed second in-process open releasing the first handle's file locks ([#59](https://github.com/Mithril-mine/libmdbx-devel/issues/59)).
+    - Fixed two lock-file descriptor closes leaving a sibling environment without its file locks ([#692](https://github.com/Mithril-mine/libmdbx-devel/issues/692)).
     - Fixed a compacting copy to a pipe reporting success but writing a wrong root page, losing records ([#309](https://github.com/Mithril-mine/libmdbx-devel/issues/309)).
     - Fixed a non-compacting copy on Linux that could be corrupt on some network or FUSE filesystems ([#327](https://github.com/Mithril-mine/libmdbx-devel/issues/327)).
     - Fixed a copy deleting a pre-existing destination on a lock failure or keeping its old tail ([#58](https://github.com/Mithril-mine/libmdbx-devel/issues/58), [#112](https://github.com/Mithril-mine/libmdbx-devel/issues/112)).

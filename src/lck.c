@@ -204,8 +204,29 @@ __cold int lck_setup(MDBX_env *env, mdbx_mode_t mode) {
     bool should_check_neighbors = IS_WINDOWS;
     const osal_fileid_t previous = env->lck_fileid;
     err = osal_fileid_by_fd(lck_fd, &env->lck_fileid);
+    /* Test-only fault site: inject the failure of the identity query of the
+     * just-opened lck descriptor, reaching the failure branch below. */
+    MPROBE_FAULT(lck_setup_fileid_err, err);
+    /* @anchor: lck-setup-fileid-failure-restore */
     if (unlikely(err != MDBX_SUCCESS)) {
+      /* The restore looks the sibling up by the pending fileid: the failed
+       * query must not clobber it, deterministically on either leg. */
+      env->lck_fileid = previous;
+      /* The close drops all the classic locks of the process on this file, the
+       * in-process sibling's among them (the per-process lock rule) - the same
+       * drop the close in lck_destroy() performs. Take the sibling's bytes
+       * back the same way: from that moment the live process would read as
+       * dead for every other process, its reader slots reclaimable by the
+       * stale-reader cleanup of any flavor and its lock words taken over after
+       * two liveness probes. The sibling is looked up under the rthc_lock()
+       * and stays pinned by it for the restore, as rthc_drown() does for
+       * lck_destroy(). */
+      rthc_lock();
+      MDBX_env *const sibling = osal_fileid_is_set(&env->lck_fileid) ? rthc_sibling_find(env) : nullptr;
       osal_closefile(lck_fd);
+      if (sibling)
+        (void)lck_sibling_restore(sibling);
+      rthc_unlock();
       return err;
     }
     /* Re-verify the actuality of the lck-fileid captured early by the pathname stat

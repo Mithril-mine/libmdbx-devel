@@ -23,6 +23,22 @@
 
 namespace {
 
+/// The same query through a descriptor the caller holds already: the probe of
+/// an lck-file whose name is gone (mdbx_env_delete() removes it), reachable
+/// only through a descriptor opened before the removal.
+int probe_by_fd(const int fd, const pid_t pid) {
+  struct flock probe;
+  memset(&probe, 0, sizeof(probe));
+  probe.l_type = F_WRLCK;
+  probe.l_whence = SEEK_SET;
+  probe.l_start = (off_t)pid;
+  probe.l_len = 1;
+  const int rc = fcntl(fd, F_GETLK, &probe);
+  if (rc != 0)
+    return 11;
+  return (probe.l_type == F_UNLCK) ? 1 : 0;
+}
+
 /// The child-side probe: a classic F_GETLK query of the byte at the given
 /// pid's offset of the lck-file. The child holds no locks, so F_UNLCK
 /// means nobody holds the byte, i.e. the pid reads as dead. Returns the
@@ -33,17 +49,9 @@ int probe_child(const char *const lck_path, const pid_t pid) {
   const int fd = open(lck_path, O_RDONLY);
   if (fd < 0)
     return 10;
-  struct flock probe;
-  memset(&probe, 0, sizeof(probe));
-  probe.l_type = F_WRLCK;
-  probe.l_whence = SEEK_SET;
-  probe.l_start = (off_t)pid;
-  probe.l_len = 1;
-  const int rc = fcntl(fd, F_GETLK, &probe);
+  const int verdict = probe_by_fd(fd, pid);
   close(fd);
-  if (rc != 0)
-    return 11;
-  return (probe.l_type == F_UNLCK) ? 1 : 0;
+  return verdict;
 }
 
 } // namespace

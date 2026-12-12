@@ -248,7 +248,10 @@
  *       the only process while holding less than the exclusive locks, and
  *       another process can open the database in that time;
  *     - the failure branch of osal_fileid_by_fd() in lck_setup() closes the
- *       fresh descriptor with no restore at all.
+ *       fresh descriptor and takes the sibling's bytes back by the same
+ *       lck_sibling_restore() - as does the close of the lck descriptor that
+ *       mdbx_env_delete() opens, since the fix of
+ *       https://github.com/Mithril-mine/libmdbx-devel/issues/692.
  *    The classic locks are in effect without the flag as well - in a build
  *    that turns the per-descriptor ones off (MDBX_USE_OFDLOCKS=0,
  *    MDBX_SAFE4QEMU), and by the run-time fallback of lck_op() where a file

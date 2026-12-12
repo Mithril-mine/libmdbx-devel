@@ -20,7 +20,7 @@ static rthc_entry_t *rthc_table = rthc_table_static;
 /* The in-process sibling search by the file identities (dev+inode on POSIX, volume-serial+file-index
  * on Windows) of the lck-files. Returns the neighbor that still uses the same lck-file,
  * or nullptr. Must be called with rthc_lock() held. */
-__cold static MDBX_env *rthc_sibling_find(const MDBX_env *const env) {
+__cold MDBX_env *rthc_sibling_find(const MDBX_env *const env) {
   eASSERT0(env, osal_fileid_is_set(&env->lck_fileid));
   for (size_t i = 0; i < rthc_count; ++i) {
     MDBX_env *const scan = rthc_table[i].env;
