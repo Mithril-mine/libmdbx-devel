@@ -1,0 +1,316 @@
+/// \copyright Copyright (c) 2015-2026 Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru>. All Rights Reserved.
+///
+/// Part of the libmdbx test suite and its supporting infrastructure, which is licensed under the non-free
+/// Test Suite Proprietary License: the full license text is in the `tests/LICENCE` file of this repository.
+/// The Apache-2.0 license that governs the libmdbx engine sources does NOT apply to this file.
+///
+/// The software is provided "AS IS", without warranty of any kind, express or implied, including but not
+/// limited to the warranties of merchantability, fitness for a particular purpose and non infringement.
+/// In no event shall the authors or copyright holders be liable for any claim, damages or other liability,
+/// whether in an action of contract, tort or otherwise, arising from, out of or in connection with the
+/// software or the use or other dealings in the software.
+///
+/// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
+
+#include "mdbx.h++"
+#include <gtest/gtest.h>
+
+#include "../../support/env-guard.h++"
+#include "../../support/timeout-skip.h++"
+
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+// The fault-injection unit of the undo paths of the meta commit without MDBX_WRITEMAP
+// (https://github.com/Mithril-mine/libmdbx-devel/issues/882, a follow-up of the fix of
+// https://github.com/Mithril-mine/libmdbx/issues/380).
+//
+// Without MDBX_WRITEMAP the meta commit writes in two steps (dxb_pwrite_meta_draft_then_commit()):
+// a draft with both txnids zeroed and the weak sign, then the complete image with the actual
+// identity. On a failure of the write itself or of the dxb_fsync() at the meta-sync tail the code
+// restores the previous meta - the `undo:` path of dxb_sync_locked() - and the restore differs by
+// the target:
+//  - the tail target (a regular commit, the troika's oldest meta): the pending identity may have
+//    already landed when the failure is detected, so dxb_pwrite_meta_undo() erases the identity
+//    first (a separate txnid_b zeroing) and then writes the saved old meta in the same
+//    draft-then-commit way;
+//  - the head target (the weak-to-steady re-commit of the same txnid, `legal4overwrite`): the image
+//    differs by the 8-byte sign alone, and both on the commit path and on the undo path a single
+//    sign write suffices - erasing the head's identity would transiently invalidate the newest,
+//    selectable meta and make a reader miss the data its own thread has just committed (the
+//    read-own-commit hazard).
+//
+// The failures are injected at the three MPROBE_FAULT sites of dxb_sync_locked()'s non-WRITEMAP
+// branch (meta_commit_write_fault, meta_commit_sign_fault, meta_sync_fsync_fault). A site mutates
+// the returned code after the real writes/flush, so every undo starts with the pending identity
+// already on disk - the case its pre-zeroing handles.
+//
+// Each scenario arms its site through mdbx_probe_ctl() and asserts the injected MDBX_EIO. The site's
+// hits are asserted as a delta over the count read before the arming - the proof the injection
+// really fired, a green run without it would be lying. The delta is the only honest form here: the
+// fsync site is shared by two scenarios, so under --gtest_shuffle/--gtest_repeat the later one would
+// inherit the earlier hits.
+//
+// Then the scenario reopens the database and checks it: the metas stay valid and selectable (no
+// zeroed-identity state observable by a reader), the last COMMITTED data is visible, a faulted
+// commit is lost on the tail target, a committed one stays visible on the head target.
+//
+// The head-target undo that erases the identity is a regression that already shipped once: the
+// intermediate head 64195796 of the fix wrote the draft for the head target as well, and the
+// read-miss was measured (861,782 and 1,229,809 missed reads of 6,000,000 per run, see
+// https://github.com/Mithril-mine/libmdbx-devel/pull/842#issuecomment-7636624302). On the current
+// tree the red leg is not locally reproducible - the single sign write is the fix itself - so the
+// unit pins the green behaviour.
+//
+// Requires a probes-enabled build and its runtime activation (MDBX_PROBES=1, set by the CMake
+// registration for the probe cells): the unit self-skips otherwise (tests/AGENTS.md, "Coverage
+// honesty").
+
+namespace {
+
+constexpr const char *kDbPath = "issue0882.mdbx";
+/* The fault sites of dxb_sync_locked()'s non-WRITEMAP meta commit, in the commit's order. */
+constexpr const char *kTagWriteFault = "meta_commit_write_fault";
+constexpr const char *kTagSignFault = "meta_commit_sign_fault";
+constexpr const char *kTagFsyncFault = "meta_sync_fsync_fault";
+constexpr const char *kSeedKey = "seed";
+constexpr const char *kSeedValue = "seed-value";
+constexpr const char *kExtraKey = "extra";
+constexpr const char *kExtraValue = "extra-value";
+
+/* The availability of the whole unit: the FAULT sites exist only in the probe builds, and the bus
+ * answers only when it is activated at runtime (MDBX_PROBES=1 in the environment). */
+bool probe_bus_ready() {
+  char reply[64];
+  return mdbx_tst_probes_active() && mdbx_tst_probe_ctl("list", reply, sizeof reply) == 0;
+}
+
+/* Arms the site to fail with MDBX_EIO at its every following hit; the request creates the site's
+ * record, so the site need not have run yet. */
+void arm_fault(const char *tag) {
+  char reply[512];
+  const std::string request = std::string("fault ") + tag + " " + std::to_string(int(MDBX_EIO));
+  ASSERT_EQ(0, mdbx_tst_probe_ctl(request.c_str(), reply, sizeof reply)) << request << ": " << reply;
+}
+
+/* Disarms the injected fault; the site's counters stay readable. */
+void disarm_fault(const char *tag) {
+  char reply[64];
+  const std::string request = std::string("fault ") + tag + " none";
+  EXPECT_EQ(0, mdbx_tst_probe_ctl(request.c_str(), reply, sizeof reply)) << request << ": " << reply;
+}
+
+/* Disarms on every exit path of a TEST, an ASSERT failure included: an armed site that outlives its
+ * TEST would fire in the next unit of the same merged binary. */
+struct fault_disarm_guard {
+  const char *tag;
+  explicit fault_disarm_guard(const char *site) : tag(site) {}
+  ~fault_disarm_guard() { disarm_fault(tag); }
+};
+
+/* The hits of the site, 0 when the query fails - the proof the injected failure really fired. */
+size_t probe_hits(const char *tag) {
+  char reply[512];
+  const std::string request = std::string("query ") + tag;
+  if (mdbx_tst_probe_ctl(request.c_str(), reply, sizeof reply) != 0)
+    return 0;
+  /* site <name> <kind> <armed> <seen> <hits> <suppressed> <value> <file:line> */
+  const char *site = std::strstr(reply, "site ");
+  char name[64];
+  unsigned kind = 0, armed = 0;
+  size_t seen = 0, hits = 0;
+  return (site && std::sscanf(site, "site %63s %u %u %zu %zu", name, &kind, &armed, &seen, &hits) == 5) ? hits : 0;
+}
+
+/* A non-WRITEMAP environment, durable or MDBX_SAFE_NOSYNC. The weak mode leaves fd4meta aliased to
+ * the lazy descriptor, so the meta-sync tail of every commit ends in the fsync the fsync fault site
+ * sits after; the durable one writes the identity through the dsync descriptor and skips that tail. */
+mdbx::env_managed open_env(const char *path, bool weak) {
+  auto operation = mdbx::operate_parameters().write_file_io();
+  if (weak)
+    operation.lazy_weak_tail();
+  return mdbx::env_managed(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644), operation, false);
+}
+
+/* The write transaction putting one key; returns the commit's rc or the first failure's one. A
+ * failed commit ends the transaction itself, so there is nothing to abort afterwards. */
+int commit_key(MDBX_env *env, const char *key, const char *value) {
+  MDBX_txn *txn = nullptr;
+  int rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn);
+  if (rc != MDBX_SUCCESS)
+    return rc;
+  MDBX_dbi dbi = 0;
+  rc = mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi);
+  if (rc == MDBX_SUCCESS) {
+    MDBX_val k = {const_cast<void *>(static_cast<const void *>(key)), std::strlen(key)};
+    MDBX_val v = {const_cast<void *>(static_cast<const void *>(value)), std::strlen(value)};
+    rc = mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT);
+  }
+  if (rc == MDBX_SUCCESS)
+    return mdbx_txn_commit(txn);
+  mdbx_txn_abort(txn);
+  return rc;
+}
+
+/* A fresh read transaction looking the key up; the found value is compared with `expect`. Returns
+ * the lookup's rc (MDBX_NOTFOUND when the key is absent). */
+int read_key(MDBX_env *env, const char *key, const char *expect) {
+  MDBX_txn *txn = nullptr;
+  int rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn);
+  if (rc == MDBX_SUCCESS) {
+    MDBX_dbi dbi = 0;
+    rc = mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi);
+    if (rc == MDBX_SUCCESS) {
+      MDBX_val k = {const_cast<void *>(static_cast<const void *>(key)), std::strlen(key)}, v = {nullptr, 0};
+      rc = mdbx_get(txn, dbi, &k, &v);
+      if (rc == MDBX_SUCCESS) {
+        EXPECT_EQ(std::strlen(expect), v.iov_len) << key;
+        EXPECT_EQ(0, std::memcmp(v.iov_base, expect, v.iov_len)) << key;
+      }
+    }
+    mdbx_txn_abort(txn);
+  }
+  return rc;
+}
+
+/* The tail-target scenarios: a seed commit (n-1), then a faulted one (n), then the reopen must show
+ * exactly the last COMMITTED state - the metas stay valid and selectable, the faulted commit is
+ * lost, the seed key reads. */
+void tail_target_scenario(const char *tag, bool weak) {
+  mdbx::env_managed env = open_env(kDbPath, weak);
+  ASSERT_EQ(MDBX_SUCCESS, commit_key(env.handle(), kSeedKey, kSeedValue));
+  if (weak) {
+    /* The tail fsync runs only on the force-steady commits: in the weak modes the tail defers it
+     * (`unsynced_pages += 1`, the sync is left to a forced one), so the fsync site would never fire
+     * on a plain commit. The autosync threshold makes a commit go force-steady only when it starts
+     * with an unsynced page, and the commits alternate: a force-steady one resets the counter to
+     * zero, a weak-mode one increments it at its tail (dxb_sync_locked()). Setting the threshold
+     * before the seed made the seed itself the force-steady one and left the faulted commit weak -
+     * so the threshold is set here, after the seed, whose tail always leaves an unsynced page
+     * behind. The faulted commit then deterministically starts with an unsynced page, goes
+     * force-steady and runs the tail fsync - with the tail target, whose undo erases the pending
+     * identity and restores the old meta (the `undo:` path). The threshold is one page in bytes,
+     * from the actual page size, since the option is stored as a page count. */
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env.handle(), MDBX_opt_sync_bytes, env.get_pagesize()))
+        << "the one-page autosync threshold must be set";
+  }
+
+  fault_disarm_guard disarm(tag);
+  /* the counters persist across the scenarios of one process, so the hit is asserted as a delta
+   * over the pre-arming count: under --gtest_shuffle/--gtest_repeat a later scenario must not
+   * inherit the earlier one's hits */
+  const size_t hits_before = probe_hits(tag);
+  ASSERT_NO_FATAL_FAILURE(arm_fault(tag));
+  /* the site mutates the returned code after the real writes/flush, so the undo starts with the
+   * pending identity already landed - the case the pre-zeroing of txnid_b handles */
+  ASSERT_EQ(MDBX_EIO, commit_key(env.handle(), kExtraKey, kExtraValue))
+      << "the injected EIO must be reported by the commit";
+  ASSERT_GE(probe_hits(tag), hits_before + 1) << "the fault site must actually fire in this scenario";
+  disarm_fault(tag);
+  /* the disarm above must happen before the reopen: an open of a weak checkpoint re-commits it
+   * steady through the same meta tail, and an armed site would fail that open */
+
+  /* the failed commit leaves the environment fatal: close and reopen */
+  EXPECT_NO_THROW(env.close());
+  env = open_env(kDbPath, weak);
+  /* the metas are valid (no zeroed-identity state): the open selects the restored head and a fresh
+   * read transaction sees the last committed state */
+  ASSERT_EQ(MDBX_SUCCESS, read_key(env.handle(), kSeedKey, kSeedValue)) << "the last committed (n-1) key";
+  ASSERT_EQ(MDBX_NOTFOUND, read_key(env.handle(), kExtraKey, "")) << "the faulted commit must be lost";
+}
+
+/* The head-target scenarios' setup: a seed commit and commit n, both weak (MDBX_SAFE_NOSYNC), so
+ * the following forced sync re-commits the head meta weak-to-steady (the head target). */
+void head_target_setup(mdbx::env_managed &env) {
+  ASSERT_EQ(MDBX_SUCCESS, commit_key(env.handle(), kSeedKey, kSeedValue));
+  ASSERT_EQ(MDBX_SUCCESS, commit_key(env.handle(), kExtraKey, kExtraValue));
+}
+
+} /* namespace */
+
+TEST(meta_undo_fault_injection_gh0882, tail_target_write_fault_restores_last_committed) {
+  MDBX_TST_TIMEOUT_SKIP();
+  if (!probe_bus_ready()) {
+    GTEST_SKIP() << "the probe-bus is unavailable (not compiled in or not activated): these cases cannot work";
+    return;
+  }
+  const env_files_guard guard({kDbPath});
+  /* the durable mode: fd4meta is the dsync descriptor, the fault site sits at the draft-then-commit
+   * write itself */
+  ASSERT_NO_FATAL_FAILURE(tail_target_scenario(kTagWriteFault, /* weak */ false));
+}
+
+TEST(meta_undo_fault_injection_gh0882, tail_target_fsync_fault_restores_last_committed) {
+  MDBX_TST_TIMEOUT_SKIP();
+  if (!probe_bus_ready()) {
+    GTEST_SKIP() << "the probe-bus is unavailable (not compiled in or not activated): these cases cannot work";
+    return;
+  }
+  const env_files_guard guard({kDbPath});
+  ASSERT_NO_FATAL_FAILURE(tail_target_scenario(kTagFsyncFault, /* weak */ true));
+}
+
+TEST(meta_undo_fault_injection_gh0882, head_target_sign_fault_keeps_identity) {
+  MDBX_TST_TIMEOUT_SKIP();
+  if (!probe_bus_ready()) {
+    GTEST_SKIP() << "the probe-bus is unavailable (not compiled in or not activated): these cases cannot work";
+    return;
+  }
+  const env_files_guard guard({kDbPath});
+  mdbx::env_managed env = open_env(kDbPath, /* weak */ true);
+  ASSERT_NO_FATAL_FAILURE(head_target_setup(env));
+
+  fault_disarm_guard disarm(kTagSignFault);
+  /* the counters persist across the scenarios of one process, so the hit is asserted as a delta
+   * over the pre-arming count: under --gtest_shuffle/--gtest_repeat a later scenario must not
+   * inherit the earlier one's hits */
+  const size_t hits_before = probe_hits(kTagSignFault);
+  ASSERT_NO_FATAL_FAILURE(arm_fault(kTagSignFault));
+  /* the weak-to-steady re-commit of the head: the image differs by the sign alone, the write is a
+   * single sign write, and a failed one leaves the old weak sign of the complete meta in place -
+   * there is nothing to undo */
+  ASSERT_EQ(MDBX_EIO, mdbx_env_sync_ex(env.handle(), true, false)) << "the injected EIO must be reported by the sync";
+  ASSERT_GE(probe_hits(kTagSignFault), hits_before + 1) << "the fault site must actually fire in this scenario";
+  disarm_fault(kTagSignFault);
+
+  /* the failed sync leaves the environment fatal: close and reopen */
+  EXPECT_NO_THROW(env.close());
+  env = open_env(kDbPath, true);
+  /* the commit was made and the sign-only failure never erased the identity: n stays selectable -
+   * no missed-own-commit invalidation of the newest meta */
+  ASSERT_EQ(MDBX_SUCCESS, read_key(env.handle(), kSeedKey, kSeedValue));
+  ASSERT_EQ(MDBX_SUCCESS, read_key(env.handle(), kExtraKey, kExtraValue)) << "the committed n must stay visible";
+}
+
+TEST(meta_undo_fault_injection_gh0882, head_target_fsync_fault_keeps_identity) {
+  MDBX_TST_TIMEOUT_SKIP();
+  if (!probe_bus_ready()) {
+    GTEST_SKIP() << "the probe-bus is unavailable (not compiled in or not activated): these cases cannot work";
+    return;
+  }
+  const env_files_guard guard({kDbPath});
+  mdbx::env_managed env = open_env(kDbPath, /* weak */ true);
+  ASSERT_NO_FATAL_FAILURE(head_target_setup(env));
+
+  fault_disarm_guard disarm(kTagFsyncFault);
+  /* the counters persist across the scenarios of one process, so the hit is asserted as a delta
+   * over the pre-arming count: under --gtest_shuffle/--gtest_repeat a later scenario must not
+   * inherit the earlier one's hits */
+  const size_t hits_before = probe_hits(kTagFsyncFault);
+  ASSERT_NO_FATAL_FAILURE(arm_fault(kTagFsyncFault));
+  /* the sign write succeeds, the tail fsync "fails": the head's undo must restore the old weak sign
+   * by a single sign write too, without erasing the identity - the head holds the newest, selectable
+   * meta, and erasing its identity would invalidate it */
+  ASSERT_EQ(MDBX_EIO, mdbx_env_sync_ex(env.handle(), true, false)) << "the injected EIO must be reported by the sync";
+  ASSERT_GE(probe_hits(kTagFsyncFault), hits_before + 1) << "the fault site must actually fire in this scenario";
+  disarm_fault(kTagFsyncFault);
+
+  /* the failed sync leaves the environment fatal: close and reopen */
+  EXPECT_NO_THROW(env.close());
+  env = open_env(kDbPath, true);
+  /* the synced data may not have persisted, so only the consistency and the validity are asserted:
+   * the newest meta keeps its identity (no missed-own-commit invalidation) and the keys read */
+  ASSERT_EQ(MDBX_SUCCESS, read_key(env.handle(), kSeedKey, kSeedValue));
+  ASSERT_EQ(MDBX_SUCCESS, read_key(env.handle(), kExtraKey, kExtraValue)) << "the newest meta stays selectable";
+}

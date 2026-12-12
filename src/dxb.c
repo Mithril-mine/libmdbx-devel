@@ -1279,11 +1279,15 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
        * draft-then-commit protocol below is for the troika's tail; this page is the head. A failed
        * write leaves the old weak sign of a complete meta, there is nothing to undo. */
       rc = osal_pwrite(env->fd4meta, pending->sign, sizeof(pending->sign), ptr_dist(target->sign, env->dxb_mmap.base));
+      MPROBE_FAULT(meta_commit_sign_fault, rc);
       if (unlikely(rc != MDBX_SUCCESS))
         goto fail; /* the old weak sign of this complete meta is still in place, nothing to undo */
     } else {
-      /* the draft-then-commit write, see dxb_pwrite_meta_draft_then_commit() above */
+      /* the draft-then-commit write, see dxb_pwrite_meta_draft_then_commit() above. The fault site
+       * mutates the returned code after the writes - the undo below then starts with the pending
+       * identity already landed, the case its pre-zeroing of txnid_b handles. */
       rc = dxb_pwrite_meta_draft_then_commit(env, target, pending);
+      MPROBE_FAULT(meta_commit_write_fault, rc);
       if (unlikely(rc != MDBX_SUCCESS)) {
       undo:
         DEBUG("%s", "write failed, disk error?");
@@ -1315,7 +1319,10 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
         env->lck->unsynced_pages.weak += 1;
       else {
         MPROBE_COLLECT(commit_meta_sync_begin, 0);
+        /* the fault site mutates the returned code after the flush, so the undo sees the meta
+         * write complete - the same starting state as the write-failure case above */
         rc = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+        MPROBE_FAULT(meta_sync_fsync_fault, rc);
         if (likely(rc == MDBX_SUCCESS))
           MPROBE_COLLECT(commit_meta_sync_done, 0);
         if (rc != MDBX_SUCCESS)
