@@ -105,8 +105,8 @@ Author: Leonid Yuriev \<leo@yuriev.ru\>. Home site: <https://libmdbx.dqdkfa.ru>.
 | [`testing-infra-v3.md`](testing-infra-v3.md) | Testing Infrastructure v3 (implemented): two-tier change addressing, orchestrator supersede/preservation, runner, profiles, validation gates |
 | [`techdebt.md`](techdebt.md) | Tech-debt inventory from source scan: 86 TODO/FIXME/workaround markers by category with file:line refs |
 | [`workflows.md`](workflows.md) | Git branching, PR/review flow, CI triggers, release & amalgamation process |
-| [`skills/README.md`](skills/README.md) | SKILLS-иерархия L0–L4: superpowers/shared/roles/orchestrator, references (subsystem-map, module-lock-matrix) |
-| [`skills/superpowers/README.md`](skills/superpowers/README.md) | Integrated agent methodology (Superpowers): what was taken, why, and how to use it |
+| [`skills/README.md`](../../skills/README.md) | SKILLS-иерархия L0–L4: superpowers/shared/roles/orchestrator, references (subsystem-map, module-lock-matrix) |
+| [`skills/superpowers/README.md`](../../skills/superpowers/README.md) | Integrated agent methodology (Superpowers): what was taken, why, and how to use it |
 | [`skynet-protocol.md`](skynet-protocol.md) | **Agent coordination protocol v1**: ranks/roles/specialization, registry + heartbeat + session-id reconciliation in MCP-memory, mailboxes (message format, TASK/REPORT/ACK flow), recovery procedure, protocol evolution |
 | [`sourcecraft/README.md`](sourcecraft/README.md) | SourceCraft-specific: CI cubes/workflows, MCP tooling, PR automation |
 | [`skills/refactor/`](../../skills/refactor/SKILL.md) | Agent skill: safe, behavior-preserving refactoring (Fowler catalog, smells, safety, test-gated steps); adapted from [`MuhiminOsim/code-refactoring-skill`](https://github.com/MuhiminOsim/code-refactoring-skill) (MIT) |
@@ -136,7 +136,7 @@ Depending on the task, start from:
 - **Refactoring / smells / cleanup workflow** → [`skills/refactor/`](../../skills/refactor/SKILL.md)
 - **Writing or reviewing C++ (API layer)** → [`skills/cpp/modern-cpp-en/`](../../skills/cpp/modern-cpp-en/SKILL.md)
 - **How to contribute / open PR / run CI** → [`workflows.md`](workflows.md), [`sourcecraft/README.md`](sourcecraft/README.md)
-- **Feature design, planning, TDD, debugging** → [`skills/superpowers/README.md`](skills/superpowers/README.md)
+- **Feature design, planning, TDD, debugging** → [`skills/superpowers/README.md`](../../skills/superpowers/README.md)
 - **Agent coordination (mailboxes, ranks, heartbeat, recovery)** → [`skynet-protocol.md`](skynet-protocol.md)
 
 Common entry points in the code:

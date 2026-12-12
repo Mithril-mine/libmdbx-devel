@@ -118,8 +118,13 @@ jobs:
         # (AGENTS.md §8.7); a new file-with-line-number reference is rejected
         # (E_LINE_REF) unless its file is excluded. A bare number in a code
         # span (`:N`), which takes the file from the previous reference, is
-        # rejected the same way (E_LINE_REF). The scanner is pure Python:
-        # no build and no database.
+        # rejected the same way (E_LINE_REF). So are the dead pointers to the
+        # documentation: a relative markdown link of the LINK_SCOPE documents
+        # whose target does not exist in the repository (E_LINK_DEAD; the
+        # owner's undecided places are listed in EXCLUDE_LINK_DEAD) and a
+        # docs/** or skynet/** path named in a comment of src/** or of the
+        # tests/*.h, tests/*.c testing API whose target does not exist
+        # (E_PATH_DEAD). The scanner is pure Python: no build and no database.
         shell: bash
         run: |
           set -euo pipefail
