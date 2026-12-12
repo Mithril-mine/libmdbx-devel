@@ -904,6 +904,12 @@ else()
         # cursor-mechanics.md §9)
         add_ut(mechanics-measure SOURCE ut/cursor/mechanics-measure.c++)
         set_tests_properties(mechanics-measure PROPERTIES LABELS "ut;ut.cursor")
+        # The in-test soft budget, 3/4 of the manifest TIMEOUT (tests/AGENTS.md,
+        # "Runtime budget and timeouts"): without it the guard is a dead letter -
+        # the run-cell default (CI_CTEST_TIMEOUT - 60) is far beyond this unit's
+        # hard TIMEOUT, and the ctest kill would leave the database files behind
+        # for hygiene-scan instead of the graceful matrix truncation.
+        set_property(TEST mechanics-measure APPEND PROPERTY ENVIRONMENT "GTEST_RUNTIME_LIMIT=22")
         add_gtest_unit(t_cursor-nav key-comparators SUITE ut_key_comparators LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav foliage-nav SUITE ut_foliage_nav LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav foliage-dupfix SUITE ut_foliage_dupfix LABELS "ut;ut.cursor")
