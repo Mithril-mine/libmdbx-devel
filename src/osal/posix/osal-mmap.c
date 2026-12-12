@@ -196,6 +196,59 @@ int osal_alias_unmap(void *base, size_t view_bytes) {
   return MDBX_SUCCESS;
 }
 
+/* The guarded span `[guard | view | guard]`: one anonymous PROT_NONE reservation with the file
+ * view mapped MAP_FIXED inside it, placed outside the main mapping's growth room by the hint
+ * (0 lets the system choose). */
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int osal_alias_guard_map(const osal_mmap_t *map, size_t view_bytes, uintptr_t hint,
+                                                         void **result_base) {
+  const size_t span_bytes = 2 * META_RW_ALIAS_GUARD_BYTES + view_bytes;
+  void *const span = mmap((void *)hint, span_bytes, PROT_NONE, MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
+  if (unlikely(span == MAP_FAILED))
+    return LOG_IFERR(errno);
+
+  void *const base = ptr_disp(span, META_RW_ALIAS_GUARD_BYTES);
+  void *const ptr =
+      mmap(base, view_bytes, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_SHARED | MAP_FILE | MAP_NORESERVE, map->fd, 0);
+  if (unlikely(ptr != base)) {
+    const int err = (ptr == MAP_FAILED) ? errno : EINVAL;
+    if (ptr != MAP_FAILED)
+      (void)munmap(ptr, view_bytes);
+    (void)munmap(span, span_bytes);
+    return LOG_IFERR(err);
+  }
+
+#ifdef MADV_DONTFORK
+  if (unlikely(madvise(span, span_bytes, MADV_DONTFORK) != 0)) {
+    const int err = errno;
+    (void)munmap(span, span_bytes);
+    return LOG_IFERR(err);
+  }
+#endif /* MADV_DONTFORK */
+#ifdef MADV_NOHUGEPAGE
+  (void)madvise(span, span_bytes, MADV_NOHUGEPAGE);
+#endif /* MADV_NOHUGEPAGE */
+#ifdef MADV_DONTDUMP
+  if (unlikely(madvise(span, span_bytes, MADV_DONTDUMP) != 0)) {
+    const int err = errno;
+    (void)munmap(span, span_bytes);
+    return LOG_IFERR(err);
+  }
+#endif /* MADV_DONTDUMP */
+
+  *result_base = base;
+  return MDBX_SUCCESS;
+}
+
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int osal_alias_guard_unmap(void *base, size_t view_bytes) {
+  /* one munmap removes the reservation together with the view mapped inside it */
+  const size_t span_bytes = 2 * META_RW_ALIAS_GUARD_BYTES + view_bytes;
+  void *const span = ptr_disp(base, -(ptrdiff_t)META_RW_ALIAS_GUARD_BYTES);
+  MDBX_ASAN_UNPOISON_MEMORY_REGION(span, span_bytes);
+  if (unlikely(munmap(span, span_bytes)))
+    return LOG_IFERR(errno);
+  return MDBX_SUCCESS;
+}
+
 int osal_mresize(const int flags, osal_mmap_t *map, size_t size, size_t limit) {
   int rc = osal_filesize(map->fd, &map->filesize);
   VERBOSE("flags 0x%x, size %zu, limit %zu, filesize %" PRIu64, flags, size, limit, map->filesize);

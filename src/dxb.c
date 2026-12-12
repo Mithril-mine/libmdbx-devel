@@ -7,6 +7,7 @@
 
 /* the alias machinery is defined below, dxb_setup() creates it before any other meta write */
 __cold static int meta_rw_alias_setup(MDBX_env *env);
+__cold static void meta_rw_alias_unplace(MDBX_env *env, void *base, bool guarded);
 
 int dxb_msync(const MDBX_env *env, size_t length_pages, enum osal_syncmode_bits mode_bits) {
   if (MDBX_ENABLE_PGOP_STAT)
@@ -960,15 +961,34 @@ __cold static int meta_rw_alias_setup(MDBX_env *env) {
   const uint64_t hint64 = (uint64_t)(uintptr_t)env->dxb_mmap.base + (uint64_t)env->dxb_mmap.limit * 2;
   const uintptr_t hint = (hint64 <= (uint64_t)INTPTR_MAX) ? (uintptr_t)hint64 : 0;
   void *base = nullptr;
+  env->meta_rw_guarded = false;
+#if MDBX_META_ALIAS_GUARD
+  /* the guarded span at the hint, retried without it, with the unguarded alias as the last
+   * resort - a debug aid must not fail the open */
+  int rc = osal_alias_guard_map(&env->dxb_mmap, meta_rw_alias_bytes(env), hint, &base);
+  if (unlikely(rc != MDBX_SUCCESS && hint != 0)) {
+    WARNING("%s", "unable to place the guarded alias span at the hint, retrying without it");
+    rc = osal_alias_guard_map(&env->dxb_mmap, meta_rw_alias_bytes(env), 0, &base);
+  }
+  if (likely(rc == MDBX_SUCCESS))
+    env->meta_rw_guarded = true;
+  else {
+    WARNING("%s", "unable to place the guarded alias span, falling back to the unguarded alias");
+    rc = osal_alias_map(&env->dxb_mmap, meta_rw_alias_bytes(env), (void *)hint, &base);
+    if (unlikely(rc != MDBX_SUCCESS && hint != 0))
+      rc = osal_alias_map(&env->dxb_mmap, meta_rw_alias_bytes(env), nullptr, &base);
+  }
+#else
   int rc = osal_alias_map(&env->dxb_mmap, meta_rw_alias_bytes(env), (void *)hint, &base);
   if (unlikely(rc != MDBX_SUCCESS && hint != 0))
     /* the exact placement failed (Windows); let the system choose */
     rc = osal_alias_map(&env->dxb_mmap, meta_rw_alias_bytes(env), nullptr, &base);
+#endif /* MDBX_META_ALIAS_GUARD */
   if (unlikely(rc != MDBX_SUCCESS))
     return LOG_IFERR(rc);
   rc = meta_rw_alias_coherence(env, base);
   if (unlikely(rc != MDBX_SUCCESS)) {
-    (void)osal_alias_unmap(base, meta_rw_alias_bytes(env));
+    meta_rw_alias_unplace(env, base, env->meta_rw_guarded);
     return LOG_IFERR(rc);
   }
   env->meta_rw_secret = meta_rw_secret_mint(env);
@@ -979,13 +999,28 @@ __cold static int meta_rw_alias_setup(MDBX_env *env) {
 /* Destroys the alias: the decoded pointer lives only in this frame. Called from env_close() and
  * rthc_afterfork() (where the MADV_DONTFORK'ed mapping is already absent in the child and the
  * munmap reports ENOMEM as harmlessly as the main mapping's own munmap does there). */
+__cold static void meta_rw_alias_unplace(MDBX_env *env, void *base, const bool guarded) {
+#if MDBX_META_ALIAS_GUARD
+  if (guarded)
+    (void)osal_alias_guard_unmap(base, meta_rw_alias_bytes(env));
+  else
+    (void)osal_alias_unmap(base, meta_rw_alias_bytes(env));
+#else
+  (void)env;
+  (void)guarded;
+  (void)osal_alias_unmap(base, meta_rw_alias_bytes(env));
+#endif /* MDBX_META_ALIAS_GUARD */
+}
+
 __cold void meta_rw_alias_destroy(MDBX_env *env) {
   if (likely(env->meta_rw_scrambled == 0))
     return;
   void *const base = (void *)(env->meta_rw_scrambled ^ env->meta_rw_secret);
+  const bool guarded = env->meta_rw_guarded;
   env->meta_rw_scrambled = 0;
   env->meta_rw_secret = 0;
-  (void)osal_alias_unmap(base, meta_rw_alias_bytes(env));
+  env->meta_rw_guarded = false;
+  meta_rw_alias_unplace(env, base, guarded);
 }
 
 /* The commit protocol without MDBX_WRITEMAP (the L6 stores of meta_update_begin/-end, through the

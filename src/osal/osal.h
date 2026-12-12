@@ -590,6 +590,15 @@ MDBX_INTERNAL void osal_munmap(osal_mmap_t *map);
  * alias are immediately visible to the readers of the main mapping. */
 MDBX_INTERNAL int osal_alias_map(const osal_mmap_t *map, size_t view_bytes, void *fixed_base, void **result_base);
 MDBX_INTERNAL int osal_alias_unmap(void *base, size_t view_bytes);
+/* The guard span's flanks: inaccessible pages placed around the alias view by the
+ * MDBX_META_ALIAS_GUARD builds, to trap a stray write beyond the view. */
+#define META_RW_ALIAS_GUARD_BYTES (256 * 1024)
+/* Places the alias view inside the guarded span `[guard | view | guard]`, outside the main
+ * mapping's growth room when the non-zero `hint` is given. A failed placement is reported, the
+ * caller may retry without the hint or fall back to the plain osal_alias_map(). */
+MDBX_INTERNAL int osal_alias_guard_map(const osal_mmap_t *map, size_t view_bytes, uintptr_t hint, void **result_base);
+/* Frees what osal_alias_guard_map() placed; the span bounds derive from the view's base and length. */
+MDBX_INTERNAL int osal_alias_guard_unmap(void *base, size_t view_bytes);
 #if IS_WINDOWS
 /* Reserves an address range (MEM_RESERVE, PAGE_NOACCESS) so that nothing can occupy it while the
  * alias view is detached for an un-map/remap: a non-zero `hint` requests the exact placement

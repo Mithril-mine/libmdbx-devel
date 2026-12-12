@@ -488,6 +488,9 @@ struct MDBX_env {
    * meta-rw-alias lemma of docs/engineering/libmdbx-invariants.md. */
   uintptr_t meta_rw_scrambled;
   uintptr_t meta_rw_secret;
+  /* whether the alias view was placed inside a guarded span (MDBX_META_ALIAS_GUARD) - the
+   * destroy path must free what was actually placed, also for the unguarded fallback */
+  bool meta_rw_guarded;
 #if IS_WINDOWS
   HANDLE dxb_lock_event;
   HANDLE lck_lock_event;

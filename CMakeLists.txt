@@ -876,6 +876,10 @@ add_option(
 mark_as_advanced(MDBX_ENABLE_EXCLUSIVE_FASTPATH)
 add_option(MDBX ENABLE_BIGFOOT
            "Chunking long list of retired pages during huge transactions commit to avoid use sequences of pages" ON)
+add_option(MDBX META_ALIAS_GUARD
+           "Place the read-write meta alias inside a guarded span of inaccessible pages (a debugging aid)"
+           OFF)
+mark_as_advanced(MDBX_META_ALIAS_GUARD)
 add_option(MDBX ENABLE_PGOP_STAT "Gathering statistics on pages modification operations" ON)
 add_option(MDBX ENABLE_PROFGC "Profiling of GC search and updates" OFF)
 add_option(MDBX ENABLE_PGET_STAT "Gathering the number of page get operations for each transaction" ON)

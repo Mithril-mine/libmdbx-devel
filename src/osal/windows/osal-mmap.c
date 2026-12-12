@@ -238,6 +238,43 @@ int osal_address_release(void *base, size_t bytes) {
   return NT_SUCCESS(status) ? MDBX_SUCCESS : osal_ntstatus2errcode(status);
 }
 
+/* The guarded span `[guard | view | guard]`: Windows cannot place a section view inside a
+ * MEM_RESERVE range (and cannot partially release a reservation), so the guards are the two
+ * adjacent inaccessible reservations with the view mapped exactly between them. A failed
+ * attempt tears down its own pieces; the caller retries without the hint. */
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int osal_alias_guard_map(const osal_mmap_t *map, size_t view_bytes, uintptr_t hint,
+                                                         void **result_base) {
+  void *guard_before = nullptr;
+  int rc = osal_address_hold(hint, META_RW_ALIAS_GUARD_BYTES, &guard_before);
+  if (unlikely(rc != MDBX_SUCCESS))
+    return rc;
+
+  void *base = ptr_disp(guard_before, META_RW_ALIAS_GUARD_BYTES);
+  rc = osal_alias_map(map, view_bytes, base, &base);
+  if (unlikely(rc != MDBX_SUCCESS)) {
+    (void)osal_address_release(guard_before, META_RW_ALIAS_GUARD_BYTES);
+    return rc;
+  }
+
+  rc = osal_address_hold((uintptr_t)ptr_disp(base, view_bytes), META_RW_ALIAS_GUARD_BYTES, nullptr);
+  if (unlikely(rc != MDBX_SUCCESS)) {
+    (void)osal_alias_unmap(base, view_bytes);
+    (void)osal_address_release(guard_before, META_RW_ALIAS_GUARD_BYTES);
+    return rc;
+  }
+
+  *result_base = base;
+  return MDBX_SUCCESS;
+}
+
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int osal_alias_guard_unmap(void *base, size_t view_bytes) {
+  int rc = osal_address_release(ptr_disp(base, view_bytes), META_RW_ALIAS_GUARD_BYTES);
+  const int rc_view = osal_alias_unmap(base, view_bytes);
+  const int rc_before =
+      osal_address_release(ptr_disp(base, -(ptrdiff_t)META_RW_ALIAS_GUARD_BYTES), META_RW_ALIAS_GUARD_BYTES);
+  return (rc != MDBX_SUCCESS) ? rc : (rc_view != MDBX_SUCCESS) ? rc_view : rc_before;
+}
+
 int osal_mresize(const int flags, osal_mmap_t *map, size_t size, size_t limit) {
   int rc = osal_filesize(map->fd, &map->filesize);
   VERBOSE("flags 0x%x, size %zu, limit %zu, filesize %" PRIu64, flags, size, limit, map->filesize);
