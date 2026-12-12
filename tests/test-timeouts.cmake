@@ -159,7 +159,7 @@ set(MDBX_TEST_TIMEOUTS
   "managed-lifecycle=30"
   "mapsize-fail-remap-gh0334=30"
   "mapsize-fail-ro-gh0334=30"
-  "mechanics-measure=120"
+  "mechanics-measure=30"
   "meta-undo-fault-injection-gh0882=90"
   "meta-validate-corpus=30"
   "multi-page-nav=30"

@@ -752,11 +752,17 @@ struct setup_ctx {
     if (env.handle()) /* the shared environment is opened once for all the TESTs */
       return drop_and_refill();
     const auto open = [&] {
+      /* The exclusive mode: the unit is single-process and measures cursor mechanics, not
+       * cooperative locking. A scenario is a write-txn begin/abort cycle, ~45k of them per run, and
+       * each cycle takes the OS range-locks of the lck/dxb files - which the windows-2025 runner
+       * fleet costs milliseconds for. The lck modules short-circuit the per-txn locking for
+       * MDBX_EXCLUSIVE on every platform, so the unit stays sub-second there. */
       env = mdbx::env_managed(db,
                               mdbx::env_managed::create_parameters()
                                   .set_geometry(mdbx::geometry(-1, -1, 64 << 20, -1, -1, -1))
                                   .set_file_mode_bits(0644),
-                              mdbx::operate_parameters().set_max_maps(16).whole_fragile().write_file_io(), false);
+                              mdbx::operate_parameters().set_max_maps(16).whole_fragile().write_file_io().exclusive(),
+                              false);
     };
     if (mdbx_tst_rc_of(open) != MDBX_SUCCESS)
       return false;
