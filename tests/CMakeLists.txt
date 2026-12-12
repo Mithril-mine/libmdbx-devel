@@ -546,6 +546,7 @@ else()
     #   |- ut.durability    - the durability program (crash-window, dead-writer matrices)
     #   |- ut.issues        - regression tests for reported issues
     #   |- ut.tools         - src/tools CLI utilities (golden characterization)
+    #   |- ut.harness       - the scenario-harness (mdbx_test) behavior pins
     #   Attribute labels (orthogonal): ut.heavy for slow/stress tests.
     if(UNIX)
       add_ut(upsert-alldups SOURCE ut/api/upsert_alldups.c++)
@@ -1081,6 +1082,13 @@ else()
     set_property(TEST roundtrip-fuzz APPEND PROPERTY
       ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>;MDBX_TOOL_COPY=$<TARGET_FILE:mdbx_copy>")
   endif()
+
+  # The scenario-harness (tests/framework, the mdbx_test tool) behavior pins:
+  # units that drive mdbx_test itself as a child process and assert the
+  # properties its multi-actor scenarios must hold.
+  add_ut(actor-prng-seed-gh0658 SOURCE ut/harness/actor-prng-seed-gh0658.c++)
+  set_tests_properties(actor-prng-seed-gh0658 PROPERTIES LABELS "ut;ut.harness")
+  set_property(TEST actor-prng-seed-gh0658 APPEND PROPERTY ENVIRONMENT "MDBX_TEST_BIN=$<TARGET_FILE:mdbx_test>")
 
   # MDBX_ATTRIBUTE_NO_SANITIZE_ADDRESS must pick a compiler-specific spelling
   # under __SANITIZE_ADDRESS__ (__declspec for MSVC, __attribute__ for

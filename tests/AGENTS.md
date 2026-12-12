@@ -8,9 +8,12 @@
 ## 1. Layout
 
 - `tests/ut/<area>/` — unit tests by area (`api/`, `details/`, `cursor/`,
-  `dbi/`, `txn/`, `env/`, `cxx/`, `gc/`, `issues/`, `tools/`); issue
-  regressions live under `tests/ut/issues/` and are modeled on the existing
-  files there. The `tests/ut/api/` directory holds the tests of the libmdbx
+  `dbi/`, `txn/`, `env/`, `cxx/`, `gc/`, `issues/`, `tools/`, `harness/`);
+  issue regressions live under `tests/ut/issues/` and are modeled on the existing
+  files there. The `tests/ut/harness/` directory holds the scenario-harness
+  (`tests/framework`, the `mdbx_test` tool) behavior pins: the units that
+  drive `mdbx_test` itself and assert the properties its scenarios must
+  hold. The `tests/ut/api/` directory holds the tests of the libmdbx
   API surface only: the internal-component characterizations (the
   `details_*` engine units, the on-disk format corpus, the probe units)
   belong to `tests/ut/details/` with the `ut.details` label. The gtest-based
