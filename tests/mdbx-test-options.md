@@ -21,10 +21,13 @@ mdbx_test --nops=1K --prng-seed=42 --mode=+nosync-safe --hill
 - `prng_seed` is stored in `config.params.prng_seed`
   (`config.c++`), and `prng_seed()` seeds the global PRNG state
   (`tests/framework/utils.c++`, `prng_seed()`).
-- For every table/actor space, the per-space seed is derived deterministically:
-  `params.prng_seed += unsigned(bleach64(space_id));`
-  (`tests/framework/cases.c++` `@anchor:cases-per-space-seed-derive`). So a fixed
-  base seed yields the **same per-actor operation sequence** across runs.
+- Each actor carries its own seed: `configure_actor()` derives it from the
+  actor's space id (`params.prng_seed += unsigned(bleach64(space_id));`,
+  `tests/framework/cases.c++`, `@anchor:cases-per-space-seed-derive`) and
+  stores it in the actor's config; the actor applies the carried seed at its
+  start (`execute_thunk()`, `tests/framework/test.c++`). So a fixed base seed
+  yields the **same per-actor operation sequence** across runs and between the
+  single-process and multi-actor invocations of the same command line.
 - In **single-process** actor runs (`--hill`, `--nested`, `--ttl`, ...) the whole
   log is reproducible. In the multi-process `basic` case the per-actor sequences
   are still deterministic, but the interleaving of concurrent children is not

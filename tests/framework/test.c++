@@ -321,6 +321,13 @@ int testcase::checkpoint() {
     need_speculum_assign = false;
     if (unlikely(MDBX_TST_IS_ERROR(err))) {
       speculum = std::move(speculum_committed_copy);
+      /* Nothing is left to clean up: on a failed checkpoint the transaction
+       * was already ended inside mdbx_txn_checkpoint() - txn_basal_checkpoint()
+       * aborts it and releases the writer lock before returning the error - so
+       * the guard merely forgets the dead handle and the caller's restart
+       * begins a fresh one. An explicit mdbx_txn_abort() here would answer
+       * nothing but MDBX_BAD_TXN, for the owner of the finished transaction
+       * is already cleared (lck_txn_unlock). */
       /* coverity[RESOURCE_LEAK] */
       txn_guard.release();
     } else
@@ -947,6 +954,17 @@ static bool execute_thunk(const actor_config *const_config, const mdbx_pid_t pid
       log_trace("<< wait4barrier");
     }
 
+    /* Turn the PRNG to the seed this actor carries in its config - the one
+     * configure_actor() derived from the space id before the config was
+     * stored (`@anchor:cases-per-space-seed-derive`) - before creating the
+     * actor: the keygen maker derives its salt from the PRNG state at the
+     * actor's construction, and without this application the forked actors
+     * run whatever state the parent process had at the fork time - the
+     * carried seed is dead code, the "turn PRNG to" log line is false and
+     * the same-params actors produce identical content, so a one-actor
+     * reconstruction of a multi-actor failure is not PRNG-compatible with it
+     * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/658). */
+    prng_seed(config.params.prng_seed);
     std::unique_ptr<testcase> test(registry::create_actor(config, pid));
     size_t iter = 0;
     do {

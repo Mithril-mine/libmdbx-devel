@@ -183,9 +183,10 @@ be fixed properly in v0.15.2. Not a v0.15.1 item by that decision; listed so tha
   issue lists four traps of its implementation. **Ready after [#747](https://github.com/Mithril-mine/libmdbx-devel/issues/747).**
 - [#607](https://github.com/Mithril-mine/libmdbx-devel/issues/607) — `ut_tools_load` compares the default size limit of two databases, which under AddressSanitizer depends on the RAM available
   when each `mdbx_load` starts; drop the `geometry=` and `mapsize=` lines from both sides of the comparison. **Done** — closed with its fix (`196737b1`).
-- [#658](https://github.com/Mithril-mine/libmdbx-devel/issues/658) — three defects of the stochastic harness: the per-actor seed never reaches the actors, `checkpoint()` leaks the transaction
-  handle on `MDBX_MAP_FULL`, `serial_base()` is always zero. **Ready** — the first changes the stream of every existing scenario and is
-  done deliberately, not as a ride-along.
+- [#658](https://github.com/Mithril-mine/libmdbx-devel/issues/658) — the per-actor seed defect of the stochastic harness, taken apart on this tree: the seed an actor applies must be derived
+  from its own space id into the stored config and applied at the actor's start (both halves were broken, and the per-actor stream
+  changes as a result — deliberately, not as a ride-along); the `checkpoint()` "leak" premise does not hold here (the failed
+  transaction is ended inside `mdbx_txn_checkpoint()`), and the `serial_base()` stub is removed with the dead machinery it fed. **Ready.**
 - [#731](https://github.com/Mithril-mine/libmdbx-devel/issues/731) — `create_and_open()` returns nothing, so a failed open leaves the test running. The owner's direction of 2026-12-07 gives the
   criterion — the variant with which the tests become simpler and more reliable; the issue recommends a returned result with `[[nodiscard]]`
   and 28 call sites rewritten. **Done** — closed as superseded: the owning-handles rework of [#813](https://github.com/Mithril-mine/libmdbx-devel/issues/813) removed the
