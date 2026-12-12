@@ -509,6 +509,9 @@ __cold void rthc_afterfork(void) {
       env->basal_txn->owner = env->txn ? osal_thread_self() : 0;
     if (env->lck_mmap.lck)
       osal_munmap(&env->lck_mmap);
+    /* the alias view, as the main mapping below: on the MADV_DONTFORK platforms it is already
+     * absent in the child and the munmap reports ENOMEM as harmlessly as the main one does */
+    meta_rw_alias_destroy(env);
     if (env->dxb_mmap.base) {
       osal_munmap(&env->dxb_mmap);
 #ifdef ENABLE_MEMCHECK

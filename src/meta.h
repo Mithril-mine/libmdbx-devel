@@ -93,10 +93,20 @@ MDBX_NOTHROW_PURE_FUNCTION static inline txnid_t constmeta_txnid(const meta_t *m
   return likely(a == b) ? a : 0;
 }
 
-static inline void meta_update_begin(const MDBX_env *env, meta_t *meta, txnid_t txnid) {
-  eASSERT0(env, meta >= METAPAGE(env, 0) && meta < METAPAGE_END(env));
-  eASSERT0(env, unaligned_peek_u64(4, meta->txnid_a) < txnid && unaligned_peek_u64(4, meta->txnid_b) < txnid);
-  (void)env;
+/* The L6 protocol's stores (the lemma L6 of docs/engineering/libmdbx-invariants.md), shared by the
+ * main-mapping leg (MDBX_WRITEMAP, meta_update_begin/-end) and the alias leg (meta_alias_update_begin/-end):
+ * erase the identity, then the release-store of the new one.
+ *
+ * Failure model: these stores cannot fail - they are plain memory writes through a live mapping or
+ * alias view, with no error return at all. Every fallible step of the meta commit sits around this
+ * block: the durability pwrite through fd4meta and the meta-sync that follow it, and the reader-side
+ * visibility needs no fallback either - a reader samples the pair through meta_snap()'s double-read
+ * with mo_AcquireRelease (src/meta.c), which pairs with exactly these release-stores of txnid_a and
+ * txnid_b: an intermediate state (a zeroed half-pair) samples as invalid and is never selected, the
+ * same contract the WRITEMAP leg has relied on. Hence no additional fence is required here (D6): the
+ * alias leg runs literally the same stores as the WRITEMAP leg, and the only fence of the protocol
+ * is the producer fence the caller takes before the durability write. */
+static inline void meta_update_begin_stores(meta_t *meta, txnid_t txnid) {
 #if (defined(__amd64__) || defined(__e2k__)) && !defined(ENABLE_UBSAN) && MDBX_UNALIGNED_OK >= 8
   atomic_store64((mdbx_atomic_uint64_t *)&meta->txnid_b, 0, mo_AcquireRelease);
   atomic_store64((mdbx_atomic_uint64_t *)&meta->txnid_a, txnid, mo_AcquireRelease);
@@ -108,11 +118,14 @@ static inline void meta_update_begin(const MDBX_env *env, meta_t *meta, txnid_t 
 #endif
 }
 
-static inline void meta_update_end(const MDBX_env *env, meta_t *meta, txnid_t txnid) {
+static inline void meta_update_begin(const MDBX_env *env, meta_t *meta, txnid_t txnid) {
   eASSERT0(env, meta >= METAPAGE(env, 0) && meta < METAPAGE_END(env));
-  eASSERT0(env, unaligned_peek_u64(4, meta->txnid_a) == txnid);
-  eASSERT0(env, unaligned_peek_u64(4, meta->txnid_b) < txnid);
+  eASSERT0(env, unaligned_peek_u64(4, meta->txnid_a) < txnid && unaligned_peek_u64(4, meta->txnid_b) < txnid);
   (void)env;
+  meta_update_begin_stores(meta, txnid);
+}
+
+static inline void meta_update_end_stores(meta_t *meta, txnid_t txnid) {
   jitter4testing(true);
   memcpy(&meta->bootid, &globals.bootid, 16);
 #if (defined(__amd64__) || defined(__e2k__)) && !defined(ENABLE_UBSAN) && MDBX_UNALIGNED_OK >= 8
@@ -121,6 +134,57 @@ static inline void meta_update_end(const MDBX_env *env, meta_t *meta, txnid_t tx
   atomic_store32(&meta->txnid_b[__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__], (uint32_t)txnid, mo_AcquireRelease);
   atomic_store32(&meta->txnid_b[__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__], (uint32_t)(txnid >> 32), mo_AcquireRelease);
 #endif
+}
+
+static inline void meta_update_end(const MDBX_env *env, meta_t *meta, txnid_t txnid) {
+  eASSERT0(env, meta >= METAPAGE(env, 0) && meta < METAPAGE_END(env));
+  eASSERT0(env, unaligned_peek_u64(4, meta->txnid_a) == txnid);
+  eASSERT0(env, unaligned_peek_u64(4, meta->txnid_b) < txnid);
+  (void)env;
+  meta_update_end_stores(meta, txnid);
+}
+
+/*----------------------------------------------------------------------------*/
+/* The read-write alias of the meta-pages region (the lemma meta-rw-alias of
+ * docs/engineering/libmdbx-invariants.md): created for a writable non-WRITEMAP environment,
+ * it carries the commit's direct stores, while the readers keep consuming the main mapping. */
+
+/* The alias view's length: the NUM_METAS meta pages rounded to the OS allocation granularity
+ * (the platform where a view occupies whole granularity slots requires it, the others are
+ * unaffected - the alias is file-backed and no access ever goes beyond the meta region). */
+MDBX_MAYBE_UNUSED static inline size_t meta_rw_alias_bytes(const MDBX_env *env) {
+  return ceil_powerof2((size_t)NUM_METAS << env->ps2ln, globals.sys_allocation_granularity);
+}
+
+/* Decodes the XOR-scrambled base of the alias and translates `main_ptr` (a pointer into the
+ * main mapping's meta-pages region) into the alias. The decoded pointer exists only as a LOCAL
+ * of the caller - no direct pointer to the alias is ever stored. */
+MDBX_MAYBE_UNUSED static inline meta_t *meta_rw_alias(const MDBX_env *env, const void *main_ptr) {
+  meta_t *const alias = (meta_t *)(env->meta_rw_scrambled ^ env->meta_rw_secret);
+  const size_t offset = (size_t)ptr_dist(main_ptr, env->dxb_mmap.base);
+  eASSERT0(env, alias != nullptr && env->dxb_mmap.base != nullptr && env->meta_rw_scrambled != 0);
+  eASSERT0(env, offset < meta_rw_alias_bytes(env));
+  return (meta_t *)ptr_disp(alias, offset);
+}
+
+/* The range assert for an already-decoded alias pointer. */
+MDBX_MAYBE_UNUSED static inline void meta_rw_alias_assert(const MDBX_env *env, const void *alias_ptr) {
+  const meta_t *const alias = (const meta_t *)(env->meta_rw_scrambled ^ env->meta_rw_secret);
+  const ptrdiff_t offset = ptr_dist(alias_ptr, alias);
+  eASSERT0(env, env->meta_rw_scrambled != 0 && offset >= 0 && (size_t)offset < meta_rw_alias_bytes(env));
+}
+
+static inline void meta_alias_update_begin(const MDBX_env *env, meta_t *alias, txnid_t txnid) {
+  meta_rw_alias_assert(env, alias);
+  eASSERT0(env, unaligned_peek_u64(4, alias->txnid_a) < txnid && unaligned_peek_u64(4, alias->txnid_b) < txnid);
+  meta_update_begin_stores(alias, txnid);
+}
+
+static inline void meta_alias_update_end(const MDBX_env *env, meta_t *alias, txnid_t txnid) {
+  meta_rw_alias_assert(env, alias);
+  eASSERT0(env, unaligned_peek_u64(4, alias->txnid_a) == txnid);
+  eASSERT0(env, unaligned_peek_u64(4, alias->txnid_b) < txnid);
+  meta_update_end_stores(alias, txnid);
 }
 
 static inline void meta_set_txnid(const MDBX_env *env, meta_t *meta, const txnid_t txnid) {

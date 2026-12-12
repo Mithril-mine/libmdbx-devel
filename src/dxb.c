@@ -5,6 +5,10 @@
 
 #include "internals.h"
 
+/* the alias machinery is defined below, dxb_setup() creates it before any other meta write */
+__cold static int meta_rw_alias_setup(MDBX_env *env);
+__cold static void meta_rw_alias_unplace(MDBX_env *env, void *base, bool guarded);
+
 int dxb_msync(const MDBX_env *env, size_t length_pages, enum osal_syncmode_bits mode_bits) {
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.msync.weak += (MDBX_MMAP_NEEDS_JOLT || mode_bits > MDBX_SYNC_NONE);
@@ -551,6 +555,18 @@ __cold int dxb_setup(MDBX_env *env, const int lck_rc, const mdbx_mode_t mode_bit
   if (unlikely(err != MDBX_SUCCESS))
     return LOG_IFERR(err);
 
+  /* The read-write alias of the meta pages: created right after the main mmap and before any
+   * internal dxb_sync_locked()/meta_override() call below, so every meta write of the setup and
+   * of the later commits can go through it. The in-core mode creates it as well (its datafile is
+   * mapped as usual), the read-only and WRITEMAP ones do not (their commits need no meta write
+   * through an alias). See meta_rw_alias_setup() above for why the mapped writes bypass the
+   * byte-range locks, and the meta-rw-alias lemma of docs/engineering/libmdbx-invariants.md. */
+  if ((env->flags & (MDBX_RDONLY | MDBX_WRITEMAP)) == 0) {
+    err = meta_rw_alias_setup(env);
+    if (unlikely(err != MDBX_SUCCESS))
+      return LOG_IFERR(err);
+  }
+
 #if defined(MADV_DONTDUMP)
   err =
       madvise(env->dxb_mmap.base, env->dxb_mmap.limit, MADV_DONTDUMP) ? ignore_enosys_and_eagain(errno) : MDBX_SUCCESS;
@@ -890,64 +906,178 @@ static pgno_t dxb_shrink_bottom(const MDBX_env *env, const meta_t *const pending
   return (bottom < filesize_pgno) ? bottom : 0;
 }
 
-/* Writes a meta to the disk in two steps: the draft with the identity erased, then the complete
- * image with the actual identity. The readers see the meta-page through the mapping while pwrite()
- * copies it, and the copy is NOT
- * ordered: the kernel copies with fast-string operations (rep movsb on the CPUs with ERMS), whose
- * stores may become visible out of address order on any architecture, TSO included (Intel SDM Vol. 3A,
- * "Fast-String Operation and Out-of-Order Stores"; issues https://github.com/Mithril-mine/libmdbx-devel/issues/710
- * and https://github.com/Mithril-mine/libmdbx/issues/380). A reader consumes a meta only through the
- * troika selection, which takes the greatest valid txnid, and the page being updated here is the
- * troika's tail - the oldest one - so while its txnid pair reads the previous values, no reader can
- * select it, whatever mixture of the old and new fields is visible mid-copy. Therefore the draft write
- * erases the identity (both txnid_a and txnid_b zeroed, the weak sign) and puts all the other fields,
- * so no transition state is selectable; the commit write then puts the identity (the actual txnid pair
- * and the sign) onto the already-complete image, whose other fields it rewrites with the same values
- * the draft has put - any state visible during it is the complete new meta. The draft goes through
- * the lazy descriptor, for it is scratch not to be pushed through the write-through handle; except
- * the Windows exclusive-fastpath, where the persistent per-handle byte-range lock of the meta region
- * is held through fd4meta and a locked region may be written only through the lock owner
- * (lck-windows.c). The identity write always goes through fd4meta, which is the write-through
- * dsync descriptor when the durability requires the meta to persist immediately. Called only for
- * the troika's tail; the head's sign-only re-commit is handled by the caller. The two copies are
- * ordered for the readers by the syscall boundary itself - the first write's bytes are complete in
- * the page cache before the second write issues its stores - so the fence between them is
- * belt-and-suspenders for the thread-local aspect of the two buffered writes. */
-static int dxb_pwrite_meta_draft_then_commit(MDBX_env *env, const meta_t *const target, const meta_t *const src) {
-  meta_t draft = *src;
-  memset(draft.txnid_a, 0, sizeof(draft.txnid_a));
-  memset(draft.txnid_b, 0, sizeof(draft.txnid_b));
-  unaligned_poke_u64(4, draft.sign, DATASIGN_WEAK);
-  int rc = osal_pwrite(env_exclusive_fastpath(env) ? env->fd4meta : env->lazy_fd, &draft, sizeof(draft),
-                       ptr_dist(target, env->dxb_mmap.base));
-  if (likely(rc == MDBX_SUCCESS)) {
-    /* The fence orders the draft's stores before the commit write: between the two writes every
-     * observable state has either the zeroed txnid pair (the meta reads an invalid/zero txnid) or the
-     * original oldest one (unselectable), so no reader can take an inconsistent meta. */
-    osal_fence_producer();
-    rc = osal_pwrite(env->fd4meta, src, sizeof(meta_t), ptr_dist(target, env->dxb_mmap.base));
+/* ------------------------------------------------------- the read-write meta alias */
+/* The read-write ALIAS view of the datafile's meta-pages region, through which the commit
+ * without MDBX_WRITEMAP writes the metas with direct ordered stores (issue
+ * https://github.com/Mithril-mine/libmdbx/issues/380). See the meta-rw-alias lemma of
+ * docs/engineering/libmdbx-invariants.md; the decoders and the alias-shaped L6 stores live
+ * in src/meta.h. The alias is an independent VMA/view of the same file: the POSIX mremap MAYMOVE
+ * and the Windows unmap+re-map move (or re-create) the main mapping's view, never the alias, so
+ * the stored reference must be absolute (the XOR-scrambled base address, D1) and not an offset. */
+
+/* The coherence check the owner approved: the views of one file mapping object backed by the same
+ * file are coherent (MS Learn, CreateFileMapping), and this memcmp proves it at the open and after
+ * every Windows reattach - a mismatch fails the open/resize. */
+__cold MDBX_INTERNAL int meta_rw_alias_coherence(const MDBX_env *env, const void *alias_base) {
+  /* The two views are the same physical pages, so a mismatch means that a foreign commit landed
+   * between the loads of the two addresses - a transient mixture of the old and new images, not a
+   * coherence break. Only a STABLE mismatch is declared (the troika double-read pattern): it takes
+   * the repeated takes to keep disagreeing, i.e. the same file's two views of the same bytes do
+   * not converge, which is the OS coherence break the owner-approved check exists to catch. */
+  for (unsigned attempt = 0;; ++attempt) {
+    if (likely(memcmp(alias_base, env->dxb_mmap.base, pgno2bytes(env, NUM_METAS)) == 0))
+      return MDBX_SUCCESS;
+    if (attempt > 16) {
+      ERROR("%s", "the alias view's meta-pages mismatch the main mapping stably");
+      return MDBX_CORRUPTED;
+    }
+    osal_yield();
   }
-  return rc;
 }
 
-/* Rewrites a meta to the disk on the failure path of dxb_sync_locked(). Unlike the commit path above,
- * the undo may start from the target holding the PENDING identity - the greatest valid txnid, one a
- * reader can select - for the commit write may have failed after the identity landed, or the meta-sync
- * may fail after the whole write succeeded. So the undo erases the identity FIRST by zeroing txnid_b
- * alone: the meta then reads invalid (a half-zeroed pair, or the zero txnid below MIN_TXNID) whatever
- * the rest of the copy holds, the draft with the old fields follows under this invalidity, and the
- * final write restores the original identity - the troika's oldest pair, unselectable again - onto the
- * already-complete old image. The handles are those of the commit path: the lazy descriptor except
- * the Windows exclusive-fastpath, as above. */
-static int dxb_pwrite_meta_undo(MDBX_env *env, const meta_t *const target, const meta_t *const src) {
-  const uint64_t zero_txnid = 0;
-  int rc = osal_pwrite(env_exclusive_fastpath(env) ? env->fd4meta : env->lazy_fd, &zero_txnid, sizeof(zero_txnid),
-                       ptr_dist(target->txnid_b, env->dxb_mmap.base));
-  if (likely(rc == MDBX_SUCCESS)) {
-    osal_fence_producer();
-    rc = dxb_pwrite_meta_draft_then_commit(env, target, src);
+/* Mints the secret of the XOR-scrambling from osal_guid(): a fresh random value per environment,
+ * never logged, never printed. */
+__cold static uintptr_t meta_rw_secret_mint(const MDBX_env *env) {
+  const bin128_t guid = osal_guid(env);
+  return (uintptr_t)guid.x ^ (uintptr_t)guid.y ^ (uintptr_t)(ptrdiff_t)env;
+}
+
+/* Creates the alias right after the main mmap of dxb_setup() and before any internal
+ * dxb_sync_locked()/meta_override() call of the setup. Only a writable non-WRITEMAP environment
+ * creates it; the in-core mode does, for its datafile is mapped as usual. The stores through the
+ * alias bypass the byte-range locks: "Locking a region of a file does not prevent reading or
+ * writing from a mapped file view" and "If the locking process opens the file a second time, it
+ * cannot access the specified region through this second handle until it unlocks the region"
+ * (MS Learn, LockFileEx) - the mapped alias is exactly such a second access, which is why the
+ * persistent meta-region locks of the Windows exclusive-fastpath (lck-windows.c) cannot stop it. */
+__cold static int meta_rw_alias_setup(MDBX_env *env) {
+  eASSERT0(env, env->meta_rw_scrambled == 0);
+  eASSERT0(env, (env->flags & (MDBX_RDONLY | MDBX_WRITEMAP)) == 0 && env->dxb_mmap.base != nullptr);
+  /* The alias view is placed outside the main mapping's growth room on every platform: the POSIX
+   * mremap in place (and the map-adjacent-extension attempt) requires the range right above the
+   * main mapping to be free, so a neighbor VMA there would break the growth. The hint is formed in
+   * 64 bits and checked against the host envelope; when it does not fit or the placement at the
+   * hint fails, the system chooses the address. */
+  const uint64_t hint64 = (uint64_t)(uintptr_t)env->dxb_mmap.base + (uint64_t)env->dxb_mmap.limit * 2;
+  const uintptr_t hint = (hint64 <= (uint64_t)INTPTR_MAX) ? (uintptr_t)hint64 : 0;
+  void *base = nullptr;
+  env->meta_rw_guarded = false;
+#if MDBX_META_ALIAS_GUARD
+  /* the guarded span at the hint, retried without it, with the unguarded alias as the last
+   * resort - a debug aid must not fail the open */
+  int rc = osal_alias_guard_map(&env->dxb_mmap, meta_rw_alias_bytes(env), hint, &base);
+  if (unlikely(rc != MDBX_SUCCESS && hint != 0)) {
+    WARNING("%s", "unable to place the guarded alias span at the hint, retrying without it");
+    rc = osal_alias_guard_map(&env->dxb_mmap, meta_rw_alias_bytes(env), 0, &base);
   }
-  return rc;
+  if (likely(rc == MDBX_SUCCESS))
+    env->meta_rw_guarded = true;
+  else {
+    WARNING("%s", "unable to place the guarded alias span, falling back to the unguarded alias");
+    rc = osal_alias_map(&env->dxb_mmap, meta_rw_alias_bytes(env), (void *)hint, &base);
+    if (unlikely(rc != MDBX_SUCCESS && hint != 0))
+      rc = osal_alias_map(&env->dxb_mmap, meta_rw_alias_bytes(env), nullptr, &base);
+  }
+#else
+  int rc = osal_alias_map(&env->dxb_mmap, meta_rw_alias_bytes(env), (void *)hint, &base);
+  if (unlikely(rc != MDBX_SUCCESS && hint != 0))
+    /* the exact placement failed (Windows); let the system choose */
+    rc = osal_alias_map(&env->dxb_mmap, meta_rw_alias_bytes(env), nullptr, &base);
+#endif /* MDBX_META_ALIAS_GUARD */
+  if (unlikely(rc != MDBX_SUCCESS))
+    return LOG_IFERR(rc);
+  rc = meta_rw_alias_coherence(env, base);
+  if (unlikely(rc != MDBX_SUCCESS)) {
+    meta_rw_alias_unplace(env, base, env->meta_rw_guarded);
+    return LOG_IFERR(rc);
+  }
+  env->meta_rw_secret = meta_rw_secret_mint(env);
+  env->meta_rw_scrambled = (uintptr_t)base ^ env->meta_rw_secret;
+  return MDBX_SUCCESS;
+}
+
+/* Destroys the alias: the decoded pointer lives only in this frame. Called from env_close() and
+ * rthc_afterfork() (where the MADV_DONTFORK'ed mapping is already absent in the child and the
+ * munmap reports ENOMEM as harmlessly as the main mapping's own munmap does there). */
+__cold static void meta_rw_alias_unplace(MDBX_env *env, void *base, const bool guarded) {
+#if MDBX_META_ALIAS_GUARD
+  if (guarded)
+    (void)osal_alias_guard_unmap(base, meta_rw_alias_bytes(env));
+  else
+    (void)osal_alias_unmap(base, meta_rw_alias_bytes(env));
+#else
+  (void)env;
+  (void)guarded;
+  (void)osal_alias_unmap(base, meta_rw_alias_bytes(env));
+#endif /* MDBX_META_ALIAS_GUARD */
+}
+
+__cold void meta_rw_alias_destroy(MDBX_env *env) {
+  if (likely(env->meta_rw_scrambled == 0))
+    return;
+  void *const base = (void *)(env->meta_rw_scrambled ^ env->meta_rw_secret);
+  const bool guarded = env->meta_rw_guarded;
+  env->meta_rw_scrambled = 0;
+  env->meta_rw_secret = 0;
+  env->meta_rw_guarded = false;
+  meta_rw_alias_unplace(env, base, guarded);
+}
+
+/* The commit protocol without MDBX_WRITEMAP (the L6 stores of meta_update_begin/-end, through the
+ * alias): the readers consume the main mapping, whose views of the same file are coherent with the
+ * alias, so the ordered stores make every intermediate state unselectable - the identity is erased
+ * first (a reader sees a zero or half-zeroed txnid pair), the complete image follows, and the
+ * release-store of txnid_b commits it atomically for them. This replaces the draft-then-commit
+ * pwrite() pair, whose page-cache copies were NOT ordered (the kernel copies with fast-string
+ * operations whose stores may become visible out of address order, TSO included; issues
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/710 and
+ * https://github.com/Mithril-mine/libmdbx/issues/380). The single idempotent pwrite of the same
+ * complete meta through env->fd4meta carries only the durability (write parity with the master
+ * branch) - it rewrites the bytes the alias has already stored. Called only for the troika's tail;
+ * the head's sign-only re-commit is handled by the caller. Single writer under the writer lock,
+ * no CAS. The stores cannot fail: the errors come only from the durability pwrite below (and the
+ * meta-sync after it) - see the failure-model note at the L6 stores of src/meta.h. */
+__cold static int dxb_alias_meta_commit(MDBX_env *env, meta_t *const alias, const meta_t *const target,
+                                        const meta_t *const pending) {
+  meta_alias_update_begin(env, alias, pending->unsafe_txnid);
+  alias->geometry = pending->geometry;
+  alias->trees.gc = pending->trees.gc;
+  alias->trees.main = pending->trees.main;
+  eASSERT0(env, alias->trees.gc.flags == MDBX_INTEGERKEY);
+  eASSERT0(env, check_table_flags(alias->trees.main.flags));
+  alias->canary = pending->canary;
+  memcpy(alias->pages_retired, pending->pages_retired, 8);
+  memcpy(alias->sign, pending->sign, 8);
+  meta_alias_update_end(env, alias, unaligned_peek_u64(4, pending->txnid_b));
+  osal_fence_producer();
+  return osal_pwrite(env->fd4meta, pending, sizeof(meta_t), ptr_dist(target, env->dxb_mmap.base));
+}
+
+/* Rewrites a meta on the failure path of dxb_sync_locked() by the same stores with the saved old
+ * image. Unlike the commit path above, the undo may start from the target holding the PENDING
+ * identity - the greatest valid txnid, one a reader can select - for the commit may have failed
+ * after the identity landed, or the meta-sync after the whole write succeeded. So the undo erases
+ * the identity FIRST by the release-store zeroing txnid_b: the meta then reads invalid whatever
+ * the rest of the copy holds, the complete old image follows under this invalidity, and the
+ * release-store of the old txnid_b restores the troika's oldest pair, unselectable again, onto the
+ * already-complete old image. The single idempotent pwrite through env->fd4meta carries the
+ * durability and the disk's parity, as above. */
+__cold static int dxb_alias_meta_undo(MDBX_env *env, meta_t *const alias, const meta_t *const target,
+                                      const meta_t *const src) {
+  meta_rw_alias_assert(env, alias);
+  atomic_store64((mdbx_atomic_uint64_t *)&alias->txnid_b, 0, mo_AcquireRelease);
+  osal_fence_producer();
+  alias->geometry = src->geometry;
+  alias->trees.gc = src->trees.gc;
+  alias->trees.main = src->trees.main;
+  alias->canary = src->canary;
+  memcpy(alias->pages_retired, src->pages_retired, 8);
+  memcpy(alias->sign, src->sign, 8);
+  memcpy(&alias->bootid, &src->bootid, 16);
+  unaligned_poke_u64(4, alias->txnid_a, unaligned_peek_u64(4, src->txnid_a));
+  atomic_store64((mdbx_atomic_uint64_t *)&alias->txnid_b, unaligned_peek_u64(4, src->txnid_b), mo_AcquireRelease);
+  osal_fence_producer();
+  return osal_pwrite(env->fd4meta, src, sizeof(meta_t), ptr_dist(target, env->dxb_mmap.base));
 }
 
 int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika_t *const troika) {
@@ -1282,23 +1412,31 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
     const meta_t undo_meta = *target;
     eASSERT0(env, pending->trees.gc.flags == MDBX_INTEGERKEY);
     eASSERT0(env, check_table_flags(pending->trees.main.flags));
+    /* The decoded alias pointer exists only as this frame's local (D1): it never outlives the
+     * commit, nothing stores it, and it stays valid across a Windows remap only because the
+     * reattach maps the alias view again at the same address. */
+    meta_t *const alias = meta_rw_alias(env, target);
+    eASSERT0(env, alias != nullptr);
     MPROBE_COLLECT(commit_meta_update_begin, 0);
     if (target == head.ptr_c) {
       /* The sign-only re-commit of the head meta (the weak-to-steady upgrade): `legal4overwrite`
        * above proved the image differs from the target by the 8-byte sign alone, and both signs of
        * this complete image are legitimate for the readers, so a single write of the sign suffices -
-       * the in-place store the WRITEMAP branch makes here (meta_sign_as_steady()). The
-       * draft-then-commit protocol below is for the troika's tail; this page is the head. A failed
-       * write leaves the old weak sign of a complete meta, there is nothing to undo. */
+       * the in-place store the WRITEMAP branch makes here (meta_sign_as_steady()). The alias commit
+       * protocol below is for the troika's tail; this page is the head. A failed write leaves the
+       * old weak sign of a complete meta on the disk (the alias's steady sign of the fsynced data
+       * reads as the steady-sync-needed state), there is nothing to undo. */
+      memcpy(alias->sign, pending->sign, 8);
+      osal_fence_producer();
       rc = osal_pwrite(env->fd4meta, pending->sign, sizeof(pending->sign), ptr_dist(target->sign, env->dxb_mmap.base));
       MPROBE_FAULT(meta_commit_sign_fault, rc);
       if (unlikely(rc != MDBX_SUCCESS))
-        goto fail; /* the old weak sign of this complete meta is still in place, nothing to undo */
+        goto fail; /* the old weak sign of this complete meta is still on the disk, nothing to undo */
     } else {
-      /* the draft-then-commit write, see dxb_pwrite_meta_draft_then_commit() above. The fault site
-       * mutates the returned code after the writes - the undo below then starts with the pending
-       * identity already landed, the case its pre-zeroing of txnid_b handles. */
-      rc = dxb_pwrite_meta_draft_then_commit(env, target, pending);
+      /* the alias commit, see dxb_alias_meta_commit() above. The fault site mutates the returned
+       * code after the stores and the durability write - the undo below then starts with the
+       * pending identity already landed, the case its pre-zeroing of txnid_b handles. */
+      rc = dxb_alias_meta_commit(env, alias, target, pending);
       MPROBE_FAULT(meta_commit_write_fault, rc);
       if (unlikely(rc != MDBX_SUCCESS)) {
       undo:
@@ -1311,14 +1449,17 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
            * reported on the issue's thread). The old and new images differ by the sign alone and both
            * signs of a complete image are legitimate, so the head's undo is a single write of the old
            * weak sign - no identity erasure, no invalidation window. */
+          memcpy(alias->sign, undo_meta.sign, 8);
+          osal_fence_producer();
           LOG_IFERR(osal_pwrite(env->fd4meta, undo_meta.sign, sizeof(undo_meta.sign),
                                 ptr_dist(target->sign, env->dxb_mmap.base)));
         } else {
           /* On a failure, the pagecache still contains the new data.
-           * Try write some old data back, to prevent it from being used: the undo write, whose
-           * pre-zeroing of txnid_b handles the case of the pending identity already landed. The undo is
-           * best-effort - its own failure is logged, and the commit's original rc keeps propagating. */
-          LOG_IFERR(dxb_pwrite_meta_undo(env, target, &undo_meta));
+           * Try write some old data back, to prevent it from being used: the undo stores through the
+           * alias plus the idempotent write, whose pre-zeroing of txnid_b handles the case of the
+           * pending identity already landed. The undo is best-effort - its own failure is logged, and
+           * the commit's original rc keeps propagating. */
+          LOG_IFERR(dxb_alias_meta_undo(env, alias, target, &undo_meta));
         }
         goto fail;
       }

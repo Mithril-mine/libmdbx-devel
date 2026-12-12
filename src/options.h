@@ -144,6 +144,16 @@
 #error MDBX_ENABLE_BIGFOOT must be defined as 0 or 1
 #endif /* MDBX_ENABLE_BIGFOOT */
 
+/** Places the read-write alias of the meta pages (the commit without MDBX_WRITEMAP) inside a
+ * guarded span `[guard | view | guard]` of inaccessible pages, to trap a stray write beyond the
+ * alias view or a use of a stale decoded pointer. A debugging aid, off by default: the span
+ * reserves extra address space around every such environment's alias. */
+#ifndef MDBX_META_ALIAS_GUARD
+#define MDBX_META_ALIAS_GUARD 0
+#elif !(MDBX_META_ALIAS_GUARD == 0 || MDBX_META_ALIAS_GUARD == 1)
+#error MDBX_META_ALIAS_GUARD must be defined as 0 or 1
+#endif /* MDBX_META_ALIAS_GUARD */
+
 /*> dist-cutoff-begin */
 /** Gates the testing API (tests/api.{h,c}, the mdbx_tst_* extensions):
  * defaults to on for the development builds; the CMake config provides

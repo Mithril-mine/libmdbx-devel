@@ -103,6 +103,7 @@ add_gtest_merged(t_issues-env-io SOURCES
         "issue_gh0179.c++"
         "issue_gh0182.c++"
         "issue_gh0380.c++"
+        "issue_gh0380_alias.c++"
         "issue_gh0450.c++"
         "issue_gh0485_sync_bytes_range.c++"
         "issue_gh0485_open_damaged_meta0.c++"
@@ -235,6 +236,11 @@ add_gtest_unit(t_issues-gc-defrag defrag-no-progress-gh0614 SUITE defrag_no_prog
 add_gtest_unit(t_issues-gc-defrag gc-list-walk-gh0619 SUITE gc_list_walk_gh0619 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree alldups-single-value-gh0688 SUITE alldups_single_value_gh0688 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-env-io nonwritemap-meta-torn-read-gh0710 SUITE nonwritemap_meta_torn_read_gh0710 LABELS "ut;ut.issues")
+# The exclusive+durable alias commit of the phase B of issue https://github.com/Mithril-mine/libmdbx/issues/380:
+# the body is _WIN32-gated (the byte-range-locks-vs-mapped-writes case) and compiles for POSIX, whose cells
+# carry the registration as a self-skipping unit (tests/AGENTS.md, "Coverage honesty" - covered by the win
+# cells; the alias commit itself is exercised by the gh0710/gh0882 units everywhere).
+add_gtest_unit(t_issues-env-io meta-alias-exclusive-commit-gh0380 SUITE meta_alias_exclusive_commit_gh0380 LABELS "ut;ut.issues")
 # The fault-injection unit of the meta commit undo paths (tail and head targets) of issue
 # https://github.com/Mithril-mine/libmdbx-devel/issues/882: drives the probe-bus through the testing
 # API and self-skips at runtime when the build has no probes (tests/AGENTS.md §8); the environment

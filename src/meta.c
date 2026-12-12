@@ -400,6 +400,18 @@ __cold int __must_check_result meta_override(MDBX_env *env, size_t target, txnid
     osal_fence_producer();
     rc = dxb_msync(env, target + 1, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
   } else {
+    /* KNOWN GAP (the follow-up candidate of the phase B of the issue
+     * https://github.com/Mithril-mine/libmdbx/issues/380, deliberately out of the approved scope):
+     * this one-shot pwrite copy is not ordered for a reader that watches the page through its own
+     * mapping (the fast-string stores may become visible out of address order), and meta_override()
+     * does not write through the read-write alias the commits use. The exposure is narrower than
+     * the commit's: meta_override() runs only while this process holds the lock-file exclusivity
+     * (the setup rollback/db-format upgrade, the recovery), which every lock-file-conforming
+     * process waits for - the only readers that can observe the page mid-copy are the lck-less
+     * ones, which bypass the lock file entirely and are a degraded mode by themselves. Walking the
+     * L6 shape here would mean splitting a whole page image through the alias with the identity
+     * protocol of a possibly zeroed txnid - a recovery-semantics decision that belongs to the
+     * owner, so the gap is documented instead of silently widened. */
     if (MDBX_ENABLE_PGOP_STAT)
       env->lck->pgops.wops.weak += 1;
     rc = osal_pwrite(env->fd4meta, page, env->ps, pgno2bytes(env, target));
