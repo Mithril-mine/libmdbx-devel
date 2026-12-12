@@ -154,11 +154,14 @@ bool testcase_nested::pop_txn(bool abort) {
       committed = true;
     else {
       should_continue = false;
-      if (err == MDBX_MAP_FULL && config.params.ignore_dbfull) {
-        err = mdbx_txn_abort(txn);
-        if (unlikely(err != MDBX_SUCCESS && err != MDBX_THREAD_MISMATCH && err != MDBX_BAD_TXN))
-          failure_perror("mdbx_txn_abort()", err);
-      } else
+      /* A failed commit has already ended the transaction: the nested child
+       * is freed by txn_nested_commit()'s nested_free(), the basal one is
+       * ended by txn_commit()'s txn_basal_end() with the writer lock
+       * released and the owner cleared - so the handle is not to be touched
+       * here. The old abort-after-commit was a use-after-free for the freed
+       * nested child
+       * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/875). */
+      if (err != MDBX_MAP_FULL || !config.params.ignore_dbfull)
         failure_perror("mdbx_txn_commit()", err);
     }
   }
