@@ -341,6 +341,19 @@ if(MDBX_PROBES)
     set_property(TEST stat-readers-lckless-gh0485 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
   endif()
+  if(NOT WIN32)
+    # futex-busy-ladders of https://github.com/Mithril-mine/libmdbx-devel/issues/733: the three-strike
+    # MDBX_BUSY ladders of the FUTEX locking flavor's acquisition, driven
+    # through the probe-bus (lck_futex_probe_err / lck_futex_wait_err) via
+    # probe-ctl.h++, whose declarations gate on the MDBX_PROBES compile
+    # definition. POSIX-only: the flavor exists on macOS 14.4+ alone (the
+    # units skip on the other flavors at runtime, MDBX_TST_FLAVOR_SKIP), and
+    # the fixture plants the dead holder's pid by fork().
+    add_ut(futex-busy-ladders-gh733 SOURCE "issue_gh0733_futex_busy.c++" LABELS "ut;ut.issues")
+    target_compile_definitions(t_futex-busy-ladders-gh733 PRIVATE MDBX_PROBES)
+    set_property(TEST futex-busy-ladders-gh733 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
+  endif()
   # t_issues-probes: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
   add_gtest_merged(t_issues-probes SOURCES
       "issue_gh0067.c++"
