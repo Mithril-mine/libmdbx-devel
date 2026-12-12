@@ -397,6 +397,12 @@ if(MDBX_PROBES)
   set_property(TEST reader-lock-failure-gh0332 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
   add_ut(remap-suspend-failure-gh0333 SOURCE "issue_gh0333.c++" LABELS "ut;ut.issues")
+  # The tolerated failed nested commit of the scenario harness
+  # (https://github.com/Mithril-mine/libmdbx-devel/issues/875): the pin
+  # injects MDBX_MAP_FULL into the first nested commit of the nested actor
+  # through the probe-bus file IPC, so it needs the sites compiled in.
+  add_ut(nested-commit-dbfull-gh0875 SOURCE "issue_gh0875.c++" LABELS "ut;ut.issues")
+  set_property(TEST nested-commit-dbfull-gh0875 APPEND PROPERTY ENVIRONMENT "MDBX_TEST_BIN=$<TARGET_FILE:mdbx_test>")
   set_property(TEST remap-suspend-failure-gh0333 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
   add_gtest_unit(t_issues-probes-defs mapsize-fail-remap-gh0334 SUITE mapsize_fail_remap_gh0334 LABELS "ut;ut.issues")
