@@ -51,8 +51,7 @@ uint64_t defrag_result(dfc_t *dfc, MDBX_defrag_result_t *out, uint64_t now_cache
 
 static bool defrag_gc_empty(const dfc_t *dfc) { return dfc->txn->dbs[FREE_DBI].items == 0; }
 
-static uint64_t defrag_notify(dfc_t *dfc) {
-  uint64_t now_cache = 0;
+static uint64_t defrag_notify(dfc_t *dfc, uint64_t now_cache) {
   if (dfc->user_callback) {
     MDBX_defrag_result_t progress;
     now_cache = defrag_result(dfc, &progress, now_cache);
@@ -78,10 +77,10 @@ static void defrag_stumble(dfc_t *dfc, const da_t *at, defrag_stumble_kind_t kin
          "[%u], because %s%" PRIi64 "%s.",
          dfc->cycle, dfc->cycle_pages_moved, dfc->cycle_pages_scheduled, at->key_or_pgno, at->npages, reason_prefix,
          reason_value, reason_suffix);
-  defrag_milestone(dfc);
+  defrag_milestone(dfc, 0);
 }
 
-void defrag_milestone(dfc_t *dfc) { defrag_notify(dfc); }
+void defrag_milestone(dfc_t *dfc, uint64_t now_cache) { defrag_notify(dfc, now_cache); }
 
 /* The walk has done what it can in this cycle and has met no obstacle: it goes on from here in the next cycle, after
  * the scheduled pages are moved and committed. */
@@ -89,17 +88,18 @@ static void defrag_wait_next_cycle(dfc_t *dfc, const char *reason_prefix, pgno_t
                                    const char *reason_suffix) {
   NOTICE("defragmentation cycle %u (moved %+i pages, %+i scheduled), %s%" PRIaPGNO "%s, continue on the next cycle",
          dfc->cycle, dfc->cycle_pages_moved, dfc->cycle_pages_scheduled, reason_prefix, reason_value, reason_suffix);
-  defrag_milestone(dfc);
+  defrag_milestone(dfc, 0);
   dfc->stumble_pgno = 0;
   dfc->stumble_span = 0;
   dfc->stumble_kind = defrag_stumble_obstacle;
 }
 
-static void defrag_progress(dfc_t *dfc, size_t progress_increment) {
-  uint64_t now_cache = (progress_increment && ((dfc->progress_counter += progress_increment) & dfc->notify_watchmask))
-                           ? 0
-                           : defrag_notify(dfc);
-
+/* The checks of the progress, by the state alone: no progress is counted and no
+ * notification is given - the walk's exit re-runs them where no checkpoint
+ * follows (https://github.com/Mithril-mine/libmdbx-devel/issues/697). The
+ * reached time limit is named however the walk ends: the check runs at the
+ * checkpoints and at the exit alike, over the reasons named before. */
+MDBX_INTERNAL void defrag_name_limits(dfc_t *dfc, uint64_t now_cache) {
   if (dfc->stopping_reasons < MDBX_defrag_discontinued && dfc->txn) {
     /* достижение цели "enough" сообщает об остановке, но с учётом минимального
      * времени, которое должно быть потрачено; заметим, что достижимость края
@@ -107,10 +107,19 @@ static void defrag_progress(dfc_t *dfc, size_t progress_increment) {
     if (dfc->defrag_enough >= dfc->txn->geo.first_unallocated &&
         (!dfc->wallclock_atleast || (now_cache = defrag_now(now_cache)) >= dfc->wallclock_atleast))
       dfc->stopping_reasons |= MDBX_defrag_enough_threshold;
-    /* лимит времени проверяется безусловно, независимо от достижимости целей */
-    if (dfc->wallclock_detent && (now_cache = defrag_now(now_cache)) >= dfc->wallclock_detent)
-      dfc->stopping_reasons |= MDBX_defrag_time_limit;
   }
+  /* лимит времени проверяется безусловно - независимо от достижимости целей и
+   * уже названных причин: названное прежде не затирается, а достигнутый лимит
+   * называется при любом исходе */
+  if (dfc->wallclock_detent && (now_cache = defrag_now(now_cache)) >= dfc->wallclock_detent)
+    dfc->stopping_reasons |= MDBX_defrag_time_limit;
+}
+
+static void defrag_progress(dfc_t *dfc, size_t progress_increment) {
+  uint64_t now_cache = (progress_increment && ((dfc->progress_counter += progress_increment) & dfc->notify_watchmask))
+                           ? 0
+                           : defrag_notify(dfc, 0);
+  defrag_name_limits(dfc, now_cache);
 }
 
 static bool defrag_should_continue(dfc_t *dfc, size_t progress_increment) {
@@ -906,7 +915,7 @@ int defrag_cycle(dfc_t *dfc) {
   if (unlikely(rc != MDBX_SUCCESS))
     return rc;
 
-  defrag_milestone(dfc);
+  defrag_milestone(dfc, 0);
   rc = txn_basal_update_tbl_roots(txn);
   if (unlikely(rc != MDBX_SUCCESS))
     return rc;
@@ -940,7 +949,7 @@ int defrag_cycle(dfc_t *dfc) {
   if (unlikely(rc != MDBX_SUCCESS))
     return rc;
 
-  defrag_milestone(dfc);
+  defrag_milestone(dfc, 0);
   uint64_t score = defrag_score(dfc, dfc->txn->geo.first_unallocated);
   VERBOSE("after-%s: %u => %u (%i), GC-score %" PRIu64, "GC-clean", dfc->before_defrag, dfc->txn->geo.first_unallocated,
           dfc->before_defrag - dfc->txn->geo.first_unallocated, score);
@@ -1032,12 +1041,12 @@ int defrag_cycle(dfc_t *dfc) {
     return MDBX_SUCCESS;
 
   if (!dfc->cycle) {
-    defrag_milestone(dfc);
+    defrag_milestone(dfc, 0);
     dfc->progress_counter = 0;
     dfc->cycle = 1;
   }
   dfc->cycle_preprogress = (pgno_t)dfc->progress_counter;
-  defrag_milestone(dfc);
+  defrag_milestone(dfc, 0);
   ASSERT(dfc->cycle_pages_scheduled == 0 && dfc->cycle_pages_moved == 0);
 
   /* После сортировки в начале массива dfc->arcs[] располагается некоторое количество пар целевая-родительская
@@ -1209,12 +1218,12 @@ int defrag_cycle(dfc_t *dfc) {
      *     только large/overflow-страницами.
      *  3. Для каждой large/overflow-странице пытаемся найти наиболее подходящую последовательность свободных страниц,
      *     а при отсутствии подготавливаем интервал свободных страниц для перемещения на следующем цикле. */
-    defrag_milestone(dfc);
+    defrag_milestone(dfc, 0);
     for (da_t *i = lp ? lp : begin;
          !defrag_discontinued(dfc) && i != end && dfc->largepage_amountleft &&
          pnl_size(dfc->txn->wr.repnl) > dfc->largepage_amountleft && i->key_or_pgno > dfc->remapped_edge &&
          i->key_or_pgno > MDBX_PNL_LEAST(dfc->txn->wr.repnl);
-         defrag_milestone(dfc), ++i) {
+         defrag_milestone(dfc, 0), ++i) {
       if (!i->mapped && i->npages > 1) {
         ASSERT(dfc->largepage_amountleft >= i->npages);
         if (i != lp) {
@@ -1254,7 +1263,7 @@ int defrag_cycle(dfc_t *dfc) {
   }
 
   score = defrag_score(dfc, dfc->defrag_edge);
-  defrag_milestone(dfc);
+  defrag_milestone(dfc, 0);
   VERBOSE("after-%s: %u => %u (%i), GC-score %" PRIu64, "tree-sift", dfc->before_defrag, dfc->defrag_edge,
           dfc->before_defrag - dfc->defrag_edge, score);
   if (dfc->lp_reserve) {
@@ -1282,7 +1291,7 @@ int defrag_cycle(dfc_t *dfc) {
     }
   }
 
-  defrag_milestone(dfc);
+  defrag_milestone(dfc, 0);
   if (rc != MDBX_SUCCESS) {
     txn->flags |= MDBX_TXN_ERROR;
     return rc;
@@ -1311,7 +1320,7 @@ int defrag_cycle(dfc_t *dfc) {
   }
 
   score = defrag_score(dfc, dfc->txn->geo.first_unallocated);
-  defrag_milestone(dfc);
+  defrag_milestone(dfc, 0);
   VERBOSE("after-%s: %u => %u (%i), GC-score %" PRIu64, "move-pages", dfc->before_defrag, txn->geo.first_unallocated,
           dfc->before_defrag - txn->geo.first_unallocated, score);
 

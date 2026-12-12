@@ -119,6 +119,9 @@ __cold int mdbx_env_defrag(MDBX_env *env, size_t defrag_atleast, size_t time_atl
     return LOG_IFERR(MDBX_EACCESS);
 
   dfc_t dfc;
+  /* The one clock read of the walk's exit, shared by the naming, the notification and the report; zero until the
+   * exit - the earlier-ending paths leave the report reading the clock itself. */
+  uint64_t now = 0;
   MDBX_txn *txn = env_owned_wrtxn(env);
   if (txn) {
     rc = check_txn_rw(txn, MDBX_TXN_BLOCKED);
@@ -264,11 +267,11 @@ __cold int mdbx_env_defrag(MDBX_env *env, size_t defrag_atleast, size_t time_atl
      * делает остановку по лимиту граничной между циклами и сохраняет
      * промежуточный результат через чекпоинт каждого цикла. */
     if (dfc.batch_adaptive && dfc.cycle != 0) {
-      const uint64_t now = osal_monotime();
-      const uint64_t cycle_spent = now - dfc.cycle_started_timestamp;
-      if (cycle_spent && dfc.wallclock_detent > now) {
+      const uint64_t checkpoint_now = osal_monotime();
+      const uint64_t cycle_spent = checkpoint_now - dfc.cycle_started_timestamp;
+      if (cycle_spent && dfc.wallclock_detent > checkpoint_now) {
         /* aim: a cycle takes about 1/8 of the remaining time budget */
-        const uint64_t remaining = dfc.wallclock_detent - now;
+        const uint64_t remaining = dfc.wallclock_detent - checkpoint_now;
         uint64_t target;
         if (cycle_spent > (remaining >> 3))
           target = dfc.move_batch_size >> 1;
@@ -339,16 +342,28 @@ __cold int mdbx_env_defrag(MDBX_env *env, size_t defrag_atleast, size_t time_atl
                    txn_shrink_allowed | (was_dirty ? MDBX_TXN_DIRTY : 0u);
   }
 
+  /* The walk's exit names what the spent time reports: the last cycle may cross the time limit after its last
+   * checkpoint - the structural bailout, the accepted residual, the laggard reader and an error alike - and the
+   * reached limit is named however the walk ends, over the reasons named before
+   * (https://github.com/Mithril-mine/libmdbx-devel/issues/697). The naming, the exit's notification and the report
+   * share the one clock read made here, after the final commit - the last operation that spends time, whose latency
+   * the naming must cover - and while the transaction is alive, so the `enough` arm sees the geometry the commit has
+   * advanced; the defrag_init bailout alone is exempt, for it names nothing and leaves the report its own clock read.
+   * The state-alone checks run once and give no notification of their own: the progress callback fires no more often
+   * than before. */
+  now = osal_monotime();
+  defrag_name_limits(&dfc, now);
+
   if (txn && txn->userctx == &dfc) {
     int err = txn_basal_end(txn, true);
     dfc.txn = txn = nullptr;
     rc = (err != MDBX_SUCCESS && !MDBX_IS_ERROR(rc)) ? err : rc;
   }
 
-  defrag_milestone(&dfc);
+  defrag_milestone(&dfc, now);
 
 bailout:
-  defrag_result(&dfc, result, 0);
+  defrag_result(&dfc, result, now);
   if (result)
     result->pages_moved = dfc.total_pages_moved;
 

@@ -43,6 +43,10 @@
  *  - the unconditional time limit (defrag-time-limit-unreachable-goal):
  *    the limit is evaluated regardless of the defrag_atleast goal
  *    reachability and stops an unreachable-goal run;
+ *  - the naming of the reached time limit (defrag-time-limit-named-at-
+ *    minimal-limit): with the minimal non-zero limit the verdict carries
+ *    the bit deterministically, whichever of the checkpoints or the walk's
+ *    exit crossed it - the invariant of the issue 697 verdict;
  *  - the adopted-txn mid-commit semantics documented in mdbx.h: the
  *    per-cycle checkpoint commits the caller's pending writes mid-transaction
  *    and detaches the caller's cursors (further use returns MDBX_EINVAL). */
@@ -220,6 +224,37 @@ TEST(defrag_contract, time_limit_stop_with_adaptive_batch) {
     EXPECT_TRUE(result.stopping_reasons & MDBX_defrag_time_limit)
         << "the reached time limit must be named, got " << result.stopping_reasons;
   }
+}
+
+TEST(defrag_contract, time_limit_named_at_minimal_limit) {
+  const env_files_guard guard({"defrag-contract-minimal-time.mdbx"});
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+    return;
+  }
+  const char *kDb = "defrag-contract-minimal-time.mdbx";
+  churn_fragment(kDb, "main");
+
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), false);
+
+  MDBX_defrag_result_t result;
+  std::memset(&result, 0, sizeof result);
+  /* the minimal non-zero limit, 1 dot16 (1/65536 s): the walk grinds the GC
+   * and writes pages of the fragmented database, which cannot complete
+   * within the minimal limit, so the verdict must carry the time-limit bit
+   * deterministically - named at a checkpoint of the first cycle or, as for
+   * the issue 697, after its last cycle, where only the walk's exit
+   * evaluates the spent time over the reasons named before. The crossing of
+   * the exit-to-report window cannot be pinned: the fsync of the final commit
+   * is the variable - the exit arm is covered structurally by the
+   * unconditional call at the walk's exit and by the adaptive-limit pin. */
+  const size_t kMinimalDot16 = 1;
+  const int rc = mdbx_env_defrag(env.handle(), 0, 0, 0, kMinimalDot16, 0, 4096, nullptr, nullptr, &result);
+  EXPECT_EQ(MDBX_RESULT_TRUE, rc) << "rc=" << rc << ", stopping_reasons=" << result.stopping_reasons;
+  EXPECT_NE(0u, result.stopping_reasons & MDBX_defrag_time_limit)
+      << "the minimal limit is reached by any work of the walk, stopping_reasons=" << result.stopping_reasons;
+  EXPECT_EQ(0u, result.stopping_reasons & MDBX_defrag_error);
 }
 
 TEST(defrag_contract, time_limit_stop_with_unreachable_goal) {
