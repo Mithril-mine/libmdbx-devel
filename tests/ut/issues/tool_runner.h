@@ -15,6 +15,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -71,6 +72,13 @@ inline std::string tool_path(const char *tool) {
   path += ".exe";
 #endif
   return path;
+}
+
+/* The binary of the test suite's driver (mdbx_test), overridable by the
+ * MDBX_TEST_EXE environment variable for out-of-tree runs. */
+inline std::string test_bin() {
+  const char *via_env = std::getenv("MDBX_TEST_EXE");
+  return (via_env && *via_env) ? std::string(via_env) : tool_path("mdbx_test");
 }
 
 /* Launch an external tool with an explicit argument vector, optionally

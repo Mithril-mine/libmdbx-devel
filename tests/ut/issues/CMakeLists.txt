@@ -490,6 +490,15 @@ if(MDBX_BUILD_TOOLS)
   add_gtest_unit(t_issues-tools load-flags-restore-gh0312 SUITE load_flags_restore_gh0312 LABELS "ut;ut.issues")
 endif()
 
+# The scenario-harness (tests/framework, the mdbx_test tool) behavior pin of
+# issue https://github.com/Mithril-mine/libmdbx-devel/issues/658: drives
+# mdbx_test itself as a child process and asserts the properties its
+# multi-actor scenarios must hold.
+add_ut(actor-prng-seed-gh0658 SOURCE "actor-prng-seed-gh0658.c++" LABELS "ut;ut.issues")
+# APPEND, never a replacement: the ENVIRONMENT chain of the registration
+# (the ASAN options, the scale, MDBX_TST_UNIT_NAME) must survive
+set_property(TEST actor-prng-seed-gh0658 APPEND PROPERTY ENVIRONMENT "MDBX_TEST_EXE=$<TARGET_FILE:mdbx_test>")
+
 # Scale the registered tests' TIMEOUTs by the platform/configuration factor
 # (see cmake/utils.cmake): the per-directory call keeps the issues' tests in
 # their own directory scope covered.

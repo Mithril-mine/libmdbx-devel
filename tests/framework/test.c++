@@ -321,8 +321,18 @@ int testcase::checkpoint() {
     need_speculum_assign = false;
     if (unlikely(MDBX_TST_IS_ERROR(err))) {
       speculum = std::move(speculum_committed_copy);
-      /* coverity[RESOURCE_LEAK] */
-      txn_guard.release();
+      /* Nothing is left to clean up: on a failed checkpoint the transaction
+       * was already ended inside mdbx_txn_checkpoint() - txn_basal_checkpoint()
+       * aborts it and releases the writer lock before returning the error - so
+       * the guard merely forgets the dead handle and the caller's restart
+       * begins a fresh one. An explicit mdbx_txn_abort() here would answer
+       * nothing but MDBX_BAD_TXN, for the owner of the finished transaction
+       * is already cleared (lck_txn_unlock). The full disposition, both the
+       * commit and the begin legs included, is the lemma
+       * `checkpoint-failure-aborts-transaction` of
+       * docs/engineering/libmdbx-invariants.md. */
+      /* @anchor: checkpoint-guard-forgets-dead-handle */
+      txn_guard.release(); /* coverity[RESOURCE_LEAK] */
     } else
       speculum_committed = std::move(speculum_copy);
   }
@@ -947,12 +957,30 @@ static bool execute_thunk(const actor_config *const_config, const mdbx_pid_t pid
       log_trace("<< wait4barrier");
     }
 
+    /* Turn the PRNG to the seed this actor carries in its config - the one
+     * configure_actor() derived from the space id before the config was
+     * stored (`@anchor:cases-per-space-seed-derive`) - at the actor's start,
+     * before any draw of its stream: the maker's salt is not formed at the
+     * actor's construction but later, in maker::setup() that a scenario
+     * calls from its own setup()/run(), and applying the seed here discards
+     * the parent's inherited state before the actor's own stream begins.
+     * Without this application the forked actors run whatever state the
+     * parent process had at the fork time - the carried seed is dead code,
+     * the PRNG log line names a state no actor runs and the same-params
+     * actors produce identical content, so a one-actor reconstruction of a
+     * multi-actor failure is not PRNG-compatible with it
+     * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/658). */
+    prng_seed(config.params.prng_seed);
     std::unique_ptr<testcase> test(registry::create_actor(config, pid));
     size_t iter = 0;
     do {
       if (iter) {
+        /* The repeat-salt offsets the state the carried seed put the stream
+         * to - prng_salt() adds a bleach32-weighted value and reseeds
+         * nothing - so the line below names the seed and the salt whose
+         * combination is the state this iteration runs from. */
         prng_salt(unsigned(iter));
-        log_verbose("turn PRNG to %u", config.params.prng_seed);
+        log_verbose("PRNG stream: seed %u, repeat-salt %u", config.params.prng_seed, unsigned(iter));
       }
       iter++;
       if (!test->setup()) {
