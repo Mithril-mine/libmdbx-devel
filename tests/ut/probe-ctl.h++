@@ -24,6 +24,8 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <cstdio>
+#include <cstring>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -58,6 +60,35 @@ struct faults_guard {
     }
   }
 };
+
+/// \brief Zeroes the site's seen/hits counters: the residue of an earlier
+/// unit of the same process must not leak into this one's hits assertion.
+/// A failed request fails the test.
+inline void reset_counters(const char *site) {
+  char reply[64];
+  const std::string request = "reset " + std::string(site);
+  EXPECT_EQ(0, mdbx_probe_ctl(request.c_str(), reply, sizeof reply)) << request << ": " << reply;
+}
+
+/// \brief The number of the site's hits - its evaluations while an armed rule
+/// (a fault code, or an armed rule with no code) was in force; the suppressed
+/// evaluations of a disarmed site do not count. The request queries the exact
+/// tag; a site that has never run reports 0. A failed request fails the test
+/// and reports 0.
+inline size_t probe_hits(const char *site) {
+  char reply[512];
+  const std::string request = "query " + std::string(site);
+  EXPECT_EQ(0, mdbx_probe_ctl(request.c_str(), reply, sizeof reply)) << request << ": " << reply;
+  const char *line = strstr(reply, "\nsite ");
+  if (!line)
+    return 0 /* the site has not run (or its record is gone) */;
+  /* The query reply's line is "site <name> <kind> <armed> <seen> <hits>
+   * <suppressed> <value> <file>:<line>": the hits are its fifth field. */
+  size_t hits = 0;
+  if (sscanf(line + 1, "site %*s %*u %*u %*u %zu", &hits) != 1)
+    ADD_FAILURE() << request << ": unparseable reply: " << reply;
+  return hits;
+}
 
 } // namespace mdbx_tst
 #endif /* MDBX_PROBES */

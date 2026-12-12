@@ -458,7 +458,13 @@ __cold static int lck_futex_acquire(MDBX_env *env, osal_ipclock_t *ipc, const ui
        * process at fork(), held by a thread that does not exist in the child
        * - it is waited for as held, like an inherited mutex of the other
        * flavors. */
-      const int alive = shared ? lck_livepid_check(env, (uint32_t)owner) : MDBX_RESULT_TRUE;
+      int alive = shared ? lck_livepid_check(env, (uint32_t)owner) : MDBX_RESULT_TRUE;
+      /* The probe's fault-injection site (the probe-bus, dev builds only): a
+       * test arms a chosen error here, for the three-strikes MDBX_BUSY ladder
+       * below to be covered - no test can fail the F_GETLK of the liveness
+       * byte from the outside
+       * (https://github.com/Mithril-mine/libmdbx-devel/issues/733). */
+      MPROBE_FAULT(lck_futex_probe_err, alive);
       /* A free answer restarts the schedule's interval from the base, so the
        * confirmation is prompt; a held one leaves it as it is, and the next
        * probe of the unchanged generation goes away after it. */
@@ -538,7 +544,13 @@ __cold static int lck_futex_acquire(MDBX_env *env, osal_ipclock_t *ipc, const ui
       if (!atomic_cas64(&ipc->owner, owner, waited))
         continue /* the word has changed: re-read it, no sleep */;
     }
-    const int wrc = osal_futex_wait(&ipc->owner.weak, waited, wait_ns, shared);
+    int wrc = osal_futex_wait(&ipc->owner.weak, waited, wait_ns, shared);
+    /* The wait primitive's fault-injection site (the probe-bus, dev builds
+     * only): a test arms a chosen error here, for the three-strikes ladder
+     * below to be covered - no test can fail the wait-on-address primitive
+     * from the outside
+     * (https://github.com/Mithril-mine/libmdbx-devel/issues/733). */
+    MPROBE_FAULT(lck_futex_wait_err, wrc);
     if (likely(wrc == MDBX_SUCCESS || wrc == ETIMEDOUT || wrc == EINTR)) {
       /* The wait is over - woken, timed out, interrupted by a signal, or
        * spurious - and the loop re-reads the word: a signal must not make the
