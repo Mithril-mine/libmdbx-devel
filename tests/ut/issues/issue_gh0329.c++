@@ -18,6 +18,7 @@
 /* The watchdogs below scale their budgets under Valgrind through the shared
  * mdbx_tst_scaled_wait_seconds() and mdbx_tst_running_on_valgrind() (test-env.h++). */
 #include "../../support/check.h++"
+#include "../../support/exit-code.h++"
 #include "../test-env.h++"
 
 #include <atomic>
@@ -164,19 +165,10 @@ int child_step(mode m, mdbx::env_managed &db) {
  * tens of seconds there under a loaded machine. Returns true and its wait
  * status when it exits, or kills it and returns false when it hangs. */
 bool child_exits(pid_t pid, int &status) {
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_running_on_valgrind() ? 15 * 42 : 15);
-  while (std::chrono::steady_clock::now() < deadline) {
-    const pid_t got = waitpid(pid, &status, WNOHANG);
-    if (got == pid)
-      return true;
-    if (got < 0 && errno != EINTR)
-      break;
-    usleep(1000);
-  }
+  if (mdbx_tst::waited_status_within(pid, &status, mdbx_tst_running_on_valgrind() ? 15 * 42 : 15))
+    return true;
   kill(pid, SIGKILL);
-  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-  }
+  mdbx_tst::waited_status(pid, &status);
   return false;
 }
 
@@ -364,8 +356,8 @@ int join_scenario() {
     if (pid == 0)
       _exit(0);
     int status = -1;
-    while (pid > 0 && waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-    }
+    if (pid > 0)
+      mdbx_tst::waited_status(pid, &status);
     forked_status.store(status);
   });
   logger_armed.store(true);

@@ -16,6 +16,7 @@
 
 #include <gtest/gtest.h>
 
+#include "../../support/fd-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
@@ -99,10 +100,10 @@ static bool wait_ready(const int fd, const unsigned timeout_ms) {
       std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms * mdbx_tst_scaled_wait_seconds(1));
   char c = 0;
   while (std::chrono::steady_clock::now() < deadline) {
-    ssize_t n = read(fd, &c, 1);
+    const ssize_t n = mdbx_tst::xread(fd, &c, 1);
     if (n == 1)
       return true;
-    if (n < 0 && errno != EINTR)
+    if (n < 0)
       return false;
   }
   return false;

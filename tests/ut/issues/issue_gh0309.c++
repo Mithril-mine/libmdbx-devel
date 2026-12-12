@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/fd-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
@@ -93,9 +94,8 @@ TEST(compact_copy_pipe_gh0309, compacting_copy_to_pipe_keeps_all_records) {
   std::thread drainer([&image, fd = pipefd[0]] {
     char buf[65536];
     ssize_t n;
-    while ((n = read(fd, buf, sizeof(buf))) > 0 || (n < 0 && errno == EINTR))
-      if (n > 0)
-        image.append(buf, size_t(n));
+    while ((n = mdbx_tst::xread(fd, buf, sizeof(buf))) > 0)
+      image.append(buf, size_t(n));
   });
   const int copy_rc = mdbx_env_copy2fd(env.handle(), pipefd[1], MDBX_CP_COMPACT);
   close(pipefd[1]);

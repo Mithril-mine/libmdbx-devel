@@ -41,8 +41,10 @@
 - `tests/support/exit-code.h++` — the `waited_exit_code()` helper of a test
   that forks a child (POSIX only): the child's `_exit()` code, or -1 on a wait
   error or an abnormal termination; `mdbx_tst::waited_status()` for a test
-  that asks how the child died; and `mdbx_tst::child_guard`, which kills and
-  reaps the child on an exit path that did not wait for it.
+  that asks how the child died; `mdbx_tst::waited_status_within()`, the
+  budgeted form of the same wait for a watchdog that kills a hung child; and
+  `mdbx_tst::child_guard`, which kills and reaps the child on an exit path
+  that did not wait for it.
 - `tests/support/reaped-pid.h++` — the `mdbx_tst::reaped_foreign_pid()`
   helper of a test that plants a dead holder's word (POSIX only): a reaped
   child that has never opened the database, whose pid no liveness byte
@@ -50,8 +52,9 @@
   child when the fork follows an open.
 - `tests/support/fd-guard.h++` — the `mdbx_tst::fd_guard` and
   `mdbx_tst::pipes_guard<N>` RAII owners of a test's own descriptor and
-  pipes, and the `mdbx_tst::xwrite()`/`mdbx_tst::xread()` I/O through them,
-  restarted on EINTR (POSIX only).
+  pipes, and the `mdbx_tst::xwrite()`/`mdbx_tst::xread()` I/O through them
+  and `mdbx_tst::xdup2()`, the child-side rewiring, all restarted on EINTR
+  (POSIX only).
 - [`tests/support/mapping-layout.h++`](support/mapping-layout.h++) —
   `dump_mapping_layout()`: the regions of a mapping's neighborhood
   (the Windows-only body, with each `MEM_MAPPED` region's backing-file

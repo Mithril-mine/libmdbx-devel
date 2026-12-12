@@ -33,6 +33,7 @@
 
 #include "../../support/check.h++"
 #include "../../support/env-guard.h++"
+#include "../../support/exit-code.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 #include "mdbx.h++"
@@ -198,8 +199,7 @@ int two_threads_scenario() {
    * the two mechanisms are one scheme. The stall limit stays unscaled: it
    * is diagnostics-only and must fire early on a slow runner too. */
   /* The stall limit stays diagnostics-only: it must fire early on a slow
-   * runner too, so it keeps its native budget (the pre-scaled
-   * bounded_child_wait() applies the Valgrind factor on its own). */
+   * runner too, so it keeps its native budget. */
   const int stall_limit = mdbx_tst_running_on_valgrind() ? 5 * 42 : 5;
   const int total_limit = mdbx_tst_scaled_wait_seconds(60);
   int last0 = -1, last1 = -1, stalled = 0;
@@ -236,23 +236,6 @@ int two_threads_scenario() {
   a.join();
   b.join();
   _exit(0);
-}
-
-/* Waits up to the given seconds for the child, scaled under Valgrind in line
- * with the ctest timeouts' scaling. Returns true and its wait status when it
- * exits, or false when it hangs (the caller kills it). */
-bool bounded_child_wait(pid_t pid, int &status, unsigned seconds) {
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_running_on_valgrind() ? seconds * 42 : seconds);
-  while (std::chrono::steady_clock::now() < deadline) {
-    const pid_t got = waitpid(pid, &status, WNOHANG);
-    if (got == pid)
-      return true;
-    if (got < 0 && errno != EINTR)
-      break;
-    usleep(1000);
-  }
-  return false;
 }
 
 } // namespace
@@ -344,13 +327,13 @@ TEST(env_open_contention_gh0317, two_threads_open_close_progress) {
     _exit(two_threads_scenario());
   int status = 0;
   /* The watchdog must outlive the scenario's own scaled budget (60 s), the
-   * same MDBX_TEST_TIMEOUT_SCALE factor applies (see the scenario above);
-   * bounded_child_wait() adds the Valgrind factor on its own. */
-  if (!bounded_child_wait(pid, status, 75u * mdbx_tst_timeout_scale())) {
+   * same MDBX_TEST_TIMEOUT_SCALE factor applies (see the scenario above),
+   * and the Valgrind factor rides on mdbx_tst_scaled_wait_seconds() like
+   * everywhere else. */
+  if (!mdbx_tst::waited_status_within(pid, &status, mdbx_tst_scaled_wait_seconds(75))) {
     dump_threads_state(pid, "the child hung, sampled before kill");
     ::kill(pid, SIGKILL);
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-    }
+    mdbx_tst::waited_status(pid, &status);
     FAIL() << "deadlock: the scenario made no progress within the watchdog budget";
   }
   EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0)
