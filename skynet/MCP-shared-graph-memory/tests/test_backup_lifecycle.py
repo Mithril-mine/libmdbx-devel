@@ -34,6 +34,11 @@ def _files(store, prefix=""):
 
 
 def test_lifeline_created_on_open(tmp_path):
+    if os.name == "nt":
+        # lifeline/nlink — POSIX-механизм: mdbx_env_get_fd на Windows
+        # возвращает HANDLE (os.fstat на нём невозможен, WinError 6),
+        # _protect_lifeline/_check_deleted там — no-op.
+        pytest.skip("lifeline/nlink-механизм — только не-Windows")
     db = str(tmp_path / "t.mdbx")
     with Store(db, _skip_sync_thread=True) as s:
         fi = s.fileinfo()
@@ -66,6 +71,12 @@ def test_backup_pin_compact_snapshot(tmp_path):
 
 
 def test_auto_backup_timer_and_state(tmp_path, monkeypatch):
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "1")
     db = str(tmp_path / "t.mdbx")
@@ -85,6 +96,12 @@ def test_auto_backup_timer_and_state(tmp_path, monkeypatch):
 
 
 def test_prompt_backup_pending_and_approve(tmp_path, monkeypatch):
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_PROMPT_BACKUP_SECONDS", "1")
     db = str(tmp_path / "t.mdbx")
     with Store(db, _skip_sync_thread=True) as s:
@@ -100,6 +117,12 @@ def test_prompt_backup_pending_and_approve(tmp_path, monkeypatch):
 
 
 def test_prompt_backup_skip(tmp_path, monkeypatch):
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_PROMPT_BACKUP_SECONDS", "1")
     db = str(tmp_path / "t.mdbx")
     with Store(db, _skip_sync_thread=True) as s:
@@ -181,6 +204,12 @@ def test_commit_latency_collected(tmp_path):
 
 
 def test_mcp_new_tools_and_prompt_notice(store, tmp_path, monkeypatch):
+    if os.name == "nt":
+        # db_fileinfo -> Env.file_stat(): os.fstat от mdbx_env_get_fd
+        # на Windows (там fd — HANDLE) невозможен (WinError 6). Тест
+        # пропускается целиком: расщеплять ради одной POSIX-ноги —
+        # переделка.
+        pytest.skip("db_fileinfo/nlink — только не-Windows")
     monkeypatch.setattr(store, "prompt_backup_seconds", 1)
     store.backup_pending = True  # имитация сработавшего PROMPT-таймера
     serv = McpServer(store)
@@ -255,7 +284,7 @@ def test_server_startup_wants_recovery(tmp_path):
             "s.vocab_add('practice', 'durability-aa')\n"
             "s.safe_store('fact:practice:durability-aa', 'fact', 'x', 0.5)\n"
             "open(sys.argv[2], 'w').close()\n"  # READY: коммит сделан
-            "time.sleep(30)\n" % mod)
+            "time.sleep(30)\n" % mod, encoding="utf-8")
         proc = subprocess.Popen([sys.executable, str(writer), db, ready],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
@@ -339,6 +368,12 @@ def test_readonly_open_does_not_create_backup_dir(tmp_path, monkeypatch):
 
 def test_auto_backup_skipped_when_db_unchanged(tmp_path, monkeypatch):
     """Авто-бэкап не создаётся, если txnid не вырос (нет изменений)."""
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "1")
     db = str(tmp_path / "t.mdbx")
@@ -424,6 +459,12 @@ def test_auto_skip_flag_persistent_cleared_on_success(tmp_path, monkeypatch):
     Флаг виден всем процессам роя (state-файл, не память) и переживает
     рестарт; снимается успешным auto-бэкапом после освобождения места.
     """
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "1")
     db = str(tmp_path / "t.mdbx")
@@ -461,6 +502,12 @@ def test_auto_skip_flag_set_on_toctou_failure(tmp_path, monkeypatch):
     одноразовый in-memory notice, и backup_status другого агента показывал
     auto_skipped_limit=False, хотя авто-бэкапы фактически блокируются.
     """
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "1")
     db = str(tmp_path / "t.mdbx")
@@ -507,6 +554,12 @@ def test_auto_skip_flag_cleared_on_manual_free(tmp_path, monkeypatch):
     обязан снять флаг, когда размер каталога снова под лимитом, иначе рой
     навсегда остался бы с «auto блокирован» без штатного пути разблокировки.
     """
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "1")
     db = str(tmp_path / "t.mdbx")
@@ -607,6 +660,12 @@ def test_auto_skip_flag_not_set_on_nonlimit_failure(tmp_path, monkeypatch):
     (диск/права) при СВОБОДНОМ каталоге — флаг остаться не должен, иначе рой
     ложно увидит «auto блокирован лимитом».
     """
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "1")
     db = str(tmp_path / "t.mdbx")
@@ -639,6 +698,12 @@ def test_auto_skip_flag_not_set_on_nonlimit_overfull(tmp_path, monkeypatch):
     лимитом», и после исправления первопричины auto не возобновлялся.
     Теперь флаг требует контрактный INVALID из backup() И переполнение.
     """
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "1")
     db = str(tmp_path / "t.mdbx")
@@ -848,6 +913,12 @@ def test_auto_timer_not_advanced_on_nonlimit_failure(tmp_path, monkeypatch):
     интервал, а применяет ЭКСПОНЕНЦИАЛЬНЫЙ backoff (следующий такт всё равно
     попробует, но реже — last_auto отодвигается на interval*2^count).
     """
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "1")
     db = str(tmp_path / "t.mdbx")
@@ -1007,6 +1078,12 @@ def test_auto_resumes_after_manual_free_and_cleanup(tmp_path, monkeypatch):
     """F5.4c/M8: сквозной цикл — переполнение → флаг → rm → cleanup → auto
     возобновляется (новый auto-* создаётся на следующем такте).
     """
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "1")
     db = str(tmp_path / "t.mdbx")
@@ -1066,6 +1143,12 @@ def test_auto_backoff_exponential_on_nonlimit_failure(tmp_path, monkeypatch):
     Иначе 20 агентов при ENOSPC повторяли бы дорогой снапшот каждый
     before_call (writer contention amplification).
     """
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "10")
     db = str(tmp_path / "t.mdbx")
@@ -1115,15 +1198,23 @@ def test_file_lock_degradation_warns(tmp_path, monkeypatch):
         def _throw(*_a, **_kw):
             raise OSError(95, "Operation not supported")
 
-        monkeypatch.setattr("fcntl.flock", _throw)
-        monkeypatch.setattr("fcntl.LOCK_EX", 1)
-        monkeypatch.setattr("fcntl.LOCK_UN", 4)
+        if os.name == "nt":
+            # Windows-нога того же механизма (_file_lock, ветка os.name
+            # == "nt"): msvcrt.locking вместо flock; путь деградации
+            # (except OSError -> warnings.warn) общий для обеих ног.
+            monkeypatch.setattr("msvcrt.locking", _throw)
+        else:
+            monkeypatch.setattr("fcntl.flock", _throw)
+            monkeypatch.setattr("fcntl.LOCK_EX", 1)
+            monkeypatch.setattr("fcntl.LOCK_UN", 4)
         with _file_lock(state):
             pass
     assert any("state lock недоступен" in str(x.message) for x in w), \
         "деградация должна быть заметной (warnings.warn)"
 
 
+@pytest.mark.skipif(not hasattr(os, "fork"),
+                    reason="os.fork() отсутствует на Windows")
 def test_state_merge_two_processes(tmp_path, monkeypatch):
     """Ревью https://github.com/Mithril-mine/libmdbx-devel/pull/175: merge-семантика state-файла ДВА процесса.
 
@@ -1180,6 +1271,12 @@ def test_auto_failure_count_lost_update_under_lock(tmp_path, monkeypatch):
     Раньше read был вне лока: оба процесса видели count=3 и писали 4 вместо 5.
     Теперь весь read-modify-write под локом — последовательные процессы.
     """
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "10")
     db = str(tmp_path / "t.mdbx")
@@ -1203,6 +1300,12 @@ def test_auto_failure_count_lost_update_under_lock(tmp_path, monkeypatch):
 def test_auto_skip_flag_visible_during_backoff_window(tmp_path, monkeypatch):
     """Ревью Q5: флаг auto_skipped_limit виден в окне backoff (каталог
     переполнился, пока last_auto в будущем), не ждёт конца backoff."""
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     import time as _t
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "60")
@@ -1224,6 +1327,12 @@ def test_auto_backoff_ceiling_32x(tmp_path, monkeypatch):
     """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r3 T4: потолок backoff 32x — после 5+ неудач last_auto
     отодвигается на interval*32 (не 64x/128x).
     """
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "1")
     db = str(tmp_path / "t.mdbx")
@@ -1280,6 +1389,12 @@ def test_next_auto_correct_during_backoff(tmp_path, monkeypatch):
     при backoff). last_auto в backoff = now + interval*2^count, а гейт
     допускает попытку при now >= last_auto + interval — реальный момент
     попытки = last_auto + interval (R1 был регрессией: занижал на interval)."""
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     import time as _t
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "10")
@@ -1320,6 +1435,11 @@ def test_file_lock_different_paths_independent(tmp_path):
     per-thread dict по path — p2 должен реально flock'нуться (не reentrant
     для p1), оба освобождаются.
     """
+    if os.name == "nt":
+        # проба физического лока через fcntl.flock — контракт POSIX;
+        # Windows-нога (msvcrt.locking LK_NBLCK на втором handle того же
+        # процесса) требует отдельной верификации семантики конфликтов.
+        pytest.skip("fcntl.flock-проба физического лока — только POSIX")
     import fcntl
     from mcp.store import _file_lock
     p1 = str(tmp_path / "l1")
@@ -1350,6 +1470,11 @@ def test_auto_lock_released_during_backup(tmp_path, monkeypatch):
     Q6 держал лок на весь AUTO-блок включая backup() — before_call
     блокировал рой на время копии. Claim/reserve: копия вне лока.
     """
+    if os.name == "nt":
+        # проба освобождения лока через fcntl.flock — контракт POSIX;
+        # Windows-нога (msvcrt.locking LK_NBLCK) требует отдельной
+        # верификации семантики конфликтов handle-локов.
+        pytest.skip("fcntl.flock-проба освобождения лока — только POSIX")
     import fcntl
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "1")
@@ -1384,6 +1509,12 @@ def test_auto_lock_released_during_backup(tmp_path, monkeypatch):
 def test_auto_claim_prevents_duplicate(tmp_path, monkeypatch):
     """Ревью <https://github.com/Mithril-mine/libmdbx-devel/pull/175>-r5 Б3(b): claim (last_auto=now) атомарно закрывает гейт —
     следующий агент, увидев свежий last_auto, НЕ делает вторую копию."""
+    if os.name == "nt":
+        # Таймеры бэкапов модуль на Windows отключает сознательно
+        # (guard os.name == "nt" в Store.maybe_run_auto_backup):
+        # фиксируемое тестом поведение таймера/флагов state-файла
+        # на этой ноге отсутствует.
+        pytest.skip("AUTO/PROMPT-таймеры бэкапов — только не-Windows")
     import time as _t
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_BACKUP_DIR", str(tmp_path / "bk"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS", "1")

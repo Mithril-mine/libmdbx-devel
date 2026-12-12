@@ -21,11 +21,13 @@ if(Python3_FOUND AND MDBX_CAN_RUN_HOST_TESTS)
                        FIXTURES_SETUP mcp_fixture
                        LABELS "mcp-shared-graph-memory")
 
-  # The actual module test-suite.
+  # The actual module test-suite. -rs: the short summary lists every skip
+  # with its reason - under the ini's bare `-q` the skips (and the platform
+  # gates' causes) are invisible in the CI log.
   add_test(NAME mcp_pytest
            COMMAND ${CMAKE_COMMAND} -E env
                    PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
-                   ${Python3_EXECUTABLE} -m pytest
+                   ${Python3_EXECUTABLE} -m pytest -rs
                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/)
   set_tests_properties(mcp_pytest PROPERTIES
                        FIXTURES_REQUIRED mcp_fixture

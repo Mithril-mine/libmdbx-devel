@@ -15,7 +15,8 @@ FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 
 
 def _tmp_file(content):
-    tmp = tempfile.NamedTemporaryFile("w", suffix=".c", delete=False)
+    tmp = tempfile.NamedTemporaryFile("w", suffix=".c", delete=False,
+                                      encoding="utf-8")
     tmp.write(content)
     tmp.close()
     return tmp.name
@@ -113,7 +114,7 @@ def test_classify_all_by_regions():
 def test_scan_regions_fixture_islands():
     """Сканер на реальной фикстуре регионов: острова внутри неактивных веток."""
     fixture = os.path.join(FIXTURES, "scan_regions_fixture.h")
-    with open(fixture) as f:
+    with open(fixture, encoding="utf-8") as f:
         from scan_regions import RegionBuilder
         RegionBuilder(fixture).parse(f.read().splitlines())
     rel = os.path.relpath(fixture, REPO_ROOT)

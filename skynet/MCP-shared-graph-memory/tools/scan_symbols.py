@@ -729,7 +729,7 @@ def select_test_tus(domain="ut") -> list:
     cc_path = os.path.join(REPO_ROOT, "_build-scan", "compile_commands.json")
     base_defs, base_includes = [], []
     if os.path.exists(cc_path):
-        with open(cc_path) as f:
+        with open(cc_path, encoding="utf-8") as f:
             cc = json.load(f)
         model = next((e for e in cc if e["file"].endswith("mdbx.c++")), None)
         if model:
@@ -1072,7 +1072,7 @@ def main():
     if args.merge:
         scans = []
         for path in args.merge:
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 art = json.load(f)
             scans.append({"config": art["config"], "symbols": art["symbols"],
                           "edges": art["edges"]})
@@ -1108,13 +1108,13 @@ def main():
                              % artifact.get("config", "merged"))
             raise SystemExit(1)
         os.makedirs(os.path.dirname(args.out), exist_ok=True)
-        with open(args.out, "w") as f:
+        with open(args.out, "w", encoding="utf-8") as f:
             json.dump(artifact, f, ensure_ascii=False, indent=1)
         print(json.dumps(artifact["counts"], indent=1))
         print("written:", args.out)
         return
 
-    with open(args.cc) as fh:
+    with open(args.cc, encoding="utf-8") as fh:
         cc = json.load(fh)
     tus = select_tus(cc)
     if args.tests:
@@ -1126,7 +1126,7 @@ def main():
         lib_artifact = None
         lib_path = os.path.join(TOOLS_DIR, "artifacts", "codegraph.json")
         if os.path.exists(lib_path):
-            with open(lib_path) as f:
+            with open(lib_path, encoding="utf-8") as f:
                 lib_artifact = json.load(f)
         extra = (lib_artifact or {}).get("symbols")
     else:
@@ -1169,7 +1169,7 @@ def main():
                          % artifact["config"])
         raise SystemExit(1)
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
-    with open(args.out, "w") as f:
+    with open(args.out, "w", encoding="utf-8") as f:
         json.dump(artifact, f, ensure_ascii=False, indent=1)
     print(json.dumps(artifact["counts"], indent=1))
     print("written:", args.out)

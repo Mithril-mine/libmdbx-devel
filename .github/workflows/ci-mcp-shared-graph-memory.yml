@@ -70,4 +70,12 @@ jobs:
           -DPython3_EXECUTABLE="$PYEXE"
     - name: test
       shell: bash
-      run: ctest --test-dir @ci-mcp-shared-graph-memory -L mcp-shared-graph-memory --output-on-failure
+      # -C Release is required by the Windows leg: its Visual Studio generator
+      # is multi-config, and in a multi-config build tree CTestTestfile.cmake
+      # guards every add_test with if(CTEST_CONFIGURATION_TYPE MATCHES ...),
+      # so without an explicit -C the selection is empty while ctest stays
+      # silent and exits 0 ("No tests were found!!!"). For the single-config
+      # legs -C Release matches the configure step's -DCMAKE_BUILD_TYPE=Release
+      # and selects the same suite. --no-tests=error turns that silence into
+      # a failure: an empty selection fails the job instead of passing it.
+      run: ctest --test-dir @ci-mcp-shared-graph-memory -C Release -L mcp-shared-graph-memory --output-on-failure --no-tests=error

@@ -117,7 +117,7 @@ def _writer_script(dir=None):
     import tempfile
     d = str(dir) if dir is not None else tempfile.mkdtemp(prefix="persist-writer-")
     path = os.path.join(d, "writer.py")
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(WRITER_TEMPLATE.format(moddir=MODULE_DIR))
     return path
 
@@ -181,6 +181,17 @@ def _verify(db_path, expected):
 @pytest.mark.parametrize("mode", ["close", "sigterm", "kill9"])
 def test_store_persistence_matrix(tmp_path, sync_mode, mode):
     """A2 (Store): режимы sync × способы завершения."""
+    if mode == "kill9" and os.name == "nt":
+        pytest.skip("POSIX SIGKILL")
+    if mode == "sigterm" and os.name == "nt":
+        # На Windows send_signal(SIGTERM) -> os.kill -> TerminateProcess:
+        # процесс убивается безусловно (консольным событием доставляются
+        # только CTRL_C_EVENT/CTRL_BREAK_EVENT), graceful-обработчик
+        # _on_term в writer-е не вызывается — flush/close не происходит,
+        # исход ноги = kill9 (меты unsteady, RO-открытие даёт
+        # WANNA_RECOVERY). Контракт ноги — graceful SIGTERM-close,
+        # он на Windows недостижим.
+        pytest.skip("SIGTERM на Windows — TerminateProcess, не graceful")
     db = str(tmp_path / "t.mdbx")
     proc = subprocess.Popen(
         [sys.executable, _writer_script(tmp_path), db, sync_mode, "0",
@@ -226,6 +237,8 @@ def test_store_persistence_matrix(tmp_path, sync_mode, mode):
 
 def test_store_persistence_flush_each(tmp_path):
     """A2: safe_nosync + flush после КАЖДОЙ записи переживает SIGKILL."""
+    if os.name == "nt":
+        pytest.skip("POSIX SIGKILL")
     db = str(tmp_path / "t.mdbx")
     proc = subprocess.Popen(
         [sys.executable, _writer_script(tmp_path), db, "safe_nosync", "1",
@@ -271,6 +284,8 @@ def test_kill9_nosync_readonly_wants_recovery(tmp_path):
     ОС-флаша (меты успели лечь steady целиком) поглощается bounded-retry:
     до 4 попыток на свежих БД.
     """
+    if os.name == "nt":
+        pytest.skip("POSIX SIGKILL")
     db = None
     for attempt in range(4):
         db = str(tmp_path / ("t%d.mdbx" % attempt))
@@ -330,6 +345,17 @@ def test_kill9_nosync_readonly_wants_recovery(tmp_path):
 
 def test_server_main_sigterm_flushes(tmp_path):
     """A3: MCP-сервер (main) по SIGTERM делает close -> force sync."""
+    if os.name == "nt":
+        # Тот же механизм, что в матрице выше: send_signal(SIGTERM) на
+        # Windows -> os.kill -> TerminateProcess — graceful close сервера
+        # не происходит. Пропуск вскрывает вакуум: тест проходит здесь
+        # лишь потому, что единственная запись закоммичена внешним
+        # Store(db).close() ДО старта сервера, а проверка требует только
+        # «БД читается» — контракт «SIGTERM -> close -> flush» не
+        # проверяется вовсе; честная Windows-нога потребовала бы
+        # обработчика CTRL_BREAK в самом сервере — новая семантика модуля.
+        pytest.skip("SIGTERM на Windows — TerminateProcess, контракт "
+                    "недостижим")
     # запускаем реальный сервер в подпроцессе со stdin pipe (loop ждёт строк)
     import subprocess as sp
     env = dict(os.environ)
@@ -349,7 +375,7 @@ def test_server_main_sigterm_flushes(tmp_path):
         main([])
         """.format(moddir=MODULE_DIR, db=db))
     spath = tmp_path / "server_script.py"
-    spath.write_text(script)
+    spath.write_text(script, encoding="utf-8")
     p = sp.Popen([sys.executable, str(spath)],
                  stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE)
     try:

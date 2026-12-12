@@ -17,7 +17,7 @@ TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def _run(json_doc, root="", extra=None):
     p = os.path.join(TOOLS, "llvm_cov_to_lcov.py")
     src = "/tmp/llvmcov_test.json" if os.path.exists("/tmp") else "llvmcov_test.json"
-    with open(src, "w") as fh:
+    with open(src, "w", encoding="utf-8") as fh:
         json.dump(json_doc, fh)
     r = subprocess.run([sys.executable, p, "--json", src, "--root", root]
                        + (extra or []),

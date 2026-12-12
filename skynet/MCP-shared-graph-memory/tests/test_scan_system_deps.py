@@ -36,13 +36,13 @@ def _scan_headers(headers, config="linux", tmpdir=None):
     args = ["--mode", "scan-headers", "--config", config, "--out", out]
     # headers_list: построчный список — собираем одноразовый файл
     lst = os.path.join(tmpdir, "headers.txt")
-    with open(lst, "w") as f:
+    with open(lst, "w", encoding="utf-8") as f:
         f.write("\n".join(headers))
     args += ["--headers-list", lst, "--limit-headers", "0"]
     r = subprocess.run([sys.executable, os.path.join(TOOLS, "scan_system_deps.py"),
                         *args], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr[:800]
-    with open(out) as f:
+    with open(out, encoding="utf-8") as f:
         return json.load(f)
 
 

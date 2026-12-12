@@ -1,10 +1,13 @@
 """Тесты пилотного сканера карты исходников (scan_symbols.py).
 
-Требуют `clang` в PATH; при отсутствии — pytest.skip.
+Требуют clang: на Windows — предпочтительно из состава установленного
+Visual Studio (см. _clang_candidates); при отсутствии подходящего —
+pytest.skip.
 """
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,17 +22,81 @@ import scan_symbols as s  # noqa: E402
 FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                         "tests", "fixtures")
 
+# MSVC STL 14.52 (VS 18 2026) статически требует clang >= 22 — STL1000
+# "Unexpected compiler version, expected Clang 22 or newer" (yvals_core.h).
+# Число взято из самого утверждения STL установленного Visual Studio.
+_MSVC_STL_MIN_CLANG = 22
 
-def _clang():
-    path = shutil.which("clang")
-    if not path:
-        pytest.skip("clang not in PATH")
-    return path
+
+def _clang_candidates():
+    """clang в порядке предпочтения: сначала из состава установленного
+    Visual Studio — та же инструментальная цепочка, что собирает
+    библиотеку (те же расположения, что пробует ci-run.yml для
+    llvm-profdata), затем отдельно установленный clang из PATH.
+    Ищем в обоих корнях Program Files: редакция BuildTools ставится (по
+    умолчанию) в Program Files (x86) по той же схеме путей, что и
+    IDE-редакции."""
+    if sys.platform != "win32":
+        return [shutil.which("clang")]
+    out = []
+    for root in (os.environ.get("ProgramFiles", r"C:\Program Files"),
+                 os.environ.get("ProgramFiles(x86)",
+                                r"C:\Program Files (x86)")):
+        for major in ("18", "17"):
+            for edition in ("Enterprise", "Community", "Professional",
+                            "BuildTools"):
+                path = os.path.join(root, "Microsoft Visual Studio", major,
+                                    edition, "VC", "Tools", "Llvm", "x64",
+                                    "bin", "clang.exe")
+                if os.path.isfile(path):
+                    out.append(path)
+    out.append(shutil.which("clang"))
+    return out
+
+
+def _clang_major(path):
+    try:
+        out = subprocess.run([path, "--version"], capture_output=True,
+                             text=True).stdout
+        return int(re.search(r"clang version (\d+)", out).group(1))
+    except (OSError, AttributeError):
+        return 0
+
+
+def _clang(cxx=False):
+    """clang для AST-дампа. Для C++-фикстуры на Windows ЛЮБОЙ кандидат —
+    из состава VS или отдельно установленный — принимается только при
+    версии >= минимума MSVC STL (_MSVC_STL_MIN_CLANG), иначе STL1000:
+    вместо красного прогона громкий пропуск. Bundled clang младшего VS
+    (например 17-го при установленной VS 18) совместим «по построению»
+    только со СВОЕЙ STL — против STL более нового VS он краснеет так же,
+    как отдельный.
+    Допущение: минимум общий для всех кандидатов — число из утверждения
+    STL установленной VS 18 (STL, против которой компилируется фикстура
+    на CI-образе); если на хосте установлен только более старый VS, его
+    STL требует меньший clang, и фикстура будет громко пропущена вместо
+    компиляции — видимая потеря покрытия, а не молчаливая подгонка
+    порога."""
+    rejected = []
+    for path in _clang_candidates():
+        if not path:
+            continue
+        if sys.platform == "win32" and cxx:
+            major = _clang_major(path)
+            if major < _MSVC_STL_MIN_CLANG:
+                rejected.append("%s (LLVM %d)" % (path, major))
+                continue
+        return path
+    if rejected:
+        pytest.skip("нет подходящего clang для C++-фикстуры: %s — младше "
+                    "минимума MSVC STL (clang >= %d, STL1000)"
+                    % (", ".join(rejected), _MSVC_STL_MIN_CLANG))
+    pytest.skip("clang not in PATH")
 
 
 def _scan(filepath):
     f = os.path.abspath(filepath)
-    cmd = [_clang(), "-Xclang", "-ast-dump=json",
+    cmd = [_clang(cxx=f.endswith(".cxx")), "-Xclang", "-ast-dump=json",
            "-Xclang", "-detailed-preprocessing-record", "-fsyntax-only", f]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr[:800]
@@ -105,18 +172,20 @@ def test_block_id_stability_under_insertion():
     import tempfile
     base = os.path.join(FIXTURES, "block_stability_fixture.c")
     prefix = "/* %s */\n" % "x" * 40  # произвольные строки сверху
-    with open(base) as f:
+    with open(base, encoding="utf-8") as f:
         code = f.read()
     # собираем блоки исходной фикстуры
     with tempfile.NamedTemporaryFile("w", suffix=".c", dir=FIXTURES,
-                                     delete=False) as tmp:
+                                     delete=False,
+                                     encoding="utf-8") as tmp:
         tmp.write(code)
         tmp_path = tmp.name
     col1, _, _, _ = _scan(tmp_path)
     os.unlink(tmp_path)
     # та же структура, но +40 строк выше (имитация правок до функции)
     with tempfile.NamedTemporaryFile("w", suffix=".c", dir=FIXTURES,
-                                     delete=False) as tmp:
+                                     delete=False,
+                                     encoding="utf-8") as tmp:
         tmp.write(prefix + code)
         tmp_path2 = tmp.name
     col2, _, _, _ = _scan(tmp_path2)

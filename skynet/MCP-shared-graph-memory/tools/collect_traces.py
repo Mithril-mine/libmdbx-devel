@@ -31,7 +31,7 @@ from mcp import Store  # noqa: E402
 
 def parse_dump(path: str) -> list:
     """JSON-массив/объект или построчный текстовый дамп → список пар."""
-    with open(path, errors="replace") as fh:
+    with open(path, encoding="utf-8", errors="replace") as fh:
         text = fh.read().strip()
     if not text:
         return []
