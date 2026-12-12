@@ -31,6 +31,7 @@
 #include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/exit-code.h++"
+#include "../../support/fd-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
@@ -44,24 +45,6 @@ namespace {
 
 constexpr const char kDb[] = "test-lck-livepid.db";
 constexpr const char kLck[] = "test-lck-livepid.db-lck";
-
-/// The EINTR-restarting pipe I/O (§10): a signal-interrupted call must not
-/// surface as a false test failure.
-ssize_t xwrite(const int fd, const void *const buf, const size_t len) {
-  ssize_t n;
-  do
-    n = write(fd, buf, len);
-  while (n < 0 && errno == EINTR);
-  return n;
-}
-
-ssize_t xread(const int fd, void *const buf, const size_t len) {
-  ssize_t n;
-  do
-    n = read(fd, buf, len);
-  while (n < 0 && errno == EINTR);
-  return n;
-}
 
 } // namespace
 
@@ -96,10 +79,10 @@ TEST(ut_lck_livepid, check_reports_alive_then_dead_cross_process) {
 
   /* Two pipes: the child reports its pid, the parent acknowledges after
    * the alive-probe, so the probe is guaranteed to happen while the child
-   * is alive and working with the DB. */
-  int pid_pipe[2], ack_pipe[2];
-  ASSERT_EQ(pipe(pid_pipe), 0) << "pipe() failed";
-  ASSERT_EQ(pipe(ack_pipe), 0) << "pipe() failed";
+   * is alive and working with the DB. ends[0] is the pid pipe, ends[1] is
+   * the ack pipe. */
+  mdbx_tst::pipes_guard<2> pipes;
+  ASSERT_TRUE(pipes.make()) << "pipe() failed";
 
   const pid_t child = fork();
   ASSERT_GE(child, 0) << "fork() failed";
@@ -111,51 +94,51 @@ TEST(ut_lck_livepid, check_reports_alive_then_dead_cross_process) {
      * child's process, no inherited-state reuse), reports its pid and
      * waits for the parent's ack before closing. Every failure path
      * closes what it has opened. */
-    close(pid_pipe[0]);
-    close(ack_pipe[1]);
+    close(pipes.ends[0][0]);
+    close(pipes.ends[1][1]);
     mdbx_tst_rc_of([&] { env.close(); }); /* the inherited (atfork-drowned) handle: free it */
     MDBX_env *child_env = nullptr;
     if (mdbx_env_create(&child_env) != MDBX_SUCCESS) {
-      close(pid_pipe[1]);
-      close(ack_pipe[0]);
+      close(pipes.ends[0][1]);
+      close(pipes.ends[1][0]);
       _exit(3);
     }
     if (mdbx_env_open(child_env, kDb, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
       mdbx_env_close(child_env);
-      close(pid_pipe[1]);
-      close(ack_pipe[0]);
+      close(pipes.ends[0][1]);
+      close(pipes.ends[1][0]);
       _exit(3);
     }
     const uint32_t self = (uint32_t)getpid();
-    if (xwrite(pid_pipe[1], &self, sizeof(self)) != (ssize_t)sizeof(self)) {
+    if (mdbx_tst::xwrite(pipes.ends[0][1], &self, sizeof(self)) != (ssize_t)sizeof(self)) {
       mdbx_env_close(child_env);
-      close(pid_pipe[1]);
-      close(ack_pipe[0]);
+      close(pipes.ends[0][1]);
+      close(pipes.ends[1][0]);
       _exit(4);
     }
     char ack = 0;
-    const bool acked = (xread(ack_pipe[0], &ack, 1) == 1);
+    const bool acked = (mdbx_tst::xread(pipes.ends[1][0], &ack, 1) == 1);
     mdbx_env_close(child_env);
-    close(pid_pipe[1]);
-    close(ack_pipe[0]);
+    close(pipes.ends[0][1]);
+    close(pipes.ends[1][0]);
     _exit(acked ? 0 : 5);
   }
 
-  close(pid_pipe[1]);
-  close(ack_pipe[0]);
+  mdbx_tst::drop_fd(pipes.ends[0][1]);
+  mdbx_tst::drop_fd(pipes.ends[1][0]);
 
   uint32_t child_pid = 0;
-  ASSERT_EQ(xread(pid_pipe[0], &child_pid, sizeof(child_pid)), (ssize_t)sizeof(child_pid))
+  ASSERT_EQ(mdbx_tst::xread(pipes.ends[0][0], &child_pid, sizeof(child_pid)), (ssize_t)sizeof(child_pid))
       << "the child died before reporting its pid";
 
   EXPECT_EQ(mdbx_tst_lck_livepid_check(env.handle(), child_pid), MDBX_RESULT_TRUE)
       << "a live second-process opener of the DB is reported dead";
 
   const char ack = 1;
-  ASSERT_EQ(xwrite(ack_pipe[1], &ack, 1), 1) << "the child is gone before the ack";
+  ASSERT_EQ(mdbx_tst::xwrite(pipes.ends[1][1], &ack, 1), 1) << "the child is gone before the ack";
   EXPECT_EQ(waited_exit_code(child), 0) << "the child failed to close its environment";
-  close(pid_pipe[0]);
-  close(ack_pipe[1]);
+  mdbx_tst::drop_fd(pipes.ends[0][0]);
+  mdbx_tst::drop_fd(pipes.ends[1][1]);
 
   EXPECT_EQ(mdbx_tst_lck_livepid_check(env.handle(), child_pid), MDBX_RESULT_FALSE)
       << "the byte survives the opener's death";

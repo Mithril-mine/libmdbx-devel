@@ -18,6 +18,7 @@
 /// захвата (lck-posix 63.9%, 362 блока), osal_lockfile-fallback.
 
 #include "../../support/env-guard.h++"
+#include "../../support/fd-guard.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
@@ -190,10 +191,7 @@ TEST(ut_lck_contention, exclusive_rejected_while_open) {
      * иначе это вечный busy-spin после смерти тестового процесса. */
     alarm(mdbx_tst_scaled_wait_seconds(120));
     char attached = 0;
-    ssize_t n;
-    while ((n = read(attached_fd[0], &attached, 1)) < 0 && errno == EINTR) {
-      /* сигнал прервал read — ждать сигнал родителя дальше */
-    }
+    const ssize_t n = mdbx_tst::xread(attached_fd[0], &attached, 1);
     if (n != 1) {
       /* EOF (родитель умер) или ошибка: некому открыть держатель */
       fprintf(stderr, "lck-contention: the child got EOF/error from the parent pipe (%zd), exiting\n", n);

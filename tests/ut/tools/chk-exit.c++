@@ -16,6 +16,8 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/exit-code.h++"
+#include "../../support/fd-guard.h++"
 #include "../test-env.h++"
 
 #include <cstddef>
@@ -153,12 +155,9 @@ bool wait_output_marker(int fd, const char *marker, double deadline_seconds, std
     if (ready == 0)
       continue;
     char chunk[4096];
-    const ssize_t got = read(fd, chunk, sizeof(chunk));
-    if (got < 0) {
-      if (errno == EINTR)
-        continue;
+    const ssize_t got = mdbx_tst::xread(fd, chunk, sizeof(chunk));
+    if (got < 0)
       return false;
-    }
     if (got == 0)
       return collected.find(marker) != std::string::npos;
     collected.append(chunk, size_t(got));
@@ -183,30 +182,12 @@ bool drain_output(int fd, double deadline_seconds, std::string &collected) {
     if (ready == 0)
       continue;
     char chunk[4096];
-    const ssize_t got = read(fd, chunk, sizeof(chunk));
-    if (got < 0) {
-      if (errno == EINTR)
-        continue;
+    const ssize_t got = mdbx_tst::xread(fd, chunk, sizeof(chunk));
+    if (got < 0)
       return false;
-    }
     if (got == 0)
       return true;
     collected.append(chunk, size_t(got));
-  }
-}
-
-/* EINTR-safe bounded waitpid, the killed_writer_recovery_gh0328 pattern with a deadline. */
-bool reap_child(pid_t pid, int &status, double deadline_seconds) {
-  const double deadline = monotonic_seconds() + deadline_seconds;
-  for (;;) {
-    const pid_t got = waitpid(pid, &status, WNOHANG);
-    if (got == pid)
-      return true;
-    if (got < 0 && errno != EINTR)
-      return false;
-    if (monotonic_seconds() >= deadline)
-      return false;
-    usleep(2000);
   }
 }
 
@@ -259,7 +240,9 @@ chk_run run_mdbx_chk(const std::string &tool, bool interrupt, double marker_dead
   close(fds[0]);
 
   int status = 0;
-  if (reap_child(pid, status, exit_deadline)) {
+  /* the 2ms poll step is the pre-transplant interval of this unit's own
+   * bounded wait, kept as-is */
+  if (mdbx_tst::waited_status_within(pid, &status, exit_deadline, 2000)) {
     run.exited = WIFEXITED(status);
     run.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     run.termsig = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
@@ -267,8 +250,7 @@ chk_run run_mdbx_chk(const std::string &tool, bool interrupt, double marker_dead
     /* the runaway child must not burn the test's timeout budget */
     ADD_FAILURE() << "mdbx_chk did not exit in time";
     kill(pid, SIGKILL);
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-    }
+    mdbx_tst::waited_status(pid, &status);
   }
   run.seconds = monotonic_seconds() - began;
   return run;

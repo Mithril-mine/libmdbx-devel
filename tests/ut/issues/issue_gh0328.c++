@@ -21,6 +21,8 @@
 #include <gtest/gtest.h>
 
 #include "../../support/check.h++"
+#include "../../support/exit-code.h++"
+#include "../../support/fd-guard.h++"
 #include "../test-env.h++"
 
 #include <cerrno>
@@ -99,43 +101,6 @@ int open_env(mdbx::env_managed &env) {
     pause();
 }
 
-/* Kills and reaps the child on every exit path. */
-struct child_guard {
-  pid_t pid = -1;
-  int report_fd = -1;
-  child_guard() {
-    int fds[2];
-    if (pipe(fds) != 0)
-      return;
-    pid = fork();
-    if (pid == 0) {
-      close(fds[0]);
-      holder(fds[1]);
-    }
-    close(fds[1]);
-    if (pid > 0)
-      report_fd = fds[0];
-    else
-      close(fds[0]);
-  }
-  /* Kills the child; returns true when it died by SIGKILL. */
-  bool kill_child() {
-    if (pid <= 0)
-      return false;
-    kill(pid, SIGKILL);
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-    }
-    pid = -1;
-    return WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL;
-  }
-  ~child_guard() {
-    kill_child();
-    if (report_fd >= 0)
-      close(report_fd);
-  }
-};
-
 } // namespace
 
 TEST(killed_writer_recovery_gh0328, killed_writer_does_not_block_other_processes) {
@@ -154,19 +119,36 @@ TEST(killed_writer_recovery_gh0328, killed_writer_does_not_block_other_processes
 
   db_guard files;
   mdbx::env_managed env; /* closed before the files are deleted */
-  child_guard child;
-  ASSERT_GT(child.pid, 0) << "fork() failed";
-  ASSERT_GE(child.report_fd, 0) << "pipe() failed";
+  /* The lock holder in a forked child: it reports over the pipe when the
+   * write lock is taken, and dies by our SIGKILL for the recovery part. The
+   * reaper is declared after the pipe's owner, so the child is killed and
+   * reaped before the pipe ends are closed, on every exit path. */
+  mdbx_tst::pipes_guard<1> report_pipe;
+  ASSERT_TRUE(report_pipe.make()) << "pipe() failed";
+  const pid_t child = fork();
+  mdbx_tst::child_guard child_reaper(child);
+  ASSERT_GT(child, 0) << "fork() failed";
+  if (child == 0) {
+    mdbx_tst::drop_fd(report_pipe.ends[0][0]);
+    holder(report_pipe.ends[0][1]);
+  }
+  mdbx_tst::drop_fd(report_pipe.ends[0][1]);
 
   /* this process keeps the database open while the child holds and loses the write lock */
   ASSERT_EQ(open_env(env), MDBX_SUCCESS);
-  struct pollfd report = {child.report_fd, POLLIN, 0};
+  struct pollfd report = {report_pipe.ends[0][0], POLLIN, 0};
   ASSERT_EQ(poll(&report, 1, int(mdbx_tst_scaled_wait_seconds(10) * 1000)), 1)
       << "the child did not report within its budget";
   int child_rc = -1;
-  ASSERT_EQ(read(child.report_fd, &child_rc, sizeof(child_rc)), static_cast<ssize_t>(sizeof(child_rc)));
+  ASSERT_EQ(read(report_pipe.ends[0][0], &child_rc, sizeof(child_rc)), static_cast<ssize_t>(sizeof(child_rc)));
   ASSERT_EQ(child_rc, MDBX_SUCCESS) << "the child could not take the write lock";
-  ASSERT_TRUE(child.kill_child()) << "the child did not die by SIGKILL";
+  /* the verified kill: the child must die by SIGKILL, then the reaper is disarmed */
+  kill(child, SIGKILL);
+  int child_status = 0;
+  ASSERT_TRUE(mdbx_tst::waited_status(child, &child_status) && WIFSIGNALED(child_status) &&
+              WTERMSIG(child_status) == SIGKILL)
+      << "the child did not die by SIGKILL";
+  child_reaper.release();
 
   int rc = MDBX_BUSY;
   mdbx::txn_managed txn;
