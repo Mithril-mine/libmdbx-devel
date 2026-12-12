@@ -168,6 +168,7 @@ set(MDBX_TEST_TIMEOUTS
   "multivalue-nav=30"
   "nested-begin-geo-undo-gh0448=60"
   "nested-child-refusal-gh0092=30"
+  "nested-commit-dbfull-gh0875=30"
   "nested-drop-abort=30"
   "nested-fail-cursors-gh0326=30"
   "nested-loose-count-gh0067=120"
