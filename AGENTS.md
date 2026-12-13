@@ -56,19 +56,16 @@ here:
   live in [tests/AGENTS.md](tests/AGENTS.md).
 - `docs/engineering/` — engineering documentation: the canonical codexes
   (workflows, changelog, issues/PR, testing, coverage).
-- `skynet/` — agent infrastructure; `skynet/MCP-shared-graph-memory/` is the
-  shared memory module (Store, scan/coverage tools,
-  [SKILL.md](skynet/MCP-shared-graph-memory/SKILL.md),
-  [CODEGRAPH.md](skynet/MCP-shared-graph-memory/docs/CODEGRAPH.md));
-  [skynet/knowledge-map.md](skynet/knowledge-map.md) is the knowledge index.
-- `skills/{profiles,shared,superpowers}/` — canonical agent skills;
-  `.opencode/skills/` holds active copies (sync rules in its README).
+- `skynet/` — agent infrastructure; the memory module and the knowledge index
+  are listed in the documentation map ("Documentation map" below).
+- `skills/` — the skills catalog (its README lists the directories; the
+  canonical skill sources); `.opencode/skills/` holds active copies
+  (sync rules in its README).
 - Before changing the engine, read
   [libmdbx-invariants.md](docs/engineering/libmdbx-invariants.md),
   [subsystem-map.md](docs/engineering/subsystem-map.md),
   [module-interfaces.md](docs/engineering/module-interfaces.md) and
-  [module-lock-matrix.md](docs/engineering/module-lock-matrix.md) — the
-  mandatory context of the review profiles.
+  [module-lock-matrix.md](docs/engineering/module-lock-matrix.md).
 
 ## 2. File naming
 
@@ -138,16 +135,15 @@ Canonical policy: [skynet/git-history-policy.md](skynet/git-history-policy.md).
   instruction (from the owner or that assignee); in a multi-agent
   collaboration pick only unassigned issues or ones explicitly handed to you.
 - Test first: if the issue already has a reproduction scenario, add a test
-  modeled on `tests/ut/issues/**` — it must fail. Then implement the fix; the
-  test must pass afterwards.
+  modeled on `tests/ut/issues/**` — it must fail before the fix and pass
+  after (red before green: [tests/AGENTS.md](tests/AGENTS.md), "Coverage
+  honesty: skips, gates and the CI scope").
 - The test-suite specifics (naming, hygiene/cleanup rules) live in
   [tests/AGENTS.md](tests/AGENTS.md).
-- The fix includes an adequate ChangeLog entry in a user-facing form — see
+- The fix includes an adequate ChangeLog entry in a user-facing form where
+  the ChangeLog section admits it — see
   [docs/engineering/changelog-codex.md](docs/engineering/changelog-codex.md)
   and section 7 below.
-- External reporters are thanked in the ChangeLog `Appreciations` section
-  (follow the existing entries via `grep Appreciations ChangeLog.md`); never
-  mention a user more than once — merge mentions logically.
 - External communications rules:
   [docs/engineering/issues-pr-codex.md](docs/engineering/issues-pr-codex.md).
 
@@ -169,6 +165,9 @@ with the house deviations listed here.
   `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`, plus the house
   `Appreciations` section. No other top-level sections; an empty type is
   omitted.
+- External reporters are thanked in the ChangeLog `Appreciations` section
+  (follow the existing entries via `grep Appreciations ChangeLog.md`); never
+  mention a user more than once — merge mentions logically.
 - **Verbs**: every entry begins with the verb of its type (`Added …`,
   `Changed …`, `Deprecated …`, `Removed …`, `Fixed …`); a `Security` entry
   begins with its CVE identifier when present.
@@ -196,9 +195,9 @@ with the house deviations listed here.
   and must not appear anywhere, commits and code included.
 - **Identifiers**: internal identifiers, field names and abbreviations are not
   acceptable (rare exceptions allowed).
-- **House deviations** from Keep a Changelog: the `Appreciations` section;
-  thematic subsections inside `Fixed`; issue links inline at the end of
-  entries; `at a deep development stage` instead of `[Unreleased]`.
+- **House deviations** from Keep a Changelog: the four listed in the bullets
+  above (`Appreciations`, the `Fixed` subsections, the inline issue links,
+  the version headings).
 - **Placement**: a new entry goes into the appropriate existing type (or an
   existing `Fixed` subsection); when nothing fits, propose a new `Fixed`
   subsection and ask when in doubt.
@@ -238,10 +237,11 @@ micro-optimizations.
   (`src/osal/osal.h`, platform files) gradually. Prefer fallback `#define`s
   resolving to no-op functions/macros and runtime `MDBX_OPTION_*`-style
   branches over compile-time cuts (e.g. the `MPROBE_*` probes are no-op outside
-  `MDBX_PROBES` builds without any `#if` at the call site).
-- **Probes**: probes and instrumentation are welcome, but never gated by `#if`.
-- **Page size**: cross-platform correctness, including tests — never compare
-  page-size or derived values against constants; it is platform-dependent.
+  `MDBX_PROBES` builds without any `#if` at the call site): probes and
+  instrumentation are welcome, but never gated by `#if`.
+- **Page size**: never compare it or a derived value with a constant —
+  "Correctness: units, word width, alignment" below (the preprocessor and
+  tests included).
 - **Options**: a compile-time option changes cost, never semantics: a build
   with the option off still builds and passes the scope that makes sense for
   it; where a test only exists with the option on, the registration is gated
@@ -361,10 +361,10 @@ aliasing mistakes that compile quietly on the other platform.
 
 ### 8.5 Compactness and clarity
 
-- **Concision and reuse**: always strive for concise, reusable code — refactor
-  to extract common fragments into functions.
-- **Clarity and simplicity**: always strive for clear and simple code, as long
-  as it costs nothing in performance and reliability.
+The standing rules of "Code style, correctness and performance" — concision
+and reuse, clarity and simplicity — hold always; what they mean for the
+shape of the code:
+
 - **No hypothetical generality**: no unused parameter, option, "reserved" field
   or abstraction with a single call site. Dead, disabled and commented-out code
   is deleted — git remembers it.
@@ -397,8 +397,9 @@ aliasing mistakes that compile quietly on the other platform.
   branch's own helpers and units — a faithful-looking port can be a no-op, or
   can apply a conversion twice. When the upstream fix has no counterpart here,
   drop it and say so in the PR.
-- **Test hooks**: library test hooks go into the testing API (`tests/api.{h,c}`,
-  see [tests/AGENTS.md](tests/AGENTS.md) §8), never into the public headers
+- **Test hooks**: library test hooks go into the testing API
+  ([tests/AGENTS.md](tests/AGENTS.md), "The testing API (`tests/api.{h,c}`)"),
+  never into the public headers
   and never behind an `#if` in the sources.
 - **PR body**: states what was verified and how — build types, `ctest`
   scopes/labels, CI cells, measurements — not only what changed; it carries the
@@ -441,8 +442,10 @@ change therefore runs one cycle, proportionately to what it touches.
   change, a contract is restated wherever it is stated, a test is re-pinned —
   or is left alone with the reason stated in the PR body.
 - **Record what was discovered**, the day it is discovered — a conclusion that
-  stays in a review, an issue or a session is already lost (§15) — at three
-  levels that point to each other:
+  stays in a review, an issue or a session is already lost (§15), and what
+  the author had to find out to make a change is the cheapest documentation
+  there is (what is worth a record is the criterion of "Nothing is learned
+  twice" below) — at three levels that point to each other:
   - *at the site*: a comment names the other end and cites the canonical
     statement, so the reader of the code finds the link without leaving the
     file;
@@ -481,10 +484,6 @@ change therefore runs one cycle, proportionately to what it touches.
 - **A record cites what proves it** — a test, an assertion, a commit, an issue.
   A guess is an open question in the document's known gaps (§10), never a fact
   in its text.
-- **Recorded on discovery, not only after a deviation**: what the author had to
-  find out to make a change is the cheapest documentation there is — it is
-  written down before the context is gone; what is worth a record is §15's
-  criterion.
 
 ## 9. Build & CI hygiene
 
@@ -503,9 +502,7 @@ change therefore runs one cycle, proportionately to what it touches.
   markers, and a file that must ship is listed in `DIST_SRC`/`DIST_EXTRA`
   ([docs/engineering/build.md](docs/engineering/build.md) §7).
 - After a rename, a move or a registration change, `git grep` the old name
-  before pushing: a stale reference in `src/*.h` comments, in
-  `docs/engineering/*` or in a lint pin list is a defect (§8.5); an anchor
-  reference that resolves to nothing is caught by the scanner (§8.7).
+  before pushing — stale references are bugs ("Compactness and clarity").
 - A red cell is diagnosed from its log, not re-run; the PR body carries the
   verification evidence (§8.6), and a "green but skipped" unit is not evidence
   at all. A check is reported as passed only if it ran — a platform or level
@@ -561,16 +558,6 @@ make test-doxygen                                    # strict audit of the publi
 make check                                           # clean, smoke+assertions, dist, install, test, ctest, doxygen
 make test-asan && make test-ubsan                    # sanitizers; make test-memcheck for Valgrind
 ```
-
-Test rules that bind every change (the rest is in
-[tests/AGENTS.md](tests/AGENTS.md)):
-
-- A test exercises the real library: a copy of library code, or a direct
-  `#include` from `src/` outside `tests/api.c`, is not a test.
-- Every test removes its database files on every exit path (`env_files_guard`)
-  and carries an explicit CTest timeout (`tests/test-timeouts.cmake`).
-- A test fails before the fix and passes after, on both host widths; it is
-  order-independent and listed in its CI scope.
 
 ## 10. Documentation map
 
@@ -645,12 +632,10 @@ per harness — the roles, not installation paths:
   procedures, and archives managed across agent sessions; includes backup
   tiers, scan/coverage tools, the registry of the explicit code anchors
   (§8.7), and `SKILL.md` for memory procedures.
-- **Repository source**: `skynet/MCP-shared-graph-memory/` — Store,
-  scan/coverage tools, [SKILL.md](skynet/MCP-shared-graph-memory/SKILL.md),
-  [CODEGRAPH.md](skynet/MCP-shared-graph-memory/docs/CODEGRAPH.md),
-  [scan_all.py](skynet/MCP-shared-graph-memory/tools/scan_all.py).
+- **Repository source**: `skynet/MCP-shared-graph-memory/` — the links are
+  listed in the documentation map ("Documentation map").
 - **Knowledge index**: [skynet/knowledge-map.md](skynet/knowledge-map.md),
-  `skynet/knowledge-records.yaml`.
+  with `skynet/knowledge-records.yaml`.
 - **Writes**: an agent records as it works (§8.7) — `safe_store` (a new key,
   or a merge that keeps the previous body in the history), `link`, `vocab_add`,
   `cbm_link`, reads with `touch=true` — and returns the store to read-only;
@@ -660,30 +645,21 @@ per harness — the roles, not installation paths:
 
 ### Skills mapping
 
-Skills in `skills/{profiles,shared,superpowers}/` are canonical copies;
-`.opencode/skills/` holds active copies with sync rules (see its README). Each
-server's skills are loaded independently through the `skill` tool.
+The canonical and active copies are stated in "Repository layout pointers";
+each server's skills are loaded independently through the `skill` tool.
 
 ## 11. Agent skills profiles
 
 Skills live in [`skills/`](skills/README.md) with active copies in
 `.opencode/skills/` (usable through the `skill` tool — or read
 `skills/profiles/<name>/SKILL.md` where the harness registers none). Pick a
-profile by task and load it:
-
-| Task | Profile |
-|---|---|
-| New API function / WAF optimization | `developer` |
-| Deep refactoring (B+tree/CoW/GC/API) | `refactoring` |
-| Test decomposition, characterisation, CI pipeline | `testing` |
-| Code review (C/CXX/ARCH) | `code-review` |
-| Build, CI, amalgamation, NDK, LTO | `platform-build` |
-| Documentation, the background round / ADR maintenance | `documentation` |
+profile by task and load it — the task→profile table is in
+[skills/README.md](skills/README.md).
 
 Every profile's mandatory context references `docs/engineering/*`
-(`libmdbx-invariants.md`, `subsystem-map.md`, `module-lock-matrix.md`,
-`test-durability-strategy.md`); read them by link, do not duplicate the
-content.
+(`libmdbx-invariants.md` in every profile; `module-lock-matrix.md`,
+`module-interfaces.md`, `test-durability-strategy.md`, `build.md` by the
+profile's area); read them by link, do not duplicate the content.
 
 ## 12. Skills update & session restart
 
@@ -727,22 +703,20 @@ they turn the documentation into a puzzle once several campaigns accumulate.
 
 ## 14. Pre-publish self-review checklist
 
-Run this before requesting review; the profiles
+Run this before requesting review; the related skills
 [`requesting-code-review`](skills/superpowers/requesting-code-review/SKILL.md)
-and [`verification-before-completion`](skills/superpowers/verification-before-completion/SKILL.md)
-carry the long form.
+(a short self-check before the request) and
+[`verification-before-completion`](skills/superpowers/verification-before-completion/SKILL.md)
+(the verification levels) complement it.
 
 **Correctness and quality (§8):**
 
-- [ ] the four standing rules of §8 hold: operations and conditional branches
-  minimized, common fragments extracted into functions, the obvious
-  optimization tactics applied, clarity bought at no cost in speed;
-- [ ] units, word widths and alignments re-checked (§8.3) — including a 32-bit
-  target for anything that multiplies on-disk quantities;
+- [ ] the four standing rules of §8 hold;
+- [ ] units, word widths and alignments re-checked (§8.3);
 - [ ] each computation exists once; no helper was copied, no duplicated constant
   was introduced;
-- [ ] both legs of every conditional structure were reviewed (RO/RW,
-  32/64-bit, exclusive/shared, recovery/fast-path);
+- [ ] both legs of every conditional structure were reviewed ("Correctness:
+  units, word width, alignment" lists the pairs);
 - [ ] failure paths return the engine's own codes; nothing is swallowed or
   silently defaulted;
 - [ ] comments are true (no unverified rationale), no dead or commented-out
@@ -754,9 +728,7 @@ carry the long form.
 - [ ] a place inside a function is cited by a resolving anchor, never by a line
       number;
 - [ ] the interrelations of the change were enumerated before the code (§8.7)
-  and the enumeration in the PR body is closed — each contract restated
-  wherever it was stated (the ChangeLog where §7 admits it), each twin and
-  test handled;
+  and the enumeration in the PR body is closed;
 - [ ] a discovered link or algorithm is recorded at the three levels with its
   proof; a known gap met is closed.
 

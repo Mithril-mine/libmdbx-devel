@@ -45,10 +45,10 @@ the contract between design and implementation.
 
 | Task type | Example |
 | --- | --- |
-| Add a test | `tests/ut/issues/issue_ghNNNN.c++` reproducing the bug → `ctest -R issue_ghNNNN` |
+| Add a test | `tests/ut/issues/issue_ghNNNN.c++` reproducing the bug → `ctest -R <slug>-ghNNNN` |
 | Fix a function | `src/page-ops.c` `page_split()` edge case → `make test-asan && ctest` |
 | Add an option | `src/options.h` + `CMakeLists.txt` + `conanfile.py` + `GNUmakefile` → build + `mdbx_chk -V` shows it |
-| Test infra | new `tests/ut/foo.c++` + registration in `tests/CMakeLists.txt` (inside `add_extra_test`) → `ctest -R foo` |
+| Test infra | new `tests/ut/<area>/<name>.c++` + registration in `tests/CMakeLists.txt` (inside `add_ut`) → `ctest -R` the kebab-case name given to `add_ut()` |
 
 ## Common pitfalls
 

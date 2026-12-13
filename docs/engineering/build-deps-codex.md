@@ -35,7 +35,7 @@
 | Публичные заголовки | `mdbx.h` в `LIBMDBX_SOURCES`; `mdbx.h++` + `mdbx++/*.h++` | `CMakeLists.txt` (C++ API блок) |
 | Генерируемый `config-cmake.h` | `configure_file(src/config.h.in → build/config-cmake.h)`; файл входит в `LIBMDBX_SOURCES` | `CMakeLists.txt` `@anchor:cmake-configure-config-cmake`, `@anchor:cmake-libmdbx-sources-list`; `src/config.h.in` |
 | Генерируемый `version.c` | `configure_file(src/version.c.in → build/version.c)`; входит в `LIBMDBX_SOURCES` | `CMakeLists.txt` `@anchor:cmake-configure-version-c`; `src/version.c.in` |
-| Тест-исходники | `add_gtest`/`add_ut`/`add_simple_test(SOURCE ut/<name>.<ext>)` | `tests/CMakeLists.txt`, `cmake/testing.cmake` `@anchor:testing-cmake-add-test-functions` |
+| Тест-исходники | `add_gtest`/`add_ut(SOURCE ut/<area>/<name>.c++)` | `tests/CMakeLists.txt`, `cmake/testing.cmake` `@anchor:testing-cmake-add-test-functions` |
 | Скрипты тестов | явная команда теста (путь в `add_test`) | `tests/CMakeLists.txt` (`stochastic.sh`, `probes-check.sh`) |
 | googletest | `find_package(GTest)`/`gtest_paths`/ExternalProject-fetch | `cmake/testing.cmake` `@anchor:testing-cmake-gtest-discovery`, `cmake/googletest-download.cmake.in` |
 | Windows-специфика | `windows-safeseh-*.asm/.obj`, `ntdll_extra`, `wingetopt` | `CMakeLists.txt` `@anchor:cmake-ntdll-extra-import-lib`, `@anchor:cmake-windows-safeseh-objects`, `@anchor:cmake-wingetopt-sources`, `src/tools/wingetopt.*` |
@@ -66,7 +66,7 @@ ninja получает depfile (`-MD -MF`) и обновляет `.ninja_deps` �
 1. **Новый исходник библиотеки** (`src/*.c|.h`) → добавить в `LIBMDBX_SOURCES`
    (dev-layout ветку CMakeLists.txt) и в `ALLOY_DEPS`-список автоматически
    (`git ls-files src/` — файл должен быть закоммичен до сборки через make).
-2. **Новый тест** → регистрировать через `add_gtest`/`add_ut`/`add_simple_test`
+2. **Новый тест** → регистрировать через `add_gtest`/`add_ut`
    в `tests/CMakeLists.txt` (или `tests/ut/issues/CMakeLists.txt`); файл теста —
    явно в `SOURCE`, путь от `tests/`.
 3. **Новый скрипт/фикстура для теста** → путь указать в команде `add_test`

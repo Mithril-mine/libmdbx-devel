@@ -8,17 +8,18 @@
 ## 1. Layout
 
 - `tests/ut/<area>/` — unit tests by area (`api/`, `details/`, `cursor/`,
-  `dbi/`, `txn/`, `env/`, `cxx/`, `gc/`, `issues/`, `tools/`); issue
-  regressions live under `tests/ut/issues/` and are modeled on the existing
-  files there. The `tests/ut/api/` directory holds the tests of the libmdbx
-  API surface only: the internal-component characterizations (the
+  `dbi/`, `txn/`, `durability/`, `env/`, `cxx/`, `gc/`, `issues/`, `tools/`);
+  issue regressions live under `tests/ut/issues/` and are modeled on the
+  existing files there. The `tests/ut/api/` directory holds the tests of
+  the libmdbx API surface only: the internal-component characterizations (the
   `details_*` engine units, the on-disk format corpus, the probe units)
   belong to `tests/ut/details/` with the `ut.details` label. The gtest-based
   units run where GoogleTest is usable at the requested C++ standard (C++17+);
   the old-standard cells register them as skips, so the pnl/rkl/txl engine
   branches and the format-corpus regressions (incl. the 32-bit
   crafted-meta-v023) are not covered there until a plain-C fallback for those
-  cells is decided on; the plain-C units (the probes) keep running.
+  cells is decided on; the one plain-C probe that remains
+  (`tests/probe-mdbx-multiple-iovlen.c`) keeps running.
 - `tests/support/log-file.h++` — the `unit_log_file` RAII owner of a unit's
   per-operation log file (§4, "Per-operation logging goes to a file");
 - `tests/support/engine-log-file.h++` — the `unit_engine_logger` RAII owner of
@@ -52,8 +53,9 @@
   threads' final state before leaving the scope.
 - [`tests/test-timeouts.cmake`](test-timeouts.cmake) — the per-test CTest
   `TIMEOUT` registry (see the "Test timeouts" section below).
-- `tests/ut/tools/cleanup-tool.c++` — `te_cleanup_tool`: FIXTURES_CLEANUP
-  driver for the chained smoke scenarios and the `--scan` enforcement mode.
+- `tests/ut/tools/cleanup-tool.c++` — the `t_cleanup-tool` binary:
+  FIXTURES_CLEANUP driver for the chained smoke scenarios and the `--scan`
+  enforcement mode.
 - `tests/ut/tools/golden_runner.py` — the `golden-*` golden characterization
   runner. Golden files may carry line markers for environment-dependent log
   lines: a line `...` matches zero or more consecutive actual lines, a line
@@ -68,14 +70,13 @@
 
 - When adding tests, prefer extending existing files; split large files into
   rational thematic parts consistent with the tests being added.
-- Do not add redundant prefixes/suffixes to test file names. All tests must
-  follow a single uniform style and form a coherent, tidy structure.
-- No tautology in test or test-file names, no serial numbers, no noise —
-  only a strict rational minimum and order.
+- Do not add redundant prefixes/suffixes to test file names; no tautology in
+  test or test-file names, no serial numbers, no noise — only a strict
+  rational minimum and order. All tests must follow a single uniform style
+  and form a coherent, tidy structure.
 - Issue regressions: `issue_ghNNNN.c++`, registered in
-  `tests/ut/issues/CMakeLists.txt` (mind the gates used there:
-  `if(WIN32)/else()`, `if(MDBX_PROBES)`, `if(MDBX_BUILD_TOOLS)`, `NO_PCH`,
-  etc.).
+  `tests/ut/issues/CMakeLists.txt` (mind the gates used there — the `if()`
+  blocks of "Keep the registration lists ordered and flat" below).
 - **The naming scheme of the accounting units** (the ctest test name and
   the GoogleTest suite): the ctest name is the kebab-case slug of the
   scenario (`dead-owner`, `pnl`, `weak-checkpoint-open-gh0182`); the
@@ -87,11 +88,11 @@
   (`t_rkl`, `t_open-stderr-quiet-gh0535`); a unit merged into a cluster
   (issue [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656)) shares
   the cluster's `t_<area>-*` target while its CTest entry keeps the slug. The
-  source FILE names keep the legacy form until the
-  [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656) consolidation
-  renames them once; until then the old→new table of
-  [#655](https://github.com/Mithril-mine/libmdbx-devel/issues/655) is the mapping
-  from a red cell to its source.
+  source FILE names keep the legacy form; their rename to the slugs is owed
+  work ([#894](https://github.com/Mithril-mine/libmdbx-devel/issues/894)),
+  and until it lands the old→new table of
+  [#655](https://github.com/Mithril-mine/libmdbx-devel/issues/655) is the
+  mapping from a red cell to its source.
 - Keep the registration lists ordered and flat: unconditional tests go into
   the primary section in strict numeric order; gated tests go into the few
   dedicated `if()` blocks (`if(WIN32)/else()`, `if(MDBX_PROBES)`,
@@ -117,13 +118,16 @@
   `mdbx_tst_setenv()`/`mdbx_tst_unsetenv()` of
   [tests/ut/test-env.h++](ut/test-env.h++).
 
-- **Interim mapping (until
-  [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656) renames the
-  files)**: the source-file names keep the legacy form, so a red cell name does
-  not yet match its file. The complete old→new table lives in issue
-  [#655](https://github.com/Mithril-mine/libmdbx-devel/issues/655) and in the rename
-  PR body; `git grep <new-slug>` in `tests/ut/issues/CMakeLists.txt`
-  finds the registration and its file.
+- **Interim mapping**: a red cell name does not yet match its file — the
+  source-file names keep the legacy form (the naming scheme above). The
+  complete old→new table lives in issue
+  [#655](https://github.com/Mithril-mine/libmdbx-devel/issues/655) and was
+  applied by the rename PR
+  ([#663](https://github.com/Mithril-mine/libmdbx-devel/pull/663)); the
+  rename of the source files is tracked in
+  [#894](https://github.com/Mithril-mine/libmdbx-devel/issues/894);
+  `git grep <new-slug>` in `tests/ut/issues/CMakeLists.txt` finds the
+  registration and its file.
 
 ## 3. Tests must exercise the real code — no simulacra (MANDATORY)
 
@@ -150,10 +154,9 @@ forbidden in the test suite.
 - Mocks, stubs and fault injection are fine for the environment around the
   code under test (I/O, clocks, allocation failures) — not for the exercised
   logic itself.
-- Analysis/probe programs that copy code for investigation (e.g. under
-  docs/verification/repro/) are documentation artifacts, not tests: they must
-  not be registered as tests, and their findings must be backed by suite
-  tests that exercise the real code.
+- Analysis/probe programs that copy code for investigation are documentation
+  artifacts, not tests: they must not be registered as tests, and their
+  findings must be backed by suite tests that exercise the real code.
 - Litmus: a test registered in this suite must fail when the exercised
   library code is changed or broken. If no change to the library can make
   your test fail, it is not a test of the library.
@@ -186,7 +189,7 @@ leave nothing behind on success either. This is enforced, not encouraged.
   `smoke-fault`, `dupsort-writemap`, `uniq-nested`, `smoke-sp-*`,
   `smoke-t1-*` tests in
   `tests/CMakeLists.txt`).
-- **Enforcement**: `te_cleanup_tool --scan` recursively walks the build tree
+- **Enforcement**: `t_cleanup-tool --scan` recursively walks the build tree
   and fails listing any leftover database file. It runs as the
   `hygiene-scan` ctest test (`ctest -L hygiene`) — invoke it **after**
   the whole corpus, never in parallel with the tests. If it goes red, the
@@ -345,16 +348,15 @@ cell's.
   only when the slowest *reference* configuration itself needs it, otherwise
   the scale (or its per-cell override) handles the slower setup. Keep the
   call in place when adding a new registering CMakeLists.
-- The per-test hard timeouts back up the soft gtest deadline
-  (`GTEST_RUNTIME_LIMIT`, see `tests/ci/run-cell.py`): the soft limit bounds
-  how deep a gtest binary digs within a run, the hard timeout kills a
-  runaway binary regardless.
 - **The soft deadline only works when it is configured — every TEST of a
   heavy or long-running binary must carry the runtime-limit preamble**:
   `MDBX_TST_TIMEOUT_SKIP()` (or the explicit
   `if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) { GTEST_SKIP() << ...; }` shape)
-  at the very top of the `TEST()` body, and the registering CMakeLists
-  must export `GTEST_RUNTIME_LIMIT` for that test (a fraction of the
+  at the very top of the `TEST()` body (the per-test hard timeouts back up
+  this soft gtest deadline: the soft limit bounds how deep a gtest binary
+  digs within a run, the hard timeout kills a runaway binary regardless -
+  `GTEST_RUNTIME_LIMIT`, see `tests/ci/run-cell.py`), and the registering
+  CMakeLists must export `GTEST_RUNTIME_LIMIT` for that test (a fraction of the
   scaled ctest `TIMEOUT`, e.g. 3/4 — see the `mechanics-measure`
   registration in `tests/CMakeLists.txt`). The guards without a
   configured limit are dead letters: `ci_runtime_limiter.is_timeout()`
@@ -380,13 +382,15 @@ cell's.
 
 ## 7. Cross-platform correctness
 
-- Never compare page-size or derived values against constants — it is
-  platform-dependent (use the actual values from the environment/library).
+- Never compare page-size or derived values against constants — the
+  cross-platform correctness rule of [AGENTS.md](../AGENTS.md) ("Correctness:
+  units, word width, alignment").
 - A test's runtime must not grow with the page size: size bulk-data
   scenarios in pages and let the element size (not the element count)
   absorb the page-size difference (see `issue_gh0319.c++`), so a
   16 KiB-page CI cell runs as fast as a 4 KiB one.
-- Build and test on **at least Linux and Windows**; on Windows mind the
+- Build and test on at least Linux and Windows (the root rule of
+  [AGENTS.md](../AGENTS.md), "Build & CI hygiene"); on Windows mind the
   narrow-vs-wide literals (`MDBX_LOCK_SUFFIX` and friends are wide in unicode
   builds) and the absence of POSIX headers (`dirent.h` and friends must stay
   behind `#ifndef _WIN32` gates).
@@ -435,8 +439,6 @@ with fault injection (the probe-bus/MPROBE family).
   and the non-alloy CMake source list appends it under the same gate.
   There is nothing per-test to wire up: every consumer of `mdbx.h` sees
   the declarations;
-- as this API grows, the monolithic `tests/api.c` will be split into
-  per-area parts in the `tests/api/` directory;
 - **no direct `#include` from `src/**` in tests**: neither tests nor the
   framework `#include` anything from `src/` - not the implementation code
   (`src/*.c`) and not the headers. The single exception is `tests/api.c`,
@@ -454,40 +456,13 @@ with fault injection (the probe-bus/MPROBE family).
     3. it forces fragmenting the code into separate include files that
        have to be included into common headers and/or handled separately
        during the amalgamation.
-  (Legacy white-box units and their staged rework are tracked in issue
-  [#519](https://github.com/Mithril-mine/libmdbx-devel/issues/519) - no permanent
-  exceptions: `scan4seq`, `troika-fsm`,
-  `gc-dense-solve`, `gc-store-retired` (the latter via the
-  `gc-store-retired.h` multi-instance pattern: gc-put.c includes it for
-  the REAL instance, tests/api.c - for the instrumented one with the
-  stub-renamed callees), the stage-3 issue tests `subtree-root-corrupt-gh0017`, `rdt-length-clamp-gh0079`,
-  `cached-oldest-clamp-gh0081`, `locking2001-recovery-gh0201` (the lck/tree layout offsets, the reader-refresh
-  signature and the opaque write-lock bytes are exposed through the
-  computed accessors and the locking-scheme accessor; the NO_PCH flags
-  of these four are dropped) and the stage-4 algorithm selftests
-  `pnl`/`rkl` (the pnl/rkl/txl engines through the thin
-  forwards, the opaque instance handles and the narrow corruption
-  accessors; the file-static `rkl_resize()`/`extend_solid()` (un-hidden
-  as `rkl_extend_solid()`)/`txl_reserve()` are un-hidden through the
-  engine headers) and the stage-5 meta-format corpus
-  `meta-validate-corpus`/`crafted-meta-v023`/`crafted-meta-v039` (the
-  live `meta_validate()` through the `mdbx_tst_meta_validate()`
-  behavioral seam and the layout-accessor family; `details-anchors.h`
-  is gone), the stage-6 `probes`/`probes-ipc` units (the probe sites
-  placed through the `MDBX_TST_MPROBE_*` fire macros, the evaluators and
-  the control bus through the testing API) and the stage-7 durability
-  corpus (the locking flavor read at runtime through
-  `mdbx_tst_config_locking_scheme()` and the `MDBX_TST_LOCKING_*` value
-  mirrors; the NO_PCH setups dropped) all use the API - and so does the
-  scenario framework: its `base.h++` includes the public headers only,
-  the resolved config knobs (`MDBX_LOCKING`, `MDBX_DEBUG`,
-  `MDBX_WORDBITS`) are read at runtime through the accessors, the OSAL
-  primitives and the return-code classification through the forwards and
-  the pinned mirrors (`mdbx_tst_osal_getpid()`/`mdbx_tst_osal_yield()`/
-  `mdbx_tst_running_on_valgrind()`, `MDBX_TST_IS_ERROR`,
-  `MDBX_TST_MAIN_DBI`), and the compiler/platform idioms are defined
-  locally. Nothing under `tests/` includes `src/` anymore except
-  `tests/api.c`.)
+  (The legacy white-box units and their staged rework were tracked in issue
+  [#519](https://github.com/Mithril-mine/libmdbx-devel/issues/519) - closed,
+  no permanent exceptions: nothing under `tests/` includes `src/` anymore
+  except `tests/api.c`. The scenario framework follows the same rule: its
+  `base.h++` includes the public headers only, the config knobs are read at
+  runtime through the accessors, and the compiler/platform idioms are
+  defined locally.)
 - the wiring is gated by `MDBX_ENABLE_TESTS`: the exact value comes from
   the CMake config (`src/config.h.in`, `#cmakedefine01`), the default for
   config-less development builds from `src/options.h` - and both snippets
@@ -504,12 +479,10 @@ with fault injection (the probe-bus/MPROBE family).
   types), define the public `MDBX_TST_*` value in the header and pin the
   correspondence with a `STATIC_ASSERT_MSG` in `tests/api.c` (a drift is
   a build break, not a silent test skew);
-- **no copies of the implementation**: neither a test nor the testing API
-  may duplicate, re-implement or clone engine code - a wrapper calls the
-  live linked function, a test exercises the real implementation. A copy
-  inevitably drifts from the original and turns the test into a
-  simulacrum checking the clone (the litmus of §3); copying the body of
-  a file-static function into a wrapper is explicitly forbidden;
+- **no copies of the implementation**: the simulacra rule of
+  "Tests must exercise the real code — no simulacra" governs the testing
+  API as well - a wrapper calls the live linked function; copying the body
+  of a file-static function into a wrapper is explicitly forbidden;
 - **every type declared in `tests/api.h` is pinned**: each such type
   (an opaque instance handle, a mirrored struct, a value-mirror enum, a
   forwarded function-type typedef) must be referenced by a
@@ -564,8 +537,9 @@ skipped the unit is not evidence. Registered does not mean executed.
   requires a newer C++ standard than the cell requests (the C++11/C++14
   cells), and an extra test registered under `if(TARGET <gtest-target>)` is
   not created at all. So a characterization whose coverage must hold on the
-  old-standard cells stays plain-C (`add_extra_test`) or gets a plain-C
-  twin; a conversion to gtest that trades that coverage away is stated in
+  old-standard cells stays plain-C (a direct `add_executable()`/`add_test()`
+  registration, as `t_probe-multiple-iovlen`) or gets a plain-C twin; a
+  conversion to gtest that trades that coverage away is stated in
   the PR body and here (§12), if permanent.
 - **A gate is a coverage hole by design**: `if(WIN32)`, `if(MDBX_PROBES)`,
   `if(MDBX_ENABLE_BIGFOOT)`, a build-option gate (the units of the read-write
@@ -603,11 +577,10 @@ skipped the unit is not evidence. Registered does not mean executed.
   proves it — a 64-bit host proves the 64-bit leg only, the 32-bit leg is
   proven by the win32/armeabi cells.
 - **Labels are contract, not decoration**: every test carries the root `ut`
-  label plus its area label (`ut.api`, `ut.cursor`, `ut.dbi`, `ut.txn`,
-  `ut.env`, `ut.cxx`, `ut.gc`, `ut.issues`, `ut.tools`); the orthogonal
-  labels (`ut.gc`, `ut.heavy`) are added, never substituted. The label tree
-  is the comment block in `tests/CMakeLists.txt` and the source of truth: a
-  new area gets its `ut.<area>` label there and in §1 in the same commit.
+  label plus its area label; the attribute labels of the tree are added,
+  never substituted. The label tree is the comment block in
+  `tests/CMakeLists.txt` and the source of truth: a new area gets its
+  `ut.<area>` label there and in §1 in the same commit.
 
 ## 10. Determinism, ordering and signal robustness
 
@@ -635,13 +608,12 @@ skipped the unit is not evidence. Registered does not mean executed.
   a barrier/latch is a safe re-entry by definition, a `waitpid()` for a
   specific child restarts. Failing on `EINTR` kills a healthy cell — that
   is what the fork-storm barrier and the fork choreography used to do.
-- **Wall-clock budgets scale** (§6): an `alarm()`, a deadline or a spin cap
+- **Wall-clock budgets scale** ("Test timeouts", the in-test budgets bullet):
+  an `alarm()`, a deadline or a spin cap
   inside a `TEST()` goes through `mdbx_tst_timeout_scale()`, otherwise a
   slow-but-correct run turns into a false failure.
-- **The soft runtime limit is a skip, not a kill**: a long `TEST()` checks
-  `MDBX_GTEST_IS_EXECUTION_TIMEOUT()` at its top and skips with the reason
-  (`GTEST_RUNTIME_LIMIT` bounds the dig depth, the CTest `TIMEOUT` kills a
-  real runaway).
+- **The soft runtime limit is a skip, not a kill** — the runtime-limit
+  preamble of "Test timeouts" above.
 
 ## 11. Word width, alignment and crafted fixtures
 
@@ -679,7 +651,12 @@ skipped the unit is not evidence. Registered does not mean executed.
 
 The staged rework converts plain-C characterizations into `add_ut()` units
 (and moves them to their area); a conversion must not lose a check or a
-case.
+case. No plain-C unit is left under `tests/ut/`; the remaining ones outside
+it — `tests/probe-mdbx-multiple-iovlen.c` and the seven sources of
+`tests/special-builds/` — are this section's remaining subjects
+([#895](https://github.com/Mithril-mine/libmdbx-devel/issues/895));
+by the owner's exception some units may stay in C — at least one test of
+the C API does.
 
 - **Fidelity is reviewable**: the number and the order of the check
   call-sites and their expected values are preserved, the case names map
@@ -816,13 +793,9 @@ it is extended and refactored as part of that work, not postponed.
   "GTEST_RUNTIME_LIMIT=<seconds>")` with the seconds being a fraction of
   the scaled ctest `TIMEOUT` (for example, 3/4). Set this property
   explicitly at each heavy test's registration; `add_ut()` does not
-  export a runtime limit. The guards without a configured limit are dead
-  letters: `ci_runtime_limiter.is_timeout()` stays false forever, the
-  binary runs unbounded and is killed by the hard timeout anyway. The
-  heavy loops of a long phase check the budget inside the loop and
-  truncate gracefully into a skipped state instead of running past the
-  deadline (the digest assertion is then not made for that truncated
-  run - the full golden check runs on the faster cells).
+  export a runtime limit. The scheme, its dead-letter failure mode and the
+  graceful truncation of the heavy loops are stated in "Test timeouts"
+  above.
 - **Availability preambles** ([tests/support/meta-alias-skip.h++](support/meta-alias-skip.h++)):
   `MDBX_TST_META_ALIAS_OPTION_SKIP()` at the top of a `TEST()` body pinned to the read-write
   meta alias (next to `MDBX_TST_TIMEOUT_SKIP()`), and
@@ -830,9 +803,8 @@ it is extended and refactored as part of that work, not postponed.
   that must run in both transports - the option's value is read from `mdbx_build.options`,
   the only seam a prebuilt library exposes for its compile-time constants.
 - **Scales and waits** ([tests/ut/test-env.h++](ut/test-env.h++)):
-  `mdbx_tst_timeout_scale()` and `mdbx_tst_scaled_wait_seconds()` - every
-  in-test budget and wait scales by the same factors as the CTest timeouts
-  (§6).
+  `mdbx_tst_timeout_scale()` and `mdbx_tst_scaled_wait_seconds()` for the
+  in-test budgets and waits - the scheme is in "Test timeouts" above (§6).
 - **Checks** ([tests/support/check.h++](support/check.h++)):
   `MDBX_TST_CHECK()` in the `TEST()` body only - it expands into an
   `ASSERT_*`, which aborts the `TEST()` (in a helper it would only leave
