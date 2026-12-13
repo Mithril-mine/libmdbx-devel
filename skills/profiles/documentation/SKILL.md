@@ -6,8 +6,9 @@ description: Profile for maintaining libmdbx documentation — the background ro
 # Documentation profile — документация libmdbx и фоновый раунд
 
 > Обязательный контекст: [AGENTS.md](../../../AGENTS.md) §8.7 (взаимосвязи:
-> перечислить — соблюсти — записать), §10 (состояние документации), §15
-> (фоновый раунд); [`docs/engineering/libmdbx-invariants.md`](../../../docs/engineering/libmdbx-invariants.md),
+> перечислить — соблюсти — записать), §10 (состояние документации),
+> [skynet/AGENTS-swarm.md](../../../skynet/AGENTS-swarm.md) (фоновый раунд);
+> [`docs/engineering/libmdbx-invariants.md`](../../../docs/engineering/libmdbx-invariants.md),
 > [`docs/engineering/module-interfaces.md`](../../../docs/engineering/module-interfaces.md)
 > (известные пробелы — в конце каждого);
 > [`docs/ru/deep-dive/internals.md`](../../../docs/ru/deep-dive/internals.md)
@@ -26,8 +27,9 @@ memory): переводит решения, обнаруженные взаим�
 
 ### Фоновый раунд (DOC-ROUND) — запускает владелец
 
-Что и в каком порядке — AGENTS.md §15 «The background round»; здесь только
-исполнение каждого шага.
+Что и в каком порядке —
+[skynet/AGENTS-swarm.md](../../../skynet/AGENTS-swarm.md),
+«The background round»; здесь только исполнение каждого шага.
 
 1. **Слить в git.**
    - Граница — проектные знания: записи типов `decision`, `bug`, `proc`,
@@ -55,9 +57,9 @@ memory): переводит решения, обнаруженные взаим�
    (`gh api`, список по дате обновления); классы отклонений и что делать с
    каждым классом — AGENTS.md §15 «Knowledge before a rule».
 3. **Починить.** Объём — `AGENTS.md`, `tests/AGENTS.md`, `docs/engineering/`,
-   `skills/`, комментарии `src/`. Каждую относительную ссылку и каждый путь
-   `docs/…`, `skynet/…` в комментарии разрешить относительно файла; ссылки на
-   якоря — сканером модуля памяти:
+   `skynet/AGENTS-swarm.md`, `skills/`, комментарии `src/`. Каждую относительную
+   ссылку и каждый путь `docs/…`, `skynet/…` в комментарии разрешить
+   относительно файла; ссылки на якоря — сканером модуля памяти:
    `python3 skynet/MCP-shared-graph-memory/tools/scan_anchors.py --check . --no-out`;
    а ссылку «файл:строка» — заменить якорем (тег в исходнике и слаг в тексте,
    AGENTS.md §8.7) — гейт ссылку отвергает (E_LINE_REF), а не сверяет; имя
@@ -71,9 +73,10 @@ memory): переводит решения, обнаруженные взаим�
    какие записи и связи созданы, предложения, токены раунда (из отчёта
    харнесса о затратах); по самому раунду — свой анализ §15.
 
-Границы: запись в память — по AGENTS.md §10.5 (`db_set_mode(readonly=false)`
-перед записью, `readonly=true` после). Чужие worktree, процессы и `/dev/shm`
-не трогаются. Один срез за раунд.
+Границы: запись в память — по
+[skynet/AGENTS-swarm.md](../../../skynet/AGENTS-swarm.md), «The MCP servers»
+(`db_set_mode(readonly=false)` перед записью, `readonly=true` после). Чужие
+worktree, процессы и `/dev/shm` не трогаются. Один срез за раунд.
 
 ### Решение зафиксировать (DOC-DECISION)
 
