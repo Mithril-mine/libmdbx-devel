@@ -27,8 +27,8 @@
 // reservation on POSIX), the guarded spans' flanks, the slot's own span. Every one of them must
 // be released when the environment closes - a slot left reserved when a below-hint candidate
 // wins sat as an orphan reservation for the process lifetime and, on Linux, right above the main
-// mapping. The alias exists only under the MDBX_META_RW_ALIAS build option (off by default), so
-// the unit self-skips without it.
+// mapping. The alias exists only under the MDBX_META_RW_ALIAS build option (ON by default); the
+// unit self-skips without it.
 //
 // This unit pins the no-orphans contract on Linux: the process's /proc/self/maps is scanned
 // before and after each open/commit/close cycle, and the anonymous PROT_NONE reservations' count
@@ -37,17 +37,18 @@
 // view inside the granularity-rounded slot span (on POSIX the below-hint candidates win there,
 // so the pre-held-slot placement leg is diagnosed by the Windows alias units, printed but not
 // asserted there - a stated gap of this unit's POSIX legs).
-// The guarded-shape build (the one registry cell carrying MDBX_META_RW_GUARD=ON, which
-// carries the alias option as well) runs the same code against the guarded spans.
+// The guarded shape of the alias (MDBX_META_RW_GUARD, ON by default) runs the same code against
+// the guarded spans.
 //
 // The count is a sound oracle only where the anonymous PROT_NONE lines of the process are the
 // application's own: the AddressSanitizer runtime splits its own PROT_NONE regions (the
 // size-class regions of its allocator, gigabytes each) as it commits memory, and the count moves
-// with no reservation of this feature involved. The unit self-skips there; the registry carries
-// the option in two cells, and the check itself stays Linux-only: the option-carrying Linux cell
-// (the push-quick avoid-msync one, built without a sanitizer) runs the oracle, while in the
-// option-carrying Windows cell (win-cxx-v143-win2022-arm64-debug-std17) the unit registers and
-// explicitly skips - the Windows alias coverage belongs to the other alias units there.
+// with no reservation of this feature involved. The unit self-skips there; the option is ON by
+// default and the check itself stays Linux-only: every non-sanitizer Linux cell runs the oracle,
+// while in a Windows cell the
+// unit registers and explicitly skips - the Windows alias coverage belongs to the other alias
+// units there; the registry's option-off cells (the explicit -DMDBX_META_RW_ALIAS:BOOL=OFF ones)
+// skip this unit through the availability preamble above.
 #if defined(__linux__) &&                                                                                              \
     !(defined(__SANITIZE_ADDRESS__) || (defined(__has_feature) && __has_feature(address_sanitizer)))
 #define ALIAS_ORPHAN_RESERVATIONS_CHECK 1

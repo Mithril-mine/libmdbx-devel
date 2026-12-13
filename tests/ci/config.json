@@ -256,7 +256,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=ON crt=OFF"
+      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=ON crt=ON"
     },
     {
       "id": "win-msvc-v143-x64-release-shared-on-mscrt-off",
@@ -1762,12 +1762,11 @@
         "-DCMAKE_BUILD_TYPE=Debug",
         "-DCMAKE_CXX_STANDARD=17",
         "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1",
-        "-DMDBX_META_RW_ALIAS:BOOL=ON"
+        "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
       "build_only": false,
-      "note": "ci-cxx-msvc toolset=v143 ARM64, runs on the windows-11-vs2026-arm runner (arm64 emulated on x86_64, see the arm64 memory-order note in testing-infra-v3.md); MDBX_META_RW_ALIAS=ON: the option-carrying Windows cell (win-gate) - std17, so the gtest units register and run here: meta-alias-exclusive-commit-gh0380 (its _WIN32-gated body, the exclusive-fastpath byte-range-locks-vs-mapped-writes case), while the detach/reattach leg is pinned by geometry-mapping-gh0315 (the raise and the Windows deferred-shrink tests); nonwritemap-meta-torn-read-gh0710 and meta-undo-fault-injection-gh0882 pin the alias transport under the checked tier (MDBX_CHECKING=2, the alias-non-null eASSERT0 lives here); the other Windows cells carry the option off (the default, master parity) and the alias units self-skip"
+      "note": "ci-cxx-msvc toolset=v143 ARM64, runs on the windows-11-vs2026-arm runner (arm64 emulated on x86_64, see the arm64 memory-order note in testing-infra-v3.md); std17+checked-tier: the gtest units register and run here, the alias transport included (MDBX_META_RW_ALIAS is ON by default)"
     },
     {
       "id": "win-cxx-v143-win2022-arm64-release-std17",
@@ -2690,12 +2689,10 @@
         "-DMDBX_BUILD_CXX:BOOL=ON",
         "-DMDBX_CHECKING=2",
         "-DMDBX_DEBUG=1",
-        "-DMDBX_AVOID_MSYNC:BOOL=ON",
-        "-DMDBX_META_ALIAS_GUARD:BOOL=ON",
-        "-DMDBX_META_RW_ALIAS:BOOL=ON"
+        "-DMDBX_AVOID_MSYNC:BOOL=ON"
       ],
       "ctest": null,
-      "note": "push-quick; AVOID_MSYNC=ON (non-default POSIX), META_ALIAS_GUARD=ON and META_RW_ALIAS=ON (both non-default: the POSIX alias transport, its guard span, the gh0315 relocation witness and the alias-orphan unit run here - the option-carrying Linux cell); checked tier",
+      "note": "push-quick; AVOID_MSYNC=ON (non-default POSIX): the fast scope runs the alias units and the orphan oracle",
       "expected_sec": 151
     },
     {
@@ -2715,10 +2712,11 @@
         "-DMDBX_ENABLE_PROFGC:BOOL=ON",
         "-DMDBX_ENABLE_PGET_STAT:BOOL=OFF",
         "-DMDBX_ENABLE_DBI_SPARSE:BOOL=OFF",
-        "-DMDBX_ENABLE_DBI_LOCKFREE:BOOL=OFF"
+        "-DMDBX_ENABLE_DBI_LOCKFREE:BOOL=OFF",
+        "-DMDBX_META_RW_ALIAS:BOOL=OFF"
       ],
       "ctest": null,
-      "note": "push-quick + linux-nightly; all ENABLE_* inverted (alt-options); checked tier",
+      "note": "push-quick; MDBX_META_RW_ALIAS=OFF (non-default, the option-off leg): the master's two-write pwrite() transport runs here and the alias units self-skip, the commit protocol itself is pinned by the gh0710/gh0882 units under the option-off transport",
       "expected_sec": 166
     },
     {
@@ -2866,11 +2864,12 @@
         "-T|v145",
         "-DCMAKE_BUILD_TYPE=Release",
         "-DCMAKE_CXX_STANDARD=23",
+        "-DMDBX_META_RW_ALIAS:BOOL=OFF",
         "-DMDBX_ENABLE_DBI_SPARSE:BOOL=OFF",
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-cxx-msvc toolset=v145 cxxstd=23 target=x64 Release; ENABLE_DBI_SPARSE=OFF"
+      "note": "win-gate; MDBX_META_RW_ALIAS=OFF (non-default, the option-off leg): the master's two-write pwrite() transport runs here and the alias units self-skip, the commit protocol itself is pinned by the gh0710/gh0882 units under the option-off transport"
     },
     {
       "id": "win-cxx-v143-win2022-arm64-debug-std17-nodbifr",

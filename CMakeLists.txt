@@ -879,7 +879,7 @@ add_option(MDBX ENABLE_BIGFOOT
 add_option(
   MDBX META_RW_ALIAS
   "Commit the metas through a read-write alias of the meta pages instead of the two-write pwrite protocol (one buffered write of a meta page less per commit, at the cost of the wild-write protection; two failure-mode costs: a failed alias reattach or re-placement retires the alias - an ERROR is logged and the environment degrades to the two-write pwrite protocol, a system-placed alias can cap further raises)"
-  OFF)
+  ON)
 mark_as_advanced(MDBX_META_RW_ALIAS)
 cmake_dependent_option(
   MDBX_META_RW_GUARD

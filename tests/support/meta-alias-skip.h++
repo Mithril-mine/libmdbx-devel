@@ -13,9 +13,10 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
 /// The availability preamble of the units that exercise the read-write meta alias of the meta-pages
-/// region: the alias exists only under the `MDBX_META_RW_ALIAS` build option, which is off by default
-/// (the master's two-write pwrite protocol then). The units pinned to the alias itself execute only in
-/// a cell carrying the option (tests/AGENTS.md, "Coverage honesty"); the preamble reads the option's
+/// region: the alias exists only under the `MDBX_META_RW_ALIAS` build option, which is ON by default
+/// (an option-off build runs the master's two-write pwrite protocol instead). The units pinned to the
+/// alias itself skip in the option-off cells (tests/AGENTS.md, "Coverage honesty"); the preamble reads
+/// the option's
 /// value from `mdbx_build.options`, the only seam a prebuilt library exposes for its compile-time
 /// constants. Use at the top of the TEST() body, right after MDBX_TST_TIMEOUT_SKIP():
 ///
