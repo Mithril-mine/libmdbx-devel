@@ -217,7 +217,27 @@ Therefore:
   (a merged-binary cluster runs unit processes in parallel), with a **large
   `setvbuf` buffer** (1 MB - the default 4 KB turns 22k lines into ~1400
   flush syscalls, and a single such write costs milliseconds on some runner
-  VMs); stdout carries only the digest summary lines. Reference
+  VMs); stdout carries only the digest summary lines; the name is the unit
+  name plus the `.log` suffix (the CI artifact collection gathers
+  `tests/**/*.log`), and the record path must be a literal or a char
+  constant of the same source file (a namespace- or class-qualified name
+  - at the use site or the definition site - resolves by its terminal
+  segment; the lint reads a constant definition - including the first
+  declarator of a comma-separated line - not a parameter of a
+  function; the lint indexes only a definition it can see from its
+  statement boundary, a default it cannot place is reported, not
+  resolved), a path constant name must be unambiguous within its source
+  file, even with the same value, enforced by tests/ci/check-testing-api.py:
+  the lint recognizes the direct-init
+  spellings and enumerates the spellings it does not recognize in its
+  docstring; when the lint cannot tell (a disabled region, a macro body,
+  a raw string; an odd-quote raw literal can lose the constants that
+  follow), the constant is not indexed or both textual definitions
+  count - the use reports the resolution finding or the ambiguity - and
+  a malformed region can produce a false violation on correct code: the
+  lint must not be read as justifying every message; the
+  failure-path selftest `log-file-selftest.c++` is exempt,
+  its paths are intentionally wrong. Reference
   implementation: `tests/support/log-file.h++` (the `unit_log_file` owner)
   used by `tests/ut/cursor/mechanics-measure.c++`; the engine's own records
   (the spill and slowpath NOTICE lines) route through
