@@ -148,7 +148,7 @@
  * meta-pages region: an extra mapping of the same file's first NUM_METAS pages, through which
  * the commit makes its direct ordered stores (the L6 protocol of `meta_update_begin/-end`),
  * with one idempotent `pwrite()` carrying only the durability. This saves one buffered
- * `pwrite()` of a meta page against the default two-write draft-then-commit protocol (a
+ * `pwrite()` of a meta page against the option-off two-write draft-then-commit protocol (a
  * write-through one on the Windows exclusive fastpath); the synchronous durability step (the
  * dsync identity write or the fdatasync tail) stays in both transports. The price: the process
  * then holds a WRITABLE view of the metas outside the main mapping, so the wild-write
@@ -157,11 +157,12 @@
  * through it); a failed reattach of the alias around a remap/resize (or a failed re-placement
  * after the main mapping's move) retires the alias with an ERROR logged - the environment
  * degrades to the two-write `pwrite()` transport and keeps working - and an alias the system
- * placed may cap further mapsize raises with a repeatable MDBX_UNABLE_EXTEND_MAPSIZE. Off by
- * default, i.e. the master's two-write `pwrite()` protocol is the default behavior; see the
- * `meta-rw-alias` lemma of docs/engineering/libmdbx-invariants.md. */
+ * placed may cap further mapsize raises with a repeatable MDBX_UNABLE_EXTEND_MAPSIZE. On by
+ * default, i.e. the alias transport is the default behavior and the option-off build runs the
+ * master's temporary two-write `pwrite()` protocol; see the `meta-rw-alias` lemma of
+ * docs/engineering/libmdbx-invariants.md. */
 #ifndef MDBX_META_RW_ALIAS
-#define MDBX_META_RW_ALIAS 0
+#define MDBX_META_RW_ALIAS 1
 #elif !(MDBX_META_RW_ALIAS == 0 || MDBX_META_RW_ALIAS == 1)
 #error MDBX_META_RW_ALIAS must be defined as 0 or 1
 #endif /* MDBX_META_RW_ALIAS */

@@ -539,9 +539,10 @@ skipped the unit is not evidence. Registered does not mean executed.
   twin; a conversion to gtest that trades that coverage away is stated in
   the PR body and here (§12), if permanent.
 - **A gate is a coverage hole by design**: `if(WIN32)`, `if(MDBX_PROBES)`,
-  `if(MDBX_ENABLE_BIGFOOT)`, a build-option gate (a unit of the read-write
-  meta alias runs only in a cell carrying `MDBX_META_RW_ALIAS=ON`, the
-  registry names that cell), a `DISABLED` property — name the configuration
+  `if(MDBX_ENABLE_BIGFOOT)`, a build-option gate (the units of the read-write
+  meta alias run in every C++17+ cell, the option being ON by default, and
+  skip in the explicit option-off cells, which the registry names), a
+  `DISABLED` property — name the configuration
   that covers the case instead (e.g. the probes units are `DISABLED` on
   Windows and covered by the Linux cells), otherwise the branch is simply
   untested.
