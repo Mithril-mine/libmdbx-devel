@@ -1,0 +1,179 @@
+# AGENTS-swarm.md — the swarm's own rules
+
+This file holds the swarm's own machinery: the comment signature of its
+messages, its two MCP servers with the knowledge store's write policy and
+export into git, its skills update and the session restart, and its
+background round. It binds the sessions of the swarm — the general rules
+for every agent and developer stay in the root [AGENTS.md](../AGENTS.md) —
+as its loading section defines. The root file points here from its header;
+from the clause after the Direction section; from the Interrelations
+section (the table's lead-in and its "Recorded knowledge" cell, the
+shared-graph-memory bullet, the scanner paragraph); from "Documentation map";
+from the "MCP servers" and "Agent skills profiles" sections; from
+"Skills update & session restart"; and from the Self-improvement section
+with its "The background round" subsection.
+
+## How this file is loaded
+
+No harness loads this file by itself. The loaded file is the root
+`AGENTS.md` — `GIGACODE.md` is its symlink — and its loaders are ZCode,
+opencode, Claude Code, Codex, Copilot's agent. The root's pointer clause is
+only text — no harness parses it: open this file first. On the owner's
+machine (ZCode) one `SessionStart` command hook in
+the untracked `<repo>/.zcode/config.json` (`hooks.enabled: true`, `jq` on
+PATH) prints `{"additionalContext": <the file text>}` for
+`${ZCODE_PROJECT_DIR}/skynet/AGENTS-swarm.md` (case-sensitive; absent file:
+nothing, exit 0). It runs after the owner's approval in the client (Settings →
+Hooks, workspace scope; the session-start request waits ten minutes), bound to
+the exact hook text: an edited hook needs a new approval, an edited document
+does not. Scope: this project only, never the user's global files; the hook
+is not part of a clone — another machine configures its own; removal
+deletes it. On ZCode a subagent receives only the workspace `AGENTS.md`;
+the rules reach a subagent only through its task, the file or its path
+passed per task. The file binds the sessions of the swarm — those the owner
+starts for the swarm's work and the subagents they dispatch — and any
+session that changes the swarm's own machinery, the files under `skynet/`;
+once loaded, it binds like the root file.
+Other harnesses, set up locally: opencode — create in the repository root
+`opencode.json` with the whole object
+`{"instructions": ["skynet/AGENTS-swarm.md"]}`; Claude Code — create
+`CLAUDE.local.md` in the repository root with its two lines `@AGENTS.md` and
+`@skynet/AGENTS-swarm.md`. Keep the created file untracked: neither name is
+in `.gitignore` (unlike `.zcode/`), so list it in the exclude file
+(`git rev-parse --git-path info/exclude`).
+Codex, GigaCode, Copilot — nothing verified, the clause only.
+Check: a session asked what it received besides `AGENTS.md` quotes this
+file's first line; the check waits for merge and approval.
+Unverified: GigaCode's root-file reading, another harness's subagent
+injection, the copy a session gets across root and worktree, the hook in a
+worktree workspace. The branch `skynet` is an unpublished archive; this file
+does not reference it.
+
+## Comments on issues and pull requests
+
+- Comments posted to issues/PRs start with the line `// skynet here`. Comment
+  on related issues, close fixed ones, answer comments, and thank contributors
+  for clarifications.
+
+## The store's export into git
+
+- A store record reaches git only under a key prefix of the export's
+  allow-list (`ALLOWED_PREFIXES` of
+  [export-knowledge.py](MCP-shared-graph-memory/tools/export-knowledge.py)),
+  and a link to a code symbol stays in the store: what must outlive the store
+  is written as a lemma or a document.
+
+## The MCP servers
+
+Two MCP servers are installed locally and registered in the developer's MCP
+config (e.g. `~/.config/opencode/opencode.json`); opencode loads both
+automatically at session startup, and the skills in `skills/` and
+`.opencode/skills/` complement them. Configuration differs per developer and
+per harness — the roles, not installation paths:
+
+### `codebase-memory`
+
+- **Purpose**: structural code queries via the project's knowledge graph —
+  tracing call chains (`trace_path`), dependency analysis, structural maps
+  (`get_architecture`, `get_file_outline`), dead-code detection, impact
+  analysis (`detect_changes`).
+- **Skills**: the largest skill set bundled with this server
+  (`codebase-memory`, `code-reviewer`, `debugging-assistant`,
+  `discovery-process`, `doc-coauthoring`, `idea-refine`, `jobs-to-be-done`,
+  `notes-synthesis`, `prioritization-advisor`, `product-brainstorming`,
+  `prompt-improver`, `repository-analyzer`, and others).
+- **Config section**: `"codebase-memory"` in `opencode.json`.
+
+### `shared-graph-memory.mdbx`
+
+- **Database**: MDBX-based shared memory for the project's knowledge graph
+  (path set via the `SHARED_GRAPH_MEMORY_PATH` environment variable).
+- **Purpose**: project-wide knowledge store — persistent facts, decisions,
+  procedures, and archives managed across agent sessions; includes backup
+  tiers, scan/coverage tools, the registry of the explicit code anchors
+  ("Interrelations: enumerate, respect, record" in
+  [AGENTS.md](../AGENTS.md)), and `SKILL.md` for memory procedures.
+- **Repository source**: `skynet/MCP-shared-graph-memory/` — the links are
+  listed in the documentation map ("Documentation map" in
+  [AGENTS.md](../AGENTS.md)).
+- **Knowledge index**: [skynet/knowledge-map.md](knowledge-map.md),
+  with `skynet/knowledge-records.yaml`.
+- **Writes**: an agent records as it works
+  ("Interrelations: enumerate, respect, record" in
+  [AGENTS.md](../AGENTS.md)) — `safe_store` (a new key, or a merge that
+  keeps the previous body in the history), `link`,
+  `vocab_add`, `cbm_link`, reads with `touch=true` — and returns the store to
+  read-only; purging, unlinking, tiering (`gc`), the branch layers and the
+  schema are the owner's.
+- **Config section**: `"shared-graph-memory.mdbx"` in `opencode.json`.
+
+### Skills mapping
+
+The canonical and active copies are stated in "Repository layout pointers" in
+[AGENTS.md](../AGENTS.md); each server's skills are loaded independently
+through the `skill` tool.
+
+## Agent skills profiles
+
+Skills live in [`skills/`](../skills/README.md) with active copies in
+`.opencode/skills/` (usable through the `skill` tool — or read
+`skills/profiles/<name>/SKILL.md` where the harness registers none). Pick a
+profile by task and load it — the task→profile table is in
+[skills/README.md](../skills/README.md).
+
+## Skills update & session restart
+
+Skills are loaded into opencode sessions at startup; where a harness loads
+its skills at startup, a change takes effect after a restart. When you
+change `skills/**` or `.opencode/skills/**`:
+
+- sync the active copies in `.opencode/skills/` (relative-link depth differs
+  there);
+- mark the commit/PR with `SKILLS-UPDATED` and note "restart sessions
+  required";
+- refresh the `skill-tree` worktree (`git fetch && git reset --hard
+  origin/<branch>`);
+- the coordinator restarts canonical sessions afterwards.
+
+Full workflow: [skynet/skill-tree.md](skill-tree.md).
+
+## Store summaries in git
+
+- The shared-graph-memory store summaries are exported into git
+  (`skynet/knowledge-map.md`, `skynet/knowledge-records.yaml`) and therefore
+  follow the campaign-slug rule ("Campaign findings", abbreviated, in
+  [AGENTS.md](../AGENTS.md)) — write store summaries in the slug
+  language, not in campaign-internal ids.
+
+## The background round
+
+Self-improvement and the engineering documentation run as a bounded round in
+the background: the owner launches it between the issue work — nothing waits
+for it, and a task does not start it. The self-improvement rules it serves
+are in [AGENTS.md](../AGENTS.md)
+("Self-improvement: the rules learn from the work"). The round follows the
+[`documentation` profile](../skills/profiles/documentation/SKILL.md) in a
+fixed order:
+
+1. **Drain into git** — the project knowledge that lives only in discussions,
+   sessions and the store: comments, lemmas, records, then the knowledge
+   export ("The store's export into git"). The task analyses since the
+   previous round are collected with their outcomes — a rule-change proposal
+   or *nothing to change*.
+2. **Retrospect** — the deviations of the period by class: a class that
+   repeats gets one proposal in the report — a record, a check or a rule
+   change; a rule ignored twice is replaced; a rule without an incident is
+   proposed for removal.
+3. **Repair** — the stale references: links, identifiers, anchor references,
+   line references and lemma names that no longer resolve.
+4. **Document** — one slice of the known gaps ("Documentation map" in
+   [AGENTS.md](../AGENTS.md)), chosen by evidence: where the rework happened,
+   what changed most, what the hot paths rely on.
+5. **Report** — in the round's draft PR: the links recorded by kind and level,
+   the repairs, the lessons with their outcomes, the tokens spent. Overhead is
+   measured, not estimated.
+
+The round is additive and reversible: records and links are added or merged,
+nothing is purged or unlinked; comments and documentation change, code does
+not; a rule or a check lands only through a draft PR of its own; one round —
+one draft PR, its title naming the round.

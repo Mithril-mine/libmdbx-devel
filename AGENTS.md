@@ -2,7 +2,9 @@
 
 > **Dev-only** guidance for AI agents and developers; part of the development
 > tree, **not** included in `make dist` artifacts. `GIGACODE.md` is a symlink
-> to this file: it is the single instruction file for every agent harness.
+> to this file, loaded by the harnesses named in the loading section of
+> [skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md); the swarm's own rules
+> live in that file.
 
 This is the **libmdbx-devel** development tree of _libmdbx_, an embedded
 transactional key-value database. The `make dist` artifacts in the root
@@ -43,6 +45,10 @@ Hence, for every change:
   never decided.
 - **The rules learn**: every deviation that cost work leaves behind what
   prevents its repeat — a missing record or a rule (§15).
+
+A session that works as part of the swarm opens the swarm file first, as
+its "How this file is loaded" says; on ZCode the rules reach a subagent
+only through its task.
 
 ## 1. Repository layout pointers
 
@@ -107,9 +113,6 @@ Canonical policy: [skynet/git-history-policy.md](skynet/git-history-policy.md).
   the PR carries several independent, non-trivial changes.
 - A PR references every related item/issue and carries a GitHub-recognized
   closing signature (e.g. `Closes <the issue's full URL>`) when it fully fixes one.
-- Comments posted to issues/PRs start with the line `// skynet here`. Comment
-  on related issues, close fixed ones, answer comments, and thank contributors
-  for clarifications.
 
 ## 5. Work organization — worktrees, session scope, PR lifecycle (MANDATORY)
 
@@ -415,7 +418,8 @@ change therefore runs one cycle, proportionately to what it touches.
 
 - **Enumerate before designing**: the interrelations of the change are listed
   before the code is written; the list is kept with the work and travels into
-  the PR body, each item closed. The kinds:
+  the PR body, each item closed. The kinds (the code-graph and store tools
+  belong to "The MCP servers" in `skynet/AGENTS-swarm.md`):
 
   | Kind | What is enumerated | Where to look |
   |---|---|---|
@@ -426,7 +430,7 @@ change therefore runs one cycle, proportionately to what it touches.
   | Units and layouts | the helpers that already convert; the struct and on-disk layout with its `STATIC_ASSERT`s | §8.3 |
   | Pinning tests | the tests, golden files and stubs modelling the behaviour; the CI cells reaching it | `coverage_symbols`, `ctest -N -L` |
   | Build structure | CMake registration, amalgamation, lint pin lists, the timeouts manifest, CI cells | §9, tests/AGENTS.md |
-  | Recorded knowledge | the decisions, facts, bugs and procedures already stored | shared graph memory `search`/`recall`/`graph`; [skynet/knowledge-map.md](skynet/knowledge-map.md) |
+  | Recorded knowledge | the decisions, facts, bugs and procedures already stored | shared graph memory `search`/`recall`/`graph` ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "The MCP servers"); [skynet/knowledge-map.md](skynet/knowledge-map.md) |
 
 - **A local fix** names its callers, its twins and the tests that pin it; a
   change to a contract, a state machine, a public behaviour or a build
@@ -455,10 +459,11 @@ change therefore runs one cycle, proportionately to what it touches.
     algorithm in the deep-dive or the engineering document of its area, a
     testing trap in `tests/AGENTS.md`. The name is the join key: the sites
     cite it, `git grep` finds them all;
-  - *in the shared graph memory* (§10.5): a record whose key follows the
-    store's grammar and whose summary is in the slug language (§13), pointing
-    at the git-held statement and linked to the keys of what it relates —
-    records and code symbols — so that a walk from either end finds it.
+  - *in the shared graph memory* — a record whose key follows the store's
+    grammar and whose summary is in the slug language (§13), pointing at the
+    git-held statement and linked to the keys of what it relates — records
+    and code symbols — so that a walk from either end finds it
+    ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "The MCP servers").
 - **A place inside a function is named by an explicit code anchor, never by a
   line number**: the source carries a tag — a comment alone on the line right
   before the place, `/* @anchor: slug */` or `// @anchor: slug` in C/C++, a
@@ -468,9 +473,10 @@ change therefore runs one cycle, proportionately to what it touches.
   the prefix of its area, e.g. `cursor-put-alldups-seek`; a whole function is
   cited by its name. A tag stays out of Doxygen comments — the strict audit
   fails on an unknown command. The scanner `tools/scan_anchors.py` of the memory
-  module (§10.5) is the grammar: it builds the registry (file, line, the
-  enclosing symbol, the context), refuses a malformed or duplicate tag and
-  resolves every reference of the documents and of the source comments
+  module ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "The MCP servers")
+  is the grammar: it builds the registry (file, line, the enclosing symbol,
+  the context), refuses a malformed or duplicate tag and resolves every
+  reference of the documents and of the source comments
   (`--check`; a CI gate) and rejects a new reference to a line number
   outside the explicit exclusion list (E_LINE_REF) — the list only
   shrinks. In the
@@ -569,6 +575,9 @@ make test-asan && make test-ubsan                    # sanitizers; make test-mem
   rewrite policy.
 - [skynet/fix-review-cycle.md](skynet/fix-review-cycle.md) — the fix-and-review
   cycle of subagents: the roles, the steps, the reviewer's brief.
+- [skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md) — the swarm's own rules:
+  the MCP servers, the store's write policy and export, the skills update,
+  the session restart, the background round; the file states how it is loaded.
 - [docs/engineering/changelog-codex.md](docs/engineering/changelog-codex.md),
   [docs/engineering/issues-pr-codex.md](docs/engineering/issues-pr-codex.md) —
   comms and ChangeLog codexes.
@@ -596,85 +605,31 @@ make test-asan && make test-ubsan                    # sanitizers; make test-mem
   it does not yet answer for — so that an absence is a fact, not a freedom. A
   gap met is closed by the work that met it (§8.7), not postponed; the rest,
   with the references the code has outgrown, is closed by the background round
-  (§15).
-- A store record reaches git only under a key prefix of the export's
-  allow-list (`ALLOWED_PREFIXES` of
-  [export-knowledge.py](skynet/MCP-shared-graph-memory/tools/export-knowledge.py)),
-  and a link to a code symbol stays in the store: what must outlive the store
-  is written as a lemma or a document.
+  ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "The background round").
 
 ## 10.5. MCP servers
 
-Two MCP servers are installed locally and registered in the developer's MCP
-config (e.g. `~/.config/opencode/opencode.json`); opencode loads both
-automatically at session startup, and the skills in `skills/` and
-`.opencode/skills/` complement them. Configuration differs per developer and
-per harness — the roles, not installation paths:
-
-### `codebase-memory`
-
-- **Purpose**: structural code queries via the project's knowledge graph —
-  tracing call chains (`trace_path`), dependency analysis, structural maps
-  (`get_architecture`, `get_file_outline`), dead-code detection, impact
-  analysis (`detect_changes`).
-- **Skills**: the largest skill set bundled with this server
-  (`codebase-memory`, `code-reviewer`, `debugging-assistant`,
-  `discovery-process`, `doc-coauthoring`, `idea-refine`, `jobs-to-be-done`,
-  `notes-synthesis`, `prioritization-advisor`, `product-brainstorming`,
-  `prompt-improver`, `repository-analyzer`, and others).
-- **Config section**: `"codebase-memory"` in `opencode.json`.
-
-### `shared-graph-memory.mdbx`
-
-- **Database**: MDBX-based shared memory for the project's knowledge graph
-  (path set via the `SHARED_GRAPH_MEMORY_PATH` environment variable).
-- **Purpose**: project-wide knowledge store — persistent facts, decisions,
-  procedures, and archives managed across agent sessions; includes backup
-  tiers, scan/coverage tools, the registry of the explicit code anchors
-  (§8.7), and `SKILL.md` for memory procedures.
-- **Repository source**: `skynet/MCP-shared-graph-memory/` — the links are
-  listed in the documentation map ("Documentation map").
-- **Knowledge index**: [skynet/knowledge-map.md](skynet/knowledge-map.md),
-  with `skynet/knowledge-records.yaml`.
-- **Writes**: an agent records as it works (§8.7) — `safe_store` (a new key,
-  or a merge that keeps the previous body in the history), `link`, `vocab_add`,
-  `cbm_link`, reads with `touch=true` — and returns the store to read-only;
-  purging, unlinking, tiering (`gc`), the branch layers and the schema are the
-  owner's.
-- **Config section**: `"shared-graph-memory.mdbx"` in `opencode.json`.
-
-### Skills mapping
-
-The canonical and active copies are stated in "Repository layout pointers";
-each server's skills are loaded independently through the `skill` tool.
+The two MCP servers, the store's write policy and its export into git:
+[skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), sections
+"The MCP servers" and "The store's export into git".
 
 ## 11. Agent skills profiles
-
-Skills live in [`skills/`](skills/README.md) with active copies in
-`.opencode/skills/` (usable through the `skill` tool — or read
-`skills/profiles/<name>/SKILL.md` where the harness registers none). Pick a
-profile by task and load it — the task→profile table is in
-[skills/README.md](skills/README.md).
 
 Every profile's mandatory context references `docs/engineering/*`
 (`libmdbx-invariants.md` in every profile; `module-lock-matrix.md`,
 `module-interfaces.md`, `test-durability-strategy.md`, `build.md` by the
-profile's area); read them by link, do not duplicate the content.
+profile's area); read them by link, do not duplicate the content. Where the
+profiles live and how to pick one by task:
+[skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "Agent skills profiles"
+(table in [skills/README.md](skills/README.md)).
 
 ## 12. Skills update & session restart
 
-Skills are loaded into opencode sessions at startup. When you change
-`skills/*` or `.opencode/skills/*`:
-
-- sync the active copies in `.opencode/skills/` (relative-link depth differs
-  there);
-- mark the commit/PR with `SKILLS-UPDATED` and note "restart sessions
-  required";
-- refresh the `skill-tree` worktree (`git fetch && git reset --hard
-  origin/<branch>`);
-- the coordinator restarts canonical sessions afterwards.
-
-Full workflow: [skynet/skill-tree.md](skynet/skill-tree.md).
+A change of `skills/**` or `.opencode/skills/**` is synced to the active
+copies in `.opencode/skills/`, and the commit or pull request carries
+`SKILLS-UPDATED` with "restart sessions required" — the full workflow:
+[skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md),
+"Skills update & session restart".
 
 ## 13. Campaign findings: expressive slugs, no session-scoped identifiers in tracked files
 
@@ -693,10 +648,6 @@ they turn the documentation into a puzzle once several campaigns accumulate.
   survives the campaign is self-contained in the same way: full descriptions,
   slugs for handles, and at most a historical cross-reference to the
   campaign's materials.
-- The shared-graph-memory store summaries are exported into git
-  (`skynet/knowledge-map.md`, `skynet/knowledge-records.yaml`) and therefore
-  follow the same rule — write store summaries in the slug language, not in
-  campaign-internal ids.
 - A permanent rule of the engineering docs: a proven invariant or a contract
   enters `libmdbx-invariants.md` / `module-interfaces.md` under its own
   descriptive lemma name, never under a campaign id.
@@ -816,8 +767,8 @@ is handled at two levels:
   enforcing it. A new rule needs a missing one.
 - **What worked becomes the standard**: a fix, a check or a finding that
   worked is written into the document that owns the rule — this file,
-  `tests/AGENTS.md`, the skill or the codex — or into the check that enforces
-  it.
+  `tests/AGENTS.md`, `skynet/AGENTS-swarm.md`, the skill or the codex — or
+  into the check that enforces it.
 - **One canonical source per rule**: a rule is stated once, in the document
   that owns it; other documents point to it. A moved rule updates its
   references in the same commit, and two copies that disagree are resolved by
@@ -871,33 +822,10 @@ is handled at two levels:
   the rules should have prevented — one caught by the owner, a reviewer or CI
   instead of its author, or one a missing or wrong rule allowed. From then on
   the same analysis is a retrospective once every three days, carried by the
-  background round; the switch is an edit to this paragraph.
+  background round ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md),
+  "The background round"); the switch is an edit to this paragraph.
 
 ### The background round
 
-Self-improvement and the engineering documentation run as a bounded round in
-the background: the owner launches it between the issue work — nothing waits
-for it, and a task does not start it. The round follows the
-[`documentation` profile](skills/profiles/documentation/SKILL.md) in a fixed
-order:
-
-1. **Drain into git** — the project knowledge that lives only in discussions,
-   sessions and the store: comments, lemmas, records, then the knowledge
-   export (§10). The task analyses since the previous round are collected with
-   their outcomes — a rule-change proposal or *nothing to change*.
-2. **Retrospect** — the deviations of the period by class: a class that
-   repeats gets one proposal in the report — a record, a check or a rule
-   change; a rule ignored twice is replaced; a rule without an incident is
-   proposed for removal.
-3. **Repair** — the stale references: links, identifiers, anchor references,
-   line references and lemma names that no longer resolve.
-4. **Document** — one slice of the known gaps (§10), chosen by evidence: where
-   the rework happened, what changed most, what the hot paths rely on.
-5. **Report** — in the round's draft PR: the links recorded by kind and level,
-   the repairs, the lessons with their outcomes, the tokens spent. Overhead is
-   measured, not estimated.
-
-The round is additive and reversible: records and links are added or merged,
-nothing is purged or unlinked; comments and documentation change, code does
-not; a rule or a check lands only through a draft PR of its own; one round —
-one draft PR, its title naming the round.
+The background round of the self-improvement loop:
+[skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "The background round".
