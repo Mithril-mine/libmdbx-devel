@@ -154,11 +154,12 @@
  * then holds a WRITABLE view of the metas outside the main mapping, so the wild-write
  * protection is lost - a stray store through a stale decoded pointer damages the metas (the
  * guarded span of \ref MDBX_META_RW_GUARD traps only writes beyond the alias view, not
- * through it); a failed reattach of the alias around a remap/resize poisons the environment
- * (the transaction is failed, further commits are refused), and an alias the system placed may
- * cap further mapsize raises with a repeatable MDBX_UNABLE_EXTEND_MAPSIZE. Off by default, i.e.
- * the master's two-write `pwrite()` protocol is the default behavior; see the `meta-rw-alias`
- * lemma of docs/engineering/libmdbx-invariants.md. */
+ * through it); a failed reattach of the alias around a remap/resize (or a failed re-placement
+ * after the main mapping's move) retires the alias with an ERROR logged - the environment
+ * degrades to the two-write `pwrite()` transport and keeps working - and an alias the system
+ * placed may cap further mapsize raises with a repeatable MDBX_UNABLE_EXTEND_MAPSIZE. Off by
+ * default, i.e. the master's two-write `pwrite()` protocol is the default behavior; see the
+ * `meta-rw-alias` lemma of docs/engineering/libmdbx-invariants.md. */
 #ifndef MDBX_META_RW_ALIAS
 #define MDBX_META_RW_ALIAS 0
 #elif !(MDBX_META_RW_ALIAS == 0 || MDBX_META_RW_ALIAS == 1)

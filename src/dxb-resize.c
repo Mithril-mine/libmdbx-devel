@@ -43,9 +43,10 @@ typedef struct dxb_alias_remap {
  * The message is a WARNING, not an ERROR: this is an expected, recoverable
  * condition while a read transaction is open.
  *
- * The meta-alias detach/reattach around the un-map/remap (the helpers below) adds one fatal
- * exit: a failed reattach poisons the environment - ENV_FATAL_ERROR is set and the transaction
- * is failed cleanly with MDBX_PANIC instead of being deferred. */
+ * The meta-alias detach/reattach around the un-map/remap (the helpers below) adds one recoverable
+ * degradation: a failed reattach retires the alias - the caller logs an ERROR and the environment
+ * falls back to the two-write pwrite() transport, which the dispatcher takes on its own (the
+ * detach has zeroed the scrambled reference). */
 static int windows_remap_lock_exclusive(MDBX_env *env, const unsigned mresize_flags) {
   for (int attempt = 0; attempt < 5; ++attempt) {
     if (imports.srwl_TryAcquireExclusive(&env->remap_lock))
@@ -68,9 +69,11 @@ static int windows_remap_lock_exclusive(MDBX_env *env, const unsigned mresize_fl
  * state carries the address across the window: the WriteTxnOwner thread is frozen by the
  * suspension mechanism (osal_suspend_threads_before_remap()), so a writer may stand between two
  * protocol stores with the decoded alias address in a register - the reattach maps the view again
- * AT THE SAME ADDRESS and such a register value stays valid. A failed reattach is fatal: the
- * caller poisons the environment (ENV_FATAL_ERROR) rather than continuing without the alias -
- * only an option-off build commits without the alias, and such a build never detaches it. See
+ * AT THE SAME ADDRESS and such a register value stays valid. A failed reattach is not fatal: the
+ * caller logs an ERROR and the environment falls back to the two-write pwrite() transport, whose
+ * dispatcher the absence of the alias selects on its own (the detach zeroed the scrambled
+ * reference); the re-held range stays reserved for the process lifetime, so any stray decoded
+ * reference keeps faulting instead of waking into foreign memory. See
  * the meta-rw-alias lemma of docs/engineering/libmdbx-invariants.md. The decoded address is
  * never logged (the meta-rw-alias secrecy rule), only "detached"/"failed" facts are. */
 /* Windows only: the alias needs the remap when osal_mresize() will unmap the section, i.e. the
@@ -128,11 +131,11 @@ static int dxb_alias_reattach_after_remap(MDBX_env *env, dxb_alias_remap_t *st) 
   if (likely(!st->unmapped))
     return MDBX_SUCCESS;
   /* a section view cannot map inside a reservation, so the hold is released before the view;
-   * every failure below re-holds the range (best-effort) before the caller poisons the
-   * environment: the re-held reservation is never released again, it keeps the decoded address
-   * inaccessible for the rest of the process lifetime, so a writer frozen between the protocol
-   * stores does not wake into memory given to someone else (a failed re-hold leaves that risk,
-   * the WARNING names it) */
+   * every failure below re-holds the range (best-effort) before the caller falls back to the
+   * pwrite transport: the re-held reservation is never released again, it keeps the decoded
+   * address inaccessible for the rest of the process lifetime, so a writer frozen between the
+   * protocol stores does not wake into memory given to someone else (a failed re-hold leaves
+   * that risk, the WARNING names it) */
   if (st->held) {
     /* the release failure must not be discarded: a surviving reservation would make the map
      * below fail and the "failed reattach" message would blame the alias for the release's own
@@ -143,7 +146,8 @@ static int dxb_alias_reattach_after_remap(MDBX_env *env, dxb_alias_remap_t *st) 
       return LOG_IFERR(release_rc);
   }
   if (!env->dxb_mmap.base || !env->dxb_mmap.section) {
-    /* the mapping itself is gone: the caller poisons the environment anyway */
+    /* the mapping itself is gone: the reattach has nothing to restore the alias against, the
+     * caller falls back to the pwrite transport */
     dxb_alias_hold_window(env, st);
     return MDBX_UNABLE_EXTEND_MAPSIZE;
   }
@@ -164,7 +168,6 @@ static int dxb_alias_reattach_after_remap(MDBX_env *env, dxb_alias_remap_t *st) 
   void *base = nullptr;
   int rc = osal_alias_map(&env->dxb_mmap, env->meta_rw.length, st->base, &base);
   if (unlikely(rc != MDBX_SUCCESS)) {
-    ERROR("%s", "failed reattach the meta rw alias: the environment is poisoned by policy");
     dxb_alias_hold_window(env, st);
     return rc;
   }
@@ -172,9 +175,9 @@ static int dxb_alias_reattach_after_remap(MDBX_env *env, dxb_alias_remap_t *st) 
     /* the freed range was taken meanwhile (the hold is released before the view, for a section
      * view cannot map inside a reservation) and the hint came out elsewhere - a writer frozen
      * between the protocol stores holds the old address in a register, so an alias at any other
-     * address is unusable, like any other reattach refusal: the caller poisons the environment */
+     * address is unusable, like any other reattach refusal: the caller falls back to the pwrite
+     * transport */
     LOG_IFERR(osal_alias_unmap(base, env->meta_rw.length, 0, false));
-    ERROR("%s", "failed reattach the meta rw alias: the environment is poisoned by policy");
     dxb_alias_hold_window(env, st);
     return MDBX_UNABLE_EXTEND_MAPSIZE;
   }
@@ -490,14 +493,15 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
      * across the remap window and reattached at its old address (the frozen-writer protocol), so
      * the relocation is a no-op there. The gate is the success of the resize itself: a base that
      * moved with a failing code leaves the alias unrelocated at its old address - valid, only the
-     * raises stay capped until a next relocation. A failure poisons the environment and fails
-     * the transaction cleanly, mirroring the failed-reattach bailout below. */
+     * raises stay capped until a next relocation. A failure after the relocation's own unmap
+     * retires the alias: the caller falls back to the pwrite transport, mirroring the
+     * failed-reattach bailout below. */
     const int alias_rc = meta_rw_alias_relocate_after_move(env);
     if (unlikely(alias_rc != MDBX_SUCCESS)) {
-      env->flags |= ENV_FATAL_ERROR;
-      if (env->txn)
-        env->txn->flags |= MDBX_TXN_ERROR;
-      rc = MDBX_PANIC;
+      /* the fallback policy: the failed re-place has already zeroed the scrambled reference, so
+       * the dispatcher takes the two-write pwrite pair from now on; the resize's own outcome is
+       * kept - an alias loss only degrades the transport, never the outcome of this resize */
+      ERROR("the meta rw alias relocation failed, errcode %d - falling back to the pwrite meta commit", alias_rc);
     }
   }
 
@@ -520,20 +524,17 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
   }
 
 bailout:
-  /* the reattach runs on every exit past the detach, the error exits included; a failure poisons
-   * the environment by policy - the commit may not continue without the alias, and a writer
-   * frozen between the protocol stores may hold the decoded address - and the transaction is
-   * failed cleanly, mirroring the lost-main-mapping branch below. The MDBX_PANIC is essential:
-   * the commit path swallows UNABLE_EXTEND_MAPSIZE/EPERM as a deferred shrink, which would
-   * report SUCCESS for the dead environment. */
+  /* the reattach runs on every exit past the detach, the error exits included; a failure is not
+   * fatal - the fallback policy: the detach has already zeroed the scrambled reference, so the
+   * dispatcher takes the two-write pwrite pair, and both this commit and the whole environment
+   * continue with it until the close. The re-held reservation stays for the process lifetime (a
+   * writer frozen between the protocol stores never wakes into foreign memory) and no further
+   * detach ever happens (no alias, no remap need). The remap's own rc is kept as is: an alias
+   * loss only degrades the transport, never the outcome of this resize. */
   if (alias_detached) {
     const int alias_rc = dxb_alias_reattach_after_remap(env, &alias_remap);
-    if (unlikely(alias_rc != MDBX_SUCCESS)) {
-      env->flags |= ENV_FATAL_ERROR;
-      if (env->txn)
-        env->txn->flags |= MDBX_TXN_ERROR;
-      rc = MDBX_PANIC;
-    }
+    if (unlikely(alias_rc != MDBX_SUCCESS))
+      ERROR("the meta rw alias reattach failed, errcode %d - falling back to the pwrite meta commit", alias_rc);
   }
   if (rc == MDBX_SUCCESS) {
     eASSERT0(env, env->dxb_mmap.limit >= env->dxb_mmap.current);
