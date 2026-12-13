@@ -402,16 +402,17 @@ __cold int __must_check_result meta_override(MDBX_env *env, size_t target, txnid
   } else {
     /* The transport of this build: the ordered walk through the read-write alias when it
      * exists (the L6 shape of the commit paths, see the meta-rw-alias lemma of
-     * docs/engineering/libmdbx-invariants.md), the master's one-shot pwrite otherwise -
-     * the master's own behavior, its non-ordered page-cache copy (the fast-string stores
-     * may become visible out of address order) being a documented property of the master
-     * branch. meta_override() runs only while this process holds the lock-file exclusivity
-     * (the setup rollback/db-format upgrade, the recovery), so the readers that can observe
-     * the page mid-write are the lck-less ones either way - the alias leg makes the
-     * intermediate states unselectable for them exactly as the commit path does. */
+     * docs/engineering/libmdbx-invariants.md), the master's one-shot pwrite otherwise. The
+     * option-off leg is the master's own behavior - its non-ordered page-cache copy (the
+     * fast-string stores may become visible out of address order) is a documented property
+     * of the master branch, not a gap of the alias. meta_override() runs only while this
+     * process holds the lock-file exclusivity (the setup rollback/db-format upgrade, the
+     * recovery), so the readers that can observe the page mid-write are the lck-less ones
+     * either way - the alias leg makes the intermediate states unselectable for them exactly
+     * as the commit path does. */
     if (MDBX_ENABLE_PGOP_STAT)
       env->lck->pgops.wops.weak += 1;
-    if (env->meta_rw.scrambled != 0) {
+    if (meta_rw_alias_present(env)) {
       /* the L6 walk with the built page image, the undo's shape (the target may hold any
        * identity, a selectable one included): the identity is erased first, the image follows
        * through the alias with its pair excluded - three spans around the two fields, the

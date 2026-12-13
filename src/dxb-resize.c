@@ -44,9 +44,8 @@ typedef struct dxb_alias_remap {
  * condition while a read transaction is open.
  *
  * The meta-alias detach/reattach around the un-map/remap (the helpers below) adds one fatal
- * exit: a failed reattach leaves the environment without its meta-commit mechanism, so the
- * environment is poisoned with ENV_FATAL_ERROR and the transaction is failed cleanly with
- * MDBX_PANIC instead of being deferred. */
+ * exit: a failed reattach poisons the environment - ENV_FATAL_ERROR is set and the transaction
+ * is failed cleanly with MDBX_PANIC instead of being deferred. */
 static int windows_remap_lock_exclusive(MDBX_env *env, const unsigned mresize_flags) {
   for (int attempt = 0; attempt < 5; ++attempt) {
     if (imports.srwl_TryAcquireExclusive(&env->remap_lock))
@@ -69,10 +68,11 @@ static int windows_remap_lock_exclusive(MDBX_env *env, const unsigned mresize_fl
  * state carries the address across the window: the WriteTxnOwner thread is frozen by the
  * suspension mechanism (osal_suspend_threads_before_remap()), so a writer may stand between two
  * protocol stores with the decoded alias address in a register - the reattach maps the view again
- * AT THE SAME ADDRESS and such a register value stays valid. A failed reattach is fatal: without
- * the alias the environment cannot commit a meta anymore. See the meta-rw-alias lemma of
- * docs/engineering/libmdbx-invariants.md. The decoded address is never logged (the meta-rw-alias
- * secrecy rule), only "detached"/"failed" facts are. */
+ * AT THE SAME ADDRESS and such a register value stays valid. A failed reattach is fatal: the
+ * caller poisons the environment (ENV_FATAL_ERROR) rather than continuing without the alias -
+ * only an option-off build commits without the alias, and such a build never detaches it. See
+ * the meta-rw-alias lemma of docs/engineering/libmdbx-invariants.md. The decoded address is
+ * never logged (the meta-rw-alias secrecy rule), only "detached"/"failed" facts are. */
 /* Windows only: the alias needs the remap when osal_mresize() will unmap the section, i.e. the
  * MAY_UNMAP permission is set and the in-place NtExtendSection grow (which keeps the section and
  * all its views alive) does not apply. POSIX: never - the alias is an independent VMA and the
@@ -81,7 +81,7 @@ static bool dxb_alias_remap_needed(const MDBX_env *env, const unsigned mresize_f
                                    const size_t size_bytes) {
   const bool in_place_grow = limit_bytes == env->dxb_mmap.limit && size_bytes > env->dxb_mmap.current &&
                              imports.NtExtendSection != nullptr && (env->flags & MDBX_RDONLY) == 0;
-  return env->meta_rw.scrambled != 0 && (mresize_flags & MDBX_MRESIZE_MAY_UNMAP) != 0 && !in_place_grow;
+  return meta_rw_alias_present(env) && (mresize_flags & MDBX_MRESIZE_MAY_UNMAP) != 0 && !in_place_grow;
 }
 
 /* Holds the freed alias range for the remap window, best-effort, as osal_mresize() holds the
@@ -164,7 +164,7 @@ static int dxb_alias_reattach_after_remap(MDBX_env *env, dxb_alias_remap_t *st) 
   void *base = nullptr;
   int rc = osal_alias_map(&env->dxb_mmap, env->meta_rw.length, st->base, &base);
   if (unlikely(rc != MDBX_SUCCESS)) {
-    ERROR("%s", "failed reattach the meta rw alias: without it no commit is possible anymore");
+    ERROR("%s", "failed reattach the meta rw alias: the environment is poisoned by policy");
     dxb_alias_hold_window(env, st);
     return rc;
   }
@@ -174,7 +174,7 @@ static int dxb_alias_reattach_after_remap(MDBX_env *env, dxb_alias_remap_t *st) 
      * between the protocol stores holds the old address in a register, so an alias at any other
      * address is unusable, like any other reattach refusal: the caller poisons the environment */
     LOG_IFERR(osal_alias_unmap(base, env->meta_rw.length, 0, false));
-    ERROR("%s", "failed reattach the meta rw alias: without it no commit is possible anymore");
+    ERROR("%s", "failed reattach the meta rw alias: the environment is poisoned by policy");
     dxb_alias_hold_window(env, st);
     return MDBX_UNABLE_EXTEND_MAPSIZE;
   }
@@ -490,9 +490,8 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
      * across the remap window and reattached at its old address (the frozen-writer protocol), so
      * the relocation is a no-op there. The gate is the success of the resize itself: a base that
      * moved with a failing code leaves the alias unrelocated at its old address - valid, only the
-     * raises stay capped until a next relocation. A failure leaves the environment without the
-     * meta-commit mechanism: poison it and fail the transaction cleanly, mirroring the
-     * failed-reattach bailout below. */
+     * raises stay capped until a next relocation. A failure poisons the environment and fails
+     * the transaction cleanly, mirroring the failed-reattach bailout below. */
     const int alias_rc = meta_rw_alias_relocate_after_move(env);
     if (unlikely(alias_rc != MDBX_SUCCESS)) {
       env->flags |= ENV_FATAL_ERROR;
@@ -521,13 +520,12 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
   }
 
 bailout:
-  /* the reattach runs on every exit past the detach, the error exits included; a failure leaves
-   * the environment without the meta-commit mechanism: poison it and fail the transaction
-   * cleanly, mirroring the lost-main-mapping branch below. The MDBX_PANIC is essential: the
-   * commit path swallows UNABLE_EXTEND_MAPSIZE/EPERM as a deferred shrink, which would report
-   * SUCCESS for the dead environment - and the next meta commit would decode the zeroed
-   * reference into a non-null garbage address and store through it (the range assert is
-   * compiled out in a release build). */
+  /* the reattach runs on every exit past the detach, the error exits included; a failure poisons
+   * the environment by policy - the commit may not continue without the alias, and a writer
+   * frozen between the protocol stores may hold the decoded address - and the transaction is
+   * failed cleanly, mirroring the lost-main-mapping branch below. The MDBX_PANIC is essential:
+   * the commit path swallows UNABLE_EXTEND_MAPSIZE/EPERM as a deferred shrink, which would
+   * report SUCCESS for the dead environment. */
   if (alias_detached) {
     const int alias_rc = dxb_alias_reattach_after_remap(env, &alias_remap);
     if (unlikely(alias_rc != MDBX_SUCCESS)) {

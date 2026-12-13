@@ -138,7 +138,7 @@ remains only as the SourceCraft cube runner.
   | Profile | Cells | Use |
   |---|---|---|
   | `push-quick` | 13 | every push (devel/master) / PR gate baseline |
-  | `win-gate` | 9 | added on common-code changes (Windows axis matrix, full scope nightly) |
+  | `win-gate` | 10 | added on common-code changes (Windows axis matrix, full scope nightly) |
   | `full` | 24 | with the change-addressed gate, the fail-safe of the orchestrator; on-demand dispatch |
   | `coverage` | 3 | coverage-export cells |
   | `linux-locking` | 8 | MDBX_LOCKING flavors (SYSV/1988/2001/2008 x gcc/clang, Linux-only — fixed on Windows) |

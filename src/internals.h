@@ -483,9 +483,12 @@ struct MDBX_env {
   mdbx_filehandle_t dsync_fd, fd4meta;
   /* The read-write ALIAS view of the datafile's meta-pages region: a second mapping/view of
    * the same file, through which the commit without MDBX_WRITEMAP writes the metas with
-   * direct ordered stores. Only the XOR-scrambled base is ever stored and the decoded
-   * pointer exists only as a LOCAL of the commit-path and lifecycle functions - see the
-   * meta-rw-alias lemma of docs/engineering/libmdbx-invariants.md. */
+   * direct ordered stores. Exists only under the MDBX_META_RW_ALIAS build option (off by
+   * default, the master's two-write pwrite protocol then), i.e. the zero scrambled value
+   * below is the regular state of every option-off build. Only the XOR-scrambled base is
+   * ever stored and the decoded pointer exists only as a LOCAL of the commit-path and
+   * lifecycle functions - see the meta-rw-alias lemma of
+   * docs/engineering/libmdbx-invariants.md. */
   struct {
     /* Only the XOR-scrambled base is ever stored (`base ^ secret`), never the decoded
      * pointer (see the comment above). */
@@ -502,7 +505,7 @@ struct MDBX_env {
      * candidate/plain placement): the POSIX unmap frees the whole reservation, the Windows one
      * released it before the view was placed - either way the range is freed exactly once */
     size_t slot_span;
-    /* whether the alias view was placed inside a guarded span (MDBX_META_ALIAS_GUARD) - the
+    /* whether the alias view was placed inside a guarded span (MDBX_META_RW_GUARD) - the
      * destroy path must free what was actually placed, also for the unguarded fallback */
     bool guarded;
   } meta_rw;

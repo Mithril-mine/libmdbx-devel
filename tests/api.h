@@ -1115,7 +1115,8 @@ LIBMDBX_API uint64_t mdbx_tst_meta_field_get(void *page_buffer, enum MDBX_tst_me
  *   space directly above the main view's reservation). No address is exposed - a boolean and
  *   an absence witness only.
  *
- * \param env  The environment (a writable non-WRITEMAP open carries the alias).
+ * \param env  The environment (a writable non-WRITEMAP open of an option-on build carries the
+ *   alias).
  * \return 1 = the alias exists and sits below the main mapping's base, 0 = no alias or above.
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_meta_alias_below(const MDBX_env *env);

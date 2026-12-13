@@ -18,6 +18,7 @@
 
 #include "../../support/env-guard.h++"
 #include "../../support/mapping-layout.h++"
+#include "../../support/meta-alias-skip.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 #include "tool_runner.h"
@@ -387,6 +388,10 @@ TEST(geometry_mapping_gh0315, DISABLED_grow_database) {
     GTEST_SKIP() << "runs only as the child process of warmup_stays_within_mapping";
     return;
   }
+  /* the raise and the grow run in both transports: the scenario is the original warmup behavior of
+   * this issue (the child raises the upper bound and grows the database past the parent's mapping),
+   * skipping it in the option-off cells would leave the parent's own assertions unmet; only the
+   * alias witness below is pinned to the MDBX_META_RW_ALIAS build option */
   /* the database was created by the parent through open_env() and nothing changed it before this open, so
    * the same helper passes that geometry here (the C form of this open passed none); the open shares the
    * parent's lock, so the database's own geometry is taken in any case */
@@ -416,9 +421,10 @@ TEST(geometry_mapping_gh0315, DISABLED_grow_database) {
    * raise, so without meta_rw_alias_relocate_after_move() a top-down moved base would leave the
    * alias above it and fail here. On Windows the alias keeps its old address across the remap
    * window by design (the frozen-writer protocol, no relocation), so the witness may legitimately
-   * differ there and is not asserted. Asserted on the SUCCESS path only: a refused raise leaves
-   * the base in place, so a re-placement below it is not due. */
-  if (raise_rc == MDBX_SUCCESS) {
+   * differ there and is not asserted. The option-off build has no alias at all (the witness reads
+   * zero), so there is nothing to pin in the option-off cells. Asserted on the SUCCESS path only:
+   * a refused raise leaves the base in place, so a re-placement below it is not due. */
+  if (raise_rc == MDBX_SUCCESS && MDBX_TST_META_ALIAS_OPTION_PRESENT()) {
     ASSERT_EQ(1, below_after) << "the alias did not land below the new base after the raise";
   }
 #endif

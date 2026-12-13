@@ -87,15 +87,15 @@
 
 | Profile | Cells | Consumed by |
 |---|---|---|
-| `push-quick` | 14 | every push (devel/master) / PR gate baseline |
-| `win-gate` | 9 | added on common-code changes (Windows axis matrix) |
-| `full` | 25 | with the change-addressed gate, the fail-safe of the orchestrator; on-demand dispatch |
+| `push-quick` | 13 | every push (devel/master) / PR gate baseline |
+| `win-gate` | 10 | added on common-code changes (Windows axis matrix) |
+| `full` | 24 | with the change-addressed gate, the fail-safe of the orchestrator; on-demand dispatch |
 | `coverage` | 3 | weekly `ci-dispatch` schedule (Sunday, the codecov export) + on-demand dispatch |
 | `linux-locking` | 8 | `MDBX_LOCKING` flavors |
 | `win-arm64` | 24 | ARM64-Windows cells |
 | `android-emulator` | 1 | emulator pilot |
 | `linux-nightly` | 12 | `ci-linux` schedule (+ the classic `make check` gate) |
-| `mac-nightly` | 7 | `ci-macos` schedule (incl. the four `macos-lock-futex*` cells) |
+| `mac-nightly` | 5 | `ci-macos` schedule (incl. the three `macos-lock-futex*` cells) |
 | `android-nightly` | 4 | `ci-android` schedule |
 
 `ci-windows` nightly runs the `win-gate` profile; the platform workflows also

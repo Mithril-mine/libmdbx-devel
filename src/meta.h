@@ -167,8 +167,18 @@ static inline void meta_update_end(const MDBX_env *env, meta_t *meta, txnid_t tx
 
 /*----------------------------------------------------------------------------*/
 /* The read-write alias of the meta-pages region (the lemma meta-rw-alias of
- * docs/engineering/libmdbx-invariants.md): created for a writable non-WRITEMAP environment,
- * it carries the commit's direct stores, while the readers keep consuming the main mapping. */
+ * docs/engineering/libmdbx-invariants.md): created under the MDBX_META_RW_ALIAS build option
+ * for a writable non-WRITEMAP environment, it carries the commit's direct stores, while the
+ * readers keep consuming the main mapping. Without the option (the default) no alias exists
+ * and the commit runs the two-write pwrite() protocol of the master. */
+
+/* The presence predicate: the non-zero scrambled reference is the live-alias sentinel (the
+ * zero is the "no alias" value, see meta_rw_alias_ref_set()). The commit protocol of
+ * dxb_sync_locked() and the resize detach/reattach gates branch on it, never on the
+ * MDBX_META_RW_ALIAS option directly: the option-off build runs the pwrite() protocol,
+ * while read-only and WRITEMAP environments never commit metas through this path, and the
+ * alias-related helpers are inert by this zero on their own. */
+MDBX_MAYBE_UNUSED static inline bool meta_rw_alias_present(const MDBX_env *env) { return env->meta_rw.scrambled != 0; }
 
 /* The alias view's length: the NUM_METAS meta pages rounded to the OS allocation granularity
  * (the platform where a view occupies whole granularity slots requires it, the others are

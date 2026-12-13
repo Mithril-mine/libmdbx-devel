@@ -67,6 +67,13 @@ extern NTSTATUS NTAPI NtFreeVirtualMemory(IN HANDLE ProcessHandle, IN PVOID *Bas
 
 /*----------------------------------------------------------------------------*/
 
+/* The write right on the section handle is needed by the WRITEMAP main view and by the alias
+ * view (the MDBX_META_RW_ALIAS option on, a writable non-WRITEMAP environment), nothing else:
+ * a read-only environment maps only the read-only main view and never has the alias. */
+static inline bool section_write_needed(const int flags) {
+  return (flags & MDBX_WRITEMAP) || (MDBX_META_RW_ALIAS && (flags & (MDBX_RDONLY | MDBX_WRITEMAP)) == 0);
+}
+
 int osal_msync(const osal_mmap_t *map, size_t length, enum osal_syncmode_bits mode_bits) {
   if (!MDBX_MMAP_NEEDS_JOLT && mode_bits == MDBX_SYNC_NONE)
     return MDBX_SUCCESS;
@@ -131,14 +138,10 @@ int osal_mmap(const int flags, osal_mmap_t *map, size_t size, const size_t limit
 
   LARGE_INTEGER SectionSize;
   SectionSize.QuadPart = size;
-  /* SECTION_MAP_WRITE accompanies every PAGE_READWRITE section: a writable (non-RDONLY)
-   * environment maps a second read-write ALIAS view of this very section for the meta commit,
-   * so the section must carry the map-write right even when the main view is mapped
-   * read-only (the non-WRITEMAP case). */
   err = NtCreateSection(&map->section,
                         /* DesiredAccess */
                         SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE |
-                            ((flags & MDBX_RDONLY) ? 0 : SECTION_MAP_WRITE),
+                            (section_write_needed(flags) ? SECTION_MAP_WRITE : 0),
                         /* ObjectAttributes */ nullptr,
                         /* MaximumSize (InitialSize) */ &SectionSize,
                         /* SectionPageProtection */
@@ -485,11 +488,10 @@ retry_file_and_section:
   }
 
   SectionSize.QuadPart = size;
-  /* SECTION_MAP_WRITE accompanies every PAGE_READWRITE section, see osal_mmap() above. */
   status = NtCreateSection(&map->section,
                            /* DesiredAccess */
                            SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE |
-                               ((flags & MDBX_RDONLY) ? 0 : SECTION_MAP_WRITE),
+                               (section_write_needed(flags) ? SECTION_MAP_WRITE : 0),
                            /* ObjectAttributes */ nullptr,
                            /* MaximumSize (InitialSize) */ &SectionSize,
                            /* SectionPageProtection */

@@ -181,6 +181,10 @@ TEST(mapsize_fail_ro_gh0334, DISABLED_grow_database) {
     GTEST_SKIP() << "runs only as the child process of read_only_size_stays_within_mapping";
     return;
   }
+  /* the raise and the grow run in both transports: the scenario is the original grow behavior of
+   * this issue, skipping it in the option-off cells would leave the parent's own assertions unmet;
+   * the alias-below-main witness below is diagnostic only (no alias in the option-off build,
+   * the witness reads zero) and is not pinned to the MDBX_META_RW_ALIAS build option here */
   /* the database was created by create_database() with its geometry and nothing changed it before this
    * open, so the same geometry is passed here (the C form of this open passed none; the open shares the
    * parent's lock, so the database's own geometry is taken in any case) */

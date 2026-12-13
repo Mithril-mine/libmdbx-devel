@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/meta-alias-skip.h++"
 #include "../../support/timeout-skip.h++"
 
 #include <cstdint>
@@ -23,7 +24,8 @@
 
 // The read-write meta alias for https://github.com/Mithril-mine/libmdbx/issues/380: without MDBX_WRITEMAP the commit
 // writes the metas through the read-write ALIAS mapping of the meta-pages region (dxb_alias_meta_commit(),
-// the direct ordered stores), with a single idempotent pwrite through fd4meta for the durability.
+// the direct ordered stores), with a single idempotent pwrite through fd4meta for the durability. The alias
+// exists only under the MDBX_META_RW_ALIAS build option (off by default), so the unit self-skips without it.
 //
 // On Windows the MDBX_EXCLUSIVE mode enforces exclusivity by the persistent per-handle byte-range locks
 // of the meta region (the exclusive fastpath, lck-windows.c): a locked region may be written only through
@@ -39,9 +41,13 @@
 // POSIX counterpart. The body is `#ifdef _WIN32`-gated and compiles on every platform (the
 // mingw syntax check pins it); on the POSIX cells the unit self-skips through GTEST_SKIP() with
 // the reason below (tests/AGENTS.md, "Coverage honesty" - a skip must explain itself), and the
-// alias commit itself is exercised everywhere by nonwritemap-meta-torn-read-gh0710 and
-// meta-undo-fault-injection-gh0882. The ctest registration stays on all cells, so the POSIX
-// ones show an explicitly-skipped unit rather than a silently missing one.
+// commit protocol itself (either transport) is exercised everywhere by
+// nonwritemap-meta-torn-read-gh0710 and meta-undo-fault-injection-gh0882. The ctest registration
+// stays on every CXX-capable cell, so the option-off ones show an explicitly-skipped unit rather
+// than a silently missing one; the option lives in two registry cells - the POSIX
+// linux-gcc-ubuntu-latest-relwithdebinfo-cxx-on-avoid-msync-on and the Windows
+// win-cxx-v143-win2022-arm64-debug-std17 - and the _WIN32 body runs in the Windows one only, the
+// POSIX one takes the #else skip below.
 
 namespace {
 constexpr const char *kDbPath = "meta_alias_exclusive_commit_gh0380.mdbx";
@@ -67,6 +73,7 @@ protected:
 
 TEST_F(meta_alias_exclusive_commit_gh0380, exclusive_durable_commit_via_alias) {
   MDBX_TST_TIMEOUT_SKIP();
+  MDBX_TST_META_ALIAS_OPTION_SKIP();
 
 #ifdef _WIN32
   constexpr unsigned kCommits = 50;

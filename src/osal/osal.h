@@ -610,13 +610,13 @@ MDBX_INTERNAL int osal_alias_place_preheld(const osal_mmap_t *map, size_t view_b
 /* The guarded span `[guard | view | guard]` placed at the hint's address: on POSIX one anonymous
  * PROT_NONE reservation with the file view MAP_FIXED inside it, on Windows two flanking
  * PAGE_NOACCESS reservations with the view mapped exactly between them (a section view cannot
- * map inside a MEM_RESERVE range). Exists in every build: the MDBX_META_ALIAS_GUARD option only
+ * map inside a MEM_RESERVE range). Exists in every build: the MDBX_META_RW_GUARD option only
  * decides whether it is used (a compile-time constant, an off build never calls it); a failed
  * placement is reported and the caller may retry another hint or fall back to the plain
  * osal_alias_map(). */
 MDBX_INTERNAL int osal_alias_guard_map(const osal_mmap_t *map, size_t view_bytes, uintptr_t hint, void **result_base);
 /* The guard span's flanks: inaccessible pages placed around the alias view by the
- * MDBX_META_ALIAS_GUARD builds, to trap a stray write beyond the view. */
+ * MDBX_META_RW_GUARD builds, to trap a stray write beyond the view. */
 #define META_RW_ALIAS_GUARD_BYTES (256 * 1024)
 /* The whole span a guarded shape occupies around its view: the two flanks plus the view. */
 MDBX_MAYBE_UNUSED static inline size_t osal_alias_span_bytes(size_t view_bytes, bool guarded) {
