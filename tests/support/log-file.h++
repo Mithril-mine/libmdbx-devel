@@ -18,6 +18,9 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unordered_set>
+
+#include <gtest/gtest.h>
 
 /* Per-operation logging of a unit (tests/AGENTS.md, "Per-operation logging
  * goes to a file, never to the captured stdout - MANDATORY"): a line written
@@ -35,16 +38,19 @@ class unit_log_file {
 
   /* `errno` is only meaningful for the failing syscall sites; the caller
    * picks the variant. */
-  void report(const char *what, const char *reason = nullptr) {
-    if (!reported) {
+public:
+  /* the one-shot failure report to stderr; the consumers assert the state
+   * with operator bool() */
+  void report(const char *what, const char *reason = nullptr, bool latches = true) {
+    if (latches ? !reported : true) {
       fprintf(stderr, "unit_log_file: %s `%s`%s%s\n", what, path.c_str(), reason ? ": " : "", reason ? reason : "");
       fflush(stderr);
-      reported = true;
+      if (latches)
+        reported = true;
     }
   }
   void report_errno(const char *what) { report(what, strerror(errno)); }
 
-public:
   /* Opens on the first write, not on construction: in a merged-binary
    * cluster every unit process runs the static initialization of every
    * translation unit, so an eagerly-truncating constructor would wipe the
@@ -56,38 +62,88 @@ public:
    * file is never re-opened (a re-open would truncate the record already
    * written), and the captured stdout is never substituted - that is the
    * whole point of the rule. The consumer is expected to fail the test
-   * when operator bool() goes false. The file assumes a single writer per
+   * when operator bool() goes false (see close()). The file assumes a
+   * single writer per
    * unit: name it after the unit, and do not run a whole-binary writer and
    * a per-unit writer of the same unit concurrently. */
   explicit unit_log_file(const char *path_arg) : path(path_arg) {}
   unit_log_file(const unit_log_file &) = delete;
   unit_log_file &operator=(const unit_log_file &) = delete;
   ~unit_log_file() {
-    /* the tail report: an fclose failure means the buffered tail is lost */
-    if (file && fclose(file) != 0)
-      report("close error on");
+    /* the §4 failure contract: a unit does not pass with a lost record */
+    if (file) {
+      const int flush_rc = fflush(file);
+      const bool close_failed = fclose(file) != 0 || flush_rc != 0;
+      file = nullptr;
+      if (close_failed) {
+        report_errno("close error on");
+        ADD_FAILURE() << "unit_log_file: the record was lost at close";
+      }
+    }
+  }
+
+  /* Flushes the buffered tail and closes the file, latching either error:
+   * the consumer checks operator bool() after this call and fails the
+   * test - the record must not be lost silently at close. */
+  void close() {
+    if (file) {
+      const int flush_rc = fflush(file);
+      failed = failed || fclose(file) != 0 || flush_rc != 0;
+      file = nullptr;
+      if (failed)
+        report_errno("close error on");
+    }
   }
 
   /* The record is intact: no failure has latched (an unopened file that
    * has not attempted a write is intact so far). */
   explicit operator bool() const { return !failed; }
 
-  void line(const std::string &text) {
+  /* The paths opened in this process: the first open of a path truncates
+   * the stale record of a previous run, the rest of the writers (the other
+   * TEST bodies of a multi-TEST unit) append. */
+  static std::unordered_set<std::string> &opened_paths() {
+    static std::unordered_set<std::string> opened;
+    return opened;
+  }
+
+  void line(const std::string &text) { raw_line(text.data(), text.size(), "\n"); }
+
+  /* appends the bytes as-is; the caller owns the row terminator */
+  void raw_line(const char *data, size_t size, const char *terminator = "") {
     if (failed)
       return;
     if (!file) {
-      file = fopen(path.c_str(), "w");
-      if (!file) {
+      try {
+        /* the first open of the path in this process truncates, the rest
+         * append: the record is bounded by the run (tests/AGENTS.md §4) */
+        const bool first = opened_paths().insert(path).second;
+        file = fopen(path.c_str(), first ? "w" : "a");
+        if (!file) {
+          failed = true;
+          if (first)
+            /* the truncating open failed: retry it on the next attempt
+             * (an append open failed - the written record stays, keep the
+             * path appended) */
+            opened_paths().erase(path);
+          report_errno("cannot open");
+          return;
+        }
+      } catch (const std::exception &e) {
+        /* the set insert allocates: a failure here must not escape the
+         * logging path (the callers are noexcept) */
         failed = true;
-        report_errno("cannot open");
+        report("cannot register the record file", e.what());
         return;
       }
-      /* setvbuf does not set errno: report without it */
+      /* setvbuf does not set errno, and a failed enlargement is cosmetic:
+       * report without consuming the one-shot latch */
       if (setvbuf(file, nullptr, _IOFBF, 1 << 20) != 0)
-        report("cannot enlarge the buffer of");
+        report("cannot enlarge the buffer of", nullptr, false);
     }
-    fwrite(text.data(), 1, text.size(), file);
-    fputc('\n', file);
+    fwrite(data, 1, size, file);
+    if (terminator[0])
+      fwrite(terminator, 1, strlen(terminator), file);
     if (ferror(file)) {
       failed = true;
       report_errno("write error on");

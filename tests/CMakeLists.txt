@@ -754,7 +754,7 @@ else()
             ut/api/buffers.c++ ut/api/hex_base64_base58.c++ ut/api/value2key.c++
             ut/api/parameters.c++ ut/api/env-params.c++ ut/api/env-maintenance.c++
             ut/api/tables-and-chk.c++ ut/api/stat-info.c++ ut/api/copy-ops.c++
-            ut/api/managed-lifecycle.c++ ut/api/test-env-selftest.c++
+            ut/api/log-file-selftest.c++ ut/api/managed-lifecycle.c++ ut/api/test-env-selftest.c++
             ut/api/cursor_contracts.c++ ut/api/fluent-params.c++
             ut/api/chk-verdicts.c++ ut/api/transforms.c++)
         add_gtest_unit(t_api-surface buffers SUITE ut_buffers LABELS "ut;ut.api")
@@ -942,6 +942,7 @@ else()
         add_gtest_unit(t_api-surface copy-ops SUITE ut_copy_ops LABELS "ut;ut.api;ut.env")
         add_gtest_unit(t_api-surface managed-lifecycle SUITE ut_managed_lifecycle LABELS "ut;ut.api;ut.cxx")
         add_gtest_unit(t_api-surface test-env-selftest SUITE test_env_selftest LABELS "ut;ut.api")
+        add_gtest_unit(t_api-surface log-file-selftest SUITE log_file_selftest LABELS "ut;ut.api")
         add_gtest_unit(t_cxx-txn put-matrix SUITE ut_put_matrix LABELS "ut;ut.cxx;ut.txn;ut.dbi")
         add_gtest_unit(t_cxx-txn get-ex SUITE ut_get_ex LABELS "ut;ut.cxx;ut.txn")
         add_subdirectory(ut/issues)
