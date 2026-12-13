@@ -4,6 +4,13 @@
 
 #include "internals.h"
 
+/* The remap state of the alias, shared by both platform arms of the helpers below. */
+typedef struct dxb_alias_remap {
+  void *base;    /* the alias address to reattach at */
+  bool held;     /* the freed range is held (reserved) while the view is unmapped */
+  bool unmapped; /* the alias view has been unmapped */
+} dxb_alias_remap_t;
+
 #if IS_WINDOWS
 /* Acquire the exclusive remap-lock for a resize that requires un-mapping the
  * mapping (a shrink, or a grow beyond the current mapping limit, or any other
@@ -34,7 +41,12 @@
  *    caller without poisoning the env, and the operation may be retried once
  *    the readers are gone (or the environment is reopened).
  * The message is a WARNING, not an ERROR: this is an expected, recoverable
- * condition while a read transaction is open. */
+ * condition while a read transaction is open.
+ *
+ * The meta-alias detach/reattach around the un-map/remap (the helpers below) adds one fatal
+ * exit: a failed reattach leaves the environment without its meta-commit mechanism, so the
+ * environment is poisoned with ENV_FATAL_ERROR and the transaction is failed cleanly with
+ * MDBX_PANIC instead of being deferred. */
 static int windows_remap_lock_exclusive(MDBX_env *env, const unsigned mresize_flags) {
   for (int attempt = 0; attempt < 5; ++attempt) {
     if (imports.srwl_TryAcquireExclusive(&env->remap_lock))
@@ -51,8 +63,163 @@ static int windows_remap_lock_exclusive(MDBX_env *env, const unsigned mresize_fl
              ? MDBX_EPERM
              : MDBX_UNABLE_EXTEND_MAPSIZE;
 }
+
+/* The read-write meta alias must not keep a view of the section while osal_mresize() unmaps and
+ * re-creates it: a mapped section cannot be truncated, ALL its views must be unmapped first. The
+ * state carries the address across the window: the WriteTxnOwner thread is frozen by the
+ * suspension mechanism (osal_suspend_threads_before_remap()), so a writer may stand between two
+ * protocol stores with the decoded alias address in a register - the reattach maps the view again
+ * AT THE SAME ADDRESS and such a register value stays valid. A failed reattach is fatal: without
+ * the alias the environment cannot commit a meta anymore. See the meta-rw-alias lemma of
+ * docs/engineering/libmdbx-invariants.md. The decoded address is never logged (the meta-rw-alias
+ * secrecy rule), only "detached"/"failed" facts are. */
+/* Windows only: the alias needs the remap when osal_mresize() will unmap the section, i.e. the
+ * MAY_UNMAP permission is set and the in-place NtExtendSection grow (which keeps the section and
+ * all its views alive) does not apply. POSIX: never - the alias is an independent VMA and the
+ * main mapping's mremap does not move it. */
+static bool dxb_alias_remap_needed(const MDBX_env *env, const unsigned mresize_flags, const size_t limit_bytes,
+                                   const size_t size_bytes) {
+  const bool in_place_grow = limit_bytes == env->dxb_mmap.limit && size_bytes > env->dxb_mmap.current &&
+                             imports.NtExtendSection != nullptr && (env->flags & MDBX_RDONLY) == 0;
+  return env->meta_rw.scrambled != 0 && (mresize_flags & MDBX_MRESIZE_MAY_UNMAP) != 0 && !in_place_grow;
+}
+
+/* Holds the freed alias range for the remap window, best-effort, as osal_mresize() holds the
+ * main mapping's base after its own unmap: the hold must return the exact range (the reattach
+ * maps the view at st->base, and a writer frozen between the protocol stores may hold the
+ * decoded address in a register), while a failure only degrades the window - the reattach may
+ * find the range taken, and a frozen writer may wake into memory given to someone else. The
+ * tiny unmap-to-hold gap is the same one osal_mresize() accepts, so a hold failure is not fatal
+ * by itself. */
+static void dxb_alias_hold_window(MDBX_env *env, dxb_alias_remap_t *st) {
+  void *held = nullptr;
+  if (likely(osal_address_hold((uintptr_t)st->base, env->meta_rw.length, &held) == MDBX_SUCCESS)) {
+    eASSERT0(env, held == st->base);
+    st->held = true;
+  } else {
+    WARNING("%s", "unable to hold the freed alias range for the remap window, "
+                  "the reattach may fail or a frozen writer may hit a foreign page");
+  }
+}
+
+static int dxb_alias_detach_for_remap(MDBX_env *env, dxb_alias_remap_t *st) {
+  st->base = meta_rw_alias(env, env->dxb_mmap.base);
+  st->held = false;
+  st->unmapped = false;
+  /* the view goes FIRST: a range reservation over the still-mapped view would always fail with
+   * the conflicting-address status */
+  int rc = osal_alias_unmap(st->base, env->meta_rw.length, env->meta_rw.slot_span, env->meta_rw.guarded);
+  if (unlikely(rc != MDBX_SUCCESS)) {
+    /* the view may be still alive: keep the scrambled reference, the resize fails and the
+     * commit paths keep working with the intact alias - and the slot bookkeeping stays as is,
+     * for it still describes the live placement */
+    return rc;
+  }
+  /* the slot's whole reservation went with the unmap above: the alias is no longer a slot
+   * placement (the reattach restores the view alone) */
+  env->meta_rw.slot_span = 0;
+  st->unmapped = true;
+  env->meta_rw.scrambled = 0;
+  dxb_alias_hold_window(env, st);
+  return MDBX_SUCCESS;
+}
+
+static int dxb_alias_reattach_after_remap(MDBX_env *env, dxb_alias_remap_t *st) {
+  if (likely(!st->unmapped))
+    return MDBX_SUCCESS;
+  /* a section view cannot map inside a reservation, so the hold is released before the view;
+   * every failure below re-holds the range (best-effort) before the caller poisons the
+   * environment: the re-held reservation is never released again, it keeps the decoded address
+   * inaccessible for the rest of the process lifetime, so a writer frozen between the protocol
+   * stores does not wake into memory given to someone else (a failed re-hold leaves that risk,
+   * the WARNING names it) */
+  if (st->held) {
+    /* the release failure must not be discarded: a surviving reservation would make the map
+     * below fail and the "failed reattach" message would blame the alias for the release's own
+     * error - report the release error as the fatal exit directly */
+    const int release_rc = osal_address_release(st->base, env->meta_rw.length);
+    st->held = false;
+    if (unlikely(release_rc != MDBX_SUCCESS))
+      return LOG_IFERR(release_rc);
+  }
+  if (!env->dxb_mmap.base || !env->dxb_mmap.section) {
+    /* the mapping itself is gone: the caller poisons the environment anyway */
+    dxb_alias_hold_window(env, st);
+    return MDBX_UNABLE_EXTEND_MAPSIZE;
+  }
+  /* the re-clamp of every re-place, through the one helper meta_rw_view_bytes(): the section
+   * osal_mresize() has just re-created may be smaller than the open-time length (a view may
+   * not exceed a section on Windows), and the section may sit below the file itself - when a
+   * shrink's osal_fsetsize() fails against the file another process still maps, the file
+   * keeps its old larger size while the section is re-created at the requested one, so the
+   * filesize-only clamp would leave the view longer than its section and fail the reattach
+   * fatally. The hold's release above used the old length, which is harmless: a MEM_RELEASE
+   * frees the whole allocation regardless of the size it is called with. */
+  env->meta_rw.length = meta_rw_view_bytes(env, env->meta_rw.length);
+  /* the view is restored PLAIN at the same address: the detach has already freed the guard
+   * flanks together with the view (each range is released exactly once), so the environment
+   * continues unguarded - the next detach/destroy unmaps the view alone. This includes the
+   * refused-raise path, where the remap was refused after the detach (the probe's refusal
+   * precedes only the mapping's own un-map). */
+  void *base = nullptr;
+  int rc = osal_alias_map(&env->dxb_mmap, env->meta_rw.length, st->base, &base);
+  if (unlikely(rc != MDBX_SUCCESS)) {
+    ERROR("%s", "failed reattach the meta rw alias: without it no commit is possible anymore");
+    dxb_alias_hold_window(env, st);
+    return rc;
+  }
+  if (unlikely(base != st->base)) {
+    /* the freed range was taken meanwhile (the hold is released before the view, for a section
+     * view cannot map inside a reservation) and the hint came out elsewhere - a writer frozen
+     * between the protocol stores holds the old address in a register, so an alias at any other
+     * address is unusable, like any other reattach refusal: the caller poisons the environment */
+    LOG_IFERR(osal_alias_unmap(base, env->meta_rw.length, 0, false));
+    ERROR("%s", "failed reattach the meta rw alias: without it no commit is possible anymore");
+    dxb_alias_hold_window(env, st);
+    return MDBX_UNABLE_EXTEND_MAPSIZE;
+  }
+  rc = meta_rw_alias_coherence(env, base);
+  if (unlikely(rc != MDBX_SUCCESS)) {
+    (void)osal_alias_unmap(base, env->meta_rw.length, 0, false);
+    dxb_alias_hold_window(env, st);
+    return rc;
+  }
+  env->meta_rw.guarded = false;
+  meta_rw_alias_ref_set(env, base);
+  return MDBX_SUCCESS;
+}
+#else  /* Windows */
+/* POSIX: the alias is an independent VMA of the same file, the main mapping's mremap (MAYMOVE
+ * included) does not move it, and no detach/reattach is needed around osal_mresize(); the stubs
+ * keep the call sites in dxb_resize() platform-uniform. A moved base instead re-places the alias
+ * relative to the new base, see meta_rw_alias_relocate_after_move() and its call site below. */
+MDBX_MAYBE_UNUSED static bool dxb_alias_remap_needed(const MDBX_env *env, const unsigned mresize_flags,
+                                                     const size_t limit_bytes, const size_t size_bytes) {
+  (void)env;
+  (void)mresize_flags;
+  (void)limit_bytes;
+  (void)size_bytes;
+  return false;
+}
+MDBX_MAYBE_UNUSED static int dxb_alias_detach_for_remap(MDBX_env *env, dxb_alias_remap_t *st) {
+  (void)env;
+  (void)st;
+  return MDBX_SUCCESS;
+}
+MDBX_MAYBE_UNUSED static int dxb_alias_reattach_after_remap(MDBX_env *env, dxb_alias_remap_t *st) {
+  (void)env;
+  (void)st;
+  return MDBX_SUCCESS;
+}
 #endif /* Windows */
 
+/* Resizes the datafile mapping per the request. A grow within the current limit extends in place
+ * (NtExtendSection on Windows) and never moves anything. A grow of the limit re-creates the
+ * mapping, which may move the base when the move is permitted. The read-write meta alias is
+ * detached before and reattached after the un-map/remap at the same address (the meta-rw-alias
+ * lemma of docs/engineering/libmdbx-invariants.md); on POSIX, where the alias is an independent
+ * VMA that never moves with the base, a moved base triggers the re-placement of the alias below
+ * the new base (meta_rw_alias_relocate_after_move()). */
 __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t size_pgno, pgno_t limit_pgno,
                       unsigned mresize_flags) {
   /* the request as passed by the caller, before the platform-specific
@@ -62,6 +229,11 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
    * moving it): this defines the limit-clamping below, the reader-scan/veto
    * path and the exact-size expectations */
   const bool remap_requested = (requested & txn_unmap_or_move_allowed) != 0;
+  /* The meta-alias remap state across the un-map/remap window (Windows; the POSIX stubs are
+   * no-ops, the alias is an independent VMA there and never moves). Initialized at the
+   * declaration, for the gotos below jump over nothing. */
+  dxb_alias_remap_t alias_remap = {nullptr, false, false};
+  bool alias_detached = false;
   /* Acquire guard to avoid collision between read and write txns
    * around geo_in_bytes and dxb_mmap */
 #if IS_WINDOWS
@@ -291,8 +463,44 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
       env->lck->discarded_tail.weak = size_pgno;
   }
 
+  /* Detach the alias when the resize MAY un-map and re-create the section (what
+   * dxb_alias_remap_needed() decides). Everything that reaches the unmap holds the exclusive
+   * remap-lock with the writer thread frozen or being the current thread, so no concurrent store
+   * can use the alias meanwhile. A raise refused by osal_mresize()'s probe before the mapping's
+   * un-map costs one needless detach/reattach here and the guard flanks - see the reattach below. */
+  if (dxb_alias_remap_needed(env, mresize_flags, limit_bytes, size_bytes)) {
+    const int alias_rc = dxb_alias_detach_for_remap(env, &alias_remap);
+    if (unlikely(alias_rc != MDBX_SUCCESS)) {
+      rc = alias_rc;
+      goto bailout;
+    }
+    alias_detached = true;
+  }
+
   rc = osal_mresize(mresize_flags, &env->dxb_mmap, size_bytes, limit_bytes);
   eASSERT0(env, env->dxb_mmap.limit >= env->dxb_mmap.current);
+
+  if (rc == MDBX_SUCCESS && env->dxb_mmap.base != prev_map) {
+    /* The base moved away from under the meta alias (the POSIX mremap(MAYMOVE) or the un-map/remap
+     * leg): re-place the alias relative to the new base, for on a top-down move its old address is
+     * now above the base - the place that must stay free for the geometry changes, so the next
+     * raise (a foreign one at the start of a transaction included) would refuse
+     * MDBX_UNABLE_EXTEND_MAPSIZE because of the process's OWN alias (the relocate itself skips an
+     * alias already below the moved base, i.e. a base moved up). On Windows the alias is detached
+     * across the remap window and reattached at its old address (the frozen-writer protocol), so
+     * the relocation is a no-op there. The gate is the success of the resize itself: a base that
+     * moved with a failing code leaves the alias unrelocated at its old address - valid, only the
+     * raises stay capped until a next relocation. A failure leaves the environment without the
+     * meta-commit mechanism: poison it and fail the transaction cleanly, mirroring the
+     * failed-reattach bailout below. */
+    const int alias_rc = meta_rw_alias_relocate_after_move(env);
+    if (unlikely(alias_rc != MDBX_SUCCESS)) {
+      env->flags |= ENV_FATAL_ERROR;
+      if (env->txn)
+        env->txn->flags |= MDBX_TXN_ERROR;
+      rc = MDBX_PANIC;
+    }
+  }
 
   if (rc == MDBX_SUCCESS) {
     eASSERT0(env, limit_bytes == env->dxb_mmap.limit);
@@ -313,6 +521,22 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
   }
 
 bailout:
+  /* the reattach runs on every exit past the detach, the error exits included; a failure leaves
+   * the environment without the meta-commit mechanism: poison it and fail the transaction
+   * cleanly, mirroring the lost-main-mapping branch below. The MDBX_PANIC is essential: the
+   * commit path swallows UNABLE_EXTEND_MAPSIZE/EPERM as a deferred shrink, which would report
+   * SUCCESS for the dead environment - and the next meta commit would decode the zeroed
+   * reference into a non-null garbage address and store through it (the range assert is
+   * compiled out in a release build). */
+  if (alias_detached) {
+    const int alias_rc = dxb_alias_reattach_after_remap(env, &alias_remap);
+    if (unlikely(alias_rc != MDBX_SUCCESS)) {
+      env->flags |= ENV_FATAL_ERROR;
+      if (env->txn)
+        env->txn->flags |= MDBX_TXN_ERROR;
+      rc = MDBX_PANIC;
+    }
+  }
   if (rc == MDBX_SUCCESS) {
     eASSERT0(env, env->dxb_mmap.limit >= env->dxb_mmap.current);
     eASSERT0(env, limit_bytes == env->dxb_mmap.limit);

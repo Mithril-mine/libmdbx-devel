@@ -60,6 +60,7 @@ Anything else → `FATAL_ERROR "The set of libmdbx source code files is incomple
 | `MDBX_DEBUG` | 1 (DEBUG) / 0 else | Debug logging level (-1..3) |
 | `MDBX_FORCE_ASSERTIONS` | — | Forces `MDBX_CHECKING=2` |
 | `MDBX_AVOID_MSYNC` | ON (WIN32) / OFF | Use flush-type sync instead of msync |
+| `MDBX_META_ALIAS_GUARD` | OFF | Places the read-write meta alias inside a guarded span of inaccessible pages; a debugging aid |
 | `MDBX_OUTPUT_DIR` | build dir | Binary output directory |
 | `MDBX_ALLOY_BUILD` | ON for non-DEBUG | Single-object ("alloy") build of the dev tree |
 | `ENABLE_ASAN` / `ENABLE_UBSAN` / `ENABLE_MEMCHECK` | — | Sanitizer switches (used by make targets and CI) |

@@ -1110,6 +1110,16 @@ LIBMDBX_API int mdbx_tst_meta_validate(MDBX_env *env, void *page_buffer, unsigne
  * \ingroup c_testing */
 LIBMDBX_API uint64_t mdbx_tst_meta_field_get(void *page_buffer, enum MDBX_tst_meta_u64_field field);
 
+/** \brief Reports whether the read-write meta alias is placed below the main mapping's base
+ *   (the placement the geometry-raise path requires on Windows, where the raise probes free
+ *   space directly above the main view's reservation). No address is exposed - a boolean and
+ *   an absence witness only.
+ *
+ * \param env  The environment (a writable non-WRITEMAP open carries the alias).
+ * \return 1 = the alias exists and sits below the main mapping's base, 0 = no alias or above.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_meta_alias_below(const MDBX_env *env);
+
 /** \brief Writes one of the 64-bit meta fields as a word.
  *
  * \param page_buffer  The caller's page buffer.

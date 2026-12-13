@@ -36,9 +36,11 @@
 // reclaims the pages of that old tree, and mdbx_get() fails with MDBX_CORRUPTED ("invalid page'
 // txnid for parent-page' txnid" — the failed transaction's own id equals the page's txnid, and
 // the parent's is three commits older, the three-meta-page rotation). The fix writes the meta
-// without MDBX_WRITEMAP in two steps on all architectures: a draft with both txnid_a and txnid_b
-// zeroed and the weak sign, carrying all the other fields already, then the complete image with the
-// actual txnid pair and sign. A reader consumes a meta only through the troika selection, which takes
+// without MDBX_WRITEMAP through the read-write ALIAS mapping of the meta-pages region
+// (dxb_alias_meta_commit(), the direct ordered stores) on all architectures: the identity is
+// erased first (both halves of the txnid pair), the complete image follows, and the release-store
+// of txnid_b commits it for the readers; a single idempotent pwrite through fd4meta carries the
+// durability. A reader consumes a meta only through the troika selection, which takes
 // the greatest valid txnid: the page being updated is the troika's tail, so while its pair reads the
 // previous values no reader can select it whatever field mixture is visible, the zeroed pair makes
 // the meta read the zero txnid below MIN_TXNID (and a half-zeroed pair reads txnid_a != txnid_b),

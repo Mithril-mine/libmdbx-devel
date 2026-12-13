@@ -1012,6 +1012,15 @@ __cold int mdbx_tst_meta_validate(MDBX_env *env, void *page_buffer, unsigned met
   return meta_validate(env, page_meta(page), page, meta_number, guess_pagesize);
 }
 
+__cold int mdbx_tst_meta_alias_below(const MDBX_env *env) {
+  /* the boolean is the only exposure: the decoded address is never returned or logged */
+  if (unlikely(!env || env->meta_rw.scrambled == 0))
+    return 0;
+  /* the relational `<` is defined for integers, not for unrelated pointers (UB) - compare
+   * the addresses as uintptr_t, as mdbx_tst_meta_validate() above does for its buffer */
+  return (meta_rw_scramble(env, env->meta_rw.scrambled) < (uintptr_t)env->dxb_mmap.base) ? 1 : 0;
+}
+
 __cold uint64_t mdbx_tst_meta_field_get(void *page_buffer, enum MDBX_tst_meta_u64_field field) {
   if (unlikely(!page_buffer))
     return 0;

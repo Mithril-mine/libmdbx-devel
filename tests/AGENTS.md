@@ -35,6 +35,11 @@
   `mdbx_tst::pipes_guard<N>` RAII owners of a test's own descriptor and
   pipes, and the `mdbx_tst::xwrite()`/`mdbx_tst::xread()` I/O through them,
   restarted on EINTR (POSIX only).
+- [`tests/support/mapping-layout.h++`](support/mapping-layout.h++) —
+  `dump_mapping_layout()`: the regions of a mapping's neighborhood
+  (the Windows-only body, with each `MEM_MAPPED` region's backing-file
+  name; no-op elsewhere) for the units pinning the mapping placements and
+  diagnosing a refused geometry raise.
 - `tests/support/thread-guard.h++` — the `mdbx_tst::thread_releaser` RAII
   helper of a test that starts a thread of its own: joins it on every exit
   path, and joins on request (`release_and_join()`) when the test reads the

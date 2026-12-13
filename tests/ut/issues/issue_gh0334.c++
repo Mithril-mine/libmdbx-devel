@@ -18,6 +18,7 @@
 
 #include "../../support/check.h++"
 #include "../../support/env-guard.h++"
+#include "../../support/mapping-layout.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 #include "tool_runner.h"
@@ -47,8 +48,9 @@
 // The test opens the database read-only, lets a child process (the same binary) raise the upper bound and grow the
 // database to about twice the read-only mapping, and reserves the address range right after the mapping, so the
 // mapping cannot grow in place (the usual case on Linux, where the mapping lies right below other mappings). Every
-// read transaction must then either fail or see a mapping as large as the recorded size. On Windows the growth is
-// refused before the size is recorded, so the test is a sanity check there.
+// read transaction must then either fail or see a mapping as large as the recorded size. The child's raise relocates
+// the mapping when the room above is occupied (the move is permitted and no reader of the child holds a snapshot),
+// so the recorded-size scenario is exercised on every platform.
 
 namespace {
 
@@ -187,7 +189,26 @@ TEST(mapsize_fail_ro_gh0334, DISABLED_grow_database) {
                             .set_geometry(mdbx::geometry(-1, kMiB, kUpper, kMiB, -1, -1))
                             .set_file_mode_bits(0644),
                         mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env.handle(), -1, -1, 4 * kUpper, -1, -1, -1));
+  /* the raise's Windows probe conflicts are only diagnosable from here: the alias-below-main
+   * witness and the geometry verdict go into the captured gtest output (the address itself is
+   * never exposed, see mdbx_tst_meta_alias_below) */
+  /* the witness is read BEFORE the raise (the placement the raise's probe needs) and again
+   * after (the raise may remap the base); both labeled, the raise asserted once */
+  void *base = nullptr;
+  size_t limit = 0;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env.handle(), &base, &limit, nullptr));
+  /* the layout before the raise: whatever occupies the raise-probe range may be mapped during the
+   * open, not only at the raise - both snapshots separate the two */
+  dump_mapping_layout("gh0334-child-before", base, kUpper, 4 * kUpper);
+  const int below_open = mdbx_tst_meta_alias_below(env.handle());
+  const int raise_rc = mdbx_env_set_geometry(env.handle(), -1, -1, 4 * kUpper, -1, -1, -1);
+  const int below_after = mdbx_tst_meta_alias_below(env.handle());
+  std::cout << "[gh0334-child ] alias_below_main(open)=" << below_open << " raise_rc=" << raise_rc
+            << " alias_below_main(after)=" << below_after << std::endl;
+  if (raise_rc != MDBX_SUCCESS)
+    /* the occupant of the range above the mapping is seen only from this process */
+    dump_mapping_raise_refusal("gh0334-child", base, kUpper, limit, 4 * kUpper);
+  ASSERT_EQ(MDBX_SUCCESS, raise_rc);
   MDBX_envinfo info;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof(info)));
   /* sized in pages: the element size, not the count, absorbs the page size */
