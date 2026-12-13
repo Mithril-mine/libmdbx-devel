@@ -18,7 +18,7 @@
 - **Owner's project** — planned and driven by the owner personally.
 
 Every item names its roadmap stage and the condition that makes it ready. The pointers inside an item — the cause, the callers, the twins, the
-contract, the tests — are what a task handed to another agent carries ([AGENTS.md](../../AGENTS.md) §8.7); they name files and functions, not lines.
+contract, the tests — are what a task handed to another agent carries ([AGENTS.md](../../AGENTS.md), `@anchor:agents-md-interrelations`); they name files and functions, not lines.
 
 ## 2. Now: v0.15.1 — every significant defect and simple shortcoming fixed, then the release
 
@@ -40,7 +40,7 @@ state (§2.6). The first item of the owner's previous order, the refactoring of 
 | [#756](https://github.com/Mithril-mine/libmdbx-devel/pull/756) | [#750](https://github.com/Mithril-mine/libmdbx-devel/issues/750), [#722](https://github.com/Mithril-mine/libmdbx-devel/issues/722) | the Python tests of `tests/ci` run in the `validate-config` job and by `make test-ci-config` | draft |
 
 The five are held by other agent sessions. On GitHub every agent signs with one account, so the assignee of an issue does not tell the
-sessions apart; the open pull request does. An agent takes an issue that has neither ([AGENTS.md](../../AGENTS.md) §6).
+sessions apart; the open pull request does. An agent takes an issue that has neither ([AGENTS.md](../../AGENTS.md), `@anchor:agents-md-issues`).
 
 [#743](https://github.com/Mithril-mine/libmdbx-devel/issues/743) is a flake of the corpus and not a defect of the library; it stands here because its pull request is open.
 
@@ -51,7 +51,7 @@ cursor-state family — one analysis for [#674](https://github.com/Mithril-mine/
 requests that edit the same files land; the four in-flight items merge as their sessions finish.
 
 For every item: a C++ test that fails before the fix and passes after it, on both host widths; two independent reviews, as for any change
-in cursor, transaction or error-path state; a `ChangeLog.md` entry ([AGENTS.md](../../AGENTS.md) §7) — on 2026-12-08 the section of v0.15.1 has none for the
+in cursor, transaction or error-path state; a `ChangeLog.md` entry ([AGENTS.md](../../AGENTS.md), `@anchor:agents-md-changelog`) — on 2026-12-08 the section of v0.15.1 has none for the
 three issues below that are not in flight; and the backports (§2.5).
 
 **Ready — diagnosed and small**
@@ -350,7 +350,7 @@ As of 2026-12-08 (states via the GitHub API):
   label the list of the mandatory fixes, and four open defects of the library carry none ([#692](https://github.com/Mithril-mine/libmdbx-devel/issues/692), [#657](https://github.com/Mithril-mine/libmdbx-devel/issues/657), [#562](https://github.com/Mithril-mine/libmdbx-devel/issues/562), [#549](https://github.com/Mithril-mine/libmdbx-devel/issues/549)); a small
   stable label set would let the tracker itself answer "what is a defect".
 - **Campaign-era identifiers in titles**: [#549](https://github.com/Mithril-mine/libmdbx-devel/issues/549), [#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551) and [#552](https://github.com/Mithril-mine/libmdbx-devel/issues/552) carry verification-campaign identifiers in their titles instead of
-  expressive slugs. [AGENTS.md](../../AGENTS.md) §13 permits session-scoped identifiers inside GitHub issues; the observation is about form — titles read better as slugs.
+  expressive slugs. [AGENTS.md](../../AGENTS.md), `@anchor:agents-md-campaign-findings` permits session-scoped identifiers inside GitHub issues; the observation is about form — titles read better as slugs.
 - **Assigned, without movement**: `erthink` holds [#53](https://github.com/Mithril-mine/libmdbx-devel/issues/53) and [#54](https://github.com/Mithril-mine/libmdbx-devel/issues/54) — the owner's own questions, awaiting the owner's call on the API
   shape. `skynetdqdkfa` holds twelve issues, the account of every agent session; several of them wait on owner input (§5) rather than on
   work ([#617](https://github.com/Mithril-mine/libmdbx-devel/issues/617), [#221](https://github.com/Mithril-mine/libmdbx-devel/issues/221), [#613](https://github.com/Mithril-mine/libmdbx-devel/issues/613), [#693](https://github.com/Mithril-mine/libmdbx-devel/issues/693), [#657](https://github.com/Mithril-mine/libmdbx-devel/issues/657)), and [#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670), [#687](https://github.com/Mithril-mine/libmdbx-devel/issues/687) and [#694](https://github.com/Mithril-mine/libmdbx-devel/issues/694) are held by the sessions of their pull

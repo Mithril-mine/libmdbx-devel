@@ -21,8 +21,9 @@
  * (a runtime sizeof gate, no preprocessor cut). The android armeabi-v7a and
  * win32 MSVC CI cells are 32-bit and exercise it; on 64-bit hosts it skips.
  * The crafted meta page is built through the testing API's layout accessors
- * (tests/AGENTS.md §8, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 5): the field crafting and
- * the on-disk-format knowledge stay inside the testing API.
+ * (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`, issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 5): the field crafting and the on-disk-format
+ * knowledge stay inside the testing API.
  *
  * The crafted meta is written to the winner slot only, with the txnid
  * bumped so the slot wins the troika latch (writing the same meta to all

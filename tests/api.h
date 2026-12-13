@@ -544,7 +544,8 @@ LIBMDBX_API int mdbx_tst_lck_heal_raced_by_waiter(const MDBX_env *env);
  * forwards of the live linked functions, opaque instance handles for the
  * internal record types, and narrow accessors for the corruption-pokes
  * that drive the defensive branches. No implementation code is copied -
- * every call reaches the real engine (see tests/AGENTS.md §8). */
+ * every call reaches the real engine (see tests/AGENTS.md,
+ * `@anchor:tests-agents-md-testing-api`). */
 
 /** \brief The mirror of the internal `MAX_TXNID`.
  * Pinned to the live definition by a STATIC_ASSERT in tests/api.c.
@@ -565,7 +566,8 @@ LIBMDBX_API int mdbx_tst_lck_heal_raced_by_waiter(const MDBX_env *env);
  *
  * The payload is pinned to the internal type's `sizeof` by a STATIC_ASSERT
  * in tests/api.c, so a layout drift is a build break; the layout knowledge
- * itself stays inside the testing API (see tests/AGENTS.md §8). Instances
+ * itself stays inside the testing API (see tests/AGENTS.md,
+ * `@anchor:tests-agents-md-testing-api`). Instances
  * are created and initialized by \ref mdbx_tst_rkl_init and released by
  * \ref mdbx_tst_rkl_destroy - no engine state is allocated by the handle
  * itself.
@@ -719,7 +721,8 @@ LIBMDBX_API size_t mdbx_tst_rkl_inplace_capacity(void);
  *
  * The corruption-poke for the rkl_check/rkl_extend_solid defensive branches:
  * the bounds are meaningless separately, so a single accessor covers the
- * pair (see tests/AGENTS.md §8, the surface design rule).
+ * pair (see tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`,
+ * the surface design rule).
  *
  * \param rkl    The list to corrupt.
  * \param begin  The new solid_begin value.
@@ -933,7 +936,8 @@ LIBMDBX_API int mdbx_tst_probe_ctl(const char *request, char *reply, size_t capa
  * The CLI-driven scenario framework (tests/framework/, mdbx_test) drives the
  * very build it tests: the resolved config knobs, the OSAL primitives and
  * the return-code classification come from these mirrors and forwards
- * instead of the engine headers (tests/AGENTS.md §8). */
+ * instead of the engine headers (tests/AGENTS.md,
+ * `@anchor:tests-agents-md-testing-api`). */
 
 /** \brief The mirror of the internal `MDBX_IS_ERROR()` classification: an
  * error, as opposed to the MDBX_RESULT_TRUE/FALSE informational results.
@@ -988,7 +992,8 @@ LIBMDBX_API unsigned mdbx_tst_config_word_bits(void);
  * layout-accessor family provides the field-level crafting/inspection of the
  * page header and the meta payload. The layout knowledge (the PAGEHDRSZ
  * offset, the meta_t/geo_t/tree_t field positions and widths, the pv
- * encoding) stays inside the testing API - see tests/AGENTS.md §8. */
+ * encoding) stays inside the testing API - see tests/AGENTS.md,
+ * `@anchor:tests-agents-md-testing-api`. */
 
 /** \brief The mirror of the internal `MDBX_MAGIC` stamp.
  * Pinned to the live definition by a STATIC_ASSERT in tests/api.c.

@@ -13,10 +13,12 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
 /* The pnl intersect/merge/check characterization: every internal access
- * goes through the testing API (tests/AGENTS.md §8, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519
- * stage 4). The engine functions are the live linked ones, and the list layout is encoded by mdbx_tst_pnl_make() inside
- * the testing API, so this test carries no representation knowledge of its own. A pure-algorithm unit: it opens no
- * environments and creates no files, so there is nothing for the §4 hygiene guards to track. */
+ * goes through the testing API (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`, issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 4). The engine functions are the live linked ones, and
+ * the list layout is encoded by mdbx_tst_pnl_make() inside the testing API, so this test carries no representation
+ * knowledge of its own. A pure-algorithm unit: it opens no environments and creates no files, so there is nothing for
+ * the hygiene guards to track (tests/AGENTS.md,
+ * `@anchor:tests-agents-md-hygiene`). */
 
 /* A pure-algorithm unit: no environments, no files - mdbx.h (the testing
  * API declarations) and gtest are all it needs. */

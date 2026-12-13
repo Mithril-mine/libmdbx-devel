@@ -131,6 +131,7 @@ Canonical policy: [skynet/git-history-policy.md](skynet/git-history-policy.md).
 - A `ready-for-review` PR that violates any rule of this file may be deleted
   by the bot together with its branch.
 
+<!-- @anchor: agents-md-issues -->
 ## 6. Issues workflow
 
 - When taking an issue, assign it to yourself.
@@ -150,6 +151,7 @@ Canonical policy: [skynet/git-history-policy.md](skynet/git-history-policy.md).
 - External communications rules:
   [docs/engineering/issues-pr-codex.md](docs/engineering/issues-pr-codex.md).
 
+<!-- @anchor: agents-md-changelog -->
 ## 7. ChangeLog rules
 
 Canonical style guide:
@@ -205,6 +207,7 @@ with the house deviations listed here.
   existing `Fixed` subsection); when nothing fits, propose a new `Fixed`
   subsection and ask when in doubt.
 
+<!-- @anchor: agents-md-code-style -->
 ## 8. Code style, correctness and performance
 
 Four rules hold for all code at all times:
@@ -408,6 +411,7 @@ shape of the code:
   scopes/labels, CI cells, measurements — not only what changed; it carries the
   enumeration of the change's interrelations (§8.7).
 
+<!-- @anchor: agents-md-interrelations -->
 ### 8.7 Interrelations: enumerate, respect, record
 
 The complexity of the project is in its interrelations: a rule implemented at
@@ -429,7 +433,7 @@ change therefore runs one cycle, proportionately to what it touches.
   | Shared state | who else sets, clears or reads the same field, flag, lock or counter; the state machine it belongs to | `git grep` of the field; the lemma naming its sites, where one exists |
   | Units and layouts | the helpers that already convert; the struct and on-disk layout with its `STATIC_ASSERT`s | §8.3 |
   | Pinning tests | the tests, golden files and stubs modelling the behaviour; the CI cells reaching it | `coverage_symbols`, `ctest -N -L` |
-  | Build structure | CMake registration, amalgamation, lint pin lists, the timeouts manifest, CI cells | §9, tests/AGENTS.md |
+  | Build structure | CMake registration, amalgamation, lint pin lists, the timeouts manifest, CI cells | tests/AGENTS.md, `@anchor:tests-agents-md-coverage-honesty` |
   | Recorded knowledge | the decisions, facts, bugs and procedures already stored | shared graph memory `search`/`recall`/`graph` ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "The MCP servers"); [skynet/knowledge-map.md](skynet/knowledge-map.md) |
 
 - **A local fix** names its callers, its twins and the tests that pin it; a
@@ -464,25 +468,34 @@ change therefore runs one cycle, proportionately to what it touches.
     git-held statement and linked to the keys of what it relates — records
     and code symbols — so that a walk from either end finds it
     ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "The MCP servers").
-- **A place inside a function is named by an explicit code anchor, never by a
-  line number**: the source carries a tag — a comment alone on the line right
-  before the place, `/* @anchor: slug */` or `// @anchor: slug` in C/C++, a
-  hash comment of the same shape in Python, CMake, YAML, shell and make — and
-  a document cites it by a code span of `@anchor:` and the slug. The slug is
-  `[a-z0-9-]+`, unique in the repository, named by meaning (§13) and carrying
-  the prefix of its area, e.g. `cursor-put-alldups-seek`; a whole function is
-  cited by its name. A tag stays out of Doxygen comments — the strict audit
-  fails on an unknown command. The scanner `tools/scan_anchors.py` of the memory
+- **A place inside a function or a section of a document is named by an
+  explicit code anchor, never by a line number or a section number**: the
+  source carries a tag — a comment alone on the line right before the place,
+  `/* @anchor: slug */` or `// @anchor: slug` in C/C++, a hash comment of the
+  same shape in Python, CMake, YAML, shell and make, an HTML comment right
+  above the heading in a document — and the citing text names the document
+  beside a code span of `@anchor:` and the slug. The slug is `[a-z0-9-]+`,
+  unique in the repository, named by meaning (§13) and carrying the prefix of
+  its area, e.g. `cursor-put-alldups-seek`; a whole function is cited by its
+  name. A tag stays out of Doxygen comments — the strict audit fails on an
+  unknown command. The scanner `tools/scan_anchors.py` of the memory
   module ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "The MCP servers")
   is the grammar: it builds the registry (file, line, the enclosing symbol,
   the context), refuses a malformed or duplicate tag and resolves every
-  reference of the documents and of the source comments
-  (`--check`; a CI gate) and rejects a new reference to a line number
-  outside the explicit exclusion list (E_LINE_REF) — the list only
-  shrinks. In the
-  store the registry is the table `anchors`, and `anchor:{slug}` is a node a
-  record links to (`link(record, "related-to", "anchor:<slug>")`). A line
-  number appears only in generated tables.
+  reference of the documents and of the source comments (`--check`; a CI
+  gate) and rejects a new reference to a line number outside the explicit
+  exclusion list (E_LINE_REF) — the list only shrinks. It rejects a
+  numbered reference to a section of a document the same way
+  (E_SECTION_REF): that list only shrinks too; a listed file is exempt
+  only from references to other documents — a numbered reference to either
+  guideline file is rejected in it as anywhere — and the generated exports
+  of the store stay excluded forever. A citation that runs over several
+  numbers is replaced as a whole in one edit — after a partial replacement
+  the residual number loses the adjacent document name and the gate no
+  longer sees it. In the store the registry is the table `anchors`, and
+  `anchor:{slug}` is a node a record links to
+  (`link(record, "related-to", "anchor:<slug>")`). A line number appears
+  only in generated tables.
 - **A non-trivial algorithm is stated, not left to reverse-engineering**: a
   protocol, a state machine or a hand-tuned loop carries the idea and the
   invariants it relies on in a comment block at its entry point; the full
@@ -491,6 +504,7 @@ change therefore runs one cycle, proportionately to what it touches.
   A guess is an open question in the document's known gaps (§10), never a fact
   in its text.
 
+<!-- @anchor: agents-md-build-ci -->
 ## 9. Build & CI hygiene
 
 - Build and test on **at least Linux and Windows** — build support for both
@@ -501,7 +515,8 @@ change therefore runs one cycle, proportionately to what it touches.
   go fix them; cancel obsolete CI runs after merges.
 - Promptly remove temporary directories and other debris; monitor free disk
   space before and after test runs. Tests must clean up their own database
-  files — see [tests/AGENTS.md](tests/AGENTS.md) §4.
+  files — see [tests/AGENTS.md](tests/AGENTS.md),
+  `@anchor:tests-agents-md-hygiene`.
 - Keep the test build tree on a disk-backed filesystem: on tmpfs the library
   logs the `in-core database` NOTICE, which only marked golden lines tolerate.
 - `make dist` stays green: dev-only material lives inside `dist-cutoff`
@@ -565,6 +580,7 @@ make check                                           # clean, smoke+assertions, 
 make test-asan && make test-ubsan                    # sanitizers; make test-memcheck for Valgrind
 ```
 
+<!-- @anchor: agents-md-doc-map -->
 ## 10. Documentation map
 
 - [docs/engineering/README.md](docs/engineering/README.md) — documentation
@@ -631,6 +647,7 @@ copies in `.opencode/skills/`, and the commit or pull request carries
 [skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md),
 "Skills update & session restart".
 
+<!-- @anchor: agents-md-campaign-findings -->
 ## 13. Campaign findings: expressive slugs, no session-scoped identifiers in tracked files
 
 Findings, lemmas, work-items and tests introduced by a verification/audit
@@ -711,6 +728,7 @@ checklist (tests)"):
 - [ ] the PR is a draft until the work is complete and CI is green (§5);
 - [ ] the worktree, temporary branches and temporary files are removed.
 
+<!-- @anchor: agents-md-self-improvement -->
 ## 15. Self-improvement: the rules learn from the work
 
 The rules are a standard, and a standard exists to be improved: significant

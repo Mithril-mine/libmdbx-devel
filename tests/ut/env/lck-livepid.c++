@@ -45,8 +45,9 @@ namespace {
 constexpr const char kDb[] = "test-lck-livepid.db";
 constexpr const char kLck[] = "test-lck-livepid.db-lck";
 
-/// The EINTR-restarting pipe I/O (§10): a signal-interrupted call must not
-/// surface as a false test failure.
+/// The EINTR-restarting pipe I/O (tests/AGENTS.md,
+/// `@anchor:tests-agents-md-determinism`): a signal-interrupted call must
+/// not surface as a false test failure.
 ssize_t xwrite(const int fd, const void *const buf, const size_t len) {
   ssize_t n;
   do

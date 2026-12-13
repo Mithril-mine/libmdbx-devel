@@ -20,8 +20,9 @@
  * A table shape is the list of its records, a record being a (key index, value index) pair: a plain table has
  * one value per key, a DUPSORT table as many as its shape lists. The model answers, from the definition of the
  * action in mdbx.h, the records a cut must remove - the unit compares the table and number_of_affected with
- * that answer. It is an independent re-implementation from the specification (tests/AGENTS.md §3): nothing
- * here mirrors the engine, so the engine's order of deletion inside the cut is not what is asserted.
+ * that answer. It is an independent re-implementation from the specification (tests/AGENTS.md,
+ * `@anchor:tests-agents-md-real-code`): nothing here mirrors the engine, so the engine's order of deletion inside the
+ * cut is not what is asserted.
  *
  * The values are told apart by their number alone, so one model serves a table of short values and one padded
  * to grow by pages.

@@ -85,6 +85,7 @@ __pycache__/
 mdbx_legacy_example
 mdbx_modern_example
 mdbx-test.*
-# The per-operation records of the test units (tests/AGENTS.md §4); they live
+# The per-operation records of the test units
+# (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`); they live
 # in the build tree, a stray one in a source tree is local debris.
 tests/**/*.log

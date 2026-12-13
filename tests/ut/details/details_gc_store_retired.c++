@@ -17,8 +17,8 @@
  * window of a GC write - the chunk accounting must use the post-growth state and never underflow. The hook-replacement
  * harness (the crafted lists, the cursor_put growth stub and the full case matrix) lives in the testing API
  * (mdbx_tst_gc_store_retired_cases(), tests/api.h) - this unit drives it and asserts the verdict. A GoogleTest unit per
- * tests/AGENTS.md §12 (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 6): no environments, no
- * files. */
+ * tests/AGENTS.md, `@anchor:tests-agents-md-legacy-conversion` (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 6): no environments, no files. */
 
 #include "mdbx.h"
 #include <gtest/gtest.h>

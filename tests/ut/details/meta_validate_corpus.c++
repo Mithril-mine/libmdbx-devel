@@ -18,8 +18,9 @@
  * a real committed meta page snapshotted from a small database, so the
  * positive control (the pristine copy validates as MDBX_SUCCESS) holds on
  * every page size / geometry combination. Every access goes through the
- * testing API (tests/AGENTS.md §8, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 5): the
- * validation runs live through mdbx_tst_meta_validate(), and the page/meta field crafting is the layout-accessor family
+ * testing API (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`, issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 5): the validation runs live through
+ * mdbx_tst_meta_validate(), and the page/meta field crafting is the layout-accessor family
  * - no on-disk format knowledge lives here.
  *
  * The meta_validate reject-branch corpus (the reject branches enumerated

@@ -17,7 +17,9 @@
 #include "../ut/test-env.h++"
 
 /* The runtime-limit preamble of every skippable TEST() body: the deadline
- * is evaluated per test (tests/AGENTS.md §12 adoption rules), so the check
+ * is evaluated per test (tests/AGENTS.md,
+ * `@anchor:tests-agents-md-legacy-conversion`
+ * adoption rules), so the check
  * must be the FIRST statement of the body and `return` right after the
  * skip. Use at the top of the TEST() body:
  *

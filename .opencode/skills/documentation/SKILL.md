@@ -5,8 +5,10 @@ description: Profile for maintaining libmdbx documentation — the background ro
 
 # Documentation profile — документация libmdbx и фоновый раунд
 
-> Обязательный контекст: [AGENTS.md](../../../AGENTS.md) §8.7 (взаимосвязи:
-> перечислить — соблюсти — записать), §10 (состояние документации),
+> Обязательный контекст: [AGENTS.md](../../../AGENTS.md),
+> `@anchor:agents-md-interrelations` (взаимосвязи:
+> перечислить — соблюсти — записать),
+> `@anchor:agents-md-doc-map` (состояние документации),
 > [skynet/AGENTS-swarm.md](../../../skynet/AGENTS-swarm.md) (фоновый раунд);
 > [`docs/engineering/libmdbx-invariants.md`](../../../docs/engineering/libmdbx-invariants.md),
 > [`docs/engineering/module-interfaces.md`](../../../docs/engineering/module-interfaces.md)
@@ -37,7 +39,7 @@ memory): переводит решения, обнаруженные взаим�
      (`swarm`, `coordination`) и архива (`archive`), события (`event:*`),
      состояние сессии и рабочие todo — граница берётся из скрипта экспорта
      (его классификация и `ALLOWED_PREFIXES`); рабочее состояние — не знание
-     (AGENTS.md §15).
+     (AGENTS.md, `@anchor:agents-md-self-improvement`).
    - Период — с даты последнего коммита `skynet/knowledge-records.yaml`
      (`git log -1 --format=%cs -- <файл>`); дату фильтрует исполнитель.
    - Свежий список модулей словаря — секция `vocab:` экспорта в рабочий каталог
@@ -53,16 +55,20 @@ memory): переводит решения, обнаруженные взаим�
      документа со ссылкой на источник; затем
      `python3 skynet/MCP-shared-graph-memory/tools/export-knowledge.py` и
      коммит `skynet/knowledge-records.yaml` с `skynet/knowledge-map.md`.
-2. **Ретроспектива.** Источники — анализы §15 в телах PR и issues за период
+2. **Ретроспектива.** Источники — анализы (AGENTS.md,
+   `@anchor:agents-md-self-improvement`) в телах PR и issues за период
    (`gh api`, список по дате обновления); классы отклонений и что делать с
-   каждым классом — AGENTS.md §15 «Knowledge before a rule».
+   каждым классом — AGENTS.md,
+   `@anchor:agents-md-self-improvement` «Knowledge before a rule».
 3. **Починить.** Объём — `AGENTS.md`, `tests/AGENTS.md`, `docs/engineering/`,
    `skynet/AGENTS-swarm.md`, `skills/`, комментарии `src/`. Каждую относительную
    ссылку и каждый путь `docs/…`, `skynet/…` в комментарии разрешить
    относительно файла; ссылки на якоря — сканером модуля памяти:
    `python3 skynet/MCP-shared-graph-memory/tools/scan_anchors.py --check . --no-out`;
-   а ссылку «файл:строка» — заменить якорем (тег в исходнике и слаг в тексте,
-   AGENTS.md §8.7) — гейт ссылку отвергает (E_LINE_REF), а не сверяет; имя
+   а ссылку «файл:строка» или на раздел документа по номеру — заменить якорем
+   (тег в исходнике и слаг в тексте, AGENTS.md,
+   `@anchor:agents-md-interrelations`) — гейт ссылку отвергает (E_LINE_REF,
+   E_SECTION_REF), а не сверяет; имя
    леммы — поиском по документации.
 4. **Задокументировать.** Один срез из секций «Известные пробелы» обязательных
    документов — по свидетельствам: где была переделка, что менялось чаще всего,
@@ -71,7 +77,8 @@ memory): переводит решения, обнаруженные взаим�
    открытым вопросом в том же разделе.
 5. **Отчёт** — тело draft-PR раунда: что слито, починено, документировано,
    какие записи и связи созданы, предложения, токены раунда (из отчёта
-   харнесса о затратах); по самому раунду — свой анализ §15.
+   харнесса о затратах); по самому раунду — свой анализ (AGENTS.md,
+   `@anchor:agents-md-self-improvement`).
 
 Границы: запись в память — по
 [skynet/AGENTS-swarm.md](../../../skynet/AGENTS-swarm.md), «The MCP servers»

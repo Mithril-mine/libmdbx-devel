@@ -13,7 +13,7 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2015-2026
 
 /* The deepest white-box characterization of the rkl/txl engines: every
- * internal access goes through the testing API (tests/AGENTS.md §8,
+ * internal access goes through the testing API (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`,
  * issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 4) - the engines are the live linked functions,
  * and the record layout stays inside the testing API. */
 

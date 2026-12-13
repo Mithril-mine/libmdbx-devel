@@ -165,7 +165,8 @@ fixed order:
    change; a rule ignored twice is replaced; a rule without an incident is
    proposed for removal.
 3. **Repair** — the stale references: links, identifiers, anchor references,
-   line references and lemma names that no longer resolve.
+   line references, numbered section references and lemma names that no
+   longer resolve.
 4. **Document** — one slice of the known gaps ("Documentation map" in
    [AGENTS.md](../AGENTS.md)), chosen by evidence: where the rework happened,
    what changed most, what the hot paths rely on.

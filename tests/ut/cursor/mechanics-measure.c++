@@ -26,7 +26,8 @@
 // each phase TEST asserts its digest against the committed constants inline
 // (order-independent), so ANY behaviour change breaks the build until the golden
 // constants and docs/engineering/cursor-mechanics.md are updated together (the
-// golden is the regression contract the mechanics doc claims in §9).
+// golden is the regression contract the mechanics document claims in its
+// verification section).
 // The golden digest is asserted inline at the end of each phase TEST
 // (order-independent, safe under GTEST_SHUFFLE).
 //
@@ -332,8 +333,10 @@ std::string cm_mask(const std::string &line) {
 // windows cells), while the same writes to a buffered file cost nothing.
 // Only the CM|golden summary lines stay on stdout. The file is the record
 // and survives the run: the harness collects it into the cell-failure
-// artifact on a red cell, and the §9 procedure reads it (tests/AGENTS.md,
-// §4). The digests in memory are unaffected.
+// artifact on a red cell (tests/AGENTS.md,
+// `@anchor:tests-agents-md-hygiene`), and the red-cell procedure reads it
+// (AGENTS.md, `@anchor:agents-md-build-ci`). The digests in memory are
+// unaffected.
 unit_log_file g_cm_record("mechanics-measure.log");
 
 void cm_emit(const std::string &line) {

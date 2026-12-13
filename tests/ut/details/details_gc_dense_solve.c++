@@ -17,7 +17,7 @@
 ///
 /// The dense solver is exercised through the testing API
 /// (mdbx_tst_gc_dense_pack(), tests/api.h): the REAL src/gc-dense.h closed
-/// form compiled into the library - not a copy, per tests/AGENTS.md §3.
+/// form compiled into the library - not a copy, per tests/AGENTS.md, `@anchor:tests-agents-md-real-code`.
 /// Contracts under test:
 /// 1. BOUNDED WORK: the closed-form solver is structurally O(hist^2); the
 ///    pre-fix exponential binary-search predicate took 71,895,998
@@ -27,7 +27,8 @@
 ///    would blow it), not by a counter.
 /// 2. FEASIBILITY EQUIVALENCE: the solver's found/not-found verdict must
 ///    match an independent exact oracle (per-run partition dynamic
-///    programming, written from the specification - allowed by §3) over a
+///    programming, written from the specification - allowed by
+///    tests/AGENTS.md, `@anchor:tests-agents-md-real-code`) over a
 ///    deterministic corpus - never false-negative (a missed feasible shape
 ///    sends gc_handle_dense() to the legacy fallback, degrading GC slot
 ///    usage) and never false-positive (the solution self-check would fail

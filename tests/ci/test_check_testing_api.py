@@ -1,5 +1,5 @@
 """Tests of the record-naming lint (check_log_file_naming() of
-tests/ci/check-testing-api.py - tests/AGENTS.md §4, "a file per unit named
+tests/ci/check-testing-api.py - tests/AGENTS.md, "a file per unit named
 after the unit"). A synthetic tree in a temporary directory pins the rule
 end to end: the accepted arguments (a plain literal, adjacent literals
 joined, and an unambiguous char constant of the same source file - array,

@@ -87,12 +87,13 @@ MDBX_env *open_env(MDBX_env_flags_t extra) {
  * scheduling the parent could get a short read and mistake it for a timeout.
  *
  * The fork happens in spawn_holder(), which the callers invoke BEFORE
- * opening their own environment (the fork hygiene rule, tests/AGENTS.md
- * §5): the child waits for the "arm" file and only then opens its
- * environment, so the fork image carries no parent's env allocations for
- * Valgrind to drown into possibly-lost reports. The holder is released on
- * every exit path of a test, including gtest ASSERT failures, otherwise an
- * orphaned child would hold the environment and its locks forever. */
+ * opening their own environment (the fork hygiene rule, tests/AGENTS.md,
+ * `@anchor:tests-agents-md-root-cause`): the child waits for the "arm"
+ * file and only then opens its environment, so the fork image carries no
+ * parent's env allocations for Valgrind to drown into possibly-lost
+ * reports. The holder is released on every exit path of a test,
+ * including gtest ASSERT failures, otherwise an orphaned child would
+ * hold the environment and its locks forever. */
 struct holder_child {
   pid_t pid = -1;
   std::string arm_path, ready, pending, go;

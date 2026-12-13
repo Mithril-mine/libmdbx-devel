@@ -11,34 +11,35 @@
 Для Python, CMake, YAML, shell и make тег — решётка вместо скобок:
 `# @anchor: wal-sync-barrier`.
 
-Слаг: [a-z0-9-]+ (полное совпадение), уникален в репозитории. Док-комментарии
-Doxygen (`/** ... */`, `/*! ... */`, `///`, `//!`) тег не принимают: строгий
-Doxygen-аудит падает на неизвестной команде. Строка сразу после тега — то
-самое место: непустая и не строка комментария; `line` якоря = номер этой
-строки, `context` = она же, strip(), до 120 символов.
-Отступ тега — отступ строки-места; исключение — строка, закрывающая блок
-(`} else …`): там clang-format выравнивает отдельный комментарий по отступу
-только что закрытого блока, на шаг глубже самой этой строки; сканеру отступ
-безразличен, `make reformat` — нет.
+Слаг: [a-z0-9-]+ (полное совпадение), уникален в репозитории.
+Док-комментарии Doxygen (`/** ... */`, `/*! ... */`, `///`, `//!`) тег не
+принимают: строгий Doxygen-аудит падает на неизвестной команде. Строка
+сразу после тега — то самое место: непустая и не строка комментария;
+`line` якоря = номер этой строки, `context` = она же, strip(), до 120
+символов. Отступ тега — отступ строки-места; исключение — строка,
+закрывающая блок (`} else …`): там clang-format выравнивает отдельный
+комментарий по отступу только что закрытого блока, на шаг глубже самой
+этой строки; сканеру отступ безразличен, `make reformat` — нет.
 
 Тегом считается только комментарий в начале строки: маркер в другом
 положении (хвостовой комментарий после кода, строковый литерал) тегом не
 является — ссылка на него падает ошибкой E_REF_UNKNOWN.
 
-Ссылка — код-спан: `@anchor:` и сразу слаг, без пробела, внутри одних обратных
-кавычек. При `--check` ссылки проверяются в документах (*.md) и в комментариях
-исходников (те же файлы, что и для тегов). В C/C++ комментарием считается
-блочный `/* … */` и строчный `// …` в любом месте строки — в том числе
-комментарий после кода и внутри док-блока Doxygen; содержимое строковых и
-символьных литералов комментарием не является, поэтому код-спан в литерале
-или в коде ссылкой не считается. В hash-семействе комментарием считается
-часть строки от первого `#` до конца (как для тегов); кавычки не учитываются:
-`#` внутри строкового литерала делает хвост строки комментарием — известное
-ограничение. Строковый и символьный литералы и строчный комментарий
-продолжаются на следующую строку только при нечётном числе обратных слешей
-в конце строки (склейка строк): чётное число — последний слеш уже
-экранирован парой. Сырая строка лексится по своему завершителю `)delim"`
-и может занимать несколько строк, кавычки внутри неё — обычные символы.
+Ссылка — код-спан: `@anchor:` и сразу слаг, без пробела, внутри одних
+обратных кавычек. При `--check` ссылки проверяются в документах (*.md) и в
+комментариях исходников (те же файлы, что и для тегов). В C/C++
+комментарием считается блочный `/* … */` и строчный `// …` в любом месте
+строки — в том числе комментарий после кода и внутри док-блока Doxygen;
+содержимое строковых и символьных литералов комментарием не является,
+поэтому код-спан в литерале или в коде ссылкой не считается. В
+hash-семействе комментарием считается часть строки от первого `#` до конца
+(как для тегов); кавычки не учитываются: `#` внутри строкового литерала
+делает хвост строки комментарием — известное ограничение. Строковый и
+символьный литералы и строчный комментарий продолжаются на следующую
+строку только при нечётном числе обратных слешей в конце строки (склейка
+строк): чётное число — последний слеш уже экранирован парой. Сырая строка
+лексится по своему завершителю `)delim"` и может занимать несколько строк,
+кавычки внутри неё — обычные символы.
 
 При `--check` гейт отказывает и ссылкам на номер строки — форме
 `путь.расширение:N` с диапазоном, списком или тире после двоеточия, а
@@ -46,13 +47,81 @@ Doxygen-аудит падает на неизвестной команде. Ст
 ссылки, — тем же кодом E_LINE_REF (файл из списка исключений
 EXCLUDE_LINE_REF не проверяется). Расширения — ровно множества сканера
 плюс `*.md`; гарды: абсолютные пути, пути внутри URL и пути с
-сегментом-версией (`…/12.2.0/…`) не считаются. Другие формы той же
-ссылки — «функция:число», «line N» — гейт не видит: в дереве они
-совпадают с 25 местами, которые не ссылки (цитаты вывода библиотеки,
-учебные примеры, «имя:значение»), а проверка, сообщающая не-ссылки,
-обесценивает гейт. Список исключений задан относительно корня
-репозитория и рассчитан на запуск с корнем по умолчанию (`--check .`),
-как в гейте.
+сегментом-версией (`…/12.2.0/…`) не считаются. Другие формы той же ссылки
+— «функция:число», «line N» — гейт не видит: в дереве они совпадают с 25
+местами, которые не ссылки (цитаты вывода библиотеки, учебные примеры,
+«имя:значение»), а проверка, сообщающая не-ссылки, обесценивает гейт.
+Список исключений задан относительно корня репозитория и рассчитан на
+запуск с корнем по умолчанию (`--check .`), как в гейте.
+
+Обход ограничен файлами, отслеживаемыми git: для корня обхода вызывается
+`git ls-files` (индекс = отслеживаемое + staged, свежий `git add` виден),
+и сканируются или проверяются только файлы из его выдачи — локальные
+заметки, сборочные каталоги и чужие рабочие деревья ошибок не порождают.
+Если git недоступен или корень — не репозиторий, обход молча возвращается к
+полному проходу каталога; ошибка git или таймаут (`GIT_LS_FILES_TIMEOUT`) —
+одна строка на stderr, обход также без фильтра отслеживаемого. Подмодуль в
+выдаче `ls-files` — одна запись: его исходники не сканируются (исходники C
+живут в верхнем дереве репозитория). Вывод — якоря, ошибки, итоговая строка
+— всегда в UTF-8: stdout и stderr перенастраиваются, когда поток умеет
+`reconfigure` (redirect на Windows с локальной кодовой страницей иначе
+падает на кириллице и тире).
+В документах (`*.md`) тег — HTML-комментарий на отдельной строке
+непосредственно перед местом: `<!-- @anchor: wal-sync-barrier -->`;
+рендереры глотают HTML-комментарии, тег невидим на странице. Теги
+документов собираются каждым запуском, не только при `--check`: артефакт
+и загрузка `--db` полны, `--replace` обычного запуска не вычищает якоря
+документов; проверка ссылок остаётся при `--check`. Обход документов
+берёт только обычные файлы и каждый физический файл один раз:
+символическая ссылка (GIGACODE.md — ссылка на AGENTS.md) и повтор
+реального пути пропускаются, слаги не задваиваются. Блоки кода тегов
+не несут: ограждённый блок — от строки на три и более backtick/tilde
+(отступ до трёх пробелов) до закрывающей ограды того же знака той же или
+большей длины с отступом до трёх пробелов — и строки с отступом от
+четырёх пробелов или за табуляцией. Ограда принадлежит своему
+контейнеру — глубине цепочки маркеров цитаты: более глубокая цепочка —
+содержимое, менее глубокая кончает цитату и снимает ограду, равная —
+тело строки; ограда открывается и за маркером элемента списка
+(неупорядоченным и упорядоченным), и закрывается с отступом содержимого
+этого элемента; ограда элемента списка кончается там, где кончается его
+элемент — на строке с отступом меньше содержимого элемента. В исходных
+семействах до распознавания тега убирается код-спан ссылки, в документах
+Markdown — каждый код-спан строки. `--exclude` действует на обход тегов —
+исходников и документов.
+
+При `--check` гейт отказывает и ссылке на раздел документа по номеру — кодом
+E_SECTION_REF. Грамматика одна для всех форм и перечислена здесь один раз:
+путь — необязательное ведущее `./`, затем имя файла с расширением `.md`,
+перед ним — сегменты `..` хвоста markdown-ссылки; между путём и знаком
+раздела — необязательная закрывающая кавычка (` ' » ") и пунктуация —
+пробелы, круглая и квадратная скобки, запятая, точка с запятой, двоеточие,
+тире (дефис, эн-даш, эм-даш), звёздочка и подчёркивание выделения; число —
+точечное, ряд чисел продолжается диапазоном или списком с разделителями
+«запятая, точка с запятой, тире (дефис, эн-даш, эм-даш), ..», перед каждым
+следующим числом знак повторять не обязательно. Правого гарда нет: точечная
+группа жадная, `§8.3` даёт одно совпадение 8.3, точка предложения не
+съедается. Гарды те же, что у «файл:строка»: пути с сегментом-версией не
+считаются (абсолютный путь отсекён гардом начала имени); голый знак без
+документа и обращённый порядок («§2 of cursor-mechanics.md») гейт не видит:
+голый знак не аттрибутируем, а проверка, сообщающая не-ссылки, обесценивает
+гейт. Файл из списка исключений EXCLUDE_SECTION_REF освобождён только от
+ссылок на другие документы — новая ссылка на руководство (AGENTS.md,
+tests/AGENTS.md) проверяется в нём так же; список только сокращается,
+мёртвая запись удаляется тестом-инвариантом. Сгенерированные экспорты
+хранилища GENERATED_SECTION_REF исключены целиком и навсегда: файл
+перезаписывается экспортом, ссылки в нём не мигрируют. Многочисленная ссылка
+(«§5, §7») — одно совпадение на весь ряд чисел; миграция заменяет весь ряд
+одной правкой: после частичной замены остаток теряет смежный путь
+(якорь-спан рвёт смежность пути, хвоста и знака) и гейтом больше не виден.
+Запрет видит и ограждённые блоки кода документов: механизма исключения у
+правила нет — пример запрещённой формы не пишется ни в одном проверяемом
+тексте.
+Гейт не видит и потому не мигрирует сам: файлы типов, которые он не
+сканирует (`.gitignore` и прочие вне исходных семейств и документов);
+знак раздела вне комментария — в док-строке или строковом литерале Python;
+обращённый порядок («§9 процедуры»); голый знак, в том числе
+после уже переведённой ссылки на той же строке; знак и документ,
+разнесённые переносом строки. Такие места переводятся на якорь руками.
 
 Использование:
   scan_anchors.py [--root DIR] [--src DIR] [--exclude REL] [--out FILE]
@@ -68,6 +137,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 
 TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -85,6 +155,8 @@ DEFAULT_EXCLUDES = (".git", ".skynet", ".zcode", "dist")
 
 SLUG_RE = re.compile(r"[a-z0-9-]+")
 CONTEXT_MAX = 120
+# таймаут выдачи `git ls-files`: рабочий репозиторий отвечает за секунды
+GIT_LS_FILES_TIMEOUT = 30
 
 
 def _trailing_backslashes(text: str) -> int:
@@ -94,6 +166,7 @@ def _trailing_backslashes(text: str) -> int:
 _C_BLOCK_TAG_RE = re.compile(r"^\s*/\*\s*@anchor:\s*([^\s*]+)\s*\*/\s*$")
 _C_LINE_TAG_RE = re.compile(r"^\s*//\s*@anchor:\s*([^\s]+)\s*$")
 _HASH_TAG_RE = re.compile(r"^\s*#\s*@anchor:\s*([^\s]+)\s*$")
+_MD_TAG_RE = re.compile(r"^<!--\s*@anchor:\s*([^\s>]+)\s*-->\s*$")
 _REF_RE = re.compile(r"`@anchor:([^`\s]+)`")
 _RAW_STR_RE = re.compile(r'(?:u8|[uUL])?R"([^()\\\s]*)\(')
 
@@ -130,11 +203,102 @@ _LINE_REF_RE = re.compile(
 _BARE_LINE_REF_RE = re.compile(
     "`:(\\d+(?:\\s*(?:,|-|–|—|\\.\\.)\\s*\\d+)*)`")
 
+# ссылки «документ.md §N»: грамматика одна для всех форм, перечислена в
+# докстринге модуля, — здесь только сборка выражения: тот же гард начала
+# имени, что у «файл:строка»; правого гарда нет — точечная группа жадная,
+# `§8.3` даёт одно совпадение 8.3 и точка предложения не съедается
+_SECTION_PATH_PAT = "(?:\\./)?(?:\\.\\./)*[A-Za-z0-9_][A-Za-z0-9_.+\\-/]*\\.md"
+_SECTION_TAIL_PAT = "[`'»\"]?[\\s\\)\\],(:\\-–—;*_]*"
+_SECTION_NUM_PAT = ("\\d+(?:\\.\\d+)*(?:\\s*(?:,|;|-|–|—|\\.\\.)"
+                    "\\s*§?\\d+(?:\\.\\d+)*)*")
+_SECTION_REF_RE = re.compile(
+    _REF_LEFT_GUARD
+    + "(?P<path>" + _SECTION_PATH_PAT + ")"
+    + _SECTION_TAIL_PAT
+    + "§\\s*(?P<num>" + _SECTION_NUM_PAT + ")")
+
+# два руководства и их символьный двойник: ссылки на них гейт проверяет
+# и в файлах списка исключений (освобождение списка — только от других
+# документов)
+GUIDELINE_FILES = ("AGENTS.md", "tests/AGENTS.md", "GIGACODE.md")
+
 # файлы, где ссылки «файл:строка» пока разрешены (исторический снимок,
 # генерируемый экспорт хранилища): список только сокращается, мёртвая
 # запись удаляется тестом-инвариантом
 EXCLUDE_LINE_REF = frozenset((
     "docs/engineering/structure-review.md",
+    "skynet/knowledge-map.md",
+    "skynet/knowledge-records.yaml",
+))
+
+# файлы, где ссылки «документ.md §N» пока разрешены; наполняется механически
+# — тем же выражением, которым гейт проверяет (см. docstring модуля), поэтому
+# мёртвая запись невозможна у механического наполнения, а у ручной правки
+# ловится тестом-инвариантом; список только сокращается
+EXCLUDE_SECTION_REF = frozenset((
+    ".github/workflows/ci-run.yml",
+    ".opencode/skills/brainstorming/SKILL.md",
+    ".opencode/skills/executing-plans/SKILL.md",
+    ".opencode/skills/requesting-code-review/SKILL.md",
+    ".opencode/skills/systematic-debugging/SKILL.md",
+    ".opencode/skills/test-driven-development/SKILL.md",
+    ".opencode/skills/verification-before-completion/SKILL.md",
+    ".opencode/skills/writing-plans/SKILL.md",
+    "AGENTS.md",
+    "docs/docsite/base.yml",
+    "docs/engineering/backlog.md",
+    "docs/engineering/build.md",
+    "docs/engineering/ci-orchestrator-requirements.md",
+    "docs/engineering/cursor-mechanics.en.md",
+    "docs/engineering/cursor-mechanics.md",
+    "docs/engineering/cxx-api.md",
+    "docs/engineering/debugging-methodology.md",
+    "docs/engineering/libmdbx-invariants.md",
+    "docs/engineering/module-interfaces.md",
+    "docs/engineering/module-lock-matrix.md",
+    "docs/engineering/probe-bus.md",
+    "docs/engineering/roadmap.md",
+    "docs/engineering/structure-review.md",
+    "docs/engineering/subsystem-map.md",
+    "docs/engineering/systemtap-reference.md",
+    "docs/engineering/test-durability-strategy.md",
+    "docs/engineering/test-scenarios.md",
+    "docs/engineering/testing-codex.md",
+    "docs/engineering/testing-infra-v3.md",
+    "docs/engineering/verification-state.md",
+    "docs/engineering/workflows.md",
+    "skills/cpp/modern-cpp-en/SKILL.md",
+    "skills/refactor/SKILL.md",
+    "skills/refactor/references/catalog-api.md",
+    "skills/refactor/references/catalog-architecture.md",
+    "skills/refactor/references/catalog-organizing.md",
+    "skills/refactor/references/catalog-simplifying.md",
+    "skills/refactor/references/process.md",
+    "skills/refactor/references/smells.md",
+    "skills/superpowers/brainstorming/SKILL.md",
+    "skills/superpowers/executing-plans/SKILL.md",
+    "skills/superpowers/requesting-code-review/SKILL.md",
+    "skills/superpowers/systematic-debugging/SKILL.md",
+    "skills/superpowers/test-driven-development/SKILL.md",
+    "skills/superpowers/verification-before-completion/SKILL.md",
+    "skills/superpowers/writing-plans/SKILL.md",
+    "skynet/MCP-shared-graph-memory/docs/CODEGRAPH.md",
+    "skynet/MCP-shared-graph-memory/mcp/store.py",
+    "src/cursor-mut.c",
+    "src/cursor-seek.c",
+    "tests/CMakeLists.txt",
+    "tests/ut/cursor/cut-txn-error-probes.c++",
+    "tests/ut/cursor/delete_after_tail.c++",
+    "tests/ut/cursor/delete_range_contracts.c++",
+    "tests/ut/issues/issue_gh0154.c++",
+    "tests/ut/issues/issue_gh0173.c++",
+    "tests/ut/issues/issue_gh0687.c++",
+))
+
+# сгенерированные экспорты хранилища: файл перезаписывается экспортом,
+# ссылки в нём не мигрируют — исключены навсегда, тестом-инвариантом
+# не проверяются
+GENERATED_SECTION_REF = frozenset((
     "skynet/knowledge-map.md",
     "skynet/knowledge-records.yaml",
 ))
@@ -149,19 +313,64 @@ def family_of(filename: str) -> str:
     return ""
 
 
-def iter_source_files(roots: list, excludes: list):
-    """Отсортированный обход roots: абсолютные пути сканируемых файлов.
+def _tracked_files(root: str):
+    """Множество отслеживаемых git файлов корня (абсолютные пути) — выдача
+    `git ls-files`; None, если git недоступен, завершился ошибкой или корень
+    вне репозитория (обход без фильтра, как до ограничения отслеживаемым).
+    Индекс = отслеживаемое + staged. Подмодуль — одна запись выдачи, его
+    исходники фильтром отсекаются (см. docstring модуля). Вне репозитория
+    отказ молчалив; ошибка git или таймаут — одна строка на stderr."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", root, "ls-files", "-z"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True,
+            timeout=GIT_LS_FILES_TIMEOUT,
+            env={**os.environ, "LC_ALL": "C"})
+    except subprocess.TimeoutExpired:
+        sys.stderr.write("git ls-files не завершился за %d с — обход без "
+                         "фильтра отслеживаемого: %s\n"
+                         % (GIT_LS_FILES_TIMEOUT, root))
+        return None
+    except subprocess.SubprocessError as e:
+        # корень вне репозитория — обычный случай, молча; ошибка git — строка
+        if isinstance(e, subprocess.CalledProcessError) and not (
+                e.stderr and b"not a git repository" in e.stderr):
+            code = e.returncode
+            sys.stderr.write("git ls-files завершился с ошибкой (%s) — обход "
+                             "без фильтра отслеживаемого: %s\n" % (code, root))
+        return None
+    except OSError:
+        return None
+    tracked = set()
+    for rel in proc.stdout.split(b"\0"):
+        if rel:
+            tracked.add(os.path.abspath(os.path.join(root, os.fsdecode(rel))))
+    return tracked
 
-    Пропускаются каталоги с именем из DEFAULT_EXCLUDES и с именем на "@",
-    и всё, что лежит в excludes (абсолютные пути).
-    """
+
+def _excluded_by(excludes: list):
+    """Предикат «путь лежит под одним из исключений» (абсолютные пути);
+    один механизм для обхода исходников и обхода документов."""
     skip = {os.path.abspath(x) for x in excludes}
 
     def excluded(path: str) -> bool:
         ap = os.path.abspath(path)
         return any(ap == e or ap.startswith(e + os.sep) for e in skip)
 
+    return excluded
+
+
+def iter_source_files(roots: list, excludes: list):
+    """Отсортированный обход roots: абсолютные пути сканируемых файлов.
+
+    Пропускаются каталоги с именем из DEFAULT_EXCLUDES и с именем на "@",
+    и всё, что лежит в excludes (абсолютные пути). Внутри репозитория обход
+    ограничен выдачей `git ls-files` корня (_tracked_files): неотслеживаемое
+    не сканируется; вне репозитория или при недоступном git — полный проход.
+    """
+    excluded = _excluded_by(excludes)
     for root in sorted(roots):
+        tracked = _tracked_files(root)
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = sorted(
                 d for d in dirnames
@@ -170,6 +379,12 @@ def iter_source_files(roots: list, excludes: list):
             for fname in sorted(filenames):
                 if family_of(fname):
                     fpath = os.path.abspath(os.path.join(dirpath, fname))
+                    # только обычные файлы: символическая ссылка читается
+                    # по цели и дублирует чужие теги/ошибки
+                    if os.path.islink(fpath) or not os.path.isfile(fpath):
+                        continue
+                    if tracked is not None and fpath not in tracked:
+                        continue
                     if not excluded(fpath):
                         yield fpath
 
@@ -331,8 +546,43 @@ def _line_ref_errors(rel: str, pairs: list) -> list:
         return []
     return [_err(rel, i, "E_LINE_REF",
                  "ссылка на номер строки — назовите место якорем или "
-                 "именем (AGENTS.md §8.7)")
+                 "именем (AGENTS.md, `@anchor:agents-md-interrelations`)")
             for i, text in pairs if _is_line_ref(text)]
+
+
+def _is_section_ref(text: str, guideline_only: bool = False) -> bool:
+    """Строка содержит ссылку «документ.md §N». Грамматика одна для всех
+    форм и перечислена в докстринге модуля (ведущее `./`, кавычка и
+    пунктуация до знака, точечное число с диапазоном и списком); правого
+    гарда нет: точечная группа жадная, `§8.3` — одно совпадение 8.3, точка
+    предложения не съедается. С guideline_only — только ссылки на два
+    руководства (AGENTS.md, tests/AGENTS.md)."""
+    for m in _SECTION_REF_RE.finditer(text):
+        path = m.group("path")
+        if re.search(r"/\d+(?:\.\d+)+/", path):
+            continue
+        if guideline_only and not (
+                path.endswith(tuple("/" + g for g in GUIDELINE_FILES))
+                or path in GUIDELINE_FILES):
+            continue
+        return True
+    return False
+
+
+def _section_ref_errors(rel: str, pairs: list) -> list:
+    """Ошибки E_SECTION_REF по парам (номер строки, текст). Файл из
+    EXCLUDE_SECTION_REF освобождён только от ссылок на другие документы:
+    новая ссылка на руководство проверяется и в нём. Сгенерированные
+    экспорты GENERATED_SECTION_REF не проверяются вовсе (список только
+    сокращается; инвариант записей — тест)."""
+    if rel in GENERATED_SECTION_REF:
+        return []
+    guideline_only = rel in EXCLUDE_SECTION_REF
+    return [_err(rel, i, "E_SECTION_REF",
+                 "ссылка на раздел по номеру — назовите место якорем или "
+                 "именем (AGENTS.md, `@anchor:agents-md-interrelations`)")
+            for i, text in pairs
+            if _is_section_ref(text, guideline_only)]
 
 
 def _scan_c(lines: list, rel: str, doxy_open: list) -> tuple:
@@ -379,7 +629,9 @@ def _scan_c(lines: list, rel: str, doxy_open: list) -> tuple:
 def _scan_hash(lines: list, rel: str) -> tuple:
     anchors, errors = [], []
     for i, raw in enumerate(lines, 1):
-        s = raw.strip()
+        # ссылки-код-спаны убираются до распознавания тега, как в C: комментарий
+        # несёт ссылки, и только маркер вне код-спана — кандидат в теги
+        s = _REF_RE.sub("", raw.strip())
         if "@anchor:" not in s or not s.startswith("#"):
             continue
         m = _HASH_TAG_RE.match(s)
@@ -388,6 +640,122 @@ def _scan_hash(lines: list, rel: str) -> tuple:
                                "тег не по форме hash-комментария"))
             continue
         _accept(anchors, errors, rel, lines, i, m.group(1), ("#",))
+    return anchors, errors
+
+
+def _scan_md(lines: list, rel: str) -> tuple:
+    """Теги документов: HTML-комментарий на отдельной строке, слаг и место
+    — по общему правилу _accept (следующая строка); строка-место не может
+    начинаться с opener'а HTML-комментария. Каждый код-спан строки убирается
+    до распознавания тега, не только спан ссылки: пример формы в кавычках —
+    не тег. Блоки кода тегов не несут: ограждённый блок открывает строка на
+    три и более backtick/tilde с отступом до трёх пробелов — кроме
+    backtick-ограды с backtick'ом в info-строке, которая ограды не
+    открывает; закрывает блок первая ограда того же знака той же или
+    большей длины, после которой ничего нет, с отступом до трёх пробелов;
+    строка с отступом от четырёх пробелов или с табуляцией в отступе — код.
+    Ограда принадлежит своему контейнеру — глубине цитаты (числу маркеров
+    цепочки, снятой после отступа до трёх пробелов): глубина меньше
+    открывшей кончает цитату и снимает ограду, больше — содержимое, равная
+    судится по телу строки; в ограде верхнего уровня строка-цитата —
+    содержимое. Ограда открывается и за маркером элемента списка
+    (неупорядоченным и упорядоченным); закрывающая ищется с отступом
+    содержимого этого элемента, и кончается там, где кончается элемент, —
+    на строке с отступом меньше содержимого элемента. Тег узнаётся по
+    сырой строке: тег-форма в блок-цитате — E_FORM.
+    Строка с HTML-комментарием и маркером тега, не по форме тега (цитата,
+    хвост, разбитая форма), — ошибка E_FORM, не молчаливый пропуск."""
+    anchors, errors = [], []
+    fence = ""
+    fence_depth = 0   # глубина цитаты-контейнера ограды (число маркеров)
+    fence_pad = 0     # отступ содержимого элемента списка с оградой
+    for i, raw in enumerate(lines, 1):
+        # ограды ищутся за снятой цепочкой маркеров блок-цитаты: ограда в
+        # цитате — код, тег в ней не собирается и формой не считается; тег
+        # узнаётся по сырой строке — тег в блок-цитате остаётся E_FORM.
+        # Контейнер ограды — глубина цепочки (число маркеров), не её длина:
+        # цепочка ищется только после отступа до трёх пробелов — строка с
+        # отступом в четыре или с табуляцией — код, не цитата
+        lead = re.match(r"[ ]{0,3}", raw).end()
+        rest_lead = raw[lead:]
+        quote = re.match(r"(?:>[ \t]*)*", rest_lead)
+        if quote.end() == 0:
+            # цепочки нет — строка судится целиком, отступ не трогается
+            body = raw
+            depth = 0
+        else:
+            depth = rest_lead[:quote.end()].count(">")
+            body = rest_lead[quote.end():]
+        if fence:
+            if depth < fence_depth:
+                # цитата открывшей глубины кончилась: ограда принадлежала
+                # ей — снять и судить эту строку заново
+                fence = ""
+            elif depth > fence_depth:
+                # более глубокая цепочка — содержимое: закрывающей не
+                # считается, ограду не кончает (и в ограде верхнего
+                # уровня строка-цитата — содержимое)
+                continue
+            else:
+                # та же глубина — закрывающая ограда: тот же знак, не короче
+                # открывающей, и ничего после неё; отступ содержимого
+                # элемента списка с оградой снимается перед проверкой.
+                # Ограда элемента списка кончается там, где кончается его
+                # элемент: непустая строка с отступом меньше содержимого
+                # элемента снимает ограду — и судится заново (пустая —
+                # содержимое блока)
+                pad = len(body) - len(body.lstrip(" "))
+                within = body[min(pad, fence_pad):] if fence_pad else body
+                stripped = within.strip()
+                rest = within.lstrip(" ")
+                closer_indent = len(within) - len(rest)
+                if (closer_indent < 4 and rest[:1] != "\t"
+                        and stripped[:1] == fence[:1]
+                        and stripped == stripped[:1] * len(stripped)
+                        and len(stripped) >= len(fence)):
+                    fence = ""
+                    continue
+                if fence_pad and stripped and pad < fence_pad:
+                    # строка выскальзывает из элемента: ограда кончилась —
+                    # судить эту строку заново
+                    fence = ""
+                else:
+                    continue
+        # ограда открывается с отступом до трёх пробелов — и за маркером
+        # элемента списка (неупорядоченным и упорядоченным); строка кода —
+        # с отступом от четырёх пробелов или с табуляцией в отступе
+        # (табуляция — четыре, после одного-трёх пробелов тоже)
+        rest = body.lstrip(" ")
+        indent = len(body) - len(rest)
+        if rest[:1] == "\t" or indent >= 4:
+            continue
+        stripped = body.strip()
+        item = re.match(r"(?:[-*+]|\d{1,9}[.)])[ \t]+", stripped)
+        candidate = stripped[item.end():] if item else stripped
+        opening = re.match(r"(`{3,}|~{3,})(.*)$", candidate)
+        # info-строка с backtick'ом не открывает backtick-ограду (CommonMark);
+        # tilde-ограде backtick в info не мешает
+        if (opening is not None
+                and not (opening.group(1)[0] == "`"
+                         and "`" in opening.group(2))):
+            fence = opening.group(1)
+            fence_depth = depth
+            fence_pad = (indent + item.end()) if item else 0
+            continue
+        # код-спаны убираются целиком из сырой строки: пример формы в
+        # кавычках — не тег; тег в блок-цитате — E_FORM
+        s = re.sub(r"`[^`]*`", "", raw.strip())
+        if "@anchor:" not in s or "<!--" not in s:
+            continue
+        m = _MD_TAG_RE.match(s)
+        if m is None:
+            # знак внутри HTML-комментария не по форме тега (цитата в
+            # блоке-цитате, хвост, разбитая форма) — ошибка, не молчаливый
+            # пропуск
+            errors.append(_err(rel, i, "E_FORM",
+                               "тег не по форме HTML-комментария"))
+            continue
+        _accept(anchors, errors, rel, lines, i, m.group(1), ("<!--",))
     return anchors, errors
 
 
@@ -414,6 +782,19 @@ def scan_file(path: str, rel: str, comment_segments: list = None) -> tuple:
     return anchors, errors
 
 
+def _collect(anchors: list, errors: list, file_anchors: list,
+             first: dict) -> None:
+    """Дедуп слагов: первый входит в first и anchors, повтор — E_DUP."""
+    for a in file_anchors:
+        seen = first.get(a["slug"])
+        if seen is not None:
+            errors.append(_err(a["file"], a["line"], "E_DUP",
+                               "слаг занят: %s:%d" % seen))
+        else:
+            first[a["slug"]] = (a["file"], a["line"])
+            anchors.append(a)
+
+
 def scan(roots: list, excludes: list, root: str,
          comment_segments: list = None) -> tuple:
     """Обход roots → (anchors, errors); E_DUP у повторных слагов (дубликат
@@ -424,38 +805,78 @@ def scan(roots: list, excludes: list, root: str,
         rel = os.path.relpath(fpath, root).replace(os.sep, "/")
         file_anchors, file_errors = scan_file(fpath, rel, comment_segments)
         errors.extend(file_errors)
-        for a in file_anchors:
-            seen = first.get(a["slug"])
-            if seen is not None:
-                errors.append(_err(a["file"], a["line"], "E_DUP",
-                                   "слаг занят: %s:%d" % seen))
-            else:
-                first[a["slug"]] = (a["file"], a["line"])
-                anchors.append(a)
+        _collect(anchors, errors, file_anchors, first)
     anchors.sort(key=lambda x: (x["file"], x["line"]))
     return anchors, errors
 
 
+def scan_documents(doc_roots: list, root: str,
+                   excludes: list = None) -> tuple:
+    """Обход документов (каждый запуск, не только `--check`) → (anchors,
+    errors): теги `<!-- @anchor: slug -->` из _scan_md; E_DUP у повторных
+    слагов внутри документов. `--exclude` действует и здесь — путь,
+    попавший в него, тегов не несёт. Проверка ссылок здесь не выполняется —
+    она остаётся при `--check` (check_references)."""
+    excluded = _excluded_by(excludes or [])
+    anchors, errors = [], []
+    first: dict = {}
+    for doc_root in doc_roots:
+        for fpath in _iter_doc_files(doc_root):
+            if excluded(fpath):
+                continue
+            rel = os.path.relpath(fpath, root).replace(os.sep, "/")
+            lines = _read_lines(fpath, rel, errors)
+            if lines is None:
+                continue
+            file_anchors, file_errors = _scan_md(lines, rel)
+            errors.extend(file_errors)
+            _collect(anchors, errors, file_anchors, first)
+    return anchors, errors
+
+
 def _iter_doc_files(root: str):
-    """Все *.md под корнем документов (корень может быть файлом)."""
+    """Все *.md под корнем документов (корень может быть файлом).
+
+    Асимметрия с iter_source_files: каталоги DEFAULT_EXCLUDES и на "@"
+    отсекаются, а `--exclude` здесь не применяется — этот обход служит
+    корням `--check`, чьи пути заданы явно (к обходу тегов, scan_documents,
+    исключения применяются отдельно). Как обход тегов, ограничен выдачей
+    `git ls-files`; корень-файл — путь задан явно, без фильтра.
+    """
     if os.path.isfile(root):
         if root.endswith(".md"):
             yield os.path.abspath(root)
         return
+    tracked = _tracked_files(root)
+    seen_real = set()
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames
                              if d not in DEFAULT_EXCLUDES
                              and not d.startswith("@"))
         for fname in sorted(filenames):
             if fname.endswith(".md"):
-                yield os.path.abspath(os.path.join(dirpath, fname))
+                fpath = os.path.abspath(os.path.join(dirpath, fname))
+                # только обычные файлы (символическая ссылка GIGACODE.md
+                # ведёт в AGENTS.md: чтение задвоило бы каждый тег) и каждый
+                # физический файл один раз — по реальному пути
+                if os.path.islink(fpath) or not os.path.isfile(fpath):
+                    continue
+                real = os.path.realpath(fpath)
+                if real in seen_real:
+                    continue
+                seen_real.add(real)
+                if tracked is not None and fpath not in tracked:
+                    continue
+                yield fpath
 
 
 def check_references(doc_roots: list, slugs: set, root: str,
-                     line_ref_out: list = None) -> tuple:
+                     line_ref_out: list = None,
+                     section_ref_out: list = None) -> tuple:
     """Ссылки в документах (*.md под корнями; корень может быть файлом):
     (errors, число проверенных ссылок). Путь в ошибке — относительно root.
-    Ссылки «файл:строка» накапливаются в line_ref_out (если передан)."""
+    Ссылки «файл:строка» и «документ.md §N» накапливаются в line_ref_out и
+    section_ref_out (если переданы)."""
     errors, checked = [], 0
     for doc_root in doc_roots:
         for fpath in _iter_doc_files(doc_root):
@@ -471,11 +892,14 @@ def check_references(doc_roots: list, slugs: set, root: str,
             checked += file_checked
             if line_ref_out is not None:
                 line_ref_out.extend(_line_ref_errors(rel, pairs))
+            if section_ref_out is not None:
+                section_ref_out.extend(_section_ref_errors(rel, pairs))
     return errors, checked
 
 
 def check_comment_references(file_segments: list, slugs: set,
-                             line_ref_out: list = None) -> tuple:
+                             line_ref_out: list = None,
+                             section_ref_out: list = None) -> tuple:
     """Ссылки в комментариях исходников из сегментов, собранных scan()
     (один лексинг на файл): (errors, число проверенных ссылок)."""
     errors, checked = [], 0
@@ -485,10 +909,18 @@ def check_comment_references(file_segments: list, slugs: set,
         checked += file_checked
         if line_ref_out is not None:
             line_ref_out.extend(_line_ref_errors(rel, pairs))
+        if section_ref_out is not None:
+            section_ref_out.extend(_section_ref_errors(rel, pairs))
     return errors, checked
 
 
 def main(argv=None) -> int:
+    # вывод (кириллица, тире, §) в поток с локальной кодовой страницей —
+    # redirect stdout на Windows — падает UnicodeEncodeError: вывод всегда
+    # UTF-8; поток без reconfigure (подмена в тестах) остаётся как есть
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(
         description="Сбор явных якорей кода (Explicit Code Anchors)")
     ap.add_argument("--root", default=REPO_ROOT,
@@ -497,7 +929,9 @@ def main(argv=None) -> int:
                     help="корень источников для тегов (повторяемый; "
                          "по умолчанию — сам --root)")
     ap.add_argument("--exclude", action="append", default=[], metavar="REL",
-                    help="пропускаемый путь относительно --root (повторяемый)")
+                    help="пропускаемый путь относительно --root (повторяемый; "
+                         "действует на обход тегов — исходники и документы; "
+                         "корни --check не исключаются)")
     ap.add_argument("--out",
                     default=os.path.join(TOOLS_DIR, "artifacts",
                                          "anchors.json"))
@@ -527,19 +961,29 @@ def main(argv=None) -> int:
     excludes = [os.path.join(args.root, e) for e in args.exclude]
     comment_segments = [] if args.check else None
     line_ref_out = [] if args.check else None
+    section_ref_out = [] if args.check else None
     anchors, errors = scan(roots, excludes, args.root, comment_segments)
+    # теги документов собираются каждым запуском: реестр полон и без
+    # --check, --replace обычного запуска не вычищает якоря документов;
+    # E_DUP — по объединению исходников и документов
+    md_anchors, md_errors = scan_documents(roots, args.root, excludes)
+    errors.extend(md_errors)
+    first = {a["slug"]: (a["file"], a["line"]) for a in anchors}
+    _collect(anchors, errors, md_anchors, first)
+    anchors.sort(key=lambda x: (x["file"], x["line"]))
     references = 0
     if args.check:
         slugs = {a["slug"] for a in anchors}
         ref_errors, references = check_references(
-            args.check, slugs, args.root, line_ref_out)
+            args.check, slugs, args.root, line_ref_out, section_ref_out)
         errors.extend(ref_errors)
         cmt_errors, cmt_refs = check_comment_references(
-            comment_segments, slugs, line_ref_out)
+            comment_segments, slugs, line_ref_out, section_ref_out)
         errors.extend(cmt_errors)
         references += cmt_refs
-        # E_LINE_REF печатаются после ошибок E_REF_*
+        # E_LINE_REF и E_SECTION_REF печатаются после ошибок E_REF_*
         errors.extend(line_ref_out)
+        errors.extend(section_ref_out)
     if not args.quiet:
         for a in anchors:
             print("%s:%d: anchor: %s" % (a["file"], a["line"], a["slug"]))

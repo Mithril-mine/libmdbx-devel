@@ -74,7 +74,7 @@ struct text_row {
 };
 
 /* A slice referring to the string: the string must outlive every call the slice is passed to
- * (tests/AGENTS.md §11, "Needle and fixture buffers are caller-owned storage"). */
+ * (tests/AGENTS.md, `@anchor:tests-agents-md-word-width`, "Needle and fixture buffers are caller-owned storage"). */
 mdbx::slice as_slice(const std::string &s) { return mdbx::slice(s); }
 
 std::string text_of(const mdbx::slice &v) { return std::string(v.char_ptr(), v.length()); }

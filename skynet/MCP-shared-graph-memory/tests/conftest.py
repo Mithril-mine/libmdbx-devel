@@ -6,6 +6,31 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+
+try:
+    import scan_anchors as sa
+except ImportError:
+    sa = None  # окружение без tools/: патчить нечего
+
+
+@pytest.fixture(autouse=True)
+def _no_git_walk(request, monkeypatch):
+    """The scanner's git-restricted walk is off in the tests by default.
+
+    A pytest temporary root inside a work tree (`--basetemp`, `TMPDIR`, an
+    exported `GIT_DIR`) makes `git ls-files` list the repository's tracked
+    files, none of which are the temporary ones: the tests that scan
+    `tmp_path` would see nothing. A test that verifies the walk itself opts
+    in with the `git_walk` marker. The tools path and the import happen
+    once at the module level; the fixture only patches.
+    """
+    if request.node.get_closest_marker("git_walk"):
+        return
+    if sa is None:
+        return
+    monkeypatch.setattr(sa, "_tracked_files", lambda root: None)
 
 
 def _harden_glibc_heap() -> None:

@@ -7,7 +7,9 @@ description: Profile for reviewing libmdbx changes — C-core, C++ API and archi
 
 > Обязательный контекст: [`docs/engineering/libmdbx-invariants.md`](../../../docs/engineering/libmdbx-invariants.md),
 > [`docs/engineering/module-lock-matrix.md`](../../../docs/engineering/module-lock-matrix.md),
-> [AGENTS.md](../../../AGENTS.md) §8.7 (взаимосвязи: перечислить — соблюсти — записать).
+> [AGENTS.md](../../../AGENTS.md),
+> `@anchor:agents-md-interrelations` (взаимосвязи: перечислить — соблюсти —
+> записать).
 
 ## Область
 
@@ -17,14 +19,17 @@ description: Profile for reviewing libmdbx changes — C-core, C++ API and archi
 Проверяет 6 инвариантов, module-lock матрицу, ABI-стабильность,
 amalgamation constraint, cursor tracking, get-cached (7 статусов), WAF.
 
-В любом ревью — взаимосвязи изменения (AGENTS.md §8.7): построить своё
+В любом ревью — взаимосвязи изменения
+(AGENTS.md, `@anchor:agents-md-interrelations`): построить своё
 перечисление по таблице видов и сравнить с перечислением в теле PR — расхождение
 есть замечание; каждая затронутая формулировка контракта обновлена во всех
 местах, где она была сказана; обнаруженная автором связь или алгоритм записаны
 на трёх уровнях и ссылаются на доказательство. Место внутри функции,
 названное номером строки в новом или изменённом тексте, — замечание: его
-называют якорем (AGENTS.md §8.7); новая ссылка на номер строки —
-замечание, гейт отвечает E_LINE_REF.
+называют якорем (AGENTS.md,
+`@anchor:agents-md-interrelations`); новая ссылка на номер
+строки или на раздел документа по номеру — замечание: гейт отвечает E_LINE_REF
+или E_SECTION_REF.
 
 ## Task Protocols
 

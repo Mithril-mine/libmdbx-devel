@@ -154,8 +154,9 @@ targets), update the corresponding document. Keep the top-level map and the `src
 classification in [`structure.md`](structure.md) in sync with the actual tree.
 
 Each mandatory-context document also lists its *known gaps*
-([AGENTS.md](../../AGENTS.md) §10): a gap is closed by the work that met
-it (§8.7) and by the background round
+([AGENTS.md](../../AGENTS.md), `@anchor:agents-md-doc-map`): a gap is closed
+by the work that met it (AGENTS.md, `@anchor:agents-md-interrelations`) and
+by the background round
 ([skynet/AGENTS-swarm.md](../../skynet/AGENTS-swarm.md),
 "The background round"), which follows the `documentation` profile
 ([skills/profiles/documentation/SKILL.md](../../skills/profiles/documentation/SKILL.md)).
