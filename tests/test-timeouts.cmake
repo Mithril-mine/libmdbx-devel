@@ -154,6 +154,7 @@ set(MDBX_TEST_TIMEOUTS
   "load-purge-multitable-gh0485=30"
   "lock-events=60"
   "locking2001-recovery-gh0201=30"
+  "log-file-selftest=30"
   "lookup-scan-results-gh0098=30"
   "maindb-ordinal=30"
   "managed-dtor-lifetime-gh0060=30"

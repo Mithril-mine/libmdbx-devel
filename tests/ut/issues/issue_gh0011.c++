@@ -23,6 +23,7 @@
 #include <exception>
 #include <gtest/gtest.h>
 
+#include "../../support/engine-log-file.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -64,6 +65,9 @@ static void nest(mdbx::txn &parent, int depth, char *vbuf) {
 TEST(txn_lifecycle_stress_gh0011, all) {
   const env_files_guard guard({"issue11"});
   MDBX_TST_TIMEOUT_SKIP();
+  /* the engine's spill records go to the unit's log file, not to the
+   * captured stderr (tests/AGENTS.md §4) */
+  unit_engine_logger engine_record("txn-lifecycle-stress-gh0011.log");
   const mdbx::path testdb = "issue11";
   mdbx::env::remove(testdb);
   size_t seed = size_t(std::chrono::high_resolution_clock::now().time_since_epoch().count());

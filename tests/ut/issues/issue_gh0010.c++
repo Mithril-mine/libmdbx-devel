@@ -19,6 +19,7 @@
 #include <cstring>
 #include <gtest/gtest.h>
 
+#include "../../support/engine-log-file.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -28,6 +29,9 @@ namespace {
 TEST(nested_spill_abort_gh0010, all) {
   const env_files_guard guard({"issue10"});
   MDBX_TST_TIMEOUT_SKIP();
+  /* the engine's spill records go to the unit's log file, not to the
+   * captured stderr (tests/AGENTS.md §4) */
+  unit_engine_logger engine_record("nested-spill-abort-gh0010.log");
   const mdbx::path testdb = "issue10";
   mdbx::env::remove(testdb);
   mdbx::env_managed::create_parameters cp;
@@ -39,7 +43,8 @@ TEST(nested_spill_abort_gh0010, all) {
   op.max_maps = 42;
   mdbx::env_managed env(testdb, cp, op);
 
-  env.set_extra_option(mdbx::env::extra_runtime_option::dp_limit, 128) /* must be >= CURSOR_STACK_SIZE*4 */;
+  env.set_extra_option(mdbx::env::extra_runtime_option::dp_limit, 128) /* must be >= CURSOR_STACK_SIZE*4 */
+      ;
   auto t = env.start_write();
   auto d = t.create_map("dbi");
 

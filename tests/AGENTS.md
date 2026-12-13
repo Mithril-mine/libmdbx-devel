@@ -21,6 +21,8 @@
   cells is decided on; the plain-C units (the probes) keep running.
 - `tests/support/log-file.h++` — the `unit_log_file` RAII owner of a unit's
   per-operation log file (§4, "Per-operation logging goes to a file");
+- `tests/support/engine-log-file.h++` — the `unit_engine_logger` RAII owner of
+  the unit's engine-record file (§4, "Per-operation logging goes to a file").
 - `tests/support/env-guard.h++` — the `env_files_guard` RAII helper (see the
   "Test hygiene & cleanup" section below).
 - `tests/support/sigpipe-guard.h++` — the `sigpipe_guard` RAII helper of a test
@@ -217,20 +219,27 @@ Therefore:
   flush syscalls, and a single such write costs milliseconds on some runner
   VMs); stdout carries only the digest summary lines. Reference
   implementation: `tests/support/log-file.h++` (the `unit_log_file` owner)
-  used by `tests/ut/cursor/mechanics-measure.c++`.
+  used by `tests/ut/cursor/mechanics-measure.c++`; the engine's own records
+  (the spill and slowpath NOTICE lines) route through
+  `tests/support/engine-log-file.h++` (the `unit_engine_logger` owner, a
+  global logger installed with the DONTCHANGE sentinels) used by the
+  spill-heavy units.
 - **The log file is part of the evidence**: it survives the run (no removal
   on exit) and the harness collects `tests/**/*.log` into the `cell-failure`
   artifact, so a red cell carries its records (`.github/workflows/ci-run.yml`).
   This is a deliberate exception to the nothing-left-behind rule above: it
-  is a log, not a database file — `hygiene-scan` does not flag it, and a
-  unit must still not let it grow unbounded across its own repeated runs
-  (open with `"w"`, not `"a"`; a hard kill loses the buffered tail, up to
-  the `setvbuf` size). The record assumes a single writer per unit - name
-  the file after the unit, and do not run a whole-binary writer and a
-  per-unit writer of the same unit concurrently. **A unit that cannot
-  write its record fails the test**: the owner latches the first failure
-  and reports it once, and the unit asserts the owner's state at the phase
-  end (`unit_log_file::operator bool`).
+  is a log, not a database file — `hygiene-scan` does not flag it. The
+  first open of a path in the process truncates the stale record of a
+  previous run and the rest of the process's writers append, so the record
+  stays bounded by the run (a `--gtest_repeat` iteration appends to the
+  same run's file); a hard kill loses the buffered tail, up to the
+  `setvbuf` size. The record assumes a single writer per unit - name the
+  file after the unit, and do not run a whole-binary writer and a per-unit
+  writer of the same unit concurrently. **A unit that cannot write its
+  record fails the test**: the owners latch the first failure, report it
+  once, and their destructors fail the TEST - phase-less units included;
+  assert the owner's state where the phase end is not enough
+  (`unit_log_file::operator bool`, `unit_engine_logger::operator bool`).
 - A trace that is only for interactive use (not part of the measured
   contract) is additionally gated behind an environment switch, silent by
   default: `MDBX_REVERSE_VERBOSE` of `tests/ut/txn/reverse_insertions.c++`.
@@ -752,7 +761,9 @@ it is extended and refactored as part of that work, not postponed.
   exit.
 - **Per-operation logging** ([tests/support/log-file.h++](support/log-file.h++)):
   `unit_log_file` - the buffered per-unit record file of the §4 rule (lazy
-  open, loud one-shot failure reports, no stdout substitution).
+  open, loud one-shot failure reports, no stdout substitution);
+  `unit_engine_logger` (engine-log-file.h++) - the global engine logger
+  routed into that file.
 - **Runtime budget and timeouts** ([tests/support/timeout-skip.h++](support/timeout-skip.h++),
   [tests/ut/test-env.h++](ut/test-env.h++)):
   `MDBX_TST_TIMEOUT_SKIP()` (or the explicit
