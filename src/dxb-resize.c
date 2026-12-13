@@ -163,8 +163,7 @@ static int dxb_alias_reattach_after_remap(MDBX_env *env, dxb_alias_remap_t *st) 
   /* the view is restored PLAIN at the same address: the detach has already freed the guard
    * flanks together with the view (each range is released exactly once), so the environment
    * continues unguarded - the next detach/destroy unmaps the view alone. This includes the
-   * refused-raise path, where the remap was refused after the detach (the probe's refusal
-   * precedes only the mapping's own un-map). */
+   * vetoed-raise path, where the detach proved unnecessary (the refusal came before the unmap). */
   void *base = nullptr;
   int rc = osal_alias_map(&env->dxb_mmap, env->meta_rw.length, st->base, &base);
   if (unlikely(rc != MDBX_SUCCESS)) {
@@ -217,12 +216,14 @@ MDBX_MAYBE_UNUSED static int dxb_alias_reattach_after_remap(MDBX_env *env, dxb_a
 #endif /* Windows */
 
 /* Resizes the datafile mapping per the request. A grow within the current limit extends in place
- * (NtExtendSection on Windows) and never moves anything. A grow of the limit re-creates the
- * mapping, which may move the base when the move is permitted. The read-write meta alias is
- * detached before and reattached after the un-map/remap at the same address (the meta-rw-alias
- * lemma of docs/engineering/libmdbx-invariants.md); on POSIX, where the alias is an independent
- * VMA that never moves with the base, a moved base triggers the re-placement of the alias below
- * the new base (meta_rw_alias_relocate_after_move()). */
+ * (NtExtendSection on Windows) and never moves anything. A grow of the limit re-creates the mapping
+ * and RELOCATES its base when the move is permitted and no live transaction of this process holds
+ * pointers into the mapping (the reader-slot scan and the NOSTICKYTHREADS case below), refusing
+ * MDBX_UNABLE_EXTEND_MAPSIZE otherwise. The read-write meta alias is detached before and reattached
+ * after the un-map/remap at the same address (the meta-rw-alias lemma of
+ * docs/engineering/libmdbx-invariants.md); on POSIX, where the alias is an independent VMA that
+ * never moves with the base, a moved base instead triggers the relocation of the alias below the
+ * new base, for the old address would cap every further raise (see meta_rw_alias_relocate_after_move()). */
 __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t size_pgno, pgno_t limit_pgno,
                       unsigned mresize_flags) {
   /* the request as passed by the caller, before the platform-specific
@@ -324,11 +325,51 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
   if (limit_bytes == env->dxb_mmap.limit && size_bytes == env->dxb_mmap.current && size_bytes == env->dxb_mmap.filesize)
     goto bailout;
 
+  /* Under MDBX_NOSTICKYTHREADS any thread of this process may work with the database and none of
+   * them can be frozen or vetted, so a base move is refused on both platforms: osal_mresize()
+   * takes its probe/refusal arms without the move and relocates nothing. The strip only needs to
+   * sit above the first consumer of mresize_flags - the Windows probe fallthrough and the POSIX
+   * mremap() flags both read it, while the Windows exclusive-lock takeover above is unaffected,
+   * for it decides by the requested flags. On POSIX the veto below additionally strips MAY_UNMAP
+   * for a raise, so no same-address un-map/remap of a larger extent runs under the flag there. */
+  if ((env->flags & MDBX_NOSTICKYTHREADS) != 0)
+    mresize_flags &= ~MDBX_MRESIZE_MAY_MOVE;
+
+#if IS_WINDOWS
   /* При использовании MDBX_NOSTICKYTHREADS с транзакциями могут работать любые
    * потоки и у нас нет информации о том, какие именно. Поэтому нет возможности
    * выполнить remap-действия требующие приостановки работающих с БД потоков. */
   if ((env->flags & MDBX_NOSTICKYTHREADS) == 0) {
-#if IS_WINDOWS
+    /* The Windows twin of the POSIX reader-scan veto (see the POSIX arm below): a base move
+     * invalidates every pointer of this process's live transactions — the suspension freezes their
+     * threads, but on resume the snapshots and cursor stacks point at the old mapping. So a raise
+     * with the move permission strips it when the caller's own write transaction holds the
+     * mapping, or when a reader slot of this process is live (the caller's own slot counts when
+     * its transaction is live, like in the POSIX scan); the same-address un-map/remap keeps all
+     * these pointers valid. The exclusive remap-lock held here bars slot binding/unbinding, for
+     * lck_rdt_lock() takes it shared first. */
+    if (remap_requested && limit_bytes != env->dxb_mmap.limit) {
+      if (env->txn)
+        /* the base address of the mapping can't be changed since
+         * the write transaction of the caller holds pointers into it */
+        mresize_flags &= ~MDBX_MRESIZE_MAY_MOVE;
+      else if (env->lck_mmap.lck) {
+        const reader_slot_t *const own = thread_rthc_get(env->me_txkey);
+        const size_t snap_nreaders = rdt_count(env, env->lck_mmap.lck);
+        for (size_t i = 0; i < snap_nreaders; ++i) {
+          if (env->lck_mmap.lck->rdt[i].pid.weak == (size_t)env->registered_livepid &&
+              (&env->lck_mmap.lck->rdt[i] != own ||
+               safe64_read(&env->lck_mmap.lck->rdt[i].txnid) < SAFE64_INVALID_THRESHOLD)) {
+            /* the base address of the mapping can't be changed since the other
+             * reader thread from this process may start reading at any time,
+             * or the reader of this thread holds a snapshot (a parked one too) */
+            mresize_flags &= ~MDBX_MRESIZE_MAY_MOVE;
+            break;
+          }
+        }
+      }
+    }
+
     /* A shrink is platform-specific: on POSIX the datafile is just truncated in place (ftruncate) with the
      * mapping kept at the same base address, but on Windows the OS kernel is unable to shrink a file while it
      * is mapped (a mapped section cannot be truncated), so there a shrink needs the un-map/remap, which must
@@ -370,47 +411,54 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
        * allowed only when it was requested */
       mresize_flags |= txn_unmap_allowed;
     }
-#else  /* Windows */
-    lck_t *const lck = env->lck_mmap.lck;
-    if (remap_requested && limit_bytes != env->dxb_mmap.limit) {
-      if (env->txn)
-        /* the base address of the mapping can't be changed since
-         * the write transaction of the caller holds pointers into it.
-         *
-         * NOTE: this veto is a temporary workaround treating the symptom;
-         * it must be removed during the refactoring per
-         * https://github.com/Mithril-mine/libmdbx-devel/issues/424, when
-         * dxb_resize() will check the base address change after resizing
-         * and adjust the cursor stacks (including the on-stack cursors)
-         * instead of prohibiting the move. */
-        mresize_flags &= ~(MDBX_MRESIZE_MAY_UNMAP | MDBX_MRESIZE_MAY_MOVE);
-      else if (lck) {
-        int err = lck_rdt_lock(env) /* lock readers table until remap done */;
-        if (unlikely(MDBX_IS_ERROR(err))) {
-          rc = err;
-          goto bailout;
-        }
-        should_unlock_rdt = true;
+  }
+#else  /* POSIX */
+  lck_t *const lck = env->lck_mmap.lck;
+  /* The base of the mapping can't be changed when a transaction or a reader of this process holds
+   * pointers into it, and under MDBX_NOSTICKYTHREADS no thread can be frozen or vetted at all -
+   * a raise then refuses instead of re-mapping (the MAP_FIXED leg of the same-address remap would
+   * map the larger extent over whatever occupies the room on the platforms without
+   * MAP_FIXED_NOREPLACE), while the in-place shrink and the same-base growth stay as they are. */
+  if (remap_requested && limit_bytes != env->dxb_mmap.limit) {
+    if ((env->flags & MDBX_NOSTICKYTHREADS) != 0)
+      mresize_flags &= ~(MDBX_MRESIZE_MAY_UNMAP | MDBX_MRESIZE_MAY_MOVE);
+    else if (env->txn)
+      /* the base address of the mapping can't be changed since
+       * the write transaction of the caller holds pointers into it.
+       *
+       * NOTE: this veto is a temporary workaround treating the symptom;
+       * it must be removed during the refactoring per
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/424, when
+       * dxb_resize() will check the base address change after resizing
+       * and adjust the cursor stacks (including the on-stack cursors)
+       * instead of prohibiting the move. */
+      mresize_flags &= ~(MDBX_MRESIZE_MAY_UNMAP | MDBX_MRESIZE_MAY_MOVE);
+    else if (lck) {
+      int err = lck_rdt_lock(env) /* lock readers table until remap done */;
+      if (unlikely(MDBX_IS_ERROR(err))) {
+        rc = err;
+        goto bailout;
+      }
+      should_unlock_rdt = true;
 
-        /* looking for readers from this process */
-        const reader_slot_t *const own = thread_rthc_get(env->me_txkey);
-        const size_t snap_nreaders = rdt_count(env, lck);
-        for (size_t i = 0; i < snap_nreaders; ++i) {
-          if (lck->rdt[i].pid.weak == (size_t)env->registered_livepid &&
-              (&lck->rdt[i] != own || safe64_read(&lck->rdt[i].txnid) < SAFE64_INVALID_THRESHOLD)) {
-            /* the base address of the mapping can't be changed since the other
-             * reader thread from this process may start reading at any time,
-             * or the reader of this thread holds a snapshot (a parked one too). */
-            lck_rdt_unlock(env);
-            should_unlock_rdt = false;
-            mresize_flags &= ~(MDBX_MRESIZE_MAY_UNMAP | MDBX_MRESIZE_MAY_MOVE);
-            break;
-          }
+      /* looking for readers from this process */
+      const reader_slot_t *const own = thread_rthc_get(env->me_txkey);
+      const size_t snap_nreaders = rdt_count(env, lck);
+      for (size_t i = 0; i < snap_nreaders; ++i) {
+        if (lck->rdt[i].pid.weak == (size_t)env->registered_livepid &&
+            (&lck->rdt[i] != own || safe64_read(&lck->rdt[i].txnid) < SAFE64_INVALID_THRESHOLD)) {
+          /* the base address of the mapping can't be changed since the other
+           * reader thread from this process may start reading at any time,
+           * or the reader of this thread holds a snapshot (a parked one too). */
+          lck_rdt_unlock(env);
+          should_unlock_rdt = false;
+          mresize_flags &= ~(MDBX_MRESIZE_MAY_UNMAP | MDBX_MRESIZE_MAY_MOVE);
+          break;
         }
       }
     }
-#endif /* ! Windows */
   }
+#endif /* ! Windows */
 
   const pgno_t aligned_munlock_pgno =
       (mresize_flags & (MDBX_MRESIZE_MAY_UNMAP | MDBX_MRESIZE_MAY_MOVE)) ? 0 : bytes2pgno(env, size_bytes);
@@ -469,8 +517,9 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
   /* Detach the alias when the resize MAY un-map and re-create the section (what
    * dxb_alias_remap_needed() decides). Everything that reaches the unmap holds the exclusive
    * remap-lock with the writer thread frozen or being the current thread, so no concurrent store
-   * can use the alias meanwhile. A raise refused by osal_mresize()'s probe before the mapping's
-   * un-map costs one needless detach/reattach here and the guard flanks - see the reattach below. */
+   * can use the alias meanwhile. A raise refused before the un-map (osal_mresize()'s probe, with
+   * the move stripped above) costs one needless detach/reattach here and the guard flanks - see
+   * the reattach below. */
   if (dxb_alias_remap_needed(env, mresize_flags, limit_bytes, size_bytes)) {
     const int alias_rc = dxb_alias_detach_for_remap(env, &alias_remap);
     if (unlikely(alias_rc != MDBX_SUCCESS)) {
@@ -493,7 +542,9 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
      * across the remap window and reattached at its old address (the frozen-writer protocol), so
      * the relocation is a no-op there. The gate is the success of the resize itself: a base that
      * moved with a failing code leaves the alias unrelocated at its old address - valid, only the
-     * raises stay capped until a next relocation. A failure after the relocation's own unmap
+     * raises stay capped until a next successful raise, which heals the capping itself: on POSIX
+     * its relocation re-places the alias below the moved base, on Windows the next raise detaches
+     * the alias, freeing the room, and proceeds. A failure after the relocation's own unmap
      * retires the alias: the caller falls back to the pwrite transport, mirroring the
      * failed-reattach bailout below. */
     const int alias_rc = meta_rw_alias_relocate_after_move(env);

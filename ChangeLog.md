@@ -40,6 +40,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
    [#402](https://github.com/Mithril-mine/libmdbx-devel/issues/402)).
  - Changed `mdbx_defrag` to name every stopping reason and suggest `mdbx_copy -c` for full compaction.
  - Changed Windows commit handling: doomed datafile-shrink attempts are skipped and rate-limited ([#170](https://github.com/Mithril-mine/libmdbx-devel/issues/170)).
+ - Changed a busy-room mapsize raise to relocate the mapping; under MDBX_NOSTICKYTHREADS it is refused.
  - Changed the oldest-reader scan to bound retries under heavy reader churn ([#325](https://github.com/Mithril-mine/libmdbx-devel/issues/325)).
  - Changed `mdbx_env_defrag()` to adapt the movement batch to the time limit and to report full completion as success ([#55](https://github.com/Mithril-mine/libmdbx-devel/issues/55)).
  - Changed the cursor binding docs: parent's cursors transparently continue inside nested transactions ([#671](https://github.com/Mithril-mine/libmdbx-devel/issues/671)).

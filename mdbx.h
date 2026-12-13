@@ -3882,10 +3882,16 @@ LIBMDBX_API int mdbx_env_get_fd(const MDBX_env *env, mdbx_filehandle_t *fd);
  * \ref mdbx_txn_begin() and \ref mdbx_env_set_geometry() will return
  * \ref MDBX_UNABLE_EXTEND_MAPSIZE if the new mapping size could not be applied
  * for the current process, in particular:
- *  - the address space for the larger mapping is busy;
- *  - for \ref mdbx_env_set_geometry() only, the mapping cannot grow in place and
- *    must not move, since a transaction of this process (a parked one included)
- *    holds pointers into it;
+ *  - the address space for the larger mapping is busy: \ref mdbx_txn_begin()
+ *    never relocates the mapping, while \ref mdbx_env_set_geometry() relocates
+ *    it only when the move is permitted, i.e. no live transaction of this
+ *    process holds pointers into it (a write transaction or any live reader
+ *    slot; a slot of another thread counts regardless of a transaction, the
+ *    caller's own slot counts while its transaction is live, a parked
+ *    one included);
+ *  - with \ref MDBX_NOSTICKYTHREADS the mapping is never relocated, since any
+ *    thread of the process may work with the database while it is changed in
+ *    place at the same address only;
  *  - on Windows, a read transaction of this process currently holds the
  *    remap-lock shared, so the mapping cannot be re-created right now. In this
  *    case the operation should simply be retried once the read transactions
@@ -3976,13 +3982,15 @@ LIBMDBX_API int mdbx_env_get_fd(const MDBX_env *env, mdbx_filehandle_t *fd);
  * \retval MDBX_UNABLE_EXTEND_MAPSIZE
  *                        The requested geometry change needs the mapping to be
  *                        re-created, but it could not be applied right now:
- *                        either the address space for the new mapping is busy,
- *                        or the mapping cannot grow in place and must not move
- *                        while a transaction of this process (a parked one
- *                        included) is running, or a read transaction of this
- *                        process holds the remap-lock shared (Windows). Retry
- *                        once the transactions are closed, or close and reopen
- *                        the environment.
+ *                        the room above the mapping is occupied and the
+ *                        mapping must not move - either the move is not
+ *                        permitted (no live transaction of this process
+ *                        holds pointers into it: a write transaction or any
+ *                        live reader slot, a parked reader included), or no
+ *                        room was found to relocate the mapping - or a read
+ *                        transaction of this process holds the remap-lock
+ *                        shared (Windows). Retry once the transactions are
+ *                        closed, or close and reopen the environment.
  * \retval MDBX_EACCESS   The environment opened in read-only.
  * \retval MDBX_BUSY     With the \ref MDBX_LOCKING_FUTEX locking only: the
  *                       call waits for the write-transaction lock while the
