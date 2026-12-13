@@ -399,17 +399,24 @@ int osal_mresize(const int flags, osal_mmap_t *map, size_t size, size_t limit) {
     if (unlikely(err != MDBX_SUCCESS))
       return err;
 
-    /* check ability of address space for growth before unmap */
+    /* check ability of address space for growth before unmap: the probe is fail-fast for the
+     * common free case; a conflicting range with the move permission proceeds to the un-map/remap,
+     * which relocates the base when the old base cannot host the new extent (the reservation below
+     * conflicts, the fixed-base map view fails, and the MAY_MOVE leg re-maps elsewhere). The caller
+     * strips the move permission when a relocation would be unsafe (dxb_resize()). */
     PVOID BaseAddress = (PBYTE)map->base + map->limit;
     SIZE_T RegionSize = limit - map->limit;
     status = NtAllocateVirtualMemory(GetCurrentProcess(), &BaseAddress, 0, &RegionSize, MEM_RESERVE, PAGE_NOACCESS);
-    if (status == (NTSTATUS) /* STATUS_CONFLICTING_ADDRESSES */ 0xC0000018)
-      return MDBX_UNABLE_EXTEND_MAPSIZE;
-    if (!NT_SUCCESS(status))
-      return osal_ntstatus2errcode(status);
-
-    status = NtFreeVirtualMemory(GetCurrentProcess(), &BaseAddress, &RegionSize, MEM_RELEASE);
-    if (!NT_SUCCESS(status))
+    if (NT_SUCCESS(status)) {
+      status = NtFreeVirtualMemory(GetCurrentProcess(), &BaseAddress, &RegionSize, MEM_RELEASE);
+      if (!NT_SUCCESS(status))
+        return osal_ntstatus2errcode(status);
+    } else if (status == (NTSTATUS) /* STATUS_CONFLICTING_ADDRESSES */ 0xC0000018) {
+      /* the growth room is occupied: nothing was reserved to release, and the un-map/remap below
+       * relocates the base when the move is permitted, otherwise the refusal is immediate */
+      if ((flags & MDBX_MRESIZE_MAY_MOVE) == 0)
+        return MDBX_UNABLE_EXTEND_MAPSIZE;
+    } else
       return osal_ntstatus2errcode(status);
   }
 
@@ -437,6 +444,16 @@ int osal_mresize(const int flags, osal_mmap_t *map, size_t size, size_t limit) {
    * when this memory will re-used by malloc or another mmapping.
    * See https://libmdbx.dqdkfa.ru/dead-github/pull/93#issuecomment-613687203 */
   MDBX_ASAN_UNPOISON_MEMORY_REGION(map->base, map->limit);
+  /* The rollback target, saved before the un-map: the MAY_MOVE legs below clear map->base to let
+   * the new view be placed anywhere, and a failure of the new placement must restore the previous
+   * mapping through the existing rollback leg (below) instead of bailing out with a destroyed
+   * mapping (the caller would poison the environment, see dxb_resize()). The restore itself still
+   * honours MAY_MOVE: it places the view at the saved old_base only while that range is free - in
+   * the race with a non-database thread the range may be taken, and a permitted move then
+   * relocates the restored mapping (the conflicting-reservation and map-view legs below). */
+  void *const old_base = map->base;
+  /* the rollback pass (below) restores the previous mapping and must not touch the datafile */
+  bool rollback = false;
   status = NtUnmapViewOfSection(GetCurrentProcess(), map->base);
   if (!NT_SUCCESS(status))
     return osal_ntstatus2errcode(status);
@@ -475,11 +492,13 @@ retry_file_and_section:
       goto bailout_ntstatus /* no way to recovery */;
 
     if (flags & MDBX_MRESIZE_MAY_MOVE)
-      /* the base address could be changed */
+      /* the base address could be changed: the new view may be placed anywhere,
+       * old_base above remembers the rollback target */
       map->base = nullptr;
   }
 
-  if ((flags & MDBX_RDONLY) == 0 && map->filesize != size) {
+  /* the rollback pass never resizes the datafile, see the rollback leg below */
+  if (!rollback && (flags & MDBX_RDONLY) == 0 && map->filesize != size) {
     err = osal_fsetsize(map->fd, size);
     if (err == MDBX_SUCCESS)
       map->filesize = size;
@@ -531,12 +550,24 @@ retry_mapview:;
     NtClose(map->section);
     map->section = nullptr;
 
-    if (map->base && (size != map->current || limit != map->limit)) {
-      /* try remap with previously size and limit,
-       * but will return MDBX_UNABLE_EXTEND_MAPSIZE on success */
+    if (old_base && (size != map->current || limit != map->limit)) {
+      /* try remap with previously size and limit, but will return
+       * MDBX_UNABLE_EXTEND_MAPSIZE on success: the previous mapping is restored
+       * at the saved old_base - which the MAY_MOVE legs above may have cleared
+       * from map->base - so the environment stays alive and the refusal is
+       * repeatable instead of a bailout with the destroyed mapping. The retry
+       * restores the mapping at the old extent, and the datafile keeps its size
+       * (pass 1's extension included): a size above the mapping is the normal
+       * state, the extra tail is reclaimed by the next shrink - no truncation
+       * on the rollback pass, or a foreign process's committed tail would be
+       * lost, for nothing maps the file here and osal_fsetsize() would succeed */
       rc = (limit > map->limit) ? MDBX_UNABLE_EXTEND_MAPSIZE : MDBX_EPERM;
       size = map->current;
       ReservedSize = limit = map->limit;
+      map->base = old_base;
+      rollback = true;
+      /* not covered by a unit: injecting this failure needs a Windows-only fault
+       * injection, the recovery leg is left to review and CI scrutiny */
       goto retry_file_and_section;
     }
 

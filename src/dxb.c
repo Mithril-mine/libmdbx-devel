@@ -1227,10 +1227,8 @@ __cold static int meta_rw_alias_setup(MDBX_env *env, void *preheld_span) {
  * of a further raise is healed by the next relocation. On Windows this is a no-op by design:
  * across the remap window the alias is detached (the scrambled reference is zero) and reattached
  * at its old address for the frozen-writer protocol (see dxb-resize.c), so the relocation is not
- * applied there and the alias stays at its old address - a further raise may stay capped until
- * the next open, for the alias never relocates on Windows. Called with no live write transaction
- * of this process (a base move is vetoed otherwise, see dxb_resize()), so no thread can hold the
- * alias address in a register.
+ * applied there. Called with no live write transaction of this process (a base move is vetoed
+ * otherwise, see dxb_resize()), so no thread can hold the alias address in a register.
  * A failure after the old view was unmapped leaves the environment without the alias - the
  * caller falls back to the pwrite transport (an ERROR is logged, the scrambled reference is
  * already zeroed); a failed unmap of the old view keeps the alias alive and serving, only the

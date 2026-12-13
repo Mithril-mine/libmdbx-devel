@@ -49,9 +49,10 @@
 //
 // The tests reserve the address range right after the mapping, so the mapping cannot grow in place: a resize that may
 // move the mapping then has to move it, and a touch past the end of the mapping faults. A mapping that must stay in
-// place reports MDBX_UNABLE_EXTEND_MAPSIZE instead. Windows checks the range after the view before it unmaps it, so
-// there the geometry cases are sanity checks (the resize is refused, the mapping never moves); the warmup case
-// reproduces on every platform.
+// place reports MDBX_UNABLE_EXTEND_MAPSIZE instead. A raise with the move permission and no live readers relocates
+// the mapping when the room above is occupied (the same behavior on every platform); a live reader of this process
+// or the caller's own write transaction vetoes the move, so those cases keep the mapping in place or get the refusal;
+// the warmup case reproduces on every platform.
 
 namespace {
 
@@ -113,13 +114,17 @@ MDBX_dbi main_dbi(MDBX_txn *txn) {
   return dbi;
 }
 
-/* no durability is needed; the child process of the warmup case must open with the same mode */
-void open_env(const char *path, intptr_t upper, mdbx::env_managed &env) {
-  env = mdbx::env_managed(path,
-                          mdbx::env_managed::create_parameters()
-                              .set_geometry(mdbx::geometry(-1, kMiB, upper, kMiB, -1, -1))
-                              .set_file_mode_bits(0644),
-                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
+/* no durability is needed; the child process of the warmup case must open with the same mode.
+ * With `nosticky` the environment opens with MDBX_NOSTICKYTHREADS: any thread of the process may
+ * work with the database, so none of them can be frozen or vetted for a remap (see
+ * resize_nosticky() below). */
+void open_env(const char *path, intptr_t upper, mdbx::env_managed &env, const bool nosticky = false) {
+  env =
+      mdbx::env_managed(path,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, kMiB, upper, kMiB, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail().no_sticky_threads(nosticky), false);
 }
 
 /* Like open_env(), but creates the datafile notably larger than the data written afterwards and with a
@@ -166,7 +171,13 @@ void resize_under_live_txn(MDBX_env *env, MDBX_txn *txn, MDBX_cursor *cursor, co
     ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_park(txn, false));
   }
   const int rc = mdbx_env_set_geometry(env, -1, -1, 4 * kUpper, -1, -1, -1);
-  EXPECT_TRUE(rc == MDBX_SUCCESS || rc == MDBX_UNABLE_EXTEND_MAPSIZE) << rc << " " << mdbx_strerror(rc);
+  /* the raise is refused with MDBX_UNABLE_EXTEND_MAPSIZE on every platform: on POSIX the caller's
+   * own write transaction or a live reader of this process (a parked one keeps its slot) vetoes the
+   * move/un-map, so the raise cannot grow in place over the blocked room; on Windows the same veto
+   * legs apply (a write transaction, or the own live slot of a read transaction), plus the raise is
+   * refused at the exclusive remap-lock takeover when the read transaction holds it shared - the
+   * probe then reports MDBX_UNABLE_EXTEND_MAPSIZE */
+  EXPECT_EQ(MDBX_UNABLE_EXTEND_MAPSIZE, rc) << rc << " " << mdbx_strerror(rc);
   if (park) {
     ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_unpark(txn, false));
   }
@@ -178,30 +189,11 @@ void resize_under_live_txn(MDBX_env *env, MDBX_txn *txn, MDBX_cursor *cursor, co
   EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &key, &value, MDBX_NEXT));
 }
 
-/* Without live transactions the resize may move the mapping again: a stale reader slot must not veto it. */
-void resize_without_txn(MDBX_env *env) {
-  const block_after_mapping block(env);
-  const int rc = mdbx_env_set_geometry(env, -1, -1, 8 * kUpper, -1, -1, -1);
-#if defined(_WIN32)
-  /* Windows checks the reserved range before it unmaps the view and refuses the resize */
-  EXPECT_EQ(MDBX_UNABLE_EXTEND_MAPSIZE, rc) << mdbx_strerror(rc);
-#else
-  EXPECT_EQ(MDBX_SUCCESS, rc) << mdbx_strerror(rc);
-#endif
-  /* a committing write transaction exercises the meta commit through the reattached (Windows: the
-   * refused raise reattaches the alias at the same address) or relocated (POSIX: the raise may
-   * have moved the base) alias, whose view must stay coherent; the added record's key sorts after
-   * the seed's ones, so the read-back below still sees the seed's first record. The transactions
-   * are ended on every path, so the checks after their begins are non-fatal */
-  MDBX_txn *wtxn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &wtxn));
-  MDBX_val wk = {const_cast<char *>("post-move"), 9}, wv = {const_cast<char *>(kValue), sizeof(kValue)};
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_put(wtxn, main_dbi(wtxn), &wk, &wv, MDBX_UPSERT));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(wtxn));
-  /* the seed's first record must read back through a fresh read transaction, which pins the moved
-   * mapping, the reattached meta alias and the coherence of the views (on POSIX the mapping may or
-   * may not have moved, the read-back is valid either way); the transaction is ended on every path,
-   * so the checks after its begin are non-fatal */
+/* Reads the seed's first record back through a fresh read transaction: pins the moved (or intact)
+ * mapping, the reattached/relocated meta alias and the coherence of the views - valid whether the
+ * raise moved the base or was refused. The transaction is ended on every path, so the checks after
+ * its begin are non-fatal; a fatal failure here propagates to the caller's ASSERT_NO_FATAL_FAILURE. */
+void read_back_seed_first(MDBX_env *env, const char *const cursor_context) {
   MDBX_txn *txn = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
   MDBX_cursor *cursor = nullptr;
@@ -215,8 +207,30 @@ void resize_without_txn(MDBX_env *env) {
      * the transaction's end leaves it allocated */
     EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_close2(cursor));
   } else
-    ADD_FAILURE() << "unable to open a cursor over the raised mapping";
+    ADD_FAILURE() << "unable to open a cursor " << cursor_context;
   EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_abort(txn));
+}
+
+/* Without live transactions the resize may move the mapping again: a stale reader slot must not veto it.
+ * With the move permission and no live readers, a raise whose growth room is occupied relocates the
+ * mapping (the same behavior POSIX already had), so the raise succeeds on every platform. */
+void resize_without_txn(MDBX_env *env) {
+  const block_after_mapping block(env);
+  const int rc = mdbx_env_set_geometry(env, -1, -1, 8 * kUpper, -1, -1, -1);
+  EXPECT_EQ(MDBX_SUCCESS, rc) << mdbx_strerror(rc);
+  /* the raise may have moved the base: a committing write transaction exercises the meta commit
+   * through the reattached (Windows) or relocated (POSIX) alias, whose view must stay coherent
+   * after the remap; the added record's key sorts after the seed's ones, so the read-back below
+   * still sees the seed's first record */
+  MDBX_txn *wtxn = nullptr;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &wtxn));
+  MDBX_val wk = {const_cast<char *>("post-move"), 9}, wv = {const_cast<char *>(kValue), sizeof(kValue)};
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_put(wtxn, main_dbi(wtxn), &wk, &wv, MDBX_UPSERT));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(wtxn));
+  /* the seed's first record must read back through a fresh read transaction, which pins the moved
+   * mapping, the meta alias and the coherence of the views (on POSIX the mapping may or may not
+   * have moved, the read-back is valid either way) */
+  ASSERT_NO_FATAL_FAILURE(read_back_seed_first(env, "over the raised mapping"));
 }
 
 void resize_under_read_txn(const char *path, bool park) {
@@ -231,6 +245,30 @@ void resize_under_read_txn(const char *path, bool park) {
     ASSERT_NO_FATAL_FAILURE(resize_under_live_txn(env.handle(), txn.handle(), cursor.handle(), held, park));
   }
   ASSERT_NO_FATAL_FAILURE(resize_without_txn(env.handle()));
+}
+
+/* Under MDBX_NOSTICKYTHREADS no thread of this process can be frozen or vetted, so a raise whose
+ * growth room is occupied must neither move the mapping nor run the same-address un-map/remap of
+ * a larger extent: the POSIX veto strips the un-map/move permission and the raise is refused with
+ * the mapping and the base untouched, on Windows the occupied-room probe refuses before the
+ * un-map/remap. The test pins both refusals, the intact base and the data. */
+void resize_nosticky(const char *path) {
+  mdbx::env_managed env;
+  ASSERT_NO_FATAL_FAILURE(open_env(path, kUpper, env, true));
+  ASSERT_NO_FATAL_FAILURE(seed(env));
+  const block_after_mapping block(env.handle());
+  void *base = nullptr;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env.handle(), &base, nullptr, nullptr));
+  const int rc = mdbx_env_set_geometry(env.handle(), -1, -1, 4 * kUpper, -1, -1, -1);
+  /* the refusal is exactly MDBX_UNABLE_EXTEND_MAPSIZE on every platform: without the move/un-map
+   * permission the Linux mremap() fails with ENOMEM, the non-Linux arm reaches its un-map-forbidden
+   * leg, and the Windows occupied-room probe refuses before the un-map */
+  EXPECT_EQ(MDBX_UNABLE_EXTEND_MAPSIZE, rc) << rc << " " << mdbx_strerror(rc);
+  void *base_after = nullptr;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env.handle(), &base_after, nullptr, nullptr));
+  ASSERT_EQ(base, base_after) << "the mapping moved under MDBX_NOSTICKYTHREADS";
+  /* the mapping stays intact: a fresh read transaction reads the seed's first record back */
+  ASSERT_NO_FATAL_FAILURE(read_back_seed_first(env.handle(), "over the refused raise"));
 }
 
 MDBX_envinfo measure_env(MDBX_env *env) {
@@ -295,6 +333,14 @@ TEST(geometry_mapping_gh0315, geometry_keeps_mapping_of_write_txn_in_calling_thr
     ASSERT_NO_THROW(txn.commit());
   }
   ASSERT_NO_FATAL_FAILURE(resize_without_txn(env.handle()));
+}
+
+/* Under MDBX_NOSTICKYTHREADS a raise is refused instead of running an un-map/remap that no thread
+ * could be frozen or vetted for (see resize_nosticky() above). */
+TEST(geometry_mapping_gh0315, resize_under_nostickythreads) {
+  const env_files_guard guard({"issue315-nosticky.mdbx"});
+  MDBX_TST_TIMEOUT_SKIP();
+  resize_nosticky("issue315-nosticky.mdbx");
 }
 
 /* Checks the shrink chain end-to-end: a committing transaction must truncate the oversized datafile down to
@@ -414,17 +460,15 @@ TEST(geometry_mapping_gh0315, DISABLED_grow_database) {
   if (raise_rc != MDBX_SUCCESS)
     /* the occupant of the range above the mapping is seen only from this process */
     dump_mapping_raise_refusal("gh0315-child", base, kUpper, limit, 4 * kUpper);
-  EXPECT_TRUE(raise_rc == MDBX_SUCCESS || raise_rc == MDBX_UNABLE_EXTEND_MAPSIZE)
-      << raise_rc << " " << mdbx_strerror(raise_rc);
+  ASSERT_EQ(MDBX_SUCCESS, raise_rc);
 #if !defined(_WIN32)
   /* pins the relocation: the witness is the alias-below-the-CURRENT-base boolean read after the
    * raise, so without meta_rw_alias_relocate_after_move() a top-down moved base would leave the
    * alias above it and fail here. On Windows the alias keeps its old address across the remap
    * window by design (the frozen-writer protocol, no relocation), so the witness may legitimately
    * differ there and is not asserted. The option-off build has no alias at all (the witness reads
-   * zero), so there is nothing to pin in the option-off cells. Asserted on the SUCCESS path only:
-   * a refused raise leaves the base in place, so a re-placement below it is not due. */
-  if (raise_rc == MDBX_SUCCESS && MDBX_TST_META_ALIAS_OPTION_PRESENT()) {
+   * zero), so there is nothing to pin in the option-off cells. */
+  if (MDBX_TST_META_ALIAS_OPTION_PRESENT()) {
     ASSERT_EQ(1, below_after) << "the alias did not land below the new base after the raise";
   }
 #endif
