@@ -256,7 +256,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=ON crt=ON"
+      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=ON crt=OFF"
     },
     {
       "id": "win-msvc-v143-x64-release-shared-on-mscrt-off",
@@ -1762,11 +1762,12 @@
         "-DCMAKE_BUILD_TYPE=Debug",
         "-DCMAKE_CXX_STANDARD=17",
         "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
+        "-DMDBX_DEBUG=1",
+        "-DMDBX_META_RW_ALIAS:BOOL=ON"
       ],
       "ctest": null,
       "build_only": false,
-      "note": "ci-cxx-msvc toolset=v143 ARM64, runs natively on windows-11-vs2026-arm"
+      "note": "ci-cxx-msvc toolset=v143 ARM64, runs on the windows-11-vs2026-arm runner (arm64 emulated on x86_64, see the arm64 memory-order note in testing-infra-v3.md); MDBX_META_RW_ALIAS=ON: the option-carrying Windows cell (win-gate) - std17, so the gtest units register and run here: meta-alias-exclusive-commit-gh0380 (its _WIN32-gated body, the exclusive-fastpath byte-range-locks-vs-mapped-writes case), while the detach/reattach leg is pinned by geometry-mapping-gh0315 (the raise and the Windows deferred-shrink tests); nonwritemap-meta-torn-read-gh0710 and meta-undo-fault-injection-gh0882 pin the alias transport under the checked tier (MDBX_CHECKING=2, the alias-non-null eASSERT0 lives here); the other Windows cells carry the option off (the default, master parity) and the alias units self-skip"
     },
     {
       "id": "win-cxx-v143-win2022-arm64-release-std17",
@@ -2690,10 +2691,11 @@
         "-DMDBX_CHECKING=2",
         "-DMDBX_DEBUG=1",
         "-DMDBX_AVOID_MSYNC:BOOL=ON",
-        "-DMDBX_META_ALIAS_GUARD:BOOL=ON"
+        "-DMDBX_META_ALIAS_GUARD:BOOL=ON",
+        "-DMDBX_META_RW_ALIAS:BOOL=ON"
       ],
       "ctest": null,
-      "note": "push-quick + linux-nightly; AVOID_MSYNC=ON (non-default POSIX) and META_ALIAS_GUARD=ON (non-default, the meta-rw-alias guard span; the fast scope runs the alias units of ut.issues); checked tier",
+      "note": "push-quick; AVOID_MSYNC=ON (non-default POSIX), META_ALIAS_GUARD=ON and META_RW_ALIAS=ON (both non-default: the POSIX alias transport, its guard span, the gh0315 relocation witness and the alias-orphan unit run here - the option-carrying Linux cell); checked tier",
       "expected_sec": 151
     },
     {
@@ -3030,7 +3032,8 @@
       "win-mscl-x64-release-shared-on-mscrt-on",
       "win-msvc-v145-x64-release-shared-off-mscrt-on",
       "win-mingw-64-debug-shared-on-mscrt-off",
-      "win-msvc-v143-win32-release-shared-on-mscrt-on-nativeseh-off"
+      "win-msvc-v143-win32-release-shared-on-mscrt-on-nativeseh-off",
+      "win-msvc-v143-x64-debug-shared-on-mscrt-off"
     ],
     "linux-nightly": [
       "linux-gcc-ubuntu-latest-relwithdebinfo-cxx-on",
@@ -3071,7 +3074,7 @@
     "push-quick profile: 6 linux + 3 macos + 1 android + 3 windows (v142 win2022, v145 winlatest, mingw) = 13 cells, fast scope, on every push to devel/master and on every pull_request. The macos trio covers the two macOS axes: macos-latest (the current macOS arm64 image), xcode-27 (macOS 27 + Xcode 27, the temporary forward axis until the macos-latest label migrates to macOS 27) plus the FUTEX flavor cell (AUTO with deployment target 14.4). The android build-only leg keeps the android-21 framework/engine compilation gated on every change.",
     "the nightly profiles belong to the platform workflows (ci-linux/ci-windows/ci-macos/ci-android, full scope); the CI_NIGHTLY marker (GTEST_SHUFFLE) travels via the ci-run.yml nightly input; ci-linux additionally runs the classic `make check` gate."
   ],
-  "zones_notes": "CI v3.5 model: change-addressed gate = union(push-quick, win-gate). Push on devel/master and every pull_request run push-quick (13 cells, fast scope; Windows = v142 on win2022 + v145 on winlatest + mingw). A change touching any common_prefix (src/, CMakeLists.txt, mdbx.h, .github/workflows/, ...) is addressed by change-addressed = push-quick∪win-gate (22 cells), which covers the full Windows axis matrix (v142/v143/v145, mscl, mingw, x64/win32/arm64, mscrt on/off, shared on/off, debug/release), Linux, macos, android. The repeated stochastic coverage belongs to the platform-nightly full-scope profiles (linux-nightly 12 + win-gate 9 + mac-nightly 5 + android-nightly 4; ci-linux also runs `make check`). Consistency and axis coverage are enforced by tests/ci/validate-config.py (CI job + make test-ci-config).",
+  "zones_notes": "CI v3.5 model: change-addressed gate = union(push-quick, win-gate). Push on devel/master and every pull_request run push-quick (13 cells, fast scope; Windows = v142 on win2022 + v145 on winlatest + mingw). A change touching any common_prefix (src/, CMakeLists.txt, mdbx.h, .github/workflows/, ...) is addressed by change-addressed = push-quick∪win-gate (23 cells), which covers the full Windows axis matrix (v142/v143/v145, mscl, mingw, x64/win32/arm64, mscrt on/off, shared on/off, debug/release), Linux, macos, android. The repeated stochastic coverage belongs to the platform-nightly full-scope profiles (linux-nightly 12 + win-gate 10 + mac-nightly 5 + android-nightly 4; ci-linux also runs `make check`). Consistency and axis coverage are enforced by tests/ci/validate-config.py (CI job + make test-ci-config).",
   "common_prefixes": [
     "src/",
     "cmake/",

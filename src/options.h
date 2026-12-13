@@ -144,15 +144,37 @@
 #error MDBX_ENABLE_BIGFOOT must be defined as 0 or 1
 #endif /* MDBX_ENABLE_BIGFOOT */
 
+/** Commits the metas of a writable non-WRITEMAP environment through a read-write alias of the
+ * meta-pages region: an extra mapping of the same file's first NUM_METAS pages, through which
+ * the commit makes its direct ordered stores (the L6 protocol of `meta_update_begin/-end`),
+ * with one idempotent `pwrite()` carrying only the durability. This saves one buffered
+ * `pwrite()` of a meta page against the default two-write draft-then-commit protocol (a
+ * write-through one on the Windows exclusive fastpath); the synchronous durability step (the
+ * dsync identity write or the fdatasync tail) stays in both transports. The price: the process
+ * then holds a WRITABLE view of the metas outside the main mapping, so the wild-write
+ * protection is lost - a stray store through a stale decoded pointer damages the metas (the
+ * guarded span of \ref MDBX_META_RW_GUARD traps only writes beyond the alias view, not
+ * through it); a failed reattach of the alias around a remap/resize poisons the environment
+ * (the transaction is failed, further commits are refused), and an alias the system placed may
+ * cap further mapsize raises with a repeatable MDBX_UNABLE_EXTEND_MAPSIZE. Off by default, i.e.
+ * the master's two-write `pwrite()` protocol is the default behavior; see the `meta-rw-alias`
+ * lemma of docs/engineering/libmdbx-invariants.md. */
+#ifndef MDBX_META_RW_ALIAS
+#define MDBX_META_RW_ALIAS 0
+#elif !(MDBX_META_RW_ALIAS == 0 || MDBX_META_RW_ALIAS == 1)
+#error MDBX_META_RW_ALIAS must be defined as 0 or 1
+#endif /* MDBX_META_RW_ALIAS */
+
 /** Places the read-write alias of the meta pages (the commit without MDBX_WRITEMAP) inside a
  * guarded span `[guard | view | guard]` of inaccessible pages, to trap a stray write beyond the
- * alias view or a use of a stale decoded pointer. A debugging aid, off by default: the span
- * reserves extra address space around every such environment's alias. */
-#ifndef MDBX_META_ALIAS_GUARD
-#define MDBX_META_ALIAS_GUARD 0
-#elif !(MDBX_META_ALIAS_GUARD == 0 || MDBX_META_ALIAS_GUARD == 1)
-#error MDBX_META_ALIAS_GUARD must be defined as 0 or 1
-#endif /* MDBX_META_ALIAS_GUARD */
+ * alias view or a use of a stale decoded pointer. A debugging aid, on by default: the span
+ * reserves extra address space around every such environment's alias, which exists only under
+ * \ref MDBX_META_RW_ALIAS (without it the option has nothing to guard and is pinned off). */
+#ifndef MDBX_META_RW_GUARD
+#define MDBX_META_RW_GUARD 1
+#elif !(MDBX_META_RW_GUARD == 0 || MDBX_META_RW_GUARD == 1)
+#error MDBX_META_RW_GUARD must be defined as 0 or 1
+#endif /* MDBX_META_RW_GUARD */
 
 /*> dist-cutoff-begin */
 /** Gates the testing API (tests/api.{h,c}, the mdbx_tst_* extensions):

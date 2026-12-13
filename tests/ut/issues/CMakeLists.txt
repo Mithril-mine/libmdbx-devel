@@ -240,13 +240,19 @@ add_gtest_unit(t_issues-txn txn-amend-first-write-gh0696 SUITE txn_amend_first_w
 add_gtest_unit(t_issues-env-io nonwritemap-meta-torn-read-gh0710 SUITE nonwritemap_meta_torn_read_gh0710 LABELS "ut;ut.issues")
 # The exclusive+durable commit through the read-write meta alias of https://github.com/Mithril-mine/libmdbx/issues/380:
 # the body is _WIN32-gated (the byte-range-locks-vs-mapped-writes case) and compiles for POSIX, whose cells
-# carry the registration as a self-skipping unit (tests/AGENTS.md, "Coverage honesty" - covered by the win
-# cells; the alias commit itself is exercised by the gh0710/gh0882 units everywhere).
+# carry the registration as a self-skipping unit (tests/AGENTS.md, "Coverage honesty" - covered by the
+# option-carrying Windows cell); the alias units execute only in the registry's two cells carrying
+# MDBX_META_RW_ALIAS=ON, linux-gcc-ubuntu-latest-relwithdebinfo-cxx-on-avoid-msync-on and
+# win-cxx-v143-win2022-arm64-debug-std17 (this unit's real body runs in the Windows one), and the
+# default option-off ones skip them (the commit protocol itself, either transport, is exercised by
+# the gh0710/gh0882 units everywhere).
 add_gtest_unit(t_issues-env-io meta-alias-exclusive-commit-gh0380 SUITE meta_alias_exclusive_commit_gh0380 LABELS "ut;ut.issues")
 # The fault-injection unit of the meta commit undo paths (tail and head targets) of issue
 # https://github.com/Mithril-mine/libmdbx-devel/issues/882: drives the probe-bus through the testing
 # API and self-skips at runtime when the build has no probes (tests/AGENTS.md §8); the environment
-# still activates the registry for the probe-bus builds (the property below).
+# still activates the registry for the probe-bus builds (the property below). Runs on every cell:
+# the injected fault sites carry the identical tags in both commit transports (the meta alias and
+# the two-write pwrite pair).
 add_gtest_unit(t_issues-env-io meta-undo-fault-injection-gh0882 SUITE meta_undo_fault_injection_gh0882 LABELS "ut;ut.issues")
 
 # load-nul-byte-silent-truncation/load-purge-multitable-trailing-main of https://github.com/Mithril-mine/libmdbx-devel/issues/485 need the dump/load tool binaries (the gh0070 pattern).

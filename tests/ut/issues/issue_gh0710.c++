@@ -41,10 +41,13 @@
 // two steps on the non-TSO architectures only; https://github.com/Mithril-mine/libmdbx/issues/380
 // showed the same tearing on the TSO CPUs and the fix is extended to every architecture: the
 // draft-then-commit write of dxb_pwrite_meta_draft_then_commit() was the fix's first step, and the
-// read-write meta alias replaced it entirely - the meta is now committed by the direct ordered
-// stores through the read-write alias of the meta pages (the L6 protocol of meta_update_begin/-end),
-// with a single idempotent pwrite through fd4meta for the durability only, so this unit runs on all
-// cells.
+// read-write meta alias replaced it under the MDBX_META_RW_ALIAS build option - the meta is then
+// committed by the direct ordered stores through the alias of the meta pages (the L6 protocol of
+// meta_update_begin/-end), with a single idempotent pwrite through fd4meta for the durability only.
+// The option-off builds (the default) commit by the restored two-write pwrite protocol of the same
+// draft-then-commit shape; both transports protect the readers by making every intermediate state
+// unselectable, so this unit runs on all cells and pins the reader safety under whichever transport
+// the build carries.
 
 namespace {
 

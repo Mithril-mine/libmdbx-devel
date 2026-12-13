@@ -26,15 +26,22 @@
 // (https://github.com/Mithril-mine/libmdbx-devel/issues/882, a follow-up of the fix of
 // https://github.com/Mithril-mine/libmdbx/issues/380).
 //
-// Without MDBX_WRITEMAP the meta commit writes through the read-write alias of the meta pages
-// (dxb_alias_meta_commit()): the identity is erased, the complete image follows, the release-store
-// of txnid_b commits it - and one idempotent pwrite of the same image through fd4meta carries the
-// durability. On a failure of the write itself or of the dxb_fsync() at the meta-sync tail the code
-// restores the previous meta - the `undo:` path of dxb_sync_locked() - and the restore differs by
+// Without MDBX_WRITEMAP the meta commit goes by one of the two transports, chosen by the
+// presence of the read-write alias of the meta pages, i.e. by the MDBX_META_RW_ALIAS build
+// option: with the alias (the option on) the commit writes through it (dxb_alias_meta_commit()) -
+// the identity is erased, the complete image follows, the release-store of txnid_b commits it -
+// and one idempotent pwrite of the same image through fd4meta carries the durability; without it
+// (the option off, the default) the master's draft-then-commit pwrite pair of
+// dxb_pwrite_meta_draft_then_commit() writes the same shape by two ordered copies. On a failure of
+// the write itself or of the dxb_fsync() at the meta-sync tail the code restores the previous
+// meta - the undo paths of dxb_sync_locked() (the dxb_alias_undo_head/-tail() shapes through the
+// alias, the dxb_pwrite_meta_undo_head/-tail() ones otherwise) - and the restore differs by
 // the target:
 //  - the tail target (a regular commit, the troika's oldest meta): the pending identity may have
-//    already landed when the failure is detected, so dxb_alias_meta_undo() erases the identity
-//    first (a separate txnid_b zeroing) and then restores the saved old meta by the same stores;
+//    already landed when the failure is detected, so the undo (dxb_alias_meta_undo() through the
+//    alias, dxb_pwrite_meta_undo() otherwise) erases the identity
+//    first (a separate txnid_b zeroing) and then restores the saved old image by the same
+//    two-step shape (the old bootid restored from the saved image, not stamped anew);
 //  - the head target (the weak-to-steady re-commit of the same txnid, `legal4overwrite`): the image
 //    differs by the 8-byte sign alone, and both on the commit path and on the undo path a single
 //    sign write suffices - erasing the head's identity would transiently invalidate the newest,
@@ -42,9 +49,11 @@
 //    read-own-commit hazard).
 //
 // The failures are injected at the three MPROBE_FAULT sites of dxb_sync_locked()'s non-WRITEMAP
-// branch (meta_commit_write_fault, meta_commit_sign_fault, meta_sync_fsync_fault). A site mutates
+// branch (meta_commit_write_fault, meta_commit_sign_fault, meta_sync_fsync_fault - the identical
+// tags of both transports). A site mutates
 // the returned code after the real writes/flush, so every undo starts with the pending identity
-// already on disk - the case its pre-zeroing handles.
+// already on disk - the case its pre-zeroing handles. The unit runs on every cell: the option-on
+// ones exercise the alias transport, the default option-off ones the pwrite pair.
 //
 // Each scenario arms its site through mdbx_probe_ctl() and asserts the injected MDBX_EIO. The site's
 // hits are asserted as a delta over the count read before the arming - the proof the injection
@@ -190,7 +199,8 @@ void tail_target_scenario(const char *tag, bool weak) {
      * so the threshold is set here, after the seed, whose tail always leaves an unsynced page
      * behind. The faulted commit then deterministically starts with an unsynced page, goes
      * force-steady and runs the tail fsync - with the tail target, whose undo erases the pending
-     * identity and restores the old meta (the `undo:` path). The threshold is one page in bytes,
+     * identity and restores the old meta (the dxb_alias_undo_tail()/dxb_pwrite_meta_undo_tail()
+     * shape of the build's transport). The threshold is one page in bytes,
      * from the actual page size, since the option is stored as a page count. */
     ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env.handle(), MDBX_opt_sync_bytes, env.get_pagesize()))
         << "the one-page autosync threshold must be set";
@@ -236,8 +246,9 @@ TEST(meta_undo_fault_injection_gh0882, tail_target_write_fault_restores_last_com
     return;
   }
   const env_files_guard guard({kDbPath});
-  /* the durable mode: fd4meta is the dsync descriptor, the fault site sits at the alias commit
-   * write itself */
+  /* the durable mode: fd4meta is the dsync descriptor, and the fault site sits right after the
+   * commit write of either transport (the alias stores or the pwrite pair, by the build's
+   * option) */
   ASSERT_NO_FATAL_FAILURE(tail_target_scenario(kTagWriteFault, /* weak */ false));
 }
 

@@ -40,6 +40,10 @@
   (the Windows-only body, with each `MEM_MAPPED` region's backing-file
   name; no-op elsewhere) for the units pinning the mapping placements and
   diagnosing a refused geometry raise.
+- [`tests/support/meta-alias-skip.h++`](support/meta-alias-skip.h++) — the
+  `MDBX_TST_META_ALIAS_OPTION_SKIP()` /
+  `MDBX_TST_META_ALIAS_OPTION_PRESENT()` availability preamble of the units pinned to the
+  read-write meta alias (the option's value read from `mdbx_build.options`).
 - `tests/support/thread-guard.h++` — the `mdbx_tst::thread_releaser` RAII
   helper of a test that starts a thread of its own: joins it on every exit
   path, and joins on request (`release_and_join()`) when the test reads the
@@ -535,10 +539,19 @@ skipped the unit is not evidence. Registered does not mean executed.
   twin; a conversion to gtest that trades that coverage away is stated in
   the PR body and here (§12), if permanent.
 - **A gate is a coverage hole by design**: `if(WIN32)`, `if(MDBX_PROBES)`,
-  `if(MDBX_ENABLE_BIGFOOT)`, a `DISABLED` property — name the configuration
+  `if(MDBX_ENABLE_BIGFOOT)`, a build-option gate (a unit of the read-write
+  meta alias runs only in a cell carrying `MDBX_META_RW_ALIAS=ON`, the
+  registry names that cell), a `DISABLED` property — name the configuration
   that covers the case instead (e.g. the probes units are `DISABLED` on
   Windows and covered by the Linux cells), otherwise the branch is simply
   untested.
+  Known gap (a follow-up pending the owner's decision): the CI registry
+  carries cells outside the profiles, and nothing yet enforces that every
+  non-default `-DMDBX_*` deviation is carried by a gate-profile cell — a
+  `validate-config.py check-coverage` rule is the proposed enforcement. The
+  first such case was real: an option was carried by a Windows cell whose
+  build produces no test units (`MDBX_BUILD_CXX=FALSE` follows from
+  `MDBX_WITHOUT_MSVC_CRT=ON`), and the registry cannot see that today.
 - **A skip must explain itself**: `GTEST_SKIP()` with the reason and the
   condition; a silent `return` on an unmet precondition is forbidden.
 - **A unit specific to one locking flavor skips through
@@ -777,6 +790,12 @@ it is extended and refactored as part of that work, not postponed.
   truncate gracefully into a skipped state instead of running past the
   deadline (the digest assertion is then not made for that truncated
   run - the full golden check runs on the faster cells).
+- **Availability preambles** ([tests/support/meta-alias-skip.h++](support/meta-alias-skip.h++)):
+  `MDBX_TST_META_ALIAS_OPTION_SKIP()` at the top of a `TEST()` body pinned to the read-write
+  meta alias (next to `MDBX_TST_TIMEOUT_SKIP()`), and
+  `MDBX_TST_META_ALIAS_OPTION_PRESENT()` to gate only the alias-pinned assertions of a unit
+  that must run in both transports - the option's value is read from `mdbx_build.options`,
+  the only seam a prebuilt library exposes for its compile-time constants.
 - **Scales and waits** ([tests/ut/test-env.h++](ut/test-env.h++)):
   `mdbx_tst_timeout_scale()` and `mdbx_tst_scaled_wait_seconds()` - every
   in-test budget and wait scales by the same factors as the CTest timeouts
