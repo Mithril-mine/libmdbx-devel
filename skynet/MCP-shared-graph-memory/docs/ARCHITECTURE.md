@@ -65,7 +65,9 @@
   Транзакций не создаёт; на `close()` — stop+join и один финальный
   `mdbx_env_sync_ex(force=true)`.
 - **Контракт дурабилити**:
-  - close() / SIGTERM (обработчик в `main()`): принудительный flush → всё на диске;
+  - close() / SIGTERM (обработчик в `main()`): принудительный flush → всё на
+    диске. Только POSIX: на Windows `send_signal(SIGTERM)` — это
+    TerminateProcess, грациозное закрытие недостижимо;
   - краш процесса (SIGKILL): page cache сохраняет данные, но меты остаются
     unsteady (троица `s:w:w`). Повторное **read-only** открытие возвращает
     `MDBX_WANNA_RECOVERY` — защита от «молчаливого отката»: пользователь явно
