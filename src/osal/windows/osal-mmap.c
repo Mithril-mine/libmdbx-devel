@@ -336,7 +336,7 @@ int osal_alias_place_preheld(const osal_mmap_t *map, size_t view_bytes, size_t s
  * inaccessible reservations with the view mapped exactly between them. A failed attempt tears
  * down its own pieces; the caller retries another hint. The view's marks are taken by the
  * osal_alias_map() inside (the tools' addresses), the PROT_NOACCESS flanks need none. */
-MDBX_INTERNAL int osal_alias_guard_map(const osal_mmap_t *map, size_t view_bytes, uintptr_t hint, void **result_base) {
+int osal_alias_guard_map(const osal_mmap_t *map, size_t view_bytes, uintptr_t hint, void **result_base) {
   *result_base = nullptr;
   void *guard_before = nullptr;
   int rc = osal_address_hold(hint, META_RW_ALIAS_GUARD_BYTES, &guard_before);

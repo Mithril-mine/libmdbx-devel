@@ -17,8 +17,12 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - Added `mdbx_preopen_snapinfo_ex()` with an explicit mode of processing weak checkpoints ([#182](https://github.com/Mithril-mine/libmdbx-devel/issues/182)).
  - Added the `MDBX_BUILD_EXAMPLES` build option; the amalgamated builds exercise the examples by default, dev builds skip them.
  - Added the `MDBX_AVOID_FTOK` build option to avoid System V IPC key collisions ([#80](https://github.com/Mithril-mine/libmdbx-devel/issues/80)).
- - Added the `MDBX_META_RW_ALIAS` build option (off by default): non-`MDBX_WRITEMAP` commits save a write.
-   The `MDBX_META_RW_GUARD` option (on by default) places the alias between guard pages
+ - Added the temporary two-phase update of the meta-pages as the fix for the readers' spurious
+   `MDBX_CORRUPTED` during non-`MDBX_WRITEMAP` commits; the problem will be solved finally in 0.16.x.
+   The `MDBX_META_RW_ALIAS` build option (ON by default) is meant to eliminate the performance
+   degradation of this temporary mechanism by committing through a read-write alias of the meta-pages,
+   at the cost of an additional read-write mapping of them; the `MDBX_META_RW_GUARD` option
+   (on by default) places the alias between guard pages
    ([#380](https://github.com/Mithril-mine/libmdbx/issues/380)).
  - Added the `FUTEX` locking method for macOS 14.4+ targets: the locks survive a crashed writer ([#565](https://github.com/Mithril-mine/libmdbx-devel/issues/565)).
  - Added the `MDBX_opt_shrink_retry_period` option to rate-limit futile datafile-shrink attempts ([#170](https://github.com/Mithril-mine/libmdbx-devel/issues/170)).
@@ -36,9 +40,6 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
    [#402](https://github.com/Mithril-mine/libmdbx-devel/issues/402)).
  - Changed `mdbx_defrag` to name every stopping reason and suggest `mdbx_copy -c` for full compaction.
  - Changed Windows commit handling: doomed datafile-shrink attempts are skipped and rate-limited ([#170](https://github.com/Mithril-mine/libmdbx-devel/issues/170)).
- - Changed a mapsize raise with the room above busy: Windows relocates the mapping, and under
-   `MDBX_NOSTICKYTHREADS` POSIX refuses instead of re-mapping
-   ([#380](https://github.com/Mithril-mine/libmdbx/issues/380)).
  - Changed the oldest-reader scan to bound retries under heavy reader churn ([#325](https://github.com/Mithril-mine/libmdbx-devel/issues/325)).
  - Changed `mdbx_env_defrag()` to adapt the movement batch to the time limit and to report full completion as success ([#55](https://github.com/Mithril-mine/libmdbx-devel/issues/55)).
  - Changed the cursor binding docs: parent's cursors transparently continue inside nested transactions ([#671](https://github.com/Mithril-mine/libmdbx-devel/issues/671)).
