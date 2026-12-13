@@ -271,9 +271,10 @@ if(MDBX_BUILD_TOOLS)
   set_property(TEST load-nul-line-gh0485 APPEND PROPERTY
     ENVIRONMENT "MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>")
   add_gtest_unit(t_issues-tools load-purge-multitable-gh0485 SUITE load_purge_multitable_gh0485 LABELS "ut;ut.issues")
-  set_tests_properties(
-    load-purge-multitable-gh0485
-    PROPERTIES ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>")
+  # APPEND, never a replacement: the ENVIRONMENT chain of the registration
+  # (the ASAN options, the scale, MDBX_TST_UNIT_NAME) must survive
+  set_property(TEST load-purge-multitable-gh0485 APPEND PROPERTY
+    ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>")
 endif()
 
 # Platform-gated tests: Windows-only cases in the if-branch,
@@ -344,8 +345,10 @@ else()
     # txn-release-all-cursors-export-gap of https://github.com/Mithril-mine/libmdbx-devel/issues/485: the legacy inline API must keep its exported
     # non-inline fallback in the shared library (dlsym-visible).
     add_ut(release-cursors-export-gh0485 SOURCE "issue_gh0485_release_cursors_export.c++" LABELS "ut;ut.issues")
-    set_tests_properties(release-cursors-export-gh0485
-                         PROPERTIES ENVIRONMENT "MDBX_LIB_PATH=$<TARGET_FILE:mdbx>")
+    # APPEND, never a replacement: the ENVIRONMENT chain of the registration
+    # (the ASAN options, the scale, MDBX_TST_UNIT_NAME) must survive
+    set_property(TEST release-cursors-export-gh0485 APPEND PROPERTY
+      ENVIRONMENT "MDBX_LIB_PATH=$<TARGET_FILE:mdbx>")
   endif()
 endif()
 
@@ -448,8 +451,10 @@ if(MDBX_BUILD_TOOLS)
   set_property(TEST dump-truncation-gh0070 APPEND PROPERTY
       ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>")
   add_gtest_unit(t_issues-tools dump-arg-order-gh0071 SUITE dump_arg_order_gh0071 LABELS "ut;ut.issues")
-  set_tests_properties(dump-arg-order-gh0071 PROPERTIES
-                       ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>")
+  # APPEND, never a replacement: the ENVIRONMENT chain of the registration
+  # (the ASAN options, the scale, MDBX_TST_UNIT_NAME) must survive
+  set_property(TEST dump-arg-order-gh0071 APPEND PROPERTY
+      ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>")
   add_gtest_unit(t_issues-tools control-char-names-gh0072 SUITE control_char_names_gh0072 LABELS "ut;ut.issues")
   set_property(TEST control-char-names-gh0072 APPEND PROPERTY
       ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>;MDBX_TOOL_STAT=$<TARGET_FILE:mdbx_stat>")

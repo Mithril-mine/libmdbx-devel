@@ -27,6 +27,9 @@
   the unit's engine-record file (§4, "Per-operation logging goes to a file").
 - `tests/support/env-guard.h++` — the `env_files_guard` RAII helper (see the
   "Test hygiene & cleanup" section below).
+- `tests/support/tst-getenv.h++` — the shared CRT-deprecation-silencing
+  `mdbx_tst_getenv()` lookup: the single copy of the pragma ladder;
+  `tests/ut/test-env.h++` includes the leaf instead of carrying its own.
 - `tests/support/sigpipe-guard.h++` — the `sigpipe_guard` RAII helper of a test
   that commands a child through a pipe (POSIX only): a child gone before its
   command fails the write instead of killing the test binary.
@@ -232,27 +235,35 @@ Therefore:
   (a merged-binary cluster runs unit processes in parallel), with a **large
   `setvbuf` buffer** (1 MB - the default 4 KB turns 22k lines into ~1400
   flush syscalls, and a single such write costs milliseconds on some runner
-  VMs); stdout carries only the digest summary lines; the name is the unit
-  name plus the `.log` suffix (the CI artifact collection gathers
-  `tests/**/*.log`), and the record path must be a literal or a char
-  constant of the same source file (a namespace- or class-qualified name
-  - at the use site or the definition site - resolves by its terminal
-  segment; the lint reads a constant definition - including the first
-  declarator of a comma-separated line - not a parameter of a
-  function; the lint indexes only a definition it can see from its
-  statement boundary, a default it cannot place is reported, not
-  resolved), a path constant name must be unambiguous within its source
-  file, even with the same value, enforced by tests/ci/check-testing-api.py:
-  the lint recognizes the direct-init
-  spellings and enumerates the spellings it does not recognize in its
-  docstring; when the lint cannot tell (a disabled region, a macro body,
-  a raw string; an odd-quote raw literal can lose the constants that
-  follow), the constant is not indexed or both textual definitions
-  count - the use reports the resolution finding or the ambiguity - and
-  a malformed region can produce a false violation on correct code: the
-  lint must not be read as justifying every message; the
-  failure-path selftest `log-file-selftest.c++` is exempt,
-  its paths are intentionally wrong. Reference
+  VMs); stdout carries only the digest summary lines. The record file is
+  named by the unit registration: the ctest entry exports
+  `MDBX_TST_UNIT_NAME` (cmake/testing.cmake) and the owner derives the name
+  from it - the unit name plus the `.log` suffix (the CI artifact
+  collection gathers `tests/**/*.log`); a local run outside ctest falls
+  back to the executable name (for local debugging; the CI exports the
+  variable, all but the hand-written `rkl-full` and `get-cached-full`
+  entries, which bypass the chain and have no record owner today). The
+  explicit path is the failure-path selftest's tool;
+  the enforcement is tests/ci/check-testing-api.py: outside the selftest
+  the accepted spellings are the default constructions - the plain
+  declaration, the `type const name;` declarator, the empty-brace `{}` and
+  copy-init `= {}` inits, the declaration-specifier prefixes
+  (static/const/extern/constexpr/thread_local/mutable/inline) - and any
+  argument list or a non-empty brace initializer is a violation; the owner
+  token must start a statement: it follows `;{}`/`=` or a specifier chain
+  at a boundary, never a comma or a base-list colon; a statement also
+  follows a preprocessor line (including a backslash-continued one) -
+  directive lines are transparent to the boundary search; silently out of
+  the lint's scope (the documented holes, pinned clean by the lint's
+  tests): the declarations and parameters of the owner type, the
+  for/if-init declarations, the empty-`()` function declaration (the
+  most-vexing-parse), the inheritance base clause, the template member
+  calls and the `std::make_unique` factory, the alias constructions, the
+  new-expression, a construction inside a call argument, the
+  attribute-prefixed declaration, the macro body, the case/label follower,
+  the lambda return; a string that quotes a construction spelling is
+  flagged when the quoted spelling sits at a declaration-shaped position
+  (a plain string mention of the type is unseen). Reference
   implementation: `tests/support/log-file.h++` (the `unit_log_file` owner)
   used by `tests/ut/cursor/mechanics-measure.c++`; the engine's own records
   (the spill and slowpath NOTICE lines) route through
@@ -268,9 +279,9 @@ Therefore:
   previous run and the rest of the process's writers append, so the record
   stays bounded by the run (a `--gtest_repeat` iteration appends to the
   same run's file); a hard kill loses the buffered tail, up to the
-  `setvbuf` size. The record assumes a single writer per unit - name the
-  file after the unit, and do not run a whole-binary writer and a per-unit
-  writer of the same unit concurrently. **A unit that cannot write its
+  `setvbuf` size. The record assumes a single writer per unit - do not run
+  a whole-binary writer and a per-unit writer of the same unit
+  concurrently. **A unit that cannot write its
   record fails the test**: the owners latch the first failure, report it
   once, and their destructors fail the TEST - phase-less units included;
   assert the owner's state where the phase end is not enough
@@ -433,8 +444,9 @@ with fault injection (the probe-bus/MPROBE family).
   every private (implementation-internal) function/type with `tst_`; the
   public mirror constants follow the same `MDBX_TST_*` pattern; the
   doc-group is `c_testing`. The same `mdbx_tst_` prefix is also carried by
-  the shared test-environment utilities of `tests/ut/test-env.*`
-  (`mdbx_tst_getenv/setenv/unsetenv/timeout_scale/running_on_valgrind/
+  the shared test-environment utilities (`mdbx_tst_getenv` of
+  `tests/support/tst-getenv.h++`, and `tests/ut/test-env.*`'s
+  `mdbx_tst_setenv/unsetenv/timeout_scale/running_on_valgrind/
   mdbx_tst_scaled_wait_seconds/...`) - do not confuse them with the `c_testing`
   API entry points;
 - implement it in `tests/api.c` (`#include "../src/internals.h"`), which

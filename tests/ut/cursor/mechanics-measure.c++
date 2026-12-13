@@ -18,9 +18,10 @@
 // For every combination of table, starting state, operation and argument case it brings a cursor into
 // the starting state with public API calls only, runs the operation, and records the resulting state
 // with the probe set (on mdbx_cursor_copy() copies, so the probes do not move the cursor under test).
-// It RECORDS the matrix into `mechanics-measure.log`: one line per operation case, one `CM|start` per table and
-// start recipe, the 9 setup header lines and the `put_del` service line. Lines start with `CM|`. No row's outcome
-// is asserted - the setup steps are asserted, and the behaviour is pinned by the per-phase digests. The lines
+// It RECORDS the matrix into the record file named after the unit (mechanics-measure.log
+// under the ctest entry, the executable's own name in a direct run): one line per operation case, one `CM|start` per
+// table and start recipe, the 9 setup header lines and the `put_del` service line. Lines start with `CM|`. No row's
+// outcome is asserted - the setup steps are asserted, and the behaviour is pinned by the per-phase digests. The lines
 // emitted while a phase is open are passed through the platform mask
 // (page/maxkey/depth/long-value fields vary per platform) and accumulated into that phase's digest;
 // each phase TEST asserts its digest against the committed constants inline
@@ -335,9 +336,10 @@ std::string cm_mask(const std::string &line) {
 // and survives the run: the harness collects it into the cell-failure
 // artifact on a red cell (tests/AGENTS.md,
 // `@anchor:tests-agents-md-hygiene`), and the red-cell procedure reads it
-// (AGENTS.md, `@anchor:agents-md-build-ci`). The digests in memory are
-// unaffected.
-unit_log_file g_cm_record("mechanics-measure.log");
+// (AGENTS.md, `@anchor:agents-md-build-ci`). The name comes from the unit
+// registration: the ctest entry exports MDBX_TST_UNIT_NAME and the owner
+// derives it at the first open. The digests in memory are unaffected.
+unit_log_file g_cm_record;
 
 void cm_emit(const std::string &line) {
   g_cm_record.line(line);
@@ -390,8 +392,9 @@ void cm_end_phase(const char *phase) {
       EXPECT_EQ(std::string(g[0]) + "=" + g[1], std::string(phase) + "=" + got)
           << "the measured behaviour diverged from docs/engineering/"
              "cursor-mechanics.md - update the golden constant AND the doc "
-             "tables together (the full CM| record is in "
-             "mechanics-measure.log)";
+             "tables together (the full CM| record is in the unit's "
+             "record file: mechanics-measure.log under the ctest entry, "
+             "the executable's own name in a direct run)";
       return;
     }
   ADD_FAILURE() << "phase " << phase << " has no golden digest constant";

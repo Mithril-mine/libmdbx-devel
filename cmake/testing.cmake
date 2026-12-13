@@ -905,6 +905,15 @@ int main() { return 0; }
         mdbx_test_timeout_scale_factor(mdbx_gtest_scale)
         set_property(TEST ${name} APPEND PROPERTY
           ENVIRONMENT "MDBX_TEST_TIMEOUT_SCALE=${mdbx_gtest_scale}")
+        # Export the unit's own name: the per-operation record owners
+        # (tests/support/log-file.h++, engine-log-file.h++) derive the record
+        # file's name from it (tests/AGENTS.md, "a file per unit named
+        # after the unit"). APPENDed last, like the scale above. The chain
+        # contract: a caller that (re)defines ENVIRONMENT must APPEND to it,
+        # never replace it - a replacement silently drops the ASAN options,
+        # the scale and this name.
+        set_property(TEST ${name} APPEND PROPERTY
+          ENVIRONMENT "MDBX_TST_UNIT_NAME=${name}")
       endif()
     else()
       # GoogleTest is unavailable, or requires a newer C++ standard than the one
@@ -999,12 +1008,12 @@ int main() { return 0; }
   # families coexist across the section, and a mismatched filter would
   # silently select no tests - the SUITE-vs-TEST() agreement is enforced by
   # the tests/ci/check-testing-api.py lint). The manifest timeout (the
-  # configure fails when the entry is missing), the ASAN/SCALE env appends,
-  # the labels and the Windows ut-dlls fixture are applied per unit exactly
-  # as add_gtest() would for a standalone binary; without GoogleTest (or
-  # when the merged binary is not built at the requested standard) the
-  # entry becomes the same skip stub add_gtest() registers, with the same
-  # skip reason.
+  # configure fails when the entry is missing), the ASAN/SCALE/UNIT_NAME
+  # env appends, the labels and the Windows ut-dlls fixture are applied per
+  # unit exactly as add_gtest() would for a standalone binary; without
+  # GoogleTest (or when the merged binary is not built at the requested
+  # standard) the entry becomes the same skip stub add_gtest() registers,
+  # with the same skip reason.
   function(add_gtest_unit binary name)
     set(oneValueArgs TIMEOUT SUITE)
     set(multiValueArgs LABELS)
@@ -1040,6 +1049,15 @@ int main() { return 0; }
       mdbx_test_timeout_scale_factor(mdbx_gtest_scale)
       set_property(TEST ${name} APPEND PROPERTY
         ENVIRONMENT "MDBX_TEST_TIMEOUT_SCALE=${mdbx_gtest_scale}")
+      # The unit's own name for the record owners (tests/AGENTS.md, "a
+      # file per unit named after the unit"): a merged binary runs its
+      # units as separate processes, so every entry exports its own.
+      # APPENDed last, like the scale above. The chain contract: a caller
+      # that (re)defines ENVIRONMENT must APPEND to it, never replace it -
+      # a replacement silently drops the ASAN options, the scale and this
+      # name.
+      set_property(TEST ${name} APPEND PROPERTY
+        ENVIRONMENT "MDBX_TST_UNIT_NAME=${name}")
     else()
       # The same skip reasons as add_gtest(): the target is absent either
       # because GoogleTest is unavailable, or because it requires a newer

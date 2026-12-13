@@ -19,6 +19,9 @@
 #include <cstring>
 #include <string>
 #include <unordered_set>
+#include <vector>
+
+#include "tst-getenv.h++"
 
 #include <gtest/gtest.h>
 
@@ -28,17 +31,62 @@
  * so the record goes to a buffered file instead - one file per unit, named
  * after the unit (a merged-binary cluster runs unit processes in parallel).
  * The file survives the run: the harness collects the unit log files into
- * the `cell-failure` artifact of a red cell. */
+ * the `cell-failure` artifact of a red cell.
+ *
+ * The record's name is the unit's, and it comes from the registration, not
+ * from a hand-written path: the ctest entry exports MDBX_TST_UNIT_NAME
+ * (cmake/testing.cmake) and the default constructor derives the name from it
+ * at the first open. A local run outside ctest has no such variable and
+ * falls back to the executable's own name from GoogleTest's argv - that
+ * fallback exists for local debugging; the CI cells export the variable,
+ * all but the hand-written rkl-full and get-cached-full entries, which
+ * bypass the chain and have no record owner today. The derivation is lazy
+ * (at the first write): the file-scope owners are constructed during static
+ * initialization, where getenv already works but an eagerly-truncating
+ * constructor would wipe a merged neighbor's log, and the argv leg needs
+ * InitGoogleTest() anyway. The explicit-path constructor stays for the
+ * failure-path selftest and is forbidden everywhere else by
+ * tests/ci/check-testing-api.py. */
 
 class unit_log_file {
-  const std::string path;
+  std::string path;
   FILE *file = nullptr;
   bool failed = false;
   bool reported = false;
 
+  /* The argv is valid after InitGoogleTest(), which every test main calls;
+   * the resolution is lazy and runs inside a TEST body. The internal
+   * spelling of GetArgvs() is the one GoogleTest carries: the public
+   * namespace has no GetArgvs in the versions the CI pins (they keep it in
+   * testing::internal, exported with GTEST_API_). */
+  static std::string default_record_path() {
+    return derive_record_name(mdbx_tst_getenv(kUnitNameEnv), ::testing::internal::GetArgvs());
+  }
+
   /* `errno` is only meaningful for the failing syscall sites; the caller
    * picks the variant. */
 public:
+  /* The variable the registration exports the unit's name through: the
+   * derivation reads it and the selftest's canary pins the literal - a
+   * misspelling here turns the canary red on the CI cells. */
+  static constexpr char kUnitNameEnv[] = "MDBX_TST_UNIT_NAME";
+  /* The record-name derivation, pure for the selftest's fixed-input pins:
+   * the unit's own name plus the `.log` suffix when the registration
+   * exported one (a non-empty MDBX_TST_UNIT_NAME), otherwise - outside
+   * ctest, for the local debugging - the executable's own name from
+   * GoogleTest's argv. An unresolvable name yields an empty path, whose
+   * open fails loudly - the failure contract
+   * (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`) - instead of
+   * inventing a name. */
+  static std::string derive_record_name(const char *unit_env, const std::vector<std::string> &argvs) {
+    if (unit_env && *unit_env)
+      return std::string(unit_env) + ".log";
+    if (!argvs.empty() && !argvs[0].empty()) {
+      const size_t slash = argvs[0].find_last_of("/\\");
+      return argvs[0].substr(slash + 1) + ".log";
+    }
+    return std::string();
+  }
   /* the one-shot failure report to stderr; the consumers assert the state
    * with operator bool() */
   void report(const char *what, const char *reason = nullptr, bool latches = true) {
@@ -54,7 +102,9 @@ public:
   /* Opens on the first write, not on construction: in a merged-binary
    * cluster every unit process runs the static initialization of every
    * translation unit, so an eagerly-truncating constructor would wipe the
-   * log of a concurrently running neighbor. 1 MB buffer: the default 4 KB
+   * log of a concurrently running neighbor - and the derivation is
+   * deferred anyway, for its argv leg needs InitGoogleTest()
+   * (see derive_record_name()). The 1 MB buffer: the default 4 KB
    * turns tens of thousands of lines into hundreds of flush syscalls, and
    * a single write syscall costs milliseconds on some runner VMs. The
    * first failure - an unopenable file, a write or a flush error - is
@@ -63,9 +113,11 @@ public:
    * written), and the captured stdout is never substituted - that is the
    * whole point of the rule. The consumer is expected to fail the test
    * when operator bool() goes false (see close()). The file assumes a
-   * single writer per
-   * unit: name it after the unit, and do not run a whole-binary writer and
-   * a per-unit writer of the same unit concurrently. */
+   * single writer per unit - do not run a whole-binary writer and a
+   * per-unit writer of the same unit concurrently. */
+  unit_log_file() = default;
+  /* the failure-path selftest's tool: an explicit path is lint-forbidden
+   * everywhere else (tests/ci/check-testing-api.py) */
   explicit unit_log_file(const char *path_arg) : path(path_arg) {}
   unit_log_file(const unit_log_file &) = delete;
   unit_log_file &operator=(const unit_log_file &) = delete;
@@ -117,6 +169,12 @@ public:
       return;
     if (!file) {
       try {
+        /* the default constructor leaves the name empty: the derivation is
+         * deferred to the first open - a file-scope owner is constructed
+         * during static initialization, where the argv leg of the
+         * derivation is not valid yet (see derive_record_name()) */
+        if (path.empty())
+          path = default_record_path();
         /* the first open of the path in this process truncates, the rest
          * append: the record is bounded by the run
          * (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`) */

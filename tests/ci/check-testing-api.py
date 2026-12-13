@@ -3,7 +3,7 @@
 `@anchor:tests-agents-md-testing-api`,
 issue https://github.com/Mithril-mine/libmdbx-devel/issues/519).
 
-Checks four invariants of the staged "no direct inclusion" campaign:
+Checks five invariants of the staged "no direct inclusion" campaign:
 
 (a) every `MDBX_TST_*` mirror macro defined in `tests/api.h` is pinned with
     a `STATIC_ASSERT`/`STATIC_ASSERT_MSG` in `tests/api.c` - a drift of a
@@ -19,44 +19,81 @@ Checks four invariants of the staged "no direct inclusion" campaign:
     and `tests/framework` stay inside the sanctioned list of issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 -
     the list shrinks to empty as the rework stages land, and any new
     direct inclusion outside it fails the lint;
-(d) the per-operation record files are named after their units
-    (tests/AGENTS.md, "Per-operation logging goes to a file"): the lint
-    reads the add_ut()/add_gtest_merged()/add_gtest_unit() registrations of
-    tests/CMakeLists.txt and tests/ut/issues/CMakeLists.txt, and every
-    unit_log_file / unit_engine_logger owner must take its path as a
-    direct init with a plain string literal or a char-array/pointer
-    constant of the source, whose basename is exactly the ctest unit name
-    plus the `.log` suffix; the file named log-file-selftest.c++ is exempt
-    (its paths are intentionally wrong). The scope is every owner of a
-    recognized spelling - the direct inits `type name(...)`,
-    `type name{...}`, `type const name(...)` and the assignment-form
-    temporary `type(...)`.
-    * the accepted arguments: a plain literal (adjacent literals joined)
-      and a char-array/pointer constant of the source, qualified or not
-      and unambiguous within its file;
-    * flagged, whatever the argument, with one cannot-verify wording for
-      any rejected shape - "a construction spelling the lint cannot
-      verify: <form>": a concatenation, a std::string temporary, a
-      .c_str() call, an expression - factory declarations included, the
-      rule requires the path visible at the construction site, and a
-      factory hides it; an identifier that names no char constant of the
-      source is reported as a resolution finding;
-    * out of scope, silently unseen: member/static access,
-      sizeof/alignof and template arguments, pointer/reference
-      declarations and parameters, string mentions of the type, a
-      construction through a typedef/using alias of the owner, and the
-      ctor-initializer-list spelling; a function-pointer declarator -
-      `unit_log_file (*cb)(int);` standalone or as a parameter - is
-      flagged as an unverifiable spelling;
-    * known holes: the second declarator of a multi-declarator line
-      (`type a("ok"), b("wrong")`) is neither seen nor flagged while its
-      file would be written, and the later declarators of a
-      comma-separated constant line are invisible to the ambiguity check
-      (two same-name definitions on one line count as one); a constant
-      inside a disabled preprocessor region or a macro body is indexed as
-      live - two textual definitions of one name stay an ambiguity; an
-      odd-quote raw literal can lose the constants that follow (the
-      parity limit).
+(d) the per-operation record files are named by the unit registration
+    (tests/AGENTS.md, "Per-operation logging goes to a file"): outside
+    the file named log-file-selftest.c++ (the failure-path selftest, whose
+    paths are intentionally wrong), every unit_log_file /
+    unit_engine_logger construction must take NO argument - the owner
+    derives the record name from MDBX_TST_UNIT_NAME, which the unit's
+    ctest entry exports (cmake/testing.cmake); an explicit argument - a
+    path or anything else, an argument list or a non-empty brace
+    initializer, at a construction site or in a factory line - is a
+    violation naming the mechanics.
+    * the accepted spellings: the plain declaration `type name;`, the
+      `type const name;` declarator, the empty-brace `type name{};` init
+      and the copy-init `type name = {};`; the declaration-specifier
+      prefixes (static, const, extern, constexpr, thread_local, mutable,
+      inline) anchor like the preceders - `static unit_log_file r;` is
+      counted and `static unit_log_file r("p")` is flagged;
+    * the match is anchored to a statement: the owner token must start a
+      statement - it follows `;{}`/`=` or a specifier chain at a boundary,
+      never a comma or a base-list colon (the `:` anchors only an access
+      specifier, `public:`/`protected:`/`private:`). A line start is a
+      boundary only when the previous non-space character is one of `;{}=`
+      or there is none: a continuation line is never a boundary, so a
+      multi-line spelling whose owner token does not start its line (the
+      wrapped base list, the wrapped-parens copy-init included) is out of
+      scope; a statement also follows a preprocessor line (including a
+      backslash-continued one) - directive lines are transparent to the
+      boundary search;
+    * out of scope, silently unseen - the documented holes, each pinned
+      clean by the lint's tests: member/static access, sizeof/alignof and
+      template arguments (the `std::make_unique<unit_log_file>("p")`
+      factory included - the owner token is a template argument and no
+      owner spelling matches it), pointer/reference declarations and
+      parameters, the for/if-init declarations, string mentions of the
+      type, a construction through a typedef/using alias of the owner, the
+      ctor-initializer-list spelling, the second declarator of a
+      multi-declarator line, a function declaration returning the owner
+      (the empty `()` argument list - the most-vexing-parse: it is never
+      a construction in C++), an inheritance base clause
+      (`struct F : public unit_log_file { ... }`), the
+      `optional<unit_log_file>::emplace("path")`-style template member
+      calls, a new-expression (`new unit_log_file("x")`), a construction
+      inside a call argument (`take(unit_log_file("x"))`), an
+      attribute-prefixed declaration (`[[maybe_unused]] unit_log_file
+      r("x")`), a macro body (`#define REC(name) unit_log_file name("x")`),
+      a case/label follower, and a lambda's `return unit_log_file(p)`;
+    * limits: the copy-init accepts only the empty-brace initializer - any
+      other non-`(` one (`= make_record("hardcoded.log")`, a factory
+      declared in another file included) is flagged, for a legal one can
+      only be an elided temporary whose construction site is what the rule
+      forbids; a comparison against the owner (`a == unit_log_file("p")`)
+      is unseen - a lone `=` is the copy-init preceder, the tail of `==`
+      is not, and the class defines no comparison today (a future
+      operator== makes the row live); a using-alias DECLARATION of the
+      owner (`using record_t = unit_log_file;`) reads as a default
+      construction and is counted as one - the `=` anchor; a typedef
+      declaration is not a construction position and is unseen, like any
+      expression spelling; a function-pointer declarator -
+      `unit_log_file (*cb)(int);` standalone - is flagged with the same
+      wording as any other argument list; a diagnostic string quoting a
+      construction spelling can be flagged when the quoted spelling sits
+      at a declaration-shaped position
+      (`"...; unit_log_file r(path);..."`) - the lint has no literal
+      awareness, the string-interior masking was dropped with the parsing
+      machinery;
+    * limits of the scan itself: only the .c/.c++/.cpp sources of tests/ut
+      are walked (no headers, no other directory), and an export missing
+      under CI is silent - the owner falls back to the executable's name
+      (the selftest's CI leg and check_unit_name_export() carry it).
+
+(e) the MDBX_TST_UNIT_NAME export is load-bearing: the add_gtest() and
+    add_gtest_unit() bodies of cmake/testing.cmake must each carry the
+    APPEND literal of the export, and no caller in tests/**/CMakeLists.txt
+    may set the ENVIRONMENT property without the APPEND keyword - a
+    replacement silently drops the whole registration chain
+    (check_unit_name_export()).
 
 Usage: check-testing-api.py [repo-root]  (defaults to the repo of this file)
 Exit codes: 0 = clean, 1 = violations found (printed to stdout).
@@ -178,16 +215,17 @@ TEST_SUITE_RE = re.compile(r'^TEST(?:_[A-Z]+)?\(\s*([A-Za-z0-9_]+)\s*,', re.M)
 
 
 def _source_tokens(tokens, start):
-    """The path tokens of a SOURCE/SOURCES list: a fully quoted token is a
-    path (the quoted style of the issues registrations) stripped and kept,
-    a capitalized token is a keyword (LIBRARY, DEPENDS, LABELS, TIMEOUT,
+    """The path tokens of a SOURCES list: a fully quoted token is a path
+    (the quoted style of the issues registrations) stripped and kept, a
+    capitalized token is a keyword (LIBRARY, DEPENDS, LABELS, TIMEOUT,
     PREFIX - every keyword of the registrations is capitalized) and ends
     the list, and a token with inner quotes is neither a path nor a
     keyword - it ends the list too. Without the keyword stop a trailing
     LIBRARY would be opened as a source file by the consumers. The
     tokenizer is whitespace-based: a quoted path containing a space reads
-    as two tokens and its source lands as "cannot be resolved" - loud
-    and actionable, never silently unchecked."""
+    as two tokens and the source is not registered - its SUITE then has no
+    entry and check_merged_suites reports the orphan loudly, never
+    silently unchecked."""
     for token in tokens[start:]:
         if not token:
             continue
@@ -202,15 +240,14 @@ def _source_tokens(tokens, start):
 
 
 def registration_index(root=None):
-    """The unit/binary registration index shared by check_merged_suites()
-    and check_log_file_naming(): the add_ut() sources keyed by their unit
-    name, the sources of every add_gtest_merged() binary keyed by the
-    binary, the add_gtest_unit() entries keyed by (binary, suite). One
-    parser for both checks: a malformed registration is reported once,
-    here, and never re-reported by a consumer that would parse the same
-    call again."""
+    """The merged-binary registration index of check_merged_suites(): the
+    sources of every add_gtest_merged() binary keyed by the binary, the
+    add_gtest_unit() entries keyed by (binary, suite). The record-owner
+    check does not read the registrations at all - the record name comes
+    from the MDBX_TST_UNIT_NAME export at run time - so this index serves
+    the SUITE agreement alone, and a malformed registration is reported
+    once, here."""
     problems = []
-    units_by_source = {}
     sources_by_binary = {}
     unit_by_suite = {}
     root = root or ROOT
@@ -231,13 +268,6 @@ def registration_index(root=None):
             if "SOURCES" in tokens:
                 sources_by_binary[tokens[0]] = [
                     (base, rel) for rel in _source_tokens(tokens, tokens.index("SOURCES") + 1)]
-        for body in _cmake_call_bodies(text, "add_ut"):
-            tokens = body.split()
-            if "SOURCE" not in tokens:
-                continue
-            name = tokens[0]
-            for rel in _source_tokens(tokens, tokens.index("SOURCE") + 1):
-                units_by_source[os.path.normpath(os.path.join(base, rel))] = name
         for body in _cmake_call_bodies(text, "add_gtest_unit"):
             tokens = body.split()
             if len(tokens) < 2:
@@ -249,7 +279,7 @@ def registration_index(root=None):
             else:
                 suite = name.replace("-", "_")
             unit_by_suite[(binary, suite)] = name
-    return units_by_source, sources_by_binary, unit_by_suite, problems
+    return sources_by_binary, unit_by_suite, problems
 
 
 def check_merged_suites(index=None):
@@ -258,7 +288,7 @@ def check_merged_suites(index=None):
     --gtest_filter selects no tests while the ctest entry stays green."""
     if index is None:
         index = registration_index()
-    _, sources_by_binary, unit_by_suite, _ = index
+    sources_by_binary, unit_by_suite, _ = index
     suites_by_binary = {}
     for binary, suite in unit_by_suite:
         suites_by_binary.setdefault(binary, set()).add(suite)
@@ -293,33 +323,121 @@ def check_merged_suites(index=None):
 
 
 _LOG_OWNER_NAMES = r'(?:unit_log_file|unit_engine_logger)'
-# The construction of a record owner: the optional `name` / `const name`
-# declarator (the const construction is `type const name(...)`), the brace
-# init, and the assignment-form temporary `type(...)`. The captured group
-# is the opening paren or brace whose balance the argument extraction
-# follows. What the regex cannot see - member/static access, declarations
-# and parameters, one declarator of many - is out of the lint's scope by
-# its module docstring, item (d): it is neither checked nor flagged.
-LOG_OWNER_RE = re.compile(r'\b' + _LOG_OWNER_NAMES + r'(?:\s+(?:const\s+)?\w+)?\s*([{(])')
-# The char-array and char-pointer constants an owner's path may be taken
-# from: the modifier order varies (`static const char kX[]`, `const char
-# *const kX`, `static constexpr const char kX[]`, `char const kX[]`), so the
-# modifiers repeat around the `*`; a namespace- or class-qualified
-# definition (`const char fixture::kPath[]`) is keyed by its terminal
-# segment, while a global `::kX` definition is not captured - its use is
-# reported as the resolution finding. The known-uncaptured spellings, so
-# the next widening starts from facts: u8"..." literals, template-id
-# qualified names (`F<int>::kPath`), the global-`::` definitions. The
-# value group captures adjacent literals whole ("a" "b"); the consumer
-# concatenates the quoted fragments.
-CONSTANT_DEF_RE = re.compile(
-    r'\b(?:(?:static|constexpr|const)\s+)*char\s*(?:const\s+)?\*?\s*(?:const\s+)?'
-    r'((?:(?:\w+::)*)\w+)\s*'
-    r'(?:\[[^\]]*\])?\s*=\s*((?:"[^"]*"\s*)+)')
+# The spellings of a record owner: the declarator (plain, or `const` after
+# the type) followed by `;` - the default construction the mechanics accept -
+# or by `{`, `(` or `=` (the copy-init `type name = {...}`). The empty-brace
+# init and the empty `= {}` copy-init are accepted; any argument list and a
+# non-empty brace initializer are flagged; the empty `()` argument list is
+# the most-vexing-parse function declaration, never a construction. The
+# optional declarator is what keeps the assignment/factory form `type(...)`
+# and the function-pointer declarator `type (*cb)(int)` matched too. What
+# the regex cannot see - member/static access, declarations and parameters,
+# one declarator of many - is out of the lint's scope by its module
+# docstring, item (d): it is neither checked nor flagged.
+LOG_OWNER_RE = re.compile(
+    r'\b' + _LOG_OWNER_NAMES + r'(?:\s+const\s+\w+|\s+\w+)?\s*(?P<opener>[;{(=])')
 # The failure-path selftest is exempt by its exact basename - its record
 # paths are intentionally wrong. A substring match would exempt a future
 # lookalike (real-selftest.c++ and the like) that must be linted.
 SELFTEST_BASENAME = "log-file-selftest.c++"
+
+# The declaration preceders a statement may follow on the same line; the
+# `:` case keeps its own branch (an access specifier anchors, an
+# inheritance clause does not), and a `=` anchors only as a lone one (the
+# tail of `==` is a comparison, not an initializer).
+_DECLARATION_PRECEDERS = ";{}="
+# The declaration-specifier words the anchor walks back through: each word
+# of the chain must itself sit at a boundary by the same rule.
+_DECLARATION_SPECIFIERS = (
+    "static", "const", "extern", "constexpr", "thread_local", "mutable", "inline")
+
+
+def _logical_line_start(text, line_start):
+    """The start of the logical line the physical line at line_start
+    belongs to: a backslash-continued directive spills its body over the
+    physical lines that follow, so the walk goes back while the previous
+    physical line rstrip()-ends with a backslash."""
+    while line_start > 0:
+        prev_start = text.rfind("\n", 0, line_start - 1) + 1
+        if not text[prev_start:line_start - 1].rstrip().endswith("\\"):
+            break
+        line_start = prev_start
+    return line_start
+
+
+def _at_declaration_boundary(text, match_start):
+    """True when the owner token starts a statement: it follows one of
+    `;{}`/`=` or an access specifier at a boundary, or a chain of
+    declaration-specifier words (static, const, extern, constexpr,
+    thread_local, mutable, inline) whose own start is anchored the same
+    way - `static unit_log_file r;` is anchored, `return
+    unit_log_file("x")` is not. A line start is a boundary only when the
+    previous non-space character is one of `;{}=` (the declaration
+    preceders minus the base-list colon) or there is none: a line whose
+    predecessor is a comma, an operator, a `(` or a base-list colon is a
+    continuation, never a start - the clang-format-wrapped base list
+    (`struct fixture : ::testing::Test,\\n unit_log_file { ... }`) is not
+    read as a construction. The `:` anchors only an access specifier -
+    the word before it must be public/protected/private - so a base-list
+    colon does not anchor either. A preprocessor line is transparent: the
+    predecessor that ends a directive line is the keyword's last letter,
+    never a preceder, so the resolution repeats from the line before it -
+    a directive is never a boundary by itself, mid-continuation it keeps
+    the continuation unresolved; the logical line is resolved, so a
+    backslash-continued directive is transparent as a whole. A lone `=`
+    anchors, the tail of `==` is a comparison and does not."""
+    start = match_start
+    while True:
+        i = start - 1
+        while i >= 0 and text[i] in " \t\r":
+            i -= 1
+        if i < 0:
+            return True  # the file start
+        if text[i] == "\n":
+            # the first token of its line: the previous non-space character
+            # decides (a continuation line is never a boundary)
+            while i >= 0 and text[i] in " \t\r\n":
+                i -= 1
+            if i < 0:
+                return True  # nothing but blanks before: the file start
+        # a preprocessor line is transparent to the boundary search: the
+        # predecessor that ends a directive line is the keyword's last
+        # letter, never a preceder - jump to the line before it and repeat
+        # the resolution (a loop: consecutive directives). The logical line
+        # is resolved: a backslash-continued directive spills its body over
+        # the physical lines that follow, and a continuation line does not
+        # start with `#` by itself.
+        line_start = text.rfind("\n", 0, i) + 1
+        logical_start = _logical_line_start(text, line_start)
+        line_end = text.find("\n", i)
+        if line_end < 0:
+            line_end = len(text)
+        if (text[logical_start:line_end].lstrip().startswith("#")
+                and text[i + 1:line_end].strip() == ""):
+            start = logical_start
+            continue
+        if text[i] == "=":
+            # a copy-init preceder is a lone `=`: the tail of `==` is a
+            # comparison, not an initializer
+            if i > 0 and text[i - 1] == "=":
+                return False
+            return True
+        if text[i] in _DECLARATION_PRECEDERS:
+            return True
+        if text[i] == ":":
+            j = i - 1
+            while j >= 0 and (text[j].isalnum() or text[j] == "_"):
+                j -= 1
+            return text[j + 1:i] in ("public", "protected", "private")
+        # the preceding word may be a declaration specifier, whose own
+        # start is anchored by the same rule
+        j = i
+        while j >= 0 and (text[j].isalnum() or text[j] == "_"):
+            j -= 1
+        if text[j + 1:i + 1] in _DECLARATION_SPECIFIERS:
+            start = j + 1
+            continue
+        return False
 
 
 def strip_cpp_comments(text):
@@ -331,8 +449,10 @@ def strip_cpp_comments(text):
     Approximations: an R"(...)" raw literal is treated as a plain quoted
     span (a quote-like sequence inside it ends the span early; an odd
     number of inner quotes makes the last span run to the end of the
-    file - the constants that follow start inside a span and report the
-    resolution finding), and an apostrophe outside a literal (a digit
+    file, so the // comments that follow read as literal text and the
+    owner spellings inside them are not masked - a malformed region can
+    produce a false finding, the lint must not be read as justifying
+    every message), and an apostrophe outside a literal (a digit
     separator) would open a character span running to the next quote -
     the test sources use no digit separator outside comments."""
     out = []
@@ -370,85 +490,18 @@ def strip_cpp_comments(text):
     return "".join(out)
 
 
-def _quoted_span_intervals(text):
-    """The [start, end) intervals of the quoted spans - string and
-    character literals, backslash escapes honored. The same raw-string
-    approximation as strip_cpp_comments: a raw literal's first quote
-    closes it early, so a phantom definition inside a raw literal starts
-    inside a span and is not indexed; an odd number of inner quotes makes
-    the last span run to the end of the file - the constants that follow
-    start inside a span and report the resolution finding."""
-    intervals = []
-    i, n = 0, len(text)
-    while i < n:
-        ch = text[i]
-        if ch == '"' or ch == "'":
-            start = i
-            i += 1
-            while i < n:
-                if text[i] == '\\' and i + 1 < len(text):
-                    i += 2
-                elif text[i] == ch:
-                    i += 1
-                    break
-                else:
-                    i += 1
-            intervals.append((start, i))
-        else:
-            i += 1
-    return intervals
-
-
-def _in_span(intervals, position):
-    """True when position sits inside one of the quoted-span intervals."""
-    for start, end in intervals:
-        if start <= position < end:
-            return True
-    return False
-
-
-def _inside_paren_context(text, intervals, match_start):
-    """True when a constant sitting at match_start is inside a parameter
-    list or an argument list: an unmatched `(` on the way back - counting
-    `)` up and `(` down at positions outside the quoted spans - means the
-    paren context is open at the constant. The statement boundary (`;`,
-    `{`, `}` or the file start) is searched outside the quoted spans too:
-    a `;`/`{`/`}` inside a string default is a literal, not a boundary. A
-    statement boundary bounds the damage of an unmatched `(`, and a
-    stray `)` above the boundary is not this statement's context; a
-    preprocessor line is not a boundary - directive content before the
-    constant participates in the count."""
-    boundary = match_start
-    while boundary > 0 and (text[boundary - 1] not in ";{}"
-                            or _in_span(intervals, boundary - 1)):
-        boundary -= 1
-    count = 0
-    for position in range(match_start - 1, boundary - 1, -1):
-        if _in_span(intervals, position):
-            continue
-        ch = text[position]
-        if ch == ')':
-            count += 1
-        elif ch == '(':
-            count -= 1
-            if count < 0:
-                return True
-    return False
-
-
-def _owner_argument(text, match):
-    """The first argument of the owner construction whose opening paren or
-    brace the match ends with: a balanced scan to the matching closer, cut
-    at the first top-level comma (the path is the first argument). A
-    quoted span, string or character, is argument text, not structure:
+def _bracket_content(text, opener_at):
+    """The content between the bracket at opener_at and its matching
+    closer: a balanced scan, cut at the first top-level comma. A quoted
+    span, string or character literal, is content text, not structure:
     its commas and parens (`"sub,dir/unit-a.log"`) do not cut and do not
     shift the balance, and the `"` inside a character literal
     (`pick('"')`) does not open a string span (backslash escapes
-    honored). An argument containing a template comma is quoted up to
-    that comma - chosen over `<`/`>` depth tracking, which a comparison
-    inside an expression argument would unbalance and misdiagnose the
-    cut. None when the construction never closes."""
-    depth, i, start = 1, match.end(), match.end()
+    honored). None when the bracket never closes. The record-owner check
+    uses it to tell an empty brace/paren group from a non-empty one; the
+    comma cut is harmless there (a group of any content is flagged either
+    way)."""
+    depth, i, start = 1, opener_at + 1, opener_at + 1
     while i < len(text):
         ch = text[i]
         if ch == '"' or ch == "'":
@@ -471,91 +524,33 @@ def _owner_argument(text, match):
         elif ch == "," and depth == 1:
             break
         i += 1
-    else:  # the loop ran out of text: the construction is never closed
+    else:  # the loop ran out of text: the bracket never closes
         return None
     return text[start:i].strip()
 
 
-def _cannot_verify(form):
-    """The one message for an unaccepted argument, at every context: a
-    declaration and an expression alike are constructions the lint
-    cannot verify."""
-    return ("a construction spelling the lint cannot verify: {} - only a plain "
-            "string literal or a char-array/pointer constant of the source is "
-            "accepted (tests/AGENTS.md, \"Per-operation logging goes to a file\")".format(form))
-
-
-def _owner_path_literal(argument, constants):
-    """The path literal behind an owner's first argument, or (None,
-    message) naming why it is not one. Only a run of adjacent string
-    literals and a char constant of the source - qualified or not - are
-    accepted; everything else is flagged, nothing is skipped: one
-    cannot-verify wording for any rejected shape, an identifier that
-    names no char constant of the source as a resolution finding.
-    Accepting the first quoted fragment anywhere would let `dir +
-    "unit-a.log"` pass with its directory prefix dropped, and a factory
-    declaration hides the path from the construction site - flagged for
-    exactly that."""
-    if argument is None:
-        return None, _cannot_verify("a construction whose argument list does not close")
-    adjacent = re.fullmatch(r'((?:"[^"]*"\s*)+)', argument)
-    if adjacent:
-        return "".join(re.findall(r'"([^"]*)"', adjacent.group(1))), None
-    if re.fullmatch(r'(?:::)?\w+(?:::\w+)*', argument):
-        # the definitions are keyed by their terminal segment; a
-        # qualified argument resolves the same way, a bare one as it is
-        # written
-        name = argument.rsplit("::", 1)[-1] if "::" in argument else argument
-        values = constants.get(name)
-        if values is None:
-            return None, "an identifier `{}` that names no char constant of the source".format(argument)
-        if len(values) > 1:
-            return None, ("the path constant `{}` is defined {} times in the source - a path "
-                          "constant name must be unambiguous within its source file "
-                          "(tests/AGENTS.md, \"Per-operation logging goes to a file\")".format(name, len(values)))
-        return values[0], None
-    if argument == "":
-        form = "no argument"
-    elif '"' in argument and "+" in argument:
-        form = "a concatenation `{}`".format(argument)
-    elif ".c_str()" in argument:
-        form = "a c_str() call"
-    elif "std::string" in argument:
-        form = "a std::string temporary"
-    elif "(" in argument or "::" in argument:
-        form = "a call expression `{}`".format(argument)
-    else:
-        form = "an expression `{}`".format(argument)
-    return None, _cannot_verify(form)
-
-
-def check_log_file_naming(root=None, index=None):
-    """Every per-operation record file is named after its unit: the first
-    constructor argument of unit_log_file / unit_engine_logger must resolve
-    to a path whose basename is exactly the ctest unit name plus the
-    `.log` suffix, with no directory part (tests/AGENTS.md, "a file per
-    unit named after the unit"; the suffix is what the CI artifact
-    collection gathers, tests/**/*.log). Only a plain literal (adjacent
-    literals joined) and an unambiguous char-array/pointer constant of
-    the source are accepted as the argument - anything else is reported
-    with its wording instead of being guessed. Sources whose unit name is
-    not resolvable from the registrations are
-    violations, not skips - a silent skip would hide exactly the floods
-    this rule exists for (the
-    [issue 890](https://github.com/Mithril-mine/libmdbx-devel/issues/890)
-    class). The failure-path selftest is exempt by its exact basename: its
-    paths are intentionally wrong.
+def check_log_file_naming(root=None):
+    """Every per-operation record owner takes no argument outside the
+    failure-path selftest: the record name comes from the unit registration
+    (the ctest entry exports MDBX_TST_UNIT_NAME, cmake/testing.cmake) and
+    the owner derives it at the first open, so the accepted spellings are
+    the default constructions - the plain declaration, the `const`
+    declarator, the empty-brace init and the `= {}` copy-init - and any
+    explicit argument (a path or anything else, an argument list or a
+    non-empty brace initializer, a factory line included) is a violation
+    naming the mechanics (tests/AGENTS.md, "Per-operation logging goes to a file"). The match is anchored to a
+    declaration position (_at_declaration_boundary); the empty `()`
+    argument list is the most-vexing-parse function declaration, never a
+    construction, and is out of scope. The selftest is exempt by its exact
+    basename: its paths are intentionally wrong.
 
     Returns (problems, owners_checked, sources_checked): an owner is
-    counted once its argument resolves, a source once its unit does."""
+    counted once its spelling is accepted, a source once a match of the
+    owner regex is seen in it."""
     problems = []
     owners_checked = 0
     sources_checked = 0
-    unresolved_sources = 0
     root = root or ROOT
-    if index is None:
-        index = registration_index(root)
-    units_by_source, sources_by_binary, unit_by_suite, _ = index
     for dirpath, _, names in os.walk(os.path.join(root, "tests", "ut")):
         for name in names:
             if not name.endswith((".c", ".c++", ".cpp")):
@@ -568,80 +563,135 @@ def check_log_file_naming(root=None, index=None):
             owners = list(LOG_OWNER_RE.finditer(text))
             if not owners:
                 continue
-            suites = sorted({m.group(1) for m in TEST_SUITE_RE.finditer(text)})
-            unit = units_by_source.get(path)
-            if unit is None:
-                resolved = []
-                for (binary, suite), unit_name in sorted(unit_by_suite.items()):
-                    if suite not in suites:
-                        continue
-                    sources = [os.path.normpath(os.path.join(base, rel))
-                               for base, rel in sources_by_binary.get(binary, [])]
-                    if path in sources:
-                        resolved.append(unit_name)
-                unit = resolved[0] if len(resolved) == 1 else None
-            if unit is None:
-                unresolved_sources += 1
-                problems.append("{}: a per-operation record owner whose unit name cannot be "
-                                "resolved from the registrations (tests/AGENTS.md, "
-                                "the naming lint)".format(path))
-                continue
             sources_checked += 1
-            # name -> every value defined in the source: a repeated name is
-            # ambiguous, and ambiguity is reported, never silently picked.
-            # A qualified definition is keyed by its terminal segment,
-            # matching the use-site resolution. A capture is indexed only
-            # when it starts outside a quoted span and outside a paren
-            # context: the spans come from one forward pass (the same
-            # raw-string approximation as strip_cpp_comments - a raw
-            # literal's first quote closes it early, so a phantom
-            # definition inside a raw literal starts inside a span and is
-            # not indexed, and an odd number of inner quotes makes the
-            # last span run to the end of the file), the paren context
-            # from a statement-local back-scan. The documented limits: a
-            # comma-separated line
-            # indexes only its first declarator - the later declarators
-            # are invisible to the ambiguity check, two same-name
-            # definitions on one line count as one; a constant inside a
-            # disabled preprocessor region or a macro body is indexed as
-            # live - two textual definitions of one name stay an
-            # ambiguity.
-            spans = _quoted_span_intervals(text)
-            constants = {}
-            for m in CONSTANT_DEF_RE.finditer(text):
-                if _in_span(spans, m.start()):
-                    continue
-                if _inside_paren_context(text, spans, m.start()):
-                    continue
-                name = m.group(1).rsplit("::", 1)[-1]
-                constants.setdefault(name, []).append(
-                    "".join(re.findall(r'"([^"]*)"', m.group(2))))
             for m in owners:
-                argument = _owner_argument(text, m)
-                literal, message = _owner_path_literal(argument, constants)
-                if message is not None:
-                    # An argument failure is a finding of its own, reported
-                    # here and never by the unresolved-sources summary: the
-                    # unit of this source is known, only the spelling is not.
-                    problems.append("{}: {}".format(path, message))
+                if not _at_declaration_boundary(text, m.start()):
                     continue
-                owners_checked += 1
-                if not literal.endswith(".log"):
-                    problems.append("{}: the record file `{}` must carry the `.log` suffix - "
-                                    "the CI artifact collection gathers tests/**/*.log "
-                                    "(tests/AGENTS.md, \"Per-operation logging goes to a file\")".format(path, literal))
-                elif "/" in literal[:-4]:
-                    problems.append("{}: the record file `{}` carries a directory part - the "
-                                    "records live in the ctest working directory "
-                                    "(tests/AGENTS.md, \"Per-operation logging goes to a file\")".format(path, literal))
-                elif literal[:-4] != unit:
-                    problems.append("{}: the record file `{}` is not named after the unit `{}` "
-                                    "(tests/AGENTS.md, \"Per-operation logging goes to a file\", the naming lint)".format(path, literal, unit))
-    if unresolved_sources:
-        problems.append("check-testing-api: {} record-owner source(s) were skipped without "
-                        "a resolved unit name - the lint must not check only part of "
-                        "the corpus (tests/AGENTS.md, \"Per-operation logging goes to a file\")".format(unresolved_sources))
+                opener = m.group("opener")
+                opener_at = m.end() - 1
+                if opener == ";":
+                    # the default construction: the name is derived from
+                    # MDBX_TST_UNIT_NAME at the first open
+                    owners_checked += 1
+                    continue
+                if opener == "=":
+                    # the copy-init spelling `type name = {...}`: the
+                    # initializer follows the `=`. Only the empty-brace
+                    # initializer is accepted - any other non-`(` one can
+                    # only be an elided temporary whose construction site
+                    # is what the rule forbids, a factory declared in
+                    # another file included. A lone `=` only: the opener
+                    # followed by another `=` is a comparison, not an
+                    # initializer (the class defines no comparison today;
+                    # a future operator== makes the shape live)
+                    if text[m.end():m.end() + 1] == "=":
+                        continue
+                    j = m.end()
+                    while j < len(text) and text[j] in " \t\r\n":
+                        j += 1
+                    if j >= len(text):
+                        continue
+                    if text[j] in "{(":
+                        opener = text[j]
+                        opener_at = j
+                content = _bracket_content(text, opener_at)
+                if content == "":
+                    if opener == "{":
+                        # the empty-brace init is the default construction
+                        owners_checked += 1
+                    # the empty `()` argument list is a function
+                    # declaration (the most-vexing-parse), not a
+                    # construction: neither counted nor flagged
+                    continue
+                if opener == "{":
+                    form = "a non-empty brace initializer"
+                elif opener == "(":
+                    form = "an argument list"
+                else:
+                    # the initializer is neither a brace nor a paren group:
+                    # an identifier or a call expression
+                    form = "an initializer without braces"
+                problems.append("{}: a record-owner spelling the mechanics do not accept: {} - "
+                                "the record name comes from the unit registration (the ctest "
+                                "entry exports MDBX_TST_UNIT_NAME, tests/AGENTS.md, "
+                                '"Per-operation logging goes to a file"); '
+                                "the explicit path is the failure-path selftest's tool"
+                                .format(path, form))
     return problems, owners_checked, sources_checked
+
+
+# The load-bearing export of the record-name mechanics: the literal both
+# registering functions of cmake/testing.cmake must carry (compared with
+# normalized whitespace), and the APPEND keyword the callers must keep.
+_UNIT_NAME_APPEND = ('set_property(TEST ${name} APPEND PROPERTY '
+                     'ENVIRONMENT "MDBX_TST_UNIT_NAME=${name}")')
+
+
+def _cmake_function_body(text, name):
+    """The body of the `function(name ...)` definition, from after the
+    header to the matching endfunction() (spelled with or without the
+    name); None when the definition is absent."""
+    m = re.search(r'\bfunction\(%s\b[^)]*\)' % re.escape(name), text)
+    if not m:
+        return None
+    end = re.search(r'\bendfunction\b', text[m.end():])
+    return text[m.end():m.end() + end.start()] if end else None
+
+
+def check_unit_name_export(root=None):
+    """The MDBX_TST_UNIT_NAME export is load-bearing: the record owners
+    derive the record name from it (tests/AGENTS.md, "Per-operation
+    logging goes to a file", the APPEND-only contract of the registration
+    chain), so a dropped APPEND silently reverts every unit to the
+    executable-name fallback. Two invariants:
+    (i) the add_gtest() and add_gtest_unit() bodies of cmake/testing.cmake
+    each carry the export literal (a normalized-whitespace textual
+    assertion over the comment-stripped file - a commented-out append is
+    a dropped one);
+    (ii) a caller in tests/**/CMakeLists.txt that sets the ENVIRONMENT
+    property without the APPEND keyword would silently drop the whole
+    registration chain (the ASAN options, the timeout scale, this name) -
+    the tests/ut/issues/CMakeLists.txt conversions are the precedent; the
+    property token is matched whole-word, so ENVIRONMENT_MODIFICATION is
+    not a hit."""
+    problems = []
+    root = root or ROOT
+    with open(os.path.join(root, "cmake", "testing.cmake"), encoding="utf-8") as f:
+        text = f.read()
+    text = re.sub(r'#[^\n]*', '', text)
+    target = " ".join(_UNIT_NAME_APPEND.split())
+    for function in ("add_gtest", "add_gtest_unit"):
+        body = _cmake_function_body(text, function)
+        if body is None:
+            problems.append("cmake/testing.cmake: the function({}) definition is not found"
+                            .format(function))
+            continue
+        if target not in " ".join(body.split()):
+            problems.append("cmake/testing.cmake: function({}) does not export MDBX_TST_UNIT_NAME "
+                            "- the record owners derive the record name from it".format(function))
+    for dirpath, _, names in os.walk(os.path.join(root, "tests")):
+        if "CMakeLists.txt" not in names:
+            continue
+        path = os.path.normpath(os.path.join(dirpath, "CMakeLists.txt"))
+        shown = os.path.relpath(path, root).replace(os.sep, "/")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        text = re.sub(r'#[^\n]*', '', text)
+        cite = ('(tests/AGENTS.md, "Per-operation logging goes to a file", '
+                'the APPEND-only chain)')
+        for call in _cmake_call_bodies(text, "set_tests_properties"):
+            if re.search(r'\bENVIRONMENT\b', call) and not re.search(r'\bAPPEND\b', call):
+                problems.append("{}: set_tests_properties() sets ENVIRONMENT without APPEND - "
+                                "a replacement drops the registration chain (the ASAN options, "
+                                "the timeout scale, MDBX_TST_UNIT_NAME) {}".format(shown, cite))
+        for call in _cmake_call_bodies(text, "set_property"):
+            tokens = call.split()
+            if (tokens and tokens[0] == "TEST" and re.search(r'\bENVIRONMENT\b', call)
+                    and not re.search(r'\bAPPEND\b', call)):
+                problems.append("{}: set_property(TEST ...) sets ENVIRONMENT without APPEND - "
+                                "a replacement drops the registration chain (the ASAN options, "
+                                "the timeout scale, MDBX_TST_UNIT_NAME) {}".format(shown, cite))
+    return problems
 
 
 def main(argv):
@@ -653,14 +703,14 @@ def main(argv):
     problems += type_problems
     problems += check_sanctioned_includes()
     index = registration_index()
-    problems += index[3]
+    problems += index[2]
     problems += check_merged_suites(index)
-    naming_problems, naming_owners, naming_sources = check_log_file_naming(index=index)
+    naming_problems, naming_owners, naming_sources = check_log_file_naming()
     problems += naming_problems
+    problems += check_unit_name_export()
     if problems:
         print("testing-API regulation violations "
-              "(tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`, "
-              "issue https://github.com/Mithril-mine/libmdbx-devel/issues/519):")
+              "(tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519):")
         for item in problems:
             print("  - " + item)
         print("mirrors found in tests/api.h: " + (", ".join(mirrors) if mirrors else "(none)"))
@@ -668,7 +718,7 @@ def main(argv):
         return 1
     print("testing-API regulation: clean ({} mirror(s) and {} type(s) pinned, "
           "the src/-includes within the sanctioned list, "
-          "{} record-naming owner(s) in {} source(s) checked)".format(
+          "{} record-owner spelling(s) in {} source(s) checked)".format(
               len(mirrors), len(types), naming_owners, naming_sources))
     return 0
 

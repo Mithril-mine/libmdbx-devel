@@ -685,7 +685,9 @@ list temporarily and must unregister on every exit (INV-CC4/CC5).
 ## 9. Verification
 
 - **Measurement**: `ctest -R '^mechanics-measure$'` writes the `CM|` lines
-  to the `mechanics-measure.log` file in the test's working directory. The
+  to the `mechanics-measure.log` file in the test's working directory (the
+  ctest entry names the record after the unit through `MDBX_TST_UNIT_NAME`;
+  a direct run of the binary names it after the executable). The
   file holds the phases of the «operation × pre-state × argument →
   outcome/state» matrix (22,398 lines by the golden digests: get 21,898,
   put_del 250, mc 23, bunch 198, put_flags_lifecycle 29), the 9 setup

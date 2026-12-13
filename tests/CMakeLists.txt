@@ -330,7 +330,8 @@ else()
   add_test(NAME hygiene-scan COMMAND $<TARGET_FILE:t_cleanup-tool> --scan ${CMAKE_BINARY_DIR})
   # The testing-API regulation lint (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519): the
   # MDBX_TST_* mirror pins, the sanctioned src/-includes of the gtest units
-  # and the record-naming lint of the per-operation record files
+  # and the record-owner spelling and unit-name export lints of the
+  # per-operation record files
   # (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`). Pure python, no build artifacts - wired into the
   # same hygiene label as the leftovers scan.
   add_test(NAME testing-api-lint COMMAND python3
@@ -924,7 +925,8 @@ else()
         add_gtest_unit(t_cursor-nav multi-page-nav SUITE ut_multi_page_nav LABELS "ut;ut.cursor")
         # standalone, not merged into t_cursor-ops/t_cursor-nav: the measuring
         # harness must be runnable in isolation to reproduce the CM| record
-        # (the mechanics-measure.log file) and to re-pin the committed golden
+        # (named mechanics-measure.log by this ctest entry, the executable's
+        # own name in a direct run) and to re-pin the committed golden
         # phase digests (docs/engineering/cursor-mechanics.md §9)
         add_ut(mechanics-measure SOURCE ut/cursor/mechanics-measure.c++)
         set_tests_properties(mechanics-measure PROPERTIES LABELS "ut;ut.cursor")

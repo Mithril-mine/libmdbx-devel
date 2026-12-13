@@ -79,6 +79,11 @@
 
 #include "mdbx.h" /* the testing API tail: mdbx_tst_running_on_valgrind() */
 
+/* The CRT-deprecation-silencing getenv lookup: the single copy lives in the
+ * support leaf header, this one includes it instead of carrying its own
+ * pragma ladder (see tst-getenv.h++). */
+#include "../support/tst-getenv.h++"
+
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -94,28 +99,6 @@
 #include <crtdbg.h>
 #endif /* _MSC_VER */
 #endif /* _WIN32 */
-
-/* MSVC (/W4 /WX) and clang-cl (-Werror) promote the CRT C4996 'getenv is
- * unsafe' deprecation to a hard error; wrap the lookup exactly like
- * get_cached.c++/crash_safety.c++ do (see f383ac96). */
-static inline const char *mdbx_tst_getenv(const char *name) {
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
-#if defined(__clang__)
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-#endif
-  const char *value = ::getenv(name);
-#if defined(__clang__)
-#pragma clang diagnostic pop
-#endif
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
-  return value;
-}
 
 /* The setters pair with mdbx_tst_getenv() for the tests that manipulate the
  * environment (the selftest of the budgets scheme); wrapped for the same

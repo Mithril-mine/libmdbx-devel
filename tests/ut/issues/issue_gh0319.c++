@@ -34,8 +34,6 @@
 
 namespace {
 
-static const char kRecordPath[] = "api-contract-gh0319.log";
-
 const char *const kDb = "issue319.mdbx";
 const int kMainDbi = 1;
 
@@ -87,7 +85,7 @@ void must_put(MDBX_txn *txn, MDBX_dbi dbi, const char *k, const char *v) {
 
 /* Item 1: mdbx_cursor_renew(NULL, mc) must not dereference the null txn. */
 TEST(api_contract_gh0319, pp1_renew_with_null_txn) {
-  unit_engine_logger engine_record(kRecordPath);
+  unit_engine_logger engine_record;
   db_remover guard(kDb);
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
@@ -117,7 +115,7 @@ TEST(api_contract_gh0319, pp2_info_of_unopened_env) {
 
 /* Item 3: MDBX_NEXT_MULTIPLE/PREV_MULTIPLE require MDBX_DUPFIXED. */
 TEST(api_contract_gh0319, pp3_multiple_requires_dupfixed) {
-  unit_engine_logger engine_record(kRecordPath);
+  unit_engine_logger engine_record;
   db_remover guard(kDb);
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
@@ -146,7 +144,7 @@ TEST(api_contract_gh0319, pp3_multiple_requires_dupfixed) {
 /* Item 4: mdbx_estimate_range() must honor begin_data/end_data, and
    mdbx_estimate_move() must treat MDBX_RESULT_TRUE as success. */
 TEST(api_contract_gh0319, pp4_estimate_honors_data_bounds) {
-  unit_engine_logger engine_record(kRecordPath);
+  unit_engine_logger engine_record;
   db_remover guard(kDb);
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
@@ -187,7 +185,7 @@ TEST(api_contract_gh0319, pp4_estimate_honors_data_bounds) {
 static int scan_predicate_never_matches(void *, MDBX_val *, MDBX_val *, void *) noexcept { return MDBX_RESULT_FALSE; }
 
 TEST(api_contract_gh0319, pp5_scan_next_dup_single_values) {
-  unit_engine_logger engine_record(kRecordPath);
+  unit_engine_logger engine_record;
   db_remover guard(kDb);
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
@@ -234,7 +232,7 @@ static bool wait_byte(int fd, char *out) {
 }
 
 TEST(api_contract_gh0319, pp7_readers_full_after_dead_cleanup) {
-  unit_engine_logger engine_record(kRecordPath);
+  unit_engine_logger engine_record;
   db_remover guard(kDb);
   MDBX_env *parent = nullptr;
   ASSERT_EQ(mdbx_env_create(&parent), MDBX_SUCCESS);
@@ -325,7 +323,7 @@ TEST(api_contract_gh0319, pp7_readers_full_after_dead_cleanup) {
 /* Item 8: the internal node flags N_TREE (2) and N_DUP (4) must be rejected
    by mdbx_cursor_put()/mdbx_cursor_del(). */
 TEST(api_contract_gh0319, pp8_internal_node_flags_rejected) {
-  unit_engine_logger engine_record(kRecordPath);
+  unit_engine_logger engine_record;
   db_remover guard(kDb);
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
@@ -351,7 +349,7 @@ TEST(api_contract_gh0319, pp8_internal_node_flags_rejected) {
    fly, like the same values put one by one, rather than fail with
    MDBX_TXN_FULL once the dirty-page limit is reached mid-batch. */
 TEST(api_contract_gh0319, pp10_multiple_batch_spills) {
-  unit_engine_logger engine_record(kRecordPath);
+  unit_engine_logger engine_record;
   db_remover guard(kDb);
   MDBX_env *env = nullptr;
   ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
@@ -438,7 +436,7 @@ TEST(api_contract_gh0319, pp10_multiple_batch_spills) {
    flags combinations, while the multi-value mode (MDBX_CURRENT |
    MDBX_NOOVERWRITE with the value filled in old_data) keeps working. */
 TEST(api_contract_gh0319, pp11_replace_flags_validation) {
-  unit_engine_logger engine_record(kRecordPath);
+  unit_engine_logger engine_record;
   db_remover guard(kDb);
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
@@ -524,7 +522,7 @@ TEST(api_contract_gh0319, pp11_replace_flags_validation) {
    duplicates from its beginning, regardless of the inner cursor position
    (in accord with LMDB), and prepares the cursor for MDBX_NEXT_MULTIPLE. */
 TEST(api_contract_gh0319, pp12_get_multiple_positioning) {
-  unit_engine_logger engine_record(kRecordPath);
+  unit_engine_logger engine_record;
   db_remover guard(kDb);
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
@@ -577,7 +575,7 @@ TEST(api_contract_gh0319, pp12_get_multiple_positioning) {
    empty, MDBX_ENODATA when the cursor has no position to continue from,
    MDBX_RESULT_TRUE for the last chunk. */
 TEST(api_contract_gh0319, pp13_get_batch_end_of_data) {
-  unit_engine_logger engine_record(kRecordPath);
+  unit_engine_logger engine_record;
   db_remover guard(kDb);
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
@@ -635,7 +633,7 @@ TEST(api_contract_gh0319, pp13_get_batch_end_of_data) {
    MDBX_RESULT_TRUE for a not positioned cursor, i.e. the result tells whether
    moving in the corresponding direction makes sense. */
 TEST(api_contract_gh0319, pp14_on_first_last_unpositioned) {
-  unit_engine_logger engine_record(kRecordPath);
+  unit_engine_logger engine_record;
   db_remover guard(kDb);
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
@@ -714,7 +712,7 @@ TEST(api_contract_gh0319, pp14_on_first_last_unpositioned) {
    build flavors, while renaming to another existing table's name still
    fails with MDBX_KEYEXIST. */
 TEST(api_contract_gh0319, pp15_dbi_rename_same_name) {
-  unit_engine_logger engine_record(kRecordPath);
+  unit_engine_logger engine_record;
   db_remover guard(kDb);
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
