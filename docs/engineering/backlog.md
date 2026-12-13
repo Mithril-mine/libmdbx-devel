@@ -47,12 +47,12 @@ sessions apart; the open pull request does. An agent takes an issue that has nei
 ### 2.2 Mandatory: the issues labelled `bug` — seven open on 2026-12-08
 
 The order below is the agent's proposal: first the two that were free, diagnosed and small ([#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688), [#696](https://github.com/Mithril-mine/libmdbx-devel/issues/696)); then the
-cursor-state family — one analysis for [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) and [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689), with the decision of [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) — after the in-flight pull
+cursor-state family — one analysis for [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) ([#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689) done, §2.6), with the decision of [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) — after the in-flight pull
 requests that edit the same files land; the four in-flight items merge as their sessions finish.
 
 For every item: a C++ test that fails before the fix and passes after it, on both host widths; two independent reviews, as for any change
 in cursor, transaction or error-path state; a `ChangeLog.md` entry ([AGENTS.md](../../AGENTS.md) §7) — on 2026-12-08 the section of v0.15.1 has none for the
-four issues below that are not in flight; and the backports (§2.5).
+three issues below that are not in flight; and the backports (§2.5).
 
 **Ready — diagnosed and small**
 
@@ -96,18 +96,7 @@ four issues below that are not in flight; and the backports (§2.5).
     precise and deeper analysis is required per operation.
   - *The work*: a table operation × start position × value count → state, measured with the harness of [cursor-mechanics.md](cursor-mechanics.md), as [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) asks; then one rule
     per operation for the owner's decision (§5); then the fix and its pins.
-  - *Relations*: [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689), [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669), [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691); the rows `GET_BOTH_RANGE` and `TO_PAIR_EQUAL` of the invariants table.
-- [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689) — `MDBX_SET_RANGE` with a key greater than every key answers `MDBX_NOTFOUND`. From a cursor that was positioned before,
-  `MDBX_GET_CURRENT` then answers `MDBX_NOTFOUND` and `mdbx_cursor_put(MDBX_CURRENT)` is refused; from a fresh cursor `MDBX_GET_CURRENT`
-  returns the last record and `mdbx_cursor_put(MDBX_CURRENT)` overwrites it in a release build, while a checking build aborts on
-  `is_filled(mc)` in `cursor_put()`. Measured by the reporter on Windows and Linux.
-  - *Cause*: a fresh cursor takes the tree search, and when nothing is found `cursor_sibling_right()` (`src/cursor-nav.c`) leaves the index
-    on the last key with the end-of-tree flags; a positioned cursor takes the fast path (`src/cursor-seek.c`) and leaves the index past the
-    last key. `MDBX_GET_CURRENT` refuses only an index past the last key.
-  - *Directions named in the issue*: end the tree-search path in the state of the fast path, or make `MDBX_GET_CURRENT` and the
-    `MDBX_CURRENT` write refuse the end-of-tree state. The first is the one that leaves one past-the-end state instead of two (§5).
-  - *Twins*: the same code on `stable` and `lts/0.13`, measured by the reporter; the other past-the-end paths of [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669).
-  - *Pins*: [cursor-mechanics.md](cursor-mechanics.md) has no scenario that writes from a fresh cursor past the end; the issue gives the cases.
+  - *Relations*: [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689) (done, §2.6), [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669), [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691); the rows `GET_BOTH_RANGE` and `TO_PAIR_EQUAL` of the invariants table.
 
 **In progress** — see §2.1.
 
@@ -242,7 +231,8 @@ So that nothing is done twice; all on `master`.
   had landed on 2026-11-29.
 - *The coverage pipeline* — [#660](https://github.com/Mithril-mine/libmdbx-devel/issues/660), [#661](https://github.com/Mithril-mine/libmdbx-devel/issues/661) and [#662](https://github.com/Mithril-mine/libmdbx-devel/issues/662) ([#686](https://github.com/Mithril-mine/libmdbx-devel/pull/686)): the Windows coverage export is a real measurement.
 - *The cursor mechanics* — the measurement, the states and the laws ([#665](https://github.com/Mithril-mine/libmdbx-devel/pull/665)), and the fixes it led to: [#690](https://github.com/Mithril-mine/libmdbx-devel/issues/690) ([#712](https://github.com/Mithril-mine/libmdbx-devel/pull/712)), [#695](https://github.com/Mithril-mine/libmdbx-devel/issues/695)
-  ([#704](https://github.com/Mithril-mine/libmdbx-devel/pull/704)), [#707](https://github.com/Mithril-mine/libmdbx-devel/issues/707) ([#708](https://github.com/Mithril-mine/libmdbx-devel/pull/708)), [#713](https://github.com/Mithril-mine/libmdbx-devel/issues/713) ([#725](https://github.com/Mithril-mine/libmdbx-devel/pull/725)), [#710](https://github.com/Mithril-mine/libmdbx-devel/issues/710) ([#720](https://github.com/Mithril-mine/libmdbx-devel/pull/720)).
+  ([#704](https://github.com/Mithril-mine/libmdbx-devel/pull/704)), [#707](https://github.com/Mithril-mine/libmdbx-devel/issues/707) ([#708](https://github.com/Mithril-mine/libmdbx-devel/pull/708)), [#713](https://github.com/Mithril-mine/libmdbx-devel/issues/713) ([#725](https://github.com/Mithril-mine/libmdbx-devel/pull/725)), [#710](https://github.com/Mithril-mine/libmdbx-devel/issues/710) ([#720](https://github.com/Mithril-mine/libmdbx-devel/pull/720)),
+  and the past-the-end seek normalization of [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689) ([#859](https://github.com/Mithril-mine/libmdbx-devel/pull/859)): a fresh cursor's `MDBX_SET_RANGE` miss past the end parked the last record readable and writable, while the positioned one's fast path parked the unreadable past-the-end slot; the seek now ends in that slot on every search path, pinned by the issue's unit. The estimate-layer answers shifted with it to the positioned ones' (−1/−2/ENODATA), and the known `estimate-past-end-dual-response` gap stays — the sign/magnitude contract of the distance/estimate answers past the end is recorded nowhere. The backports to `stable` and `lts/0.13` remain.
 - *The locking* — the `FUTEX` flavor for macOS 14.4+ ([#675](https://github.com/Mithril-mine/libmdbx-devel/pull/675)), the process-liveness byte ([#682](https://github.com/Mithril-mine/libmdbx-devel/pull/682)), the reclamation of the System V
   semaphore sets on a failed open and of the leaked ones ([#666](https://github.com/Mithril-mine/libmdbx-devel/pull/666), [#667](https://github.com/Mithril-mine/libmdbx-devel/pull/667), [#726](https://github.com/Mithril-mine/libmdbx-devel/pull/726), [#727](https://github.com/Mithril-mine/libmdbx-devel/pull/727)).
 - *The texts and the rules* — the interrelations cycle and the background round ([#714](https://github.com/Mithril-mine/libmdbx-devel/pull/714)), the full links to issues everywhere ([#716](https://github.com/Mithril-mine/libmdbx-devel/pull/716),
@@ -300,7 +290,7 @@ States re-checked on 2026-12-08; the recommendations are the agent's proposals. 
 | Item | Question for the owner | Agent's recommendation (a proposal) |
 | --- | --- | --- |
 | [#696](https://github.com/Mithril-mine/libmdbx-devel/issues/696) | Set the signature of the basal transaction in `mdbx_txn_amend()`, as the reporter validated, or once in `txn_basal_create()`? | In `txn_basal_create()`: it covers every start path by construction and drops a redundant assignment. It is not validated yet — the two cases of the issue are its acceptance test; if they fail, the variant of the reporter. |
-| [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674), [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689), [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) | Which state follows a failed exact-match seek, per operation; one past-the-end state or three? | The per-operation analysis first, on the measuring harness. One rule to hold in every row: after a failed seek `MDBX_GET_CURRENT` and `mdbx_cursor_put(MDBX_CURRENT)` agree — a record is readable and writable, or neither. For [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689): the tree-search path ends as the fast path does. |
+| [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674), [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689), [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) | Which state follows a failed exact-match seek, per operation; one past-the-end state or three? | The per-operation analysis first, on the measuring harness. One rule to hold in every row: after a failed seek `MDBX_GET_CURRENT` and `mdbx_cursor_put(MDBX_CURRENT)` agree — a record is readable and writable, or neither. For [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689): the seek-miss encoding landed unified in [#859](https://github.com/Mithril-mine/libmdbx-devel/pull/859) — one past-the-end slot for the seek paths; the number of the past-end states (the raw-step `Xb`/`Xv` exceptions remain) waits for the owner's verdict. |
 | [#692](https://github.com/Mithril-mine/libmdbx-devel/issues/692) | How much of the cure goes into v0.15.1? | Into v0.15.1: the restore on the failure path of `lck_setup()`, the delete's refusal while an in-process environment is open, and no opening of the lock file while the first open of that database by this process is in flight. After it: the hand-over of the descriptor. |
 | [#657](https://github.com/Mithril-mine/libmdbx-devel/issues/657) | A hunt with probes before the release, or ship with it open? | Ship with it open and say so in the release notes; hunt after the checks of `stable` and `lts/0.13` end — the storm loads the host. |
 | [#562](https://github.com/Mithril-mine/libmdbx-devel/issues/562) | Does the non-robust POSIX-1988/2001 family block the release? | No: state it as a limitation of the two modes, which the auto-selection avoids. |

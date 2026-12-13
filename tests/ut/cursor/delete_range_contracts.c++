@@ -64,12 +64,13 @@
  *  - the state matrix cut_state_matrix runs every action and every form of
  *    the range from every state the public API leaves a cursor in.
  *
- * known contract gap set-range-past-end-dual-encoding (SET_RANGE past-end leaves two encodings of the
- * same logical state) and delete-range-tokey-equal-cursor-fill (a TO_KEY_EQUAL miss fills
- * the cursor on the neighbor record): the hand-picked cells position their
+ * the seek encoding of a past-end miss is unified since the issue-689 normalization (every
+ * search path parks ki == numkeys); the known gap delete-range-tokey-equal-cursor-fill
+ * (a TO_KEY_EQUAL miss fills the cursor on the neighbor record) remains: the
+ * hand-picked cells position their
  * range endpoints on real pairs via SET_KEY/GET_BOTH, or bring one to a
  * state of the admission through a delete; the path-dependent follow-ups of
- * those two gaps are deliberately not asserted.
+ * that gap are deliberately not asserted.
  *
  * The unit owns its environment, transactions and cursors through the managed classes of the C++ API
  * (tests/AGENTS.md, "Hygiene and handles"). The operations are C calls on the handles: the exact
@@ -563,9 +564,9 @@ TEST(delete_range_contracts, bunch_edge_states_plain) {
     ASSERT_NO_THROW(txn.commit());
   }
 
-  /* past the end, positioned encoding (the set-range-past-end-dual-encoding
-   * known gap: only a previously positioned cursor lands with ki == numkeys
-   * and unreadable eof flags): the same refusal, nothing is deleted. Unfixed,
+  /* past the end (since the issue-689 seek normalization every search
+   * path lands with ki == numkeys and unreadable eof flags): the same
+   * refusal, nothing is deleted. Unfixed,
    * the cut ran from the first record up to this end: an assert abort in a
    * checking build, the whole table deleted in a Release one */
   {
@@ -585,10 +586,11 @@ TEST(delete_range_contracts, bunch_edge_states_plain) {
     ASSERT_NO_THROW(txn.commit());
   }
 
-  /* past the end, fresh-cursor encoding: the cursor is physically on the
-   * last record and readable (GET_CURRENT returns it, mdbx_cursor_eof()
-   * is true), so the action acts on that record, as GET_CURRENT does
-   * (unfixed, in a Release build the last record went with the rest) */
+  /* past the end, the fresh-cursor path: the unified encoding parks the
+   * same past-the-end slot as the anchored path, so the action is refused
+   * with MDBX_ENODATA and nothing is deleted (unfixed, the fresh-cursor
+   * encoding was readable and in a Release build the last record went
+   * with the rest) */
   {
     mdbx::txn_managed txn;
     MDBX_dbi dbi = 0;
@@ -597,10 +599,10 @@ TEST(delete_range_contracts, bunch_edge_states_plain) {
     char kb[8];
     MDBX_val key = key_of(kb, 99);
     ASSERT_EQ(MDBX_NOTFOUND, mdbx_cursor_get(mc.handle(), &key, nullptr, MDBX_SET_RANGE));
-    uint64_t affected = 0;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_bunch_delete(mc.handle(), MDBX_DELETE_BEFORE_EXCLUDING, &affected));
-    EXPECT_EQ(4u, affected) << "everything before the last record";
-    expect_plain(txn, dbi, {4});
+    uint64_t affected = 777;
+    EXPECT_EQ(MDBX_ENODATA, mdbx_cursor_bunch_delete(mc.handle(), MDBX_DELETE_BEFORE_EXCLUDING, &affected));
+    EXPECT_EQ(0u, affected);
+    expect_plain(txn, dbi, {0, 1, 2, 3, 4});
     ASSERT_NO_THROW(txn.commit());
   }
 

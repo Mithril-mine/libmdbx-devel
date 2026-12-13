@@ -366,7 +366,7 @@ void cm_begin_phase(const char *phase) {
 // lines. Asserted inline by cm_end_phase() from the very TEST that produced
 // the phase, so the check does not depend on the TEST execution order.
 static const char *const kGoldenDigests[][2] = {
-    {"get", "21898/5c1db78eb5032271"}, {"put_del", "250/0bc21f4244ee6e3a"},
+    {"get", "21898/44e63d153c4efc72"}, {"put_del", "250/0bc21f4244ee6e3a"},
     {"mc", "23/4e57cf113823bbcd"}, // the depth mask covers the "depth N->M" action labels
     {"bunch", "198/26dc6c7efd990079"}, {"put_flags_lifecycle", "29/1dc46c5a59b67169"},
 };
@@ -540,9 +540,9 @@ const start kStarts[] = {
     {"E_afterLAST", "E", true, true, false, true, false, st_Elast},
     {"E_afterNEXT", "E", true, true, false, true, false, st_Enext},
     {"E_afterNEXT_Rlast", "E", true, true, false, true, false, st_EnextRl},
-    {"Xr_fromN", "Xa/Xb", true, true, false, true, false, st_XrN},
-    {"Xr_fromRlast", "Xa/Xb", true, true, false, true, false, st_XrRl},
-    {"Xr_fromRfirst", "Xa/Xb", true, true, false, true, false, st_XrRf},
+    {"Xr_fromN", "Xa", true, true, false, true, false, st_XrN},
+    {"Xr_fromRlast", "Xa", true, true, false, true, false, st_XrRl},
+    {"Xr_fromRfirst", "Xa", true, true, false, true, false, st_XrRf},
     {"Xub_lastrec", "Xb", true, true, false, true, false, st_XubL},
     {"Dmid", "D", true, false, false, true, false, st_Dmid},
     {"Dfirst", "D", true, false, false, true, false, st_Dfirst},
