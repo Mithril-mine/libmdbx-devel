@@ -13,7 +13,7 @@
 # by that scale (or its -DMDBX_TEST_TIMEOUT_SCALE override) and never by
 # inflating the reference values - the two mechanisms are one scheme and
 # must not double-count (see tests/AGENTS.md, "Test timeouts").
-# add_gtest()/add_extra_test() look the timeout up here and FAIL
+# add_gtest()/add_ut() look the timeout up here and FAIL
 # the configure step when an entry is missing - every registered test must
 # carry an explicit TIMEOUT (see tests/AGENTS.md, "Test timeouts").
 #

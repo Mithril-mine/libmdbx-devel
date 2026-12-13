@@ -47,7 +47,7 @@ Place it where it belongs:
 
 | Kind of test | Location | Registration |
 | --- | --- | --- |
-| Unit behavior | `tests/ut/<name>.c++` (or `.c`) | `add_extra_test(<name>)` in `tests/CMakeLists.txt` |
+| Unit behavior | `tests/ut/<area>/<name>.c++` | `add_ut(<kebab-case ctest name> SOURCE ...)` in `tests/CMakeLists.txt` |
 | Issue regression | `tests/ut/issues/issue_ghNNNN.c++` | `tests/ut/issues/CMakeLists.txt` |
 | Framework scenario | extend `tests/framework/*` + `stochastic.sh` caseset | via `mdbx_test` options |
 
@@ -67,9 +67,9 @@ Test quality rules (adapted):
 Run the specific test, e.g.:
 
 ```bash
-ctest --output-on-failure -R issue_ghNNNN      # CMake-built test
-# or directly:
-./test_extra_issue_ghNNNN                      # after make build-test
+ctest --output-on-failure -R <slug>-ghNNNN
+# ^ the CTest name is the unit's slug; a merged unit runs in its cluster's
+#   t_issues-* binary, under --gtest_filter
 ```
 
 Confirm:

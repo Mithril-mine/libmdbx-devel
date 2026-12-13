@@ -657,7 +657,7 @@ int main() { return 0; }
       if(TARGET mdbx_test_pch AND NOT "${MDBX_TEST_EXPECT_LOCKING}" STREQUAL "")
         target_compile_definitions(mdbx_test_pch PRIVATE MDBX_TEST_EXPECT_LOCKING=${MDBX_TEST_EXPECT_LOCKING})
       endif()
-      # Local alias for the call sites in add_gtest()/add_issue_test().
+      # Local alias for the call sites in add_gtest()/add_gtest_merged().
       if(NOT COMMAND ut_apply_pch)
         macro(ut_apply_pch target)
           mdbx_test_pch_apply(${target})
@@ -681,7 +681,7 @@ int main() { return 0; }
   # The per-test CTest TIMEOUT registry (see tests/AGENTS.md, "Test timeouts"):
   # every registered test must carry an explicit timeout, ~3x its runtime in
   # the slowest configuration across the CI cells. add_gtest() and
-  # add_simple_test() look the value up here and FAIL the configure step when
+  # add_ut() look the value up here and FAIL the configure step when
   # an entry is missing, so a new test cannot sneak in without one.
   # NOTE: this file lives in cmake/ of the repository root (dev-only, cut off
   # from the dist), so the manifest path is resolved relative to it - and NOT

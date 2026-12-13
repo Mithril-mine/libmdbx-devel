@@ -133,4 +133,4 @@ mdbx.h++            — single public C++ header (amalgamated-style even in the 
 5. `MDBX_DECLARE_EXCEPTION`-семейство и `error::throw_exception()` — единая точка
    диспетчеризации ошибок; расширять аккуратно (поведенческий ABI).
 6. При добавлении тестов на C++-обёртки — регистрировать в `if(MDBX_BUILD_CXX)` ветках и
-   помнить про `add_extra_test`/`add_issue_test` макросы.
+   помнить про `add_ut()` (хелпер регистрации в `cmake/testing.cmake`).
