@@ -643,7 +643,8 @@ else()
       # t_details-engines alone.
       add_gtest_merged(t_details-meta-corpus SOURCES
           ut/details/meta_validate_corpus.c++ ut/details/crafted_meta_v039.c++
-          ut/details/crafted_meta_v023.c++ ut/details/crafted_meta_v636.c++)
+          ut/details/crafted_meta_v023.c++ ut/details/crafted_meta_v636.c++
+          ut/details/alias_orphan_reservations.c++)
       add_gtest_unit(t_details-meta-corpus meta-validate-corpus SUITE meta_validate_corpus
           LABELS "ut;ut.details;ut.env")
       # the https://github.com/Mithril-mine/libmdbx-devel/issues/485 crafted-meta regression: crafted-meta-v039
@@ -654,6 +655,13 @@ else()
           LABELS "ut;ut.details;ut.env")
       # the https://github.com/Mithril-mine/libmdbx-devel/issues/636 RW-leg crafted-meta regression: crafted-meta-v636
       add_gtest_unit(t_details-meta-corpus crafted-meta-v636 SUITE crafted_meta_v636
+          LABELS "ut;ut.details;ut.env")
+      # the alias-orphan check of the read-write meta alias for https://github.com/Mithril-mine/libmdbx/issues/380:
+      # a small-file and a default-geometry open/commit/close cycle must leave no anonymous
+      # reservation behind (the pre-held slot, the guard flanks); /proc/self/maps is Linux-only and
+      # the AddressSanitizer runtime owns anonymous PROT_NONE regions of its own, so the other cells
+      # self-skip at runtime
+      add_gtest_unit(t_details-meta-corpus alias-orphan-reservations SUITE alias_orphan_reservations
           LABELS "ut;ut.details;ut.env")
       # dupfix-addodd and the dbi pair merged into one binary (the t_api-surface scheme of
       # https://github.com/Mithril-mine/libmdbx-devel/issues/656) sat before the gates while they were plain C,

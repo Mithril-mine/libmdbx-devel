@@ -26,15 +26,15 @@
 // (https://github.com/Mithril-mine/libmdbx-devel/issues/882, a follow-up of the fix of
 // https://github.com/Mithril-mine/libmdbx/issues/380).
 //
-// Without MDBX_WRITEMAP the meta commit writes in two steps (dxb_pwrite_meta_draft_then_commit()):
-// a draft with both txnids zeroed and the weak sign, then the complete image with the actual
-// identity. On a failure of the write itself or of the dxb_fsync() at the meta-sync tail the code
+// Without MDBX_WRITEMAP the meta commit writes through the read-write alias of the meta pages
+// (dxb_alias_meta_commit()): the identity is erased, the complete image follows, the release-store
+// of txnid_b commits it - and one idempotent pwrite of the same image through fd4meta carries the
+// durability. On a failure of the write itself or of the dxb_fsync() at the meta-sync tail the code
 // restores the previous meta - the `undo:` path of dxb_sync_locked() - and the restore differs by
 // the target:
 //  - the tail target (a regular commit, the troika's oldest meta): the pending identity may have
-//    already landed when the failure is detected, so dxb_pwrite_meta_undo() erases the identity
-//    first (a separate txnid_b zeroing) and then writes the saved old meta in the same
-//    draft-then-commit way;
+//    already landed when the failure is detected, so dxb_alias_meta_undo() erases the identity
+//    first (a separate txnid_b zeroing) and then restores the saved old meta by the same stores;
 //  - the head target (the weak-to-steady re-commit of the same txnid, `legal4overwrite`): the image
 //    differs by the 8-byte sign alone, and both on the commit path and on the undo path a single
 //    sign write suffices - erasing the head's identity would transiently invalidate the newest,
@@ -236,7 +236,7 @@ TEST(meta_undo_fault_injection_gh0882, tail_target_write_fault_restores_last_com
     return;
   }
   const env_files_guard guard({kDbPath});
-  /* the durable mode: fd4meta is the dsync descriptor, the fault site sits at the draft-then-commit
+  /* the durable mode: fd4meta is the dsync descriptor, the fault site sits at the alias commit
    * write itself */
   ASSERT_NO_FATAL_FAILURE(tail_target_scenario(kTagWriteFault, /* weak */ false));
 }

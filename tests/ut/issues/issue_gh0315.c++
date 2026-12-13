@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/mapping-layout.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 #include "tool_runner.h"
@@ -186,6 +187,35 @@ void resize_without_txn(MDBX_env *env) {
 #else
   EXPECT_EQ(MDBX_SUCCESS, rc) << mdbx_strerror(rc);
 #endif
+  /* a committing write transaction exercises the meta commit through the reattached (Windows: the
+   * refused raise reattaches the alias at the same address) or relocated (POSIX: the raise may
+   * have moved the base) alias, whose view must stay coherent; the added record's key sorts after
+   * the seed's ones, so the read-back below still sees the seed's first record. The transactions
+   * are ended on every path, so the checks after their begins are non-fatal */
+  MDBX_txn *wtxn = nullptr;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &wtxn));
+  MDBX_val wk = {const_cast<char *>("post-move"), 9}, wv = {const_cast<char *>(kValue), sizeof(kValue)};
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_put(wtxn, main_dbi(wtxn), &wk, &wv, MDBX_UPSERT));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(wtxn));
+  /* the seed's first record must read back through a fresh read transaction, which pins the moved
+   * mapping, the reattached meta alias and the coherence of the views (on POSIX the mapping may or
+   * may not have moved, the read-back is valid either way); the transaction is ended on every path,
+   * so the checks after its begin are non-fatal */
+  MDBX_txn *txn = nullptr;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+  MDBX_cursor *cursor = nullptr;
+  MDBX_val key, value;
+  /* the checks after the cursor's open are non-fatal, so the single close here covers every path */
+  if (mdbx_cursor_open(txn, main_dbi(txn), &cursor) == MDBX_SUCCESS) {
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_get(cursor, &key, &value, MDBX_FIRST));
+    EXPECT_EQ(sizeof(kValue), value.iov_len);
+    EXPECT_EQ(0, std::memcmp(value.iov_base, kValue, sizeof(kValue)));
+    /* a cursor created by mdbx_cursor_open() is owned by the caller and must be closed explicitly,
+     * the transaction's end leaves it allocated */
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_close2(cursor));
+  } else
+    ADD_FAILURE() << "unable to open a cursor over the raised mapping";
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_abort(txn));
 }
 
 void resize_under_read_txn(const char *path, bool park) {
@@ -362,7 +392,36 @@ TEST(geometry_mapping_gh0315, DISABLED_grow_database) {
    * parent's lock, so the database's own geometry is taken in any case */
   mdbx::env_managed env;
   ASSERT_NO_FATAL_FAILURE(open_env(kGrowPath, kUpper, env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env.handle(), -1, -1, 4 * kUpper, -1, -1, -1));
+  /* the raise's Windows probe conflicts are only diagnosable from here (see gh0334's child) */
+  /* the witness is read BEFORE the raise (the placement the raise's probe needs) and again
+   * after (the raise may remap the base); both labeled, the raise asserted once */
+  void *base = nullptr;
+  size_t limit = 0;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_mapping(env.handle(), &base, &limit, nullptr));
+  /* the layout before the raise: whatever occupies the raise-probe range may be mapped during the
+   * open, not only at the raise - both snapshots separate the two */
+  dump_mapping_layout("gh0315-child-before", base, kUpper, 4 * kUpper);
+  const int below_open = mdbx_tst_meta_alias_below(env.handle());
+  const int raise_rc = mdbx_env_set_geometry(env.handle(), -1, -1, 4 * kUpper, -1, -1, -1);
+  const int below_after = mdbx_tst_meta_alias_below(env.handle());
+  std::cout << "[gh0315-child ] alias_below_main(open)=" << below_open << " raise_rc=" << raise_rc
+            << " alias_below_main(after)=" << below_after << std::endl;
+  if (raise_rc != MDBX_SUCCESS)
+    /* the occupant of the range above the mapping is seen only from this process */
+    dump_mapping_raise_refusal("gh0315-child", base, kUpper, limit, 4 * kUpper);
+  EXPECT_TRUE(raise_rc == MDBX_SUCCESS || raise_rc == MDBX_UNABLE_EXTEND_MAPSIZE)
+      << raise_rc << " " << mdbx_strerror(raise_rc);
+#if !defined(_WIN32)
+  /* pins the relocation: the witness is the alias-below-the-CURRENT-base boolean read after the
+   * raise, so without meta_rw_alias_relocate_after_move() a top-down moved base would leave the
+   * alias above it and fail here. On Windows the alias keeps its old address across the remap
+   * window by design (the frozen-writer protocol, no relocation), so the witness may legitimately
+   * differ there and is not asserted. Asserted on the SUCCESS path only: a refused raise leaves
+   * the base in place, so a re-placement below it is not due. */
+  if (raise_rc == MDBX_SUCCESS) {
+    ASSERT_EQ(1, below_after) << "the alias did not land below the new base after the raise";
+  }
+#endif
   MDBX_envinfo info;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof(info)));
   /* sized in pages: the element size, not the count, absorbs the page size */

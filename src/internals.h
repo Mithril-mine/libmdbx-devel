@@ -481,6 +481,31 @@ struct MDBX_env {
   osal_mmap_t dxb_mmap; /* The main data file */
 #define lazy_fd dxb_mmap.fd
   mdbx_filehandle_t dsync_fd, fd4meta;
+  /* The read-write ALIAS view of the datafile's meta-pages region: a second mapping/view of
+   * the same file, through which the commit without MDBX_WRITEMAP writes the metas with
+   * direct ordered stores. Only the XOR-scrambled base is ever stored and the decoded
+   * pointer exists only as a LOCAL of the commit-path and lifecycle functions - see the
+   * meta-rw-alias lemma of docs/engineering/libmdbx-invariants.md. */
+  struct {
+    /* Only the XOR-scrambled base is ever stored (`base ^ secret`), never the decoded
+     * pointer (see the comment above). */
+    uintptr_t scrambled;
+    /* the XOR-partner of the scrambled base, minted by meta_rw_secret_mint() */
+    uintptr_t secret;
+    /* the alias view's ACTUAL mapped length: the requested NUM_METAS-pages span clamped to the
+     * file/section sizes (a view may not exceed a section on Windows), used for every unmap,
+     * guard-span arithmetic and range assert - the clamp is decided once at the open and
+     * re-checked by every re-place, both in meta_rw_view_bytes(), and this field is its
+     * storage */
+    size_t length;
+    /* the pre-held slot's whole reservation, when the alias view was placed into it (0 = a
+     * candidate/plain placement): the POSIX unmap frees the whole reservation, the Windows one
+     * released it before the view was placed - either way the range is freed exactly once */
+    size_t slot_span;
+    /* whether the alias view was placed inside a guarded span (MDBX_META_ALIAS_GUARD) - the
+     * destroy path must free what was actually placed, also for the unguarded fallback */
+    bool guarded;
+  } meta_rw;
 #if IS_WINDOWS
   HANDLE dxb_lock_event;
   HANDLE lck_lock_event;

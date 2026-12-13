@@ -400,8 +400,45 @@ __cold int __must_check_result meta_override(MDBX_env *env, size_t target, txnid
     osal_fence_producer();
     rc = dxb_msync(env, target + 1, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
   } else {
+    /* The transport of this build: the ordered walk through the read-write alias when it
+     * exists (the L6 shape of the commit paths, see the meta-rw-alias lemma of
+     * docs/engineering/libmdbx-invariants.md), the master's one-shot pwrite otherwise -
+     * the master's own behavior, its non-ordered page-cache copy (the fast-string stores
+     * may become visible out of address order) being a documented property of the master
+     * branch. meta_override() runs only while this process holds the lock-file exclusivity
+     * (the setup rollback/db-format upgrade, the recovery), so the readers that can observe
+     * the page mid-write are the lck-less ones either way - the alias leg makes the
+     * intermediate states unselectable for them exactly as the commit path does. */
     if (MDBX_ENABLE_PGOP_STAT)
       env->lck->pgops.wops.weak += 1;
+    if (env->meta_rw.scrambled != 0) {
+      /* the L6 walk with the built page image, the undo's shape (the target may hold any
+       * identity, a selectable one included): the identity is erased first, the image follows
+       * through the alias with its pair excluded - three spans around the two fields, the
+       * offsets by offsetof() so any padding is accounted - then txnid_a and the release-store
+       * of txnid_b commit the image for the readers, whose views of the same file are coherent
+       * with the alias. The durability pwrite below rewrites the same bytes and carries only
+       * the write parity, as in the commit path (dxb_alias_meta_commit()). The stores cannot
+       * fail - see the failure-model note at the L6 stores of src/meta.h. */
+      page_t *const alias_page = (page_t *)meta_rw_alias(env, pgno2page(env, target));
+      meta_t *const alias = page_meta(alias_page);
+      /* the pair the sign was computed over: meta_set_txnid() puts the same value into both
+       * halves, zero for an erased meta */
+      const uint64_t image_txnid = unaligned_peek_u64(4, model->txnid_a);
+      const size_t a_off = PAGEHDRSZ + offsetof(meta_t, txnid_a);
+      const size_t b_off = PAGEHDRSZ + offsetof(meta_t, txnid_b);
+      meta_update_erase_stores(alias);
+      osal_fence_producer();
+      memcpy(alias_page, page, a_off);
+      memcpy(ptr_disp(alias_page, a_off + sizeof(image_txnid)), ptr_disp(page, a_off + sizeof(image_txnid)),
+             b_off - a_off - sizeof(image_txnid));
+      unaligned_poke_u64(4, alias->txnid_a, image_txnid);
+      jitter4testing(true);
+      memcpy(ptr_disp(alias_page, b_off + sizeof(image_txnid)), ptr_disp(page, b_off + sizeof(image_txnid)),
+             env->ps - b_off - sizeof(image_txnid));
+      meta_update_commit_stores(alias, image_txnid);
+      osal_fence_producer();
+    }
     rc = osal_pwrite(env->fd4meta, page, env->ps, pgno2bytes(env, target));
     if (rc == MDBX_SUCCESS && env->fd4meta == env->lazy_fd)
       rc = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);

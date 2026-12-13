@@ -160,6 +160,183 @@ void osal_munmap(osal_mmap_t *map) {
   map->base = nullptr;
 }
 
+/* The read-write alias view: a second MAP_SHARED mapping of the same file. A non-null
+ * fixed_base is a pure hint here (POSIX never reattaches, and the hint keeps the view out of
+ * the main mapping's growth room, where the mremap in place needs free space); the system
+ * chooses the address otherwise. See osal.h for the contract. */
+int osal_alias_map(const osal_mmap_t *map, size_t view_bytes, void *fixed_base, void **result_base) {
+  *result_base = nullptr;
+  /* view_bytes arrives pre-clamped to the file/section size by the caller (a view may not
+   * exceed a section on Windows; only the meta region inside is ever accessed, which is always
+   * within the file - the geometry lower bound is NUM_METAS pages) */
+  void *const ptr = mmap(fixed_base, view_bytes, PROT_READ | PROT_WRITE,
+                         MAP_SHARED | MAP_FILE | MAP_CONCEAL | MAP_NORESERVE, map->fd, 0);
+  if (unlikely(ptr == MAP_FAILED))
+    return LOG_IFERR(errno);
+
+#ifdef MADV_DONTFORK
+  if (unlikely(madvise(ptr, view_bytes, MADV_DONTFORK) != 0)) {
+    const int err = errno;
+    (void)munmap(ptr, view_bytes);
+    return LOG_IFERR(err);
+  }
+#endif /* MADV_DONTFORK */
+#ifdef MADV_NOHUGEPAGE
+  (void)madvise(ptr, view_bytes, MADV_NOHUGEPAGE);
+#endif /* MADV_NOHUGEPAGE */
+#ifdef MADV_DONTDUMP
+  if (unlikely(madvise(ptr, view_bytes, MADV_DONTDUMP) != 0)) {
+    const int err = errno;
+    (void)munmap(ptr, view_bytes);
+    return LOG_IFERR(err);
+  }
+#endif /* MADV_DONTDUMP */
+
+  /* the second view's addresses are unknown to the tools until marked */
+  VALGRIND_MAKE_MEM_DEFINED(ptr, view_bytes);
+  MDBX_ASAN_UNPOISON_MEMORY_REGION(ptr, view_bytes);
+
+  *result_base = ptr;
+  return MDBX_SUCCESS;
+}
+
+int osal_alias_unmap(void *base, size_t view_length, size_t span_bytes, bool guarded) {
+  /* the span to free: the pre-held slot's whole reservation when the caller passes it (the
+   * guarded shape maps the slot's interior, the plain one the slot itself - both begin at the
+   * slot's base, and the bare reservation beyond the clamped view goes with it), otherwise the
+   * guarded/plain shape's own span around the view; every range is freed exactly once */
+  const size_t bytes = span_bytes ? span_bytes : osal_alias_span_bytes(view_length, guarded);
+  void *const begin = guarded ? ptr_disp(base, -(ptrdiff_t)META_RW_ALIAS_GUARD_BYTES) : base;
+  MDBX_ASAN_UNPOISON_MEMORY_REGION(begin, bytes);
+  if (unlikely(munmap(begin, bytes)))
+    return LOG_IFERR(errno);
+  return MDBX_SUCCESS;
+}
+
+/* The guarded span `[guard | view | guard]`: one anonymous PROT_NONE reservation with the file
+ * view mapped MAP_FIXED inside it, placed at the hint's address. */
+MDBX_INTERNAL int osal_alias_guard_map(const osal_mmap_t *map, size_t view_bytes, uintptr_t hint, void **result_base) {
+  *result_base = nullptr;
+  const size_t span_bytes = 2 * META_RW_ALIAS_GUARD_BYTES + view_bytes;
+  void *const span = mmap((void *)hint, span_bytes, PROT_NONE, MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
+  if (unlikely(span == MAP_FAILED))
+    return LOG_IFERR(errno);
+
+  void *const base = ptr_disp(span, META_RW_ALIAS_GUARD_BYTES);
+  void *const ptr =
+      mmap(base, view_bytes, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_SHARED | MAP_FILE | MAP_NORESERVE, map->fd, 0);
+  if (unlikely(ptr != base)) {
+    const int err = (ptr == MAP_FAILED) ? errno : EINVAL;
+    if (ptr != MAP_FAILED)
+      (void)munmap(ptr, view_bytes);
+    (void)munmap(span, span_bytes);
+    return LOG_IFERR(err);
+  }
+
+#ifdef MADV_DONTFORK
+  if (unlikely(madvise(span, span_bytes, MADV_DONTFORK) != 0)) {
+    const int err = errno;
+    (void)munmap(span, span_bytes);
+    return LOG_IFERR(err);
+  }
+#endif /* MADV_DONTFORK */
+#ifdef MADV_NOHUGEPAGE
+  (void)madvise(span, span_bytes, MADV_NOHUGEPAGE);
+#endif /* MADV_NOHUGEPAGE */
+#ifdef MADV_DONTDUMP
+  if (unlikely(madvise(span, span_bytes, MADV_DONTDUMP) != 0)) {
+    const int err = errno;
+    (void)munmap(span, span_bytes);
+    return LOG_IFERR(err);
+  }
+#endif /* MADV_DONTDUMP */
+
+  /* the view's addresses are unknown to the tools until marked (the span's flanks are
+   * PROT_NONE and need no mark) */
+  VALGRIND_MAKE_MEM_DEFINED(base, view_bytes);
+  MDBX_ASAN_UNPOISON_MEMORY_REGION(base, view_bytes);
+
+  *result_base = base;
+  return MDBX_SUCCESS;
+}
+
+/* Places the alias view into a span pre-reserved by osal_address_hold(): POSIX maps the view
+ * into the held reservation with MAP_FIXED - no release-remap, no race, the sanctioned
+ * own-reservation pattern; the guarded shape keeps its PROT_NONE flanks (the view replaces only
+ * the reservation's middle). The view length is the caller's clamp (bounded by the
+ * file/section); any slot tail beyond the clamp stays a bare reservation, which is why the
+ * slot's whole span arrives as slot_span_bytes and every failure path releases the slot by it. */
+int osal_alias_place_preheld(const osal_mmap_t *map, size_t view_bytes, size_t slot_span_bytes, void *preheld,
+                             bool guarded, void **result_base, size_t *placed_bytes) {
+  *result_base = nullptr;
+  *placed_bytes = 0;
+  /* the view is mapped with the CALLER's clamp: the file/section bounds the view (beyond it
+   * the mapping is unmappable, and that tail stays a bare reservation inside the slot - the
+   * unmap releases the whole reservation, tail included) */
+  const size_t map_bytes = view_bytes;
+  void *const base = guarded ? ptr_disp(preheld, (ptrdiff_t)META_RW_ALIAS_GUARD_BYTES) : preheld;
+  void *const ptr =
+      mmap(base, map_bytes, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_SHARED | MAP_FILE | MAP_NORESERVE, map->fd, 0);
+  if (unlikely(ptr != base)) {
+    const int err = (ptr == MAP_FAILED) ? errno : EINVAL;
+    if (ptr != MAP_FAILED)
+      (void)munmap(ptr, map_bytes);
+    (void)munmap(preheld, slot_span_bytes);
+    return LOG_IFERR(err);
+  }
+
+#if defined(MADV_DONTFORK) || defined(MADV_NOHUGEPAGE) || defined(MADV_DONTDUMP)
+  /* scoped here: the platforms defining none of the advices (macOS) must not keep the state;
+   * the whole slot is advised, the bare-reservation tail included */
+  const size_t span_bytes = slot_span_bytes;
+#ifdef MADV_DONTFORK
+  if (unlikely(madvise(preheld, span_bytes, MADV_DONTFORK) != 0)) {
+    const int err = errno;
+    (void)munmap(preheld, span_bytes);
+    return LOG_IFERR(err);
+  }
+#endif /* MADV_DONTFORK */
+#ifdef MADV_NOHUGEPAGE
+  (void)madvise(preheld, span_bytes, MADV_NOHUGEPAGE);
+#endif /* MADV_NOHUGEPAGE */
+#ifdef MADV_DONTDUMP
+  if (unlikely(madvise(preheld, span_bytes, MADV_DONTDUMP) != 0)) {
+    const int err = errno;
+    (void)munmap(preheld, span_bytes);
+    return LOG_IFERR(err);
+  }
+#endif /* MADV_DONTDUMP */
+#endif /* any of the MADV advices */
+
+  /* the view's addresses are unknown to the tools until marked (any slot tail beyond the clamp
+   * stays a bare reservation and is never accessed) */
+  VALGRIND_MAKE_MEM_DEFINED(base, map_bytes);
+  MDBX_ASAN_UNPOISON_MEMORY_REGION(base, map_bytes);
+
+  *result_base = base;
+  *placed_bytes = map_bytes;
+  return MDBX_SUCCESS;
+}
+
+/* The POSIX twins of the Windows osal_address_hold()/release(): an anonymous PROT_NONE
+ * reservation and its munmap. The system-chosen placement follows the platform's own mmap
+ * policy (Linux places it top-down), which is fine for the twins' callers: on POSIX the
+ * below-the-main-mapping placement is only an optimization, the geometry changes tolerate a
+ * neighbor through the mremap(MAYMOVE) relocation. */
+int osal_address_hold(uintptr_t hint, size_t bytes, void **held_base) {
+  void *const ptr = mmap((void *)hint, bytes, PROT_NONE, MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
+  if (unlikely(ptr == MAP_FAILED))
+    return LOG_IFERR(errno);
+  *held_base = ptr;
+  return MDBX_SUCCESS;
+}
+
+int osal_address_release(void *base, size_t bytes) {
+  if (unlikely(munmap(base, bytes)))
+    return LOG_IFERR(errno);
+  return MDBX_SUCCESS;
+}
+
 int osal_mresize(const int flags, osal_mmap_t *map, size_t size, size_t limit) {
   int rc = osal_filesize(map->fd, &map->filesize);
   VERBOSE("flags 0x%x, size %zu, limit %zu, filesize %" PRIu64, flags, size, limit, map->filesize);

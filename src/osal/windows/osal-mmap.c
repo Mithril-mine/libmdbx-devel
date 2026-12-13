@@ -131,11 +131,14 @@ int osal_mmap(const int flags, osal_mmap_t *map, size_t size, const size_t limit
 
   LARGE_INTEGER SectionSize;
   SectionSize.QuadPart = size;
+  /* SECTION_MAP_WRITE accompanies every PAGE_READWRITE section: a writable (non-RDONLY)
+   * environment maps a second read-write ALIAS view of this very section for the meta commit,
+   * so the section must carry the map-write right even when the main view is mapped
+   * read-only (the non-WRITEMAP case). */
   err = NtCreateSection(&map->section,
                         /* DesiredAccess */
-                        (flags & MDBX_WRITEMAP)
-                            ? SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE | SECTION_MAP_WRITE
-                            : SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE,
+                        SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE |
+                            ((flags & MDBX_RDONLY) ? 0 : SECTION_MAP_WRITE),
                         /* ObjectAttributes */ nullptr,
                         /* MaximumSize (InitialSize) */ &SectionSize,
                         /* SectionPageProtection */
@@ -187,6 +190,172 @@ void osal_munmap(osal_mmap_t *map) {
   map->limit = 0;
   map->current = 0;
   map->base = nullptr;
+}
+
+/* The read-write alias view: a second view of the SAME file mapping object (the section that
+ * dxb_mmap uses), which keeps the section alive while mapped. A non-null fixed_base requests
+ * the exact address - the reattach after an un-map/remap must land there, for a writer frozen
+ * by the thread-suspension of dxb_resize() may stand between two protocol stores with the
+ * decoded address in a register. See osal.h for the contract. */
+int osal_alias_map(const osal_mmap_t *map, size_t view_bytes, void *fixed_base, void **result_base) {
+  *result_base = nullptr;
+  void *base = fixed_base;
+  /* view_bytes arrives pre-clamped to the section size by the caller (a view may not exceed a
+   * section on Windows; only the meta region inside is ever accessed, which is always within
+   * the file - the geometry lower bound is NUM_METAS pages) */
+  SIZE_T ViewSize = view_bytes;
+  const NTSTATUS status = NtMapViewOfSection(map->section, GetCurrentProcess(), &base,
+                                             /* ZeroBits */ 0,
+                                             /* CommitSize */ 0,
+                                             /* SectionOffset */ nullptr, &ViewSize,
+                                             /* InheritDisposition */ ViewUnmap,
+                                             /* AllocationType */ 0,
+                                             /* Win32Protect */ PAGE_READWRITE);
+  if (!NT_SUCCESS(status))
+    return osal_ntstatus2errcode(status);
+  /* the second view's addresses are unknown to the tools until marked */
+  VALGRIND_MAKE_MEM_DEFINED(base, view_bytes);
+  MDBX_ASAN_UNPOISON_MEMORY_REGION(base, view_bytes);
+  *result_base = base;
+  return MDBX_SUCCESS;
+}
+
+int osal_alias_unmap(void *base, size_t view_length, size_t span_bytes, bool guarded) {
+  /* the guarded shape's guards are the two adjacent reservations flanking the view at
+   * base-GUARD and base+view_length (Windows cannot place a section view inside a MEM_RESERVE
+   * range, so they are separate allocations); the slot's own span reservation, if any, was
+   * released before the view was placed, so `span_bytes` is not needed here */
+  (void)span_bytes;
+  NTSTATUS status;
+  if (guarded) {
+    PVOID before_base = ptr_disp(base, -(ptrdiff_t)META_RW_ALIAS_GUARD_BYTES);
+    SIZE_T before_size = META_RW_ALIAS_GUARD_BYTES;
+    status = NtFreeVirtualMemory(GetCurrentProcess(), &before_base, &before_size, MEM_RELEASE);
+    if (!NT_SUCCESS(status))
+      return osal_ntstatus2errcode(status);
+    PVOID after_base = ptr_disp(base, (ptrdiff_t)view_length);
+    SIZE_T after_size = META_RW_ALIAS_GUARD_BYTES;
+    status = NtFreeVirtualMemory(GetCurrentProcess(), &after_base, &after_size, MEM_RELEASE);
+    if (!NT_SUCCESS(status))
+      return osal_ntstatus2errcode(status);
+  }
+  status = NtUnmapViewOfSection(GetCurrentProcess(), base);
+  return NT_SUCCESS(status) ? MDBX_SUCCESS : osal_ntstatus2errcode(status);
+}
+
+int osal_address_hold(uintptr_t hint, size_t bytes, void **held_base) {
+  PVOID BaseAddress = (hint != 0) ? (PVOID)hint : nullptr;
+  SIZE_T RegionSize = bytes;
+  const NTSTATUS status =
+      NtAllocateVirtualMemory(GetCurrentProcess(), &BaseAddress, 0, &RegionSize, MEM_RESERVE, PAGE_NOACCESS);
+  if (!NT_SUCCESS(status))
+    return osal_ntstatus2errcode(status);
+  if (held_base)
+    *held_base = BaseAddress;
+  return MDBX_SUCCESS;
+}
+
+int osal_address_release(void *base, size_t bytes) {
+  /* NtFreeVirtualMemory(MEM_RELEASE) takes BaseAddress = the allocation's base (as
+   * osal_address_hold() returned it) and RegionSize = 0: with MEM_RELEASE the size must be
+   * zero, for the whole allocation is freed and no partial release exists (MS Learn,
+   * NtFreeVirtualMemory). That is what every caller wants, so `bytes` - the parameter the POSIX
+   * twin munmaps with - is unused here. */
+  (void)bytes;
+  PVOID BaseAddress = base;
+  SIZE_T RegionSize = 0;
+  const NTSTATUS status = NtFreeVirtualMemory(GetCurrentProcess(), &BaseAddress, &RegionSize, MEM_RELEASE);
+  return NT_SUCCESS(status) ? MDBX_SUCCESS : osal_ntstatus2errcode(status);
+}
+
+/* Places the alias view into a span pre-reserved by osal_address_hold(): Windows releases the
+ * MEM_RESERVE span first (a section view cannot map inside a reservation) and then places the
+ * view at that address - with the two flanking guard reservations, when the guarded shape is
+ * requested. That the slot lands below the main mapping's base is the caller's design
+ * assumption (a base-less reservation carries no documented placement), which the caller
+ * re-checks after this call; the release-then-place window may also lose the range to a
+ * concurrent allocation, in which case this function fails and the caller's chain falls to
+ * the system choice. */
+int osal_alias_place_preheld(const osal_mmap_t *map, size_t view_bytes, size_t slot_span_bytes, void *preheld,
+                             bool guarded, void **result_base, size_t *placed_bytes) {
+  *result_base = nullptr;
+  *placed_bytes = 0;
+  /* the view length is the caller's clamp (meta_rw_view_bytes() has bounded the view by the file
+   * and the section sizes, a view may not exceed a section), like the POSIX twin maps the
+   * caller's clamp - the placed length comes back to the caller.
+   * slot_span_bytes names the reservation being released (the POSIX twin needs it for the
+   * failure releases; the MEM_RELEASE below frees the whole allocation regardless) */
+  (void)slot_span_bytes;
+  const size_t placed = view_bytes;
+  const size_t span_bytes = osal_alias_span_bytes(placed, guarded);
+  int rc = osal_address_release(preheld, span_bytes);
+  if (unlikely(rc != MDBX_SUCCESS))
+    return rc;
+
+  if (!guarded) {
+    void *base = preheld;
+    rc = osal_alias_map(map, placed, preheld, &base);
+    if (unlikely(rc != MDBX_SUCCESS))
+      return rc;
+    *result_base = base;
+    *placed_bytes = placed;
+    return MDBX_SUCCESS;
+  }
+
+  void *guard_before = preheld;
+  rc = osal_address_hold((uintptr_t)preheld, META_RW_ALIAS_GUARD_BYTES, nullptr);
+  if (unlikely(rc != MDBX_SUCCESS))
+    return rc;
+  void *base = ptr_disp(preheld, META_RW_ALIAS_GUARD_BYTES);
+  rc = osal_alias_map(map, placed, base, &base);
+  if (unlikely(rc != MDBX_SUCCESS)) {
+    (void)osal_address_release(guard_before, META_RW_ALIAS_GUARD_BYTES);
+    return rc;
+  }
+  rc = osal_address_hold((uintptr_t)ptr_disp(base, placed), META_RW_ALIAS_GUARD_BYTES, nullptr);
+  if (unlikely(rc != MDBX_SUCCESS)) {
+    /* the internal teardown: the view is unmapped and the before-flank released UNCONDITIONALLY,
+     * so a failing teardown step neither leaks its reservation nor masks the hold failure that
+     * caused this path - the teardown's statuses go to the log, the hold failure is the rc */
+    const NTSTATUS unmap = NtUnmapViewOfSection(GetCurrentProcess(), base);
+    if (!NT_SUCCESS(unmap))
+      VERBOSE("the teardown unmap of the placed alias view failed, errcode %d", osal_ntstatus2errcode(unmap));
+    LOG_IFERR(osal_address_release(guard_before, META_RW_ALIAS_GUARD_BYTES));
+    return rc;
+  }
+  *result_base = base;
+  *placed_bytes = placed;
+  return MDBX_SUCCESS;
+}
+
+/* The guarded span `[guard | view | guard]`: Windows cannot place a section view inside a
+ * MEM_RESERVE range (and cannot partially release one), so the guards are the two adjacent
+ * inaccessible reservations with the view mapped exactly between them. A failed attempt tears
+ * down its own pieces; the caller retries another hint. The view's marks are taken by the
+ * osal_alias_map() inside (the tools' addresses), the PROT_NOACCESS flanks need none. */
+MDBX_INTERNAL int osal_alias_guard_map(const osal_mmap_t *map, size_t view_bytes, uintptr_t hint, void **result_base) {
+  *result_base = nullptr;
+  void *guard_before = nullptr;
+  int rc = osal_address_hold(hint, META_RW_ALIAS_GUARD_BYTES, &guard_before);
+  if (unlikely(rc != MDBX_SUCCESS))
+    return rc;
+
+  void *base = ptr_disp(guard_before, META_RW_ALIAS_GUARD_BYTES);
+  rc = osal_alias_map(map, view_bytes, base, &base);
+  if (unlikely(rc != MDBX_SUCCESS)) {
+    (void)osal_address_release(guard_before, META_RW_ALIAS_GUARD_BYTES);
+    return rc;
+  }
+
+  rc = osal_address_hold((uintptr_t)ptr_disp(base, view_bytes), META_RW_ALIAS_GUARD_BYTES, nullptr);
+  if (unlikely(rc != MDBX_SUCCESS)) {
+    (void)osal_alias_unmap(base, view_bytes, 0, false);
+    (void)osal_address_release(guard_before, META_RW_ALIAS_GUARD_BYTES);
+    return rc;
+  }
+
+  *result_base = base;
+  return MDBX_SUCCESS;
 }
 
 int osal_mresize(const int flags, osal_mmap_t *map, size_t size, size_t limit) {
@@ -316,11 +485,11 @@ retry_file_and_section:
   }
 
   SectionSize.QuadPart = size;
+  /* SECTION_MAP_WRITE accompanies every PAGE_READWRITE section, see osal_mmap() above. */
   status = NtCreateSection(&map->section,
                            /* DesiredAccess */
-                           (flags & MDBX_WRITEMAP)
-                               ? SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE | SECTION_MAP_WRITE
-                               : SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE,
+                           SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE |
+                               ((flags & MDBX_RDONLY) ? 0 : SECTION_MAP_WRITE),
                            /* ObjectAttributes */ nullptr,
                            /* MaximumSize (InitialSize) */ &SectionSize,
                            /* SectionPageProtection */

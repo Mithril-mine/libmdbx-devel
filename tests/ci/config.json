@@ -2689,10 +2689,11 @@
         "-DMDBX_BUILD_CXX:BOOL=ON",
         "-DMDBX_CHECKING=2",
         "-DMDBX_DEBUG=1",
-        "-DMDBX_AVOID_MSYNC:BOOL=ON"
+        "-DMDBX_AVOID_MSYNC:BOOL=ON",
+        "-DMDBX_META_ALIAS_GUARD:BOOL=ON"
       ],
       "ctest": null,
-      "note": "push-quick + linux-nightly; AVOID_MSYNC=ON (non-default POSIX); checked tier",
+      "note": "push-quick + linux-nightly; AVOID_MSYNC=ON (non-default POSIX) and META_ALIAS_GUARD=ON (non-default, the meta-rw-alias guard span; the fast scope runs the alias units of ut.issues); checked tier",
       "expected_sec": 151
     },
     {

@@ -573,6 +573,62 @@ MDBX_INTERNAL int osal_lockfile(mdbx_filehandle_t fd, bool wait);
 MDBX_INTERNAL int osal_mmap(const int flags, osal_mmap_t *map, size_t size, const size_t limit, const unsigned options,
                             const pathchar_t *pathname4logging);
 MDBX_INTERNAL void osal_munmap(osal_mmap_t *map);
+/* The read-write alias view: a second view of the same file mapping object (the same section on
+ * Windows, the same file on POSIX), covering the first `view_bytes`. On Windows `fixed_base` is
+ * the exact address the view is mapped at (the reattach after an un-map/remap, which must keep
+ * the address for a writer frozen mid-store); on POSIX it is a pure hint (nothing reattaches
+ * there, and the hint keeps the view out of the main mapping's growth room - the POSIX mremap
+ * in place requires the range above the main mapping free). The views of one file mapping object
+ * backed by the same file are coherent (MS Learn, CreateFileMapping), so the stores through the
+ * alias are immediately visible to the readers of the main mapping. */
+MDBX_INTERNAL int osal_alias_map(const osal_mmap_t *map, size_t view_bytes, void *fixed_base, void **result_base);
+/* Releases a read-write alias view: `view_length` is the view's ACTUAL mapped length (the
+ * caller's truth, not the environment's - the unmap must work before any length is stored),
+ * `span_bytes` is the whole reservation to release when the view lives in a pre-held slot
+ * (0 = the shape's own span around the view, see osal_alias_span_bytes(); on POSIX a slot's
+ * bare reservation beyond the view goes with it, on Windows the slot's MEM_RESERVE was already
+ * released before the view was placed and is not touched here). */
+MDBX_INTERNAL int osal_alias_unmap(void *base, size_t view_length, size_t span_bytes, bool guarded);
+/* Places the alias view into a span pre-reserved by osal_address_hold() (the caller sized it
+ * the guarded or the plain shape, see osal_alias_span_bytes()): POSIX maps the view into the held
+ * reservation with MAP_FIXED (no release-remap, no race - the own-reservation pattern; the
+ * guarded shape keeps its PROT_NONE flanks); Windows releases the MEM_RESERVE span first (a
+ * section view cannot map inside a reservation) and then places the view (and the flanks, when
+ * guarded) at that address. A base-less reservation carries no documented placement (the
+ * below-the-main-mapping landing is the caller's design assumption), so the caller re-checks
+ * where the view landed and rejects a placement at or above the main mapping's base.
+ * view_bytes is the UPPER bound of the placed view: POSIX maps it as-is and relies on the
+ * caller's clamp to the file/section size, while Windows clamps it against the section
+ * internally; the ACTUAL placed length comes back through placed_bytes. slot_span_bytes is the
+ * whole pre-held reservation (the caller's sizing, the guarded or the plain shape), which the
+ * callee cannot derive from the clamped view_bytes and so takes explicitly - on POSIX the clamp
+ * may leave a bare-reservation tail inside the slot, and it is the whole slot that every failure
+ * path must release. The callee releases the whole slot on every failure and zeroes
+ * result_base/placed_bytes. */
+MDBX_INTERNAL int osal_alias_place_preheld(const osal_mmap_t *map, size_t view_bytes, size_t slot_span_bytes,
+                                           void *preheld, bool guarded, void **result_base, size_t *placed_bytes);
+/* The guarded span `[guard | view | guard]` placed at the hint's address: on POSIX one anonymous
+ * PROT_NONE reservation with the file view MAP_FIXED inside it, on Windows two flanking
+ * PAGE_NOACCESS reservations with the view mapped exactly between them (a section view cannot
+ * map inside a MEM_RESERVE range). Exists in every build: the MDBX_META_ALIAS_GUARD option only
+ * decides whether it is used (a compile-time constant, an off build never calls it); a failed
+ * placement is reported and the caller may retry another hint or fall back to the plain
+ * osal_alias_map(). */
+MDBX_INTERNAL int osal_alias_guard_map(const osal_mmap_t *map, size_t view_bytes, uintptr_t hint, void **result_base);
+/* The guard span's flanks: inaccessible pages placed around the alias view by the
+ * MDBX_META_ALIAS_GUARD builds, to trap a stray write beyond the view. */
+#define META_RW_ALIAS_GUARD_BYTES (256 * 1024)
+/* The whole span a guarded shape occupies around its view: the two flanks plus the view. */
+MDBX_MAYBE_UNUSED static inline size_t osal_alias_span_bytes(size_t view_bytes, bool guarded) {
+  return guarded ? 2 * (size_t)META_RW_ALIAS_GUARD_BYTES + view_bytes : view_bytes;
+}
+/* Reserves an address range of inaccessible pages: a non-zero `hint` requests the exact
+ * placement (reported through `held_base`), zero lets the system choose a free region. No
+ * placement is documented for a base-less reservation; the below-the-main-mapping landing of
+ * dxb_setup()'s slot is the caller's design assumption, which the caller verifies after the
+ * place. osal_address_release() frees it. */
+MDBX_INTERNAL int osal_address_hold(uintptr_t hint, size_t bytes, void **held_base);
+MDBX_INTERNAL int osal_address_release(void *base, size_t bytes);
 #define MDBX_MRESIZE_MAY_MOVE txn_mapmove_allowed
 #define MDBX_MRESIZE_MAY_UNMAP txn_unmap_allowed
 #define MDBX_MRESIZE_MAY_SHRINK txn_shrink_allowed
