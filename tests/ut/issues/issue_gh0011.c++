@@ -66,8 +66,10 @@ TEST(txn_lifecycle_stress_gh0011, all) {
   const env_files_guard guard({"issue11"});
   MDBX_TST_TIMEOUT_SKIP();
   /* the engine's spill records go to the unit's log file, not to the
-   * captured stderr (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`) */
-  unit_engine_logger engine_record("txn-lifecycle-stress-gh0011.log");
+   * captured stderr (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`):
+   * the name comes from the unit registration - the ctest entry exports
+   * MDBX_TST_UNIT_NAME */
+  unit_engine_logger engine_record;
   const mdbx::path testdb = "issue11";
   mdbx::env::remove(testdb);
   size_t seed = size_t(std::chrono::high_resolution_clock::now().time_since_epoch().count());

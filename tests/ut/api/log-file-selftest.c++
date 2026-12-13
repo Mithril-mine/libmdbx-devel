@@ -21,12 +21,15 @@
 #include "mdbx.h++"
 
 #include <chrono>
+#include <vector>
 
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
 
 #include "../../support/engine-log-file.h++"
+
+#include "../test-env.h++"
 
 #include <cstdio>
 #include <string>
@@ -119,6 +122,39 @@ TEST(log_file_selftest, truncate_once_append_within_process) {
   EXPECT_NE(text.find("the first writer's row"), std::string::npos);
   EXPECT_NE(text.find("the second writer's row"), std::string::npos);
   EXPECT_EQ(0, remove(path.c_str()));
+}
+
+/* The record-name derivation, pinned with fixed inputs: the unit's own
+ * name plus the `.log` suffix when the registration exported one, the
+ * executable's own name otherwise - both legs of
+ * unit_log_file::derive_record_name(), independent of the environment and
+ * of the open path. The CI leg: a registered run carries the unit's own
+ * name - the same ENVIRONMENT chain exports the timeout scale for every
+ * entry it registers, so its presence marks one, and a dropped cmake
+ * APPEND turns this pin red on the CI cells; a direct local run exports
+ * neither and skips the leg. */
+TEST(log_file_selftest, derive_record_name_legs_and_ci_export) {
+  EXPECT_EQ(unit_log_file::derive_record_name("log-file-selftest", {"/path/t_x"}), "log-file-selftest.log");
+  EXPECT_EQ(unit_log_file::derive_record_name(nullptr, {"/path/t_x"}), "t_x.log");
+  EXPECT_EQ(unit_log_file::derive_record_name("", {"/path/t_x"}), "t_x.log")
+      << "an empty variable falls back with the unset one, as in the header";
+  EXPECT_EQ(unit_log_file::derive_record_name(nullptr, {}), "")
+      << "an unresolvable name stays empty: the open fails loudly - the failure contract";
+  EXPECT_EQ(unit_log_file::derive_record_name(nullptr, {"/path\\t_x.exe"}), "t_x.exe.log")
+      << "the basename is taken after the backslash separators too";
+  EXPECT_EQ(unit_log_file::derive_record_name(nullptr, {"t_x"}), "t_x.log")
+      << "a bare executable name has no separator to cut (find_last_of npos)";
+  EXPECT_EQ(unit_log_file::derive_record_name(nullptr, {""}), "")
+      << "an empty argv[0] stays empty: the open fails loudly - the failure contract";
+  /* the CI leg: the registration's ENVIRONMENT chain exports the scale
+   * for every entry it registers - its presence marks a registered run.
+   * The canary reads the variable through the header's own constant: a
+   * misspelled literal turns this pin red on the CI cells. */
+  if (mdbx_tst_getenv("MDBX_TEST_TIMEOUT_SCALE")) {
+    ASSERT_NE(mdbx_tst_getenv(unit_log_file::kUnitNameEnv), nullptr)
+        << "the ctest registration must export " << unit_log_file::kUnitNameEnv;
+    EXPECT_STREQ(mdbx_tst_getenv(unit_log_file::kUnitNameEnv), "log-file-selftest");
+  }
 }
 
 /* The engine logger routes the engine's records into the file, one row per

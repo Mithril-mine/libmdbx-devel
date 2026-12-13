@@ -86,8 +86,9 @@ class unit_engine_logger {
       record.flush();
   }
 
-public:
-  explicit unit_engine_logger(const char *path) : record(path) {
+  /* Installs the global engine logger; shared by the default and the
+   * explicit-path constructors. */
+  void install() {
     installed = this;
     const int rc = mdbx_setup_debug_nofmt(MDBX_LOG_DONTCHANGE, MDBX_DBG_DONTCHANGE, thunk, buffer, sizeof(buffer));
     if (rc < 0) {
@@ -95,6 +96,14 @@ public:
       record.report("cannot install the engine logger");
     }
   }
+
+public:
+  /* the default construction: the record name is derived from the unit
+   * registration at the first open (unit_log_file's default constructor) */
+  unit_engine_logger() { install(); }
+  /* the failure-path selftest's tool: an explicit path is lint-forbidden
+   * everywhere else (tests/ci/check-testing-api.py) */
+  explicit unit_engine_logger(const char *path) : record(path) { install(); }
   unit_engine_logger(const unit_engine_logger &) = delete;
   unit_engine_logger &operator=(const unit_engine_logger &) = delete;
   void flush() { record.flush(); }
