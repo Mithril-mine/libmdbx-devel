@@ -86,8 +86,11 @@ page state machine, GC/читатели, курсорная машина) — в
 **R3 — no hidden data access.** Из состояния неудачного позиционирования
 данные не выдаются и не изменяются, если только позиция не является
 семантически валидной записью по документированному определению команды
-(например, «за концом таблицы» — `z_eof_soft`-позиция на последней строке,
-читаемая `GET_CURRENT` по документации флага).
+(например, eof-soft `E` после неудачного `MDBX_NEXT` от последней записи
+читается — `GET_CURRENT` отвечает записью текущей позиции на месте
+`@anchor:cursor-ops-get-current-node-read`;
+напротив, промах поиска за концом паркует непрочитываемый слот `Xa`, и
+`GET_CURRENT` отвечает `MDBX_NOTFOUND`).
 
 **R4 — preserve the command semantics.** Состояние неудачи согласовано со
 смыслом команды: miss точного совпадения (`SET`, `GET_BOTH`,
@@ -110,10 +113,10 @@ page state machine, GC/читатели, курсорная машина) — в
 | Команда | Неудачный исход | Состояние | `GET_CURRENT` | `del` |
 |---|---|---|---|---|
 | `SET`/`SET_KEY` absent (есть больший) | `MDBX_NOTFOUND` | `H` (hollow, стек тёплый) | `ENODATA` | `ENODATA` |
-| `SET`/`SET_KEY` absent (за концом) | `MDBX_NOTFOUND` | `Xa`/`Xb` по классу якоря | `NOTFOUND` / читает последнюю | `Xb`: удаляет последнюю |
+| `SET`/`SET_KEY` absent (за концом) | `MDBX_NOTFOUND` | `H` (hollow, оба пути — быстрый и дерево) | `ENODATA` | `ENODATA` |
 | `GET_BOTH` miss (мультиключ) | `MDBX_NOTFOUND` | `H` | `ENODATA` | `ENODATA` |
 | `GET_BOTH_RANGE` miss (значение не найдено) | `MDBX_NOTFOUND` | `H` | `ENODATA` | `ENODATA` |
-| `SET_RANGE`/`UPPERBOUND`/`LOWERBOUND` past-end | `NOTFOUND`/`RESULT_TRUE` | `Xa` (якорь на правом листе) / `Xb` (без якоря, чужой лист) | `NOTFOUND` (`Xa`) / читает последнюю (`Xb`) | `Xb`: удаляет последнюю; `Xa`: `ENODATA` |
+| `SET_RANGE`/`UPPERBOUND`/`LOWERBOUND` past-end | `NOTFOUND`/`RESULT_TRUE` | `Xa` — единый past-the-end слот, любой путь поиска ([#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689)) | `NOTFOUND` | `ENODATA` |
 | `TO_KEY_EQUAL` miss | `MDBX_NOTFOUND` | `R` на соседнем большем ключе (натяжение с R3 — [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674)) | читает его | удаляет его |
 | `TO_PAIR_EQUAL`/`TO_EXACT_KEY_VALUE_EQUAL` miss | `MDBX_NOTFOUND` | единое past-the-tail внутреннего курсора (`Vx`) | `NOTFOUND` | `ENODATA` |
 | `TO_PAIR_GREATER/LESSER_*` miss | `MDBX_SUCCESS` | соседняя запись | читает её | удаляет её |
@@ -188,7 +191,7 @@ S2/S3/S4/S6/S7/S11/S14 (B+tree↔CoW↔GC↔Txn↔Cursor↔Overflow↔WAF) —
 | PAIR-N4 | Вложенный курсор всегда имеет `subcur == nullptr`; гейт `!m3->subcur` в `cursor-mut.c` `@anchor:cursor-del-subcur-gate` несущий |
 | PAIR-N5 | `F_ISSET` — ALL-bits: advance-ветка `cursor_del` недостижима для не-filled outer-состояний |
 | INV-CC4/CC5 | Каждая явная регистрация временного курсора в `txn->cursors[dbi]` обязана париться на каждом выходе (23 сайта проверены; единственное нарушение — cursor-put-current-dangling-registration, исправлен) |
-| INV-CB1..CB6 | Границы роста sub-page (subpage_limit ≤ leaf_nodemax−NODESIZE); dupfix size bound; «отравленный» txn содержит курсоры; clc pin discipline; двойная кодировка past-end; full-collapse навигация |
+| INV-CB1..CB6 | Границы роста sub-page (subpage_limit ≤ leaf_nodemax−NODESIZE); dupfix size bound; «отравленный» txn содержит курсоры; clc pin discipline; единая кодировка seek-промаха за концом; full-collapse навигация |
 | INV-CUT-COUNT | Счётчик таблицы (`tree->items`) — свидетельство удалений для cut-API (`mdbx_cursor_bunch_delete()` и `mdbx_cursor_delete_range()` в `api-cursor.c`): на каждом выходе после удалённой записи счётчик уже уменьшен, поэтому одно сравнение на выходе (`tree_cutoff_range()` в `tree-cutoff.c` и выход `mdbx_cursor_bunch_delete()`) отличает ошибку после удаления — счётчик изменён, транзакция помечается `MDBX_TXN_ERROR` — от ошибки до первого удаления — счётчик цел, транзакция остаётся в состоянии, которое оставил отказавший шаг. Свойство держат сайты: `cursor_del()` в `cursor-mut.c` считает целый ключ до `node_del()` и одно значение DUPSORT-ключа — на выходе ошибки вложенного удаления; дубликатный цикл `cutoff_storey()` сводит счётчик таблицы и копию второго курсора на каждом выходе, ошибочные включены; заголовок вложенного дерева в узле на успехе пишет хвост выреза — внешний `cursor_del()` возвращает в узел освеженную копию `begin` или удаляет узел вместе с последними значениями ключа, на ошибочном выходе пишет заголовок сам выход, поскольку ошибка возвращается мимо хвоста; `tree_cutoff_twig()` уменьшает счётчик на листе до его retire; `cutoff_zikkurat()` и `tbl_purge()` в `table.c` помечают транзакцию при любой своей ошибке, а счётчик очищаемой таблицы обнуляется только по завершении очистки. Доказано матрицами отказов с fault'ом после первого удаления: `cut-txn-error` (все 11 действий и все 7 форм диапазона) и `delete-range-contracts` ([#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670)) |
 
 ### 7.5 Транзакции / GC

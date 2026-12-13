@@ -249,9 +249,11 @@ TEST(delete_after_tail, dupsort_contract) {
       EXPECT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.handle(), MDBX_CURRENT));
       /* no next key: MDBX_NOTFOUND at the end of the table */
       EXPECT_EQ(MDBX_NOTFOUND, mdbx_cursor_get(mc.handle(), &key, &data, MDBX_NEXT));
-      /* known contract gap set-range-past-end-dual-encoding (SET_RANGE past-end dual encoding): the
-       * exact GET_CURRENT outcome from the past-end state depends on the
-       * internal path that produced it - deliberately not asserted here */
+      /* the cursor got here by two deletes that return early without the
+       * after-delete mark (the DUPSORT legs of cursor_del) and a failed
+       * MDBX_NEXT, whose MDBX_NOTFOUND is what the check above asserts;
+       * GET_CURRENT is not called here, its outcome from this state is not
+       * asserted - the check below asserts the table's content */
       MDBX_stat stat_after;
       ASSERT_EQ(mdbx_dbi_stat(txn.handle(), dbi, &stat_after, sizeof stat_after), MDBX_SUCCESS);
       EXPECT_EQ(stat_before.ms_entries - 1, stat_after.ms_entries)

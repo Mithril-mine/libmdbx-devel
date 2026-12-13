@@ -57,6 +57,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 ### Fixed:
 
  - Data safety and durability:
+    - Fixed a fresh cursor reading and overwriting the last record after `MDBX_SET_RANGE` past the end. The fresh cursor's `mdbx_estimate_range`/`mdbx_estimate_distance`/`mdbx_cursor_distance`/`mdbx_cursor_distribute` answers moved to the positioned ones' ([#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689)).
     - Fixed `mdbx_txn_amend()` losing changes and holding the write lock as the first write transaction ([#696](https://github.com/Mithril-mine/libmdbx-devel/issues/696)).
     - Fixed `MDBX_NEXT_MULTIPLE` crashing from a fresh cursor when the first key has a single value ([#687](https://github.com/Mithril-mine/libmdbx-devel/issues/687)).
     - Fixed data loss and aborts of bunch and range deletes from a cursor after a delete, a miss or eof ([#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670)).

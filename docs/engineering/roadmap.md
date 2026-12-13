@@ -145,8 +145,9 @@ first, and afterwards the work — the stage-1 plan of coverage and test infrast
 
 The API contracts of stage 1 continue as a direction of their own (the owner, 2026-11-29). Where that work sits relative to the two steps is the owner's
 call; its state and the agent's proposal are in `backlog.md`. The exact-match and past-the-end states of the cursor, which the v0.15.1 work must settle
-([#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674), [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689),
-[#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669)), are decided on the measured tables of the cursor contract.
+([#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674), [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669);
+[#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689) landed in [#859](https://github.com/Mithril-mine/libmdbx-devel/pull/859)),
+are decided on the measured tables of the cursor contract.
 
 ## 4. What the roadmap does not decide
 
