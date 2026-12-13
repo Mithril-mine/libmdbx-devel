@@ -1230,9 +1230,9 @@ __cold static int meta_rw_alias_setup(MDBX_env *env, void *preheld_span) {
  * of this process (a base move is vetoed otherwise, see dxb_resize()), so no thread can hold the
  * alias address in a register.
  * A failure after the old view was unmapped leaves the environment without the alias - the
- * caller poisons it (ENV_FATAL_ERROR, by policy), so further commits are refused; a failed unmap
- * of the old view keeps the alias alive and serving, only the raises stay capped until the next
- * relocation attempt. */
+ * caller falls back to the pwrite transport (an ERROR is logged, the scrambled reference is
+ * already zeroed); a failed unmap of the old view keeps the alias alive and serving, only the
+ * raises stay capped until the next relocation attempt. */
 __cold MDBX_INTERNAL int meta_rw_alias_relocate_after_move(MDBX_env *env) {
   if (unlikely(!meta_rw_alias_present(env)))
     return MDBX_SUCCESS;
@@ -1820,11 +1820,10 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
      * local: it never outlives the commit, nothing stores it, and it stays valid across a
      * Windows remap only because the reattach maps the alias view again at the same address. */
     meta_t *const alias = meta_rw_alias_present(env) ? meta_rw_alias(env, target) : nullptr;
-    /* the option-on build always has the alias at this commit: this leg runs only for a writable
-     * non-WRITEMAP environment, and dxb_setup() creates the alias for every such environment or
-     * fails the open - so "no alias at the alias commit" is pinned as impossible (the option-off
-     * build folds the check away) */
-    eASSERT0(env, alias != nullptr || !MDBX_META_RW_ALIAS);
+    /* the option-on build normally has the alias at every commit (dxb_setup() creates it for
+     * every writable non-WRITEMAP environment or fails the open), but the reattach fallback may
+     * have retired it: the absence is a legitimate state then, the pwrite pair is the honest
+     * transport and the ERROR at the fallback names the degradation */
     MPROBE_COLLECT(commit_meta_update_begin, 0);
     if (target == head.ptr_c) {
       /* The sign-only re-commit of the head meta (the weak-to-steady upgrade): `legal4overwrite`
