@@ -204,7 +204,7 @@ def main(argv=None):
              "--probe-bus", os.path.join(REPO_ROOT, "docs", "engineering", "probe-bus.md"),
              "--out", _artifact("probes.json"), "--dry-run"], "probes", args.dry_run)
 
-    # anchors — явные якоря кода (теги в исходниках)
+    # anchors — явные якоря кода (теги в исходниках и документах)
     if not args.skip_anchors:
         _sh([sys.executable, _tool("scan_anchors.py"), "--root", REPO_ROOT,
              "--out", _artifact("anchors.json")], "anchors", args.dry_run)

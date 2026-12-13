@@ -250,7 +250,7 @@ add_gtest_unit(t_issues-env-io nonwritemap-meta-torn-read-gh0710 SUITE nonwritem
 add_gtest_unit(t_issues-env-io meta-alias-exclusive-commit-gh0380 SUITE meta_alias_exclusive_commit_gh0380 LABELS "ut;ut.issues")
 # The fault-injection unit of the meta commit undo paths (tail and head targets) of issue
 # https://github.com/Mithril-mine/libmdbx-devel/issues/882: drives the probe-bus through the testing
-# API and self-skips at runtime when the build has no probes (tests/AGENTS.md §8); the environment
+# API and self-skips at runtime when the build has no probes (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`); the environment
 # still activates the registry for the probe-bus builds (the property below). Runs on every cell:
 # the injected fault sites carry the identical tags in both commit transports (the meta alias and
 # the two-write pwrite pair).
@@ -383,7 +383,7 @@ if(MDBX_PROBES)
     ENVIRONMENT "MDBX_PROBES=1")
   # gh0182 also carries the lckless tests of issue https://github.com/Mithril-mine/libmdbx-devel/issues/215 (the issue https://github.com/Mithril-mine/libmdbx-devel/issues/485
   # tails): they drive the probe-bus through the testing API and self-skip
-  # at runtime when the build has no probes (tests/AGENTS.md §8); the
+  # at runtime when the build has no probes (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`); the
   # environment still activates the registry for the probe-bus builds.
   set_property(TEST weak-checkpoint-open-gh0182 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")

@@ -30,7 +30,7 @@ TEST(nested_spill_abort_gh0010, all) {
   const env_files_guard guard({"issue10"});
   MDBX_TST_TIMEOUT_SKIP();
   /* the engine's spill records go to the unit's log file, not to the
-   * captured stderr (tests/AGENTS.md §4) */
+   * captured stderr (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`) */
   unit_engine_logger engine_record("nested-spill-abort-gh0010.log");
   const mdbx::path testdb = "issue10";
   mdbx::env::remove(testdb);

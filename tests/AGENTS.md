@@ -5,6 +5,7 @@
 > [AGENTS.md](../AGENTS.md) — this file covers the test-suite specifics.
 > See also [CONTRIBUTING.md](../CONTRIBUTING.md).
 
+<!-- @anchor: tests-agents-md-layout -->
 ## 1. Layout
 
 - `tests/ut/<area>/` — unit tests by area (`api/`, `details/`, `cursor/`,
@@ -129,6 +130,7 @@
   `git grep <new-slug>` in `tests/ut/issues/CMakeLists.txt` finds the
   registration and its file.
 
+<!-- @anchor: tests-agents-md-real-code -->
 ## 3. Tests must exercise the real code — no simulacra (MANDATORY)
 
 A test that contains a copy of library code (a "verbatim extraction", a
@@ -161,6 +163,7 @@ forbidden in the test suite.
   library code is changed or broken. If no change to the library can make
   your test fail, it is not a test of the library.
 
+<!-- @anchor: tests-agents-md-hygiene -->
 ## 4. Test hygiene & cleanup — MANDATORY
 
 Every test must remove the database files it creates on **every exit path** —
@@ -279,6 +282,7 @@ Therefore:
   configuration: thousands of stdout lines from one unit are a defect by
   this rule, not a style question.
 
+<!-- @anchor: tests-agents-md-root-cause -->
 ## 5. Root-cause fixes over suppressions — MANDATORY
 
 When a sanitizer or an analysis tool (Valgrind/Memcheck, ASan, UBSan, static
@@ -413,6 +417,7 @@ cell's.
   reporter's data — the hardware and the count of red runs without the fix
   (see `issue_gh0710.c++`).
 
+<!-- @anchor: tests-agents-md-testing-api -->
 ## 8. The testing API (`tests/api.{h,c}`)
 
 The official name of this facility is the **testing API**: the uniform
@@ -473,8 +478,9 @@ with fault injection (the probe-bus/MPROBE family).
   the distributed sources, is not part of the ABI and carries no
   stability promises;
 - an implementation must be **inert unless explicitly called** and must
-  not be gated by `#if` conditionals (see AGENTS.md §8 of the root
-  instructions): the no-op-when-unused rule replaces compile-time cuts;
+  not be gated by `#if` conditionals (see AGENTS.md of the root,
+  `@anchor:agents-md-code-style`): the no-op-when-unused rule replaces
+  compile-time cuts;
 - when mirroring internal constants (zone flags, walk options, page
   types), define the public `MDBX_TST_*` value in the header and pin the
   correspondence with a `STATIC_ASSERT_MSG` in `tests/api.c` (a drift is
@@ -522,6 +528,7 @@ with fault injection (the probe-bus/MPROBE family).
   internal state over exposing raw internals; keep the surface small -
   each entry must be justified by a concrete test or debugging need.
 
+<!-- @anchor: tests-agents-md-coverage-honesty -->
 ## 9. Coverage honesty: skips, gates and the CI scope
 
 A test that never runs is not coverage, and a green cell that silently
@@ -582,6 +589,7 @@ skipped the unit is not evidence. Registered does not mean executed.
   `tests/CMakeLists.txt` and the source of truth: a new area gets its
   `ut.<area>` label there and in §1 in the same commit.
 
+<!-- @anchor: tests-agents-md-determinism -->
 ## 10. Determinism, ordering and signal robustness
 
 - **Order independence.** CI runs the gtest units with `GTEST_SHUFFLE=1`
@@ -615,6 +623,7 @@ skipped the unit is not evidence. Registered does not mean executed.
 - **The soft runtime limit is a skip, not a kill** — the runtime-limit
   preamble of "Test timeouts" above.
 
+<!-- @anchor: tests-agents-md-word-width -->
 ## 11. Word width, alignment and crafted fixtures
 
 - **Host-width legs are runtime, not `#if`.** A case that exists only on a
@@ -647,6 +656,7 @@ skipped the unit is not evidence. Registered does not mean executed.
   page of a freshly created database as its positive control, so a
   silently broken crafting path fails the control case first.
 
+<!-- @anchor: tests-agents-md-legacy-conversion -->
 ## 12. Converting a legacy unit to the gtest family
 
 The staged rework converts plain-C characterizations into `add_ut()` units
@@ -696,10 +706,13 @@ the C API does.
   `ci-dispatch.yml`.
 - [docs/engineering/probe-bus.md](../docs/engineering/probe-bus.md) — probe
   conventions.
-- [AGENTS.md](../AGENTS.md) §8.7 — a place of the library cited from the
-  comment of a test is cited by an explicit code anchor (`@anchor:` and the
-  slug), never by a line number; the gate rejects a line number in a test
-  comment (E_LINE_REF).
+- [AGENTS.md](../AGENTS.md), `@anchor:agents-md-interrelations` — a place of
+  the library or a section of a document cited from the comment of a test or
+  from a testing document is cited by an explicit code anchor (`@anchor:` and
+  the slug; in a document the tag is an HTML comment right above the heading),
+  never by a line or section number; the gate rejects a line number in a test
+  comment (E_LINE_REF) and a numbered section reference to a document
+  (E_SECTION_REF), the generated exports of the store stay excluded.
 
 ## 14. Pre-publish checklist (tests)
 

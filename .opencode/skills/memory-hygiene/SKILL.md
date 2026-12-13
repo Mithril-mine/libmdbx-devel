@@ -23,11 +23,12 @@ description: Principles for using the shared graph memory — store pointers not
 5. **Гигиена:** периодическая очистка; устаревшие записи архивируются
    в документацию. Правило: **нет в git — нет в проекте** (незафиксированное
    решение не принято); память — указатель на записанное
-   ([AGENTS.md](../../../AGENTS.md) §15).
+   ([AGENTS.md](../../../AGENTS.md), `@anchor:agents-md-self-improvement`).
 
 ## Knowledge-harvest (сбор знаний)
 
 После крупной работы фиксируй «уроки»: инварианты, ловушки именования, связи
 S-подсистем (см. [`docs/engineering/libmdbx-invariants.md`](../../../docs/engineering/libmdbx-invariants.md)) —
 как наблюдение или как предложение по обновлению профиля/навыка. Обнаруженные
-взаимосвязи и алгоритмы записывай на трёх уровнях — [AGENTS.md](../../../AGENTS.md) §8.7.
+взаимосвязи и алгоритмы записывай на трёх уровнях —
+[AGENTS.md](../../../AGENTS.md), `@anchor:agents-md-interrelations`.

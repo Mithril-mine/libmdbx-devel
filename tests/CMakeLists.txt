@@ -328,10 +328,10 @@ else()
   # AFTER the whole corpus (never in parallel with the tests), so it is not
   # part of the default labels.
   add_test(NAME hygiene-scan COMMAND $<TARGET_FILE:t_cleanup-tool> --scan ${CMAKE_BINARY_DIR})
-  # The testing-API regulation lint (tests/AGENTS.md §8, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519): the
+  # The testing-API regulation lint (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519): the
   # MDBX_TST_* mirror pins, the sanctioned src/-includes of the gtest units
   # and the record-naming lint of the per-operation record files
-  # (tests/AGENTS.md §4). Pure python, no build artifacts - wired into the
+  # (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`). Pure python, no build artifacts - wired into the
   # same hygiene label as the leftovers scan.
   add_test(NAME testing-api-lint COMMAND python3
            ${CMAKE_CURRENT_SOURCE_DIR}/ci/check-testing-api.py ${CMAKE_SOURCE_DIR})
@@ -621,7 +621,7 @@ else()
 
       # File-IPC round-trip: the driver writes requests to <dir>/cmd and
       # reads replies from <dir>/rep; the test creates and removes the
-      # directory itself (the §4 hygiene).
+      # directory itself (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`).
       add_gtest_unit(t_details-probes probes-ipc SUITE probes_ipc LABELS "ut;ut.details" TIMEOUT 120)
       if(WIN32)
         set_tests_properties(probes-ipc PROPERTIES DISABLED TRUE)

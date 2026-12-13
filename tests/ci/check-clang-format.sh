@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks that the tracked C/C++ sources conform to the repository
-# .clang-format style — the CI enforcement of the AGENTS.md §7 rule
+# .clang-format style — the CI enforcement of the AGENTS.md,
+# `@anchor:agents-md-code-style` rule
 # "run clang-format before publishing".
 #
 # Usage: tests/ci/check-clang-format.sh [clang-format-binary]

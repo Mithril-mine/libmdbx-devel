@@ -26,8 +26,9 @@
  * re-signed steady; a large insert forces the root split.
  *
  * The crafted meta is built through the testing API's layout accessors
- * (tests/AGENTS.md §8, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 5): the field crafting and
- * the on-disk-format knowledge stay inside the testing API, and the crafted meta's verdict is observed through the live
+ * (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`, issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 5): the field crafting and the on-disk-format
+ * knowledge stay inside the testing API, and the crafted meta's verdict is observed through the live
  * mdbx_tst_meta_validate(). */
 
 #include "../../support/check.h++"

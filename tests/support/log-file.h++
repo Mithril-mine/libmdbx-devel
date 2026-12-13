@@ -70,7 +70,9 @@ public:
   unit_log_file(const unit_log_file &) = delete;
   unit_log_file &operator=(const unit_log_file &) = delete;
   ~unit_log_file() {
-    /* the §4 failure contract: a unit does not pass with a lost record */
+    /* the failure contract (tests/AGENTS.md,
+     * `@anchor:tests-agents-md-hygiene`): a unit does not pass with a lost
+     * record */
     if (file) {
       const int flush_rc = fflush(file);
       const bool close_failed = fclose(file) != 0 || flush_rc != 0;
@@ -116,7 +118,8 @@ public:
     if (!file) {
       try {
         /* the first open of the path in this process truncates, the rest
-         * append: the record is bounded by the run (tests/AGENTS.md §4) */
+         * append: the record is bounded by the run
+         * (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`) */
         const bool first = opened_paths().insert(path).second;
         file = fopen(path.c_str(), first ? "w" : "a");
         if (!file) {

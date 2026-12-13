@@ -23,7 +23,8 @@
 #include <cstdio>
 #include <cstring>
 
-/* The engine's records of a unit (tests/AGENTS.md §4, "Per-operation logging
+/* The engine's records of a unit (tests/AGENTS.md,
+ * `@anchor:tests-agents-md-hygiene`, "Per-operation logging
  * goes to a file, never to the captured stdout - MANDATORY"): without an
  * installed logger every engine NOTICE line hits the default sink - a
  * per-line write to the captured stderr with a per-line flush, the same
@@ -42,7 +43,8 @@
  * merged-binary cluster a unit process must install only its own logger,
  * not a neighbor's. The destructor restores the default sink and FAILS the
  * test when the record is not intact - a unit does not pass with a lost or
- * never-opened record (tests/AGENTS.md §4, the failure contract). */
+ * never-opened record (tests/AGENTS.md,
+ * `@anchor:tests-agents-md-hygiene`, the failure contract). */
 
 class unit_engine_logger {
   unit_log_file record;

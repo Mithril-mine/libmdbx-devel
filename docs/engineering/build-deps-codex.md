@@ -77,8 +77,8 @@ ninja получает depfile (`-MD -MF`) и обновляет `.ninja_deps` �
 5. **Новый модуль CMake** → добавить `include(...)` в точку, где используется,
    и зафиксировать в `dist-extra-rule`/`DIST_EXTRA`, если нужен в дистрибутиве.
 6. **dev-only дополнения CMake/GNUmakefile** → внутри `dist-cutoff` маркеров
-   (`#> dist-cutoff-begin`…`#< dist-cutoff-end`), иначе утекут в амальгаму (§29,
-   AGENTS.md).
+   (`#> dist-cutoff-begin`…`#< dist-cutoff-end`), иначе утекут в амальгаму
+   (AGENTS.md, `@anchor:agents-md-build-ci`).
 7. **Удаление файла** → удалить и его декларацию (иначе configure падает на
    `FATAL_ERROR "The set of libmdbx source code files is incomplete!"` или ninja
    на битой ссылке).

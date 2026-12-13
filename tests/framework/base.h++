@@ -24,7 +24,8 @@
 /* The framework is a consumer of the public library API and of the testing
  * API (the mdbx.h tail), not of the engine headers: the config knobs and the
  * OSAL primitives come from the testing API at runtime, the platform and
- * compiler idioms are defined locally below (tests/AGENTS.md §8). */
+ * compiler idioms are defined locally below (tests/AGENTS.md,
+ * `@anchor:tests-agents-md-testing-api`). */
 
 #if defined(_WIN32) || defined(_WIN64)
 #define IS_WINDOWS 1

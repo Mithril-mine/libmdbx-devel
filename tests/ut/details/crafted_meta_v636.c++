@@ -17,11 +17,11 @@
  * refuses it cleanly with MDBX_INCOMPATIBLE, the same way the first branch does.
  *
  * Unlike crafted_meta_v023 (the historical quantized 0x8101 masking case) this
- * unit runs on every host and covers both legs (tests/AGENTS.md §11): on a
+ * unit runs on every host and covers both legs (tests/AGENTS.md, `@anchor:tests-agents-md-word-width`): on a
  * 64-bit host it asserts the exact preserved grow step (2^32 bytes), on a
  * 32-bit host - the clean refusal. The android armeabi-v7a and win32 MSVC CI
  * cells are 32-bit and exercise the refusal leg. The crafted meta page is
- * built through the testing API's layout accessors (tests/AGENTS.md §8, issue
+ * built through the testing API's layout accessors (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`, issue
  * https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 5); the grow_pv is taken through the live
  * mdbx_tst_pages2pv() encoder, unlike the historical hand-picked 0x8101 of crafted_meta_v023 which quantizes away from
  * the exact 65536 pages.

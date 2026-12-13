@@ -261,7 +261,7 @@ TEST(locking2001_recovery_gh0201, B1_wrt_serializes_writers) {
   ASSERT_EQ(0, pipe(held_fd));
   ASSERT_EQ(0, pipe(release_fd));
   /* fork() выполняется до открытия родительского env (правило гигиены
-   * форка, tests/AGENTS.md §5): ребёнок держит блокировку своим
+   * форка, tests/AGENTS.md, `@anchor:tests-agents-md-root-cause`): ребёнок держит блокировку своим
    * собственным окружением, а родитель подключается к базе уже после
    * захвата. */
   const pid_t pid = fork();
@@ -308,7 +308,7 @@ TEST(locking2001_recovery_gh0201, B2_rdt_does_not_block_readers) {
   ASSERT_EQ(0, pipe(held_fd));
   ASSERT_EQ(0, pipe(release_fd));
   /* fork() до открытия родительского env - правило гигиены форка
-   * (tests/AGENTS.md §5), см. B1. */
+   * (tests/AGENTS.md, `@anchor:tests-agents-md-root-cause`), см. B1. */
   const pid_t pid = fork();
   ASSERT_GE(pid, 0);
   if (pid == 0) {
@@ -388,7 +388,7 @@ TEST(locking2001_recovery_gh0201, B3_process_swarm) {
 static int kill_owner_and_trylock(const char *path, const bool writer) {
   /* Создаём базу короткоживущим окружением и закрываем его: после этого
    * fork() делает ребёнка с чистой кучей (правило гигиены форка,
-   * tests/AGENTS.md §5), а родительский env открывается ниже, уже после
+   * tests/AGENTS.md, `@anchor:tests-agents-md-root-cause`), а родительский env открывается ниже, уже после
    * захвата блокировки ребёнком. */
   {
     MDBX_env *seed = open_env(path);

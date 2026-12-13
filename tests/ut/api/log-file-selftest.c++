@@ -12,7 +12,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-/* The self-test of the per-operation logging owners (tests/AGENTS.md §4):
+/* The self-test of the per-operation logging owners (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`):
  * unit_log_file's failure latch and the truncate-once/append-per-process
  * semantics, and the engine-record routing and row shape of
  * unit_engine_logger. */
@@ -124,14 +124,15 @@ TEST(log_file_selftest, truncate_once_append_within_process) {
 /* The engine logger routes the engine's records into the file, one row per
  * record: the row begins with the function prefix and carries the message.
  * The "in-core database" NOTICE of a tmpfs-hosted database is deterministic
- * (osal_check_fs_incore(), the same trigger tests/AGENTS.md §9 documents);
+ * (osal_check_fs_incore(), the same trigger tests/AGENTS.md,
+ * `@anchor:tests-agents-md-layout` documents);
  * there is no tmpfs on Windows and macOS, so the routing is pinned here and
  * on the Linux cells only. */
 TEST(log_file_selftest, engine_logger_routing) {
   const std::string path = "/dev/shm/log-file-selftest-" +
                            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".db";
   /* removes the database, its `-lck` companion and any stale leftovers
-   * (tests/AGENTS.md §4) */
+   * (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`) */
   const env_files_guard guard({path.c_str()});
   file_remover probe_remover("/dev/shm/log-file-selftest-probe");
   FILE *const probe = fopen("/dev/shm/log-file-selftest-probe", "wb");

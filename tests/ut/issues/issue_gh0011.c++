@@ -66,7 +66,7 @@ TEST(txn_lifecycle_stress_gh0011, all) {
   const env_files_guard guard({"issue11"});
   MDBX_TST_TIMEOUT_SKIP();
   /* the engine's spill records go to the unit's log file, not to the
-   * captured stderr (tests/AGENTS.md §4) */
+   * captured stderr (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`) */
   unit_engine_logger engine_record("txn-lifecycle-stress-gh0011.log");
   const mdbx::path testdb = "issue11";
   mdbx::env::remove(testdb);

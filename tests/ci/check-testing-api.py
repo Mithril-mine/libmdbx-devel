@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""The testing-API regulation lint (tests/AGENTS.md §8, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519).
+"""The testing-API regulation lint (tests/AGENTS.md,
+`@anchor:tests-agents-md-testing-api`,
+issue https://github.com/Mithril-mine/libmdbx-devel/issues/519).
 
 Checks four invariants of the staged "no direct inclusion" campaign:
 
@@ -18,7 +20,7 @@ Checks four invariants of the staged "no direct inclusion" campaign:
     the list shrinks to empty as the rework stages land, and any new
     direct inclusion outside it fails the lint;
 (d) the per-operation record files are named after their units
-    (tests/AGENTS.md §4, "Per-operation logging goes to a file"): the lint
+    (tests/AGENTS.md, "Per-operation logging goes to a file"): the lint
     reads the add_ut()/add_gtest_merged()/add_gtest_unit() registrations of
     tests/CMakeLists.txt and tests/ut/issues/CMakeLists.txt, and every
     unit_log_file / unit_engine_logger owner must take its path as a
@@ -480,7 +482,7 @@ def _cannot_verify(form):
     cannot verify."""
     return ("a construction spelling the lint cannot verify: {} - only a plain "
             "string literal or a char-array/pointer constant of the source is "
-            "accepted (tests/AGENTS.md §4)".format(form))
+            "accepted (tests/AGENTS.md, \"Per-operation logging goes to a file\")".format(form))
 
 
 def _owner_path_literal(argument, constants):
@@ -510,7 +512,7 @@ def _owner_path_literal(argument, constants):
         if len(values) > 1:
             return None, ("the path constant `{}` is defined {} times in the source - a path "
                           "constant name must be unambiguous within its source file "
-                          "(tests/AGENTS.md §4)".format(name, len(values)))
+                          "(tests/AGENTS.md, \"Per-operation logging goes to a file\")".format(name, len(values)))
         return values[0], None
     if argument == "":
         form = "no argument"
@@ -531,7 +533,7 @@ def check_log_file_naming(root=None, index=None):
     """Every per-operation record file is named after its unit: the first
     constructor argument of unit_log_file / unit_engine_logger must resolve
     to a path whose basename is exactly the ctest unit name plus the
-    `.log` suffix, with no directory part (tests/AGENTS.md §4, "a file per
+    `.log` suffix, with no directory part (tests/AGENTS.md, "a file per
     unit named after the unit"; the suffix is what the CI artifact
     collection gathers, tests/**/*.log). Only a plain literal (adjacent
     literals joined) and an unambiguous char-array/pointer constant of
@@ -581,7 +583,7 @@ def check_log_file_naming(root=None, index=None):
             if unit is None:
                 unresolved_sources += 1
                 problems.append("{}: a per-operation record owner whose unit name cannot be "
-                                "resolved from the registrations (tests/AGENTS.md §4, "
+                                "resolved from the registrations (tests/AGENTS.md, "
                                 "the naming lint)".format(path))
                 continue
             sources_checked += 1
@@ -627,18 +629,18 @@ def check_log_file_naming(root=None, index=None):
                 if not literal.endswith(".log"):
                     problems.append("{}: the record file `{}` must carry the `.log` suffix - "
                                     "the CI artifact collection gathers tests/**/*.log "
-                                    "(tests/AGENTS.md §4)".format(path, literal))
+                                    "(tests/AGENTS.md, \"Per-operation logging goes to a file\")".format(path, literal))
                 elif "/" in literal[:-4]:
                     problems.append("{}: the record file `{}` carries a directory part - the "
                                     "records live in the ctest working directory "
-                                    "(tests/AGENTS.md §4)".format(path, literal))
+                                    "(tests/AGENTS.md, \"Per-operation logging goes to a file\")".format(path, literal))
                 elif literal[:-4] != unit:
                     problems.append("{}: the record file `{}` is not named after the unit `{}` "
-                                    "(tests/AGENTS.md §4, the naming lint)".format(path, literal, unit))
+                                    "(tests/AGENTS.md, \"Per-operation logging goes to a file\", the naming lint)".format(path, literal, unit))
     if unresolved_sources:
         problems.append("check-testing-api: {} record-owner source(s) were skipped without "
                         "a resolved unit name - the lint must not check only part of "
-                        "the corpus (tests/AGENTS.md §4)".format(unresolved_sources))
+                        "the corpus (tests/AGENTS.md, \"Per-operation logging goes to a file\")".format(unresolved_sources))
     return problems, owners_checked, sources_checked
 
 
@@ -657,7 +659,8 @@ def main(argv):
     problems += naming_problems
     if problems:
         print("testing-API regulation violations "
-              "(tests/AGENTS.md §8, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519):")
+              "(tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`, "
+              "issue https://github.com/Mithril-mine/libmdbx-devel/issues/519):")
         for item in problems:
             print("  - " + item)
         print("mirrors found in tests/api.h: " + (", ".join(mirrors) if mirrors else "(none)"))
