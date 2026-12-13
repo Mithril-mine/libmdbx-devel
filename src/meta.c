@@ -400,46 +400,30 @@ __cold int __must_check_result meta_override(MDBX_env *env, size_t target, txnid
     osal_fence_producer();
     rc = dxb_msync(env, target + 1, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
   } else {
-    /* The transport of this build: the ordered walk through the read-write alias when it
-     * exists (the L6 shape of the commit paths, see the meta-rw-alias lemma of
-     * docs/engineering/libmdbx-invariants.md), the master's one-shot pwrite otherwise. The
-     * option-off leg is the master's own behavior - its non-ordered page-cache copy (the
-     * fast-string stores may become visible out of address order) is a documented property
-     * of the master branch, not a gap of the alias. meta_override() runs only while this
-     * process holds the lock-file exclusivity (the setup rollback/db-format upgrade, the
-     * recovery), so the readers that can observe the page mid-write are the lck-less ones
-     * either way - the alias leg makes the intermediate states unselectable for them exactly
-     * as the commit path does. */
+    /* The master's one-shot shape, both transports: no L6 walk, no alias leg - the two-phase
+     * update is NOT required here. The proof:
+     *  - the callers: the automatic rollback (purge_meta_head) and the db-format upgrade run
+     *    inside dxb_setup()'s exclusive branch (the lock file acquired, lck_rc == MDBX_RESULT_TRUE),
+     *    mdbx_env_turn_for_recovery() refuses anything but the MDBX_EXCLUSIVE non-read-only mode;
+     *    the eASSERT0 below pins exactly these two modes;
+     *  - the lock modes: while the lock file is held exclusively, no other process can open the
+     *    environment (an ordinary reader takes the lock at open), and the setup modes run before
+     *    ENV_ACTIVE with no transaction of this environment (the assert's first leg), so no
+     *    ordinary reader exists at all;
+     *  - the observers: the lck-less read-only ones alone, and for them the master's one-shot
+     *    unordered page-cache copy (the kernel's fast-string stores may become visible out of
+     *    address order, issues https://github.com/Mithril-mine/libmdbx-devel/issues/710 and
+     *    https://github.com/Mithril-mine/libmdbx/issues/380) has always been the visible behavior
+     *    of this function - the exposure the master accepts stands documented here; the alias is
+     *    per-process and the option is per-build, so a no-alias build observes exactly the
+     *    master's state space.
+     * The commit path's two-phase transports (dxb_alias_meta_commit(),
+     * dxb_pwrite_meta_draft_then_commit()) exist for the ordinary readers running concurrently
+     * with commits - a precondition meta_override() never has; the canonical begin/end shape
+     * presumes a pending meta_t with a new selectable identity, which the rollback leg does not
+     * even have (it writes the erased meta, txnid below MIN_TXNID). */
     if (MDBX_ENABLE_PGOP_STAT)
       env->lck->pgops.wops.weak += 1;
-    if (meta_rw_alias_present(env)) {
-      /* the L6 walk with the built page image, the undo's shape (the target may hold any
-       * identity, a selectable one included): the identity is erased first, the image follows
-       * through the alias with its pair excluded - three spans around the two fields, the
-       * offsets by offsetof() so any padding is accounted - then txnid_a and the release-store
-       * of txnid_b commit the image for the readers, whose views of the same file are coherent
-       * with the alias. The durability pwrite below rewrites the same bytes and carries only
-       * the write parity, as in the commit path (dxb_alias_meta_commit()). The stores cannot
-       * fail - see the failure-model note at the L6 stores of src/meta.h. */
-      page_t *const alias_page = (page_t *)meta_rw_alias(env, pgno2page(env, target));
-      meta_t *const alias = page_meta(alias_page);
-      /* the pair the sign was computed over: meta_set_txnid() puts the same value into both
-       * halves, zero for an erased meta */
-      const uint64_t image_txnid = unaligned_peek_u64(4, model->txnid_a);
-      const size_t a_off = PAGEHDRSZ + offsetof(meta_t, txnid_a);
-      const size_t b_off = PAGEHDRSZ + offsetof(meta_t, txnid_b);
-      meta_update_erase_stores(alias);
-      osal_fence_producer();
-      memcpy(alias_page, page, a_off);
-      memcpy(ptr_disp(alias_page, a_off + sizeof(image_txnid)), ptr_disp(page, a_off + sizeof(image_txnid)),
-             b_off - a_off - sizeof(image_txnid));
-      unaligned_poke_u64(4, alias->txnid_a, image_txnid);
-      jitter4testing(true);
-      memcpy(ptr_disp(alias_page, b_off + sizeof(image_txnid)), ptr_disp(page, b_off + sizeof(image_txnid)),
-             env->ps - b_off - sizeof(image_txnid));
-      meta_update_commit_stores(alias, image_txnid);
-      osal_fence_producer();
-    }
     rc = osal_pwrite(env->fd4meta, page, env->ps, pgno2bytes(env, target));
     if (rc == MDBX_SUCCESS && env->fd4meta == env->lazy_fd)
       rc = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);

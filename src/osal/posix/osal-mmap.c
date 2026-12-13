@@ -215,7 +215,7 @@ int osal_alias_unmap(void *base, size_t view_length, size_t span_bytes, bool gua
 
 /* The guarded span `[guard | view | guard]`: one anonymous PROT_NONE reservation with the file
  * view mapped MAP_FIXED inside it, placed at the hint's address. */
-MDBX_INTERNAL int osal_alias_guard_map(const osal_mmap_t *map, size_t view_bytes, uintptr_t hint, void **result_base) {
+int osal_alias_guard_map(const osal_mmap_t *map, size_t view_bytes, uintptr_t hint, void **result_base) {
   *result_base = nullptr;
   const size_t span_bytes = 2 * META_RW_ALIAS_GUARD_BYTES + view_bytes;
   void *const span = mmap((void *)hint, span_bytes, PROT_NONE, MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE, -1, 0);

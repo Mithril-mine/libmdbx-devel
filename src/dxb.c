@@ -591,12 +591,14 @@ __cold int dxb_setup(MDBX_env *env, const int lck_rc, const mdbx_mode_t mode_bit
     return LOG_IFERR(err);
   }
 
-  /* The read-write alias of the meta pages: created right after the main mmap and before any
-   * internal dxb_sync_locked()/meta_override() call below, so every meta write of the setup and
-   * of the later commits can go through it. The in-core mode creates it as well (its datafile is
-   * mapped as usual), the read-only and WRITEMAP ones do not (their commits need no meta write
-   * through an alias). See meta_rw_alias_setup() above for why the mapped writes bypass the
-   * byte-range locks, and the meta-rw-alias lemma of docs/engineering/libmdbx-invariants.md. */
+  /* The read-write alias of the meta pages: created right after the main mmap and before the
+   * internal dxb_sync_locked() calls below, so every meta commit of the setup and of the later
+   * transactions can go through it (the recovery meta_override() writes keep the master's
+   * one-shot shape under the lock-file exclusivity, see its comment in src/meta.c). The in-core
+   * mode creates it as well (its datafile is mapped as usual), the read-only and WRITEMAP ones
+   * do not (their commits need no meta write through an alias). See meta_rw_alias_setup() above
+   * for why the mapped writes bypass the byte-range locks, and the meta-rw-alias lemma of
+   * docs/engineering/libmdbx-invariants.md. */
   if (alias_option_applies) {
     err = meta_rw_alias_setup(env, alias_span_slot);
     if (unlikely(err != MDBX_SUCCESS))
@@ -954,7 +956,7 @@ static pgno_t dxb_shrink_bottom(const MDBX_env *env, const meta_t *const pending
 /* The coherence check the owner approved: the views of one file mapping object backed by the same
  * file are coherent (MS Learn, CreateFileMapping), and this memcmp proves it at the open and after
  * every Windows reattach - a mismatch fails the open/resize. */
-__cold MDBX_INTERNAL int meta_rw_alias_coherence(const MDBX_env *env, const void *alias_base) {
+__cold int meta_rw_alias_coherence(const MDBX_env *env, const void *alias_base) {
   /* The two views are the same physical pages, so a mismatch is one of two things: a foreign
    * commit landed between the loads of the two addresses - a transient mixture of the old and
    * new images (the troika double-read pattern) - or the freshly re-created section of a Windows
@@ -987,7 +989,7 @@ __cold MDBX_INTERNAL int meta_rw_alias_coherence(const MDBX_env *env, const void
  * maps, leaving the file larger than the section, so clamping by the filesize alone would
  * leave a view longer than its section and fail the (re)place. The stored length must never
  * exceed the section a view is mapped from. */
-__cold MDBX_INTERNAL size_t meta_rw_view_bytes(const MDBX_env *env, const uint64_t requested) {
+__cold size_t meta_rw_view_bytes(const MDBX_env *env, const uint64_t requested) {
   uint64_t view = requested;
   if (view > env->dxb_mmap.filesize)
     view = env->dxb_mmap.filesize;
@@ -1088,8 +1090,8 @@ __cold static uintptr_t meta_rw_secret_mint(const MDBX_env *env) {
   return secret ? secret : 1;
 }
 
-/* Creates the alias right after the main mmap of dxb_setup() and before any internal
- * dxb_sync_locked()/meta_override() call of the setup. Only a writable non-WRITEMAP environment
+/* Creates the alias right after the main mmap of dxb_setup() and before the internal
+ * dxb_sync_locked() calls of the setup. Only a writable non-WRITEMAP environment
  * creates it, and only under the MDBX_META_RW_ALIAS build option (the dxb_setup()'s gates, with
  * the option off this is never called and no alias exists); the in-core mode creates it as well,
  * for its datafile is mapped as usual. The stores through the
@@ -1233,7 +1235,7 @@ __cold static int meta_rw_alias_setup(MDBX_env *env, void *preheld_span) {
  * caller falls back to the pwrite transport (an ERROR is logged, the scrambled reference is
  * already zeroed); a failed unmap of the old view keeps the alias alive and serving, only the
  * raises stay capped until the next relocation attempt. */
-__cold MDBX_INTERNAL int meta_rw_alias_relocate_after_move(MDBX_env *env) {
+__cold int meta_rw_alias_relocate_after_move(MDBX_env *env) {
   if (unlikely(!meta_rw_alias_present(env)))
     return MDBX_SUCCESS;
   void *const old_base = (void *)meta_rw_scramble(env, env->meta_rw.scrambled);
