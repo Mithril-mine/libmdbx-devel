@@ -554,7 +554,7 @@ ctest --test-dir $B -L hygiene                                                # 
 
 ```sh
 tests/ci/check-clang-format.sh                       # tracked C/C++ vs .clang-format (`make reformat` applies it)
-tests/ci/check-testing-api.py                        # testing-API pins and the sanctioned src/ inclusions
+tests/ci/check-testing-api.py                        # testing-API pins, the sanctioned src/ inclusions and the record-naming lint
 python3 skynet/MCP-shared-graph-memory/tools/scan_anchors.py --check . --no-out   # anchor tags and references (§8.7)
 python3 tests/ci/validate-config.py check-structure  # CI cell registry; then with check-coverage
 make test-doxygen                                    # strict audit of the public-header Doxygen comments (doxygen >= 1.18)

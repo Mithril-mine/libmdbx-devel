@@ -329,9 +329,10 @@ else()
   # part of the default labels.
   add_test(NAME hygiene-scan COMMAND $<TARGET_FILE:t_cleanup-tool> --scan ${CMAKE_BINARY_DIR})
   # The testing-API regulation lint (tests/AGENTS.md §8, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519): the
-  # MDBX_TST_* mirror pins and the sanctioned src/-includes of the gtest
-  # units. Pure python, no build artifacts - wired into the same hygiene
-  # label as the leftovers scan.
+  # MDBX_TST_* mirror pins, the sanctioned src/-includes of the gtest units
+  # and the record-naming lint of the per-operation record files
+  # (tests/AGENTS.md §4). Pure python, no build artifacts - wired into the
+  # same hygiene label as the leftovers scan.
   add_test(NAME testing-api-lint COMMAND python3
            ${CMAKE_CURRENT_SOURCE_DIR}/ci/check-testing-api.py ${CMAKE_SOURCE_DIR})
   # The scan must run after EVERY fixture-cleanup test (each chain deletes
