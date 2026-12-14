@@ -256,7 +256,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=ON crt=ON"
+      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=ON without-msvc-crt=ON"
     },
     {
       "id": "win-msvc-v143-x64-release-shared-on-mscrt-off",
@@ -270,7 +270,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=ON crt=ON"
+      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=ON without-msvc-crt=ON"
     },
     {
       "id": "win-msvc-v143-win32-debug-shared-on-mscrt-off",
@@ -285,7 +285,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Debug dll=ON crt=ON",
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Debug dll=ON without-msvc-crt=ON",
       "expected_sec": 186
     },
     {
@@ -300,7 +300,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON crt=ON"
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON without-msvc-crt=ON"
     },
     {
       "id": "win-msvc-v143-x64-debug-shared-on-mscrt-on",
@@ -315,7 +315,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=ON crt=OFF"
+      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=ON without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v143-x64-release-shared-on-mscrt-on",
@@ -329,7 +329,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=ON crt=OFF"
+      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=ON without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v143-win32-debug-shared-on-mscrt-on",
@@ -344,7 +344,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Debug dll=ON crt=OFF"
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Debug dll=ON without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v143-win32-release-shared-on-mscrt-on",
@@ -358,7 +358,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON crt=OFF"
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v143-x64-debug-shared-off-mscrt-off",
@@ -373,7 +373,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=OFF crt=ON"
+      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=OFF without-msvc-crt=ON"
     },
     {
       "id": "win-msvc-v143-x64-release-shared-off-mscrt-off",
@@ -387,7 +387,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=OFF crt=ON"
+      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=OFF without-msvc-crt=ON"
     },
     {
       "id": "win-msvc-v143-win32-debug-shared-off-mscrt-off",
@@ -402,7 +402,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Debug dll=OFF crt=ON"
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Debug dll=OFF without-msvc-crt=ON"
     },
     {
       "id": "win-msvc-v143-win32-release-shared-off-mscrt-off",
@@ -416,7 +416,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=OFF crt=ON"
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=OFF without-msvc-crt=ON"
     },
     {
       "id": "win-msvc-v143-x64-debug-shared-off-mscrt-on",
@@ -431,7 +431,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=OFF crt=OFF"
+      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=OFF without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v143-x64-release-shared-off-mscrt-on",
@@ -445,7 +445,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=OFF crt=OFF"
+      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=OFF without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v143-win32-debug-shared-off-mscrt-on",
@@ -460,7 +460,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Debug dll=OFF crt=OFF"
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Debug dll=OFF without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v143-win32-release-shared-off-mscrt-on",
@@ -474,7 +474,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=OFF crt=OFF"
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=OFF without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v145-x64-debug-shared-on-mscrt-off",
@@ -490,7 +490,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Debug dll=ON crt=ON; C++17 pins the ut block (otherwise WIN32+std<17 silently skips most C++ ut targets and compile-breaks slip through the fast gate)"
+      "note": "ci-windows-msvc toolset=v145 target=x64 Debug dll=ON without-msvc-crt=ON; C++17 pins the ut block (otherwise WIN32+std<17 silently skips most C++ ut targets and compile-breaks slip through the fast gate)"
     },
     {
       "id": "win-msvc-v145-x64-release-shared-on-mscrt-off",
@@ -504,7 +504,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=ON crt=ON"
+      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=ON without-msvc-crt=ON"
     },
     {
       "id": "win-msvc-v145-win32-debug-shared-on-mscrt-off",
@@ -519,7 +519,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=Win32 Debug dll=ON crt=ON"
+      "note": "ci-windows-msvc toolset=v145 target=Win32 Debug dll=ON without-msvc-crt=ON"
     },
     {
       "id": "win-msvc-v145-win32-release-shared-on-mscrt-off",
@@ -533,7 +533,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=ON crt=ON"
+      "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=ON without-msvc-crt=ON"
     },
     {
       "id": "win-msvc-v145-arm64-debug-shared-on-mscrt-off",
@@ -548,7 +548,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=ARM64 Debug dll=ON crt=ON; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-msvc toolset=v145 target=ARM64 Debug dll=ON without-msvc-crt=ON; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-msvc-v145-arm64-release-shared-on-mscrt-off",
@@ -562,7 +562,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=ARM64 Release dll=ON crt=ON; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-msvc toolset=v145 target=ARM64 Release dll=ON without-msvc-crt=ON; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-msvc-v145-x64-debug-shared-on-mscrt-on",
@@ -577,7 +577,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Debug dll=ON crt=OFF"
+      "note": "ci-windows-msvc toolset=v145 target=x64 Debug dll=ON without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v145-x64-release-shared-on-mscrt-on",
@@ -591,7 +591,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=ON crt=OFF"
+      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=ON without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v145-win32-debug-shared-on-mscrt-on",
@@ -606,7 +606,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=Win32 Debug dll=ON crt=OFF"
+      "note": "ci-windows-msvc toolset=v145 target=Win32 Debug dll=ON without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v145-win32-release-shared-on-mscrt-on",
@@ -620,7 +620,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=ON crt=OFF"
+      "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=ON without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v145-arm64-debug-shared-on-mscrt-on",
@@ -635,7 +635,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=ARM64 Debug dll=ON crt=OFF; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-msvc toolset=v145 target=ARM64 Debug dll=ON without-msvc-crt=OFF; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-msvc-v145-arm64-release-shared-on-mscrt-on",
@@ -649,7 +649,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=ARM64 Release dll=ON crt=OFF; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-msvc toolset=v145 target=ARM64 Release dll=ON without-msvc-crt=OFF; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-msvc-v145-x64-debug-shared-off-mscrt-off",
@@ -664,7 +664,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Debug dll=OFF crt=ON"
+      "note": "ci-windows-msvc toolset=v145 target=x64 Debug dll=OFF without-msvc-crt=ON"
     },
     {
       "id": "win-msvc-v145-x64-release-shared-off-mscrt-off",
@@ -678,7 +678,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=OFF crt=ON"
+      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=OFF without-msvc-crt=ON"
     },
     {
       "id": "win-msvc-v145-win32-debug-shared-off-mscrt-off",
@@ -693,7 +693,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=Win32 Debug dll=OFF crt=ON"
+      "note": "ci-windows-msvc toolset=v145 target=Win32 Debug dll=OFF without-msvc-crt=ON"
     },
     {
       "id": "win-msvc-v145-win32-release-shared-off-mscrt-off",
@@ -707,7 +707,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=OFF crt=ON"
+      "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=OFF without-msvc-crt=ON"
     },
     {
       "id": "win-msvc-v145-arm64-debug-shared-off-mscrt-off",
@@ -722,7 +722,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=ARM64 Debug dll=OFF crt=ON; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-msvc toolset=v145 target=ARM64 Debug dll=OFF without-msvc-crt=ON; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-msvc-v145-arm64-release-shared-off-mscrt-off",
@@ -736,7 +736,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=ARM64 Release dll=OFF crt=ON; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-msvc toolset=v145 target=ARM64 Release dll=OFF without-msvc-crt=ON; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-msvc-v145-x64-debug-shared-off-mscrt-on",
@@ -751,7 +751,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Debug dll=OFF crt=OFF"
+      "note": "ci-windows-msvc toolset=v145 target=x64 Debug dll=OFF without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v145-x64-release-shared-off-mscrt-on",
@@ -765,7 +765,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=OFF crt=OFF"
+      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=OFF without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v145-win32-debug-shared-off-mscrt-on",
@@ -780,7 +780,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=Win32 Debug dll=OFF crt=OFF"
+      "note": "ci-windows-msvc toolset=v145 target=Win32 Debug dll=OFF without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v145-win32-release-shared-off-mscrt-on",
@@ -794,7 +794,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=OFF crt=OFF"
+      "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=OFF without-msvc-crt=OFF"
     },
     {
       "id": "win-msvc-v145-arm64-debug-shared-off-mscrt-on",
@@ -809,7 +809,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=ARM64 Debug dll=OFF crt=OFF; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-msvc toolset=v145 target=ARM64 Debug dll=OFF without-msvc-crt=OFF; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-msvc-v145-arm64-release-shared-off-mscrt-on",
@@ -823,7 +823,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=ARM64 Release dll=OFF crt=OFF; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-msvc toolset=v145 target=ARM64 Release dll=OFF without-msvc-crt=OFF; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-mscl-x64-debug-shared-on-mscrt-off",
@@ -841,7 +841,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Debug dll=ON crt=ON"
+      "note": "ci-windows-mscl studio=18 target=x64 Debug dll=ON without-msvc-crt=ON"
     },
     {
       "id": "win-mscl-x64-release-shared-on-mscrt-off",
@@ -858,7 +858,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Release dll=ON crt=ON"
+      "note": "ci-windows-mscl studio=18 target=x64 Release dll=ON without-msvc-crt=ON"
     },
     {
       "id": "win-mscl-arm64-debug-shared-on-mscrt-off",
@@ -876,7 +876,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=ARM64 Debug dll=ON crt=ON; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-mscl studio=18 target=ARM64 Debug dll=ON without-msvc-crt=ON; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-mscl-arm64-release-shared-on-mscrt-off",
@@ -893,7 +893,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=ARM64 Release dll=ON crt=ON; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-mscl studio=18 target=ARM64 Release dll=ON without-msvc-crt=ON; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-mscl-x64-debug-shared-on-mscrt-on",
@@ -911,7 +911,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Debug dll=ON crt=OFF"
+      "note": "ci-windows-mscl studio=18 target=x64 Debug dll=ON without-msvc-crt=OFF"
     },
     {
       "id": "win-mscl-x64-debug-coverage",
@@ -953,7 +953,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Release dll=ON crt=OFF"
+      "note": "ci-windows-mscl studio=18 target=x64 Release dll=ON without-msvc-crt=OFF"
     },
     {
       "id": "win-mscl-arm64-debug-shared-on-mscrt-on",
@@ -971,7 +971,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=ARM64 Debug dll=ON crt=OFF; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-mscl studio=18 target=ARM64 Debug dll=ON without-msvc-crt=OFF; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-mscl-arm64-release-shared-on-mscrt-on",
@@ -988,7 +988,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=ARM64 Release dll=ON crt=OFF; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-mscl studio=18 target=ARM64 Release dll=ON without-msvc-crt=OFF; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-mscl-x64-debug-shared-off-mscrt-off",
@@ -1006,7 +1006,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Debug dll=OFF crt=ON"
+      "note": "ci-windows-mscl studio=18 target=x64 Debug dll=OFF without-msvc-crt=ON"
     },
     {
       "id": "win-mscl-x64-release-shared-off-mscrt-off",
@@ -1023,7 +1023,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Release dll=OFF crt=ON"
+      "note": "ci-windows-mscl studio=18 target=x64 Release dll=OFF without-msvc-crt=ON"
     },
     {
       "id": "win-mscl-arm64-debug-shared-off-mscrt-off",
@@ -1041,7 +1041,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=ARM64 Debug dll=OFF crt=ON; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-mscl studio=18 target=ARM64 Debug dll=OFF without-msvc-crt=ON; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-mscl-arm64-release-shared-off-mscrt-off",
@@ -1058,7 +1058,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=ARM64 Release dll=OFF crt=ON; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-mscl studio=18 target=ARM64 Release dll=OFF without-msvc-crt=ON; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-mscl-x64-debug-shared-off-mscrt-on",
@@ -1076,7 +1076,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Debug dll=OFF crt=OFF"
+      "note": "ci-windows-mscl studio=18 target=x64 Debug dll=OFF without-msvc-crt=OFF"
     },
     {
       "id": "win-mscl-x64-release-shared-off-mscrt-on",
@@ -1093,7 +1093,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Release dll=OFF crt=OFF"
+      "note": "ci-windows-mscl studio=18 target=x64 Release dll=OFF without-msvc-crt=OFF"
     },
     {
       "id": "win-mscl-arm64-debug-shared-off-mscrt-on",
@@ -1111,7 +1111,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=ARM64 Debug dll=OFF crt=OFF; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-mscl studio=18 target=ARM64 Debug dll=OFF without-msvc-crt=OFF; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-mscl-arm64-release-shared-off-mscrt-on",
@@ -1128,7 +1128,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=ARM64 Release dll=OFF crt=OFF; ARM64 beta-runner, full smoke suite"
+      "note": "ci-windows-mscl studio=18 target=ARM64 Release dll=OFF without-msvc-crt=OFF; ARM64 beta-runner, full smoke suite"
     },
     {
       "id": "win-mingw-64-debug-shared-on-mscrt-off",
@@ -1146,7 +1146,7 @@
         "-DMDBX_BUILD_CXX:BOOL=OFF"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Debug dll=ON crt=ON bitness=64",
+      "note": "ci-windows-mingw Debug dll=ON without-msvc-crt=ON bitness=64",
       "build_parallel": 4
     },
     {
@@ -1189,7 +1189,7 @@
         "-DMDBX_BUILD_CXX:BOOL=OFF"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Debug dll=ON crt=ON bitness=32",
+      "note": "ci-windows-mingw Debug dll=ON without-msvc-crt=ON bitness=32",
       "build_parallel": 4
     },
     {
@@ -1208,7 +1208,7 @@
         "-DMDBX_BUILD_CXX:BOOL=ON"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Debug dll=ON crt=OFF bitness=64",
+      "note": "ci-windows-mingw Debug dll=ON without-msvc-crt=OFF bitness=64",
       "build_parallel": 4
     },
     {
@@ -1230,7 +1230,7 @@
         "-DMDBX_BUILD_CXX:BOOL=ON"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Debug dll=ON crt=OFF bitness=32",
+      "note": "ci-windows-mingw Debug dll=ON without-msvc-crt=OFF bitness=32",
       "build_parallel": 4
     },
     {
@@ -1249,7 +1249,7 @@
         "-DMDBX_BUILD_CXX:BOOL=ON"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Release dll=ON crt=OFF bitness=64",
+      "note": "ci-windows-mingw Release dll=ON without-msvc-crt=OFF bitness=64",
       "build_parallel": 4,
       "expected_sec": 523
     },
@@ -1272,7 +1272,7 @@
         "-DMDBX_BUILD_CXX:BOOL=ON"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Release dll=ON crt=OFF bitness=32",
+      "note": "ci-windows-mingw Release dll=ON without-msvc-crt=OFF bitness=32",
       "build_parallel": 4
     },
     {
@@ -1291,7 +1291,7 @@
         "-DMDBX_BUILD_CXX:BOOL=ON"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Release dll=OFF crt=OFF bitness=64",
+      "note": "ci-windows-mingw Release dll=OFF without-msvc-crt=OFF bitness=64",
       "build_parallel": 4
     },
     {
@@ -1313,7 +1313,7 @@
         "-DMDBX_BUILD_CXX:BOOL=ON"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Release dll=OFF crt=OFF bitness=32",
+      "note": "ci-windows-mingw Release dll=OFF without-msvc-crt=OFF bitness=32",
       "build_parallel": 4
     },
     {
@@ -2784,7 +2784,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Release dll=ON crt=OFF; AVOID_MSYNC=OFF (non-default Windows)",
+      "note": "ci-windows-mscl studio=18 target=x64 Release dll=ON without-msvc-crt=OFF; AVOID_MSYNC=OFF (non-default Windows)",
       "expected_sec": 354
     },
     {
@@ -2800,7 +2800,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=ARM64 Release dll=ON crt=OFF; ARM64 beta-runner, full smoke suite; AVOID_MSYNC=OFF (non-default Windows)",
+      "note": "ci-windows-msvc toolset=v145 target=ARM64 Release dll=ON without-msvc-crt=OFF; ARM64 beta-runner, full smoke suite; AVOID_MSYNC=OFF (non-default Windows)",
       "expected_sec": 561
     },
     {
@@ -2818,7 +2818,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Debug dll=ON crt=ON; C++17 pins the ut block (otherwise WIN32+std<17 silently skips most C++ ut targets and compile-breaks slip through the fast gate); AVOID_MSYNC=OFF (non-default Windows)",
+      "note": "ci-windows-msvc toolset=v145 target=x64 Debug dll=ON without-msvc-crt=ON; C++17 pins the ut block (otherwise WIN32+std<17 silently skips most C++ ut targets and compile-breaks slip through the fast gate); AVOID_MSYNC=OFF (non-default Windows)",
       "expected_sec": 148
     },
     {
@@ -2839,7 +2839,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=OFF crt=OFF; all ENABLE_* inverted (alt-options)",
+      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=OFF without-msvc-crt=OFF; all ENABLE_* inverted (alt-options)",
       "expected_sec": 277
     },
     {
@@ -2900,7 +2900,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON crt=OFF; NATIVE_SEH=OFF"
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON without-msvc-crt=OFF; NATIVE_SEH=OFF"
     },
     {
       "id": "linux-clang-ubuntu-latest-release-cxx-on-profgc",
