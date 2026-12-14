@@ -38,8 +38,8 @@ add_executable(t_ftok-collision-gh0080 issue_gh0080_collision.c)
 target_include_directories(t_ftok-collision-gh0080 PRIVATE ${LIBMDBX_SOURCE_DIR})
 target_link_libraries(t_ftok-collision-gh0080 PRIVATE mdbx-static)
 add_test(NAME ftok-collision-gh0080 COMMAND t_ftok-collision-gh0080)
-# APPEND, never a replacement: the record-owner lint flags any non-APPEND
-# ENVIRONMENT set in tests/**/CMakeLists.txt
+# APPEND, never a replacement: the unit-name export check flags any
+# non-APPEND ENVIRONMENT set in tests/**/CMakeLists.txt
 set_property(TEST ftok-collision-gh0080 APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
 
 # Regression test for the reclaim path of the same defect: reopening a database
@@ -49,8 +49,8 @@ add_executable(t_lock-reclaim-gh0080 issue_gh0080_reclaim.c)
 target_include_directories(t_lock-reclaim-gh0080 PRIVATE ${LIBMDBX_SOURCE_DIR})
 target_link_libraries(t_lock-reclaim-gh0080 PRIVATE mdbx-static)
 add_test(NAME lock-reclaim-gh0080 COMMAND t_lock-reclaim-gh0080)
-# APPEND, never a replacement: the record-owner lint flags any non-APPEND
-# ENVIRONMENT set in tests/**/CMakeLists.txt
+# APPEND, never a replacement: the unit-name export check flags any
+# non-APPEND ENVIRONMENT set in tests/**/CMakeLists.txt
 set_property(TEST lock-reclaim-gh0080 APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
 
 # Regression test for issue https://github.com/Mithril-mine/libmdbx-devel/issues/159: a database that is open but idle, whose last
@@ -61,8 +61,8 @@ add_executable(t_idle-holder-gh0159 issue_gh0159_idle_holder.c)
 target_include_directories(t_idle-holder-gh0159 PRIVATE ${LIBMDBX_SOURCE_DIR})
 target_link_libraries(t_idle-holder-gh0159 PRIVATE mdbx-static)
 add_test(NAME idle-holder-gh0159 COMMAND t_idle-holder-gh0159)
-# APPEND, never a replacement: the record-owner lint flags any non-APPEND
-# ENVIRONMENT set in tests/**/CMakeLists.txt
+# APPEND, never a replacement: the unit-name export check flags any
+# non-APPEND ENVIRONMENT set in tests/**/CMakeLists.txt
 set_property(TEST idle-holder-gh0159 APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
 
 # Regression test for issue 323: a signal delivered to a thread that waits for

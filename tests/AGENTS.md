@@ -30,6 +30,11 @@
 - `tests/support/tst-getenv.h++` — the shared CRT-deprecation-silencing
   `mdbx_tst_getenv()` lookup: the single copy of the pragma ladder;
   `tests/ut/test-env.h++` includes the leaf instead of carrying its own.
+- `tests/support/env-var-guard.h++` — the `env_var_guard` RAII owner of a
+  process-environment variable: the constructor saves the value, the
+  destructor restores it on every exit path (a failed `ASSERT_*`
+  included), so a TEST that sets a variable inside the window cannot leak
+  it into the next unit of a merged binary.
 - `tests/support/sigpipe-guard.h++` — the `sigpipe_guard` RAII helper of a test
   that commands a child through a pipe (POSIX only): a child gone before its
   command fails the write instead of killing the test binary.
@@ -248,27 +253,27 @@ Therefore:
   back to the executable name (for local debugging; the CI exports the
   variable, all but the hand-written `rkl-full` and `get-cached-full`
   entries, which bypass the chain and have no record owner today). The
-  explicit path is the failure-path selftest's tool;
-  the enforcement is tests/ci/check-testing-api.py: outside the selftest
-  the accepted spellings are the default constructions - the plain
-  declaration, the `type const name;` declarator, the empty-brace `{}` and
-  copy-init `= {}` inits, the declaration-specifier prefixes
-  (static/const/extern/constexpr/thread_local/mutable/inline) - and any
-  argument list or a non-empty brace initializer is a violation; the owner
-  token must start a statement: it follows `;{}`/`=` or a specifier chain
-  at a boundary, never a comma or a base-list colon; a statement also
-  follows a preprocessor line (including a backslash-continued one) -
-  directive lines are transparent to the boundary search; silently out of
-  the lint's scope (the documented holes, pinned clean by the lint's
-  tests): the declarations and parameters of the owner type, the
-  for/if-init declarations, the empty-`()` function declaration (the
-  most-vexing-parse), the inheritance base clause, the template member
-  calls and the `std::make_unique` factory, the alias constructions, the
-  new-expression, a construction inside a call argument, the
-  attribute-prefixed declaration, the macro body, the case/label follower,
-  the lambda return; a string that quotes a construction spelling is
-  flagged when the quoted spelling sits at a declaration-shaped position
-  (a plain string mention of the type is unseen). Reference
+  owner is default-constructed, and any construction or copy-init other
+  than the default forms (the plain declaration, the empty-brace `{}` and
+  copy-init `= {}` inits - and the C++17 guaranteed-elision
+  `unit_log_file r = unit_log_file{}`, which is a default construction)
+  is a compile error: an explicit path is a COMPILE ERROR outside the
+  selftest's translation unit - the explicit-path constructor takes a
+  trailing token parameter whose type (`record_path_token`,
+  `tests/support/log-file.h++`) is defined only in the failure-path
+  selftest's translation unit, following the `runtime_limiter::for_testing`
+  pattern of `tests/ut/test-env.h++` (its public tag is constructible by
+  anyone; this token is defined in one TU), so the compiler enforces the
+  rule and no textual lint is needed for it. A boundary, not an absolute:
+  a translation unit that completes the token type itself can bypass this
+  - one visible line, which the rule forbids. The registration's
+  ENVIRONMENT property is an APPEND-only chain - every caller APPENDs; a
+  replacement silently drops the ASAN options, the timeout scale and
+  `MDBX_TST_UNIT_NAME` (the DLL PATH set of cmake/testing.cmake's Windows
+  DLLPATH branch is the by-design exception; no current caller passes
+  `params_DLLPATH`); check_unit_name_export() of
+  tests/ci/check-testing-api.py enforces the export in
+  add_gtest()/add_gtest_unit() and the APPEND at every caller. Reference
   implementation: `tests/support/log-file.h++` (the `unit_log_file` owner)
   used by `tests/ut/cursor/mechanics-measure.c++`; the engine's own records
   (the spill and slowpath NOTICE lines) route through

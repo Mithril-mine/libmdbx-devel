@@ -133,8 +133,8 @@ jobs:
         # tests/ci/test_orchestrate.py - the anchor, the selection of the cells,
         # the supersession and the fail-safe of the orchestrator;
         # tests/ci/test_resolve_cells.py (the matrix resolver);
-        # tests/ci/test_check_testing_api.py (the testing-API, the
-        # record-owner spelling and the unit-name export lints); and tests/ci/test_lcov_to_cobertura.py (the
+        # tests/ci/test_check_testing_api.py (the testing-API pins and the
+        # unit-name export check); and tests/ci/test_lcov_to_cobertura.py (the
         # coverage converter). The
         # orchestrator tests read the git history of this checkout: the full
         # fetch above is what they need.

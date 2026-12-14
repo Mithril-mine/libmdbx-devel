@@ -101,9 +101,12 @@ public:
   /* the default construction: the record name is derived from the unit
    * registration at the first open (unit_log_file's default constructor) */
   unit_engine_logger() { install(); }
-  /* the failure-path selftest's tool: an explicit path is lint-forbidden
-   * everywhere else (tests/ci/check-testing-api.py) */
-  explicit unit_engine_logger(const char *path) : record(path) { install(); }
+  /* the failure-path selftest's tool: the token type is defined only in
+   * that selftest's translation unit (record_path_token, log-file.h++),
+   * so this constructor does not compile anywhere else - a translation
+   * unit that completes the token type itself can bypass this - one
+   * visible line, which the rule forbids */
+  explicit unit_engine_logger(const char *path, const record_path_token &token) : record(path, token) { install(); }
   unit_engine_logger(const unit_engine_logger &) = delete;
   unit_engine_logger &operator=(const unit_engine_logger &) = delete;
   void flush() { record.flush(); }

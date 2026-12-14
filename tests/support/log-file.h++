@@ -45,8 +45,27 @@
  * initialization, where getenv already works but an eagerly-truncating
  * constructor would wipe a merged neighbor's log, and the argv leg needs
  * InitGoogleTest() anyway. The explicit-path constructor stays for the
- * failure-path selftest and is forbidden everywhere else by
- * tests/ci/check-testing-api.py. */
+ * failure-path selftest and does not compile anywhere else: it takes a
+ * trailing token parameter whose type is defined only in that selftest's
+ * translation unit (the runtime_limiter::for_testing pattern of
+ * tests/ut/test-env.h++ - its public tag is constructible by anyone, this
+ * token is defined in one TU) - the compiler enforces the rule (there is
+ * no textual record-owner lint; check-testing-api.py checks only the
+ * export). A boundary, not an absolute: a
+ * translation unit that completes the token type itself can bypass this -
+ * one visible line, which the rule forbids. */
+
+/* The token of the explicit-path constructors (unit_log_file's and
+ * unit_engine_logger's): declared here, defined only in the failure-path
+ * selftest's translation unit (tests/ut/api/log-file-selftest.c++). Outside
+ * that unit the type is incomplete and no argument of it can be made, so an
+ * explicit path is a compile error everywhere else - no textual lint is
+ * needed for it. The constructors only bind the token reference, so the type
+ * never needs to be complete in the other units; only the selftest's call
+ * sites make the argument. A boundary, not an absolute: a translation unit
+ * that completes the token type itself can bypass this - one visible line,
+ * which the rule forbids. */
+struct record_path_token;
 
 class unit_log_file {
   std::string path;
@@ -116,9 +135,12 @@ public:
    * single writer per unit - do not run a whole-binary writer and a
    * per-unit writer of the same unit concurrently. */
   unit_log_file() = default;
-  /* the failure-path selftest's tool: an explicit path is lint-forbidden
-   * everywhere else (tests/ci/check-testing-api.py) */
-  explicit unit_log_file(const char *path_arg) : path(path_arg) {}
+  /* the failure-path selftest's tool: the token type is defined only in
+   * that selftest's translation unit (record_path_token above), so this
+   * constructor does not compile anywhere else - a translation unit that
+   * completes the token type itself can bypass this - one visible line,
+   * which the rule forbids */
+  explicit unit_log_file(const char *path_arg, const record_path_token &) : path(path_arg) {}
   unit_log_file(const unit_log_file &) = delete;
   unit_log_file &operator=(const unit_log_file &) = delete;
   ~unit_log_file() {

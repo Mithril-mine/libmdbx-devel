@@ -330,8 +330,9 @@ else()
   add_test(NAME hygiene-scan COMMAND $<TARGET_FILE:t_cleanup-tool> --scan ${CMAKE_BINARY_DIR})
   # The testing-API regulation lint (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519): the
   # MDBX_TST_* mirror pins, the sanctioned src/-includes of the gtest units
-  # and the record-owner spelling and unit-name export lints of the
-  # per-operation record files
+  # and the unit-name export check of the per-operation record files (an
+  # explicit record path is a compile error outside the failure-path
+  # selftest, the compiler enforces it)
   # (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`). Pure python, no build artifacts - wired into the
   # same hygiene label as the leftovers scan.
   add_test(NAME testing-api-lint COMMAND python3

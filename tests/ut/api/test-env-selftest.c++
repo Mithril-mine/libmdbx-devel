@@ -12,6 +12,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
+#include "../../support/env-var-guard.h++"
 #include "test-env.h++"
 
 #include <gtest/gtest.h>
@@ -110,23 +111,11 @@ TEST(test_env_selftest, scaled_wait_seconds_composes_the_scheme) {
   constexpr unsigned kSeconds = 10;
   const bool on_valgrind = mdbx_tst_running_on_valgrind();
   const unsigned vg = on_valgrind ? 42u : 1u;
-  /* The saved value must be a COPY: POSIX does not promise that the pointer
-   * returned by getenv() survives a setenv(), and the MSVC CRT reallocates
-   * its environ table on _putenv_s(). */
-  struct env_guard {
-    const bool had_saved;
-    const std::string saved;
-    env_guard()
-        : had_saved(mdbx_tst_getenv("MDBX_TEST_TIMEOUT_SCALE") != nullptr),
-          saved(mdbx_tst_getenv("MDBX_TEST_TIMEOUT_SCALE") ? std::string(mdbx_tst_getenv("MDBX_TEST_TIMEOUT_SCALE"))
-                                                           : std::string()) {}
-    ~env_guard() {
-      if (had_saved)
-        mdbx_tst_setenv("MDBX_TEST_TIMEOUT_SCALE", saved.c_str());
-      else
-        mdbx_tst_unsetenv("MDBX_TEST_TIMEOUT_SCALE");
-    }
-  } guard;
+  /* The restore is the shared RAII owner (tests/support/env-var-guard.h++):
+   * the saved value is a COPY there, for POSIX does not promise that the
+   * pointer returned by getenv() survives a setenv(), and the MSVC CRT
+   * reallocates its environ table on _putenv_s(). */
+  const env_var_guard guard("MDBX_TEST_TIMEOUT_SCALE");
 
   mdbx_tst_setenv("MDBX_TEST_TIMEOUT_SCALE", "4");
   EXPECT_EQ(mdbx_tst_scaled_wait_seconds(kSeconds), kSeconds * 4u * vg)

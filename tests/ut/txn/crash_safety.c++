@@ -259,34 +259,12 @@ TEST(crash_safety, kill_mid_txn_recovers) {
 }
 
 #if defined(_WIN32)
-/// MSVC (/W4 /WX) and clang-cl (-Werror) promote the CRT C4996 'getenv is
-/// unsafe' deprecation to a hard error; wrap the lookup like get_cached.c++
-/// and bunches_removal.c++ do (see f383ac96).
-static const char *getenv_cstr(const char *name) {
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
-#if defined(__clang__)
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-#endif
-  const char *value = std::getenv(name);
-#if defined(__clang__)
-#pragma clang diagnostic pop
-#endif
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
-  return value;
-}
-
 TEST(crash_safety, DISABLED_crashed_child) {
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
   }
-  const char *path = getenv_cstr("MDBX_CRASH_CHILD_ENV");
+  const char *path = mdbx_tst_getenv("MDBX_CRASH_CHILD_ENV");
   if (!path) {
     GTEST_SKIP() << "not spawned as crash child";
     return;

@@ -58,14 +58,7 @@ static size_t prng() {
 static inline size_t prng(size_t range) { return prng() % range; }
 
 static void seed_prng() {
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996) /* 'getenv': This function or variable may be unsafe */
-#endif
-  const char *from_env = std::getenv("MDBX_UT_SEED");
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
+  const char *from_env = mdbx_tst_getenv("MDBX_UT_SEED");
   salt = from_env ? static_cast<size_t>(std::strtoull(from_env, nullptr, 0))
                   : size_t(std::chrono::high_resolution_clock::now().time_since_epoch().count());
   std::cout << "prng seed: " << salt << (from_env ? " (MDBX_UT_SEED)" : " (time-based)") << std::endl;

@@ -22,6 +22,8 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../../support/tst-getenv.h++"
+
 #include <chrono>
 #include <iostream>
 #include <random>
@@ -72,27 +74,8 @@ inline bool check_state_and_value(const MDBX_cache_result_t &r, const mdbx::slic
   return ok;
 }
 
-static const char *getenv_cstr(const char *name) {
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996) /* 'getenv': This function or variable may be unsafe */
-#endif
-#if defined(__clang__)
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-#endif
-  const char *value = std::getenv(name);
-#if defined(__clang__)
-#pragma clang diagnostic pop
-#endif
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
-  return value;
-}
-
 static unsigned getenv_uint(const char *name, unsigned fallback) {
-  const char *value = getenv_cstr(name);
+  const char *value = mdbx_tst_getenv(name);
   if (!value || !*value)
     return fallback;
   char *end = nullptr;
