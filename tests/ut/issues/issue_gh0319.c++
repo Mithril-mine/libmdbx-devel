@@ -249,6 +249,19 @@ TEST(api_contract_gh0319, pp7_readers_full_after_dead_cleanup) {
   ASSERT_NE(pipe(done), -1);
   fflush(nullptr);
   pid_t pids[kChildren];
+  /* The fork duplicates the parent's open FILE*s - among them the unit's
+     record file (the engine logger) whenever it has been opened by then;
+     the flush above empties the inherited stdio buffers. Every child
+     inherits the live engine logger - installed before the fork - and
+     runs the library, so the record keeps its single writer only while
+     the child-side path emits nothing at WARN or above: today the
+     readers-full path returns without logging (under the default debug
+     flags - with MDBX_DBG_ERR set a child-side MDBX_READERS_FULL would
+     log at ERROR and flush), and a future WARNING on it would write a
+     row from every child into the parent's record.
+     Every child path ends in _exit(), never flushing the inherited
+     stdio (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`, "the
+     record assumes a single writer per unit"). */
   int started = 0;
   for (int i = 0; i < kChildren; ++i) {
     const pid_t pid = fork();
