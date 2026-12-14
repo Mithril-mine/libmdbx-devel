@@ -50,9 +50,11 @@ inline void arm_fault(const char *site, int code) {
 ///   per injection; one armed with zero - or after a `none` command, which only
 ///   zeroes the code - keeps counting its fires without injecting. The hits
 ///   prove the site was reached, the injection itself is proven by the
-///   injected answer. The counters stay readable after faults_guard. Answers 0
-///   for a site the probe-bus holds no record of - a name that never ran and
-///   was never armed. A refused query fails the test.
+///   injected answer. The counters stay readable after faults_guard. A refused
+///   query, a reply without the site's line and a line that does not parse
+///   fail the test and answer 0: the bus answered ok without recording the
+///   site - the failure must stand here, at the cause, not as the caller's
+///   hits comparison.
 inline size_t site_hits(const char *site) {
   char reply[512];
   const std::string request = "query " + std::string(site);
@@ -62,11 +64,18 @@ inline size_t site_hits(const char *site) {
   }
   /* The reply is "ok" and then a "site <name> <kind> <armed> <seen> <hits> ..."
    * line per matching record; the query matches by the exact name, so the
-   * first line is the site's own. */
+   * first line is the site's own. Every caller reads the hits after the site
+   * has been armed or has run, so its record - and the line - must be there:
+   * their absence is the bus having answered ok without the site's record,
+   * failed below at the cause. */
   const char *const line = strstr(reply, "site ");
   unsigned kind, armed;
   size_t seen, hits;
-  return (line && sscanf(line, "site %*s %u %u %zu %zu", &kind, &armed, &seen, &hits) == 4) ? hits : 0;
+  if (!line || sscanf(line, "site %*s %u %u %zu %zu", &kind, &armed, &seen, &hits) != 4) {
+    ADD_FAILURE() << request << ": the reply has no parsable site's line: " << reply;
+    return 0;
+  }
+  return hits;
 }
 
 /// \brief Disarms the FAULT sites when the scope ends, a failed assertion
@@ -85,6 +94,15 @@ struct faults_guard {
     }
   }
 };
+
+/// \brief Zeroes the site's seen/hits counters: the residue of an earlier
+/// unit of the same process must not leak into this one's hits assertion.
+/// A failed request fails the test.
+inline void reset_counters(const char *site) {
+  char reply[64];
+  const std::string request = "reset " + std::string(site);
+  EXPECT_EQ(0, mdbx_probe_ctl(request.c_str(), reply, sizeof reply)) << request << ": " << reply;
+}
 
 } // namespace mdbx_tst
 #endif /* MDBX_PROBES */

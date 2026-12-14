@@ -518,6 +518,19 @@ struct MDBX_env {
   /* The cached identities of the opened files: used by the
    * neighbors-check in lck_setup(), which requires no opening of the lck-file. */
   osal_fileid_t lck_fileid, dxb_fileid;
+  /*> dist-cutoff-begin */
+  /* The busy-ladders' fault injection armed by the testing API alone
+   * (tests/api.{h,c}, mdbx_tst_lck_inject_probe_err()/mdbx_tst_lck_inject_wait_err()):
+   * the next probes and waits of the FUTEX flavor's cold acquisition
+   * (src/lck-futex.c) answer the armed error. Zero left when unarmed - an
+   * acquire load and an untaken branch on that cold path alone (the probe's
+   * site sits behind the shared check the probe itself needs), no
+   * preprocessor gate, inert unless called (tests/AGENTS.md, section 8). */
+  struct {
+    mdbx_atomic_uint32_t probe_left, wait_left; /* the remaining injected answers */
+    int probe_err, wait_err;
+  } tst_lck_inject;
+  /*< dist-cutoff-end */
 
   uint16_t leaf_nodemax;   /* max size of a leaf-node */
   uint16_t branch_nodemax; /* max size of a branch-node */

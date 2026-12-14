@@ -91,6 +91,7 @@
 #include "../../support/env-guard.h++"
 #include "../../support/exit-code.h++"
 #include "../../support/fd-guard.h++"
+#include "../../support/reaped-pid.h++"
 #include "../../support/sigpipe-guard.h++"
 #include "../../support/thread-guard.h++"
 #include "../issues/tool_runner.h"
@@ -534,11 +535,8 @@ TEST(dead_owner, dead_foreign_word_is_stolen_after_two_probes) {
 
   /* The pid of a process that is dead for sure: a reaped child that has
    * never opened the DB, so its liveness byte is held by nobody. */
-  const pid_t gone = fork();
-  ASSERT_GE(gone, 0) << "fork() failed";
-  if (gone == 0)
-    _exit(0);
-  ASSERT_EQ(waited_exit_code(gone), 0);
+  const uint32_t gone = mdbx_tst::reaped_foreign_pid();
+  ASSERT_NE(gone, 0) << "fork() failed";
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().write_file_io(), false);
@@ -549,8 +547,7 @@ TEST(dead_owner, dead_foreign_word_is_stolen_after_two_probes) {
    * word is taken over. One free answer confirms nothing (the byte of a live
    * process is absent for the moment of a sibling environment's close): the
    * takeover that skips the confirmation is 10 ms early. */
-  const std::vector<int64_t> samples =
-      acquisition_latencies_micros(env, MDBX_TXN_READWRITE, MDBX_SUCCESS, static_cast<uint32_t>(gone));
+  const std::vector<int64_t> samples = acquisition_latencies_micros(env, MDBX_TXN_READWRITE, MDBX_SUCCESS, gone);
   EXPECT_GE(*std::min_element(samples.begin(), samples.end()), reclaim_min_micros())
       << "a takeover of the dead holder's word faster than the base interval skipped its second liveness probe";
   /* The upper bound is ten base intervals at the reference scale, and the

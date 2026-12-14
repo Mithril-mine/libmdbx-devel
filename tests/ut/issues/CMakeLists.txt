@@ -352,6 +352,34 @@ else()
   endif()
 endif()
 
+# futex-busy-ladders of https://github.com/Mithril-mine/libmdbx-devel/issues/733: the three-strike
+# MDBX_BUSY ladders of the FUTEX locking flavor's acquisition, on both legs -
+# the write-lock one driven through the probe-bus FAULT sites
+# (lck_futex_probe_err / lck_futex_wait_err) via probe-ctl.h++, whose
+# declarations gate on the MDBX_PROBES compile definition, and the
+# reader-table leg of a read-only transaction driven by the testing API's
+# injection hooks alone, so the unit stays outside the probes gate and its
+# RO legs run in the builds without the probe-bus (the write-lock legs skip
+# there, in-test). POSIX-only: the flavor exists on macOS 14.4+ alone (the
+# units skip on the other flavors at runtime, MDBX_TST_FLAVOR_SKIP), and the
+# fixture plants the holder's liveness word - a dead pid or a live sibling -
+# by fork().
+if(NOT WIN32)
+  add_ut(futex-busy-ladders-gh0733 SOURCE "issue_gh0733_futex_busy.c++" LABELS "ut;ut.issues")
+  if(TARGET t_futex-busy-ladders-gh0733)
+    # no target without GoogleTest (the requested C++ standard below its
+    # minimum); the hits oracle (probe-ctl.h++) comes with the probe-bus
+    # compile definition alone
+    if(MDBX_PROBES)
+      target_compile_definitions(t_futex-busy-ladders-gh0733 PRIVATE MDBX_PROBES)
+    endif()
+  endif()
+  if(MDBX_PROBES)
+    set_property(TEST futex-busy-ladders-gh0733 APPEND PROPERTY
+    ENVIRONMENT "MDBX_PROBES=1")
+  endif()
+endif()
+
 # Tests requiring the probe-bus (built with MDBX_PROBES=ON).
 if(MDBX_PROBES)
   if(MDBX_BUILD_TOOLS AND NOT WIN32)

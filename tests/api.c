@@ -633,29 +633,87 @@ __cold int mdbx_tst_lck_livepid_check(const MDBX_env *env, uint32_t pid) {
   return lck_livepid_check((MDBX_env *)env, pid);
 }
 
-__cold int mdbx_tst_lck_poke_wrt_owner(const MDBX_env *env, uint32_t pid, const bool waiters) {
+__cold int mdbx_tst_lck_inject_probe_err(const MDBX_env *env, const int err, const unsigned count) {
   if (unlikely(!env))
     return MDBX_EINVAL;
-#if MDBX_LOCKING == MDBX_LOCKING_FUTEX
-  STATIC_ASSERT_MSG(MDBX_TST_LCK_WAITERS_FLAG == LCK_FUTEX_WAITERS_FLAG, "lck waiters flag");
-  if (unlikely(!env->lck_mmap.lck))
-    return MDBX_EINVAL;
-  /* The given pid with the stamp zero, which no live process carries (the
-   * stamp is a non-zero nonce): the word of a dead holder. With `waiters`,
-   * the word carries the flag a waiter leaves on it when it stops waiting
-   * without a wake. */
-  atomic_store64(&env->lck_mmap.lck->wrt_lock.owner, (uint64_t)pid | (waiters ? LCK_FUTEX_WAITERS_FLAG : 0),
-                 mo_Relaxed);
+  if (unlikely(count != 0 && (err == MDBX_RESULT_TRUE || err == MDBX_RESULT_FALSE)))
+    return MDBX_EINVAL /* an alive/dead answer is not an error to inject */;
+  /* The error is stored before the count, the count released over it: the
+   * consumer's acquire-load of a non-zero count reads the error it belongs
+   * to. The state exists for every locking flavor and is inert on the
+   * other flavors: its only consumers are the FUTEX flavor's cold
+   * acquisition sites. */
+  ((MDBX_env *)env)->tst_lck_inject.probe_err = err;
+  atomic_store32(&((MDBX_env *)env)->tst_lck_inject.probe_left, count, mo_AcquireRelease);
   return MDBX_SUCCESS;
-#else
-  (void)pid;
-  (void)waiters;
-  (void)env;
-  return MDBX_ENOSYS;
+}
+
+__cold int mdbx_tst_lck_inject_wait_err(const MDBX_env *env, const int err, const unsigned count) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+  if (unlikely(count != 0 && err == MDBX_SUCCESS))
+    return MDBX_EINVAL /* a non-error of the wait is not an error to inject */;
+#if MDBX_LOCKING == MDBX_LOCKING_FUTEX
+  /* Of the wait's transient non-errors these two are the POSIX errno
+   * codes (MDBX_SUCCESS is refused above): the FUTEX flavor is the only
+   * one with a wait to inject - the counter's sole consumer is the wait
+   * of src/lck-futex.c - so on the other flavors nothing would answer
+   * these codes. The gate keeps the names off the other legs: on Windows
+   * EINTR is poisoned (src/osal/windows/push-posix-macros.h), ETIMEDOUT
+   * stays behind the same gate as the same knowledge of the FUTEX
+   * flavor's ladder. */
+  if (unlikely(count != 0 && (err == ETIMEDOUT || err == EINTR)))
+    return MDBX_EINVAL /* a non-error of the wait is not an error to inject */;
 #endif /* MDBX_LOCKING == MDBX_LOCKING_FUTEX */
+  ((MDBX_env *)env)->tst_lck_inject.wait_err = err;
+  atomic_store32(&((MDBX_env *)env)->tst_lck_inject.wait_left, count, mo_AcquireRelease);
+  return MDBX_SUCCESS;
 }
 
 #if MDBX_LOCKING == MDBX_LOCKING_FUTEX
+/* The holder's liveness word planted into a lock object: the given pid with
+ * the stamp zero, which no live process carries (the stamp is a non-zero
+ * nonce), with the waiters flag optional - a waiter leaves it on the word
+ * when it stops waiting without a wake, and a takeover must not depend on
+ * the flag's absence. Shared by the write-txn and the reader-table pokes;
+ * the word exists on the FUTEX flavor alone, the gate keeps the helper
+ * with its callers on that flavor. The flag constant is the testing API's
+ * pinned mirror: its equality to the flavor's own is pinned by the
+ * STATIC_ASSERT of the FUTEX-gated poke below, which is where the
+ * flavor's layouts exist. */
+static inline void tst_lck_poke_owner(mdbx_atomic_uint64_t *word, const uint32_t pid, const bool waiters) {
+  atomic_store64(word, (uint64_t)pid | (waiters ? MDBX_TST_LCK_WAITERS_FLAG : 0), mo_Relaxed);
+}
+
+__cold int mdbx_tst_lck_poke_wrt_owner(const MDBX_env *env, uint32_t pid, const bool waiters) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+  STATIC_ASSERT_MSG(MDBX_TST_LCK_WAITERS_FLAG == LCK_FUTEX_WAITERS_FLAG, "lck waiters flag");
+  if (unlikely(!env->lck_mmap.lck))
+    return MDBX_EINVAL;
+  tst_lck_poke_owner(&env->lck_mmap.lck->wrt_lock.owner, pid, waiters);
+  return MDBX_SUCCESS;
+}
+
+__cold int mdbx_tst_lck_poke_rdt_owner(const MDBX_env *env, uint32_t pid) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+  /* The other locking schemes are refused at compile time by the #else
+   * below: they carry no owner word to plant - their lock objects are the
+   * OS's mutexes, not the 64-bit word. The units plant on the FUTEX flavor
+   * alone and skip on the others (MDBX_TST_FLAVOR_SKIP). */
+  if (unlikely(!env->lck_mmap.lck))
+    return MDBX_EINVAL;
+  /* The reader-table lock word, replaced with the same holder's word the
+   * write-txn mutex gets: the acquisition it drives is the busy-ladders' one
+   * of the same cold path. On the FUTEX flavor the lock object IS the 64-bit
+   * owner word - its size and the owner's offset at zero are pinned by the
+   * STATIC_ASSERTs of src/lck-futex.c - so the word is written through the
+   * object's storage. */
+  tst_lck_poke_owner((mdbx_atomic_uint64_t *)&env->lck_mmap.lck->rdt_lock, pid, false);
+  return MDBX_SUCCESS;
+}
+
 /* The probe that plays the first waiter of another process on the leftover:
  * it arrives between the heal's read of the words and the release of them,
  * raises the waiters flag on the write-lock word by a CAS of the value just
@@ -678,6 +736,21 @@ __cold int mdbx_tst_lck_heal_raced_by_waiter(const MDBX_env *env) {
   return MDBX_SUCCESS;
 }
 #else
+__cold int mdbx_tst_lck_poke_wrt_owner(const MDBX_env *env, uint32_t pid, const bool waiters) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+  (void)pid;
+  (void)waiters;
+  return MDBX_ENOSYS;
+}
+
+__cold int mdbx_tst_lck_poke_rdt_owner(const MDBX_env *env, uint32_t pid) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+  (void)pid;
+  return MDBX_ENOSYS;
+}
+
 __cold int mdbx_tst_lck_heal_raced_by_waiter(const MDBX_env *env) { return unlikely(!env) ? MDBX_EINVAL : MDBX_ENOSYS; }
 #endif /* MDBX_LOCKING == MDBX_LOCKING_FUTEX */
 
