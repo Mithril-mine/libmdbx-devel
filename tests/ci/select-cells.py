@@ -24,6 +24,8 @@ COMPOSED_PROFILES below):
   change-addressed   union(push-quick, win-gate): the gate a common change runs
   fail-safe          union(push-quick, win-gate, full): never less than an
                      ordinary push
+  win-nightly-gate   union(win-gate, win-nightly): the Windows nightly
+                     platform gate of ci-windows.yml
 
 Output: newline-separated cell ids on stdout; stats on stderr.
 Exit: 0 = ok (non-empty selection ensured), 1 = nothing selected,
@@ -88,8 +90,18 @@ def failsafe_cells(cfg):
     return _union_cells(cfg, ("push-quick", "win-gate", "full"))
 
 
+def win_nightly_gate_cells(cfg):
+    """union(win-gate, win-nightly), deduplicated, order-preserving: the
+    Windows nightly platform gate of ci-windows.yml. The win-gate cells keep
+    their nightly full-scope run; the win-nightly profile carries the settled
+    option-deviation cells (the duplicates among the unprofiled ones are
+    dropped, the rest moved here)."""
+    return _union_cells(cfg, ("win-gate", "win-nightly"))
+
+
 # Names that stand for a union of profiles rather than for one profile.
-COMPOSED_PROFILES = {"change-addressed": change_addressed_cells, "fail-safe": failsafe_cells}
+COMPOSED_PROFILES = {"change-addressed": change_addressed_cells, "fail-safe": failsafe_cells,
+                     "win-nightly-gate": win_nightly_gate_cells}
 
 
 def hits_common(cfg, paths):
