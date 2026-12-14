@@ -881,7 +881,9 @@ int main() { return 0; }
           set_tests_properties(${name} PROPERTIES TIMEOUT ${params_TIMEOUT})
         endif()
         if(params_DLLPATH)
-          # Compose DLL's path in the ENVIRONMENT property
+          # Compose DLL's path in the ENVIRONMENT property. APPENDed to the
+          # chain, never a whole-property set: for PATH the last entry wins,
+          # and the earlier entries (the ASAN options) survive.
           if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
             set(params_DLLPATH_ENV "${params_DLLPATH};$ENV{PATH}")
           else()
@@ -894,14 +896,15 @@ int main() { return 0; }
           else()
             string(REPLACE ";" ":" params_DLLPATH_ENV "${params_DLLPATH_ENV}")
           endif()
-          set_tests_properties(${name} PROPERTIES ENVIRONMENT "PATH=${params_DLLPATH_ENV}")
+          set_property(TEST ${name} APPEND PROPERTY
+            ENVIRONMENT "PATH=${params_DLLPATH_ENV}")
         endif()
         # Export the platform/configuration factor so the test processes can
         # scale their in-test wall-clock budgets (e.g. the fork-scenario
         # watchdogs) in the same way the CTest TIMEOUTs are scaled. APPENDed
-        # last, so the DLL's PATH set above does not drop it; as with the
-        # ASAN options, the callers that (re)define ENVIRONMENT for their
-        # own knobs must APPEND too, or they would drop it.
+        # like every entry of the chain; as with the ASAN options, the
+        # callers that (re)define ENVIRONMENT for their own knobs must
+        # APPEND too, or they would drop it.
         mdbx_test_timeout_scale_factor(mdbx_gtest_scale)
         set_property(TEST ${name} APPEND PROPERTY
           ENVIRONMENT "MDBX_TEST_TIMEOUT_SCALE=${mdbx_gtest_scale}")
@@ -911,7 +914,7 @@ int main() { return 0; }
         # after the unit"). APPENDed last, like the scale above. The chain
         # contract: a caller that (re)defines ENVIRONMENT must APPEND to it,
         # never replace it - a replacement silently drops the ASAN options,
-        # the scale and this name.
+        # the DLL's PATH, the scale and this name.
         set_property(TEST ${name} APPEND PROPERTY
           ENVIRONMENT "MDBX_TST_UNIT_NAME=${name}")
       endif()

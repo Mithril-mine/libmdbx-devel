@@ -19,8 +19,8 @@ masking nothing); and the module docstring's enumeration of the tests.
 The cases, named for the check at the bottom of this file:
 test_merged_keyword_ends_the_sources_list,
 test_keyword_ends_the_source_list, test_quoted_source_is_registered,
-test_unit_name_export_is_pinned,
-test_unit_name_export_mutations_are_flagged,
+test_unit_name_export_is_pinned, test_unit_name_export_mutations_are_flagged,
+test_unit_name_export_body_set_is_flagged,
 test_header_enumerates_every_case.
 Run: python3 -m pytest tests/ci/test_check_testing_api.py -q"""
 
@@ -120,9 +120,49 @@ def test_quoted_source_is_registered():
 
 def test_unit_name_export_is_pinned():
     # the load-bearing export: both registering functions of
-    # cmake/testing.cmake carry the MDBX_TST_UNIT_NAME APPEND, and no
-    # caller in tests/**/CMakeLists.txt replaces the ENVIRONMENT chain
+    # cmake/testing.cmake carry the MDBX_TST_UNIT_NAME APPEND, no caller
+    # in tests/**/CMakeLists.txt replaces the ENVIRONMENT chain, and the
+    # bodies themselves hold the APPEND-only contract (the DLL PATH APPEND
+    # of add_gtest() is the admitted spelling)
     assert cta.check_unit_name_export() == []
+
+
+def test_unit_name_export_body_set_is_flagged():
+    # the APPEND-only contract is enforced inside the registering
+    # functions too: a whole-property ENVIRONMENT set in either body is a
+    # violation naming the function, while the appended entries stay clean
+    repo_root = os.path.dirname(os.path.dirname(_here))
+    with open(os.path.join(repo_root, "cmake", "testing.cmake"), encoding="utf-8") as f:
+        testing = f.read()
+    append_re = (r'set_property\(TEST \$\{name\} APPEND PROPERTY\s*'
+                 r'\n\s*ENVIRONMENT "MDBX_TST_UNIT_NAME=\$\{name\}"\)')
+    parts = re.split("(" + append_re + ")", testing)
+    assert len(parts) == 5
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, "cmake"))
+        os.makedirs(os.path.join(root, "tests"))
+        with open(os.path.join(root, "tests", "CMakeLists.txt"), "w") as f:
+            f.write("add_test(x some-binary)\n")
+        for function, injected in (
+                ("add_gtest", parts[0] + parts[1] + parts[2].replace(
+                    "endif()",
+                    'set_tests_properties(${name} PROPERTIES ENVIRONMENT "A=1")\n        endif()', 1)
+                 + parts[3] + parts[4]),
+                ("add_gtest_unit", parts[0] + parts[1] + parts[2] + parts[3] + parts[4].replace(
+                    "endif()",
+                    'set_tests_properties(${name} PROPERTIES ENVIRONMENT "A=1")\n        endif()', 1)),
+                # the clean direction: the appended DLL PATH spelling of
+                # add_gtest() is the contract's admitted form
+                ("clean", parts[0] + parts[1] + parts[2] + parts[3] + parts[4])):
+            with open(os.path.join(root, "cmake", "testing.cmake"), "w") as f:
+                f.write(injected)
+            problems = cta.check_unit_name_export(root)
+            if function == "clean":
+                assert problems == []
+            else:
+                assert len(problems) == 1
+                assert ("function({})".format(function) in problems[0]
+                        and "sets ENVIRONMENT without APPEND" in problems[0])
 
 
 def test_unit_name_export_mutations_are_flagged():
