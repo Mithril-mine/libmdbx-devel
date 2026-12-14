@@ -271,12 +271,11 @@ Therefore:
   a translation unit that completes the token type itself can bypass this
   - one visible line, which the rule forbids. The registration's
   ENVIRONMENT property is an APPEND-only chain - every caller APPENDs; a
-  replacement silently drops the ASAN options, the timeout scale and
-  `MDBX_TST_UNIT_NAME` (the DLL PATH set of cmake/testing.cmake's Windows
-  DLLPATH branch is the by-design exception; no current caller passes
-  `params_DLLPATH`); check_unit_name_export() of
+  replacement silently drops the ASAN options, the DLL's PATH, the
+  timeout scale and `MDBX_TST_UNIT_NAME`; check_unit_name_export() of
   tests/ci/check-testing-api.py enforces the export in
-  add_gtest()/add_gtest_unit() and the APPEND at every caller. Reference
+  add_gtest()/add_gtest_unit(), the APPEND at every caller and the
+  registering bodies included. Reference
   implementation: `tests/support/log-file.h++` (the `unit_log_file` owner)
   used by `tests/ut/cursor/mechanics-measure.c++`; the engine's own records
   (the spill and slowpath NOTICE lines) route through

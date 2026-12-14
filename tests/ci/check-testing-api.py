@@ -24,8 +24,9 @@ Checks four invariants of the staged "no direct inclusion" campaign:
     APPEND literal of the export, and no caller in tests/**/CMakeLists.txt
     may set the ENVIRONMENT property without the APPEND keyword - a
     replacement silently drops the whole registration chain
-    (check_unit_name_export()). The record names themselves are not
-    linted: an explicit path is a compile error outside the failure-path
+    (check_unit_name_export()); the bodies included - a whole-property
+    ENVIRONMENT set inside either registering function is a violation.
+    The record names themselves are not linted: an explicit path is a compile error outside the failure-path
     selftest's translation unit (the token-type constructor,
     tests/support/log-file.h++), the compiler enforces it.
 
@@ -298,23 +299,30 @@ def check_unit_name_export(root=None):
     derive the record name from it (tests/AGENTS.md, "Per-operation
     logging goes to a file", the APPEND-only contract of the registration
     chain), so a dropped APPEND silently reverts every unit to the
-    executable-name fallback. Two invariants:
+    executable-name fallback. Three invariants:
     (i) the add_gtest() and add_gtest_unit() bodies of cmake/testing.cmake
     each carry the export literal (a normalized-whitespace textual
     assertion over the comment-stripped file - a commented-out append is
     a dropped one);
     (ii) a caller in tests/**/CMakeLists.txt that sets the ENVIRONMENT
     property without the APPEND keyword would silently drop the whole
-    registration chain (the ASAN options, the timeout scale, this name) -
-    the tests/ut/issues/CMakeLists.txt conversions are the precedent; the
-    property token is matched whole-word (so ENVIRONMENT_MODIFICATION is
-    not a hit) and the APPEND keyword must stand as a token BEFORE the
-    ENVIRONMENT token - a value merely containing the word APPEND masks no
-    replacement. Half (i) is a presence check: an APPEND inside an
+    registration chain (the ASAN options, the DLL's PATH, the timeout
+    scale, this name) - the tests/ut/issues/CMakeLists.txt conversions are
+    the precedent; the tokenization is the plain split() of
+    _sets_environment_without_append() - no quoted-span awareness, so an
+    APPEND inside an earlier quoted value (a LABELS value included) is a
+    false accept that masks a replacement - and the property token is
+    matched whole-word (so ENVIRONMENT_MODIFICATION is not a hit), the
+    APPEND keyword standing as a token BEFORE the ENVIRONMENT token - a
+    value merely containing the word APPEND masks no replacement. Half (i)
+    is a presence check: an APPEND inside an
     if(FALSE) branch or after a return() passes it, and only the
     add_gtest_unit entries carry the runtime canary (the selftest's CI
     leg) - a literal dropped from add_gtest() alone is caught by the
-    textual assertion, its dead-letter placement is not."""
+    textual assertion, its dead-letter placement is not;
+    (iii) a whole-property ENVIRONMENT set inside either registering body
+    is a violation - the APPEND-only contract applies inside the
+    registering functions too."""
     problems = []
     root = root or ROOT
     with open(os.path.join(root, "cmake", "testing.cmake"), encoding="utf-8") as f:
@@ -330,6 +338,23 @@ def check_unit_name_export(root=None):
         if target not in " ".join(body.split()):
             problems.append("cmake/testing.cmake: function({}) does not export MDBX_TST_UNIT_NAME "
                             "- the record owners derive the record name from it".format(function))
+        # the APPEND-only contract holds inside the registering functions
+        # too: a whole-property ENVIRONMENT set in either body would drop
+        # the entries appended before it (the DLL PATH APPEND is the
+        # appended spelling the contract admits)
+        for call in _cmake_call_bodies(body, "set_tests_properties"):
+            if _sets_environment_without_append(call):
+                problems.append("cmake/testing.cmake: function({}) sets ENVIRONMENT without APPEND "
+                                "(set_tests_properties) - a replacement drops the registration "
+                                "chain (the ASAN options, the DLL's PATH, the timeout scale, "
+                                "MDBX_TST_UNIT_NAME)".format(function))
+        for call in _cmake_call_bodies(body, "set_property"):
+            tokens = call.split()
+            if tokens and tokens[0] == "TEST" and _sets_environment_without_append(call):
+                problems.append("cmake/testing.cmake: function({}) sets ENVIRONMENT without APPEND "
+                                "(set_property(TEST ...)) - a replacement drops the registration "
+                                "chain (the ASAN options, the DLL's PATH, the timeout scale, "
+                                "MDBX_TST_UNIT_NAME)".format(function))
     for dirpath, _, names in os.walk(os.path.join(root, "tests")):
         if "CMakeLists.txt" not in names:
             continue
@@ -344,13 +369,15 @@ def check_unit_name_export(root=None):
             if _sets_environment_without_append(call):
                 problems.append("{}: set_tests_properties() sets ENVIRONMENT without APPEND - "
                                 "a replacement drops the registration chain (the ASAN options, "
-                                "the timeout scale, MDBX_TST_UNIT_NAME) {}".format(shown, cite))
+                                "the DLL's PATH, the timeout scale, MDBX_TST_UNIT_NAME) {}"
+                                .format(shown, cite))
         for call in _cmake_call_bodies(text, "set_property"):
             tokens = call.split()
             if tokens and tokens[0] == "TEST" and _sets_environment_without_append(call):
                 problems.append("{}: set_property(TEST ...) sets ENVIRONMENT without APPEND - "
                                 "a replacement drops the registration chain (the ASAN options, "
-                                "the timeout scale, MDBX_TST_UNIT_NAME) {}".format(shown, cite))
+                                "the DLL's PATH, the timeout scale, MDBX_TST_UNIT_NAME) {}"
+                                .format(shown, cite))
     return problems
 
 
