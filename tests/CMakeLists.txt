@@ -970,6 +970,13 @@ else()
         add_gtest_unit(t_api-surface managed-lifecycle SUITE ut_managed_lifecycle LABELS "ut;ut.api;ut.cxx")
         add_gtest_unit(t_api-surface test-env-selftest SUITE test_env_selftest LABELS "ut;ut.api")
         add_gtest_unit(t_api-surface log-file-selftest SUITE log_file_selftest LABELS "ut;ut.api")
+        # The support-primitives EINTR selftest stays standalone (the t_crash-safety
+        # shape): it owns the process-global signal disposition and the ITIMER_REAL
+        # timer of its process, so it must not share a binary with the other units.
+        # The POSIX pipe legs skip themselves on Windows (the bodies gate on _WIN32),
+        # the scaler contract runs everywhere.
+        add_ut(support-eintr-selftest SOURCE ut/api/support-eintr-selftest.c++)
+        set_tests_properties(support-eintr-selftest PROPERTIES LABELS "ut;ut.api")
         add_gtest_unit(t_cxx-txn put-matrix SUITE ut_put_matrix LABELS "ut;ut.cxx;ut.txn;ut.dbi")
         add_gtest_unit(t_cxx-txn get-ex SUITE ut_get_ex LABELS "ut;ut.cxx;ut.txn")
         add_subdirectory(ut/issues)

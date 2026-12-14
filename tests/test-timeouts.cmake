@@ -235,6 +235,7 @@ set(MDBX_TEST_TIMEOUTS
   "stub-write-errors-gh0203=30"
   "subpage-offset-upper-gh0176=30"
   "subtree-root-corrupt-gh0017=30"
+  "support-eintr-selftest=30"
   "sync-bytes-threshold-gh0485=30"
   "sysraminfo-memunit-gh0339=30"
   "tables-and-chk=30"
