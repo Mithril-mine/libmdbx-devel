@@ -1078,6 +1078,7 @@ $(DIST_DIR)/@tmp-headers.h: $(DIST_DIR)/mdbx-internals.h $(DIST_DIR)/@tmp-amalga
 		-e '/#include "chk-internal.h"/r src/chk-internal.h' \
 		src/internals.h \
 	| $(SED) \
+		-e '/dist-cutoff-begin/,/dist-cutoff-end/d' \
 		-e '/#pragma once/d' \
 		-e '/#include "/d' \
 		-e '/ clang-format o/d;/ \*INDENT-O/d' \

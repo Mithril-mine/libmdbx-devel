@@ -38,6 +38,11 @@
   error or an abnormal termination; `mdbx_tst::waited_status()` for a test
   that asks how the child died; and `mdbx_tst::child_guard`, which kills and
   reaps the child on an exit path that did not wait for it.
+- `tests/support/reaped-pid.h++` — the `mdbx_tst::reaped_foreign_pid()`
+  helper of a test that plants a dead holder's word (POSIX only): a reaped
+  child that has never opened the database, whose pid no liveness byte
+  holds; the inherited (atfork-drowned) environment handle is freed in the
+  child when the fork follows an open.
 - `tests/support/fd-guard.h++` — the `mdbx_tst::fd_guard` and
   `mdbx_tst::pipes_guard<N>` RAII owners of a test's own descriptor and
   pipes, and the `mdbx_tst::xwrite()`/`mdbx_tst::xread()` I/O through them,
@@ -492,7 +497,38 @@ with fault injection (the probe-bus/MPROBE family).
 - an implementation must be **inert unless explicitly called** and must
   not be gated by `#if` conditionals (see AGENTS.md of the root,
   `@anchor:agents-md-code-style`): the no-op-when-unused rule replaces
-  compile-time cuts;
+  compile-time cuts. The exception named: the `osal_ipclock_t` object
+  carries the 64-bit
+  `owner` word only on the FUTEX flavor (`src/layout-lck.h`; the lock
+  objects of the other flavors are an OS mutex, a semaphore, or a bare
+  pid - none carries the 64-bit `owner` word) - a hook over it cannot be
+  written at all without a compile gate. The poke hooks
+  (`mdbx_tst_lck_poke_wrt_owner()`/`mdbx_tst_lck_poke_rdt_owner()`, the
+  wrt one carried the pre-existing form) and the heal hook paired with
+  them (`mdbx_tst_lck_heal_raced_by_waiter()`) share the
+  `#if MDBX_LOCKING == MDBX_LOCKING_FUTEX` /
+  `#else return MDBX_ENOSYS` pair (the `tst_lck_poke_owner()` helper is
+  defined inside the same gated leg, before its callers), which is
+  ENOSYS-by-construction, not a drift of the no-op-when-unused rule. The
+  expected effect: the flavor-only members stay reachable to the tests
+  with no widening of the runtime surface - a runtime form is impossible
+  for such members, the flavor is the compile-time choice. What it may
+  worsen: the exception extended to future flavor-only members weakens
+  the no-op-when-unused rule - keep the list of the gated hooks
+  exhaustive. The way to see both: every `#if` on `MDBX_LOCKING` in
+  tests/api.c is enumerated here (today: the two `== MDBX_LOCKING_FUTEX`
+  pairs - the hooks' one and the errno-comparison one of
+  `mdbx_tst_lck_inject_wait_err()`, the flavor-knowledge of the FUTEX
+  flavor inside a flavor-agnostic hook: the counter's sole consumer is
+  the wait of src/lck-futex.c, and on Windows EINTR is poisoned
+  (src/osal/windows/push-posix-macros.h) - and one `MDBX_LOCKING > 0`);
+  a mismatch is a subject of the review. The
+  incident behind it:
+  https://github.com/Mithril-mine/libmdbx-devel/issues/733 - the
+  busy-ladders' hooks of
+  https://github.com/Mithril-mine/libmdbx-devel/pull/873 needed the
+  reader-table word, beside the wrt variant that carried the gate
+  already;
 - when mirroring internal constants (zone flags, walk options, page
   types), define the public `MDBX_TST_*` value in the header and pin the
   correspondence with a `STATIC_ASSERT_MSG` in `tests/api.c` (a drift is
@@ -785,22 +821,36 @@ it is extended and refactored as part of that work, not postponed.
 - **Armed faults** ([tests/ut/probe-ctl.h++](ut/probe-ctl.h++)):
   `mdbx_tst::arm_fault()` arms a FAULT site with a code (a zero code arms
   without injecting - the fires count as hits), `mdbx_tst::site_hits()` reads a
-  site's hits counter, `mdbx_tst::faults_guard` disarms the sites when the
+  site's hits counter, `mdbx_tst::reset_counters()` zeroes them,
+  `mdbx_tst::faults_guard` disarms the sites when the
   scope ends, a failed assertion included — an armed site that outlives its
   `TEST()` fires in the next unit of the merged binary (§2).
+- **The busy-ladders' injection hooks** (`mdbx_tst_lck_inject_probe_err()`/
+  `mdbx_tst_lck_inject_wait_err()`, beside `mdbx_tst_lck_poke_rdt_owner()`,
+  the testing API): the next `count` liveness probes and waits of the FUTEX
+  flavor's cold acquisition answer the chosen error - the ladder conditions
+  of both the write-lock and the reader-table leg, without the probe-bus;
+  an armed FAULT site of the same answer point overrides them (the bus
+  stays the last word). The busy-ladders unit stays outside the
+  `MDBX_PROBES` gate for this: its RO legs run on the hooks alone where the
+  bus is not built in, while its write-lock legs are FAULT-driven and skip
+  there. Named hole (§8.2/§9): no CI cell runs with `MDBX_PROBES=OFF`, so
+  the hooks' no-probes leg is exercised by development builds alone.
 - **Descriptors, pipes, threads and children**
   ([tests/support/fd-guard.h++](support/fd-guard.h++),
   [tests/support/thread-guard.h++](support/thread-guard.h++),
-  [tests/support/exit-code.h++](support/exit-code.h++); POSIX only):
+  [tests/support/exit-code.h++](support/exit-code.h++),
+  [tests/support/reaped-pid.h++](support/reaped-pid.h++); POSIX only):
   `mdbx_tst::fd_guard` for a descriptor, `mdbx_tst::pipes_guard<N>` for the
   pipes a test commands a child through (an end given away or closed by the
   test is dropped by `mdbx_tst::drop_fd()`, the rest is closed on every exit
   path), `mdbx_tst::xwrite()`/`mdbx_tst::xread()` for the bytes through them
   (one call, restarted on EINTR), `mdbx_tst::thread_releaser` to join the
   threads of a choreography on every exit path (or on request, before
-  reading their final state), and `mdbx_tst::child_guard`
+  reading their final state), `mdbx_tst::child_guard`
   to kill and reap a forked child when the test leaves before its normal
-  exit.
+  exit, and `mdbx_tst::reaped_foreign_pid()` for the pid of a reaped child
+  that has never opened the database - the dead holder's word tests plant.
 - **Per-operation logging** ([tests/support/log-file.h++](support/log-file.h++)):
   `unit_log_file` - the buffered per-unit record file of the §4 rule (lazy
   open, loud one-shot failure reports, no stdout substitution);

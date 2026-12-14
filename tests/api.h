@@ -514,10 +514,72 @@ LIBMDBX_API int mdbx_tst_lck_livepid_check(const MDBX_env *env, uint32_t pid);
  * \param env  The environment whose lock file's word to replace.
  * \param pid  The process id the planted word names.
  * \param waiters  Whether the planted word carries the waiters flag.
- * \return MDBX_SUCCESS, MDBX_EINVAL without a lock file, or MDBX_ENOSYS on
- *   the other locking schemes.
+ * \return MDBX_SUCCESS, MDBX_EINVAL without a lock file, or MDBX_ENOSYS in
+ *   a build without the FUTEX flavor (the body is compiled out).
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_lck_poke_wrt_owner(const MDBX_env *env, uint32_t pid, bool waiters);
+
+/** \brief Plants the holder's liveness word into the FUTEX flavor's
+ * reader-table mutex, the one a read-only transaction takes
+ * (`lck_rdt_lock()`): the given pid with the stamp zero, which no live
+ * process carries - the leftover a crashed holder leaves behind (in
+ * particular when the kernel re-uses its pid), or a live sibling's pid
+ * naming a word its liveness byte holds. The word is replaced
+ * unconditionally: the environment is expected to be idle (no read
+ * transaction anywhere, no acquisition running), for the acquisition the
+ * word drives is the busy-ladders' one of the same cold path the write-txn
+ * mutex takes (src/lck-futex.c). For the reader-table leg of the
+ * busy-ladders unit
+ * (https://github.com/Mithril-mine/libmdbx-devel/issues/733).
+ * \param env  The environment whose lock file's word to replace.
+ * \param pid  The process id the planted word names.
+ * \return MDBX_SUCCESS, MDBX_EINVAL without a lock file, or MDBX_ENOSYS in
+ *   a build without the FUTEX flavor (the body is compiled out).
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_lck_poke_rdt_owner(const MDBX_env *env, uint32_t pid);
+
+/** \brief Arms the FUTEX flavor's busy-ladder injection for the liveness
+ * probe (src/lck-futex.c, the cold acquisition alone): the next `count`
+ * probes the environment's acquisitions run answer `err` - an "unknown" of
+ * the probe's ladder - instead of the F_GETLK's answer, which no test can
+ * fail from the outside. Each fired probe consumes one of the count; zero
+ * count disarms. The injection knows nothing of the probe-bus: it works in
+ * the builds without MDBX_PROBES, and an armed FAULT site of the same
+ * answer point overrides it. The consumption is not atomic: the hook arms
+ * a test-driven, serialized use - a test must not leave the injection
+ * armed across concurrent acquisitions of other threads. For the
+ * busy-ladders unit
+ * (https://github.com/Mithril-mine/libmdbx-devel/issues/733).
+ * \param env  The environment whose acquisitions to inject.
+ * \param err  The chosen error the probes answer; an "alive"/"dead" answer
+ *   (MDBX_RESULT_TRUE/MDBX_RESULT_FALSE) is refused.
+ * \param count  How many of the next probes answer `err`, zero disarms.
+ * \return MDBX_SUCCESS, or MDBX_EINVAL for a null environment or an answer
+ *   that is not an error.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_lck_inject_probe_err(const MDBX_env *env, int err, unsigned count);
+
+/** \brief Arms the FUTEX flavor's busy-ladder injection for the wait
+ * primitive (src/lck-futex.c, the cold acquisition alone): the next `count`
+ * waits the environment's acquisitions run answer `err` instead of the
+ * primitive's own result, which no test can fail from the outside. Each
+ * fired wait consumes one of the count; zero count disarms. The injection
+ * knows nothing of the probe-bus: it works in the builds without
+ * MDBX_PROBES, and an armed FAULT site of the same answer point overrides
+ * it. The consumption is not atomic: the hook arms a test-driven,
+ * serialized use - a test must not leave the injection armed across
+ * concurrent acquisitions of other threads. For the busy-ladders unit
+ * (https://github.com/Mithril-mine/libmdbx-devel/issues/733).
+ * \param env  The environment whose acquisitions to inject.
+ * \param err  The chosen error the waits answer; a non-error of the wait
+ *   (MDBX_SUCCESS, ETIMEDOUT, EINTR) is refused - the latter two on the
+ *   FUTEX flavor alone: on the other locking flavors the hook is inert,
+ *   the armed state is never consumed.
+ * \param count  How many of the next waits answer `err`, zero disarms.
+ * \return MDBX_SUCCESS, or MDBX_EINVAL for a null environment or a
+ *   non-error answer.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_lck_inject_wait_err(const MDBX_env *env, int err, unsigned count);
 
 /** \brief Runs the FUTEX flavor's heal of the crash leftovers - the one an
  * open of the process performs (src/lck-futex.c) - with the first waiter of
@@ -531,8 +593,8 @@ LIBMDBX_API int mdbx_tst_lck_poke_wrt_owner(const MDBX_env *env, uint32_t pid, b
  * process' pid with another stamp - and the environment is expected to be
  * idle (no write transaction anywhere).
  * \param env  The environment whose lock file's words to heal.
- * \return MDBX_SUCCESS, MDBX_EINVAL without a lock file, or MDBX_ENOSYS on
- *   the other locking schemes.
+ * \return MDBX_SUCCESS, MDBX_EINVAL without a lock file, or MDBX_ENOSYS in
+ *   a build without the FUTEX flavor (the body is compiled out).
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_lck_heal_raced_by_waiter(const MDBX_env *env);
 
