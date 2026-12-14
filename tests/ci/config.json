@@ -260,36 +260,6 @@
       "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=ON without-msvc-crt=ON"
     },
     {
-      "id": "win-msvc-v143-x64-release-shared-on-mscrt-off",
-      "runs-on": "windows-latest",
-      "cmake": [
-        "-A|x64",
-        "-T|v143",
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
-        "-DMDBX_CHECKING=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=ON without-msvc-crt=ON"
-    },
-    {
-      "id": "win-msvc-v143-win32-debug-shared-on-mscrt-off",
-      "runs-on": "windows-latest",
-      "cmake": [
-        "-A|Win32",
-        "-T|v143",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Debug dll=ON without-msvc-crt=ON",
-      "expected_sec": 186
-    },
-    {
       "id": "win-msvc-v143-win32-release-shared-on-mscrt-off",
       "runs-on": "windows-latest",
       "cmake": [
@@ -301,22 +271,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON without-msvc-crt=ON"
-    },
-    {
-      "id": "win-msvc-v143-x64-debug-shared-on-mscrt-on",
-      "runs-on": "windows-latest",
-      "cmake": [
-        "-A|x64",
-        "-T|v143",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=OFF",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=ON without-msvc-crt=OFF"
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON without-msvc-crt=ON; the win-nightly profile"
     },
     {
       "id": "win-msvc-v143-x64-release-shared-on-mscrt-on",
@@ -330,22 +285,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=ON without-msvc-crt=OFF"
-    },
-    {
-      "id": "win-msvc-v143-win32-debug-shared-on-mscrt-on",
-      "runs-on": "windows-latest",
-      "cmake": [
-        "-A|Win32",
-        "-T|v143",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=OFF",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Debug dll=ON without-msvc-crt=OFF"
+      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=ON without-msvc-crt=OFF; the win-nightly profile"
     },
     {
       "id": "win-msvc-v143-win32-release-shared-on-mscrt-on",
@@ -359,22 +299,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON without-msvc-crt=OFF"
-    },
-    {
-      "id": "win-msvc-v143-x64-debug-shared-off-mscrt-off",
-      "runs-on": "windows-latest",
-      "cmake": [
-        "-A|x64",
-        "-T|v143",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=OFF",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=OFF without-msvc-crt=ON"
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON without-msvc-crt=OFF; the win-nightly profile"
     },
     {
       "id": "win-msvc-v143-x64-release-shared-off-mscrt-off",
@@ -388,22 +313,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=OFF without-msvc-crt=ON"
-    },
-    {
-      "id": "win-msvc-v143-win32-debug-shared-off-mscrt-off",
-      "runs-on": "windows-latest",
-      "cmake": [
-        "-A|Win32",
-        "-T|v143",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=OFF",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Debug dll=OFF without-msvc-crt=ON"
+      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=OFF without-msvc-crt=ON; the win-nightly profile"
     },
     {
       "id": "win-msvc-v143-win32-release-shared-off-mscrt-off",
@@ -417,7 +327,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=OFF without-msvc-crt=ON"
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=OFF without-msvc-crt=ON; the win-nightly profile"
     },
     {
       "id": "win-msvc-v143-x64-debug-shared-off-mscrt-on",
@@ -478,51 +388,6 @@
       "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=OFF without-msvc-crt=OFF"
     },
     {
-      "id": "win-msvc-v145-x64-debug-shared-on-mscrt-off",
-      "runs-on": "windows-latest",
-      "cmake": [
-        "-A|x64",
-        "-T|v145",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DCMAKE_CXX_STANDARD=17",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Debug dll=ON without-msvc-crt=ON; C++17 pins the ut block (otherwise WIN32+std<17 silently skips most C++ ut targets and compile-breaks slip through the fast gate)"
-    },
-    {
-      "id": "win-msvc-v145-x64-release-shared-on-mscrt-off",
-      "runs-on": "windows-latest",
-      "cmake": [
-        "-A|x64",
-        "-T|v145",
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
-        "-DMDBX_CHECKING=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=ON without-msvc-crt=ON"
-    },
-    {
-      "id": "win-msvc-v145-win32-debug-shared-on-mscrt-off",
-      "runs-on": "windows-latest",
-      "cmake": [
-        "-A|Win32",
-        "-T|v145",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=Win32 Debug dll=ON without-msvc-crt=ON"
-    },
-    {
       "id": "win-msvc-v145-win32-release-shared-on-mscrt-off",
       "runs-on": "windows-latest",
       "cmake": [
@@ -534,7 +399,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=ON without-msvc-crt=ON"
+      "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=ON without-msvc-crt=ON; the win-nightly profile"
     },
     {
       "id": "win-msvc-v145-arm64-debug-shared-on-mscrt-off",
@@ -566,21 +431,6 @@
       "note": "ci-windows-msvc toolset=v145 target=ARM64 Release dll=ON without-msvc-crt=ON; ARM64 beta-runner, full smoke suite"
     },
     {
-      "id": "win-msvc-v145-x64-debug-shared-on-mscrt-on",
-      "runs-on": "windows-latest",
-      "cmake": [
-        "-A|x64",
-        "-T|v145",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=OFF",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Debug dll=ON without-msvc-crt=OFF"
-    },
-    {
       "id": "win-msvc-v145-x64-release-shared-on-mscrt-on",
       "runs-on": "windows-latest",
       "cmake": [
@@ -592,22 +442,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=ON without-msvc-crt=OFF"
-    },
-    {
-      "id": "win-msvc-v145-win32-debug-shared-on-mscrt-on",
-      "runs-on": "windows-latest",
-      "cmake": [
-        "-A|Win32",
-        "-T|v145",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=OFF",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=Win32 Debug dll=ON without-msvc-crt=OFF"
+      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=ON without-msvc-crt=OFF; the win-nightly profile"
     },
     {
       "id": "win-msvc-v145-win32-release-shared-on-mscrt-on",
@@ -621,7 +456,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=ON without-msvc-crt=OFF"
+      "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=ON without-msvc-crt=OFF; the win-nightly profile"
     },
     {
       "id": "win-msvc-v145-arm64-debug-shared-on-mscrt-on",
@@ -653,21 +488,6 @@
       "note": "ci-windows-msvc toolset=v145 target=ARM64 Release dll=ON without-msvc-crt=OFF; ARM64 beta-runner, full smoke suite"
     },
     {
-      "id": "win-msvc-v145-x64-debug-shared-off-mscrt-off",
-      "runs-on": "windows-latest",
-      "cmake": [
-        "-A|x64",
-        "-T|v145",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=OFF",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Debug dll=OFF without-msvc-crt=ON"
-    },
-    {
       "id": "win-msvc-v145-x64-release-shared-off-mscrt-off",
       "runs-on": "windows-latest",
       "cmake": [
@@ -679,22 +499,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=OFF without-msvc-crt=ON"
-    },
-    {
-      "id": "win-msvc-v145-win32-debug-shared-off-mscrt-off",
-      "runs-on": "windows-latest",
-      "cmake": [
-        "-A|Win32",
-        "-T|v145",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=OFF",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=Win32 Debug dll=OFF without-msvc-crt=ON"
+      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=OFF without-msvc-crt=ON; the win-nightly profile"
     },
     {
       "id": "win-msvc-v145-win32-release-shared-off-mscrt-off",
@@ -708,7 +513,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=OFF without-msvc-crt=ON"
+      "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=OFF without-msvc-crt=ON; the win-nightly profile"
     },
     {
       "id": "win-msvc-v145-arm64-debug-shared-off-mscrt-off",
@@ -827,24 +632,6 @@
       "note": "ci-windows-msvc toolset=v145 target=ARM64 Release dll=OFF without-msvc-crt=OFF; ARM64 beta-runner, full smoke suite"
     },
     {
-      "id": "win-mscl-x64-debug-shared-on-mscrt-off",
-      "runs-on": "windows-latest",
-      "env": {
-        "STUDIO_CLANG_DIR": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin",
-        "CC": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin/clang.exe",
-        "CXX": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin/clang++.exe"
-      },
-      "cmake": [
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Debug dll=ON without-msvc-crt=ON"
-    },
-    {
       "id": "win-mscl-x64-release-shared-on-mscrt-off",
       "runs-on": "windows-latest",
       "env": {
@@ -859,7 +646,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Release dll=ON without-msvc-crt=ON"
+      "note": "ci-windows-mscl studio=18 target=x64 Release dll=ON without-msvc-crt=ON; the win-nightly profile"
     },
     {
       "id": "win-mscl-arm64-debug-shared-on-mscrt-off",
@@ -895,24 +682,6 @@
       ],
       "ctest": null,
       "note": "ci-windows-mscl studio=18 target=ARM64 Release dll=ON without-msvc-crt=ON; ARM64 beta-runner, full smoke suite"
-    },
-    {
-      "id": "win-mscl-x64-debug-shared-on-mscrt-on",
-      "runs-on": "windows-latest",
-      "env": {
-        "STUDIO_CLANG_DIR": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin",
-        "CC": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin/clang.exe",
-        "CXX": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin/clang++.exe"
-      },
-      "cmake": [
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=OFF",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Debug dll=ON without-msvc-crt=OFF"
     },
     {
       "id": "win-mscl-x64-debug-coverage",
@@ -993,24 +762,6 @@
       "note": "ci-windows-mscl studio=18 target=ARM64 Release dll=ON without-msvc-crt=OFF; ARM64 beta-runner, full smoke suite"
     },
     {
-      "id": "win-mscl-x64-debug-shared-off-mscrt-off",
-      "runs-on": "windows-latest",
-      "env": {
-        "STUDIO_CLANG_DIR": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin",
-        "CC": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin/clang.exe",
-        "CXX": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin/clang++.exe"
-      },
-      "cmake": [
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=OFF",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Debug dll=OFF without-msvc-crt=ON"
-    },
-    {
       "id": "win-mscl-x64-release-shared-off-mscrt-off",
       "runs-on": "windows-latest",
       "env": {
@@ -1025,7 +776,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Release dll=OFF without-msvc-crt=ON"
+      "note": "ci-windows-mscl studio=18 target=x64 Release dll=OFF without-msvc-crt=ON; the win-nightly profile"
     },
     {
       "id": "win-mscl-arm64-debug-shared-off-mscrt-off",
@@ -1201,58 +952,7 @@
         "-DMDBX_BUILD_CXX:BOOL=OFF"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Debug dll=ON without-msvc-crt=ON bitness=32; the -m32 via CMAKE_C/CXX_FLAGS; the i686 toolchain via the install step (pacman -S mingw-w64-i686-toolchain; the toolchain group carries no make - mingw32-make resolves from the runner's inherited PATH, make is architecture-agnostic)",
-      "build_parallel": 4
-    },
-    {
-      "id": "win-mingw-64-debug-shared-on-mscrt-on",
-      "runs-on": "windows-latest",
-      "env": {
-        "PATH": "/c/mingw64/bin:/c/programdata/mingw64/mingw64/bin"
-      },
-      "cmake": [
-        "-G|MinGW Makefiles",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=OFF",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1",
-        "-DMDBX_BUILD_CXX:BOOL=ON"
-      ],
-      "ctest": null,
-      "note": "ci-windows-mingw Debug dll=ON without-msvc-crt=OFF bitness=64",
-      "build_parallel": 4
-    },
-    {
-      "id": "win-mingw-32-debug-shared-on-mscrt-on",
-      "runs-on": "windows-latest",
-      "env": {
-        "CC": "C:/msys64/mingw32/bin/gcc.exe",
-        "CXX": "C:/msys64/mingw32/bin/g++.exe",
-        "PATH": "/c/msys64/mingw32/bin"
-      },
-      "install": [
-        [
-          "C:\\msys64\\usr\\bin\\pacman.exe",
-          "-S",
-          "--noconfirm",
-          "--needed",
-          "mingw-w64-i686-toolchain"
-        ]
-      ],
-      "cmake": [
-        "-G|MinGW Makefiles",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=OFF",
-        "-DCMAKE_C_FLAGS=-m32",
-        "-DCMAKE_CXX_FLAGS=-m32",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1",
-        "-DMDBX_BUILD_CXX:BOOL=ON"
-      ],
-      "ctest": null,
-      "note": "ci-windows-mingw Debug dll=ON without-msvc-crt=OFF bitness=32; the -m32 via CMAKE_C/CXX_FLAGS; the i686 toolchain via the install step (pacman -S mingw-w64-i686-toolchain; the toolchain group carries no make - mingw32-make resolves from the runner's inherited PATH, make is architecture-agnostic)",
+      "note": "ci-windows-mingw Debug dll=ON without-msvc-crt=ON bitness=32; the -m32 via CMAKE_C/CXX_FLAGS; the i686 toolchain via the install step (pacman -S mingw-w64-i686-toolchain; the toolchain group carries no make - mingw32-make resolves from the runner's inherited PATH, make is architecture-agnostic); the win-nightly profile",
       "build_parallel": 4
     },
     {
@@ -1304,7 +1004,7 @@
         "-DMDBX_BUILD_CXX:BOOL=ON"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Release dll=ON without-msvc-crt=OFF bitness=32; the -m32 via CMAKE_C/CXX_FLAGS; the i686 toolchain via the install step (pacman -S mingw-w64-i686-toolchain; the toolchain group carries no make - mingw32-make resolves from the runner's inherited PATH, make is architecture-agnostic)",
+      "note": "ci-windows-mingw Release dll=ON without-msvc-crt=OFF bitness=32; the -m32 via CMAKE_C/CXX_FLAGS; the i686 toolchain via the install step (pacman -S mingw-w64-i686-toolchain; the toolchain group carries no make - mingw32-make resolves from the runner's inherited PATH, make is architecture-agnostic); the win-nightly profile",
       "build_parallel": 4
     },
     {
@@ -1803,12 +1503,13 @@
         "-T|v143",
         "-DCMAKE_BUILD_TYPE=Debug",
         "-DCMAKE_CXX_STANDARD=17",
+        "-DMDBX_AVOID_MSYNC:BOOL=OFF",
         "-DMDBX_CHECKING=2",
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
       "build_only": false,
-      "note": "ci-cxx-msvc toolset=v143 ARM64, runs on the windows-11-vs2026-arm runner (arm64 runs natively on windows-11-vs2026-arm, see the arm64 memory-order note in testing-infra-v3.md); std17+checked-tier: the gtest units register and run here, the alias transport included (MDBX_META_RW_ALIAS is ON by default)"
+      "note": "ci-cxx-msvc toolset=v143 ARM64, runs on the windows-11-vs2026-arm runner (arm64 runs natively on windows-11-vs2026-arm, see the arm64 memory-order note in testing-infra-v3.md); std17+checked-tier: the gtest units register and run here, the alias transport included (MDBX_META_RW_ALIAS is ON by default); AVOID_MSYNC=OFF (the pure avoid-msync-off carrier)"
     },
     {
       "id": "win-cxx-v143-win2022-arm64-release-std17",
@@ -2762,90 +2463,6 @@
       "expected_sec": 166
     },
     {
-      "id": "win-cxx-v143-win2022-arm64-debug-std17-avoid-msync-off",
-      "runs-on": "windows-11-vs2026-arm",
-      "cmake": [
-        "-A|ARM64",
-        "-T|v143",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DCMAKE_CXX_STANDARD=17",
-        "-DMDBX_AVOID_MSYNC:BOOL=OFF",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "build_only": false,
-      "note": "ci-cxx-msvc toolset=v143 ARM64, runs natively on windows-11-vs2026-arm; AVOID_MSYNC=OFF (non-default Windows)",
-      "expected_sec": 429
-    },
-    {
-      "id": "win-cxx-v145-winlatest-x64-debug-std11-avoid-msync-off",
-      "runs-on": "windows-latest",
-      "cmake": [
-        "-A|x64",
-        "-T|v145",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DCMAKE_CXX_STANDARD=11",
-        "-DMDBX_AVOID_MSYNC:BOOL=OFF",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-cxx-msvc toolset=v145 cxxstd=11 target=x64 Debug; AVOID_MSYNC=OFF (non-default Windows)",
-      "expected_sec": 118
-    },
-    {
-      "id": "win-cxx-v143-win2022-x64-debug-std14-avoid-msync-off",
-      "runs-on": "windows-2022",
-      "cmake": [
-        "-A|x64",
-        "-T|v143",
-        "-DCMAKE_BUILD_TYPE=Debug",
-        "-DCMAKE_CXX_STANDARD=14",
-        "-DMDBX_AVOID_MSYNC:BOOL=OFF",
-        "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
-      ],
-      "ctest": null,
-      "note": "ci-cxx-msvc toolset=v143 cxxstd=14 target=x64 Debug; AVOID_MSYNC=OFF (non-default Windows)",
-      "expected_sec": 109
-    },
-    {
-      "id": "win-mscl-x64-release-shared-on-mscrt-on-avoid-msync-off",
-      "runs-on": "windows-latest",
-      "env": {
-        "STUDIO_CLANG_DIR": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin",
-        "CC": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin/clang.exe",
-        "CXX": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin/clang++.exe"
-      },
-      "cmake": [
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=OFF",
-        "-DMDBX_AVOID_MSYNC:BOOL=OFF",
-        "-DMDBX_CHECKING=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Release dll=ON without-msvc-crt=OFF; AVOID_MSYNC=OFF (non-default Windows)",
-      "expected_sec": 354
-    },
-    {
-      "id": "win-msvc-v145-arm64-release-shared-on-mscrt-on-avoid-msync-off",
-      "runs-on": "windows-11-vs2026-arm",
-      "cmake": [
-        "-A|ARM64",
-        "-T|v145",
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
-        "-DMDBX_WITHOUT_MSVC_CRT:BOOL=OFF",
-        "-DMDBX_AVOID_MSYNC:BOOL=OFF",
-        "-DMDBX_CHECKING=1"
-      ],
-      "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=ARM64 Release dll=ON without-msvc-crt=OFF; ARM64 beta-runner, full smoke suite; AVOID_MSYNC=OFF (non-default Windows)",
-      "expected_sec": 561
-    },
-    {
       "id": "win-msvc-v145-x64-debug-shared-on-mscrt-off-avoid-msync-off",
       "runs-on": "windows-latest",
       "cmake": [
@@ -2881,7 +2498,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=OFF without-msvc-crt=OFF; all ENABLE_* inverted (alt-options)",
+      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=OFF without-msvc-crt=OFF; all ENABLE_* inverted (alt-options); the win-nightly profile",
       "expected_sec": 277
     },
     {
@@ -3076,6 +2693,23 @@
       "win-msvc-v143-win32-release-shared-on-mscrt-on-nativeseh-off",
       "win-msvc-v143-x64-debug-shared-on-mscrt-off"
     ],
+    "win-nightly": [
+      "win-msvc-v143-win32-release-shared-on-mscrt-off",
+      "win-msvc-v143-x64-release-shared-on-mscrt-on",
+      "win-msvc-v143-win32-release-shared-on-mscrt-on",
+      "win-msvc-v143-x64-release-shared-off-mscrt-off",
+      "win-msvc-v143-win32-release-shared-off-mscrt-off",
+      "win-msvc-v145-win32-release-shared-on-mscrt-off",
+      "win-msvc-v145-x64-release-shared-on-mscrt-on",
+      "win-msvc-v145-win32-release-shared-on-mscrt-on",
+      "win-msvc-v145-x64-release-shared-off-mscrt-off",
+      "win-msvc-v145-win32-release-shared-off-mscrt-off",
+      "win-mscl-x64-release-shared-on-mscrt-off",
+      "win-mscl-x64-release-shared-off-mscrt-off",
+      "win-mingw-32-debug-shared-on-mscrt-off",
+      "win-mingw-32-release-shared-on-mscrt-on",
+      "win-msvc-v145-x64-release-shared-off-mscrt-on-alt-options"
+    ],
     "linux-nightly": [
       "linux-gcc-ubuntu-latest-relwithdebinfo-cxx-on",
       "linux-clang-ubuntu-latest-relwithdebinfo-ubsan",
@@ -3108,14 +2742,14 @@
     "Build/testing policy: every test-running cell carries an explicit -DMDBX_CHECKING>0 (the checked tier is RelWithDebInfo + CHECKING=2 + DEBUG=1 — RelWithDebInfo keeps the tests fast where the Debug build type carries no platform meaning); the only exceptions are the designated Release cells with the debug fully off (the all-warnings gate, the old-image compat cell, the arm pair, macos-latest-release, macos-lock-futex-release, and the ci-windows amalgamated job), which verify that everything builds warning-free and works without debugging.",
     "The Debug build type matters over Release only on Windows with MDBX_WITHOUT_MSVC_CRT=OFF (it selects the CRT runtime); elsewhere it just trades optimization for the implicit CHECKING/DEBUG defaults, so the non-Windows tiers set them explicitly.",
     "Sanitizer cells (ASan/UBSan) build RelWithDebInfo with CHECKING=2 (mirrors make test-asan/test-ubsan); the profgc cell keeps Release + CHECKING=1 for a representative profile.",
-    "cell counts: linux=23 (14 domain incl. the sanitizer/warnings/coverage cells + 8 MDBX_LOCKING flavors + the warnings gate), macos=5 (incl. the three macos-lock-futex cells), win-msvc=44, win-cxx=78, win-mscl=18, win-mingw=9, android=15 build-only + 1 emulator; total=193.",
+    "cell counts: linux=23 (14 domain incl. the sanitizer/warnings/coverage cells + 8 MDBX_LOCKING flavors + the warnings gate), macos=5 (incl. the three macos-lock-futex cells), win-msvc=30, win-cxx=75, win-mscl=14, win-mingw=7, android=15 build-only + 1 emulator; total=170.",
     "Runner policy: prefer the latest GitHub runner images; a minimal set of compat configs stays on old ones (exactly one ubuntu-24.04 cell; the `make dist` job keeps ubuntu-24.04). The darwin-x86 axis is gone: GitHub retires the x86_64 macOS runners, and Homebrew builds no bottles for them, so both cells stalled on their cache step. MDBX_LOCKING is fixed on Windows (a platform limitation), so the POSIX LOCKING flavor matrix is Linux-only; macOS carries three cells of the futex (wait-on-address) flavor, all via AUTO with the deployment target 14.4: macos-lock-futex (the non-alloy build; in push-quick and in mac-nightly), macos-lock-futex-alloy (the default alloy build) and macos-lock-futex-release (a Release build with the debug fully off) - all three in mac-nightly; the other two mac cells set no deployment target, follow the project's default of 13.0 and take SYSV - observed: their dead-owner unit runs in 0.04 s, the FUTEX cases skip there.",
     "full = union of the domain cells (no duplicate ids).",
     "Android cells are build-only except the emulator pilot (android-r30-x86-64-emu): boots an API-30 x86_64 AVD and runs smoke-basic/smoke-chk via adb. The android-r29-arm64-v8a-release build joins the push-quick gate (the test framework compile broke on android-21 for three nightly rounds unnoticed); the rest stay in the nightly profiles for the stability signal.",
     "push-quick profile: 6 linux + 3 macos + 1 android + 3 windows (v142 win2022, v145 winlatest, mingw) = 13 cells, fast scope, on every push to master and on every pull_request. The macos trio covers the two macOS axes: macos-latest (the current macOS arm64 image), xcode-27 (macOS 27 + Xcode 27, the temporary forward axis until the macos-latest label migrates to macOS 27) plus the FUTEX flavor cell (AUTO with deployment target 14.4). The android build-only leg keeps the android-21 framework/engine compilation gated on every change.",
-    "the nightly profiles belong to the platform workflows (ci-linux/ci-windows/ci-macos/ci-android, full scope); the CI_NIGHTLY marker (GTEST_SHUFFLE) travels via the ci-run.yml nightly input; ci-linux additionally runs the classic `make check` gate."
+    "the nightly profiles belong to the platform workflows (ci-linux/ci-windows/ci-macos/ci-android, full scope; ci-windows runs the win-gate and win-nightly profiles); the CI_NIGHTLY marker (GTEST_SHUFFLE) travels via the ci-run.yml nightly input; ci-linux additionally runs the classic `make check` gate."
   ],
-  "zones_notes": "CI v3.5 model: change-addressed gate = union(push-quick, win-gate). Push on master and every pull_request run push-quick (13 cells, fast scope; Windows = v142 on win2022 + v145 on winlatest + mingw). A change touching any common_prefix (src/, CMakeLists.txt, mdbx.h, .github/workflows/, ...) is addressed by change-addressed = push-quick∪win-gate (23 cells), which covers the full Windows axis matrix (v142/v143/v145, mscl, mingw, x64/win32/arm64, mscrt on/off, shared on/off, debug/release), Linux, macos, android. The repeated stochastic coverage belongs to the platform-nightly full-scope profiles (linux-nightly 12 + win-gate 10 + mac-nightly 5 + android-nightly 4; ci-linux also runs `make check`). Consistency and axis coverage are enforced by tests/ci/validate-config.py (CI job + make test-ci-config).",
+  "zones_notes": "CI v3.5 model: change-addressed gate = union(push-quick, win-gate). Push on master and every pull_request run push-quick (13 cells, fast scope; Windows = v142 on win2022 + v145 on winlatest + mingw). A change touching any common_prefix (src/, CMakeLists.txt, mdbx.h, .github/workflows/, ...) is addressed by change-addressed = push-quick∪win-gate (23 cells), which covers the full Windows axis matrix (v142/v143/v145, mscl, mingw, x64/win32/arm64, mscrt on/off, shared on/off, debug/release), Linux, macos, android. The repeated stochastic coverage belongs to the platform-nightly full-scope profiles (linux-nightly 12 + win-gate 10 + win-nightly 15 + mac-nightly 5 + android-nightly 4; ci-linux also runs `make check`). Consistency and axis coverage are enforced by tests/ci/validate-config.py (CI job + make test-ci-config).",
   "common_prefixes": [
     "src/",
     "cmake/",

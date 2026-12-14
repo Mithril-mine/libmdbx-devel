@@ -10,7 +10,7 @@
 
 ## 1. Components
 
-- **Registry** — `tests/ci/config.json`, single source of truth: 193 build/test cells
+- **Registry** — `tests/ci/config.json`, single source of truth: 170 build/test cells
   (`id`, `runs-on`, `cmake` args incl. the `flag|value` pair form, `ctest`
   regex/exclude/runtime, `env`, optional `coverage`/`build_only`/`ndk`/`emulator`/
   `install` (argv lists run before the configure)/`expected_sec`/`build_parallel`),
