@@ -17,9 +17,11 @@
  * issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 4) - the engines are the live linked functions,
  * and the record layout stays inside the testing API. */
 
-/* The CRT's secure-deprecation warnings (getenv, sscanf) are suppressed
- * for the whole unit, exactly as the library does in src/preface.h - the
- * plain CRT functions are used deliberately here. */
+/* The CRT's secure-deprecation warning for sscanf is suppressed for the
+ * whole unit, exactly as the library does in src/preface.h - the plain
+ * function is used deliberately here; the getenv lookup carries no ladder
+ * of its own, it goes through the silencing leaf
+ * tests/support/tst-getenv.h++. */
 #if !defined(_CRT_SECURE_NO_WARNINGS)
 #define _CRT_SECURE_NO_WARNINGS
 #endif /* _CRT_SECURE_NO_WARNINGS */
@@ -38,6 +40,9 @@
 #endif /* _WIN32 */
 
 #include "../../support/env-guard.h++"
+/* The CRT-deprecation-silencing getenv lookup: the single copy lives in
+ * the support leaf header (see tst-getenv.h++). */
+#include "../../support/tst-getenv.h++"
 #include <gtest/gtest.h>
 
 #include <cassert>
@@ -316,7 +321,7 @@ static bool stochastic_pass(const unsigned start, const unsigned width, const un
 }
 
 static unsigned getenv_uint(const char *name, unsigned fallback) {
-  const char *value = getenv(name);
+  const char *value = mdbx_tst_getenv(name);
   if (!value || !*value)
     return fallback;
   char *end = NULL;
@@ -782,7 +787,7 @@ static int probe_ctl_ok(const char *request) {
  * process environment block), а CRT _putenv_s обновляет только CRT-таблицу —
  * они расходятся, поэтому используем Win32 API. */
 static void probe_activate(void) {
-  const char *value = getenv("MDBX_PROBES");
+  const char *value = mdbx_tst_getenv("MDBX_PROBES");
   if (!value || !*value || strcmp(value, "1") != 0) {
 #if defined(_WIN32)
     SetEnvironmentVariableA("MDBX_PROBES", "1");
