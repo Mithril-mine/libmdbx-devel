@@ -100,39 +100,6 @@
 #endif /* _MSC_VER */
 #endif /* _WIN32 */
 
-/* The setters pair with mdbx_tst_getenv() for the tests that manipulate the
- * environment (the selftest of the budgets scheme); wrapped for the same
- * CRT-deprecation reason. */
-static inline void mdbx_tst_setenv(const char *name, const char *value) {
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
-#if defined(_WIN32)
-  (value ? ::_putenv_s(name, value) : ::_putenv_s(name, ""));
-#else
-  ::setenv(name, value, 1 /* override */);
-#endif
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
-}
-
-static inline void mdbx_tst_unsetenv(const char *name) {
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
-#if defined(_WIN32)
-  ::_putenv_s(name, "");
-#else
-  ::unsetenv(name);
-#endif
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
-}
-
 /* The platform/configuration test-timeout factor, exported by the CMake test
  * registration into the MDBX_TEST_TIMEOUT_SCALE environment (see
  * mdbx_test_timeout_scale_factor() in cmake/utils.cmake and the same-named

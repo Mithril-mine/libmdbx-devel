@@ -16,11 +16,11 @@
 
 #include <cstdlib>
 
-/* The single copy of the CRT-deprecation-silencing getenv lookup: MSVC
- * (/W4 /WX) and clang-cl (-Werror) promote the CRT C4996 'getenv is unsafe'
- * deprecation to a hard error, so the lookup is wrapped once here and the
- * consumers include this leaf instead of carrying their own pragma
- * ladders. */
+/* The environment-helpers leaf: the single copy of the CRT-deprecation-
+ * silencing wrappers of getenv, setenv and unsetenv. MSVC (/W4 /WX) and
+ * clang-cl (-Werror) promote the CRT C4996 'getenv is unsafe' deprecation
+ * to a hard error, so the lookups are wrapped once here and the consumers
+ * include this leaf instead of carrying their own pragma ladders. */
 
 static inline const char *mdbx_tst_getenv(const char *name) {
 #if defined(_MSC_VER)
@@ -39,4 +39,34 @@ static inline const char *mdbx_tst_getenv(const char *name) {
 #pragma warning(pop)
 #endif
   return value;
+}
+
+static inline void mdbx_tst_setenv(const char *name, const char *value) {
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+#if defined(_WIN32)
+  (value ? ::_putenv_s(name, value) : ::_putenv_s(name, ""));
+#else
+  ::setenv(name, value, 1 /* override */);
+#endif
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+}
+
+static inline void mdbx_tst_unsetenv(const char *name) {
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+#if defined(_WIN32)
+  ::_putenv_s(name, "");
+#else
+  ::unsetenv(name);
+#endif
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 }

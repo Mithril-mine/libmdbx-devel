@@ -14,8 +14,12 @@
 
 /* The self-test of the per-operation logging owners (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`):
  * unit_log_file's failure latch and the truncate-once/append-per-process
- * semantics, and the engine-record routing and row shape of
- * unit_engine_logger. */
+ * semantics, the record-name derivation from the registration export (the
+ * fixed-input legs and the end-to-end default-construction wiring), and
+ * the engine-record routing and row shape of unit_engine_logger. The
+ * explicit-path constructions run through the record_path_token defined
+ * in this file - the only translation unit where the token type is
+ * complete. */
 
 #include "../../support/log-file.h++"
 #include "mdbx.h++"
@@ -26,6 +30,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/env-var-guard.h++"
 
 #include "../../support/engine-log-file.h++"
 
@@ -58,11 +63,20 @@ std::string read_all(const char *path) {
 
 } // namespace
 
+/* The token of the explicit-path constructors (record_path_token declared
+ * by tests/support/log-file.h++): defined here and nowhere else, at the
+ * global scope where it was declared - so the explicit-path constructors
+ * do not compile outside this translation unit, and the compiler enforces
+ * the record-naming rule (tests/AGENTS.md, "Per-operation logging goes to
+ * a file") - there is no textual record-owner lint; check-testing-api.py
+ * checks only the export. */
+struct record_path_token {};
+
 /* A path inside a non-existent directory: the first open fails and latches -
  * the owner reports "cannot open" once to stderr, the writes become no-ops,
  * operator bool() goes false, and no re-open is attempted. */
 TEST(log_file_selftest, open_failure_latches) {
-  unit_log_file record("log-file-selftest-nodir/x.log");
+  unit_log_file record("log-file-selftest-nodir/x.log", {});
   record.line("must not be written");
   EXPECT_FALSE(static_cast<bool>(record));
 }
@@ -77,7 +91,7 @@ TEST(log_file_selftest, write_failure_latches) {
   } else {
     fclose(probe);
   }
-  unit_log_file record("/dev/full");
+  unit_log_file record("/dev/full", {});
   /* a short row stays in the 1 MB buffer: the owner is intact so far */
   record.line("a short row");
   EXPECT_TRUE(static_cast<bool>(record));
@@ -106,12 +120,12 @@ TEST(log_file_selftest, truncate_once_append_within_process) {
     fclose(file);
   }
   {
-    unit_log_file first(path.c_str());
+    unit_log_file first(path.c_str(), {});
     ASSERT_TRUE(static_cast<bool>(first));
     first.line("the first writer's row");
     first.flush();
     {
-      unit_log_file second(path.c_str());
+      unit_log_file second(path.c_str(), {});
       second.line("the second writer's row");
       second.flush();
     }
@@ -157,6 +171,37 @@ TEST(log_file_selftest, derive_record_name_legs_and_ci_export) {
   }
 }
 
+/* The end-to-end pin of the default-construction naming: the registration
+ * export is set in-process to a unique name, a default-constructed owner
+ * writes a row, and the file named by the export holds it - the WIRING
+ * (the default constructor -> derive_record_name() from
+ * MDBX_TST_UNIT_NAME -> open) that the fixed-input pins above do not
+ * reach. The saved export is restored on every exit path: the neighbor
+ * pins of this suite read the variable as the registration left it. */
+TEST(log_file_selftest, default_ctor_names_by_registration_end_to_end) {
+  const std::string name =
+      "log-file-selftest-e2e-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+  const std::string path = name + ".log";
+  /* every exit path removes the record (tests/AGENTS.md,
+   * `@anchor:tests-agents-md-hygiene`) */
+  file_remover e2e_remover(path.c_str());
+  /* the export is restored on every exit path - a failed ASSERT_* inside
+   * the window must not leak the variable into the neighbor pins (the
+   * tests/AGENTS.md support list, `@anchor:tests-agents-md-layout`,
+   * names the guard) */
+  const env_var_guard export_guard(unit_log_file::kUnitNameEnv);
+  mdbx_tst_setenv(unit_log_file::kUnitNameEnv, name.c_str());
+  {
+    unit_log_file record;
+    record.line("the end-to-end default-construction row");
+    record.flush();
+    EXPECT_TRUE(static_cast<bool>(record));
+  }
+  const std::string text = read_all(path.c_str());
+  EXPECT_NE(text.find("the end-to-end default-construction row"), std::string::npos)
+      << "the default owner must open the file named by the registration export";
+}
+
 /* The engine logger routes the engine's records into the file, one row per
  * record: the row begins with the function prefix and carries the message.
  * The "in-core database" NOTICE of a tmpfs-hosted database is deterministic
@@ -179,7 +224,7 @@ TEST(log_file_selftest, engine_logger_routing) {
   }
   file_remover engine_log_remover("log-file-selftest-engine.log");
   {
-    unit_engine_logger engine_record("log-file-selftest-engine.log");
+    unit_engine_logger engine_record("log-file-selftest-engine.log", {});
     ASSERT_TRUE(static_cast<bool>(engine_record));
     mdbx::env_managed env(path, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters());
     engine_record.flush();

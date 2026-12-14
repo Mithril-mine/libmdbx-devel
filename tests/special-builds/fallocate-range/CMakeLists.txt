@@ -35,6 +35,6 @@ add_executable(t_fallocate-copy-gh0320 issue_gh0320.c)
 target_include_directories(t_fallocate-copy-gh0320 PRIVATE ${LIBMDBX_SOURCE_DIR})
 target_link_libraries(t_fallocate-copy-gh0320 PRIVATE mdbx-static)
 add_test(NAME fallocate-copy-gh0320 COMMAND t_fallocate-copy-gh0320)
-# APPEND, never a replacement: the record-owner lint flags any non-APPEND
-# ENVIRONMENT set in tests/**/CMakeLists.txt
+# APPEND, never a replacement: the unit-name export check flags any
+# non-APPEND ENVIRONMENT set in tests/**/CMakeLists.txt
 set_property(TEST fallocate-copy-gh0320 APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
