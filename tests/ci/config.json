@@ -2159,8 +2159,12 @@
       ],
       "ctest": null,
       "build_only": true,
-      "note": "ci-android ndk=r26d abi=armeabi-v7a with NEON Release; build-only (no emulator)",
-      "ndk": "r26d"
+      "note": "ci-android ndk=r26d abi=armeabi-v7a with NEON Release; build-only (no emulator) (NEON via env CFLAGS/CXXFLAGS=-mfpu=neon)",
+      "ndk": "r26d",
+      "env": {
+        "CFLAGS": "-mfpu=neon",
+        "CXXFLAGS": "-mfpu=neon"
+      }
     },
     {
       "id": "android-r26d-x86-64-release",
@@ -2211,8 +2215,12 @@
       ],
       "ctest": null,
       "build_only": true,
-      "note": "ci-android ndk=r27d abi=armeabi-v7a with NEON Debug; build-only (no emulator)",
-      "ndk": "r27d"
+      "note": "ci-android ndk=r27d abi=armeabi-v7a with NEON Debug; build-only (no emulator) (NEON via env CFLAGS/CXXFLAGS=-mfpu=neon)",
+      "ndk": "r27d",
+      "env": {
+        "CFLAGS": "-mfpu=neon",
+        "CXXFLAGS": "-mfpu=neon"
+      }
     },
     {
       "id": "android-r27d-armeabi-v7a-with-neon-release",
@@ -2224,8 +2232,12 @@
       ],
       "ctest": null,
       "build_only": true,
-      "note": "ci-android ndk=r27d abi=armeabi-v7a with NEON Release; build-only (no emulator)",
-      "ndk": "r27d"
+      "note": "ci-android ndk=r27d abi=armeabi-v7a with NEON Release; build-only (no emulator) (NEON via env CFLAGS/CXXFLAGS=-mfpu=neon)",
+      "ndk": "r27d",
+      "env": {
+        "CFLAGS": "-mfpu=neon",
+        "CXXFLAGS": "-mfpu=neon"
+      }
     },
     {
       "id": "android-r27d-x86-64-debug",
@@ -2289,8 +2301,12 @@
       ],
       "ctest": null,
       "build_only": true,
-      "note": "ci-android ndk=r29 abi=armeabi-v7a with NEON Debug; build-only (no emulator)",
-      "ndk": "r29"
+      "note": "ci-android ndk=r29 abi=armeabi-v7a with NEON Debug; build-only (no emulator) (NEON via env CFLAGS/CXXFLAGS=-mfpu=neon)",
+      "ndk": "r29",
+      "env": {
+        "CFLAGS": "-mfpu=neon",
+        "CXXFLAGS": "-mfpu=neon"
+      }
     },
     {
       "id": "android-r29-armeabi-v7a-with-neon-release",
@@ -2302,8 +2318,12 @@
       ],
       "ctest": null,
       "build_only": true,
-      "note": "ci-android ndk=r29 abi=armeabi-v7a with NEON Release; build-only (no emulator)",
-      "ndk": "r29"
+      "note": "ci-android ndk=r29 abi=armeabi-v7a with NEON Release; build-only (no emulator) (NEON via env CFLAGS/CXXFLAGS=-mfpu=neon)",
+      "ndk": "r29",
+      "env": {
+        "CFLAGS": "-mfpu=neon",
+        "CXXFLAGS": "-mfpu=neon"
+      }
     },
     {
       "id": "android-r29-x86-64-debug",
