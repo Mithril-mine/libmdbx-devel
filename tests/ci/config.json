@@ -988,9 +988,9 @@
       "id": "win-mingw-32-debug-shared-on-mscrt-off",
       "runs-on": "windows-latest",
       "env": {
-        "CC": "x86_64-w64-mingw32-gcc",
-        "CXX": "x86_64-w64-mingw32-g++",
-        "PATH": "/c/mingw64/bin:/c/programdata/mingw64/mingw64/bin"
+        "CC": "C:/msys64/mingw32/bin/gcc.exe",
+        "CXX": "C:/msys64/mingw32/bin/g++.exe",
+        "PATH": "/c/msys64/mingw32/bin"
       },
       "cmake": [
         "-G|MinGW Makefiles",
@@ -1004,8 +1004,16 @@
         "-DMDBX_BUILD_CXX:BOOL=OFF"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Debug dll=ON without-msvc-crt=ON bitness=32; the win-nightly profile (-m32 via CMAKE_C/CXX_FLAGS)",
-      "build_parallel": 4
+      "note": "ci-windows-mingw Debug dll=ON without-msvc-crt=ON bitness=32; the win-nightly profile (-m32 via CMAKE_C/CXX_FLAGS); the i686 toolchain via the MSYS2 step and the compile/link fixes (the ior width, the x86 safe-SEH config) are in the PR commits; the RUNTIME layer is tracked in issue https://github.com/Mithril-mine/libmdbx-devel/issues/944 - the cells stay red on its ctest failures (the ior gather write, error 998, per the issue); the first green nightly pass is the final proof; expected_sec awaiting the first green run",
+      "build_parallel": 4,
+      "install": [
+        [
+          "C:\\msys64\\usr\\bin\\pacman.exe",
+          "-S",
+          "--noconfirm",
+          "mingw-w64-i686-toolchain"
+        ]
+      ]
     },
     {
       "id": "win-mingw-64-release-shared-on-mscrt-on",
@@ -1032,9 +1040,9 @@
       "id": "win-mingw-32-release-shared-on-mscrt-on",
       "runs-on": "windows-latest",
       "env": {
-        "CC": "x86_64-w64-mingw32-gcc",
-        "CXX": "x86_64-w64-mingw32-g++",
-        "PATH": "/c/mingw64/bin:/c/programdata/mingw64/mingw64/bin"
+        "CC": "C:/msys64/mingw32/bin/gcc.exe",
+        "CXX": "C:/msys64/mingw32/bin/g++.exe",
+        "PATH": "/c/msys64/mingw32/bin"
       },
       "cmake": [
         "-G|MinGW Makefiles",
@@ -1048,8 +1056,16 @@
         "-DMDBX_BUILD_CXX:BOOL=ON"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Release dll=ON without-msvc-crt=OFF bitness=32; the win-nightly profile (-m32 via CMAKE_C/CXX_FLAGS)",
-      "build_parallel": 4
+      "note": "ci-windows-mingw Release dll=ON without-msvc-crt=OFF bitness=32; the win-nightly profile (-m32 via CMAKE_C/CXX_FLAGS); the i686 toolchain via the MSYS2 step and the compile/link fixes (the ior width, the x86 safe-SEH config) are in the PR commits; the RUNTIME layer is tracked in issue https://github.com/Mithril-mine/libmdbx-devel/issues/944 - the cells stay red on its ctest failures (the ior gather write, error 998, per the issue); the first green nightly pass is the final proof; expected_sec awaiting the first green run",
+      "build_parallel": 4,
+      "install": [
+        [
+          "C:\\msys64\\usr\\bin\\pacman.exe",
+          "-S",
+          "--noconfirm",
+          "mingw-w64-i686-toolchain"
+        ]
+      ]
     },
     {
       "id": "win-mingw-64-release-shared-off-mscrt-on",
@@ -1077,9 +1093,9 @@
       "id": "win-mingw-32-release-shared-off-mscrt-on",
       "runs-on": "windows-latest",
       "env": {
-        "CC": "x86_64-w64-mingw32-gcc",
-        "CXX": "x86_64-w64-mingw32-g++",
-        "PATH": "/c/mingw64/bin:/c/programdata/mingw64/mingw64/bin"
+        "CC": "C:/msys64/mingw32/bin/gcc.exe",
+        "CXX": "C:/msys64/mingw32/bin/g++.exe",
+        "PATH": "/c/msys64/mingw32/bin"
       },
       "cmake": [
         "-G|MinGW Makefiles",
@@ -1093,8 +1109,16 @@
         "-DMDBX_BUILD_CXX:BOOL=ON"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Release dll=OFF without-msvc-crt=OFF bitness=32 (-m32 via CMAKE_C/CXX_FLAGS); the win-nightly profile",
-      "build_parallel": 4
+      "note": "ci-windows-mingw Release dll=OFF without-msvc-crt=OFF bitness=32 (-m32 via CMAKE_C/CXX_FLAGS); the win-nightly profile; the i686 toolchain via the MSYS2 step and the compile/link fixes (the ior width, the x86 safe-SEH config) are in the PR commits; the RUNTIME layer is tracked in issue https://github.com/Mithril-mine/libmdbx-devel/issues/944 - the cells stay red on its ctest failures (the ior gather write, error 998, per the issue); the first green nightly pass is the final proof; expected_sec awaiting the first green run",
+      "build_parallel": 4,
+      "install": [
+        [
+          "C:\\msys64\\usr\\bin\\pacman.exe",
+          "-S",
+          "--noconfirm",
+          "mingw-w64-i686-toolchain"
+        ]
+      ]
     },
     {
       "id": "win-cxx-v142-win2022-win32-debug-std11",

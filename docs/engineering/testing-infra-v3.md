@@ -13,7 +13,9 @@
 - **Registry** — `tests/ci/config.json`, single source of truth: 171 build/test cells
   (`id`, `runs-on`, `cmake` args incl. the `flag|value` pair form, `ctest`
   regex/exclude/runtime, `env`, optional `coverage`/`build_only`/`ndk`/`emulator`/
-  `expected_sec`/`build_parallel`), profiles, and `common_prefixes` (12 entries).
+  `expected_sec`/`build_parallel`/`install` — a list of argv lists run through
+  run-cell.py before the cmake section, rc 1 on failure), profiles, and
+  `common_prefixes` (12 entries).
   All MDBX build options are explicit `cmake` args — an `MDBX_*` env key is
   forbidden by the structure check (CMake never reads env; the runner is cmake-based).
   Every test-running cell carries an explicit `MDBX_CHECKING > 0` (the checked tier:
