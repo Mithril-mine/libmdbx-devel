@@ -417,6 +417,13 @@ cell's.
   scenarios in pages and let the element size (not the element count)
   absorb the page-size difference (see `issue_gh0319.c++`), so a
   16 KiB-page CI cell runs as fast as a 4 KiB one.
+- A pipe is accounted full by whole kernel page buffers, not bytes
+  (observed on Linux): draining only the written bytes leaves the tail
+  page occupied and the pipe full, so a small blocking `write()` into it
+  never completes — drain in multiples of the page size from
+  `sysconf(_SC_PAGESIZE)` to free a whole page of room (see
+  `support-eintr-selftest`, whose write leg asserts the pipe holds at
+  least a page).
 - Build and test on at least Linux and Windows (the root rule of
   [AGENTS.md](../AGENTS.md), "Build & CI hygiene"); on Windows mind the
   narrow-vs-wide literals (`MDBX_LOCK_SUFFIX` and friends are wide in unicode
