@@ -126,11 +126,11 @@ def check_structure(cfg, errors):
         install = c.get("install")
         if install is not None and (
                 not isinstance(install, list)
-                or not all(isinstance(cmd, list) for cmd in install)
+                or not all(isinstance(cmd, list) and cmd for cmd in install)
                 or not all(isinstance(a, str) and a.strip()
                            for cmd in install for a in cmd)):
             errors.append(f"cell {c['id']}: 'install' must be a list "
-                          f"of argv lists of non-empty strings")
+                          f"of non-empty argv lists of non-empty strings")
         # MDBX_* build options must be explicit cmake[] args: the runner is
         # cmake-based and never reads env (CMake does not consume arbitrary
         # env vars; the legacy GNUmakefile CMAKE_OPT bridge is out of the v3

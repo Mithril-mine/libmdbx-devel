@@ -88,8 +88,11 @@ remains only as the SourceCraft cube runner.
   `ctest` (`regex`/`exclude`/null), `build_only` (Android), `ndk` (Android NDK version, consumed
   by `setup-ndk` in ci-run.yml), `emulator` (B5 pilot: `{api-level, arch}` — the cell is built
   and its tests are replayed on a booted Android emulator via adb instead of ctest), `note`,
-  `install` (a list of argv lists run through run-cell.py before the cmake section, rc 1 on
-  failure).
+  `install` (a list of argv lists run through run-cell.py before the cmake
+  section, in the cell's env — the registry `PATH` entry prepended to the
+  inherited runner PATH — cwd the repo root, no shell, no `${VAR}` expansion, rc 1 on
+  any failure incl. an exec failure, no timeout of its own: the job cap bounds it; a
+  local run-cell.py run executes the install locally too).
   The historical ARM64 Windows
   `ctest.exclude=smoke_sp_` quarantine was removed in 2026-10 after the smoke-framework
   fixes. Generator pinning: a cell that passes `-G`/`-A`/`-T`
@@ -130,7 +133,8 @@ remains only as the SourceCraft cube runner.
 - **Runner** — `.github/workflows/ci-run.yml` (`workflow_call`): checkout ref (fetch-depth 0 +
   tags), optional `setup-ndk` (Android `ndk` field) with NDK_PATH/ANDROID_NDK_HOME export,
   toolchain env (a registry `PATH` entry is prepended to the runner PATH in-process by
-  `run-cell.py`), configure+build (with `--config` for multi-config generators; Ninja only when the cell does
+  `run-cell.py`), the per-cell `install` argv lists (before cmake; rc 1 on any failure
+  incl. an exec failure), configure+build (with `--config` for multi-config generators; Ninja only when the cell does
   not pin `-G`/`-A`/`-T`), ctest per-cell regex/exclude and `-C` config (skipped for
   `build_only`), artifacts on failure. Emulator cells (`emulator` field) run the whole build +
   test replay after the emulator boot step (`tests/ci/android-emulator-boot.sh`: two bounded
