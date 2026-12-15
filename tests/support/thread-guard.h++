@@ -13,7 +13,7 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
 /// The threads of a test's choreography: the RAII owner that joins them.
-/// Include it from the units that start a thread of their own:
+/// Include it from the units that start a thread of their own. Two shapes:
 ///
 ///     std::atomic<bool> release{false};
 ///     std::thread worker(...);
@@ -26,11 +26,21 @@
 /// the threads' final state itself calls release_and_join() explicitly, which
 /// the destructor repeats as a no-op; the state observed after the join is
 /// final.
+///
+/// The joiner owns a thread that no flag can release - it sits in a blocking
+/// call and ends when that call returns, the call's own budget being the
+/// bound (a budgeted child wait, a bounded queue pop). The owner's only duty
+/// is the same: a fatal assertion leaves no joinable thread behind. The test
+/// that reads the thread's final state calls join_now() explicitly.
+///
+///     mdbx_tst::thread_joiner joiner([&] { child_rc = tool_runner::run(args); });
+///     joiner.join_now();
 
 #pragma once
 
 #include <atomic>
 #include <thread>
+#include <utility>
 
 namespace mdbx_tst {
 
@@ -59,6 +69,30 @@ public:
         threads_[i].join();
   }
   ~thread_releaser() { release_and_join(); }
+};
+
+/// \brief Joins a thread that ends by itself, on every exit path of the
+///   scope: the flag-free counterpart of thread_releaser for a thread that
+///   sits in a blocking call no flag can interrupt - the bound is the call's
+///   own budget (e.g. the budgeted child wait of tool_runner::run()), and it
+///   is the caller's duty to keep that bound finite, for the destructor's
+///   join waits as long as the call does.
+class thread_joiner {
+  std::thread thread_;
+
+public:
+  template <typename callable> explicit thread_joiner(callable &&body) : thread_(std::forward<callable>(body)) {}
+  thread_joiner(const thread_joiner &) = delete;
+  thread_joiner &operator=(const thread_joiner &) = delete;
+  /// \brief Joins right away: the state the test reads afterwards is final,
+  ///   not whatever the thread reached by the moment of the read. The
+  ///   destructor calls it unconditionally, so a test that skips the explicit
+  ///   call is covered all the same.
+  void join_now() {
+    if (thread_.joinable())
+      thread_.join();
+  }
+  ~thread_joiner() { join_now(); }
 };
 
 } // namespace mdbx_tst

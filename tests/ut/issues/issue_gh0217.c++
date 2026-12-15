@@ -16,6 +16,8 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/log-file.h++"
+#include "../../support/thread-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 #include "tool_runner.h"
@@ -52,11 +54,65 @@ namespace {
 
 const char *const kTestPathFp = "issue217-foreign.mdbx";
 
-void env_remove(const char *path) {
-  try {
-    mdbx::env::remove(mdbx::path(path));
-  } catch (const mdbx::error &) {
-    /* not required to exist beforehand */
+/* The unit's internal budgets in native seconds (tests/AGENTS.md, "Test
+ * timeouts", the in-test budgets bullet: every one of them goes through
+ * mdbx_tst_scaled_wait_seconds() at the use site). Their sum, with the child
+ * spawn and gtest startup spent on top, must stay under the manifest entry
+ * (shrink-throttle-scope-gh0217=60 of tests/test-timeouts.cmake):
+ * 20 (slot wait) + 25 (child lifetime bound of tool_runner::run()) +
+ * 5 (post-foreign shrink convergence) + 1 (the bounded release-file removal)
+ * = 51. The child's watchdog (23) stays below the child lifetime bound, so a
+ * released child always leaves by its own exit, never by the parent's
+ * budget. */
+constexpr unsigned kSlotWaitSeconds = 20;
+constexpr unsigned kChildRunSeconds = 25;
+constexpr unsigned kShrinkWaitSeconds = 5;
+constexpr unsigned kReleaseRemoveSeconds = 1;
+constexpr unsigned kChildWatchdogSeconds = 23;
+
+/* The whole file's bytes - the same locally-owned helper the tool-output
+ * units carry (issue_gh0485_stat_readers_lckless.c++, issue_gh0875.c++). */
+std::string slurp(const char *path) {
+  std::string out;
+  FILE *f = fopen(path, "rb");
+  if (!f)
+    return out;
+  char chunk[512];
+  size_t n;
+  while ((n = fread(chunk, 1, sizeof(chunk), f)) > 0)
+    out.append(chunk, n);
+  fclose(f);
+  return out;
+}
+
+/* The path of the child's captured output: the unit's record-name derivation
+ * (MDBX_TST_UNIT_NAME plus a suffix, tests/support/log-file.h++, with the
+ * executable's own name outside ctest) with `-child` in place of the `.log`
+ * one - the file lands in the unit's working directory, the build tree's
+ * tests/ut/issues/, where the cell-failure artifact collects every *.log of
+ * the tests tree. */
+std::string child_log_path() {
+  std::string base =
+      unit_log_file::derive_record_name(mdbx_tst_getenv(unit_log_file::kUnitNameEnv), ::testing::internal::GetArgvs());
+  if (base.size() > 4 && base.compare(base.size() - 4, 4, ".log") == 0)
+    base.resize(base.size() - 4);
+  return base + "-child.log";
+}
+
+/* The bounded removal: on Windows the child's polling fopen() holds the
+ * release-file open up to a scheduling instant, and a sharing violation makes
+ * std::remove() fail transiently - retry until the scaled budget elapses
+ * instead of ignoring the result. False means the file stayed, and the child
+ * cannot see the release signal: it will run to its watchdog. */
+bool remove_file_bounded(const std::string &path, unsigned native_seconds) {
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(native_seconds));
+  for (;;) {
+    if (std::remove(path.c_str()) == 0)
+      return true;
+    if (std::chrono::steady_clock::now() >= deadline)
+      return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
 }
 
@@ -171,7 +227,7 @@ bool wait_foreign_reader_slot(MDBX_env *env, mdbx_pid_t my_pid, int budget_ms) {
 
 /* Child mode: open the foreign path read-only and hold a read transaction,
  * refreshing it occasionally, until the parent DELETES the release-file
- * `<db-path>.gh217-release` (or a 30 s watchdog fires). A fixed lifespan is
+ * `<db-path>.gh217-release` (or the watchdog fires). A fixed lifespan is
  * NOT enough: on a loaded CI runner the parent may take seconds to observe
  * the child's reader slot and perform its shrink-warranted commit, and a
  * child that exits early lets the foreign pid vanish from the reader table —
@@ -193,11 +249,17 @@ int foreign_reader_child() {
     mdbx_env_close(env);
     return 2;
   }
-  /* Watchdog: generous enough for the slowest parent (its slot wait is up to
-   * 30 s plus the deferred-shrink commit); the release-file removal normally
-   * comes first, right after the parent checked the deferred shrink. */
+  /* Watchdog: 23 scaled seconds - 3 above the parent's slot wait
+   * (kSlotWaitSeconds), so a parent that consumed its whole slot wait still
+   * finds the child alive for the deferred-shrink commit and the bounded
+   * release-file removal that follow it; 2 below the child lifetime bound of
+   * tool_runner::run() (kChildRunSeconds), so the parent's wait always ends
+   * by the child's own exit, never by the budget. The release-file removal
+   * normally comes first, right after the parent checked the deferred
+   * shrink. */
+  const unsigned watchdog_ms = 1000u * mdbx_tst_scaled_wait_seconds(kChildWatchdogSeconds);
   unsigned waited = 0;
-  while (waited < 30000) {
+  while (waited < watchdog_ms) {
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     waited += 20;
     FILE *f = std::fopen(release_file.c_str(), "r");
@@ -217,21 +279,126 @@ int foreign_reader_child() {
   return 0;
 }
 
+/* Removes the unit's auxiliary files - the release-file marker and the
+ * child's captured output log - when the TEST scope that owns them is
+ * destroyed, fatal assertions included; a timeout kill runs no destructors
+ * and leaves the log in the cell-failure artifact on purpose (the artifact
+ * collects every *.log of the tests tree). Neither file is a database file,
+ * so this is not env_files_guard's contract (mdbx_env_delete, teardown
+ * failure reporting): on Windows the child's polling fopen() holds the
+ * release-file open up to a scheduling instant and its std::remove() fails
+ * transiently - a teardown reporting that would be a spurious red. A
+ * namespace-level class with an explicit constructor, brace-initialized at
+ * the use site: the previous local aggregate initialized by the
+ * parenthesized braced-list form (`guard({a, b})`) is rejected by MSVC arm64
+ * (C2665) while GCC, Clang and the MSVC x86/x64 legs accept it - a
+ * constructed class is brace-initialized only. */
+class auxiliary_files_guard {
+  const std::string release_file;
+  const std::string child_log;
+
+public:
+  auxiliary_files_guard(const std::string &release, const std::string &log) : release_file(release), child_log(log) {}
+  auxiliary_files_guard(const auxiliary_files_guard &) = delete;
+  auxiliary_files_guard &operator=(const auxiliary_files_guard &) = delete;
+  ~auxiliary_files_guard() {
+    std::remove(release_file.c_str());
+    std::remove(child_log.c_str());
+  }
+};
+
+/* The child's command line: the unit re-runs itself as the foreign reader
+ * child, filtered to this very TEST. */
+std::vector<std::string> child_command_line() {
+  std::string child = tool_runner::executable_dir();
+  child += '/';
+  child += "t_shrink-throttle-scope-gh0217";
+#ifdef _WIN32
+  child += ".exe";
+#endif
+  const std::string filter = "--gtest_filter=shrink_throttle_scope_gh0217.foreign_read_process_skips_shrink";
+  return {child, filter, "--gtest_brief=1"};
+}
+
+/* Create the release-file marker BEFORE the child is spawned. Release-file
+ * handshake: the child holds the reader while this file EXISTS; the parent
+ * removes it after the deferred-shrink check. An inherited environment
+ * variable is not usable as the signal: a Windows child gets a COPY of the
+ * parent's environment at CreateProcess time and never sees later changes. */
+void create_release_file(const std::string &release_file) {
+  FILE *f = std::fopen(release_file.c_str(), "w");
+  ASSERT_NE(f, nullptr) << "cannot create the release-file " << release_file;
+  std::fclose(f);
+}
+
+/* The child mode rides to the child by inheritance (a Windows child gets a
+ * COPY of the parent's environment at CreateProcess time), so the flag is
+ * set before the spawn and cleared after the child is joined - a later
+ * change would never reach it. */
+void set_child_mode(bool enabled) {
+#ifdef _WIN32
+  _putenv(enabled ? "MDBX_TEST_GH217_CHILD=1" : "MDBX_TEST_GH217_CHILD=");
+#else
+  if (enabled)
+    setenv("MDBX_TEST_GH217_CHILD", "1", 1);
+  else
+    unsetenv("MDBX_TEST_GH217_CHILD");
+#endif
+}
+
+/* The budgeted child run: tool_runner::run() blocks until the child exits or
+ * its kChildRunSeconds budget expires (-2 for the budget kill), so the TEST
+ * calls it on a background thread owned by mdbx_tst::thread_joiner. */
+int run_foreign_reader_child(const std::vector<std::string> &args, const std::string &child_log) {
+  return tool_runner::run(args, nullptr, child_log.c_str(), child_log.c_str(),
+                          (int)mdbx_tst_scaled_wait_seconds(kChildRunSeconds));
+}
+
+/* The parent's shrink-warranted commit while the foreign reader is alive
+ * must be deferred: the file must NOT shrink. The child is still holding the
+ * reader here: it exits only after the caller removes the release-file. */
+void check_shrink_deferred(MDBX_env *env, MDBX_dbi dbi, uint64_t grown) {
+  ASSERT_TRUE(commit_put(env, dbi, "while-foreign"));
+  EXPECT_GE(dxb_fsize(env), grown) << "a shrink must be deferred while a foreign process keeps the file mapped";
+}
+
+/* The observability pin: on a normal run the child reached gtest's own
+ * summary and the file carries it - an empty file means the child never
+ * really started, or its output plumbing broke, the state that made the
+ * issue's hang undiagnosable. */
+void check_child_result(int child_rc, const std::string &child_log) {
+  const std::string child_out = slurp(child_log.c_str());
+  EXPECT_FALSE(child_out.empty()) << "the foreign reader child wrote nothing into " << child_log;
+  EXPECT_EQ(0, child_rc) << "foreign reader child must exit cleanly (rc=" << child_rc
+                         << ", -2 means killed by the child lifetime budget); its output:\n"
+                         << (child_out.empty() ? std::string("<empty>") : child_out);
+}
+
+/* After the foreign reader is gone, a subsequent shrink-warranted commit
+ * must shrink the file (the throttle, if any, is ineffective now). */
+void check_shrink_converged(MDBX_env *env, MDBX_dbi dbi, uint64_t grown) {
+  ASSERT_TRUE(commit_put(env, dbi, "after-foreign"));
+  EXPECT_TRUE(wait_shrunk(env, grown, 1000 * mdbx_tst_scaled_wait_seconds(kShrinkWaitSeconds)))
+      << "the shrink must converge once the foreign process is gone";
+}
+
 } // namespace
 
 TEST(shrink_throttle_scope_gh0217, foreign_read_process_skips_shrink) {
   MDBX_TST_TIMEOUT_SKIP();
-  /* NOTE: no env_files_guard here on purpose. This TEST body re-runs itself
-   * as the foreign reader child (via MDBX_TEST_GH217_CHILD), and on Windows
-   * a guard deleting a still-open/mapped database (left locked by a previous
-   * crashed run in the same cell) turns the cleanup failure into a test
-   * failure. The explicit env_remove()/mdbx_env_delete() calls below are the
-   * cleanup (the spawn/child mechanics make RAII ownership ambiguous). */
   if (std::getenv("MDBX_TEST_GH217_CHILD")) {
     ASSERT_EQ(0, foreign_reader_child());
     return;
   }
-  env_remove(kTestPathFp);
+  /* The guards live after the child-mode check above: this TEST body re-runs
+   * itself as the foreign reader child (via MDBX_TEST_GH217_CHILD), and the
+   * child owns its own cleanup (tests/AGENTS.md, "Test hygiene & cleanup",
+   * the re-run caveat). The database guard deletes on every exit path, and
+   * its constructor clears the leftovers of a run killed by its timeout - a
+   * kill runs no destructors, so in-process cleanup cannot cover it (the
+   * leftovers that failed the hygiene scan behind
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/929). */
+  const env_files_guard db_guard({kTestPathFp});
   MDBX_dbi dbi = 0;
   MDBX_env *env = open_with_shrink_warranted(kTestPathFp, 0, &dbi);
   ASSERT_NE(nullptr, env);
@@ -242,36 +409,31 @@ TEST(shrink_throttle_scope_gh0217, foreign_read_process_skips_shrink) {
   /* Spawn a foreign reader: an independent process opening the same database
    * read-only and holding a read transaction (so its pid occupies a shared
    * reader-table slot). */
-  std::string child = tool_runner::executable_dir();
-  child += '/';
-  child += "t_shrink-throttle-scope-gh0217";
-#ifdef _WIN32
-  child += ".exe";
-#endif
-  std::string filter = "--gtest_filter=shrink_throttle_scope_gh0217.foreign_read_process_skips_shrink";
-  /* Release-file handshake: the child holds the reader while this file
-   * EXISTS; the parent removes it after the deferred-shrink check. An
-   * inherited environment variable is not usable as the signal: a Windows
-   * child gets a COPY of the parent's environment at CreateProcess time and
-   * never sees later changes. */
+  const std::vector<std::string> args = child_command_line();
   const std::string release_file = std::string(kTestPathFp) + ".gh217-release";
-  { /* create the release-file BEFORE spawning the child */
-    FILE *f = std::fopen(release_file.c_str(), "w");
-    ASSERT_NE(f, nullptr) << "cannot create the release-file " << release_file;
-    std::fclose(f);
-  }
-  std::string child_env = "MDBX_TEST_GH217_CHILD=1";
-#ifdef _WIN32
-  _putenv(child_env.c_str());
-#else
-  setenv("MDBX_TEST_GH217_CHILD", "1", 1);
-#endif
-  const std::vector<std::string> args = {child, filter, "--gtest_brief=1"};
+  /* The child's own stdout/stderr go to a file next to the unit's record (the
+   * same name derivation, a `-child` suffix): the child prints its gtest
+   * preamble and verdict there, and whatever it flushed survives a hard kill
+   * - ctest's TerminateProcess drops the rest, so without the file a hung
+   * child stays undiagnosable (the kill behind
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/929 printed nothing
+   * but this parent's [ RUN ] line). The file is a log, not a database: the
+   * hygiene scan does not flag it, the cell-failure artifact collects every
+   * *.log of the tests tree, and the auxiliary guard removes it on the paths
+   * that complete - together with the release-file marker, whose leftovers
+   * would otherwise lie about a live reader. */
+  const std::string child_log = child_log_path();
+  ASSERT_NO_FATAL_FAILURE(create_release_file(release_file));
+  const auxiliary_files_guard auxiliary_guard{release_file, child_log};
+  set_child_mode(true);
 
   /* tool_runner::run() blocks until the child exits, so run it in a background
-   * thread while the parent performs its commit with the foreign reader alive. */
+   * thread while the parent performs its commit with the foreign reader alive.
+   * The thread is not commanded by a release flag - it ends when the child
+   * does, within run()'s budget - so the join-only owner fits, and a fatal
+   * assertion leaves no joinable std::thread behind (that is std::terminate). */
   int child_rc = -1;
-  std::thread child_thread([&]() { child_rc = tool_runner::run(args); });
+  mdbx_tst::thread_joiner child_thread([&] { child_rc = run_foreign_reader_child(args, child_log); });
 
   /* Wait until the child actually registers its reader slot in the shared
    * reader table. A fixed sleep is not enough: on loaded CI runners the
@@ -279,36 +441,30 @@ TEST(shrink_throttle_scope_gh0217, foreign_read_process_skips_shrink) {
    * 400 ms, and then the shrink-warranted commit below runs with NO foreign
    * reader registered — the shrink succeeds and the test fails spuriously. */
   const mdbx_pid_t my_pid = GetCurrentProcessId();
-  ASSERT_TRUE(wait_foreign_reader_slot(env, my_pid, 30000))
-      << "the foreign reader did not register its slot in time (child startup is too slow or it died)";
+  ASSERT_TRUE(wait_foreign_reader_slot(env, my_pid, 1000 * mdbx_tst_scaled_wait_seconds(kSlotWaitSeconds)))
+      << "the foreign reader did not register its slot in time (child startup is too slow or it died); "
+         "the child's own output file "
+      << child_log << " carries whatever it managed to flush";
 
-  /* The parent's shrink-warranted commit while the foreign reader is alive
-   * must be deferred: the file must NOT shrink. The child is still holding
-   * the reader here: it exits only after the parent removes the release-file
-   * (below). */
-  ASSERT_TRUE(commit_put(env, dbi, "while-foreign"));
-  EXPECT_GE(dxb_fsize(env), grown) << "a shrink must be deferred while a foreign process keeps the file mapped";
+  ASSERT_NO_FATAL_FAILURE(check_shrink_deferred(env, dbi, grown));
 
-  /* The deferred-shrink check is done: tell the child to release the file. */
-  std::remove(release_file.c_str());
+  /* The deferred-shrink check is done: tell the child to release the file.
+   * The removal retries within its own budget: on Windows the child's polling
+   * fopen() holds the file open up to a scheduling instant, a sharing
+   * violation makes the removal fail transiently, and an unnoticed failure
+   * would ride the child's watchdog to its full span instead of the 20 ms
+   * handshake. */
+  ASSERT_TRUE(remove_file_bounded(release_file, kReleaseRemoveSeconds))
+      << "cannot remove the release-file " << release_file << " - the child cannot see the release signal";
 
   /* Wait for the child to finish (it stops its reader and exits). */
-  child_thread.join();
-  EXPECT_EQ(0, child_rc) << "foreign reader child must exit cleanly";
+  child_thread.join_now();
+  check_child_result(child_rc, child_log);
+  set_child_mode(false);
 
-#ifdef _WIN32
-  _putenv("MDBX_TEST_GH217_CHILD=");
-#else
-  unsetenv("MDBX_TEST_GH217_CHILD");
-#endif
-
-  /* After the foreign reader is gone, a subsequent shrink-warranted commit
-   * must shrink the file (the throttle, if any, is ineffective now). */
-  ASSERT_TRUE(commit_put(env, dbi, "after-foreign"));
-  EXPECT_TRUE(wait_shrunk(env, grown, 5000)) << "the shrink must converge once the foreign process is gone";
+  ASSERT_NO_FATAL_FAILURE(check_shrink_converged(env, dbi, grown));
 
   mdbx_env_close(env);
-  env_remove(kTestPathFp);
 }
 
 #else

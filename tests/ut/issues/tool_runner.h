@@ -26,9 +26,13 @@
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #endif
+#include <cerrno>
+#include <chrono>
+#include <csignal>
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 #endif
 
@@ -86,14 +90,34 @@ inline std::string test_bin() {
  * (fork+execvp on POSIX, CreateProcess on Windows), so command lines with
  * quoted paths behave identically on every platform — unlike std::system(),
  * whose cmd.exe quoting on Windows breaks commands like
- * `"C:\dir\tool.exe" -f "a" "b"`. */
+ * `"C:\dir\tool.exe" -f "a" "b"`.
+ *
+ * budget_seconds bounds the wait for the child: 0 (the default) keeps the
+ * legacy unbounded wait of the short-lived tools, a positive value kills and
+ * reaps a child that still runs when the budget expires and makes run()
+ * return -2 for it (the child's own codes are 0..255, 255 stays the
+ * spawn/wait failure). The budget is the caller's: scale it through
+ * mdbx_tst_scaled_wait_seconds() like any other in-test wait (tests/AGENTS.md,
+ * "Test timeouts", the in-test budgets bullet), and give a child whose own
+ * output is the diagnostics an output file - whatever was flushed before the
+ * kill survives there, so a hang stays diagnosable.
+ *
+ * Passing the same file as both stdout_file and stderr_file is supported: it
+ * is opened once and both streams share one write position, so their output
+ * interleaves - two independent opens would carry independent offsets that
+ * overwrite each other's bytes. */
 inline int run(const std::vector<std::string> &args, const char *stdin_file = nullptr,
-               const char *stdout_file = nullptr, const char *stderr_file = nullptr) {
+               const char *stdout_file = nullptr, const char *stderr_file = nullptr, int budget_seconds = 0) {
   std::vector<std::string> owned = args;
   std::vector<char *> argv;
   for (auto &a : owned)
     argv.push_back(&a[0]);
   argv.push_back(nullptr);
+
+  /* The same file given for both streams (the common capture of a
+   * diagnostic run): one open serves both - two independent opens would
+   * carry independent write positions that overwrite each other's output. */
+  const bool same_out_err = stdout_file && stderr_file && std::strcmp(stdout_file, stderr_file) == 0;
 
 #if defined(_WIN32)
   SECURITY_ATTRIBUTES sa;
@@ -107,9 +131,9 @@ inline int run(const std::vector<std::string> &args, const char *stdin_file = nu
   HANDLE hOut = stdout_file ? CreateFileA(stdout_file, GENERIC_WRITE, FILE_SHARE_WRITE, &sa, CREATE_ALWAYS,
                                           FILE_ATTRIBUTE_NORMAL, nullptr)
                             : nullptr;
-  HANDLE hErr = stderr_file ? CreateFileA(stderr_file, GENERIC_WRITE, FILE_SHARE_WRITE, &sa, CREATE_ALWAYS,
-                                          FILE_ATTRIBUTE_NORMAL, nullptr)
-                            : nullptr;
+  HANDLE hErr = (stderr_file && !same_out_err) ? CreateFileA(stderr_file, GENERIC_WRITE, FILE_SHARE_WRITE, &sa,
+                                                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr)
+                                               : nullptr;
 
   STARTUPINFOA si;
   memset(&si, 0, sizeof(si));
@@ -117,7 +141,7 @@ inline int run(const std::vector<std::string> &args, const char *stdin_file = nu
   si.dwFlags = STARTF_USESTDHANDLES;
   si.hStdInput = hIn ? hIn : GetStdHandle(STD_INPUT_HANDLE);
   si.hStdOutput = hOut ? hOut : GetStdHandle(STD_OUTPUT_HANDLE);
-  si.hStdError = hErr ? hErr : GetStdHandle(STD_ERROR_HANDLE);
+  si.hStdError = hErr ? hErr : (same_out_err ? hOut : GetStdHandle(STD_ERROR_HANDLE));
 
   std::string cmdline;
   for (size_t i = 0; i < owned.size(); ++i) {
@@ -134,20 +158,30 @@ inline int run(const std::vector<std::string> &args, const char *stdin_file = nu
 
   PROCESS_INFORMATION pi;
   memset(&pi, 0, sizeof(pi));
-  if (!CreateProcessA(argv[0], &cmdline[0], nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi))
-    return 255;
-  WaitForSingleObject(pi.hProcess, INFINITE);
-  DWORD code = 0;
-  GetExitCodeProcess(pi.hProcess, &code);
-  CloseHandle(pi.hProcess);
-  CloseHandle(pi.hThread);
+  int rc = 255; /* the spawn/wait failure code: what the common tail returns */
+  if (CreateProcessA(argv[0], &cmdline[0], nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
+    const DWORD timeout_ms = budget_seconds > 0 ? (DWORD)budget_seconds * 1000u : INFINITE;
+    const DWORD waited = WaitForSingleObject(pi.hProcess, timeout_ms);
+    if (waited == WAIT_OBJECT_0 || waited == WAIT_TIMEOUT) {
+      if (waited == WAIT_TIMEOUT)
+        TerminateProcess(pi.hProcess, (DWORD)-2); /* the budget expired: kill, the reap follows */
+      DWORD code = 0;
+      GetExitCodeProcess(pi.hProcess, &code);
+      rc = waited == WAIT_TIMEOUT ? -2 : (int)code;
+    }
+    /* else WAIT_FAILED: the wait itself broke - rc stays 255, and the common
+     * tail below closes every handle this call opened (a spawn failure
+     * included). */
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+  }
   if (hIn)
     CloseHandle(hIn);
   if (hOut)
     CloseHandle(hOut);
   if (hErr)
     CloseHandle(hErr);
-  return (int)code;
+  return rc;
 #else
   pid_t pid = fork();
   if (pid < 0)
@@ -165,18 +199,51 @@ inline int run(const std::vector<std::string> &args, const char *stdin_file = nu
         _exit(126);
       ::close(fd);
     }
-    if (stderr_file) {
+    if (stderr_file && !same_out_err) {
       int fd = ::open(stderr_file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
       if (fd < 0 || dup2(fd, STDERR_FILENO) < 0)
         _exit(126);
       ::close(fd);
+    } else if (same_out_err) {
+      /* the single open above serves both streams: one shared write position */
+      if (dup2(STDOUT_FILENO, STDERR_FILENO) < 0)
+        _exit(126);
     }
     execvp(argv[0], argv.data());
     _exit(127);
   }
   int status = 0;
-  if (waitpid(pid, &status, 0) != pid)
+  if (budget_seconds > 0) {
+    /* The budgeted form of the blocking wait below, the waited_status_within()
+     * shape (tests/support/exit-code.h++): one WNOHANG attempt, the deadline
+     * check, a short sleep; an interrupted waitpid restarts. On the expiry the
+     * child is killed and reaped - the caller sees -2, not the signal code, so
+     * a budget kill is distinguishable from any child's own outcome. */
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(budget_seconds);
+    /* A broken wait leaves the child the way the expiry does: killed and
+     * reaped, never a zombie. */
+    const auto kill_and_reap = [&]() {
+      kill(pid, SIGKILL);
+      while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+        ;
+    };
+    for (;;) {
+      const pid_t got = waitpid(pid, &status, WNOHANG);
+      if (got == pid)
+        break;
+      if (got < 0 && errno != EINTR) {
+        kill_and_reap();
+        return 255; /* the wait itself broke */
+      }
+      if (std::chrono::steady_clock::now() >= deadline) {
+        kill_and_reap();
+        return -2;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  } else if (waitpid(pid, &status, 0) != pid) {
     return 255;
+  }
   if (WIFEXITED(status))
     return WEXITSTATUS(status);
   if (WIFSIGNALED(status))
