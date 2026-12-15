@@ -12,8 +12,9 @@ from typing import Optional, Tuple
 
 from cffi import FFI
 
-# Один предикат платформы для всех *W-развилок (env_open, preopen_snapinfo,
-# open_for_recovery, txn_copy2pathname): вычисляется один раз, и Windows-ветки
+# Один предикат платформы для всех платформенных развилок — *W-вызовы
+# (env_open, preopen_snapinfo, open_for_recovery, txn_copy2pathname) и
+# ширина mdbx_filehandle_t в cdef ниже: вычисляется один раз, и Windows-ветки
 # не могут разойтись из-за двух разных проверок os.name.
 _IS_WINDOWS = os.name == "nt"
 
@@ -216,7 +217,6 @@ ffi.cdef(
     int mdbx_env_open_for_recovery(void *env, const char *pathname, unsigned target_meta, bool writeable);
     int mdbx_env_open_for_recoveryW(void *env, const wchar_t *pathname, unsigned target_meta, bool writeable);
     int mdbx_env_turn_for_recovery(void *env, unsigned target_meta);
-    int mdbx_env_get_fd(void *env, int *fd);
     int mdbx_txn_begin_ex(void *env, void *parent, unsigned int flags,
                           void **txn, void *context);
     int mdbx_txn_commit_ex(void *txn, struct MDBX_commit_latency *latency);
@@ -250,6 +250,14 @@ ffi.cdef(
     int mdbx_env_get_maxkeysize_ex(void *env, unsigned int flags);
     """
 )
+
+# mdbx_filehandle_t (mdbx.h, «platform-dependent file handle type»): HANDLE
+# (void*) на Windows, int на остальных платформах. Буфер out-параметра
+# mdbx_env_get_fd обязан иметь ширину sizeof(mdbx_filehandle_t): 4-байтовый
+# `int *` на Win64 принимает 8-байтовый HANDLE — запись за границей буфера
+# и усечённое значение (вызовы ОС с таким дескриптором падают, WinError 6).
+FILEHANDLE_OUT_PTR = "void **" if _IS_WINDOWS else "int *"
+ffi.cdef("int mdbx_env_get_fd(void *env, %s);" % FILEHANDLE_OUT_PTR)
 
 
 DEFAULT_SO = "/home/sourcecraft-ci-runner/.local/share/libmdbx-memory/build/libmdbx.so"
@@ -740,9 +748,12 @@ class Env:
 
         Позволяет делать fstat/linkat для детекции удаления файла и
         LIFELINE-ссылки (сторонняя процедура; движок сам по нему не пишет).
-        На Windows fd — HANDLE (механизм st_nlink там не используется).
+        Буфер имеет ширину sizeof(mdbx_filehandle_t) (mdbx.h): int на POSIX,
+        HANDLE (void*) на Windows — FILEHANDLE_OUT_PTR выше. На Windows fd —
+        HANDLE (механизм st_nlink там не используется, os.fstat по нему
+        невозможен).
         """
-        fd = ffi.new("int *")
+        fd = ffi.new(FILEHANDLE_OUT_PTR)
         check(_get_lib().mdbx_env_get_fd(self._env, fd), "mdbx_env_get_fd")
         return int(fd[0])
 
