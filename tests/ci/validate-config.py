@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
-# Infra v3 (D2): validate tests/ci/config.json for structural consistency and
-# axis coverage of the change-addressed gate (= union of push-quick + win-gate).
+# Infra v3 (D2): validate the CI cell registry (tests/ci/config.json) for
+# structural consistency and axis coverage of the change-addressed gate
+# (= union of push-quick + win-gate), and the change-selection default base
+# for spelling agreement.
 #
 # Guarantees (auto-checks, no manual bookkeeping):
 #   * every id referenced by a profile/common_prefixes exists in cells;
 #   * cell ids are unique; required fields are present; runs-on is known;
 #   * the change-addressed gate covers every mandatory axis (OS, Windows
 #     toolchain family, arch, CRT mode, shared mode, build type);
-#   * every common_prefix exists in the repository tree.
+#   * every common_prefix exists in the repository tree;
+#   * the change-selection default base is one constant per language: the
+#     selector defaults --base to its DEFAULT_BASE and the orchestrator
+#     falls back to the same constant (pinned by import), and the shell and
+#     workflow spellings equal it (pinned by text where no import exists).
 #
 # Exit codes: 0 = ok, 1 = validation errors/gaps, 2 = usage error.
 
 import argparse
+import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -187,6 +195,157 @@ def check_coverage(cfg, errors):
         errors.append("COVERAGE-GAP: gate has no runnable (non build-only) Windows cell")
 
 
+def _read_rel(relpath, errors):
+    """The text of a repository file; a missing or unreadable file is an
+    error entry, never a traceback."""
+    try:
+        return (REPO_ROOT / relpath).read_text(encoding="utf-8")
+    except OSError as e:
+        errors.append(f"{relpath}: not readable ({e.strerror})")
+        return None
+
+
+def _import_rel(relpath, modname, errors):
+    """Import a dash-named tests/ci module (the orchestrate.py idiom); a
+    missing or broken module is an error entry, never a traceback."""
+    try:
+        spec = importlib.util.spec_from_file_location(modname,
+                                                      REPO_ROOT / relpath)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as e:  # noqa: BLE001 — the audit must not crash the audit
+        errors.append(f"{relpath}: not importable ({e})")
+        return None
+    return mod
+
+
+def check_selection_default(errors):
+    """The change-selection default base is one constant per language: the
+    single Python spelling is DEFAULT_BASE of tests/ci/select-cells.py. All
+    four spellings consistently named the non-existent `devel` branch — in
+    agreement with each other and equally dead — so nothing flagged the
+    default pointing at nothing
+    (https://github.com/Mithril-mine/libmdbx-devel/issues/896). The Python
+    behavior is pinned by import: the selector's --base default is the
+    constant (build_parser), and the orchestrator's fallback candidate
+    follows the orchestrator's own sc.DEFAULT_BASE — provenance, not merely
+    value equality: a literal spelled with today's value is flagged by
+    substituting a sentinel for sc.DEFAULT_BASE. Where no import exists, the
+    spelling is pinned by text: BASE in tests/select-tests.sh and
+    DEFAULT_BASE_REF in .github/workflows/ci-dispatch.yml must equal the
+    constant, and the code of every BASE_REF= fallback line of the workflow
+    must reference $DEFAULT_BASE_REF (a comment mention is not a fallback
+    through it). The checks are independent: a broken selector module is
+    recorded and the rest of the audit still runs. The text pins are
+    line-anchored on code columns, so comments never match as code; each
+    file is read once."""
+    sc = _import_rel("tests/ci/select-cells.py", "select_cells_audit", errors)
+    base = None
+    if sc is not None:
+        base = getattr(sc, "DEFAULT_BASE", None)
+        if not base:
+            errors.append("tests/ci/select-cells.py: the DEFAULT_BASE "
+                          "constant is not found")
+            base = None
+
+    if base is not None:
+        build_parser = getattr(sc, "build_parser", None)
+        if build_parser is None:
+            errors.append("tests/ci/select-cells.py: build_parser() is not "
+                          "found (the --base default is pinned through it)")
+        else:
+            try:
+                default = build_parser().get_default("base")
+            except Exception as e:  # noqa: BLE001 — an error entry, not a traceback
+                errors.append(f"tests/ci/select-cells.py: build_parser() "
+                              f"failed ({e})")
+            else:
+                if default != base:
+                    errors.append(f"tests/ci/select-cells.py: --base "
+                                  f"defaults to '{default}', expected the "
+                                  f"DEFAULT_BASE constant ('{base}')")
+
+    orch = _import_rel("tests/ci/orchestrate.py", "orchestrate_audit", errors)
+    if orch is not None:
+        candidates_for = getattr(orch, "base_candidates", None)
+        orch_base = getattr(getattr(orch, "sc", None), "DEFAULT_BASE", None)
+        if candidates_for is None:
+            errors.append("tests/ci/orchestrate.py: base_candidates() is not "
+                          "found (the fallback candidate is pinned through "
+                          "it)")
+        elif orch_base is None:
+            errors.append("tests/ci/orchestrate.py: sc.DEFAULT_BASE is not "
+                          "found (the fallback provenance is pinned through "
+                          "it)")
+        else:
+            try:
+                fallback = candidates_for("origin/<other>")[-1]
+                twice = candidates_for(base) if base is not None else None
+                sentinel = orch_base + "/sentinel"
+                orch.sc.DEFAULT_BASE = sentinel
+                try:
+                    follows = \
+                        candidates_for("origin/<other>")[-1] == sentinel
+                finally:
+                    orch.sc.DEFAULT_BASE = orch_base
+            except Exception as e:  # noqa: BLE001 — an error entry, not a traceback
+                errors.append(f"tests/ci/orchestrate.py: base_candidates() "
+                              f"failed ({e})")
+            else:
+                if base is not None and fallback != base:
+                    errors.append(f"tests/ci/orchestrate.py: the fallback "
+                                  f"candidate is '{fallback}', expected the "
+                                  f"select-cells DEFAULT_BASE ('{base}')")
+                if base is not None and twice != [base]:
+                    errors.append(f"tests/ci/orchestrate.py: the default base "
+                                  f"('{base}') must not be queried twice")
+                if follows is False:
+                    errors.append("tests/ci/orchestrate.py: the fallback "
+                                  "candidate does not follow sc.DEFAULT_BASE "
+                                  "(it is a literal, not the constant)")
+
+    sh = _read_rel("tests/select-tests.sh", errors)
+    if sh is not None:
+        # tolerant to quotes and a trailing comment; line-anchored, so a
+        # commented line never matches
+        m = re.search(r'^[ \t]*BASE=[ \t]*"?([^"\s]+)"?[ \t]*(?:#.*)?$',
+                      sh, re.M)
+        if m is None:
+            errors.append(f"tests/select-tests.sh: the default BASE spelling "
+                          f"is not found (expected '{base}')")
+        elif base is None:
+            errors.append(f"tests/select-tests.sh: the default BASE is "
+                          f"'{m.group(1)}' (the DEFAULT_BASE constant is "
+                          f"missing — not comparable)")
+        elif m.group(1) != base:
+            errors.append(f"tests/select-tests.sh: the default BASE is "
+                          f"'{m.group(1)}', expected '{base}'")
+
+    wf = _read_rel(".github/workflows/ci-dispatch.yml", errors)
+    if wf is not None:
+        spellings = re.findall(
+            r'^[ \t]*DEFAULT_BASE_REF[=:][ \t]*["\']?([^"\s#]+)', wf, re.M)
+        if not spellings:
+            errors.append(".github/workflows/ci-dispatch.yml: the "
+                          "DEFAULT_BASE_REF spelling is not found "
+                          f"(expected '{base}')")
+        elif base is None:
+            errors.append(f".github/workflows/ci-dispatch.yml: the "
+                          f"DEFAULT_BASE_REF spellings are "
+                          f"{sorted(set(spellings))} (the DEFAULT_BASE "
+                          f"constant is missing — not comparable)")
+        elif set(spellings) != {base}:
+            errors.append(f".github/workflows/ci-dispatch.yml: the "
+                          f"DEFAULT_BASE_REF spellings are "
+                          f"{sorted(set(spellings))}, expected '{base}'")
+        for line in wf.splitlines():
+            m = re.match(r"^[ \t]*BASE_REF=(.*)$", line)
+            if m and "$DEFAULT_BASE_REF" not in m.group(1).split("#")[0]:
+                errors.append(".github/workflows/ci-dispatch.yml: a BASE_REF= "
+                              f"fallback bypasses $DEFAULT_BASE_REF "
+                              f"('{line.strip()}')")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("cmd", choices=("check-coverage", "check-structure"))
@@ -196,6 +355,7 @@ def main():
     cfg = json.loads(Path(args.registry).read_text(encoding="utf-8"))
     errors = []
     check_structure(cfg, errors)
+    check_selection_default(errors)
     if args.cmd == "check-coverage":
         check_coverage(cfg, errors)
 

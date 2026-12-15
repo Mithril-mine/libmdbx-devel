@@ -566,7 +566,7 @@ it) instead of running the whole corpus for a routine change:
 ctest --test-dir $B -j 4 --output-on-failure -L 'ut\.' -LE 'ut\.heavy|chk'   # the fast unit scope
 ctest --test-dir $B -j 4 -L 'ut\.cxx'                                         # one area: api cxx dbi txn cursor gc env details issues tools durability
 ctest --test-dir $B -R '^txn-dataops$'                                        # one unit; an issue regression is <slug>-ghNNNN, a tool's golden run golden-<tool>
-tests/select-tests.sh --base <remote>/<branch>                                # changed paths -> the ctest -L line (printed; the default base origin/devel is often absent)
+tests/select-tests.sh --base <remote>/<branch>                                # changed paths -> the ctest -L line (printed; the default base is the repository default branch)
 ctest --test-dir $B -L hygiene                                                # leftovers scan and testing-API lint: after the corpus, never alongside it
 ```
 

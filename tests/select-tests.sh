@@ -7,7 +7,7 @@
 # the relevant tests instead of the whole corpus:
 #
 #   tests/select-tests.sh [--base <ref>] [path...]
-#   tests/select-tests.sh                # changed = git diff vs origin/devel
+#   tests/select-tests.sh                # changed = git diff vs the default base
 #   tests/select-tests.sh src/cursor.c tests/ut/dbi/dbi_nested_txn.c++
 #
 # Output: the recommended ctest invocation on stdout, the collected labels on
@@ -16,9 +16,16 @@
 #   ctest -L "$(tests/select-tests.sh | ...)"   # see --run suggestion
 #
 # Exit status: 0 = clean; 1 = nothing selected; 2 = usage/error.
+#
+# The default base is a remote-tracking ref: it resolves wherever the
+# checkout has a remote named `origin` (as a plain clone does); on a
+# checkout without one, pass `--base` or explicit paths.
 set -eu
 
-BASE=origin/devel
+# The default change-selection base: the repository's default branch. The
+# same constant is pinned across the selection scripts by
+# tests/ci/validate-config.py (both check commands).
+BASE=origin/master
 MODE=query
 ARGS=()
 
@@ -33,7 +40,10 @@ while [ $# -gt 0 ]; do
 		MODE=run
 		;;
 	-h | --help)
-		sed -n '2,20p' "$0" | sed 's/^# \?//'
+		# The usage text is the header comment block: every line from the
+		# second one up to the first non-comment line, so growing the
+		# header cannot truncate the help.
+		awk 'NR > 1 && !/^#/ {exit} NR > 1 {print}' "$0" | sed 's/^# \?//'
 		exit 0
 		;;
 	--)
