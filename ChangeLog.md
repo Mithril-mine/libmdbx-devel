@@ -203,6 +203,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed the C++ `map_handle::info` mode accessors producing undeclared `key_mode`/`value_mode` values ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
     - Fixed 32-bit overflow of the C++ hex and Base58 encoders' length estimation ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
     - Fixed the C++ `buffer_pair_spec` allocator constructor being unconditionally `noexcept` ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
+    - Fixed the out-of-bounds clone of a reference buffer in the C++ API on 32-bit builds ([#923](https://github.com/Mithril-mine/libmdbx-devel/issues/923)).
     - Fixed `mdbx_cursor_del()` and `MDBX_PREV` misbehaving after `mdbx_cursor_scan()` reached the end ([#707](https://github.com/Mithril-mine/libmdbx-devel/issues/707)).
     - Fixed `mdbx_cursor_del()` and `MDBX_PREV` after an empty delete of the records following the cursor ([#814](https://github.com/Mithril-mine/libmdbx-devel/issues/814)).
     - Fixed readers getting spurious `MDBX_CORRUPTED` while a writer commits without `MDBX_WRITEMAP` ([#710](https://github.com/Mithril-mine/libmdbx-devel/issues/710), [Mithril-mine/libmdbx#380](https://github.com/Mithril-mine/libmdbx/issues/380)).
