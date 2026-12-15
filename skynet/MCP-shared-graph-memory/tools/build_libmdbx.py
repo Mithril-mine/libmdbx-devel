@@ -12,7 +12,11 @@
 Окружение:
     LIBMDBX_SRC_DIR        корень репо (альтернатива --src)
     MDBX_MODULE_CMAKE_ARGS доп. аргументы cmake (например "-A x64 -T v143")
-    CMAKE_GENERATOR        принудительный генератор
+    CMAKE_GENERATOR        принудительный генератор, имя целиком
+                           (мульти-конфигурные — "Ninja Multi-Config", Visual
+                           Studio, Xcode — собираются с --config Release;
+                           одно-конфигурные распознаются по точному имени,
+                           незнакомое имя считается мульти-конфигурным)
 """
 
 from __future__ import annotations
@@ -41,6 +45,28 @@ CMAKE_BASE = [
     "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=ON",
     "-DINTERPROCEDURAL_OPTIMIZATION:BOOL=OFF",
 ]
+
+# CMake's single-config generators by exact name. Anything else that
+# reaches CMake as an explicit -G is multi-config ("Ninja Multi-Config",
+# "Xcode", the Visual Studio family): such a generator has no default
+# build config, and without --config the build takes the first of
+# CMAKE_CONFIGURATION_TYPES - typically Debug. A substring test is wrong
+# here, for "Ninja Multi-Config" contains the single-config "Ninja"; an
+# unknown single-config generator would merely receive a no-op --config,
+# so the names outside this set lean multi-config. "Green Hills MULTI"
+# belongs here despite its IDE kind: cmake keeps it single-config (no
+# IsMultiConfig override, the configuration goes through CMAKE_BUILD_TYPE).
+SINGLE_CONFIG_GENERATORS = frozenset((
+    "Borland Makefiles",
+    "Green Hills MULTI",
+    "Unix Makefiles",
+    "Ninja",
+    "MinGW Makefiles",
+    "MSYS Makefiles",
+    "NMake Makefiles",
+    "NMake Makefiles JOM",
+    "Watcom WMake",
+))
 
 
 def _run(cmd, cwd=None):
@@ -120,7 +146,14 @@ def build(src: str, build_dir: str, output: str, extra_args: list = None) -> str
     _run(configure)
 
     build_cmd = ["cmake", "--build", build_dir, "--target", "mdbx"]
-    if system == "win32" and "Ninja" not in " ".join(generator_args):
+    generator = generator_args[1] if generator_args else None
+    if generator is None:
+        # No -G was passed: the platform default decides; see the -G
+        # selection above.
+        multi_config = system == "win32"
+    else:
+        multi_config = generator not in SINGLE_CONFIG_GENERATORS
+    if multi_config:
         build_cmd += ["--config", "Release"]
     _run(build_cmd)
 
