@@ -1942,7 +1942,13 @@ typedef enum MDBX_cursor_op {
    * satisfies the bound at all. */
   MDBX_TO_KEY_LESSER_THAN,
   MDBX_TO_KEY_LESSER_OR_EQUAL /** \copydoc MDBX_TO_KEY_LESSER_THAN */,
-  MDBX_TO_KEY_EQUAL /** \copydoc MDBX_TO_KEY_LESSER_THAN */,
+  /** \copydoc MDBX_TO_KEY_LESSER_THAN
+   *
+   * When \ref MDBX_TO_KEY_EQUAL misses but a greater key exists,
+   * \ref MDBX_NOTFOUND is returned while the cursor stays positioned at
+   * the nearest greater key; that record remains readable (and removable)
+   * at this position. */
+  MDBX_TO_KEY_EQUAL,
   MDBX_TO_KEY_GREATER_OR_EQUAL /** \copydoc MDBX_TO_KEY_LESSER_THAN */,
   MDBX_TO_KEY_GREATER_THAN /** \copydoc MDBX_TO_KEY_LESSER_THAN */,
 
