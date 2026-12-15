@@ -10,8 +10,17 @@
 /* A failed audit validation of a mutating cursor operation marks the transaction as failed,
  * whether the operation's change was already applied or not: the internal inconsistency the
  * validation detected is itself the reason to refuse the transaction, and a caller that ignores
- * the returned error must not keep the change (or the partially done one) committable - unlike
- * the non-validation exits, where nothing was detected and nothing was changed yet.
+ * the returned error must not keep the change (or the partially done one) committable. The exits
+ * that return without marking found nothing and changed nothing, or deliberately pass a failure
+ * through from a call that marks its own; the fix_parent stack-limit exit below is the
+ * non-validation exit that marks after its own change. The other unmarked exits after a change
+ * are the deliberate no-spoil pass-throughs of the re-seek that follows a put's own deletion
+ * (@anchor:cursor-put-current-deletion-no-spoil, below): a bad page has already spoiled the
+ * transaction where page_get() found it (@anchor:page-get-leaf-txn-error), while a leaf of a
+ * wrong type (check_leaf_type, @anchor:cursor-seek-leaf-type-check) does not spoil it - the
+ * difference between the legs is a known divergence, not a contract, and whether these places
+ * should mark too is the owner's open decision (docs/engineering/cursor-mechanics.md,
+ * "З9 - После собственного удаления put ищет ключ заново").
  * https://github.com/Mithril-mine/libmdbx-devel/issues/757 */
 __cold static int cursor_validate_failed(MDBX_cursor *mc, int rc) {
   mc->txn->flags |= MDBX_TXN_ERROR;
@@ -329,8 +338,17 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
         }
 
         if (likely(mc->stash >= shift)) {
+          /* @anchor: cursor-put-fixparent-cursor-full */
           if (unlikely(mc->top + mc->stash + shift >= CURSOR_STACK_SIZE)) {
+            /* The in-place overwrite above has been applied and the leftmost-path
+             * key propagation (if any) has been done already, so this exit returns
+             * an error after the operation's own change: the transaction must be
+             * marked broken, exactly as cursor_push() does for its stack-limit exit
+             * (the canonical statement is the "cursor-full-marks-transaction" lemma
+             * of docs/engineering/libmdbx-invariants.md).
+             * https://github.com/Mithril-mine/libmdbx-devel/issues/870 */
             be_poor(mc);
+            mc->txn->flags |= MDBX_TXN_ERROR;
             return MDBX_CURSOR_FULL;
           }
           cursor_undo_enroot(mc, shift);
