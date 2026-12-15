@@ -87,13 +87,15 @@ remains only as the SourceCraft cube runner.
   CMake never reads env), `cmake[]` (args, `flag|value` form),
   `ctest` (`regex`/`exclude`/null), `build_only` (Android), `ndk` (Android NDK version, consumed
   by `setup-ndk` in ci-run.yml), `emulator` (B5 pilot: `{api-level, arch}` — the cell is built
-  and its tests are replayed on a booted Android emulator via adb instead of ctest), `note`.
+  and its tests are replayed on a booted Android emulator via adb instead of ctest), `note`,
+  `install` (a list of argv lists run through run-cell.py before the cmake section, rc 1 on
+  failure).
   The historical ARM64 Windows
   `ctest.exclude=smoke_sp_` quarantine was removed in 2026-10 after the smoke-framework
   fixes. Generator pinning: a cell that passes `-G`/`-A`/`-T`
   is never overridden with Ninja; cells without them default to Ninja when available.
  - **Local runner** — `tests/ci/run-cell.py <cell-id> [--scope fast|full] [--build-dir <dir>]`: pure CMake/CTest,
-  no `ci.sh`; rc 0 = ok, 1 = build/test fail, 2 = unknown id/usage. Reproduces a failing cell
+  no `ci.sh`; rc 0 = ok, 1 = build/test/install fail, 2 = unknown id/usage. Reproduces a failing cell
   locally on Linux-capable cells. Exports `GTEST_RUNTIME_LIMIT` (default `CI_CTEST_TIMEOUT − 60`,
   i.e. 540s) for the in-test soft deadline and passes through `GTEST_RUNTIME_DEADLINE` (an absolute
   UTC-epoch deadline so a whole parallel run stops at one shared instant; the earliest of the two
