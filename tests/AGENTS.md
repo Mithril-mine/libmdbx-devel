@@ -12,10 +12,14 @@
   `dbi/`, `txn/`, `durability/`, `env/`, `cxx/`, `gc/`, `issues/`, `tools/`);
   issue regressions live under `tests/ut/issues/` and are modeled on the
   existing files there. The `tests/ut/api/` directory holds the tests of
-  the libmdbx API surface only: the internal-component characterizations (the
+  the libmdbx API surface: the internal-component characterizations (the
   `details_*` engine units, the on-disk format corpus, the probe units)
-  belong to `tests/ut/details/` with the `ut.details` label. The gtest-based
-  units run where GoogleTest is usable at the requested C++ standard (C++17+);
+  belong to `tests/ut/details/` with the `ut.details` label. The `ut.api`
+  area also includes the suite's own selftests — the `tests/support`
+  primitives (`log-file-selftest`, `support-eintr-selftest`) and
+  `tests/ut/test-env.h++` (`test-env-selftest`) — which have no area of
+  their own. The gtest-based units run where GoogleTest is usable at the
+  requested C++ standard (C++17+);
   the old-standard cells register them as skips, so the pnl/rkl/txl engine
   branches and the format-corpus regressions (incl. the 32-bit
   crafted-meta-v023) are not covered there until a plain-C fallback for those
