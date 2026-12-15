@@ -94,7 +94,10 @@ page state machine, GC/читатели, курсорная машина) — в
 
 **R4 — preserve the command semantics.** Состояние неудачи согласовано со
 смыслом команды: miss точного совпадения (`SET`, `GET_BOTH`,
-`TO_*_EQUAL`, `TO_KEY_EQUAL`) не выдаёт данных; miss «первый ≥»
+`TO_*_EQUAL`, `TO_KEY_EQUAL`) не выдаёт данных; исключения — `TO_KEY_EQUAL`
+и промахи `TO_PAIR_EQUAL`/`TO_EXACT_KEY_VALUE_EQUAL` вне мультизначений —
+оставляют читаемую запись (вердикт keep —
+[#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674)); miss «первый ≥»
 (`SET_RANGE`, `GET_BOTH_RANGE`, `SET_UPPERBOUND/LOWERBOUND`) даёт позицию
 первого большего либо строгое «за концом»; `GREATER_THAN`/`LESSER_THAN`
 оседают на соседней записи либо возвращают `MDBX_NOTFOUND`.
@@ -118,7 +121,8 @@ page state machine, GC/читатели, курсорная машина) — в
 | `GET_BOTH_RANGE` miss (значение не найдено) | `MDBX_NOTFOUND` | `H` | `ENODATA` | `ENODATA` |
 | `SET_RANGE`/`UPPERBOUND`/`LOWERBOUND` past-end | `NOTFOUND`/`RESULT_TRUE` | `Xa` — единый past-the-end слот, любой путь поиска ([#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689)) | `NOTFOUND` | `ENODATA` |
 | `TO_KEY_EQUAL` miss | `MDBX_NOTFOUND` | `R` на соседнем большем ключе (натяжение с R3 — [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674)) | читает его | удаляет его |
-| `TO_PAIR_EQUAL`/`TO_EXACT_KEY_VALUE_EQUAL` miss | `MDBX_NOTFOUND` | единое past-the-tail внутреннего курсора (`Vx`) | `NOTFOUND` | `ENODATA` |
+| `TO_PAIR_EQUAL` miss | `MDBX_NOTFOUND` | промах не делает шага сверх поиска: по ключу — на паре, где остановился поиск (первая большая), по значению на одиночном ключе — на записи искомого ключа (`R.Vs`), она читается (натяжение с R3 — [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674)); за концом — `Xa`; среди мультизначений — единое past-the-tail внутреннего (`Vx`) | читает её; из `Xa`/`Vx` — `NOTFOUND` | удаляет её; из `Xa`/`Vx` — `ENODATA` |
+| `TO_EXACT_KEY_VALUE_EQUAL` miss | `MDBX_NOTFOUND` | ключа нет — `H`; одиночный ключ — курсор остаётся на той же записи, она читается; среди мультизначений — `Vx` | читает её; из `H`/`Vx` — `ENODATA`/`NOTFOUND` | удаляет её; из `H`/`Vx` — `ENODATA` |
 | `TO_PAIR_GREATER/LESSER_*` miss | `MDBX_SUCCESS` | соседняя запись | читает её | удаляет её |
 
 Любое изменение таблицы исходов — с прогоном позиционного аудита, обновлением

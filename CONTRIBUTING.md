@@ -156,9 +156,16 @@ cmake --build .
 ```bat
 mkdir build
 cd build
-cmake -G "Visual Studio 17 2022" -A x64 ..
+cmake -A x64 ..
 cmake --build . --config Release
 ```
+
+No `-G` is pinned. CMake picks its default generator: the latest installed
+Visual Studio, which is multi-config, and the `--config Release` step above
+is what such a generator needs. A hard-coded `-G "Visual Studio <version>"`
+breaks on a machine where that version is no longer installed; to pin one
+deliberately, pass `-DCMAKE_GENERATOR="Visual Studio <version>"` (or set
+the `CMAKE_GENERATOR` environment variable).
 
 #### Build with Tests
 
