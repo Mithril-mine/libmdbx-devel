@@ -55,6 +55,7 @@ add_gtest_merged(t_issues-cursor-tree SOURCES
         "issue_gh0687.c++"
         "issue_gh0688.c++"
         "issue_gh0689.c++"
+        "issue_gh0870.c++"
         "issue_gh0917.c++")
 add_gtest_unit(t_issues-cursor-tree subtree-root-corrupt-gh0017 SUITE subtree_root_corrupt_gh0017 LABELS "ut;ut.issues")
 # t_issues-cxx-api: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
@@ -241,6 +242,7 @@ add_gtest_unit(t_issues-gc-defrag gc-list-walk-gh0619 SUITE gc_list_walk_gh0619 
 add_gtest_unit(t_issues-cursor-tree both-range-single-miss-hollow-gh0674 SUITE both_range_single_miss_hollow_gh0674 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree alldups-single-value-gh0688 SUITE alldups_single_value_gh0688 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree set-range-past-end-gh689 SUITE set_range_past_end_gh689 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree cursor-full-txn-error-gh0870 SUITE cursor_full_txn_error_gh0870 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn txn-amend-first-write-gh0696 SUITE txn_amend_first_write_gh0696 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-env-io nonwritemap-meta-torn-read-gh0710 SUITE nonwritemap_meta_torn_read_gh0710 LABELS "ut;ut.issues")
 # The exclusive+durable commit through the read-write meta alias of https://github.com/Mithril-mine/libmdbx/issues/380:

@@ -233,6 +233,7 @@ __cold static int compacting_walk(ctx_t *ctx, MDBX_cursor *mc, pgno_t *const par
             if (unlikely(rc != MDBX_SUCCESS))
               goto bailout;
           } else if (node_flags(node) & N_TREE) {
+            /* @anchor: copy-walk-corrupt-node-size */
             if (!MDBX_DISABLE_VALIDATION && unlikely(node_ds(node) != sizeof(tree_t))) {
               ERROR("%s/%d: %s %u", "MDBX_CORRUPTED", MDBX_CORRUPTED, "invalid dupsort sub-tree node size",
                     (unsigned)node_ds(node));
@@ -277,6 +278,7 @@ __cold static int compacting_walk(ctx_t *ctx, MDBX_cursor *mc, pgno_t *const par
           if (unlikely(rc != MDBX_SUCCESS))
             goto bailout;
           mc->top_and_stash = mc->top + 1;
+          /* @anchor: copy-walk-cursor-full */
           if (unlikely(mc->top >= deep_limit)) {
             rc = MDBX_CURSOR_FULL;
             goto bailout;
@@ -417,6 +419,7 @@ __cold static int copy_with_compacting(MDBX_env *env, MDBX_txn *txn, mdbx_fileha
     rc = outer_first(&couple.outer, &key, &data);
     while (rc == MDBX_SUCCESS) {
       const char *const reason = gc_check_rowdata(txn, data);
+      /* @anchor: copy-gc-rowdata-corrupt */
       if (unlikely(reason)) {
         ERROR("%s/%d: %s", "MDBX_CORRUPTED", MDBX_CORRUPTED, reason);
         return MDBX_CORRUPTED;
@@ -472,12 +475,14 @@ __cold static int copy_with_compacting(MDBX_env *env, MDBX_txn *txn, mdbx_fileha
         compacting_toggle_write_buffers(&ctx);
 
       if (likely(rc == MDBX_SUCCESS) && unlikely(meta->geometry.first_unallocated != ctx.first_unallocated)) {
+        /* @anchor: copy-post-walk-page-mismatch */
         if (ctx.first_unallocated > meta->geometry.first_unallocated) {
           ERROR("the source DB %s: post-compactification used pages %" PRIaPGNO " %c expected %" PRIaPGNO,
                 "has double-used pages or other corruption", ctx.first_unallocated, '>',
                 meta->geometry.first_unallocated);
           rc = MDBX_CORRUPTED; /* corrupted DB */
         }
+        /* @anchor: copy-pipe-root-mismatch */
         if (ctx.first_unallocated < meta->geometry.first_unallocated) {
           WARNING("the source DB %s: post-compactification used pages %" PRIaPGNO " %c expected %" PRIaPGNO,
                   "has page leak(s)", ctx.first_unallocated, '<', meta->geometry.first_unallocated);
@@ -767,6 +772,25 @@ __cold static int copy2fd(MDBX_txn *txn, mdbx_filehandle_t fd, MDBX_copy_flags_t
     if (likely(mask_err == MDBX_SUCCESS))
       copy_sigpipe_done(&saved_mask);
 #endif /* EPIPE */
+    /* Every corruption-indicator exit of the compacting copy - its walk's
+     * deep-descent stack limit (MDBX_CURSOR_FULL) and its own corruption
+     * checks (MDBX_CORRUPTED) - funnels to this one store: the codes indicate
+     * corruption (per mdbx.h, "branch-pages loop") and must leave the
+     * transaction the copy runs on marked broken, for a caller that ignores
+     * the error must not keep the operation working (the
+     * "cursor-full-marks-transaction" lemma of
+     * docs/engineering/libmdbx-invariants.md). copy_asis() returns neither
+     * code, so the check is inert on the non-compacting leg. The one
+     * exception to the unchanged return: an osal_thread_join() failure after
+     * an indicator was already detected returns its own code instead, and
+     * this store does not run - practically unreachable (EINVAL/ESRCH/EDEADLK
+     * from pthread_join; on Windows WAIT_FAILED maps to the GetLastError()
+     * code); whether the indicator should win there is the
+     * owner's open question.
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/870 */
+    /* @anchor: copy2fd-indicator-exit-marks-txn */
+    if (unlikely(rc == MDBX_CORRUPTED || rc == MDBX_CURSOR_FULL))
+      txn->flags |= MDBX_TXN_ERROR;
 
     if (likely(rc == MDBX_SUCCESS))
       rc = mdbx_txn_unpark(txn, false);

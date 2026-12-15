@@ -2039,7 +2039,12 @@ typedef enum MDBX_error {
   MDBX_TXN_FULL = -30788,
 
   /** Cursor stack too deep - this usually indicates corruption,
-   * i.e branch-pages loop */
+   * i.e branch-pages loop.
+   * \note The failed operation marks the transaction it runs on as broken
+   * (\ref MDBX_TXN_ERROR), since the error may be returned after
+   * the operation has applied its own change. The compacting copy marks
+   * the transaction it runs on the same way for its corruption indicators
+   * (\ref MDBX_CORRUPTED). */
   MDBX_CURSOR_FULL = -30787,
 
   /** Page has not enough space - internal error */
@@ -2951,6 +2956,11 @@ LIBMDBX_API int mdbx_env_copy(MDBX_env *env, const char *dest, MDBX_copy_flags_t
  * [restrictions](https://libmdbx.dqdkfa.ru/docs/en/overview/restrictions.html) section.
  *
  * \note On Windows the \ref mdbx_txn_copy2pathnameW() is recommended to use.
+ * \note If the copy fails with a corruption indicator (\ref MDBX_CORRUPTED or
+ * \ref MDBX_CURSOR_FULL), the transaction passed to the copy is marked as
+ * broken (\ref MDBX_TXN_ERROR); \ref MDBX_CP_DISPOSE_TXN merely ends that
+ * same transaction after the copy, and the \ref mdbx_env_copy() family marks
+ * its own internal transaction likewise.
  * \see mdbx_txn_copy2fd()
  * \see mdbx_env_copy()
  *
