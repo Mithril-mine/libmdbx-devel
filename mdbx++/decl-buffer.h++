@@ -1232,7 +1232,23 @@ public:
   /// \param src    The source buffer.
   /// \param alloc  The allocator for the new buffer storage.
   /// \returns The cloned buffer.
+  /// \note The headroom/tailroom preservation applies to the freestanding
+  /// sources, whose values are the real storage metadata. A reference buffer
+  /// is cloned as a plain detached copy of the payload: its headroom/tailroom
+  /// are bin-relative and meaningless for the external data, and preserving
+  /// them computed an out-of-object memcpy offset on a 32-bit build (the
+  /// inplace storage is 16 bytes there, capacity 15, vs 32/31 on 64-bit),
+  /// proven by GCC 16 with -Werror=array-bounds (issue
+  /// https://github.com/Mithril-mine/libmdbx-devel/issues/923).
   static buffer clone(const buffer &src, const allocator_type &alloc = allocator_type()) {
+    /* See the note above: the clone of a reference is a plain detached copy
+     * of the payload, without the bin-relative headroom/tailroom. */
+    if (src.is_reference()) {
+      /* A plain detached copy of the payload: no bin-relative
+       * headroom/tailroom. */
+      const buffer detached(static_cast<const ::mdbx::slice &>(src), alloc);
+      return detached;
+    }
     return buffer(src.headroom(), src, src.tailroom(), alloc);
   }
 
