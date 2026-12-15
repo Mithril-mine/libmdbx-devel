@@ -323,6 +323,12 @@ if(NOT ((DEFINED BUILD_TESTING AND NOT BUILD_TESTING) OR (DEFINED MDBX_ENABLE_TE
   include(CTest)
   option(MDBX_ENABLE_TESTS "Build MDBX tests" ${BUILD_TESTING})
 endif()
+# With BUILD_TESTING=OFF the declaration above is skipped and the variable
+# would stay undefined, while the default of the test-related MDBX_PROBES
+# option below expands it (see `@anchor:cmake-mdbx-probes-option`): an
+# empty expansion drops the `add_option()` argument and breaks the
+# configure.
+set_if_undefined(MDBX_ENABLE_TESTS OFF)
 
 # The examples build with the tests: ON in the amalgamated sources (the
 # dist gate compiles and runs them as the extra control level), OFF for
@@ -916,6 +922,7 @@ mark_as_advanced(MDBX_DEBUG_GCU)
 # Dev-only: injectable probes (COLLECT/WATCH/FAULT) + deterministic error
 # injection (alloc failures via osal_* redirect). OFF in dist builds; see
 # docs/engineering/probe-bus.md.
+# @anchor: cmake-mdbx-probes-option
 add_option(MDBX PROBES "Enable probe-bus (mdbx-probes) testing instrumentation" ${MDBX_ENABLE_TESTS})
 mark_as_advanced(MDBX_PROBES)
 #< dist-cutoff-end
