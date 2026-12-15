@@ -106,6 +106,7 @@ set(MDBX_TEST_TIMEOUTS
   "dupfix-addodd=30"
   "dupfix-multiple=300"
   "dupset-height-seek-gh0454=30"
+  "dupset-miss-inner-cursor-gh0917=30"
   "dupset-reduce-set-gh0388=30"
   "dupsort-seek-value-gh0378=60"
   "early-close-dbi=30"

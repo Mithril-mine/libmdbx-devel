@@ -291,6 +291,7 @@ anchor/measurement. The full measured matrices live in the
 | a non-DUPSORT table | `MDBX_INCOMPATIBLE` (@code `@anchor:cursor-ops-multival-args-checks`) |
 | `data==NULL` | `EINVAL` (@code `@anchor:cursor-ops-multival-args-checks`) |
 | `data>lmax` of a value (GBR) | `MDBX_BAD_VALSIZE` (@code `@anchor:cursor-seek-dupsort-badvalsize`) |
+| a value length outside the dupset's `lmin..lmax` on a multi key (GB/GBR; DUPFIXED/INTEGERDUP) | `MDBX_BAD_VALSIZE`; the couple stays consistent: from `N` the inner is dropped and `GET_CURRENT`=`ENODATA`; from `R` (±V*) the outer stays at the sought key (having moved there from another key included): `GET_CURRENT` answers a sub-page dupset's first value (the inner repositioned by the setup), for a nested-tree dupset (`N_DUP|N_TREE`) the inner stays fresh and `GET_CURRENT` answers `MDBX_ENODATA`; every other error of these exits (and of the same setup contour in `cursor_bring()`) leaves the whole couple poor — `GET_CURRENT`=`ENODATA` (@code `@anchor:cursor-seek-dup-err-pair-normalize`; before the [#917](https://github.com/Mithril-mine/libmdbx-devel/issues/917) fix `N` was left, for a sub-page dupset, as "hollow outer + positioned inner" and the `is_hollow()` assertion tripped, while every other error left the outer positioned and tripped the `cursor_ops()` poor check; pinned by the `dupset-miss-inner-cursor-gh0917` unit) |
 
 ### 5.4 `FIRST`, `LAST`
 

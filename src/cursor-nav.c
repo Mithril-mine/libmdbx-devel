@@ -49,6 +49,25 @@ bailout:
   return err;
 }
 
+/* The poor-normalization of the couple-setup error exits of cursor_bring()
+ * (the same cause as the seek's N_DUP-leg exits,
+ * `@anchor:cursor-seek-dup-err-pair-normalize`): an error exit after the
+ * couple's setup must not leave it half-positioned - every error other than
+ * the NOTFOUND miss makes the whole couple poor, while the miss (an empty,
+ * i.e. crafted, nested tree) keeps the outer pointed for the callers'
+ * NOTFOUND postconditions;
+ *
+ * the helper returns nothing on purpose: a cold callee is not inlined by
+ * GCC, and an error code returned across that boundary is opaque to the
+ * interprocedural analysis - the compiler would then see a "success without
+ * the key written" path, which the LTO link of the amalgamated build (`make
+ * dist`) reports as an error. The caller returns its own err, keeping the
+ * knowledge that the exit is not a success. */
+__cold static __noinline void cursor_bring_normalize_poor(MDBX_cursor *mc, const int err) {
+  if (err != MDBX_NOTFOUND)
+    be_poor(mc);
+}
+
 /* Функция-шаблон: Приземляет курсор на данные в текущей позиции.
  * В том числе, загружает данные во вложенный курсор при его наличии. */
 static __always_inline int cursor_bring(const bool inner, const bool tend2first, MDBX_cursor *__restrict mc,
@@ -83,13 +102,21 @@ static __always_inline int cursor_bring(const bool inner, const bool tend2first,
   const node_t *__restrict node = page_node(mp, ki);
   if (!inner && (node_flags(node) & N_DUP)) {
     int err = cursor_dupsort_setup(mc, node, mp);
-    if (unlikely(err != MDBX_SUCCESS))
+    if (unlikely(err != MDBX_SUCCESS)) {
+      /* The setup never returns a miss, so the normalization makes the
+       * couple poor here unconditionally (see the helper above). */
+      cursor_bring_normalize_poor(mc, err);
       return err;
+    }
     MDBX_ANALYSIS_ASSUME(mc->subcur != nullptr);
     if (node_flags(node) & N_TREE) {
       err = tend2first ? inner_first(&mc->subcur->cursor, data) : inner_last(&mc->subcur->cursor, data);
-      if (unlikely(err != MDBX_SUCCESS))
+      if (unlikely(err != MDBX_SUCCESS)) {
+        /* The nested navigation's failure: the miss keeps the outer pointed,
+         * every other error leaves the couple poor - the helper above. */
+        cursor_bring_normalize_poor(mc, err);
         return err;
+      }
     } else {
       if (!tend2first) {
         mc->subcur->cursor.ki[0] = (indx_t)mc->subcur->nested_tree.items - 1;
