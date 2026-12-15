@@ -289,6 +289,7 @@ eof-состояние.
 | не-DUPSORT таблица | `MDBX_INCOMPATIBLE` (@код `@anchor:cursor-ops-multival-args-checks`) |
 | `data==NULL` | `EINVAL` (@код `@anchor:cursor-ops-multival-args-checks`) |
 | `data>lmax` значения (GBR) | `MDBX_BAD_VALSIZE` (@код `@anchor:cursor-seek-dupsort-badvalsize`) |
+| значение вне `lmin..lmax` дупсета на мультиключе (GB/GBR; DUPFIXED/INTEGERDUP) | `MDBX_BAD_VALSIZE`; пара согласована: из `N` — внутренний сброшен, `GET_CURRENT`=`ENODATA`; из `R` (±V*) внешний остаётся на искомом ключе (в том числе перейдя с другого ключа): `GET_CURRENT` отвечает первое значение дупсета-подстраницы (внутренний перепозиционирован setup'ом), для дупсета-поддерева (`N_DUP|N_TREE`) внутренний остаётся свежим и `GET_CURRENT` отвечает `MDBX_ENODATA`; всякая иная ошибка этих выходов (и того же контура настройки пары в `cursor_bring()`) оставляет пару целиком poor — `GET_CURRENT`=`ENODATA` (@код `@anchor:cursor-seek-dup-err-pair-normalize`; до исправления [#917](https://github.com/Mithril-mine/libmdbx-devel/issues/917) из `N` для дупсета-подстраницы оставался «полый внешний + позиционированный внутренний» — срабатывал ассерт `is_hollow()`, а иные ошибки оставляли позиционированный внешний — poor-проверка `cursor_ops()`; закрепляет юнит `dupset-miss-inner-cursor-gh0917`) |
 
 ### 5.4 `FIRST`, `LAST`
 
