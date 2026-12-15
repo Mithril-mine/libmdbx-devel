@@ -10,7 +10,7 @@
 
 ## 1. Components
 
-- **Registry** — `tests/ci/config.json`, single source of truth: 170 build/test cells
+- **Registry** — `tests/ci/config.json`, single source of truth: 171 build/test cells
   (`id`, `runs-on`, `cmake` args incl. the `flag|value` pair form, `ctest`
   regex/exclude/runtime, `env`, optional `coverage`/`build_only`/`ndk`/`emulator`/
   `install` (argv lists run before the configure)/`expected_sec`/`build_parallel`),
@@ -116,18 +116,19 @@
 
 | Profile | Cells | Consumed by |
 |---|---|---|
-| `push-quick` | 13 | every push (master) / PR gate baseline |
-| `win-gate` | 10 | added on common-code changes (Windows axis matrix) |
+| `push-quick` | 12 | every push (master) / PR gate baseline |
+| `win-gate` | 9 | added on common-code changes (Windows axis matrix, full scope nightly) |
 | `full` | 24 | with the change-addressed gate, the fail-safe of the orchestrator; on-demand dispatch |
 | `coverage` | 3 | weekly `ci-dispatch` schedule (Sunday, the codecov export) + on-demand dispatch |
 | `linux-locking` | 8 | `MDBX_LOCKING` flavors |
 | `win-arm64` | 24 | ARM64-Windows cells |
 | `android-emulator` | 1 | emulator pilot |
-| `linux-nightly` | 12 | `ci-linux` schedule (+ the classic `make check` gate) |
+| `linux-nightly` | 14 | `ci-linux` schedule (+ the classic `make check` gate) |
 | `mac-nightly` | 5 | `ci-macos` schedule (incl. the three `macos-lock-futex*` cells) |
-| `android-nightly` | 4 | `ci-android` schedule |
+| `android-nightly` | 9 | `ci-android` schedule (the r26d/r27d build-only matrix + the r29 arm64 gate + the emulator pilot) |
+| `win-nightly` | 31 | `ci-windows` schedule (the settled option-deviation cells + the static/CRT/toolset/target legs) |
 
-`ci-windows` nightly runs the `win-gate` profile; the platform workflows also
+`ci-windows` nightly runs the `win-nightly-gate` composition (the `win-gate` and `win-nightly` profiles); the platform workflows also
 consume `repository_dispatch {dispatch-event}` (payload `ref`) — the shared agent
 fan-out signal (together with `ci-dispatch` and `ci-mcp-shared-graph-memory`).
 
