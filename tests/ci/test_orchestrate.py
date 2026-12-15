@@ -708,36 +708,51 @@ def test_no_anchor_selects_the_fail_safe(monkeypatch, capsys):
     assert out["cells"] == "gate-and-full-cell"
 
 
-def test_base_fallback_to_devel_second_candidate(monkeypatch, capsys):
-    """ORCH-10: when the requested base yields no anchor, origin/devel is
-    tried as the fallback candidate (previously untested)."""
+def anchor_queries(fake):
+    """The branches the anchor search queried, in order (the successful-run
+    listings; the head-branch supersede listing has no status filter)."""
+    return [q[0] for q in fake.listing_queries if q[2] == "success"]
+
+
+def test_base_fallback_second_candidate(monkeypatch, capsys):
+    """ORCH-10: when the requested base yields no anchor, the repository's
+    default branch is tried as the fallback candidate: the anchor search
+    queries the requested base first, then master, and the selection is
+    asked with the anchor the fallback supplied. Only the main lines
+    receive push runs (ORCH-26), so a base outside them has no anchor of
+    its own — without the fallback this gate degrades to the fail-safe."""
     head, _ = head_shas()
     anchor_sha = git("rev-parse", "HEAD~1").stdout.strip()
-
-    def fake_api(repo, path, token, method="GET", payload=None):
-        if path.startswith("branches/"):
-            return {"commit": {"sha": head}}
-        if path.startswith("pulls?"):
-            return []                          # no open PR: the push gate runs
-        if "branch=master" in path:
-            return {"workflow_runs": []}       # no successful master runs
-        if "branch=devel" in path:
-            return {"workflow_runs": [staged_run(801, anchor_sha, event="push",
-                                                 status="completed",
-                                                 conclusion="success")]}
-        return {"workflow_runs": []}
-
-    monkeypatch.setattr(orchestrate, "api", fake_api)
-    monkeypatch.setattr(orchestrate, "select_cells",
-                        lambda base_sha=None, profile=None: "cell-a\ncell-b")
-    rc = orchestrate.main([
-        "--repo", "acme/repo", "--workflow-id", "ci-dispatch.yml",
-        "--token", "fake-token", "--head-ref", "feature/x", "--head-sha", head,
-        "--base-ref", "origin/master", "--event", "push", "--run-id", "999"])
-    assert rc == 0
-    out = json.loads(capsys.readouterr().out)
+    fake = FakeApi(anchor_by_branch={
+        "master": [staged_run(801, anchor_sha, event="push",
+                              status="completed", conclusion="success")]},
+        tip=head)
+    calls = []
+    out = run_main(monkeypatch, capsys, fake, "feature/x", head,
+                   base_ref="origin/feature-base",
+                   select=fail_safe_select(calls, cells="cell-a\ncell-b"))
     assert out["skip"] is False
+    assert calls == [(anchor_sha, None)]
+    # The stdout JSON contract carries the anchor the fallback supplied.
+    assert out["base_sha"] == anchor_sha
     assert out["cells"] == "cell-a\ncell-b"
+    assert anchor_queries(fake) == ["feature-base", "master"]
+
+
+def test_default_base_is_not_queried_twice(monkeypatch, capsys):
+    """ORCH-10: a base that already is the repository's default branch —
+    the bare form the PR leg of the workflow passes — is the only
+    candidate: the guard must not append the same branch a second time."""
+    head, _ = head_shas()
+    fake = FakeApi(anchor_by_branch={}, tip=head)
+    calls = []
+    out = run_main(monkeypatch, capsys, fake, "feature/x", head,
+                   base_ref="master", select=fail_safe_select(calls))
+    assert out["skip"] is False
+    assert calls == [(None, "fail-safe")]
+    assert out["base_sha"] == ""
+    assert out["cells"] == "gate-and-full-cell"
+    assert anchor_queries(fake) == ["master"]
 
 
 def test_dry_run_never_cancels_or_tags(monkeypatch, capsys):

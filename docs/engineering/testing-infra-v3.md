@@ -56,7 +56,8 @@
   `profile`/`cell` + `ref` for agents (a bare event falls back to `push-quick`). A
   feature branch without a PR gets no automatic gate — gate it on demand via
   `repository_dispatch`. The `validate-config` job blocks the whole dispatch on
-  a registry inconsistency or a failing Python test of `tests/ci`. Nightly
+  a registry inconsistency, a selection-default spelling disagreement or a
+  failing Python test of `tests/ci`. Nightly
   ownership belongs to the per-platform workflows, not to the dispatcher.
 - **Orchestrator** — `tests/ci/orchestrate.py` (requirements:
   [ci-orchestrator-requirements.md](ci-orchestrator-requirements.md)), the sole owner of run cancellation
@@ -128,10 +129,17 @@ even when a run happens to select a coverage cell.
 - `check-coverage` — the change-addressed gate covers every OS/toolchain/arch/build
   axis derived from cell ids (`parse_axes`); additions to the id scheme must be
   mirrored there.
+- Both commands also run the selection-default consistency check: the
+  change-selection default base is one constant per language — the selector
+  defaults `--base` to its `DEFAULT_BASE` and the orchestrator falls back to
+  the same constant (pinned by import), and the shell and workflow spellings
+  equal it (pinned by text).
 - Both run as the blocking `validate-config` job of every dispatch and locally via
   `make test-ci-config`, together with the Python tests of `tests/ci` — the
   orchestrator (`test_orchestrate.py`, over the git history of the checkout), the
-  matrix resolver (`test_resolve_cells.py`) and the coverage converter
+  matrix resolver (`test_resolve_cells.py`), the testing-API pins
+  (`test_check_testing_api.py`), the selection-default consistency
+  (`test_validate_config.py`) and the coverage converter
   (`test_lcov_to_cobertura.py`): `python3 -m pytest tests/ci -q`. pytest is required.
 
 ## 4. Extending

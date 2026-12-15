@@ -38,6 +38,15 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 REGISTRY = REPO_ROOT / "tests" / "ci" / "config.json"
 
+# The default change-selection base: the repository's default branch (the
+# remote-qualified form). This is the single Python spelling of it — the
+# orchestrator derives its fallback candidate from it — and the shell and
+# workflow spellings are pinned to this constant by tests/ci/validate-config.py
+# (both check commands). The former default `origin/devel` named a branch the
+# repository does not have, so the documented no-argument run failed
+# (https://github.com/Mithril-mine/libmdbx-devel/issues/896).
+DEFAULT_BASE = "origin/master"
+
 
 def git(args):
     return subprocess.run(["git", "-C", str(REPO_ROOT), *args],
@@ -92,13 +101,21 @@ def hits_common(cfg, paths):
     return False
 
 
-def main():
+def build_parser():
+    """The CLI surface, built separately from main() so the consistency
+    check of tests/ci/validate-config.py can pin the --base default to the
+    DEFAULT_BASE constant by import (no source scraping)."""
     parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--base", default="origin/devel")
+    parser.add_argument("--base", default=DEFAULT_BASE)
     parser.add_argument("--profile")
     parser.add_argument("--cap", type=int, default=0)
     parser.add_argument("paths", nargs="*")
     parser.add_argument("-h", "--help", action="store_true")
+    return parser
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
 
     if args.help:

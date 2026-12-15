@@ -90,8 +90,10 @@ the last 30 days (`ANCHOR_MAX_AGE_DAYS`) — older SHAs are routinely rewritten 
 this repository and cannot be tagged; a SHA missing from the checkout is skipped with a
 single summary line, not a per-SHA error dump.
 
-ORCH-10. Base candidates: the requested base first, then `origin/devel` as fallback (a
-feature branch may branch off devel). The first candidate yielding an ancestor anchor wins.
+ORCH-10. Base candidates: the requested base first, then `origin/master` — the repository's
+default branch (the `DEFAULT_BASE` constant of `tests/ci/select-cells.py`) — as fallback
+(only the main lines receive push runs, ORCH-26, so a base outside them has no anchor of
+its own). The first candidate yielding an ancestor anchor wins.
 
 ORCH-11. Selection delegates to `tests/ci/select-cells.py` (`--base <anchor>`; on no
 anchor `--profile fail-safe`). Any non-zero exit is a fatal signal handled by INV-3.

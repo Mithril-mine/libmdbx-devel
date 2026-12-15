@@ -406,6 +406,19 @@ def plan(event: str, head_sha: str, run_id: str, runs: List[RunInfo],
     return decision
 
 
+def base_candidates(requested):
+    """ORCH-10: the requested base first, then the repository's default
+    branch (sc.DEFAULT_BASE) as a fallback candidate. Only the main lines
+    receive push runs (ORCH-26), so a base outside them has no anchor of its
+    own. The guard accepts the remote-qualified and the bare form of the
+    constant, so the default head is never queried twice."""
+    fallback = sc.DEFAULT_BASE
+    candidates = [requested]
+    if requested not in (fallback, fallback.split("/", 1)[-1]):
+        candidates.append(fallback)
+    return candidates
+
+
 # ----------------------------------------------------------------------------
 # Effects layer
 # ----------------------------------------------------------------------------
@@ -430,15 +443,11 @@ def main(argv=None):
         if not args.token:
             raise RuntimeError("GITHUB_TOKEN is empty")
 
-        # 1. successful base runs -> temporary tags (ORCH-8..10). Try the
-        #    requested base first, then origin/devel as a fallback: a feature
-        #    branch may branch off devel rather than master, so the "main"
-        #    base may not be an ancestor even though devel is.
-        base_candidates = [args.base_ref]
-        if args.base_ref not in ("origin/devel", "devel"):
-            base_candidates.append("origin/devel")
+        # 1. successful base runs -> temporary tags (ORCH-8..10). The
+        #    requested base first, then the repository's default branch as a
+        #    fallback candidate (base_candidates below).
         base_sha = None
-        for base_ref in base_candidates:
+        for base_ref in base_candidates(args.base_ref):
             base_branch = base_ref
             if base_branch.startswith("origin/"):
                 base_branch = base_branch[len("origin/"):]
