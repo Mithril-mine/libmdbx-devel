@@ -279,6 +279,17 @@ def test_missing_file_is_an_error_entry(tmp_path, monkeypatch):
     assert "tests/select-tests.sh: not readable" in errors[0]
 
 
+def test_install_field_shape_is_enforced():
+    """check_structure rejects a malformed `install` field: an empty argv
+    list would crash subprocess.run, so the lists must be non-empty."""
+    errors = []
+    cell = {"id": "cell-x", "runs-on": "windows-latest",
+            "cmake": [], "ctest": None, "install": [[]]}
+    vc.check_structure({"cells": [cell], "profiles": {}}, errors)
+    assert any("'install' must be a list of non-empty argv lists" in e
+               for e in errors), errors
+
+
 @pytest.mark.parametrize("cmd", ["check-structure", "check-coverage"])
 def test_check_runs_under_both_commands(tmp_path, monkeypatch, capsys, cmd):
     """Both validate-config commands run the selection-default check: a

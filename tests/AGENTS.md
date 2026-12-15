@@ -674,10 +674,12 @@ skipped the unit is not evidence. Registered does not mean executed.
   link untested). The mingw-32 cells' link failure (the runner's
   x86_64-w64-mingw32 toolchain carries no 32-bit import libraries — run
   49458454605) is addressed: the cells install the MSYS2 i686 toolchain
-  before cmake and point env.CC/CXX at C:/msys64/mingw32 (issue https://github.com/Mithril-mine/libmdbx-devel/issues/923);
-  the compile/link fixes are in the PR commits, and the RUNTIME
-  gather-write layer is tracked in issue https://github.com/Mithril-mine/libmdbx-devel/issues/944 - the cells stay
-  red on it; the first green nightly pass is the final proof.
+  before cmake — mingw32-make resolves from the runner's inherited PATH
+  (the image's preinstalled mingw64 provides it; make is
+  architecture-agnostic; the toolchain group carries no make) — and point
+  env.CC/CXX at C:/msys64/mingw32 (issue https://github.com/Mithril-mine/libmdbx-devel/issues/923),
+  plus the ior width fix (the commit); the first green nightly pass is the
+  final proof.
 - **A skip must explain itself**: `GTEST_SKIP()` with the reason and the
   condition; a silent `return` on an unmet precondition is forbidden.
 - **A unit specific to one locking flavor skips through

@@ -1004,13 +1004,14 @@
         "-DMDBX_BUILD_CXX:BOOL=OFF"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Debug dll=ON without-msvc-crt=ON bitness=32; the win-nightly profile (-m32 via CMAKE_C/CXX_FLAGS); the i686 toolchain via the MSYS2 step and the compile/link fixes (the ior width, the x86 safe-SEH config) are in the PR commits; the RUNTIME layer is tracked in issue https://github.com/Mithril-mine/libmdbx-devel/issues/944 - the cells stay red on its ctest failures (the ior gather write, error 998, per the issue); the first green nightly pass is the final proof; expected_sec awaiting the first green run",
+      "note": "ci-windows-mingw Debug dll=ON without-msvc-crt=ON bitness=32; the win-nightly profile (-m32 via CMAKE_C/CXX_FLAGS); the i686 toolchain via the MSYS2 step (mingw32-make resolves from the runner's inherited PATH - the image's preinstalled mingw64 provides it; make is architecture-agnostic; the toolchain group carries no make) + the ior width fix (the design commit); the first green nightly pass is the final proof; expected_sec awaiting the first green run",
       "build_parallel": 4,
       "install": [
         [
           "C:\\msys64\\usr\\bin\\pacman.exe",
           "-S",
           "--noconfirm",
+          "--needed",
           "mingw-w64-i686-toolchain"
         ]
       ]
@@ -1056,13 +1057,14 @@
         "-DMDBX_BUILD_CXX:BOOL=ON"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Release dll=ON without-msvc-crt=OFF bitness=32; the win-nightly profile (-m32 via CMAKE_C/CXX_FLAGS); the i686 toolchain via the MSYS2 step and the compile/link fixes (the ior width, the x86 safe-SEH config) are in the PR commits; the RUNTIME layer is tracked in issue https://github.com/Mithril-mine/libmdbx-devel/issues/944 - the cells stay red on its ctest failures (the ior gather write, error 998, per the issue); the first green nightly pass is the final proof; expected_sec awaiting the first green run",
+      "note": "ci-windows-mingw Release dll=ON without-msvc-crt=OFF bitness=32; the win-nightly profile (-m32 via CMAKE_C/CXX_FLAGS); the i686 toolchain via the MSYS2 step (mingw32-make resolves from the runner's inherited PATH - the image's preinstalled mingw64 provides it; make is architecture-agnostic; the toolchain group carries no make) + the ior width fix (the design commit); the first green nightly pass is the final proof; expected_sec awaiting the first green run",
       "build_parallel": 4,
       "install": [
         [
           "C:\\msys64\\usr\\bin\\pacman.exe",
           "-S",
           "--noconfirm",
+          "--needed",
           "mingw-w64-i686-toolchain"
         ]
       ]
@@ -1109,13 +1111,14 @@
         "-DMDBX_BUILD_CXX:BOOL=ON"
       ],
       "ctest": null,
-      "note": "ci-windows-mingw Release dll=OFF without-msvc-crt=OFF bitness=32 (-m32 via CMAKE_C/CXX_FLAGS); the win-nightly profile; the i686 toolchain via the MSYS2 step and the compile/link fixes (the ior width, the x86 safe-SEH config) are in the PR commits; the RUNTIME layer is tracked in issue https://github.com/Mithril-mine/libmdbx-devel/issues/944 - the cells stay red on its ctest failures (the ior gather write, error 998, per the issue); the first green nightly pass is the final proof; expected_sec awaiting the first green run",
+      "note": "ci-windows-mingw Release dll=OFF without-msvc-crt=OFF bitness=32 (-m32 via CMAKE_C/CXX_FLAGS); the win-nightly profile; the i686 toolchain via the MSYS2 step (mingw32-make resolves from the runner's inherited PATH - the image's preinstalled mingw64 provides it; make is architecture-agnostic; the toolchain group carries no make) + the ior width fix (the design commit); the first green nightly pass is the final proof; expected_sec awaiting the first green run",
       "build_parallel": 4,
       "install": [
         [
           "C:\\msys64\\usr\\bin\\pacman.exe",
           "-S",
           "--noconfirm",
+          "--needed",
           "mingw-w64-i686-toolchain"
         ]
       ]

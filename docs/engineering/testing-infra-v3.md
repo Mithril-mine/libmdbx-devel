@@ -14,8 +14,11 @@
   (`id`, `runs-on`, `cmake` args incl. the `flag|value` pair form, `ctest`
   regex/exclude/runtime, `env`, optional `coverage`/`build_only`/`ndk`/`emulator`/
   `expected_sec`/`build_parallel`/`install` — a list of argv lists run through
-  run-cell.py before the cmake section, rc 1 on failure), profiles, and
-  `common_prefixes` (12 entries).
+  run-cell.py before the cmake section, in the cell's env (the registry `PATH` entry
+  prepended to the inherited runner PATH), cwd the repo root, no shell, no `${VAR}`
+  expansion, rc 1 on any failure incl. an exec failure, no timeout of its own (the job
+  cap bounds it), a local run-cell.py run executes the install locally too), profiles,
+  and `common_prefixes` (12 entries).
   All MDBX build options are explicit `cmake` args — an `MDBX_*` env key is
   forbidden by the structure check (CMake never reads env; the runner is cmake-based).
   Every test-running cell carries an explicit `MDBX_CHECKING > 0` (the checked tier:
@@ -77,8 +80,9 @@
   less than an ordinary push; the matrix resolver refuses a selection without a cell, so
   a failed orchestrator fails the `resolve` job instead of running nothing.
 - **Runner** — `.github/workflows/ci-run.yml` (`workflow_call`): exactly one registry
-  cell per call, scope `fast`|`fast+hygiene`|`full`, per-cell env/cmake/ctest
-  semantics (build-only, emulator, NDK), the `nightly` input (the platform schedules
+  cell per call, scope `fast`|`fast+hygiene`|`full`, per-cell env/install/cmake/ctest
+  semantics (build-only, emulator, NDK, the `install` argv lists before cmake), the
+  `nightly` input (the platform schedules
   pass `CI_NIGHTLY=1` through it, enabling `GTEST_SHUFFLE` so a different subset of
   the suite runs each night under the soft deadline), `cell-metrics-<cell>` metrics
   artifact, coverage export and failure artifacts.
@@ -128,7 +132,8 @@ even when a run happens to select a coverage cell.
 
 - `tests/ci/validate-config.py check-structure` — unique ids, required fields,
   runners from `KNOWN_RUNNERS`, profile references resolve, common prefixes exist
-  on disk, `build_only` cells carry no ctest.
+  on disk, `build_only` cells carry no ctest, the `install` field is a list of
+  non-empty argv lists.
 - `check-coverage` — the change-addressed gate covers every OS/toolchain/arch/build
   axis derived from cell ids (`parse_axes`); additions to the id scheme must be
   mirrored there.
@@ -142,7 +147,9 @@ even when a run happens to select a coverage cell.
   orchestrator (`test_orchestrate.py`, over the git history of the checkout), the
   matrix resolver (`test_resolve_cells.py`), the testing-API pins
   (`test_check_testing_api.py`), the selection-default consistency
-  (`test_validate_config.py`) and the coverage converter
+  (`test_validate_config.py`), the per-cell install step of run-cell.py
+  (`test_run_cell.py`), the composed profile selection
+  (`test_select_cells.py`) and the coverage converter
   (`test_lcov_to_cobertura.py`): `python3 -m pytest tests/ci -q`. pytest is required.
 
 ## 4. Extending
