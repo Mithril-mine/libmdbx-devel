@@ -137,16 +137,17 @@ remains only as the SourceCraft cube runner.
 
   | Profile | Cells | Use |
   |---|---|---|
-  | `push-quick` | 13 | every push (devel/master) / PR gate baseline |
-  | `win-gate` | 10 | added on common-code changes (Windows axis matrix, full scope nightly) |
+  | `push-quick` | 12 | every push (devel/master) / PR gate baseline |
+  | `win-gate` | 9 | added on common-code changes (Windows axis matrix, full scope nightly) |
   | `full` | 24 | with the change-addressed gate, the fail-safe of the orchestrator; on-demand dispatch |
   | `coverage` | 3 | coverage-export cells |
   | `linux-locking` | 8 | MDBX_LOCKING flavors (SYSV/1988/2001/2008 x gcc/clang, Linux-only — fixed on Windows) |
   | `win-arm64` | 24 | ARM64-Windows cells |
   | `android-emulator` | 1 | android emulator pilot |
-  | `linux-nightly` | 12 | `ci-linux` schedule (+ the classic `make check` gate) |
+  | `linux-nightly` | 14 | `ci-linux` schedule (+ the classic `make check` gate) |
   | `mac-nightly` | 5 | `ci-macos` schedule (incl. the three `macos-lock-futex*` cells) |
-  | `android-nightly` | 4 | `ci-android` schedule |
+    | `android-nightly` | 9 | `ci-android` schedule (the r26d/r27d build-only matrix + the r29 arm64 gate + the emulator pilot) |
+  | `win-nightly` | 31 | `ci-windows` schedule (the settled option-deviation cells + the static/CRT/toolset/target legs) |
 
 - **master-config rule**: GitHub `repository_dispatch`/`schedule` fire only if the workflow file
   exists on the default branch and run against its HEAD; SourceCraft reads CI config from
