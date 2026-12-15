@@ -627,8 +627,8 @@ class Store:
         """fstat(fd) файла БД + признаки удаления (для db_fileinfo).
 
         На Windows — контрактная ошибка: mdbx_env_get_fd там отдаёт HANDLE,
-        а Env.file_stat() делает os.fstat(int) — 8-байтовый HANDLE в
-        4-байтовый int cdef-привязки (порча памяти). Сам механизм
+        а Env.file_stat() делает os.fstat(int) — os.fstat требует POSIX-int
+        fd, HANDLE по нему не передаётся. Сам механизм
         (LIFELINE/детекция удаления) на nt отключён — README/ARCHITECTURE.
         """
         if os.name == "nt":

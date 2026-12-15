@@ -1,11 +1,16 @@
 """Тесты низкоуровневого биндинга libmdbx."""
 
 import os
+import re
 
 import pytest
 
 from mcp import libmdbx as mdbx
 from mcp.store import _pack_u64, _unpack_u64
+
+# Корень репозитория: tests/ -> MCP-shared-graph-memory -> skynet -> корень.
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__)))))
 
 
 def test_constants():
@@ -262,3 +267,40 @@ def test_env_pid_guard_rejects_forked_child(tmp_path):
         # родитель не затронут
         with env.begin(readonly=True) as txn:
             pass
+
+
+def test_get_fd_out_buffer_matches_filehandle_type():
+    """Ширина буфера out-параметра mdbx_env_get_fd == sizeof(mdbx_filehandle_t).
+
+    Тип берётся из mdbx.h корня репозитория («platform-dependent file handle
+    type»: HANDLE на Windows, int на остальных платформах), размер — из cffi,
+    без байтовых констант «на глаз». Прежняя 4-байтовая `int *`-декларация
+    на Win64 писала 8-байтовый HANDLE мимо буфера и возвращала усечение.
+    """
+    header = os.path.join(_REPO_ROOT, "mdbx.h")
+    if not os.path.isfile(header):
+        pytest.skip("окружение без исходников репозитория (нет mdbx.h)")
+    with open(header, "r", encoding="utf-8") as f:
+        text = f.read()
+    variants = set(re.findall(r"typedef\s+(\w+)\s+mdbx_filehandle_t\s*;", text))
+    assert variants == {"HANDLE", "int"}, variants
+    # Ветка платформы: HANDLE (в winnt.h это void*) на nt, int на остальных.
+    # Сравнивается размер БУФЕРА (pointee объявленного указателя), а не
+    # размер самого указателя: ffi.new(FILEHANDLE_OUT_PTR) выделяет ровно
+    # один элемент этого типа, туда пишет библиотека.
+    header_ctype = "HANDLE" if os.name == "nt" else "int"
+    cffi_ctype = {"HANDLE": "void *", "int": "int"}[header_ctype]
+    pointee = {"int *": "int", "void **": "void *"}[mdbx.FILEHANDLE_OUT_PTR]
+    assert mdbx.ffi.sizeof(pointee) == mdbx.ffi.sizeof(cffi_ctype)
+
+
+def test_get_fd_and_file_stat(tmp_path):
+    """get_fd() возвращает рабочий fd: os.fstat указывает на файл БД."""
+    if os.name == "nt":
+        pytest.skip("fd БД на Windows — HANDLE, os.fstat по нему невозможен")
+    p = str(tmp_path / "fd.mdbx")
+    with mdbx.Env(p, maxdbs=8) as env:
+        fd = env.get_fd()
+        assert os.path.samestat(os.fstat(fd), os.stat(p))
+        fs = env.file_stat()
+        assert fs["nlink"] >= 1 and fs["size"] > 0
