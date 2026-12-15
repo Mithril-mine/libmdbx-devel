@@ -76,32 +76,41 @@ def _union_cells(cfg, names):
     return out
 
 
+# The composed names stand for a union of profiles rather than for one
+# profile; the membership table below is the single source of their tuples
+# and `composed_cells()` the one accessor over `_union_cells()`.
+#   change-addressed   union(push-quick, win-gate): the gate a common change runs
+#   fail-safe          union(push-quick, win-gate, full): never less than an
+#                      ordinary push - it contains every cell an ordinary push
+#                      runs, so a run without a diff anchor — or one that failed
+#                      inside the orchestrator — never checks less than an
+#                      ordinary push
+#                      (https://github.com/Mithril-mine/libmdbx-devel/issues/722)
+#   win-nightly-gate   union(win-gate, win-nightly): the Windows nightly
+#                      platform gate of ci-windows.yml - the win-gate cells keep
+#                      their nightly full-scope run; the win-nightly profile
+#                      carries the settled option-deviation cells
+COMPOSED_MEMBERSHIP = {
+    "change-addressed": ("push-quick", "win-gate"),
+    "fail-safe": ("push-quick", "win-gate", "full"),
+    "win-nightly-gate": ("win-gate", "win-nightly"),
+}
+
+
+def composed_cells(cfg, name):
+    """union(COMPOSED_MEMBERSHIP[name]), deduplicated, order-preserving."""
+    return _union_cells(cfg, COMPOSED_MEMBERSHIP[name])
+
+
 def change_addressed_cells(cfg):
     """union(push-quick, win-gate), deduplicated, order-preserving."""
-    return _union_cells(cfg, ("push-quick", "win-gate"))
+    return composed_cells(cfg, "change-addressed")
 
 
 def failsafe_cells(cfg):
     """union(push-quick, win-gate, full), deduplicated, order-preserving: the
-    selection of the orchestrator's fail-safe. It contains every cell an
-    ordinary push runs, so a run without a diff anchor — or one that failed
-    inside the orchestrator — never checks less than an ordinary push
-    (https://github.com/Mithril-mine/libmdbx-devel/issues/722)."""
-    return _union_cells(cfg, ("push-quick", "win-gate", "full"))
-
-
-def win_nightly_gate_cells(cfg):
-    """union(win-gate, win-nightly), deduplicated, order-preserving: the
-    Windows nightly platform gate of ci-windows.yml. The win-gate cells keep
-    their nightly full-scope run; the win-nightly profile carries the settled
-    option-deviation cells (the duplicates among the unprofiled ones are
-    dropped, the rest moved here)."""
-    return _union_cells(cfg, ("win-gate", "win-nightly"))
-
-
-# Names that stand for a union of profiles rather than for one profile.
-COMPOSED_PROFILES = {"change-addressed": change_addressed_cells, "fail-safe": failsafe_cells,
-                     "win-nightly-gate": win_nightly_gate_cells}
+    orchestrator's fail-safe selection (never less than an ordinary push)."""
+    return composed_cells(cfg, "fail-safe")
 
 
 def hits_common(cfg, paths):
@@ -137,8 +146,8 @@ def main():
     cfg = json.loads(REGISTRY.read_text(encoding="utf-8"))
 
     if args.profile:
-        if args.profile in COMPOSED_PROFILES:
-            result = COMPOSED_PROFILES[args.profile](cfg)
+        if args.profile in COMPOSED_MEMBERSHIP:
+            result = composed_cells(cfg, args.profile)
         else:
             result = profile_cells(cfg, args.profile)
         if result is None:
