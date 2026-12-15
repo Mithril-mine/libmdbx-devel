@@ -1,0 +1,103 @@
+name: probe-memory-model
+
+# Hardware memory-model discrimination probe for the CI runners (the
+# Message-Passing litmus with compiler-only barriers, probe/README.md).
+#
+# It answers one question, by dispatch only: does an arm64 runner expose a
+# real ARM64 relaxed store order, or is it emulated/TSO-effective? The
+# registry caveat (docs/engineering/testing-infra-v3.md, "The memory order
+# of the arm64 cells") assumes the latter; a nonzero MP-bad count on an
+# arm64 runner where the ubuntu x86 control shows zero refutes it, and
+# identical zero behavior keeps the caveat. The instrument is deliberately
+# fence-free: relaxed atomics + a compiler-only barrier, so the outcome
+# reflects the hardware memory model alone.
+#
+# The operative trigger is the scoped pull_request below: GitHub indexes
+# workflow_dispatch only for workflows present on the default branch, so a
+# branch-only probe file cannot be dispatched (it 404s), while the PR
+# trigger runs the probe from its own branch -- on a draft PR touching
+# probe/** only, so it never joins the general gates. workflow_dispatch is
+# kept for the day the file lands on master. It measures the runners
+# rather than the library: the counts are read from the log, no job fails
+# on them.
+
+env:
+  CI: GITHUB
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [master]
+    paths:
+      - ".github/workflows/probe-memory-model.yml"
+      - "probe/**"
+
+jobs:
+  litmus:
+    name: memory-model (${{ matrix.name }})
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The x86 TSO control: a nonzero MP-bad count here means the
+          # instrument itself is broken (an emitted fence or an elided
+          # barrier), and every other count of the run is void.
+          - name: linux-x86-tso-control
+            runs-on: ubuntu-latest
+          # The linux-arm leg: an arm64-positive control for the
+          # instrument (a nonzero proves the litmus detects a relaxed
+          # model on arm64 hardware, so a windows zero is not an
+          # instrument failure) and the linux-arm discriminator itself:
+          # nonzero -> ubuntu-26.04-arm is native and its caveat lifts;
+          # zero -> inconclusive and the caveat stays. The label is
+          # proven working in this repo (4 registry gate cells run on
+          # it, tests/ci/config.json).
+          - name: linux-arm64-ubuntu-26.04
+            runs-on: ubuntu-26.04-arm
+          # The two windows arm64 runners under test (the memory-order
+          # caveat names all three labels among the emulated-suspect
+          # cells).
+          - name: windows-arm64
+            runs-on: windows-11-arm
+          - name: windows-vs2026-arm64
+            runs-on: windows-11-vs2026-arm
+    steps:
+      - name: checkout
+        uses: actions/checkout@v7
+
+      - name: compile (g++ -O2, the x86 TSO control)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -O2 -std=c++17 -Wall -Wextra -Werror -pthread \
+            probe/memory-model-litmus.c++ -o probe/memory-model-litmus
+
+      - name: configure (CMake locates cl.exe, the ci-windows pattern)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cmake -S probe -B probe/build -A ARM64
+
+      - name: build (cl.exe /O2 via Release)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cmake --build probe/build --config Release
+
+      - name: run the litmus (read the MP-bad counts from this log)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: ./probe/memory-model-litmus
+
+      - name: run the litmus (read the MP-bad counts from this log)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: probe/build/Release/memory-model-litmus.exe
