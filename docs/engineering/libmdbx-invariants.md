@@ -98,8 +98,9 @@ page state machine, GC/читатели, курсорная машина) — в
 и промахи `TO_PAIR_EQUAL`/`TO_EXACT_KEY_VALUE_EQUAL` вне мультизначений —
 оставляют читаемую запись (вердикт keep —
 [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674)); miss «первый ≥»
-(`SET_RANGE`, `GET_BOTH_RANGE`, `SET_UPPERBOUND/LOWERBOUND`) даёт позицию
-первого большего либо строгое «за концом»; `GREATER_THAN`/`LESSER_THAN`
+(`SET_RANGE`, `SET_UPPERBOUND/LOWERBOUND`) даёт позицию
+первого большего либо строгое «за концом»; промах `GET_BOTH_RANGE` —
+`H`, как у прочих точных промахов; `GREATER_THAN`/`LESSER_THAN`
 оседают на соседней записи либо возвращают `MDBX_NOTFOUND`.
 
 **R5 — explicit marking.** Промежуточные состояния (за хвостом
@@ -198,6 +199,7 @@ S2/S3/S4/S6/S7/S11/S14 (B+tree↔CoW↔GC↔Txn↔Cursor↔Overflow↔WAF) —
 | INV-CC4/CC5 | Каждая явная регистрация временного курсора в `txn->cursors[dbi]` обязана париться на каждом выходе (23 сайта проверены; единственное нарушение — cursor-put-current-dangling-registration, исправлен) |
 | INV-CB1..CB6 | Границы роста sub-page (subpage_limit ≤ leaf_nodemax−NODESIZE); dupfix size bound; «отравленный» txn содержит курсоры; clc pin discipline; единая кодировка seek-промаха за концом; full-collapse навигация |
 | INV-CUT-COUNT | Счётчик таблицы (`tree->items`) — свидетельство удалений для cut-API (`mdbx_cursor_bunch_delete()` и `mdbx_cursor_delete_range()` в `api-cursor.c`): на каждом выходе после удалённой записи счётчик уже уменьшен, поэтому одно сравнение на выходе (`tree_cutoff_range()` в `tree-cutoff.c` и выход `mdbx_cursor_bunch_delete()`) отличает ошибку после удаления — счётчик изменён, транзакция помечается `MDBX_TXN_ERROR` — от ошибки до первого удаления — счётчик цел, транзакция остаётся в состоянии, которое оставил отказавший шаг. Свойство держат сайты: `cursor_del()` в `cursor-mut.c` считает целый ключ до `node_del()` и одно значение DUPSORT-ключа — на выходе ошибки вложенного удаления; дубликатный цикл `cutoff_storey()` сводит счётчик таблицы и копию второго курсора на каждом выходе, ошибочные включены; заголовок вложенного дерева в узле на успехе пишет хвост выреза — внешний `cursor_del()` возвращает в узел освеженную копию `begin` или удаляет узел вместе с последними значениями ключа, на ошибочном выходе пишет заголовок сам выход, поскольку ошибка возвращается мимо хвоста; `tree_cutoff_twig()` уменьшает счётчик на листе до его retire; `cutoff_zikkurat()` и `tbl_purge()` в `table.c` помечают транзакцию при любой своей ошибке, а счётчик очищаемой таблицы обнуляется только по завершении очистки. Доказано матрицами отказов с fault'ом после первого удаления: `cut-txn-error` (все 11 действий и все 7 форм диапазона) и `delete-range-contracts` ([#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670)) |
+| cursor-seek-exact-miss-hollow | Каждый промах точного поиска в `cursor_seek()` модуля `cursor-seek.c` (`SET`/`SET_KEY` — по ключу; `GET_BOTH` — по паре; `GET_BOTH_RANGE` — по ключу и по значению, на мульти- и на одиночном ключе) выходит из функции только через общий `target_not_found` (`@anchor:cursor-seek-target-not-found-hollow`): `NOTFOUND` ⇒ hollow пары. Постусловие проверяют `cASSERT0` в `cursor_ops()`; иные `NOTFOUND`-выходы — транзиентные пустые структуры (пустой первый лист при создании первой страницы, пустой корень пустой таблицы), исключённые условием `mc->tree->items` постусловия. Закрепления: юнит `both-range-single-miss-hollow-gh0674`, ячейки `key_single_value_above_all` измерителя `mechanics-measure`; близнецы `stable`/`lts` несут ту же ногу без исправления — лемма верна для master; перенос — отдельная производная для ветки |
 
 ### 7.5 Транзакции / GC
 
@@ -259,13 +261,13 @@ loads), mdbx.h inline layer, C++-обёртки zero-overhead (асс-прове
 
 Что этим документом ещё не описано — ведётся по [AGENTS.md](../../AGENTS.md), `@anchor:agents-md-doc-map`:
 отсутствие леммы здесь — не свидетельство отсутствия требования. По состоянию
-на 2026-12-14 документ не называет — ни именем файла без расширения (регистр
+на 2026-12-15 документ не называет — ни именем файла без расширения (регистр
 не важен, дефис или подчёркивание), ни именем функции, определённой в этом
-файле, — 32 модуля `src/`: `alloy.c`, `api-cold.c`, `api-copy.c`,
+файле, — 31 модуль `src/`: `alloy.c`, `api-cold.c`, `api-copy.c`,
 `api-dbi.c`, `api-extra.c`, `api-gc.c`, `api-get-cached.c`,
 `api-key-transform.c`, `api-misc.c`, `api-opts.c`, `api-range-estimate.c`,
 `api-txn-data.c`, `api-txn.c`, `chk-report.c`, `chk-walk.c`, `cursor-nav.c`,
-`cursor-seek.c`, `cursor-setup.c`, `dml.c`, `gc-get.c`,
+`cursor-setup.c`, `dml.c`, `gc-get.c`,
 `histogram.c`, `lck-windows.c`, `logging_and_debug.c`, `mvcc-readers.c`,
 `page-get.c`, `page-iov.c`, `page-ops.c`, `rthc.c`,
 `tree-search.c`, `txl.c`, `txn-ro.c`, `utils.c`.
@@ -279,8 +281,10 @@ loads), mdbx.h inline layer, C++-обёртки zero-overhead (асс-прове
 оставляет здесь. Список сокращает и работа, которая разобралась в модуле
 ([AGENTS.md](../../AGENTS.md), `@anchor:agents-md-interrelations`). Гипотеза без доказательства записывается
 сюда как открытый вопрос — с источником; доказанной она становится в §7.
-Открытые вопросы: кроме отмеченного в таблице §5 (`TO_KEY_EQUAL`,
-[#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674)) — нет.
+Открытые вопросы: нет. (Натяжение `TO_KEY_EQUAL`/GBR
+[#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) разобрано:
+`TO_KEY_EQUAL` — вердикт keep с судьбой курсора в контракте `mdbx.h`; промах
+GBR на одиночном ключе сведён к `H` — лемма `cursor-seek-exact-miss-hollow`.)
 (Вопрос о восстановительной записи `meta_override()` вне WRITEMAP решён:
 двухфазный транспорт ей не требуется, доказательство — в лемме `meta-rw-alias`
 и в комментарии `meta_override()` в `src/meta.c`.)

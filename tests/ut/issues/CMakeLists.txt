@@ -51,6 +51,7 @@ add_gtest_merged(t_issues-cursor-tree SOURCES
         "issue_gh0454.c++"
         "issue_gh0485_put_dangling_cursor.c++"
         "issue_gh0485_depthmask_height.c++"
+        "issue_gh0674.c++"
         "issue_gh0687.c++"
         "issue_gh0688.c++"
         "issue_gh0689.c++")
@@ -236,6 +237,7 @@ add_gtest_unit(t_issues-gc-defrag defrag-goal-edge-gh0600 SUITE defrag_goal_edge
 add_gtest_unit(t_issues-gc-defrag retired-pages-reserve-gh0605 SUITE retired_pages_reserve_gh0605 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-gc-defrag defrag-no-progress-gh0614 SUITE defrag_no_progress_gh0614 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-gc-defrag gc-list-walk-gh0619 SUITE gc_list_walk_gh0619 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree both-range-single-miss-hollow-gh0674 SUITE both_range_single_miss_hollow_gh0674 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree alldups-single-value-gh0688 SUITE alldups_single_value_gh0688 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree set-range-past-end-gh689 SUITE set_range_past_end_gh689 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn txn-amend-first-write-gh0696 SUITE txn_amend_first_write_gh0696 LABELS "ut;ut.issues")

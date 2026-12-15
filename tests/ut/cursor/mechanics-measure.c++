@@ -371,7 +371,7 @@ void cm_begin_phase(const char *phase) {
 // lines. Asserted inline by cm_end_phase() from the very TEST that produced
 // the phase, so the check does not depend on the TEST execution order.
 static const char *const kGoldenDigests[][2] = {
-    {"get", "21898/44e63d153c4efc72"}, {"put_del", "250/0bc21f4244ee6e3a"},
+    {"get", "23362/20dd3b4d7730abb4"}, {"put_del", "250/0bc21f4244ee6e3a"},
     {"mc", "23/4e57cf113823bbcd"}, // the depth mask covers the "depth N->M" action labels
     {"bunch", "198/26dc6c7efd990079"}, {"put_flags_lifecycle", "29/1dc46c5a59b67169"},
 };
@@ -695,6 +695,19 @@ std::vector<call> make_calls(const opinfo &o, const table &t, size_t maxkey) {
       add("pair_between_values", cls::GT, k1, &btw);
       add("key_hit_value_below_all", cls::HIT, k1, &zero);
       add("key_hit_value_above_all", cls::GTV, k1, &zz);
+      // the first single-value key, chosen by t.nvals instead of the position parity: the value above it
+      // is the single-key miss of the pair/value families, the value below it - the answer of the key's
+      // single value (https://github.com/Mithril-mine/libmdbx-devel/issues/674). The single-record table
+      // has no single-value key: its only key holds the three values, so there both cells are multi-key
+      // ones.
+      size_t ksingle = t.n() / 2;
+      for (size_t i = 0; i < t.n(); ++i)
+        if (t.nvals[i] == 1) {
+          ksingle = i;
+          break;
+        }
+      add("key_single_value_above_all", cls::GTV, t.keys[ksingle], &zz);
+      add("key_single_value_below_all", cls::HIT, t.keys[ksingle], &zero);
       add("last_key_value_above_all", cls::PASTV, lastk, &zz);
       add("last_record_pair", o.op == MDBX_SET_UPPERBOUND ? cls::LASTHIT : cls::HIT, lastk, &a);
     }
