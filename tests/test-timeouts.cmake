@@ -30,6 +30,7 @@ set(MDBX_TEST_TIMEOUTS
   "api-contract-gh0319=690"
   "append-positioning-gh0066=30"
   "backlog-error-message-gh0096=30"
+  "both-range-single-miss-hollow-gh0674=30"
   "buffer-alloc-contract-gh0099=30"
   "buffer-assign-noexcept-gh0078=30"
   "buffer-clone-silo=30"

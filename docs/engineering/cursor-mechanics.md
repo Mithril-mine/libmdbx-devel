@@ -38,9 +38,9 @@
   сдвигать курсор под наблюдением.
 - **Происхождение утверждений**: «по ЗN» — выведено из закона раздела 3;
   «измерено CM-…» — подтверждено измерителем
-  `tests/ut/cursor/mechanics-measure.c++` (строки `CM|`): 22 398 строк в
+  `tests/ut/cursor/mechanics-measure.c++` (строки `CM|`): 23 862 строк в
   пяти golden-фазах (число строк + дайджест замаскированных строк закреплены
-  в измерителе — любое изменение поведения ломает golden-тест): get 21 898,
+  в измерителе — любое изменение поведения ломает golden-тест): get 23 362,
   put_del 250, mc 23, bunch 198,
   put_flags_lifecycle 29; вне дайджестов — только 9 строк заголовка setup
   и одна заметка `put_del` (см. §9). Каждая строка `CM|` проходит через маску
@@ -216,7 +216,7 @@ eof-состояние.
 | `U` | все пробы отказывают: `mdbx_cursor_copy` → `EINVAL`, операции → `EINVAL` | unbound (`ready4dispose`) | `create` до bind; **после конца транзакции** (kept); после OUSTED-сброса — пробами не различаются (сверено с контрактом) |
 | `N` | `eof=T`, GC=`ENODATA`, NEXT и PREV — записи | `z_fresh` | create/bind/reset |
 | `P` | `eof=T`, все три `ENODATA`, first=last=T | poor | после опустошения дерева/drop/defrag/ошибок; на одностраничном дереве пробами не отличим от H (`P-or-H`) |
-| `H` | `eof=T`, GC=`ENODATA`, NEXT=`ENODATA` | `z_hollow`, стек тёплый | промах точного поиска (SET/SET_KEY/GET_BOTH) |
+| `H` | `eof=T`, GC=`ENODATA`, NEXT=`ENODATA`, PREV=`ENODATA` | `z_hollow`, стек тёплый | промах точного поиска по ключу (SET/SET_KEY/GET_BOTH/GET_BOTH_RANGE) и по паре (`TO_EXACT_KEY_VALUE_*` при отсутствии ключа) |
 | `R` | `eof=F`, GC=запись | plain/edge | успешное позиционирование |
 | `E` | `eof=T`, GC=запись, NEXT=`NOTFOUND`, PREV≠GC | `z_eof_soft` | пользовательский ход вперёд от последней записи (`eof_hard_clear` сработал) |
 | `Xa` | `eof=T`, GC=`NOTFOUND`, GCK=`NOTFOUND`, NEXT=`NOTFOUND`, PREV=запись | `z_eof_soft|z_eof_hard`, `ki==numkeys` | промах за концом, **любой путь поиска** (`@anchor:cursor-seek-eof-right-edge`, `@anchor:cursor-seek-miss-past-end-slot`) |
@@ -275,14 +275,16 @@ eof-состояние.
 | `key>maxkey`, таблица с ключами переменной длины | ключ ищется как отсутствующий → исходы «промаха» выше (`NOTFOUND`+H/Xa; измерено, @код `cogs.h:check_key` — `BAD_VALSIZE` только при `lmin==lmax`) | З1 |
 | `key>maxkey`, fixed-size ключи (`INTEGERKEY`) | `MDBX_BAD_VALSIZE` (@код `cogs.h:check_key`) | З1 |
 
+<!-- @anchor: cursor-both-family-tables -->
 ### 5.3 `GET_BOTH`, `GET_BOTH_RANGE` (только DUPSORT)
 
 | Ситуация | Исход |
 |---|---|
 | пара найдена | `SUCCESS`, `R` на заданном значении (GBR — на первом ≥ заданного; @код `@anchor:cursor-seek-dupsort-range-leg`) |
+| значение ниже единственного (GBR): одиночный ключ | `SUCCESS` на единственном значении — оно и есть первое ≥ искомого (@код `@anchor:cursor-seek-single-value-compare-leg`) |
 | ключ есть, значения нет (GBR) | `SUCCESS` на первом > заданного либо `NOTFOUND` (за хвостом дупсета) |
 | мультиключ, пара/значение не найдены | `NOTFOUND`, `H` |
-| ключ есть, значение не найдено (GBR): одиночный ключ | `NOTFOUND`, `H` (измерено; формулировка контракта GBR-4/5 «состояние не устанавливается» на текущем пине не воспроизводится) |
+| ключ есть, значение не найдено (GBR): одиночный ключ | `NOTFOUND`, `H` — та же нормализация в hollow, что у мультиключа и `GET_BOTH`, со всякого предсостояния (контракт [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674); @код `@anchor:cursor-seek-single-value-compare-leg` + `@anchor:cursor-seek-target-not-found-hollow`) |
 | пара/ключ не найдены (GB) | `NOTFOUND`, `H` |
 | не-DUPSORT таблица | `MDBX_INCOMPATIBLE` (@код `@anchor:cursor-ops-multival-args-checks`) |
 | `data==NULL` | `EINVAL` (@код `@anchor:cursor-ops-multival-args-checks`) |
@@ -702,10 +704,10 @@ N/P (`ENODATA`) по eof-проверке, `scan` останавливается
   файл `mechanics-measure.log` в рабочем каталоге теста (запись ctest
   называет файл именем юнита через `MDBX_TST_UNIT_NAME`; прямой запуск
   бинарника — именем исполняемого файла). В файле — фазы
-  матрицы «операция × предсостояние × аргумент → исход/состояние» (22 398
-  строк по золотым дайджестам: get 21 898, put_del 250, mc 23, bunch 198,
+  матрицы «операция × предсостояние × аргумент → исход/состояние» (23 862
+  строк по золотым дайджестам: get 23 362, put_del 250, mc 23, bunch 198,
   put_flags_lifecycle 29), 9 строк заголовка setup и одна заметка
-  `put_del` — 22 408 строк на зелёном прогоне (5 фаз, 0 неопознанных
+  `put_del` — 23 872 строк на зелёном прогоне (5 фаз, 0 неопознанных
   состояний); stdout уносит только строки `CM|golden` (построчный вывод
   через перехватываемый stdout измерен в ~1 мс за строку на части
   раннеров). Файл переживает прогон, а на красной клетке его собирает
@@ -732,9 +734,8 @@ N/P (`ENODATA`) по eof-проверке, `scan` останавливается
 
 ## 10. Открытые вопросы («ask») и исторические расхождения
 
-Каждый вопрос — выявленный дефект/несоответствие, оформлен отдельным issue: [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) (R3-натяжение промаха GBR/TO_KEY_EQUAL). Промах поиска за концом сведён к одному слоту ([#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689)); вопрос [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) о числе past-end-состояний решён с сохранением `Xb`/`Xv`: поисковые промахи за концом — единый непрочитываемый `Xa`, читаемые `Xb`/`Xv` остаются сырым шагам и удалениям (см. 4, 5.5, 5.9 и 5.13). Раздел — последний намеренно: при решении вопроса его строка удаляется без перенумерации остальных разделов.
+Каждый вопрос — выявленный дефект/несоответствие, оформлен отдельным issue: [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) (R3-натяжение промаха GBR/TO_KEY_EQUAL). Промах поиска за концом сведён к одному слоту ([#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689)); вопрос [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) о числе past-end-состояний решён с сохранением `Xb`/`Xv`: поисковые промахи за концом — единый непрочитываемый `Xa`, читаемые `Xb`/`Xv` остаются сырым шагам и удалениям (см. 4, 5.5, 5.9 и 5.13). Натяжение [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) разобрано: `TO_KEY_EQUAL` — вердикт keep с судьбой курсора в контракте `mdbx.h`, промах GBR на одиночном ключе сведён к `H` (запись вердикта — таблица семейства выше, `@anchor:cursor-both-family-tables`, и лемма `cursor-seek-exact-miss-hollow` инвариантов). Раздел — последний намеренно: при решении вопроса его строка удаляется без перенумерации остальных разделов.
 
 | ID | Вопрос | Факт на текущем пине | Вердикт владельца |
 |---|---|---|---|
-| ask-5 — [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) | промах `TO_KEY_EQUAL`/GBR оставляет курсор на соседней большей записи, и она читается (`GET_CURRENT`/`del`) — натяжение с R3/R4 | измерено: `NOTFOUND` + позиция на большей записи (см. 5.9/5.3) | keep: для `TO_KEY_EQUAL` судьба курсора дописана в контракт `mdbx.h` — детерминированно остаётся на ближайшем большем ключе, запись читается; GBR на одиночном ключе — отдельный PR движка |
 | закрыто (A4-NOOVERWRITE) | «KEYEXIST vs EKEYMISMATCH» для NOOVERWRITE | не подтверждается: NOOVERWRITE → `KEYEXIST` с `data`=старое значение — подтверждает PUT-4 контракта (@код+измерено) | — |

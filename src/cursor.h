@@ -497,6 +497,10 @@ MDBX_INTERNAL int __must_check_result cursor_sibling_right(MDBX_cursor *mc);
 
 typedef struct cursor_set_result {
   int err;
+  /* The exact-match flag of the underlying search. For MDBX_GET_BOTH_RANGE on a single-value key it
+   * stays true even when a lesser sought value is answered by that single value; on a multi-value key
+   * it carries the inner seek's exact-value answer. For the both-family operations no caller reads
+   * .exact, only .err. */
   bool exact;
 } csr_t;
 

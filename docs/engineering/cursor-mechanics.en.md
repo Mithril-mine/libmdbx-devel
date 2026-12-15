@@ -41,9 +41,9 @@
   the cursor under observation.
 - **Provenance of statements**: «by L-N» — derived from a law of section 3;
   «measured by CM-…» — confirmed by `tests/ut/cursor/mechanics-measure.c++`
-  (the `CM|` lines): 22,398 lines in five golden phases (the line count +
+  (the `CM|` lines): 23,862 lines in five golden phases (the line count +
   the digest of masked lines are pinned in the harness — any behaviour
-  change breaks the golden test): get 21,898, put_del 250,
+  change breaks the golden test): get 23,362, put_del 250,
   mc 23, bunch 198, put_flags_lifecycle 29; outside the digests are only
   the 9 setup header lines and the one `put_del` note (see §9). Every
   `CM|` line passes through
@@ -219,7 +219,7 @@ implementer.
 | `U` | every probe refuses: `mdbx_cursor_copy` → `EINVAL`, operations → `EINVAL` | unbound (`ready4dispose`) | `create` before bind; **after a transaction end** (kept); after an OUSTED reset — indistinguishable by probes (harmonized with the contract) |
 | `N` | `eof=T`, GC=`ENODATA`, NEXT and PREV are records | `z_fresh` | create/bind/reset |
 | `P` | `eof=T`, all three `ENODATA`, first=last=T | poor | after emptying a tree / drop / defrag / errors; on a one-page tree indistinguishable from H by probes (`P-or-H`) |
-| `H` | `eof=T`, GC=`ENODATA`, NEXT=`ENODATA` | `z_hollow`, warm stack | a miss of the exact search (SET/SET_KEY/GET_BOTH) |
+| `H` | `eof=T`, GC=`ENODATA`, NEXT=`ENODATA`, PREV=`ENODATA` | `z_hollow`, warm stack | an exact-key search miss (SET/SET_KEY/GET_BOTH/GET_BOTH_RANGE) and an exact-pair search miss (`TO_EXACT_KEY_VALUE_*` with the key absent) |
 | `R` | `eof=F`, GC=a record | plain/edge | successful positioning |
 | `E` | `eof=T`, GC=a record, NEXT=`NOTFOUND`, PREV≠GC | `z_eof_soft` | a user forward move from the last record (`eof_hard_clear` fired) |
 | `Xa` | `eof=T`, GC=`NOTFOUND`, GCK=`NOTFOUND`, NEXT=`NOTFOUND`, PREV=a record | `z_eof_soft|z_eof_hard`, `ki==numkeys` | a miss past the end, **any search path** (`@anchor:cursor-seek-eof-right-edge`, `@anchor:cursor-seek-miss-past-end-slot`) |
@@ -277,14 +277,16 @@ anchor/measurement. The full measured matrices live in the
 | `key>maxkey`, a variable-length-key table | the key is searched as absent → the "miss" outcomes above (`NOTFOUND`+H/Xa; measured, @code `cogs.h:check_key` — `BAD_VALSIZE` only when `lmin==lmax`) | L-1 |
 | `key>maxkey`, fixed-size keys (`INTEGERKEY`) | `MDBX_BAD_VALSIZE` (@code `cogs.h:check_key`) | L-1 |
 
+<!-- @anchor: cursor-both-family-tables-en -->
 ### 5.3 `GET_BOTH`, `GET_BOTH_RANGE` (DUPSORT only)
 
 | Situation | Outcome |
 |---|---|
 | the pair found | `SUCCESS`, `R` on the given value (GBR — on the first ≥ the given one; @code `@anchor:cursor-seek-dupsort-range-leg`) |
+| a value below the single one (GBR): a single key | `SUCCESS` on that single value — it is exactly the first one at or after the sought one (@code `@anchor:cursor-seek-single-value-compare-leg`) |
 | the key exists, the value does not (GBR) | `SUCCESS` on the first > the given one, or `NOTFOUND` (past the dupset tail) |
 | a multi key, the pair/value not found | `NOTFOUND`, `H` |
-| a single key, the value not found (GBR) | `NOTFOUND`, `H` (measured; the contract GBR-4/5 wording "no state is set" does not reproduce at the current pin) |
+| a single key, the value not found (GBR) | `NOTFOUND`, `H` — the same hollow normalization as for a multi key and `GET_BOTH`, from every pre-state (the contract of [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674); @code `@anchor:cursor-seek-single-value-compare-leg` + `@anchor:cursor-seek-target-not-found-hollow`) |
 | the pair/key not found (GB) | `NOTFOUND`, `H` |
 | a non-DUPSORT table | `MDBX_INCOMPATIBLE` (@code `@anchor:cursor-ops-multival-args-checks`) |
 | `data==NULL` | `EINVAL` (@code `@anchor:cursor-ops-multival-args-checks`) |
@@ -703,9 +705,9 @@ list temporarily and must unregister on every exit (INV-CC4/CC5).
   ctest entry names the record after the unit through `MDBX_TST_UNIT_NAME`;
   a direct run of the binary names it after the executable). The
   file holds the phases of the «operation × pre-state × argument →
-  outcome/state» matrix (22,398 lines by the golden digests: get 21,898,
+  outcome/state» matrix (23,862 lines by the golden digests: get 23,362,
   put_del 250, mc 23, bunch 198, put_flags_lifecycle 29), the 9 setup
-  header lines and one `put_del` note - 22,408 lines on a green run (5
+  header lines and one `put_del` note - 23,872 lines on a green run (5
   phases, 0 unmatched states); stdout carries only the `CM|golden` lines
   (line-by-line output through the captured stdout was measured at ~1 ms
   per line on some runner fleets). The file survives the run; a red cell
@@ -733,9 +735,8 @@ list temporarily and must unregister on every exit (INV-CC4/CC5).
 
 ## 10. Open questions ("ask") and historical divergences
 
-Every question is a discovered defect/mismatch, filed as a separate issue: [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) (the R3 tension of a GBR/TO_KEY_EQUAL miss). A search miss past the end is collapsed to one slot ([#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689)); the [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) question of the number of the past-end states is resolved keeping `Xb`/`Xv`: the search misses past the end — the single unreadable `Xa`, the readable `Xb`/`Xv` remain to the raw steps and deletions (see 4, 5.5, 5.9 and 5.13). The section is last on purpose: when a question is resolved its row is removed without renumbering the other sections.
+Every question is a discovered defect/mismatch, filed as a separate issue: [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) (the R3 tension of a GBR/TO_KEY_EQUAL miss). A search miss past the end is collapsed to one slot ([#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689)); the [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) question of the number of the past-end states is resolved keeping `Xb`/`Xv`: the search misses past the end — the single unreadable `Xa`, the readable `Xb`/`Xv` remain to the raw steps and deletions (see 4, 5.5, 5.9 and 5.13). The [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) tension is resolved: `TO_KEY_EQUAL` — the keep verdict with the cursor's fate written into the `mdbx.h` contract, the GBR miss on a single key is collapsed to `H` (the verdict's record — the family table above, `@anchor:cursor-both-family-tables-en`, and the invariants' lemma `cursor-seek-exact-miss-hollow`). The section is last on purpose: when a question is resolved its row is removed without renumbering the other sections.
 
 | ID | Question | The fact at the current pin | The owner's verdict |
 |---|---|---|---|
-| ask-5 — [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) | a TO_KEY_EQUAL/GBR miss leaves the cursor on a neighbouring greater record, and it stays readable (`GET_CURRENT`/`del`) — a tension with R3/R4 | measured: `NOTFOUND` + the position on the greater record (see 5.9/5.3) | keep: for `TO_KEY_EQUAL` the cursor's fate is added to the `mdbx.h` contract — it deterministically stays at the nearest greater key and the record stays readable; the GBR on a single key goes in a separate engine PR |
 | closed (A4-NOOVERWRITE) | "KEYEXIST vs EKEYMISMATCH" for NOOVERWRITE | does not reproduce: NOOVERWRITE → `KEYEXIST` with `data`=the old value — confirms the contract's PUT-4 (@code+measured) | — |
