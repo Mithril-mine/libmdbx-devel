@@ -1,18 +1,21 @@
-"""Тесты выбора генератора CMake в tools/build_libmdbx.py (ветка win32).
+"""Тесты выбора генератора CMake в tools/build_libmdbx.py.
 
-Закрепляют выбор генератора без закрепления имени, четыре кейса:
-(1) win32 без ninja и cl — хелпер не передаёт -G вовсе (CMake берёт свой
-умолчальный генератор — новейший установленный Visual Studio,
-мульти-конфигурационный); (2) win32 в developer-shell с обоими
-инструментами на PATH — передаётся Ninja, без --config; (3) явный
-генератор через CMAKE_GENERATOR (Visual Studio 17 2022) — значение идёт
-после -G одним элементом argv, пробелы в имени не разбиваются;
-(4) MDBX_MODULE_CMAKE_ARGS (-A x64 -T v143) — доходит до configure
-отдельными токенами. Шаг сборки получает --config Release на любом пути
-win32, чей генератор не содержит Ninja (генератор Visual Studio
-мульти-конфигурационный, без конфигурации сборка попала бы в Debug;
-Ninja одно-конфигурационный, ему хватает -DCMAKE_BUILD_TYPE в
-configure). Сами команды подменяются на _run, реального cmake нет.
+Закрепляют выбор генератора без закрепления имени и распознавание
+мульти-конфигурационных генераторов, кейсы: (1) win32 без ninja
+и cl — хелпер не передаёт -G вовсе (CMake берёт свой умолчальный генератор
+— новейший установленный Visual Studio, мульти-конфигурационный); (2) win32
+в developer-shell с обоими инструментами на PATH — передаётся Ninja,
+без --config; (3) явный генератор через CMAKE_GENERATOR (Visual Studio
+17 2022) — значение идёт после -G одним элементом argv, пробелы в имени
+не разбиваются; (4) MDBX_MODULE_CMAKE_ARGS (-A x64 -T v143) — доходит до
+configure отдельными токенами. Шаг сборки получает --config Release для
+мульти-конфигурационного генератора: у него нет умолчальной конфигурации
+сборки, без --config сборка попала бы в первую из CMAKE_CONFIGURATION_TYPES
+(обычно Debug). Одно-конфигурационные генераторы распознаются по точному
+имени (Ninja, NMake Makefiles, Unix Makefiles и др.) и собираются без
+--config; "Ninja Multi-Config" содержит подстроку "Ninja", поэтому
+сравнение по подстроке ошибочно — имя сверяется целиком, на любой
+платформе. Сами команды подменяются на _run, реального cmake нет.
 """
 
 import os
@@ -24,11 +27,11 @@ sys.path.insert(0, TOOLS)
 import build_libmdbx as bl  # noqa: E402
 
 
-def _run_build(tmp_path, monkeypatch, have_names, extra_env=None):
-    """Прогоняет bl.build() на win32 с подменёнными _have/_run/_find_artifact
-    и чистым окружением cmake (extra_env добавляется поверх чистого);
-    возвращает пару (configure, build) команд, дошедших до _run (дальше
-    проверок по строкам команд)."""
+def _run_build(tmp_path, monkeypatch, have_names, extra_env=None, system="win32"):
+    """Прогоняет bl.build() с подменёнными _have/_run/_find_artifact
+    (sys.platform подменяется на system) и чистым окружением cmake
+    (extra_env добавляется поверх чистого); возвращает пару (configure,
+    build) команд, дошедших до _run (дальше проверок по строкам команд)."""
     src = tmp_path / "src"
     src.mkdir()
     (src / "CMakeLists.txt").write_text("cmake_minimum_required(VERSION 3.8)\n")
@@ -36,7 +39,7 @@ def _run_build(tmp_path, monkeypatch, have_names, extra_env=None):
     artifact.write_text("fake")
 
     calls = []
-    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "platform", system)
     monkeypatch.setattr(bl, "_have", lambda cmd: cmd in have_names)
     monkeypatch.setattr(bl, "_run", lambda cmd, cwd=None: calls.append(list(cmd)))
     monkeypatch.setattr(bl, "_find_artifact", lambda build_dir: str(artifact))
@@ -93,3 +96,49 @@ def test_win32_module_cmake_args_pass_as_separate_tokens(tmp_path, monkeypatch):
         extra_env={"MDBX_MODULE_CMAKE_ARGS": "-A x64 -T v143"})
     assert "-G" not in configure
     assert configure[-4:] == ["-A", "x64", "-T", "v143"]
+
+
+def test_win32_ninja_multiconfig_gets_config_release(tmp_path, monkeypatch):
+    """win32 с CMAKE_GENERATOR="Ninja Multi-Config": имя сверяется целиком
+    (не по подстроке "Ninja") и является мульти-конфигурационным, поэтому
+    build получает --config Release — без него сборка попала бы в Debug
+    (первую из CMAKE_CONFIGURATION_TYPES), у такого генератора нет
+    умолчальной конфигурации сборки."""
+    configure, build_cmd = _run_build(
+        tmp_path, monkeypatch, have_names=set(),
+        extra_env={"CMAKE_GENERATOR": "Ninja Multi-Config"})
+    assert configure[configure.index("-G") + 1] == "Ninja Multi-Config"
+    assert build_cmd[-2:] == ["--config", "Release"]
+
+
+def test_win32_named_ninja_stays_without_config(tmp_path, monkeypatch):
+    """win32 с CMAKE_GENERATOR="Ninja": точное имя попадает в набор
+    одно-конфигурационных генераторов, поэтому --config не добавляется —
+    та же нога, что у developer-shell с -G Ninja, но через окружение."""
+    configure, build_cmd = _run_build(
+        tmp_path, monkeypatch, have_names=set(),
+        extra_env={"CMAKE_GENERATOR": "Ninja"})
+    assert configure[configure.index("-G") + 1] == "Ninja"
+    assert "--config" not in build_cmd
+
+
+def test_linux_named_ninja_multiconfig_gets_config_release(tmp_path, monkeypatch):
+    """linux с CMAKE_GENERATOR="Ninja Multi-Config": причина одна на всех
+    платформах — мульти-конфигурационное имя получает --config Release
+    и вне win32 (подстрока "Ninja" здесь ничего не решала, а без --config
+    сборка попала бы в Debug)."""
+    configure, build_cmd = _run_build(
+        tmp_path, monkeypatch, have_names=set(), system="linux",
+        extra_env={"CMAKE_GENERATOR": "Ninja Multi-Config"})
+    assert configure[configure.index("-G") + 1] == "Ninja Multi-Config"
+    assert build_cmd[-2:] == ["--config", "Release"]
+
+
+def test_linux_ninja_default_stays_without_config(tmp_path, monkeypatch):
+    """linux с ninja на PATH и без CMAKE_GENERATOR: -G Ninja,
+    одно-конфигурационный путь без --config — так собирает и CI linux
+    (ci-codegraph), поведение не меняется."""
+    configure, build_cmd = _run_build(
+        tmp_path, monkeypatch, have_names={"ninja"}, system="linux")
+    assert configure[configure.index("-G") + 1] == "Ninja"
+    assert "--config" not in build_cmd
