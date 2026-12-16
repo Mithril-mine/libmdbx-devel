@@ -8,6 +8,7 @@
 
 #include "mdbx.h"
 
+#include "../../support/child-log.h++"
 #include "../../support/env-guard.h++"
 #include "../test-env.h++"
 #include "tool_runner.h++"
@@ -63,6 +64,14 @@
  * keygen mode. */
 
 namespace {
+
+/* Each mdbx_test child's lifetime budget in native seconds (tests/AGENTS.md,
+ * "Test timeouts", the in-test budgets bullet: it goes through
+ * mdbx_tst_scaled_wait_seconds() at the use site). At the bound
+ * tool_runner::run() kills and reaps a hung child and answers -2 for it. Two
+ * bounded children plus the parent's own table scans stay inside the unit's
+ * manifest entry (actor-prng-seed-gh0658=30 of tests/test-timeouts.cmake). */
+constexpr unsigned kChildRunSeconds = 10;
 
 struct env_closer {
   MDBX_env *env = nullptr;
@@ -151,18 +160,36 @@ TEST(actor_prng_seed_gh0658, per_space_streams) {
   std::vector<std::string> single_args = shared;
   single_args.insert(single_args.end(), {"--pathname=aps-gh0658-single.db", "--append"});
 
-  const int rc_pair = tool_runner::run(pair_args);
-  ASSERT_EQ(0, rc_pair) << "mdbx_test (the pair run) exited " << rc_pair;
+  /* The children's captured output (the tests/support/child-log.h++ bundle).
+   * One file serves both runs: the single run's open truncates the pair
+   * run's capture, and every reachable failure reads the file before the
+   * next run starts - the pair run is asserted, and its capture rides the
+   * reader's failure message, before the single one begins. On a normal run
+   * the file may stay empty: the children run with --console=no. */
+  const std::string child_log = mdbx_tst::child_log_path();
+  const mdbx_tst::child_log_guard log_guard{child_log};
+  const int rc_pair = tool_runner::run(pair_args, nullptr, child_log.c_str(), child_log.c_str(),
+                                       (int)mdbx_tst_scaled_wait_seconds(kChildRunSeconds));
+  ASSERT_EQ(0, rc_pair) << "mdbx_test (the pair run) exited " << rc_pair
+                        << " (-2 means killed by the child lifetime budget); its output:\n"
+                        << mdbx_tst::child_log_excerpt(child_log.c_str());
   env_closer pair_keeper;
-  ASSERT_TRUE(open_reader("aps-gh0658.db", pair_keeper));
+  ASSERT_TRUE(open_reader("aps-gh0658.db", pair_keeper))
+      << "the pair run's database cannot be opened; the pair child's output:\n"
+      << mdbx_tst::child_log_excerpt(child_log.c_str());
   std::string first, second;
   const bool ok_first = scan_named_table(pair_keeper.env, "TBL0001", first);
   const bool ok_second = scan_named_table(pair_keeper.env, "TBL0002", second);
 
-  const int rc_single = tool_runner::run(single_args);
-  ASSERT_EQ(0, rc_single) << "mdbx_test (the single run) exited " << rc_single;
+  const int rc_single = tool_runner::run(single_args, nullptr, child_log.c_str(), child_log.c_str(),
+                                         (int)mdbx_tst_scaled_wait_seconds(kChildRunSeconds));
+  ASSERT_EQ(0, rc_single) << "mdbx_test (the single run) exited " << rc_single
+                          << " (-2 means killed by the child lifetime budget); its output:\n"
+                          << mdbx_tst::child_log_excerpt(child_log.c_str());
   env_closer single_keeper;
-  ASSERT_TRUE(open_reader("aps-gh0658-single.db", single_keeper));
+  ASSERT_TRUE(open_reader("aps-gh0658-single.db", single_keeper))
+      << "the single run's database cannot be opened; the single child's output:\n"
+      << mdbx_tst::child_log_excerpt(child_log.c_str());
   std::string single;
   const bool ok_single = scan_named_table(single_keeper.env, "TBL0001", single);
 

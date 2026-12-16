@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/check.h++"
+#include "../../support/child-log.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/mapping-layout.h++"
 #include "../../support/timeout-skip.h++"
@@ -124,6 +125,15 @@ struct child_var_scope {
   child_var_scope(const child_var_scope &) = delete;
   child_var_scope &operator=(const child_var_scope &) = delete;
 };
+
+/* The child's lifetime budget in native seconds (tests/AGENTS.md, "Test
+ * timeouts", the in-test budgets bullet: it goes through
+ * mdbx_tst_scaled_wait_seconds() at the use site). At the bound
+ * tool_runner::run() kills and reaps a hung child and answers -2 for it. The
+ * parent's own legs are light (a small database, three reads), so the bound
+ * ends the unit inside its manifest entry (mapsize-fail-ro-gh0334=30 of
+ * tests/test-timeouts.cmake). */
+constexpr unsigned kChildRunSeconds = 20;
 
 /* Opens the unnamed (main) table per the public API: the same handle the
  * internal MAIN_DBI refers to. */
@@ -255,9 +265,19 @@ TEST(mapsize_fail_ro_gh0334, read_only_size_stays_within_mapping) {
     child = self;
   {
     const child_var_scope child_var;
+    /* The child's stdout/stderr go into one captured file (run() opens it
+     * once for both streams): the child prints the raise's diagnostics there
+     * (the alias witness and a raise refusal's mapping layout), and whatever
+     * it flushed survives the budget kill, so a hang stays diagnosable. */
+    const std::string child_log = mdbx_tst::child_log_path();
+    const mdbx_tst::child_log_guard log_guard{child_log};
     ASSERT_EQ(0, tool_runner::run({child, "--gtest_filter=mapsize_fail_ro_gh0334.DISABLED_grow_database",
-                                   "--gtest_also_run_disabled_tests", "--gtest_brief=1"}))
-        << "the child process failed to grow the database";
+                                   "--gtest_also_run_disabled_tests", "--gtest_brief=1"},
+                                  nullptr, child_log.c_str(), child_log.c_str(),
+                                  (int)mdbx_tst_scaled_wait_seconds(kChildRunSeconds)))
+        << "the child process failed to grow the database"
+           " (-2 means killed by the child lifetime budget); its output:\n"
+        << mdbx_tst::child_log_excerpt(child_log.c_str());
   }
 
   MDBX_envinfo info;
