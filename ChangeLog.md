@@ -206,7 +206,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed the C++ `slice::assign()` leaving a partially updated slice on a rejected length; the raw
       pointer/length variant is no longer public ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
     - Fixed the C++ `map_handle::info` mode accessors producing undeclared `key_mode`/`value_mode` values ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
-    - Fixed 32-bit overflow of the C++ hex and Base58 encoders' length estimation ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
+    - Fixed 32-bit overflow of the C++ hex, Base58 and Base64 encoders' length estimation ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
     - Fixed the C++ `buffer_pair_spec` allocator constructor being unconditionally `noexcept` ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
     - Fixed `mdbx_cursor_del()` and `MDBX_PREV` misbehaving after `mdbx_cursor_scan()` reached the end ([#707](https://github.com/Mithril-mine/libmdbx-devel/issues/707)).
     - Fixed `mdbx_cursor_del()` and `MDBX_PREV` after an empty delete of the records following the cursor ([#814](https://github.com/Mithril-mine/libmdbx-devel/issues/814)).
