@@ -60,6 +60,13 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
       err = cursor_del(mc, flags & MDBX_ALLDUPS);
       if (unlikely(err != MDBX_SUCCESS))
         return err;
+      /* An empty batch is a deletion by effect: the current value has been
+       * deleted above and there is no new item to position on, so this
+       * exit keeps the state that cursor_del() left. be_filled() is not
+       * applied - it would move the logical position onto the record
+       * under ki[top] and change what the next relative step answers for
+       * a put with nothing to write. */
+      /* @anchor: cursor-put-multiple-empty-after-delete */
       if (unlikely(data[1].iov_len == 0))
         return MDBX_SUCCESS;
       flags -= MDBX_CURRENT;
@@ -94,6 +101,12 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
         goto skip_check_samedata;
       }
     }
+    /* Nothing is written here and the put has no new item to position on:
+     * the cursor stays in the state the MDBX_GET_CURRENT above has left.
+     * be_filled() is not applied - it would move the logical position
+     * onto the record under ki[top] and change what the next relative
+     * step answers, after a put that changed nothing. */
+    /* @anchor: cursor-put-same-data-nothing-to-update */
     if (!(flags & MDBX_RESERVE) && unlikely(eq_fast(&current_data, data)))
       return MDBX_SUCCESS /* the same data, nothing to update */;
   skip_check_samedata:;
@@ -184,7 +197,10 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
         return MDBX_KEYEXIST;
       }
       if (unlikely(mc->flags & z_inner)) {
-        /* nested subtree of DUPSORT-database with the same key, nothing to update */
+        /* nested subtree of DUPSORT-database with the same key, nothing to
+         * update: the cursor state is kept, see the lemma
+         * cursor-put-writes-leave-filled of libmdbx-invariants.md. */
+        /* @anchor: cursor-put-inner-same-key-kept */
         return (flags & MDBX_NODUPDATA) ? MDBX_KEYEXIST : MDBX_SUCCESS;
       }
       /* @anchor: cursor-put-alldups-replace-values */
@@ -193,7 +209,10 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
          * docs/engineering/cursor-mechanics.md), so the mc->subcur guard confines this to where the flag acts. */
         if (!inner_pointed(mc) && !(flags & MDBX_MULTIPLE) && unlikely(eq_fast(data, &old_data))) {
           cASSERT1(mc, mc->clc->v.cmp(data, &old_data) == 0);
-          /* the same single value of a plain node, nothing to update */
+          /* the same single value of a plain node, nothing to update: the
+           * cursor state is kept, see the lemma
+           * cursor-put-writes-leave-filled of libmdbx-invariants.md. */
+          /* @anchor: cursor-put-alldups-equal-single-kept */
           return (flags & MDBX_NODUPDATA) ? MDBX_KEYEXIST : MDBX_SUCCESS;
         }
         /* The key's node is deleted with all its values and the key is sought again before the insert, as the
@@ -233,7 +252,10 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
               return MDBX_KEYEXIST;
             if (flags & MDBX_APPENDDUP)
               return MDBX_EKEYMISMATCH;
-            /* the same data, nothing to update */
+            /* the same data, nothing to update: the cursor state is
+             * kept, see the lemma cursor-put-writes-leave-filled of
+             * libmdbx-invariants.md. */
+            /* @anchor: cursor-put-inner-exact-same-data-kept */
             return MDBX_SUCCESS;
           } else if (csr.err != MDBX_SUCCESS && unlikely(csr.err != MDBX_NOTFOUND)) {
             be_poor(mc);
@@ -355,7 +377,10 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
         }
       }
 
-      cASSERT0(mc, mc->stash == 0);
+      /* The in-place key/slot overwrite above is a write at the cursor's
+       * own position. */
+      /* @anchor: cursor-put-fixparent-inplace-refill */
+      be_filled(mc);
       PROBE_AGAINST_DANGLING_DBI(mc);
       if (CHECKS2_ENABLED()) {
         err = cursor_validate(mc);
@@ -425,8 +450,10 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
           data->iov_base = page2payload(lp.page);
         else
           memcpy(page2payload(lp.page), data->iov_base, data->iov_len);
-
-        cASSERT0(mc, mc->stash == 0);
+        /* The large value is rewritten within the existing overflow
+         * pages: a write at the cursor's own position. */
+        /* @anchor: cursor-put-overflow-inplace-refill */
+        be_filled(mc);
         PROBE_AGAINST_DANGLING_DBI(mc);
         if (CHECKS2_ENABLED()) {
           err = cursor_validate(mc);
@@ -708,7 +735,12 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
           goto fix_parent;
         }
 
-        cASSERT0(mc, mc->stash == 0);
+        /* The same-size value is overwritten in place - a write at the
+         * cursor's own position; with MDBX_RESERVE nothing is copied and
+         * the caller's MDBX_val receives the record's data pointer, the
+         * record still counts as written. */
+        /* @anchor: cursor-put-current-inplace-refill */
+        be_filled(mc);
         if (CHECKS2_ENABLED()) {
           err = cursor_validate(mc);
           if (unlikely(err != MDBX_SUCCESS))
@@ -863,17 +895,20 @@ insert_node:;
     /* Increment count unless we just replaced an existing item. */
     if (insert_data)
       mc->tree->items++;
-    if (insert_key) {
-      if (unlikely(rc != MDBX_SUCCESS))
-        goto dupsort_error;
-      /* If we succeeded and the key didn't exist before,
-       * make sure the cursor is marked valid. */
-      be_filled(mc);
-    }
+    if (insert_key && unlikely(rc != MDBX_SUCCESS))
+      goto dupsort_error;
     if (likely(rc == MDBX_SUCCESS)) {
-      cASSERT0(mc, mc->stash == 0);
+      /* Every put that writes leaves the cursor on the written record
+       * without the eof marks, as mdbx_cursor_put() promises in mdbx.h;
+       * the no-seek MDBX_CURRENT leg and the append-equal leg arrive here
+       * with those flags set and only be_filled() clears them. The
+       * writing in-place exits carry their own refill anchors, the
+       * nothing-writing exits keep the cursor (the anchors sit at their
+       * sites); the lemma cursor-put-writes-leave-filled of
+       * docs/engineering/libmdbx-invariants.md lists every site. */
+      /* @anchor: cursor-put-shared-exit-refill */
+      be_filled(mc);
       PROBE_AGAINST_DANGLING_DBI(mc);
-      cASSERT0(mc, is_filled(mc));
       if (unlikely(batch_dupfix_done)) {
       batch_dupfix_continue:
         /* let caller know how many succeeded, if any */
