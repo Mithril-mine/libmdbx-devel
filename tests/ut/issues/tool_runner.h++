@@ -26,6 +26,7 @@
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #endif
+#include "../../support/exit-code.h++"
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -161,21 +162,25 @@ inline int run(const std::vector<std::string> &args, const char *stdin_file = nu
   int rc = 255; /* the spawn/wait failure code: what the common tail returns */
   if (CreateProcessA(argv[0], &cmdline[0], nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
     const DWORD timeout_ms = budget_seconds > 0 ? (DWORD)budget_seconds * 1000u : INFINITE;
+    bool reaped = false;
+    /* The kill-and-reap pair of the budget expiry and the refusal paths.
+     * TerminateProcess is asynchronous - it only starts the termination, and
+     * the process handle is not signaled until the child is actually gone -
+     * so the wait blocks until then: the return (and the caller's cleanup
+     * guards - the child-log remove, the environment teardown) must not race
+     * a live child holding the output files open, which is the "kills and
+     * reaps" the docstring promises. Both fallible calls are checked: a
+     * refusal answers false, no further waiting follows it, and the refusal
+     * paths answer 255, like a broken wait. */
+    const auto kill_and_reap = [&]() {
+      return TerminateProcess(pi.hProcess, (DWORD)-2) && WaitForSingleObject(pi.hProcess, INFINITE) == WAIT_OBJECT_0;
+    };
     const DWORD waited = WaitForSingleObject(pi.hProcess, timeout_ms);
     if (waited == WAIT_OBJECT_0 || waited == WAIT_TIMEOUT) {
-      bool reaped = waited == WAIT_OBJECT_0;
+      reaped = waited == WAIT_OBJECT_0;
       if (waited == WAIT_TIMEOUT) {
-        /* the budget expired: kill, the reap follows. TerminateProcess is
-         * asynchronous - it only starts the termination, and the process
-         * handle is not signaled until the child is actually gone - so this
-         * blocking wait (the Windows leg of the POSIX kill_and_reap() below,
-         * the "kills and reaps" the docstring promises) must precede the
-         * return and the caller's cleanup guards (the child-log remove, the
-         * environment teardown): otherwise they race a live child holding
-         * the output files open. Both fallible calls are checked: on a
-         * refusal the failure path below answers 255, like a broken wait. */
-        reaped =
-            TerminateProcess(pi.hProcess, (DWORD)-2) && WaitForSingleObject(pi.hProcess, INFINITE) == WAIT_OBJECT_0;
+        /* the budget expired: the pair above kills and reaps */
+        reaped = kill_and_reap();
       }
       if (reaped) {
         DWORD code = 0;
@@ -183,9 +188,15 @@ inline int run(const std::vector<std::string> &args, const char *stdin_file = nu
         rc = waited == WAIT_TIMEOUT ? -2 : (int)code;
       }
     }
-    /* else WAIT_FAILED, or the kill or the final wait refused: rc stays 255,
-     * and the common tail below closes every handle this call opened (a
-     * spawn failure included). */
+    /* WAIT_FAILED above, or the pair above refused: rc stays 255, but the
+     * child is not known reaped - the wait itself broke, or the termination
+     * never started, or never signaled - so the same pair runs once more
+     * before the common tail below closes the handles. The repeat is
+     * idempotent - terminating an already-dead child is refused, and a wait
+     * on a signaled handle answers at once - and its answer changes
+     * nothing: the caller is told a spawn or wait failed either way. */
+    if (!reaped)
+      (void)kill_and_reap();
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
   }
@@ -227,6 +238,19 @@ inline int run(const std::vector<std::string> &args, const char *stdin_file = nu
     _exit(127);
   }
   int status = 0;
+  /* A broken wait - one that failed for a reason other than a signal
+   * interruption, which waited_status() restarts (tests/AGENTS.md,
+   * "Blocking calls are retried on EINTR") - leaves the child the way the
+   * expiry does: killed and reaped, never a zombie - run() returns with the
+   * child gone, never with one the caller's cleanup guards would race. The
+   * pid is this process's child and nobody else waits for it - the suite's
+   * only waitpid(-1) is the actor poll of the overlord, in its own process,
+   * and SIGCHLD is never ignored - so a failed wait has not handed the pid
+   * to another waiter, and the kill cannot hit a reused number. */
+  const auto kill_and_reap = [&]() {
+    kill(pid, SIGKILL);
+    mdbx_tst::waited_status(pid, &status) /* the child is reaped; a wait that failed leaves the 255 below to speak */;
+  };
   if (budget_seconds > 0) {
     /* The budgeted form of the blocking wait below, the waited_status_within()
      * shape (tests/support/exit-code.h++): one WNOHANG attempt, the deadline
@@ -234,13 +258,6 @@ inline int run(const std::vector<std::string> &args, const char *stdin_file = nu
      * child is killed and reaped - the caller sees -2, not the signal code, so
      * a budget kill is distinguishable from any child's own outcome. */
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(budget_seconds);
-    /* A broken wait leaves the child the way the expiry does: killed and
-     * reaped, never a zombie. */
-    const auto kill_and_reap = [&]() {
-      kill(pid, SIGKILL);
-      while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
-        ;
-    };
     for (;;) {
       const pid_t got = waitpid(pid, &status, WNOHANG);
       if (got == pid)
@@ -255,8 +272,9 @@ inline int run(const std::vector<std::string> &args, const char *stdin_file = nu
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-  } else if (waitpid(pid, &status, 0) != pid) {
-    return 255;
+  } else if (!mdbx_tst::waited_status(pid, &status)) {
+    kill_and_reap();
+    return 255; /* the wait itself broke */
   }
   if (WIFEXITED(status))
     return WEXITSTATUS(status);
