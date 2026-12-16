@@ -208,6 +208,22 @@ MDBX_INTERNAL void lck_closefile_restoring_sibling(MDBX_env *key_holder, mdbx_fi
 ///   the locks belong to the descriptor or the handle.
 MDBX_INTERNAL bool lck_classic_locks(void);
 
+/*> dist-cutoff-begin */
+/// \brief Arms the tests' one-shot delay of the fcntl op-codes choice
+///   (src/lck-posix.c, the OFD builds alone): the next entrant into the
+///   choice sleeps the given milliseconds between the word's zero-load and
+///   the publishing CAS, making the choice's window wide enough for the
+///   regression unit (first-open-choice-race-gh0891) to hit deterministically.
+///   Consumed by the entrant that consults it; a zero disarms and doubles as
+///   the availability probe. Dev-only: the only caller is the testing API's
+///   mdbx_tst_lck_choice_delay() (tests/api.{h,c}), itself cut from the
+///   amalgamated sources.
+/// \param ms The delay of the next choice, in milliseconds, capped inside.
+/// \return MDBX_SUCCESS where the choice exists (the delay armed), or
+///   MDBX_ENOSYS on the legs without the choice (no OFD locks, Windows).
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int lck_tst_choice_delay(unsigned ms);
+/*< dist-cutoff-end */
+
 /// \brief Whether an environment of this process is open on the lck-file whose
 ///   identity the key_holder carries: the lookup of rthc_sibling_find() under
 ///   the rthc_lock(), which the function takes and releases itself. The answer
