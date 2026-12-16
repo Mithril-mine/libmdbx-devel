@@ -90,7 +90,7 @@ pinned by `STATIC_ASSERT`):
 | 0x08 | `z_after_delete` | the previous operation was a delete; physically standing on the next record; the nearest relative move is swallowed |
 | 0x10 | `z_inner_tail_deleted` | the inner cursor is past the tail of the key's values; a repeated delete is a legal no-op |
 | 0x20 | `z_eof_soft` | logical end, physically on the last record; the position is readable and CRUD is allowed (the edge zone) |
-| 0x40 | `z_eof_hard` | logically past the end; CRUD forbidden; a backward move re-enters the last record |
+| 0x40 | `z_eof_hard` | logically past the end; `GET_CURRENT` from `Xa` — `NOTFOUND` (reading refused), from `Xb` — the last record; `del` from either — `MDBX_ENODATA`; a backward move re-enters the last record; `put(MDBX_CURRENT)` from `Xb` replaces it (5.1, 5.12, 5.13) |
 | 0x80 | `z_hollow` | position undefined (the stack may be warm) |
 
 Byte zones: `0x00–0x07` plain, `0x08–0x3F` edge, `0x40–0x7F` eof,
@@ -111,28 +111,57 @@ operations check differently — see §5.14.
 
 **L-1 — Zones.** The state byte is monotone: plain (full access) → edge
 (the position is readable, CRUD possible: `z_after_delete`,
-`z_inner_tail_deleted`, `z_eof_soft`) → eof (only `z_eof_hard`: CRUD
-forbidden, the position partially readable) → hollow (nothing to read).
-The admissibility and the outcome of every operation follow from the zone,
-not from separate checks. The header of `src/cursor.h` describes the same zones
+`z_inner_tail_deleted`, `z_eof_soft`) → eof (only `z_eof_hard`: reads and
+deletes are refused (from `Xb` the last entry is still read and replaced by
+`put(MDBX_CURRENT)` — the `0x40` row of the state table), the position
+partially readable) → hollow (nothing to
+read). A zone is a coarse fastpath/slowpath classification, not the
+decision: the outcome of an operation follows from the full state (byte +
+`top` + `ki` + the inner cursor), and one byte may carry states with
+different outcomes — `Xa`, `Xb` and `Xv` share the byte `0x60`, yet
+`GET_CURRENT` answers `NOTFOUND` from `Xa`
+(`@anchor:cursor-ops-ki-numkeys-notfound`), a record from `Xb`
+(`@anchor:cursor-ops-get-current-node-read`) and `ENODATA` from `Xv`
+(`@anchor:cursor-ops-nodup-descend-subcur`); `put(MDBX_CURRENT)` writes
+from `Xb` and refuses from `Xa` (5.12); the `H`/`P` pair — both hollow —
+diverges under `scroll`/`estimate` (the `is_pointed` gate: from `H` the
+move runs from the stale `ki`, 5.14) and under the `on_first`/`on_last`
+probes (from `H` they read the stale stack, from `P` they are always TRUE,
+4). The header of `src/cursor.h` describes the same zones
 ([#677](https://github.com/Mithril-mine/libmdbx-devel/issues/677)).
 
 **L-2 — EOF is logical, the position is physical.** eof-states do not erase
 the position: `z_eof_soft` — physically on the last record; `z_eof_hard` —
 physically past it (`ki==numkeys`) or on it. A backward move from hard
 re-enters the last record; a forward move from eof returns `MDBX_NOTFOUND`
-without moving. After every **user** forward move `z_eof_hard` is cleared
-when `ki` is inside the page (`eof_hard_clear`, `cursor-seek.c:cursor_ops`);
-the turns of `scan`/`scan_from` (`api-cursor.c:scan_continue`) and the
+without moving. After an unsuccessful move `z_eof_hard` is cleared only by
+the `NEXT`/`NEXT_DUP`/`NEXT_NODUP` legs of `cursor_ops()`
+(`eof_hard_clear`, `@anchor:cursor-seek-eof-hard-downgrade`), by the turns
+of `scan`/`scan_from` (`api-cursor.c:scan_continue`) and by the
 failed step of the `*_AFTER_EXCLUDING` cut actions
-(`api-cursor.c:mdbx_cursor_bunch_delete`) clear it the same way.
-**Exception**: the `SET_UPPERBOUND` fixup (`cursor-seek.c:cursor_ops`) runs
+(`api-cursor.c:mdbx_cursor_bunch_delete`). The other forward moves are raw
+and leave the mark: `NEXT_MULTIPLE`, the inner miss of
+`SET_LOWERBOUND`/`SET_UPPERBOUND`, `TO_KEY_GREATER_THAN`
+(`@anchor:cursor-ops-to-key-greater-raw-next`), `TO_PAIR_*_GREATER_*`
+(`@anchor:cursor-ops-pair-greater-outer-next`),
+`TO_EXACT_KEY_VALUE_GREATER_THAN`; their exhaustion lands in
+`Xb`, not `E`. **Exception-as-confirmation**: the `SET_UPPERBOUND` fixup
+(`cursor-seek.c:cursor_ops`) runs
 a raw `cursor_step` without `eof_hard_clear`, so its exhaustion lands in
 `Xb`, not `E` (measured, @code).
 
 **L-3 — A relative move is one step.** `NEXT*`/`PREV*` move exactly one
 position along their axis. `z_after_delete` swallows the nearest relative
-move (the physical position is already the next record). `z_fresh`
+move (the physical position is already the next record), but the swallowed
+move is only the outer `NEXT`/`NEXT_NODUP`: `NEXT_DUP` and `PREV_DUP` from
+`z_after_delete` and from eof states answer `MDBX_NOTFOUND` at once — the
+inner cursor steps only when the outer byte is plain (L-4, @code
+`cursor-nav.c:cursor_step`) — and `PREV` is an ordinary backward step.
+`GET_CURRENT` also swallows: it executes a `NEXT_NODUP`/`NEXT` step instead
+of reading and clears `z_after_delete`/`z_inner_tail_deleted`, so from `D`
+it answers a record and turns the cursor into `R` (measured: after a
+delete, `GET_CURRENT` then `NEXT` return the record after the next one)
+(5.1). `z_fresh`
 degenerates to FIRST (forward) / LAST (backward). The failure
 discriminator of a relative move: poor with `z_after_delete` → `NOTFOUND`;
 poor/hollow without it → `MDBX_ENODATA`. **Asymmetry**: the from-`N`
@@ -141,7 +170,10 @@ NOT to `FIRST_DUP`/`LAST_DUP` (from `N` — `ENODATA`; measured and @code
 `cursor-seek.c:cursor_ops`).
 
 **L-4 — The outer+inner couple.** In a DUPSORT couple a relative move first
-runs the inner cursor (the values of the current key); its exhaustion means
+runs the inner cursor (the values of the current key) — and only when the
+outer byte is plain: from an edge or eof outer state a `*_DUP` step answers
+`MDBX_NOTFOUND` at once (@code `cursor-nav.c:cursor_step`). The inner's
+exhaustion means
 moving to the adjacent key for `NEXT`/`PREV` and the dupset boundary
 (`MDBX_NOTFOUND`) for `*_DUP`. The `V*` value-axis states are a projection
 of the inner cursor (`nested_tree`: a sub-page or a sub-tree,
@@ -154,11 +186,24 @@ keeps the record that moves down; a replace-insert shifts nobody). A delete: the
 `ki−=1`. The mass deletes (`delete_range`, `bunch_delete`) obey the same:
 the survivors are marked/shifted, never relocated. A foreign failed call
 (an argument error, `MAP_FULL`) changes no positions. There are no other
-moves of foreign positions.
+moves of foreign positions — except the enumerated ones where a mutation
+does relocate or reclassify a foreign position: a foreign delete of the
+last record turns a hollow cursor `H` with a warm stack into the
+past-the-end `Xb`/`Xv` — the same lot as the deleting cursor itself
+(the `cursor_sibling_right` parking, `@anchor:cursor-del-inner-past-end`;
+measured: on a plain table `GET_CURRENT` reads the new last record, on a
+DUPSORT multi key it answers `ENODATA`); a delete also re-anchors foreign
+cursors to the next page of the tree (the same loop); a single-to-dupset
+conversion resets the inner positions of the foreign cursors on the key's
+node (@code `cursor-mut.c`, the insertion canonicalization loop); a cut
+re-descends the cursors inside the range (`tree-cutoff.c`, §6).
 
-**L-6 — Past-the-tail canonicalization.** `ki==numkeys` is legal only in
-the single eof state `z_eof_soft|z_eof_hard` (±`z_after_delete`
-±`z_inner_tail_deleted`); otherwise the position is canonicalized at once:
+**L-6 — Past-the-tail canonicalization.** `ki==numkeys` is legal in the
+single eof state `z_eof_soft|z_eof_hard` (±`z_after_delete`
+±`z_inner_tail_deleted`) and in the hollow `H` after an exact miss past the
+end — `target_not_found` keeps the warm stack with `ki==numkeys`
+(`@anchor:cursor-seek-target-not-found-hollow`, @code
+`cursor-seek.c:cursor_ops`); otherwise the position is canonicalized at once:
 `cursor_sibling_right` (a step to the next record) or that same eof state.
 
 **L-7 — Structural events rewrite the stacks wholesale.** A root split
@@ -167,8 +212,14 @@ extent ("never trusting the stored height"); a root collapse lowers it
 (`top−=1`, `top<0` → poor); a merge moves the cursor off the vanishing page
 (`ki+=dst_nkeys`, the parent slot taken from the merge cursor) and
 decrements the right neighbours; node_move relocates the cursor standing
-exactly on the moved node. All adjustments are inline loops over
-`txn->cursors[dbi]` filtered by `is_related`; `stash` parks levels during
+exactly on the moved node. The adjustments are inline loops over
+`txn->cursors[dbi]`, but each event carries its own filter, not a shared
+`is_related`: the split takes `is_pointed` and adjusts hollow cursors with
+a warm stack as well (`page-split.c:page_split`), the emptied root takes
+`!is_poor` (the already poor `N`/`P` keep their flags,
+`tree-ops.c:tree_rebalance`), the delete canonicalization takes
+`is_related_include` and a level+page filter that rewrites the deleting
+cursor too (@code `cursor-mut.c:cursor_del`); `stash` parks levels during
 structural work (`cursor_enroot`/`cursor_undo_enroot`).
 
 **L-8 — A cursor outlives a transaction.** At the end of a transaction the
@@ -217,9 +268,9 @@ implementer.
 | Code | Probe signature | Internally | Arises |
 |---|---|---|---|
 | `U` | every probe refuses: `mdbx_cursor_copy` → `EINVAL`, operations → `EINVAL` | unbound (`ready4dispose`) | `create` before bind; **after a transaction end** (kept); after an OUSTED reset — indistinguishable by probes (harmonized with the contract) |
-| `N` | `eof=T`, GC=`ENODATA`, NEXT and PREV are records | `z_fresh` | create/bind/reset |
-| `P` | `eof=T`, all three `ENODATA`, first=last=T | poor | after emptying a tree / drop / defrag / errors; on a one-page tree indistinguishable from H by probes (`P-or-H`) |
-| `H` | `eof=T`, GC=`ENODATA`, NEXT=`ENODATA`, PREV=`ENODATA` | `z_hollow`, warm stack | an exact-key search miss (SET/SET_KEY/GET_BOTH/GET_BOTH_RANGE) and an exact-pair search miss (`TO_EXACT_KEY_VALUE_*` with the key absent) |
+| `N` | `eof=T`, GC=`ENODATA`, NEXT and PREV are records | `z_fresh` | bind/reset (`create` yields `U` — an unbound `ready4dispose`, @code `api-cursor.c:mdbx_cursor_create`) |
+| `P` | `eof=T`, all three `ENODATA`, first=last=T | poor | after drop / defrag / errors; emptying by deletion yields `D0` (poor + `z_after_delete` — `be_poor` keeps the low bits, and a `D` cursor under a `drop` reads as `D0`); on a one-page tree indistinguishable from H by probes only while the search stop of `H` sits at `ki==0` (see "probe-set limitations") |
+| `H` | `eof=T`, GC=`ENODATA`, NEXT=`ENODATA`, PREV=`ENODATA` | `z_hollow`, warm stack | an exact-key search miss (SET/SET_KEY/GET_BOTH/GET_BOTH_RANGE, by value on a single-value key included — 5.3) and an exact-pair search miss (`TO_EXACT_KEY_VALUE_*` with the key absent); a `SEEK_AND_GET_MULTIPLE` miss (its seek is `MDBX_SET`, @code `cursor-seek.c:cursor_ops`) |
 | `R` | `eof=F`, GC=a record | plain/edge | successful positioning |
 | `E` | `eof=T`, GC=a record, NEXT=`NOTFOUND`, PREV≠GC | `z_eof_soft` | a user forward move from the last record (`eof_hard_clear` fired) |
 | `Xa` | `eof=T`, GC=`NOTFOUND`, GCK=`NOTFOUND`, NEXT=`NOTFOUND`, PREV=a record | `z_eof_soft|z_eof_hard`, `ki==numkeys` | a miss past the end, **any search path** (`@anchor:cursor-seek-eof-right-edge`, `@anchor:cursor-seek-miss-past-end-slot`) |
@@ -235,9 +286,16 @@ position on the next value after a delete; `Vt` — `z_inner_tail_deleted`
 past-the-tail state after an EQUAL miss among multi-values.
 
 **Probe-set limitations** (pinned, harmonized with the contract M-3/M-4):
-the pairs `P`/`H` (on a one-page tree), `E`/"`R` on the last record" and
-`N`/`D0` (on an empty one) are indistinguishable by probes — the document
-names them `P-or-H`, `N-or-D0` and tells `E`/`R` only by NEXT. **The extra
+the pairs `P`/`H` and `N`/`D0` (on an empty one) are indistinguishable by
+probes — the document names them `P-or-H` and `N-or-D0`. `P`/`H` are
+indistinguishable only while the search stop of `H` sits at `ki==0` (on a
+one-page tree — a miss below the only key); a miss past the end leaves `H`
+with `ki==numkeys`, and the `on_first` probe answers `FALSE` (measured) —
+the pair is told apart. `E` and "`R` on the last record" are told apart by
+the `eof` probe (`TRUE`/`FALSE`, @code `api-cursor.c:mdbx_cursor_eof`),
+while `NEXT` does not tell them: from both it answers `MDBX_NOTFOUND`.
+`N`/`D0` on an empty table are indistinguishable (NEXT/PREV=`NOTFOUND` for
+both). **The extra
 GCK probe** (`GET_CURRENT` with `data==NULL`) tells `Xa` (`NOTFOUND`) from
 `Xb`/`Xv` (both return the last key, @code `@anchor:cursor-ops-get-current-node-read`);
 `Xb`/`Xv` are told apart by the GC probe (a record vs `ENODATA`). The
@@ -256,13 +314,15 @@ anchor/measurement. The full measured matrices live in the
 
 | Pre-state | Outcome |
 |---|---|
-| `R`, `E`, `Xb`, `D` (±V*) | the current record; the state unchanged (L-1: the position is readable) |
+| `R`, `E`, `Xb` (±V*) | the current record; the state unchanged (L-1: the position is readable) |
+| `D` (±V*) | a record (the physically next one) and **the state becomes `R`**: the swallow step `NEXT_NODUP`/`NEXT_DUP` executes and clears `z_after_delete` (measured: after a delete, `GET_CURRENT` then `NEXT` return the record after the next one) |
 | `H`, `P`, `N`, `D0` | `MDBX_ENODATA` (L-1: hollow) |
 | `Xa` | `MDBX_NOTFOUND` — `ki==numkeys` (@code `@anchor:cursor-ops-ki-numkeys-notfound`) |
 | `Xb` | a record (the last one) — `ki==numkeys−1` is readable |
 | `Xv` | `MDBX_ENODATA` — the inner is reset (@code `@anchor:cursor-ops-nodup-descend-subcur`) |
-| `Vx`/`Vt` | `MDBX_NOTFOUND` — the position is past the value tail; from `Vt`/`D` on the last value GET_CURRENT advances to the next record (the L-3 swallow) |
-| `data==NULL` | the key is returned without a value: from `Xb` — the last key with `SUCCESS`; from `Xa` — `NOTFOUND`; from `H` — `ENODATA` (@code `@anchor:cursor-ops-get-current-node-read`) |
+| `Vx` | `MDBX_NOTFOUND` — the position is past the value tail, no step |
+| `Vt` | a step to the next record (the tail swallow): on a key that is not the last — `MDBX_SUCCESS` on the adjacent key's first value; on the last key — `MDBX_NOTFOUND` with `z_eof_hard` left set, so a subsequent `del` answers `MDBX_ENODATA` (measured) |
+| `data==NULL` | the key is returned without a value: from `Xb`/`Xv` — the last key with `SUCCESS` (the key is read before descending to the inner); from `Xa` — `NOTFOUND`; from `H` — `ENODATA` (@code `@anchor:cursor-ops-get-current-node-read`) |
 
 ### 5.2 Absolute search: `SET`, `SET_KEY`, `SET_RANGE`
 
@@ -271,11 +331,11 @@ anchor/measurement. The full measured matrices live in the
 | key found | `MDBX_SUCCESS`, state `R` (±V*: on the first/given value) | L-2 |
 | exact miss (no such key, a greater one exists) | `SET`/`SET_KEY`: `NOTFOUND`, `H`; `SET_RANGE`: positioned on the greater one, `SUCCESS` | L-2/L-6 |
 | miss past the end, **a rightmost-leaf anchor** | `SET`/`SET_KEY`: `NOTFOUND`, `H`; `SET_RANGE`/LB/UB: `NOTFOUND`, **`Xa`** (the fast path `ki==numkeys`, @code `@anchor:cursor-seek-eof-right-edge`) | L-2, L-6 |
-| miss past the end, **no anchor or another-leaf anchor** | `SET`/`SET_KEY`: `NOTFOUND`, `H`; `SET_RANGE`/LB/UB: `NOTFOUND`, **`Xa`** — the same slot as the fast path (tree+sibling_right, the search normalizes `ki==numkeys`, @code `@anchor:cursor-seek-inexact-leaf-sibling` + `@anchor:cursor-seek-miss-past-end-slot` + `cursor-nav.c:cursor_sibling_right`); an inner reset on the DUPSORT inner does not change the outer slot (measured: `GET_CURRENT`=`NOTFOUND` on plain/DUPSORT/DUPFIXED) | L-2, L-6 |
+| miss past the end, **no anchor or another-leaf anchor** | `SET`/`SET_KEY`: `NOTFOUND`, `H`; `SET_RANGE`/LB/UB: `NOTFOUND`, **`Xa`** — the same slot as the fast path (tree+sibling_right, the search normalizes `ki==numkeys`, @code `@anchor:cursor-seek-inexact-leaf-sibling` + `@anchor:cursor-seek-miss-past-end-slot` + `cursor-nav.c:cursor_sibling_right`); an inner reset on the DUPSORT inner does not change the outer slot (measured: `GET_CURRENT`=`NOTFOUND` on plain/DUPSORT; the harness runs no DUPFIXED table) | L-2, L-6 |
 | empty table | `NOTFOUND`; **the state unchanged** (`N` stays `N`, `D0` stays `D0` — measured; other poor — poor) | L-1 |
 | `key==NULL` | `MDBX_EINVAL`, the state unchanged | L-1 |
 | `key>maxkey`, a variable-length-key table | the key is searched as absent → the "miss" outcomes above (`NOTFOUND`+H/Xa; measured, @code `cogs.h:check_key` — `BAD_VALSIZE` only when `lmin==lmax`) | L-1 |
-| `key>maxkey`, fixed-size keys (`INTEGERKEY`) | `MDBX_BAD_VALSIZE` (@code `cogs.h:check_key`) | L-1 |
+| `key>maxkey`, fixed-size keys (`INTEGERKEY`) | `MDBX_BAD_VALSIZE`, the state unchanged — the check precedes any cursor touch (@code `cogs.h:check_key`, `cursor-seek.c:cursor_ops`) | L-1 |
 
 <!-- @anchor: cursor-both-family-tables-en -->
 ### 5.3 `GET_BOTH`, `GET_BOTH_RANGE` (DUPSORT only)
@@ -298,7 +358,7 @@ anchor/measurement. The full measured matrices live in the
 | Situation | Outcome |
 |---|---|
 | empty table | `NOTFOUND`, poor (L-1; @code `@anchor:tree-search-empty-root-notfound`) |
-| otherwise | `SUCCESS`, `R`·first/last value; `LAST` leaves the readable-eof mark (`E` — bring with eof, L-2; @code `cursor-nav.c:cursor_brim`); every pre-state is overwritten |
+| otherwise | `SUCCESS`, `R`·first/last value; `LAST` leaves the readable-eof mark (`E` — bring with eof, L-2; @code `cursor-nav.c:cursor_brim`) only when the last key's node is plain; on a DUPSORT node with a dupset (N_DUP, a single-value one included) `LAST` yields `R.Vn` with eof=`FALSE` (measured); every pre-state is overwritten |
 | `E`+`LAST` | stays `E` |
 
 ### 5.5 Relative: `NEXT`, `NEXT_DUP`, `NEXT_NODUP`, `PREV`, `PREV_DUP`, `PREV_NODUP`
@@ -307,9 +367,9 @@ anchor/measurement. The full measured matrices live in the
 |---|---|---|
 | `N` (`z_fresh`) | degenerates to FIRST (L-3); `NEXT_DUP` degenerates too (measured) | degenerates to LAST (L-3); `PREV_DUP` — the same |
 | `P`/`H` without `z_after_delete` | `ENODATA` (L-3) | `ENODATA` (L-3) |
-| `D` (a position exists, `z_after_delete`) | `SUCCESS` — returns the physically-next record (the L-3 swallow; `mdbx_cursor_del()`) | a move backward from the position |
-| `D0` (poor+after_delete) | `NOTFOUND` (the swallow on poor, L-3) | `NOTFOUND` |
-| `E`/`Xa`/`Xb`/`Xv` (eof) | `NOTFOUND` without moving (L-2); from `Xb` the move canonicalizes the state into the readable eof-soft `E` on the same last record (`eof_hard_clear` while `ki` is inside the page, @code `@anchor:cursor-seek-eof-hard-downgrade`; measured), from `Xa`/`Xv` — the state unchanged | `E`/`Xb`/`Xv`: PREV → the second-to-last / the same record; `Xa`: re-entry into the last one (L-2) |
+| `D` (a position exists, `z_after_delete`) | `SUCCESS` — returns the physically-next record (the L-3 swallow; `mdbx_cursor_del()`); `NEXT_DUP` — `MDBX_NOTFOUND` at once (the inner is reset, L-4) | `PREV`/`PREV_NODUP` — a move backward from the position; `PREV_DUP` — `MDBX_NOTFOUND` without a move (L-4) |
+| `D0` (poor+after_delete) | `NOTFOUND` (the swallow on poor, L-3); the state becomes plain poor and the next step answers `MDBX_ENODATA` (measured) | `NOTFOUND` (the same swallow expense) |
+| `E`/`Xa`/`Xb`/`Xv` (eof) | `NOTFOUND` without moving (L-2); `*_DUP` — `MDBX_NOTFOUND` at once (L-4); from `Xb` the move canonicalizes the state into the readable eof-soft `E` on the same last record (`eof_hard_clear` while `ki` is inside the page, @code `@anchor:cursor-seek-eof-hard-downgrade`; measured), from `Xa`/`Xv` — the state unchanged | `E`/`Xb`/`Xv`: PREV → the second-to-last / the same record; `PREV_DUP` — `MDBX_NOTFOUND` at once (L-4); `Xa`: re-entry into the last one (L-2) |
 | `R` (±V*) | the next position along the axis: SUCCESS; the end of the axis → `NOTFOUND` + an eof state (L-2, L-4) | the previous position along the axis; from the first → `NOTFOUND` keeping the position |
 | `*_DUP` at the dupset boundary | `NOTFOUND` (L-4) | symmetric (L-4) |
 
@@ -330,23 +390,33 @@ Only `MDBX_DUPFIXED` tables, otherwise `MDBX_INCOMPATIBLE`. `GET_MULTIPLE`
 returns a page of values wholesale (`data` = the array), the cursor lands
 on the last element of the batch; a non-filled cursor → `ENODATA`.
 `NEXT_MULTIPLE` = a `NEXT_DUP` step + the batch; **from `N` it degenerates
-to FIRST (L-3) and returns the first batch** (measured). `PREV_MULTIPLE` —
+to FIRST (L-3) and returns the first batch** (@code
+`cursor-seek.c:cursor_ops`; unmeasured — the harness matrix runs no
+`MDBX_DUPFIXED` table; the exhaustion of a first key with a single value
+is pinned by the `issue_gh0687` unit). `PREV_MULTIPLE` —
 a step to the previous dupfix page. `SEEK_AND_GET_MULTIPLE` = `SET` + the
 batch (`key` is required); **the seek runs BEFORE the `data`/DUPFIXED
 checks** — an `EINVAL`/`INCOMPATIBLE` leaves the cursor on the found key,
 not in the pre-state (a torn state, measured). A zero `data->iov_len` →
-`BAD_VALSIZE`.
+`BAD_VALSIZE` — for `mdbx_cursor_put(MDBX_MULTIPLE)` only
+(`cursor_check_multiple`, `@anchor:cursor-check-multiple-flags`); the `get`
+legs carry no such check.
 
 ### 5.8 `SET_LOWERBOUND`, `SET_UPPERBOUND`
 
 `SET_LOWERBOUND`: positioned on the first pair ≥ the given one; an exact
 match → `SUCCESS`, otherwise — positioned on the next pair and
-`MDBX_RESULT_TRUE` (L-2 plus the code refinement). A miss past the end →
-`NOTFOUND`; the state — **`Xa`** for both paths (the fast path and
-tree+sibling_right; a DUPSORT with an inner reset — the outer `Xa` with
-the inner reset). The inner value search is skipped
-when `data==NULL` (the LOWERBOUND semantics; otherwise it would be a
-`BAD_VALSIZE`).
+`MDBX_RESULT_TRUE` (L-2 plus the code refinement). `data == NULL` →
+`MDBX_EINVAL` (@code `cursor-seek.c:cursor_ops`); with
+`data->iov_base == NULL` the value search is skipped (the LOWERBOUND
+semantics) and an exact key answers `MDBX_RESULT_TRUE`, not `SUCCESS`
+(measured). A miss past the end →
+`MDBX_NOTFOUND` — never `MDBX_RESULT_TRUE`; the state — **`Xa`** for both paths (the fast path and
+tree+sibling_right). An inner value miss on the **last multi key** — the
+fourth past-the-end outcome: a raw `outer_next` parks the outer `Xb` with
+the inner left past its tail by its own miss; the couple reads as `Xa`
+except GCK — `SUCCESS` with the last key, while `GET_CURRENT` answers
+`MDBX_NOTFOUND` (via the inner) and `del` — `MDBX_ENODATA` (measured).
 
 `SET_UPPERBOUND`: the first pair > the given one; found (not the last) →
 `SUCCESS`, `R`. A match with the last record → `NOTFOUND` + **`Xb`**: the
@@ -372,8 +442,13 @@ satisfying the bound; `NOTFOUND` — only when no key satisfies it at all.
 
 On an **empty** table: `EQUAL`/`GREATER_OR_EQUAL`/`GREATER_THAN` →
 `NOTFOUND` always; `LESSER_THAN`/`LESSER_OR_EQUAL` → `NOTFOUND` from `N`
-(the degeneration), `ENODATA` from a stale poor (@code
-`@anchor:cursor-ops-nodup-outer-steps` + `@anchor:cursor-step-after-delete-notfound`). An exact GREATER_THAN
+(the degeneration) and from `D0` (the swallow of the move on poor, L-3;
+after it the cursor is a plain poor and the next step answers `ENODATA` —
+measured), `ENODATA` from a plain poor without `z_fresh`/`z_after_delete`
+(@code
+`@anchor:cursor-ops-nodup-outer-steps` + `@anchor:cursor-step-after-delete-notfound`). An exact
+LESSER_THAN hit on the **first** record: `PREV_NODUP` past the beginning →
+`NOTFOUND`, the cursor stays readable on the first record (L-3/5.5). An exact GREATER_THAN
 hit on the last record → `NEXT_NODUP` past the end → `NOTFOUND` + `Xb` (a raw
 step, the L-2 exception; @code `@anchor:cursor-ops-to-key-greater-raw-next`;
 measured on plain). On a DUPSORT with a multi-value on the last key the same
@@ -409,8 +484,9 @@ cross key boundaries):
 | Inner outcome | *_LESSER_THAN | *_LESSER_OR_EQUAL | *_EQUAL | *_GREATER_OR_EQUAL | *_GREATER_THAN |
 |---|---|---|---|---|---|
 | the exact pair | `PREV` | stays | stays | stays | `NEXT` |
-| inexact | `PREV` | `PREV` | `NOTFOUND`+Vx | `NEXT` | `NEXT` |
-| NOTFOUND | `PREV` | `PREV` | `NOTFOUND`+Vx | `NEXT` | `NEXT` |
+| inexact (a greater value found) | `PREV` | `PREV` | `NOTFOUND`+Vx | stays (`SUCCESS` on the found one) | stays (`SUCCESS` on the found one) |
+| NOTFOUND (past the dupset tail) | `PREV` | `PREV` | `NOTFOUND`+Vx | `NEXT` | `NEXT` |
+| the key absent (an outer `SET_RANGE` miss) | `PREV_NODUP` | `PREV_NODUP` | `NOTFOUND`, `R` on the first greater pair — no step beyond the seek, no `Vx` (the R3 tension — [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674)) | stays (`SUCCESS` on it) | stays (`SUCCESS` on it) |
 
 A lonely key: a value comparison, an `outer_prev/next` step when the bound
 is not met. An `EQUAL` miss takes no step beyond the seek itself: on a miss
@@ -435,7 +511,7 @@ key (@code `@anchor:cursor-ops-pair-greater-outer-next`,
 | APPEND with a key **equal** to the last one | `SUCCESS`, an **in-place update** (@code `@anchor:cursor-put-append-equal-update-inplace` — `cmp==0 → exact`; measured); the state `E` (the last record with a readable-eof mark) |
 | a replace of the same size (CURRENT/UPSERT) | `SUCCESS`, the position kept (L-5: a replace does not move) |
 | CURRENT with a different size / a DUPSORT value | a delete + an insert: as a delete, then as an insert after a new seek (L-9; @code `@anchor:cursor-put-current-replace-values`, `@anchor:cursor-put-current-oversize-node-del`) |
-| CURRENT not on a record | the code from GET_CURRENT: `Xb` → replaces the last record on a key match, otherwise `EKEYMISMATCH`; `Xa` → `NOTFOUND`; `N`/`P`/`H` → `ENODATA` (@code `@anchor:cursor-put-current-get-ekeymismatch`) |
+| CURRENT not on a record | the code from GET_CURRENT: `Xb` → replaces the last record on a key match, otherwise `EKEYMISMATCH`; `Xa` → `NOTFOUND`; `N`/`P`/`H` → `ENODATA`; `Xv` → `ENODATA` (a hollow inner, measured); from `D`/`Vt` the nested GET_CURRENT executes the swallow step and moves the cursor onto the next record first, and only then the key compare runs — a `MDBX_EKEYMISMATCH` is answered after the move (measured, @code `@anchor:cursor-put-current-get-ekeymismatch`) |
 | NOOVERWRITE on an existing key | `MDBX_KEYEXIST`, positioned on the existing record, `data` = the old value (@code `@anchor:cursor-put-nooverwrite-keyexist`; measured — the contract's "KEYEXIST vs EKEYMISMATCH" disagreement does not reproduce) |
 | APPENDDUP with a value below an existing single one | `EKEYMISMATCH` (@code `@anchor:cursor-put-appenddup-ekeymismatch`); an equal one writes nothing — the equality is answered before the ordering check (@code `@anchor:cursor-put-samedata-noop`) |
 | RESERVE | `SUCCESS`, `data` receives a pointer to the reserved space; on DUPSORT/REVERSEDUP/INTEGERDUP/DUPFIXED tables → `INCOMPATIBLE` (@code `@anchor:api-cursor-reserve-incompatible`; measured) |
@@ -457,8 +533,9 @@ key (@code `@anchor:cursor-ops-pair-greater-outer-next`,
 | a delete that emptied the table | `SUCCESS`, poor (the `D0` class); every cursor of the table poor+`z_after_delete` (L-7) |
 | DUPSORT: deleting a value of a multi-value | `R` on the next value; the cursors to the right get an inner `ki−1` |
 | DUPSORT: deleting the last value of a key | `Vt` (`z_inner_tail_deleted`); a repeated del — a `SUCCESS` no-op; GET_CURRENT moves on to the next key |
+| DUPSORT: a foreign cursor stood on the deleted last value of a sub-page | the outer stays on the key, the inner is parked by a step on the new last value with eof flags; `GET_CURRENT` answers **the new last value** (measured), `del` — `MDBX_ENODATA` (a position reached by a foreign deletion forbids CRUD the same way a seek does, @code `cursor-mut.c:cursor_del`); the corrections — the "del: a sub-page shrinks" row of §6 |
 | DUPSORT: `ALLDUPS` | as deleting the whole key |
-| a non-filled cursor | `ENODATA`; from eof-hard — one forward-step attempt, then `ENODATA` (@code `@anchor:cursor-del-not-filled-enodata`) |
+| a non-filled cursor | `ENODATA`; the forward-step attempt followed by `ENODATA` is only for the **inner** with `z_inner|z_eof_hard`: the `F_ISSET(z_inner | z_eof_hard)` gate requires **both** bits and passes for the inner only, an outer eof-hard fails it (@code `@anchor:cursor-del-not-filled-enodata`); an outer cursor in eof-hard (`Xa`/`Xb`) answers `MDBX_ENODATA` at once, without a step — and a forward step from the outer's eof state would be a no-op anyway, `MDBX_NOTFOUND` without a move (L-2), so the observable outcome is the same (measured) |
 | the Vt state | a `SUCCESS` no-op |
 
 ### 5.14 Mass operations and "positioned"
@@ -614,7 +691,7 @@ that mark (@code `api-cursor.c:mdbx_cursor_bunch_delete`;
 | a cursor on FREE_DBI (GC) | binding is allowed in a read transaction (reading works — measured); in a write/nested one — `EACCESS` on bind; `put` in any read → `EACCESS`; `mdbx_put` on FREE_DBI → `BAD_DBI`; `drop(FREE_DBI)` → `EACCESS` (@code `@anchor:cursor-rebind-free-dbi-eaccess`) | |
 | `release_all_cursors_ex(unbind=true)` | every cursor of the txn and parents → drown+`ready4dispose` (reusable), counted; `unbind=false` — the memory freed (@code `mdbx_txn_release_all_cursors_ex()`) | |
 | a failed child commit | the cursors are restored from the shadows — as an abort (L-8; @code `@anchor:cursor-setup-nested-restore-shadow`) | |
-| bind/renew/copy of a parent cursor while an active child uses it | `EINVAL` ("cursor is used by nested"; refused in `cursor_rebind`/`unbind` — @code `@anchor:cursor-rebind-backup-einval`, `@anchor:api-cursor-unbind-backup-todo-einval`; the contract LC-9/LC-17/LC-29) | |
+| bind/renew/copy of a parent cursor while an active child uses it | through the **parent** transaction handle — `MDBX_BAD_TXN` (the `check_txn` gate over `MDBX_TXN_HAS_CHILD`, @code `api-cursor.c:mdbx_cursor_bind`); through the **child** handle after the shadowing, a `bind`/`renew` on the same txn+DBI pair is a `SUCCESS` no-op (the cursor is already attached to the child) and `copy` succeeds; on a **different** DBI — `EINVAL` (the unbind of a cursor with a `backup` refuses — @code `@anchor:cursor-rebind-backup-einval`, `@anchor:api-cursor-unbind-backup-todo-einval`) | |
 | `drop(del=true)` | the table handle is closed by the caller; the table's cursors → poor (see the "drop of a table" row, @code `@anchor:table-purge-dbi-cursors-poor`), the handles are the caller's job (OUT-21) | |
 | OUSTED/park (read) | park — the cursors untouched; auto-unpark — the positions kept; OUSTED → a txn reset, the cursors → `U` (@code `@anchor:txn-ro-unpark-ousted-reset`) | |
 | `drop` of a table | every cursor of the table → poor; **fresh (`N`) stays fresh** (`z_fresh` survives `be_poor`) and still degenerates to FIRST/LAST (@code `@anchor:table-purge-dbi-cursors-poor`) | |
@@ -629,22 +706,31 @@ run from a stale position.
 
 ## 6. Tracking during structural events
 
-All adjustments are inline loops over the `txn->cursors[dbi]` list, filtered
-by `is_related` (`base->top <= scan->top && base != scan`); for a couple,
+All adjustments are inline loops over the `txn->cursors[dbi]` list, but each
+event carries its own filter: the shared `is_related`
+(`base->top <= scan->top && base != scan`) for merge/node_move, a
+"level+page" filter (`ki >=` the cut point, no `base != scan`) for the
+cutout (`tree-cutoff.c`), `is_pointed` without `base != scan` for the
+split — which adjusts hollow cursors with a warm stack as well
+(`page-split.c:page_split`), `!is_poor`
+for the emptied root — the already poor (`N`, `P`) keep their flags
+(`tree-ops.c:tree_rebalance`), `is_related_include`/a level+page filter for
+the delete canonicalization, which rewrites the deleting cursor too
+(`cursor-mut.c:cursor_del`). For a couple,
 the outer or the inner half is processed. Clone cursors register in the
 list temporarily and must unregister on every exit (INV-CC4/CC5).
 
 | Event | The adjustment rule for a foreign cursor | Anchor |
 |---|---|---|
 | a root split | the whole stack (over `top+stash`) is shifted up; `ki[0]` → the boolean "the child is right of the point" (0/1); `top+=1` — measured (mc-2: depth 2→3, the position kept) | `page-split.c:page_split` |
-| a leaf/branch split | a cursor on the split page with `ki>=the split point` moves to the sister (`ki−=n`), the ancestors are copied from the clone; `ki ≥` the insertion point — `ki+1` (a replace-insert does not move); at the parent level `ki+1` right of the new entry | the same |
+| a leaf/branch split | the filter `is_pointed` (hollow cursors with a warm stack are adjusted too, `m3 == mc` skipped); a cursor on the split page: the shift `ki ≥` the insertion point — `ki+1` (a replace-insert does not move) applies **before** the compare with the move-to-sister point; the move to the sister (`ki−=n`) with the ancestors copied from the clone; `pure_left` skips the on-page adjustment; at the parent level `ki+1` right of the new entry — only when the parent itself did not split (`!did_split_parent`) | `page-split.c:page_split` |
 | a merge (a page vanishes) | a cursor on the vanishing page: the page = the destination, `ki+=dst_nkeys`, the parent slot = the merge cursor's slot; right of the merge point in the same parent: `ki[top−1]−=1` | `tree-ops.c:page_merge` |
-| an empty root | every cursor of the table: poor + `z_after_delete`; the tree is zeroed | `tree-ops.c:tree_rebalance` |
+| an empty root | the non-poor cursors of the table (the `!is_poor` filter): poor + `z_after_delete`; the already poor (`N`, `P`) keep their flags; the tree is zeroed | `tree-ops.c:tree_rebalance` |
 | a root collapse | the stack down one level over `top+stash`, `top−=1`, `top<0` → poor | the same |
-| a borrow/node_move | a cursor standing exactly on the moved node is relocated (`pg`=the destination, `ki`=the destination slot, the parent `ki` ±1); right of the moved node on the source page — `ki−1`; right of the insertion point on the destination page — `ki+1` | `tree-ops.c:node_move` |
-| put: a DUPSORT sub-page grows | the cursors pushed past the sub-page tail: the single eof state + `z_after_delete` (L-6) | `cursor-mut.c` |
-| del: a DUPSORT sub-page shrinks | those past the tail: the single eof state + `z_after_delete`; the inner ones past the tail: `z_inner|z_eof_soft|z_eof_hard|z_inner_tail_deleted` | `cursor-mut.c` |
-| a cutout (bunch/delete_range) | the survivors right of the cut: the L-6 canonicalization (a ki shift, sibling_right); those inside the range: the `D` class at the boundary | `tree-cutoff.c` |
+| a borrow/node_move | a cursor standing exactly on the moved node is relocated (`pg`=the destination, `ki`=the destination slot, the parent `ki` ±1); right of the moved node on the source page — `ki−1`; right of the insertion point on the destination page — `ki+1`, and only for a move **from the left** (`fromleft`, `tree-ops.c:node_move`) | `tree-ops.c:node_move` |
+| put: a DUPSORT sub-page grows | the outer cursors with `ki >= numkeys` **of the host page**: the single eof state + `z_after_delete` + an inner reset (L-6); every related cursor on a dup node gets its inner `pg[0]` re-anchored to the new sub-page image | `cursor-mut.c` |
+| del: a DUPSORT sub-page shrinks | the outer cursors with `ki >= numkeys` of the host page: the single eof state + `z_after_delete` + an inner reset; the inner ones that ended up past their dupset's tail: `z_inner|z_eof_soft|z_eof_hard|z_inner_tail_deleted`; the inners of live dupsets on the page get their `pg[0]` re-anchored | `cursor-mut.c` |
+| a cutout (bunch/delete_range) | the survivors right of the cut on the same level: only `ki −= dropped`; `sibling_right` and the re-descend — for the cursors **inside** the range: their stack is lowered onto the cut boundary, a step to the adjacent record or a parking past the end, a jump to the first/last, an inner reset, `z_after_delete` | `tree-cutoff.c` |
 
 ## 7. Lifecycle and nested transactions
 
@@ -653,11 +739,21 @@ list temporarily and must unregister on every exit (INV-CC4/CC5).
   is a no-op.
 - `reset` → `N`; `unbind` → unlink from the list + poor, `ready4dispose`
   (the DBI is remembered for `renew`); `close`/`close2` — unbind and
-  freeing; closing inside a nested transaction is deferred (`wait4eot`).
+  freeing; inside a nested transaction only the closing of an **already
+  shadowed** parent cursor (one with a `backup`) is deferred (`wait4eot`)
+  — that cursor is reset to `N`, and the subsequent calls answer
+  `MDBX_EBADSIGN` (`get`/`del`/`put` via `cursor_check`) or `MDBX_EINVAL`
+  (`bind`/`renew`); a cursor bound only in the child is freed at once
+  (@code `api-cursor.c:mdbx_cursor_close2`).
 - The end of a transaction: every DBI's cursor list is drained; each cursor
-  gets `drown` + `ready4dispose` (L-8). The object memory is freed only by
-  `close*` or `mdbx_txn_release_all_cursors_ex`.
-- A nested transaction: the shadow snapshot is taken lazily — at the first
+  gets `drown` + `ready4dispose` (L-8). The object memory is freed by
+  `close*`, `mdbx_txn_release_all_cursors_ex` and `cursor_eot` for the
+  deferred `wait4eot` cursors at the transaction's end (@code
+  `cursor-setup.c:cursor_eot`).
+- A nested transaction: the cursors of `MAIN_DBI` are shadowed at the
+  **beginning** of the child (@code `txn-nested.c:nested_start` →
+  `txn_shadow_cursors(parent, MAIN_DBI)`); for named
+  tables the shadow snapshot is taken lazily — at the first
   touch of the DBI (`dbi_check`) — and copies all the fields of the outer
   and inner cursors; the live cursor switches to the nested transaction
   (the parent cursor transparently works in the child — measured mc-11/12; the
@@ -666,7 +762,10 @@ list temporarily and must unregister on every exit (INV-CC4/CC5).
   child's commit: the position is kept, the binding returns from the
   shadow. The abort **and a failed commit** (`MDBX_TXN_ERROR`):
   `*cursor = *shadow` — a full restoration (@code
-  `@anchor:cursor-setup-nested-restore-shadow`). Cursors bound only to the parent and untouched
+  `@anchor:cursor-setup-nested-restore-shadow`). The exception: a commit
+  failing **after** the cursor merge (the `dbi_update()` at the tail of
+  `nested_join`) does not restore the cursors — they stay merged into the
+  parent (@code `txn-nested.c:txn_nested_commit`). Cursors bound only to the parent and untouched
   by the child get no shadow.
 - Read transactions: a cursor is reused by `mdbx_cursor_renew` after
   `mdbx_txn_reset`; park/auto-unpark — the positions kept; OUSTED → a
@@ -674,28 +773,39 @@ list temporarily and must unregister on every exit (INV-CC4/CC5).
 
 ## 8. The contract (brief rules for the user)
 
-1. The cursor state is always expressed by the probe set; the admissibility
-   of an operation follows from the state's zone (L-1), not from history.
+1. The cursor state is always expressed by the probe set; the state's zone
+   (L-1) is a coarse fastpath/slowpath classification, and the outcome of an
+   operation follows from the full state (byte + `top` + `ki` + the inner) —
+   not from the zone and not from history.
 2. A failed positioning never damages the cursor: an exact miss leaves a
    warm hollow, a search miss past the end leaves the single unreadable eof
    slot `Xa` (any search path past the end; the raw-step exceptions are
    5.8/5.9); a backward move from beyond the end
    is always possible (L-2).
-3. A relative move is one step; after a delete the first move is swallowed;
+3. A relative move is one step; after a delete the first outer move
+   (`NEXT`/`NEXT_NODUP`) and `GET_CURRENT` are swallowed; a `*_DUP` move
+   from a delete/eof state answers `MDBX_NOTFOUND` at once (L-3, L-4);
    `NOTFOUND` after a delete means "no more records", `ENODATA` means
    "there was no position" (L-3).
-4. DUPSORT: the values are the second level of movement; `*_DUP` stops at
+4. DUPSORT: the values are the second level of movement, available only
+   from a plain outer byte; `*_DUP` stops at
    the dupset boundary; `NODUP` ignores the values (L-4).
 5. Mutations never move foreign positions — at most they mark them
    (`after_delete`, `ki±1`) and canonicalize the past-the-tail (L-5, L-6);
-   the mass deletes too.
+   the mass deletes too; the exceptions are enumerated in L-5: a foreign
+   delete of the last record turns `H` into `Xb`/`Xv`, a delete re-anchors
+   foreign stacks to the next page, a single-to-dupset conversion resets
+   the foreign inner positions, a cut re-descends the cursors inside the
+   range.
 6. Structural rebuilds (split/merge/rebalance) are transparent: a cursor
    position keeps pointing at the same record (L-7).
 7. A cursor outlives a transaction: after its end it is unbound and poor,
    fit for `renew`/`bind`; inside a nested one — the commit carries the
-   position over, the abort (and a failed commit) rolls it back (L-8).
+   position over, the abort (and a failed commit before the cursor merge)
+   rolls it back (L-8).
 8. Every operation returns an exact code: `SUCCESS`/`NOTFOUND`/`ENODATA`/
-   `RESULT_TRUE`/`EINVAL`/`INCOMPATIBLE`/`EKEYMISMATCH`/`KEYEXIST`/
+   `RESULT_TRUE`/`RESULT_FALSE`/`EINVAL`/`EACCESS`/`EBADSIGN`/`BAD_DBI`/
+   `BAD_TXN`/`NO_ROOT`/`INCOMPATIBLE`/`EKEYMISMATCH`/`KEYEXIST`/
    `BAD_VALSIZE` — the semantics of each is pinned by the tables of
    section 5.
 
@@ -718,7 +828,13 @@ list temporarily and must unregister on every exit (INV-CC4/CC5).
 - **Coverage honesty**: the tables §5.1–5.13, §5.15 and the mc/bunch parts
   of §6 are "measured" (the golden digests); §5.16 (scan), parts of §5.14
   and §5.18 are "@code" (the harness does not generate those paths; a scan
-  phase is a candidate for the harness extension). The regression contract
+  phase is a candidate for the harness extension). Known gaps of the
+  harness matrix: no `MDBX_DUPFIXED` or `MDBX_INTEGERKEY` tables (so §5.7
+  and the `INTEGERKEY` row of 5.2 are "@code"); the put/del start set has
+  no `Xa`/`Xb`; the `MDBX_ALLDUPS` put is measured on a plain table only;
+  the `E_afterLAST` start on dup tables actually yields `R.Vn` — the last
+  key always carries three values, so the dup cells from it are read by
+  the log's `state` column. The regression contract
   is implemented by the per-phase golden digests asserted inline at the end
   of each phase TEST: any behaviour change breaks a phase digest until the
   doc is updated.

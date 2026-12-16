@@ -373,7 +373,7 @@ void cm_begin_phase(const char *phase) {
 static const char *const kGoldenDigests[][2] = {
     {"get", "23362/20dd3b4d7730abb4"}, {"put_del", "250/0bc21f4244ee6e3a"},
     {"mc", "23/4e57cf113823bbcd"}, // the depth mask covers the "depth N->M" action labels
-    {"bunch", "198/26dc6c7efd990079"}, {"put_flags_lifecycle", "29/1dc46c5a59b67169"},
+    {"bunch", "198/26dc6c7efd990079"}, {"put_flags_lifecycle", "29/803ce692ce56b4b5"},
 };
 
 void cm_end_phase(const char *phase) {
@@ -543,6 +543,10 @@ const start kStarts[] = {
     {"Rmid", "R", true, false, false, true, false, st_Rm},
     {"Rnearlast", "R", true, true, false, true, false, st_Rr},
     {"Rlast", "R", true, true, false, true, false, st_Rl},
+    // E_afterLAST on a plain table is E (the LAST bring marks eof-soft on a
+    // plain node); on a dup table the last key always carries three values,
+    // so the same recipe lands in R.Vn - read the dup cells from this start
+    // by the log's state column, not by the name
     {"E_afterLAST", "E", true, true, false, true, false, st_Elast},
     {"E_afterNEXT", "E", true, true, false, true, false, st_Enext},
     {"E_afterNEXT_Rlast", "E", true, true, false, true, false, st_EnextRl},
@@ -1609,8 +1613,10 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     ++x.scenarios;
   }
 
-  // ---------------------------------------------------------------- mc-16: last key of a DUPSORT table
-  // deleted while another cursor sits on the former last key's last value
+  // ---------------------------------------------------------------- mc-16: a single-value key below the last
+  // deleted while another cursor sits on the last key's last value: the
+  // deleted key is not the last one, so b stays where it was - on the last
+  // key, whose values are untouched
   {
     table t = make_table("mc_dup_dellast", true, 10, 4);
     MDBX_txn *txn = nullptr;
@@ -1622,7 +1628,7 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[t.n() - 1])));
     ASSERT_TRUE(OK_(cmove(b, MDBX_LAST_DUP)));
     ASSERT_TRUE(OK_(cget(a, MDBX_SET, t.keys[t.n() - 2])));
-    ASSERT_EQ(mdbx_cursor_del(a, MDBX_CURRENT), MDBX_SUCCESS); // b is past the new end
+    ASSERT_EQ(mdbx_cursor_del(a, MDBX_CURRENT), MDBX_SUCCESS); // deletes a single-value key that is not the last
     mc_print("mc-16-after", t.name, "del_below_b_dup", b, nullptr, t.dup, txn, t.dbi);
     mdbx_cursor_close(a);
     mdbx_cursor_close(b);
@@ -1631,7 +1637,8 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
   }
 
   // ---------------------------------------------------------------- mc-17: the whole dupset of the LAST key
-  // deleted under a parked cursor: the new last key has multi-values (the Xv case)
+  // deleted under a parked cursor: the new last key (keys[n-2]) carries one
+  // value, so the parked cursor lands in the Xb class, not Xv
   {
     table t = make_table("mc_dup_xv", true, 10, 4);
     MDBX_txn *txn = nullptr;
@@ -1918,7 +1925,7 @@ TEST(ut_cursor_mechanics_measure, put_flags_lifecycle) {
     mdbx_cursor_close(c);
     mdbx_txn_abort(txn);
   }
-  // --- lifecycle: copy from U; invalid op; GC-table get in a read txn; get_batch from H/N/P/D0
+  // --- lifecycle: copy from U; invalid op; GC-table get in a read txn; get_batch from N/Hmid/Rmid/E_afterNEXT/Dmid
   {
     MDBX_cursor *u = mdbx_cursor_create(nullptr);
     ASSERT_NE(u, nullptr);
@@ -1949,8 +1956,10 @@ TEST(ut_cursor_mechanics_measure, put_flags_lifecycle) {
     mdbx_txn_abort(txn);
   }
   {
-    // get_batch from the discriminating states
-    const char *const gb_starts[] = {"N", "Hmid", "Rmid", "E_afterNEXT", "D0"};
+    // get_batch from the discriminating states. Dmid (a real D start: the
+    // delete leaves records behind) covers the after-delete class - the D0
+    // start empties a table and so is reserved for the one-record tables
+    const char *const gb_starts[] = {"N", "Hmid", "Rmid", "E_afterNEXT", "Dmid"};
     for (const char *sn : gb_starts) {
       const start *s = nullptr;
       for (const auto &cand : kStarts)
