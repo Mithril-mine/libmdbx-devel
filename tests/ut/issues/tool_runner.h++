@@ -15,6 +15,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -94,10 +95,19 @@ inline std::string test_bin() {
  * `"C:\dir\tool.exe" -f "a" "b"`.
  *
  * budget_seconds bounds the wait for the child: 0 (the default) keeps the
- * legacy unbounded wait of the short-lived tools, a positive value kills and
- * reaps a child that still runs when the budget expires and makes run()
- * return -2 for it (the child's own codes are 0..255, 255 stays the
- * spawn/wait failure). The budget is the caller's: scale it through
+ * legacy unbounded wait of the short-lived tools, a positive value kills a
+ * child that still runs when the budget expires and makes run() return -2
+ * for it - the kill answer, no exit-code query serves that leg. On Windows
+ * the expiry kills and reaps with both answers checked, so -2 there answers
+ * for a child known dead and reaped, and a refusal of the pair keeps the
+ * spawn/wait failure 255 instead; on POSIX the kill goes out unchecked and
+ * one reap attempt follows, its answer discarded too - the -2 there names
+ * the kill, not a verified reap. A refused exit-code query of a child that
+ * exited on its own (the Windows leg) keeps the spawn/wait failure 255 (the
+ * child's own codes are 0..255, 255 stays the spawn/wait failure). A redirect
+ * file that cannot be opened is answered before the spawn on Windows, with
+ * the same 255; on POSIX the failed redirection open rides the forked child, which
+ * exits 126 for it. The budget is the caller's: scale it through
  * mdbx_tst_scaled_wait_seconds() like any other in-test wait (tests/AGENTS.md,
  * "Test timeouts", the in-test budgets bullet), and give a child whose own
  * output is the diagnostics an output file - whatever was flushed before the
@@ -129,12 +139,52 @@ inline int run(const std::vector<std::string> &args, const char *stdin_file = nu
   HANDLE hIn = stdin_file ? CreateFileA(stdin_file, GENERIC_READ, FILE_SHARE_READ, &sa, OPEN_EXISTING,
                                         FILE_ATTRIBUTE_NORMAL, nullptr)
                           : nullptr;
+  const DWORD in_error = GetLastError();
   HANDLE hOut = stdout_file ? CreateFileA(stdout_file, GENERIC_WRITE, FILE_SHARE_WRITE, &sa, CREATE_ALWAYS,
                                           FILE_ATTRIBUTE_NORMAL, nullptr)
                             : nullptr;
+  const DWORD out_error = GetLastError();
   HANDLE hErr = (stderr_file && !same_out_err) ? CreateFileA(stderr_file, GENERIC_WRITE, FILE_SHARE_WRITE, &sa,
                                                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr)
                                                : nullptr;
+  const DWORD err_error = GetLastError();
+
+  /* A descriptor is "open" only when it is neither nullptr (no redirection
+   * was requested) nor INVALID_HANDLE_VALUE (the open was refused): one
+   * predicate serves the refusal check here and the tail's closes. */
+  const auto opened_ok = [](HANDLE h) { return h != nullptr && h != INVALID_HANDLE_VALUE; };
+
+  /* CreateFileA() answers a refusal with INVALID_HANDLE_VALUE, never with
+   * nullptr - a null here means "no redirection" - and an unchecked
+   * INVALID_HANDLE_VALUE would reach both the child's standard handles
+   * (si.hStd*) and the CloseHandle() of the common tail: the caller would
+   * get the generic 255 without a reason, or a child started with a broken
+   * standard stream. So a refused open is answered before the spawn: one
+   * line of diagnostics, the successfully opened descriptors closed (and
+   * only them), the spawn/wait failure code returned. */
+  const char *refused_path = nullptr;
+  DWORD refused_error = 0;
+  if (hIn == INVALID_HANDLE_VALUE) {
+    refused_path = stdin_file;
+    refused_error = in_error;
+  } else if (hOut == INVALID_HANDLE_VALUE) {
+    refused_path = stdout_file;
+    refused_error = out_error;
+  } else if (hErr == INVALID_HANDLE_VALUE) {
+    refused_path = stderr_file;
+    refused_error = err_error;
+  }
+  if (refused_path) {
+    fprintf(stderr, "tool_runner::run(): CreateFileA(\"%s\") refused, error %lu\n", refused_path,
+            (unsigned long)refused_error);
+    if (opened_ok(hIn))
+      CloseHandle(hIn);
+    if (opened_ok(hOut))
+      CloseHandle(hOut);
+    if (opened_ok(hErr))
+      CloseHandle(hErr);
+    return 255;
+  }
 
   STARTUPINFOA si;
   memset(&si, 0, sizeof(si));
@@ -179,13 +229,20 @@ inline int run(const std::vector<std::string> &args, const char *stdin_file = nu
     if (waited == WAIT_OBJECT_0 || waited == WAIT_TIMEOUT) {
       reaped = waited == WAIT_OBJECT_0;
       if (waited == WAIT_TIMEOUT) {
-        /* the budget expired: the pair above kills and reaps */
+        /* the budget expired: the pair above kills and reaps, and the -2
+         * below names the kill - it does not depend on the dead child's
+         * exit code, so this leg runs no exit-code query */
         reaped = kill_and_reap();
-      }
-      if (reaped) {
+        if (reaped)
+          rc = -2;
+      } else {
         DWORD code = 0;
-        GetExitCodeProcess(pi.hProcess, &code);
-        rc = waited == WAIT_TIMEOUT ? -2 : (int)code;
+        /* A refused GetExitCodeProcess() leaves `code` at the zero above,
+         * which would read as the child's successful exit - so the query is
+         * checked, and a refusal keeps rc at the spawn/wait failure code
+         * (255), like a broken wait. */
+        if (GetExitCodeProcess(pi.hProcess, &code))
+          rc = (int)code;
       }
     }
     /* WAIT_FAILED above, or the pair above refused: rc stays 255, but the
@@ -200,11 +257,11 @@ inline int run(const std::vector<std::string> &args, const char *stdin_file = nu
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
   }
-  if (hIn)
+  if (opened_ok(hIn))
     CloseHandle(hIn);
-  if (hOut)
+  if (opened_ok(hOut))
     CloseHandle(hOut);
-  if (hErr)
+  if (opened_ok(hErr))
     CloseHandle(hErr);
   return rc;
 #else
