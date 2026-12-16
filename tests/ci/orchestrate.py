@@ -284,7 +284,11 @@ def same_sha_verdict(this_event: str, twin: RunInfo) -> str:
         return SUPERSEDE if twin.alive else NEUTRAL
     if pair == ("push", "pull_request"):
         return DEFER if (ok or twin.alive) else NEUTRAL
-    return DEFER  # same-event duplicate: conservative (ORCH-13, last row)
+    if ok or twin.alive:
+        return DEFER  # same-event duplicate: conservative (ORCH-13, last row)
+    return NEUTRAL    # a failed twin produced no result: this run provides the
+                      # gate, as it does for a cancelled one (ORCH-14; issue
+                      # https://github.com/Mithril-mine/libmdbx-devel/issues/764)
 
 
 @dataclass
