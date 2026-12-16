@@ -641,6 +641,10 @@ int lck_sibling_restore(MDBX_env *sibling) {
 
 bool lck_classic_locks(void) { return false; }
 
+/* No classic per-process locks on Windows, and no choice of the kind: the
+ * locks belong to the handle, so a close drops nothing of the siblings'. */
+bool lck_classic_chosen(void) { return false; }
+
 /*> dist-cutoff-begin */
 /* No fcntl op-codes and no choice of them on Windows: the tests' hooks
  * refuse (the testing API's mdbx_tst_lck_choice_delay(),

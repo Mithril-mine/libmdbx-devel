@@ -19,6 +19,18 @@ MDBX_INTERNAL int rthc_neighbor_check(MDBX_env *env, MDBX_env **out_neighbor);
  * Must be called with rthc_lock() held, with the env's lck-fileid set. */
 MDBX_INTERNAL MDBX_env *rthc_sibling_find(const MDBX_env *const env);
 
+/* The in-process sibling search by the file identity of the data (dxb) file,
+ * as an iterator: the next neighbor registered on the same dxb-file as the
+ * given env, or nullptr when there is no more of them; `after == nullptr`
+ * starts the scan, otherwise the neighbor following the given one is
+ * returned. Unlike the lck-keyed search above it also reaches the neighbors
+ * without a published lck descriptor - a without-lck environment has no lck
+ * identity at all, a still-opening one has not published its descriptor yet -
+ * whose classic (non-OFD) locks of that very file are what a close of any
+ * descriptor of it drops. Must be called with rthc_lock() held, with the
+ * env's dxb-fileid set. */
+MDBX_INTERNAL MDBX_env *rthc_sibling_find_by_dxb(const MDBX_env *const env, const MDBX_env *const after);
+
 MDBX_INTERNAL int rthc_register(MDBX_env *const env);
 MDBX_INTERNAL int rthc_remove(MDBX_env *const env);
 

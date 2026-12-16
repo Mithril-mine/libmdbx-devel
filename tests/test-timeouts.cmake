@@ -234,6 +234,7 @@ set(MDBX_TEST_TIMEOUTS
   "shrink-retry-option-gh0170=30"
   "shrink-retry-throttle-gh0170=60"
   "shrink-throttle-scope-gh0217=60"
+  "sibling-dxb-locks-gh0869=30"
   "slice-pod=30"
   "slice-view=30"
   "stale-grow-request-gh0592=30"

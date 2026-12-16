@@ -499,6 +499,22 @@ if(MDBX_PROBES)
   add_gtest_unit(t_issues-probes-defs del-put-error-poisons-txn-gh0757 SUITE del_put_error_poisons_txn_gh0757 LABELS "ut;ut.issues")
   set_property(TEST del-put-error-poisons-txn-gh0757 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
+  # The data-file classic locks of an in-process sibling
+  # (https://github.com/Mithril-mine/libmdbx-devel/issues/869): the refused
+  # delete's own dxb descriptor and the failed-open cleanup are closed with
+  # no restore of the sibling's locks. The legs arm the lck_setup_eacces
+  # fault site through probe-ctl.h++ (the per-target define) and fork the
+  # probe/contender children: POSIX-only (the fork choreography and the
+  # classic per-process close rule itself), and the classic locks are forced
+  # by the unit's own debug-flags guard.
+  if(NOT WIN32)
+    add_ut(sibling-dxb-locks-gh0869 SOURCE "issue_gh0869.c++" LABELS "ut;ut.issues")
+    if(TARGET t_sibling-dxb-locks-gh0869)
+      target_compile_definitions(t_sibling-dxb-locks-gh0869 PRIVATE MDBX_PROBES)
+    endif()
+    set_property(TEST sibling-dxb-locks-gh0869 APPEND PROPERTY
+      ENVIRONMENT "MDBX_PROBES=1")
+  endif()
   # The tolerated failed nested commit of the scenario harness
   # (https://github.com/Mithril-mine/libmdbx-devel/issues/875): the pin
   # fails every nested commit of the nested actor with MDBX_MAP_FULL
