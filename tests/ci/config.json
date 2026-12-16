@@ -1766,7 +1766,7 @@
       ],
       "ctest": null,
       "build_only": false,
-      "note": "ci-cxx-msvc toolset=v143 ARM64, runs on the windows-11-vs2026-arm runner (arm64 emulated on x86_64, see the arm64 memory-order note in testing-infra-v3.md); std17+checked-tier: the gtest units register and run here, the alias transport included (MDBX_META_RW_ALIAS is ON by default)"
+      "note": "ci-cxx-msvc toolset=v143 ARM64, runs on the windows-11-vs2026-arm runner (arm64 runs natively on windows-11-vs2026-arm, see the arm64 memory-order note in testing-infra-v3.md); std17+checked-tier: the gtest units register and run here, the alias transport included (MDBX_META_RW_ALIAS is ON by default)"
     },
     {
       "id": "win-cxx-v143-win2022-arm64-release-std17",

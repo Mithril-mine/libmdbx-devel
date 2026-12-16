@@ -346,6 +346,14 @@ Two build-time optimisations keep the ~120 single-TU gtest binaries cheap to bui
     PCH are gone.
   - The `mdbx_test` framework and the other non-gtest binaries do not use
     the PCH.
+  - The PCH masks a missing include: a gtest TU that uses the C++ layer
+    (`mdbx::`) without an explicit `#include "mdbx.h++"` compiles only
+    because the shared PCH carries the header, and no CI configuration
+    builds the tests without the PCH — neither CI nor a review sees it.
+    To check a unit: take its compile command from `compile_commands.json`,
+    drop the PCH bits (the forced include of the PCH header and the
+    `.gch`/`.pch` use), add `-fsyntax-only` (`/Zs` with cl) — a missing
+    include shows up.
 
 ### 6.7 Per AGENTS.md rules
 
@@ -558,6 +566,22 @@ cross-file includes (`mdbx.h`, `mdbx.h++`, `mdbx-internals.h`).
   stores in `env_sync()` (`src/env.c`), `meta_wipe_steady()` (`src/meta.c`), `basal_start_locked()`
   (`src/txn-basal.c`), `mdbx_env_set_geometry()` (`src/api-env.c`) warn nowhere today — do not
   widen without evidence ([issue #937](https://github.com/Mithril-mine/libmdbx-devel/issues/937)).
+  <!-- @anchor: cold-helper-lto-maybe-uninitialized -->
+- A `__cold` engine helper that stores its out-parameter on some of its
+  paths only breeds a false `-Werror=maybe-uninitialized` at its caller in
+  the LTO builds of the library and the tools: a `__cold` callee stays
+  outlined (the `__cold__` attribute marks the call edge unlikely and keeps
+  the callee outlined in the LTO builds; the `__optimize("Os")` clause
+  covers only legacy clang builds that lack the attribute), the return
+  stays opaque to the interprocedural analysis, and a success path whose
+  store the analysis cannot see looks like a use of an unwritten value. The
+  test builds carry no LTO, so only the dist/release builds see it —
+  observed on the dist (linux) cell of
+  [PR #943](https://github.com/Mithril-mine/libmdbx-devel/pull/943); prove
+  such a change by building the tools with LTO (a build directory with
+  `-DINTERPROCEDURAL_OPTIMIZATION=ON`, the tools targets) — a bare local
+  build shows the warning, with `CI=true` or a manual `-Werror` it is the
+  error the dist cell saw.
 - Units merged into a cluster target carry their per-target settings (compile definitions,
   link options, `if(TARGET ...)` blocks) to the merged target: CMake silently evaluates a
   consumed target's block to false and nothing fails.
