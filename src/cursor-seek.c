@@ -514,6 +514,19 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
       return MDBX_EINVAL;
     if (unlikely(mc->subcur == nullptr || (mc->tree->flags & MDBX_DUPFIXED) == 0))
       return MDBX_INCOMPATIBLE;
+    /* From the readable eof-soft park `E` the same law holds as in cursor_step(): any backward move
+     * cancels the park up front, whatever the answer - both exits of cursor_sibling_left()
+     * (SUCCESS and MDBX_NOTFOUND) must leave the couple without the mark, otherwise the following
+     * MDBX_NEXT_MULTIPLE falls into the end-of-data early-return of cursor_step() although values
+     * remain (issue https://github.com/Mithril-mine/libmdbx-devel/issues/967). The gate therefore
+     * stands before the ENODATA entry rejection below, so a backward move from the park answers the
+     * rejection already without the mark (the unpointed-inner entry, e.g. after the degenerate
+     * NEXT_MULTIPLE of issue https://github.com/Mithril-mine/libmdbx-devel/issues/687), while the
+     * unfilled entries the gate does not match (hollow, the eof-hard Xb/Xv) keep their state as any
+     * refusal without a move attempt. */
+    /* @anchor: cursor-get-prev-multiple-eof-soft-cancel */
+    if (is_eof_soft_park(mc))
+      eof_soft_park_cancel(mc);
     if (unlikely(!is_filled(mc) || !inner_filled(mc)))
       return MDBX_ENODATA;
     rc = cursor_sibling_left(&mc->subcur->cursor);

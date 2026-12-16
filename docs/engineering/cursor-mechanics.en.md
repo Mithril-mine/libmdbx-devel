@@ -134,7 +134,19 @@ probes (from `H` they read the stale stack, from `P` they are always TRUE,
 the position: `z_eof_soft` — physically on the last record; `z_eof_hard` —
 physically past it (`ki==numkeys`) or on it. A backward move from hard
 re-enters the last record; a forward move from eof returns `MDBX_NOTFOUND`
-without moving. After an unsuccessful move `z_eof_hard` is cleared only by
+without moving. Any backward move from the readable eof-soft park `E`
+(`MDBX_PREV`, `MDBX_PREV_DUP`, `MDBX_PREV_NODUP`, `MDBX_PREV_MULTIPLE`)
+cancels the park up front, before the move is attempted, whatever the
+answer - on a success the cursor is readable on the record the move
+arrived at (`be_filled()` clears the same bits on the bring), on a miss it
+stays on the same record without the mark (`eof_soft_park_cancel()`
+keeps the position), `mdbx_cursor_eof()` answers `FALSE` and the following
+`NEXT` delivers
+(`eof_soft_park_cancel`, `@anchor:cursor-step-eof-soft-backward-miss`;
+issue [#967](https://github.com/Mithril-mine/libmdbx-devel/issues/967)) —
+with the park left in place the surviving `z_eof_soft` sent `NEXT` into the
+end-of-data early-return although the next data item existed. After an
+unsuccessful move `z_eof_hard` is cleared only by
 the `NEXT`/`NEXT_DUP`/`NEXT_NODUP` legs of `cursor_ops()`
 (`eof_hard_clear`, `@anchor:cursor-seek-eof-hard-downgrade`), by the turns
 of `scan`/`scan_from` (`api-cursor.c:scan_continue`) and by the
@@ -278,7 +290,7 @@ implementer.
 | `P` | `eof=T`, all three `ENODATA`, first=last=T | poor | after drop / defrag / errors; emptying by deletion yields `D0` (poor + `z_after_delete` — `be_poor` keeps the low bits, and a `D` cursor under a `drop` reads as `D0`); on a one-page tree indistinguishable from H by probes only while the search stop of `H` sits at `ki==0` (see "probe-set limitations") |
 | `H` | `eof=T`, GC=`ENODATA`, NEXT=`ENODATA`, PREV=`ENODATA` | `z_hollow`, warm stack | an exact-key search miss (SET/SET_KEY/GET_BOTH/GET_BOTH_RANGE, by value on a single-value key included — 5.3) and an exact-pair search miss (`TO_EXACT_KEY_VALUE_*` with the key absent); a `SEEK_AND_GET_MULTIPLE` miss (its seek is `MDBX_SET`, @code `cursor-seek.c:cursor_ops`) |
 | `R` | `eof=F`, GC=a record | plain/edge | successful positioning |
-| `E` | `eof=T`, GC=a record, NEXT=`NOTFOUND`, PREV≠GC | `z_eof_soft` | a user forward move from the last record (`eof_hard_clear` fired); a `NEXT_NODUP` miss past the last key (the inner keeps the delivered value) |
+| `E` | `eof=T`, GC=a record, NEXT=`NOTFOUND`, PREV≠GC | `z_eof_soft` | a user forward move from the last record that missed (the `cursor_sibling_right()` park, `eof_hard_clear` fired; `NEXT_NODUP` — the inner keeps the delivered value); `cursor_bring()`'s eof leg on the last record (`!tend2first`) — `MDBX_LAST` on a plain node and `put(APPEND)` with an equal key (the three origins of the `eof-soft-park-backward-miss-cancels` lemma) |
 | `Xa` | `eof=T`, GC=`NOTFOUND`, GCK=`NOTFOUND`, NEXT=`NOTFOUND`, PREV=a record | `z_eof_soft|z_eof_hard`, `ki==numkeys` | a miss past the end, **any search path** (`@anchor:cursor-seek-eof-right-edge`, `@anchor:cursor-seek-miss-past-end-slot`) |
 | `Xb` | `eof=T`, GC=a record (the last one), GCK=a record, NEXT=`NOTFOUND`, PREV==GC | the same flags, `ki==numkeys−1` | the raw-step exceptions (the UB fixup; the TO_KEY_GREATER raw next — on plain, on a DUPSORT multi key it leaves a readable eof hybrid with a dead inner — described in 5.9, a single value on the last key is unmeasured; the tree+sibling miss parks `Xa` since the seek normalization), a service UB/scan step, deleting the last record |
 | `Xv` | `eof=T`, GC=`ENODATA`, NEXT=`NOTFOUND`, PREV=a record, `on_*_dup=T` | like `Xb` + the inner reset (`inner_gone`) | the raw-step hybrids of a DUPSORT couple via an inner-resetting path (from N/P; deleting the last key) |
@@ -375,12 +387,18 @@ anchor/measurement. The full measured matrices live in the
 | `P`/`H` without `z_after_delete` | `ENODATA` (L-3) | `ENODATA` (L-3) |
 | `D` (a position exists, `z_after_delete`) | `SUCCESS` — returns the physically-next record (the L-3 swallow; `mdbx_cursor_del()`); `NEXT_DUP` — `MDBX_NOTFOUND` at once (the inner is reset, L-4) | `PREV`/`PREV_NODUP` — a move backward from the position; `PREV_DUP` — `MDBX_NOTFOUND` without a move (L-4) |
 | `D0` (poor+after_delete) | `NOTFOUND` (the swallow on poor, L-3); the state becomes plain poor and the next step answers `MDBX_ENODATA` (measured) | `NOTFOUND` (the same swallow expense) |
-| `E`/`Xa`/`Xb`/`Xv` (eof) | `NOTFOUND` without moving (L-2); `*_DUP` — `MDBX_NOTFOUND` at once (L-4); from `Xb` the move canonicalizes the state into the readable eof-soft `E` on the same last record (`eof_hard_clear` while `ki` is inside the page, @code `@anchor:cursor-seek-eof-hard-downgrade`; measured), from `Xa`/`Xv` — the state unchanged | from `E` on a DUPSORT with a pointed inner PREV follows the `R` row (the previous value of the same key, the previous key from its first value), `PREV_DUP` → the previous value of the same key, `MDBX_NOTFOUND` from its first value; plain-`E`, `Xb`, `Xv`: PREV → the second-to-last / the same record, `PREV_DUP` — `MDBX_NOTFOUND` at once (L-4); `Xa`: re-entry into the last one (L-2) |
+| `E`/`Xa`/`Xb`/`Xv` (eof) | `NOTFOUND` without moving (L-2); `*_DUP` — `MDBX_NOTFOUND` at once (L-4); from `Xb` the move canonicalizes the state into the readable eof-soft `E` on the same last record (`eof_hard_clear` while `ki` is inside the page, @code `@anchor:cursor-seek-eof-hard-downgrade`; measured), from `Xa`/`Xv` — the state unchanged | from `E` on a DUPSORT with a pointed inner PREV follows the `R` row (the previous value of the same key, the previous key from its first value), `PREV_DUP` → the previous value of the same key, `MDBX_NOTFOUND` from its first value — and every backward move from `E` cancels the park up front, before the move is attempted, whatever the answer - on a success the cursor is on the record the move arrived at, on a miss on the same one without the mark, eof=`FALSE`, the following `NEXT` answers the next data item (@code `@anchor:cursor-step-eof-soft-backward-miss`; L-2); plain-`E`: PREV → the second-to-last, its miss at the left edge (a single-record table) cancels the mark the same way, `PREV_DUP` without a pointed inner — `MDBX_NOTFOUND` at once with the park cancelled; `Xb`, `Xv`: PREV → the same record, `PREV_DUP` — `MDBX_NOTFOUND` at once (L-4), the state unchanged; `Xa`: re-entry into the last one (L-2) |
 | `R` (±V*) | the next position along the axis: SUCCESS; the end of the axis → `NOTFOUND` + an eof state (L-2, L-4) | the previous position along the axis; from the first → `NOTFOUND` keeping the position |
 | `*_DUP` at the dupset boundary | `NOTFOUND` (L-4) | symmetric (L-4) |
 
 After user forward moves `z_eof_hard` is cleared while `ki` is inside the
-page (L-2). `NEXT_NODUP`/`PREV_NODUP` ignore the inner cursor (L-4).
+page (L-2). Any backward move from the readable eof-soft park `E` cancels
+the park up front, whatever the answer — on a success the cursor is
+readable on the record the move arrived at, on a miss on the same one
+without the mark
+(L-2, `@anchor:cursor-step-eof-soft-backward-miss`;
+[#967](https://github.com/Mithril-mine/libmdbx-devel/issues/967)).
+`NEXT_NODUP`/`PREV_NODUP` ignore the inner cursor (L-4).
 
 ### 5.6 `FIRST_DUP`, `LAST_DUP` (DUPSORT)
 
@@ -400,7 +418,11 @@ to FIRST (L-3) and returns the first batch** (@code
 `cursor-seek.c:cursor_ops`; unmeasured — the harness matrix runs no
 `MDBX_DUPFIXED` table; the exhaustion of a first key with a single value
 is pinned by the `issue_gh0687` unit). `PREV_MULTIPLE` —
-a step to the previous dupfix page. `SEEK_AND_GET_MULTIPLE` = `SET` + the
+a step to the previous dupfix page; from the readable eof-soft park `E` it
+cancels the park up front, whatever the answer
+(`@anchor:cursor-get-prev-multiple-eof-soft-cancel`; L-2): the `EINVAL`/
+`INCOMPATIBLE` checks stand before the gate and keep the mark, the `ENODATA`
+entry rejection stands right after it. `SEEK_AND_GET_MULTIPLE` = `SET` + the
 batch (`key` is required); **the seek runs BEFORE the `data`/DUPFIXED
 checks** — an `EINVAL`/`INCOMPATIBLE` leaves the cursor on the found key,
 not in the pre-state (a torn state, measured). A zero `data->iov_len` →

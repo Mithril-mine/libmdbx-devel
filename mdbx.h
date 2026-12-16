@@ -7303,6 +7303,18 @@ LIBMDBX_API int mdbx_cursor_count_ex(const MDBX_cursor *cursor, size_t *count, M
  * i.e. was not positioned or points to the end of data.
  * \ingroup c_cursors
  *
+ * A backward move (\ref MDBX_PREV, \ref MDBX_PREV_DUP, \ref MDBX_PREV_NODUP
+ * or \ref MDBX_PREV_MULTIPLE) that misses from the readable mark on the last
+ * record — the mark left by a missed forward move, by \ref MDBX_LAST or by
+ * an \ref MDBX_APPEND put with a key equal to the last one — cancels it: the
+ * cursor stays on the current record, so this function
+ * answers \ref MDBX_RESULT_FALSE and the following \ref MDBX_NEXT retrieves
+ * the next item when one remains. The positions beyond the end of data keep
+ * their answers. Over the deleted tail of the last record's values the mark
+ * is cancelled the same way, while \ref MDBX_GET_CURRENT keeps answering
+ * \ref MDBX_NOTFOUND (the deleted-tail marker is preserved) and a full
+ * \ref MDBX_PREV delivers the last remaining value.
+ *
  * \param [in] cursor    A cursor handle returned by \ref mdbx_cursor_open().
  *
  * \returns A \ref MDBX_RESULT_TRUE or \ref MDBX_RESULT_FALSE value,

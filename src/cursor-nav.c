@@ -229,6 +229,20 @@ static __always_inline int cursor_step(const bool inner, const bool forward, MDB
       return MDBX_ENODATA;
     }
 
+    /* Any backward move from the readable eof-soft park (the state `E` of
+     * docs/engineering/cursor-mechanics.md) cancels the park up front, before
+     * the move is attempted - the rule is the same for PREV/PREV_DUP/
+     * PREV_NODUP: on a success be_filled() would clear the same bits on the
+     * bring anyway, on a miss (PREV_DUP answers it at once, with or without a
+     * move attempt) the position is kept readable on the same record - "from
+     * the first -> MDBX_NOTFOUND keeping the position". Otherwise the
+     * surviving z_eof_soft would send the next NEXT into the end-of-data
+     * early-return below although the next data item exists
+     * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/967). */
+    /* @anchor: cursor-step-eof-soft-backward-miss */
+    if (!inner && !forward && is_eof_soft_park(mc))
+      eof_soft_park_cancel(mc);
+
     /* The readable park of a missed forward step: the outer stays on its key and the inner stays
      * on the value the couple was delivered at (the z_eof_soft that eof_hard_clear() leaves on the
      * `@anchor:cursor-seek-eof-hard-downgrade` path), so the previous data item is the inner's
@@ -250,8 +264,12 @@ static __always_inline int cursor_step(const bool inner, const bool forward, MDB
         cASSERT0(mc, !inner_pointed(mc));
         return err;
       }
-      if (op == MDBX_PREV_DUP)
+      if (op == MDBX_PREV_DUP) {
+        /* The inner's turn was tried and missed at its first value: a plain miss
+         * keeps the couple readable on the same record. The park has been
+         * cancelled up front above, so the answer carries no mark. */
         return err;
+      }
     }
 
     if (!inner && op == (forward ? MDBX_NEXT_DUP : MDBX_PREV_DUP))
