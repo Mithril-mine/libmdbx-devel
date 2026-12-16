@@ -163,15 +163,29 @@ inline int run(const std::vector<std::string> &args, const char *stdin_file = nu
     const DWORD timeout_ms = budget_seconds > 0 ? (DWORD)budget_seconds * 1000u : INFINITE;
     const DWORD waited = WaitForSingleObject(pi.hProcess, timeout_ms);
     if (waited == WAIT_OBJECT_0 || waited == WAIT_TIMEOUT) {
-      if (waited == WAIT_TIMEOUT)
-        TerminateProcess(pi.hProcess, (DWORD)-2); /* the budget expired: kill, the reap follows */
-      DWORD code = 0;
-      GetExitCodeProcess(pi.hProcess, &code);
-      rc = waited == WAIT_TIMEOUT ? -2 : (int)code;
+      bool reaped = waited == WAIT_OBJECT_0;
+      if (waited == WAIT_TIMEOUT) {
+        /* the budget expired: kill, the reap follows. TerminateProcess is
+         * asynchronous - it only starts the termination, and the process
+         * handle is not signaled until the child is actually gone - so this
+         * blocking wait (the Windows leg of the POSIX kill_and_reap() below,
+         * the "kills and reaps" the docstring promises) must precede the
+         * return and the caller's cleanup guards (the child-log remove, the
+         * environment teardown): otherwise they race a live child holding
+         * the output files open. Both fallible calls are checked: on a
+         * refusal the failure path below answers 255, like a broken wait. */
+        reaped =
+            TerminateProcess(pi.hProcess, (DWORD)-2) && WaitForSingleObject(pi.hProcess, INFINITE) == WAIT_OBJECT_0;
+      }
+      if (reaped) {
+        DWORD code = 0;
+        GetExitCodeProcess(pi.hProcess, &code);
+        rc = waited == WAIT_TIMEOUT ? -2 : (int)code;
+      }
     }
-    /* else WAIT_FAILED: the wait itself broke - rc stays 255, and the common
-     * tail below closes every handle this call opened (a spawn failure
-     * included). */
+    /* else WAIT_FAILED, or the kill or the final wait refused: rc stays 255,
+     * and the common tail below closes every handle this call opened (a
+     * spawn failure included). */
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
   }
