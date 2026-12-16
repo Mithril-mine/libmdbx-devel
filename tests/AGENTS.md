@@ -678,8 +678,9 @@ skipped the unit is not evidence. Registered does not mean executed.
   (the image's preinstalled mingw64 provides it; make is
   architecture-agnostic; the toolchain group carries no make) — and point
   env.CC/CXX at C:/msys64/mingw32 (issue https://github.com/Mithril-mine/libmdbx-devel/issues/923),
-  plus the ior width fix (the commit); the first green nightly pass is the
-  final proof.
+  plus the ior width fix (the commit); the runtime layer (the ctest
+  failures: the ior gather write, error 998) is tracked in issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/944; the first green nightly pass is the final proof.
 - **A skip must explain itself**: `GTEST_SKIP()` with the reason and the
   condition; a silent `return` on an unmet precondition is forbidden.
 - **A unit specific to one locking flavor skips through
