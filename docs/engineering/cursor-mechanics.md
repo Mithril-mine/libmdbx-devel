@@ -38,12 +38,12 @@
   сдвигать курсор под наблюдением.
 - **Происхождение утверждений**: «по ЗN» — выведено из закона раздела 3;
   «измерено CM-…» — подтверждено измерителем
-  `tests/ut/cursor/mechanics-measure.c++` (строки `CM|`): 23 862 строк в
+  `tests/ut/cursor/mechanics-measure.c++` (строки `CM|`): 34 876 строк в
   пяти golden-фазах (число строк + дайджест замаскированных строк закреплены
-  в измерителе — любое изменение поведения ломает golden-тест): get 23 362,
-  put_del 250, mc 23, bunch 198,
-  put_flags_lifecycle 29; вне дайджестов — только 9 строк заголовка setup
-  и одна заметка `put_del` (см. §9). Каждая строка `CM|` проходит через маску
+  в измерителе — любое изменение поведения ломает golden-тест): get 34 278,
+  put_del 346, mc 23, bunch 198,
+  put_flags_lifecycle 31; вне дайджестов — только 11 строк заголовка setup
+  (окружение и десять таблиц) и одна заметка `put_del` (см. §9). Каждая строка `CM|` проходит через маску
   платформозависимых полей (page size, maxkey, depth, длины значений);
   дайджест проверяется inline в конце каждой фазы — порядок тестов не
   важен (GTEST_SHUFFLE безопасен); скоуп — `ut.cursor` (не heavy): юнит
@@ -337,11 +337,11 @@ eof-состояние.
 | ключ найден | `MDBX_SUCCESS`, состояние `R` (±V*: на первом/заданном значении) | З2 |
 | точный промах (ключа нет, есть больший) | `SET`/`SET_KEY`: `NOTFOUND`, `H`; `SET_RANGE`: позиция на большем, `SUCCESS` | З2/З6 |
 | промах за концом, **якорь на правом листе** | `SET`/`SET_KEY`: `NOTFOUND`, `H`; `SET_RANGE`/LB/UB: `NOTFOUND`, **`Xa`** (быстрый путь `ki==numkeys`, @код `@anchor:cursor-seek-eof-right-edge`) | З2, З6 |
-| промах за концом, **без якоря или якорь на другом листе** | `SET`/`SET_KEY`: `NOTFOUND`, `H`; `SET_RANGE`/LB/UB: `NOTFOUND`, **`Xa`** — тот же слот, что и у быстрого пути (дерево+sibling_right, поиск нормализует `ki==numkeys`, @код `@anchor:cursor-seek-inexact-leaf-sibling` + `@anchor:cursor-seek-miss-past-end-slot` + `cursor-nav.c:cursor_sibling_right`); сброс inner на DUPSORT внутренний не меняет внешнего слота (измерено: `GET_CURRENT`=`NOTFOUND` на plain/DUPSORT; DUPFIXED-таблиц в матрице измерителя нет) | З2, З6 |
+| промах за концом, **без якоря или якорь на другом листе** | `SET`/`SET_KEY`: `NOTFOUND`, `H`; `SET_RANGE`/LB/UB: `NOTFOUND`, **`Xa`** — тот же слот, что и у быстрого пути (дерево+sibling_right, поиск нормализует `ki==numkeys`, @код `@anchor:cursor-seek-inexact-leaf-sibling` + `@anchor:cursor-seek-miss-past-end-slot` + `cursor-nav.c:cursor_sibling_right`); сброс inner на DUPSORT внутренний не меняет внешнего слота (измерено: `GET_CURRENT`=`NOTFOUND` на plain/DUPSORT/DUPFIXED) | З2, З6 |
 | пустая таблица | `NOTFOUND`; **состояние без изменений** (`N` остаётся `N`, `D0` остаётся `D0` — измерено; из иных poor — poor) | З1 |
 | `key==NULL` | `MDBX_EINVAL`, состояние без изменений | З1 |
 | `key>maxkey`, таблица с ключами переменной длины | ключ ищется как отсутствующий → исходы «промаха» выше (`NOTFOUND`+H/Xa; измерено, @код `cogs.h:check_key` — `BAD_VALSIZE` только при `lmin==lmax`) | З1 |
-| `key>maxkey`, fixed-size ключи (`INTEGERKEY`) | `MDBX_BAD_VALSIZE`, состояние без изменений — проверка до касания курсора (@код `cogs.h:check_key`, `cursor-seek.c:cursor_ops`) | З1 |
+| `key>maxkey`, fixed-size ключи (`INTEGERKEY`) | `MDBX_BAD_VALSIZE`, состояние без изменений — проверка до касания курсора; контракт допускает ключ длины 4 или 8 (`uint32_t`/`uint64_t`), всякая иная длина — `BAD_VALSIZE` (@код `cogs.h:check_key`, `cursor-seek.c:cursor_ops`; измерено: `sizeof(size_t)`-ключи и `key_too_long` (`maxkey+1`), состояние `N` остаётся `N`) | З1 |
 
 <!-- @anchor: cursor-both-family-tables -->
 ### 5.3 `GET_BOTH`, `GET_BOTH_RANGE` (только DUPSORT)
@@ -407,9 +407,9 @@ FIRST/LAST нет** — асимметрия с З3 для `NEXT_DUP` (зафи�
 возвращает страницу значений целиком (`data` = массив), курсор встаёт на
 последний элемент пакета; не-заполненный → `ENODATA`.
 `NEXT_MULTIPLE` = шаг `NEXT_DUP` + пакет; **из `N` деградирует в FIRST
-(З3) и возвращает первый пакет** (@код `cursor-seek.c:cursor_ops`; не
-измерено — в матрице измерителя нет `MDBX_DUPFIXED`-таблицы; исчерпание
-первого ключа с одним значением закрепляет юнит `issue_gh0687`).
+(З3) и возвращает первый пакет** (@код `cursor-seek.c:cursor_ops`;
+измерено на `dupfix_small`-таблице измерителя; исчерпание первого ключа
+с одним значением закрепляет юнит `issue_gh0687`).
 `PREV_MULTIPLE` — шаг к предыдущей dupfix-странице. Из читаемого
 eof-soft парка `E` снимает парк до попытки, при любом ответе
 (`@anchor:cursor-get-prev-multiple-eof-soft-cancel`; З2): проверки
@@ -532,12 +532,12 @@ Vx; GET_CURRENT=`NOTFOUND` (через внутренний), GCK=внешний
 | APPEND с ключом **равным** последнему | `SUCCESS`, **update на месте** (@код `@anchor:cursor-put-append-equal-update-inplace` — `cmp==0 → exact`; измерено); состояние `R` на записанной записи (метки конца данных сняты) |
 | replace того же размера (CURRENT/UPSERT) | `SUCCESS`, позиция сохранена (З5: replace не двигает); eof-метка снята — курсор на записанной записи в `R` |
 | CURRENT с другим размером / DUPSORT-значением | удаление + вставка: как удаление, затем вставка после нового поиска (З9; @код `@anchor:cursor-put-current-replace-values`, `@anchor:cursor-put-current-oversize-node-del`) |
-| CURRENT не на записи | код из GET_CURRENT: `Xb` → замещает последнюю запись при совпадении ключа, постсостояние `R` на замещённой записи, иначе `EKEYMISMATCH`; `Xa` → `NOTFOUND`; `N`/`P`/`H` → `ENODATA`; `Xv` → `ENODATA` (внутренний hollow, измерено); из `D`/`Vt` вложенный `GET_CURRENT` сначала исполняет шаг поглощения и переводит курсор на следующую запись, и только затем идёт сравнение ключей — `MDBX_EKEYMISMATCH` отвечает уже после перехода (измерено, @код `@anchor:cursor-put-current-get-ekeymismatch`) |
+| CURRENT не на записи | код из GET_CURRENT: `Xb` → при совпадении ключа: те же данные — `SUCCESS` без записи, состояние без изменений (same-data выход, @код `@anchor:cursor-put-same-data-nothing-to-update`; измерено `current_last`), иные данные — на plain-таблице замещение с постсостоянием `R` на замещённой записи (по коду `cursor-mut.c:cursor_put`, не измерено), на dup-мультиключе замещение начинается вложенным `del` — из eof-hard `Xb` отказ, итог `ENODATA` (измерено); при несовпадении ключа — `EKEYMISMATCH` (измерено с `Xub_lastrec`); `Xa` → `NOTFOUND` (измерено); `N`/`P`/`H` → `ENODATA`; `Xv` → `ENODATA` (внутренний hollow, измерено); из `D`/`Vt` вложенный `GET_CURRENT` сначала исполняет шаг поглощения и переводит курсор на следующую запись, и только затем идёт сравнение ключей — `MDBX_EKEYMISMATCH` отвечает уже после перехода (измерено, @код `@anchor:cursor-put-current-get-ekeymismatch`) |
 | NOOVERWRITE на существующем | `MDBX_KEYEXIST`, позиция на существующей записи, `data` = старое значение (@код `@anchor:cursor-put-nooverwrite-keyexist`; измерено — разногласие контракта «KEYEXIST vs EKEYMISMATCH» не подтверждается) |
 | APPENDDUP со значением меньше существующего одиночного | `EKEYMISMATCH` (@код `@anchor:cursor-put-appenddup-ekeymismatch`); равное значение ничего не пишет и состояние курсора сохраняется — равенство отвечается до проверки порядка (@код `@anchor:cursor-put-samedata-noop`) |
 | RESERVE | `SUCCESS`, `data` получает указатель на зарезервированное место; на таблицах DUPSORT/REVERSEDUP/INTEGERDUP/DUPFIXED → `INCOMPATIBLE` (@код `@anchor:api-cursor-reserve-incompatible`; измерено) |
 | MULTIPLE | требует `MDBX_DUPFIXED` (иначе `INCOMPATIBLE`); `data[1]` — счётчик in/out; +RESERVE → `EINVAL`; нулевой размер элемента → `BAD_VALSIZE` (@код `@anchor:cursor-check-multiple-flags`); пустая пачка → `SUCCESS`, ничего не пишется, состояние курсора сохраняется (@код `@anchor:cursor-put-multiple-zero-len-success`) — без `MDBX_CURRENT`: с ним текущие значения удаляются до этого ответа и курсор остаётся в состоянии после удаления (@код `@anchor:cursor-put-multiple-del-then-insert`); с CURRENT требует subcur → `EINVAL` (@код `@anchor:cursor-put-multiple-leg`) |
-| ALLDUPS без CURRENT | легален: при совпадении — одиночное значение в plain-узле, равное новому, ничего не пишет и отвечает `MDBX_KEYEXIST` с `MDBX_NODUPDATA` (кроме случая с `MDBX_MULTIPLE`: пачка пишется и тогда, когда её первый элемент равен старому значению); в любом другом состоянии ключа — другие значения либо одно значение, оставшееся удалениями в подстранице или в поддереве (@код `@anchor:cursor-del-nested-tree-update`), — замещается: узел ключа удаляется вместе со всеми значениями, ключ ищется заново и новое значение вставляется в слот, который дал поиск (З9), и `MDBX_NODUPDATA` отвечает там `SUCCESS` — конфликтовать уже не с чем; с `MDBX_APPENDDUP` проверка порядка не действует: набор значений замещается, равное одиночное значение plain-узла ничего не пишет; с `MDBX_APPEND` ключ должен быть последним в таблице, как и без `MDBX_ALLDUPS`: ключ раньше последнего получает отказ `EKEYMISMATCH` до какого-либо удаления; на plain-таблице работает как upsert-replace (@код `@anchor:cursor-put-append-block` — ветка append, `@anchor:cursor-put-alldups-replace-values` — сама ветка; юнит `alldups-single-value-gh0688` закрепляет каждый случай этой строки) |
+| ALLDUPS без CURRENT | легален: при совпадении — одиночное значение в plain-узле, равное новому, ничего не пишет и отвечает `MDBX_SUCCESS`, либо `MDBX_KEYEXIST`, когда вызов несёт и `MDBX_NODUPDATA` (с `MDBX_MULTIPLE` пачка пишется и тогда, когда её первый элемент равен старому значению; измерено: голый `MDBX_ALLDUPS` на равном одиночном значении — `SUCCESS`, ячейка `alldups_dup_single_equal`); в любом другом состоянии ключа — другие значения либо одно значение, оставшееся удалениями в подстранице или в поддереве (@код `@anchor:cursor-del-nested-tree-update`), — замещается: узел ключа удаляется вместе со всеми значениями, ключ ищется заново и новое значение вставляется в слот, который дал поиск (З9), и `MDBX_NODUPDATA` отвечает там `SUCCESS` — конфликтовать уже не с чем; с `MDBX_APPENDDUP` проверка порядка не действует: набор значений замещается, равное одиночное значение plain-узла ничего не пишет; с `MDBX_APPEND` ключ должен быть последним в таблице, как и без `MDBX_ALLDUPS`: ключ раньше последнего получает отказ `EKEYMISMATCH` до какого-либо удаления; на plain-таблице работает как upsert-replace (@код `@anchor:cursor-put-append-block` — ветка append, `@anchor:cursor-put-alldups-replace-values` — сама ветка; юнит `alldups-single-value-gh0688` закрепляет каждый случай этой строки) |
 | вставка с расщеплением страницы | позиция на вставленной записи (на сестре либо с новыми предками — З7) |
 | `key/data == NULL`, неизвестные биты флагов | `EINVAL` (@код `@anchor:api-cursor-put-args-validation`) |
 | длина ключа вне `lmin..lmax` | `BAD_VALSIZE` безусловно (в отличие от seek; @код `@anchor:cursor-put-checklen-key-size`) |
@@ -829,11 +829,11 @@ N/P (`ENODATA`) по eof-проверке, `scan` останавливается
   файл `mechanics-measure.log` в рабочем каталоге теста (запись ctest
   называет файл именем юнита через `MDBX_TST_UNIT_NAME`; прямой запуск
   бинарника — именем исполняемого файла). В файле — фазы
-  матрицы «операция × предсостояние × аргумент → исход/состояние» (23 862
-  строк по золотым дайджестам: get 23 362, put_del 250, mc 23, bunch 198,
-  put_flags_lifecycle 29), 9 строк заголовка setup и одна заметка
-  `put_del` — 23 872 строк на зелёном прогоне (5 фаз, 0 неопознанных
-  состояний); stdout уносит только строки `CM|golden` (построчный вывод
+  матрицы «операция × предсостояние × аргумент → исход/состояние» (34 876
+  строк по золотым дайджестам: get 34 278, put_del 346, mc 23, bunch 198,
+  put_flags_lifecycle 31), 11 строк заголовка setup (окружение и десять
+  таблиц) и одна заметка `put_del` — 34 888 строк на зелёном прогоне
+  (5 фаз, 0 неопознанных состояний); stdout уносит только строки `CM|golden` (построчный вывод
   через перехватываемый stdout измерен в ~1 мс за строку на части
   раннеров). Файл переживает прогон, а на красной клетке его собирает
   `cell-failure`-артефакт.
@@ -842,11 +842,13 @@ N/P (`ENODATA`) по eof-проверке, `scan` останавливается
 - **Честность покрытия**: таблицы §5.1–5.13, §5.15 и mc/bunch-разделы §6 —
   «измерено» (golden-дайджесты); §5.16 (scan), часть §5.14 и §5.18 —
   «@код» (измеритель эти пути не порождает; скан-фаза — кандидат в
-  расширение харнесса). Известные пробелы матрицы измерителя: нет
-  `MDBX_DUPFIXED`- и `MDBX_INTEGERKEY`-таблиц (поэтому §5.7 и строка
-  `INTEGERKEY` в 5.2 — «@код»); стартовый набор put/del не содержит
-  `Xa`/`Xb`; `MDBX_ALLDUPS` put измерен только на plain-таблице; старт
-  `E_afterLAST` на dup-таблицах фактически даёт `R.Vn` — последний ключ
+  расширение харнесса). Матрица несёт `MDBX_INTEGERKEY`-таблицу `plain_int`
+  (строка `INTEGERKEY` в 5.2 измерена) и `MDBX_DUPFIXED`-таблицу
+  `dupfix_small` — вся семья MULTIPLE из §5.7 измерена; стартовый набор
+  put/del содержит `Xa`/`Xb`; `MDBX_ALLDUPS` put измерен на plain- и на
+  dup-таблице; служебные `plain_int`/`dupfix_small` в bunch-фазу не входят —
+  её матрица остаётся «plain и dup» (§5.15). Оставшийся известный пробел:
+  старт `E_afterLAST` на dup-таблицах фактически даёт `R.Vn` — последний ключ
   всегда несёт три значения, и dup-ячейки от него читаются по колонке
   `state` лога. Регрессионный контракт реализован inline golden-дайджестами фаз
   (проверяются в конце каждой фазы, порядок тестов не важен): любое
