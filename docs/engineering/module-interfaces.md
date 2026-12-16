@@ -50,7 +50,7 @@ internals.h ◄── каждый модуль src/*.c
 | Заголовок | Ключевой экспорт |
 | --- | --- |
 | `gc.h` | `gc_put_init/destroy`, `gc_alloc_ex/single`, `gc_update`, `gc_cursor_init`, `gc_merge_loose`, `gc_row_pnl`, `gc_repnl_*`, `gc_stockpile`, `gc_is_reclaimed`, `gc_may_clean_reclaimed` + типы `gcu_t`, `glr_t`, `defract_context` |
-| `cursor.h` | `cursor_init`, `outer_first/next/prev`, состояние курсора (`z_*`), `cursor_is_tracked`, `cursor_dbi` |
+| `cursor.h` | `cursor_init`, `outer_first/next/prev`, состояние курсора (`z_*`), `cursor_is_tracked`, `cursor_dbi`, `cursor_drowned`, `cursor_dbi_from_clc` |
 | `dbi.h` | `dbi_open/bind/import/gone/snap/update/rename_locked/defer_release/close_release/dig`, `TXN_FOREACH_DBI_*` |
 | `meta.h` | `meta_tap/eq_mask/should_retry/ptr/txnid`, `recent_committed_txnid`, `meta_sync`, `meta_update_begin/end`, `meta_sign_*` |
 | `node.h` | `node_add_branch/leaf/dupfix`, `node_del`, `node_shrink`, `node_read_bigdata`, аксессоры `node_*` |

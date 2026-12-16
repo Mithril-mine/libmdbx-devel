@@ -437,6 +437,40 @@ MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline size_t cursor_dbi(con
   return dbi;
 }
 
+/* dbi-номер из clc-указателя: единственный доступный способ для «утонувшего» курсора
+ * (cursor_drowned()), чей dbi_state указывает мимо env->n_dbi и для которого cursor_dbi()
+ * выполняет assert - так считает mdbx_cursor_renew(), так же отцепляют
+ * mdbx_cursor_unbind()/mdbx_cursor_close2(). env берётся из переданной транзакции: у
+ * mdbx_cursor_renew() это её аргумент, ибо курсор может быть и без транзакции. */
+MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline size_t cursor_dbi_from_clc(const MDBX_cursor *mc,
+                                                                                      const MDBX_txn *txn) {
+  return (size_t)((kvx_t *)mc->clc - txn->env->kvs);
+}
+
+/* «Утонувший» курсор: его dbi-слот освобождён на уровне env, отчего dbi_state указывает
+ * мимо mc->txn->dbi_state + env->n_dbi. Метку слота пишут сайты (src/dbi.c): dbi_update()
+ * при коммите чужой транзакции после mdbx_drop(dbi, del=true), и dbi_close_locked() - из
+ * mdbx_dbi_close() и из mdbx_drop(dbi, del=true) для fresh-хендла (обе через
+ * dbi_close_release()), а также из bail-out/gone веток dbi_open_locked(); все - без
+ * какого-либо коммита читающей транзакции; все очищают env->dbs_flags[dbi] и сдвигают
+ * последовательность, а env->n_dbi за освобождённый слот уменьшает фактически лишь
+ * освобождение верхнего именованного слота: dbi_update() пропускает хендл, который
+ * находит неизменным, и не трогает безымянный слот, dbi_close_locked() для безымянного
+ * слота ничего не делает, а цикл усечения идёт по концевым «дырам» и может остановиться
+ * ниже освобождённого слота. Предикат отвечает о настоящем env->n_dbi: пока хендл лежит
+ * за текущим пространством хендлов env - курсор «утонул», занявший слот обратно возвращает
+ * хендл внутрь и распознавание заканчивается. Вычисляется только за воротами живой сигнатуры
+ * (cursor_check() и mdbx_cursor_dbi(), а также воротами активной вложенной транзакции в
+ * mdbx_cursor_unbind(), @anchor: api-cursor-unbind-drowned-baddbi), а живой курсор всегда
+ * получает dbi_state при couple_init() и лишается его лишь cursor_drown() - вместе со сменой
+ * сигнатуры и mc->txn, т.е. мимо ворот. Для утонувшего курсора cursor_dbi() выполняет assert,
+ * поэтому он распознаётся этим предикатом: cursor_check() и mdbx_cursor_unbind() отвечают
+ * MDBX_BAD_DBI, mdbx_cursor_dbi() - UINT_MAX, перепривязка к валидному хендлу разрешена - до
+ * любого доступа по dbi-номеру - см. cursor_check(), @anchor: cursor-check-drowned-baddbi. */
+MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline bool cursor_drowned(const MDBX_cursor *mc) {
+  return mc->dbi_state >= mc->txn->dbi_state + mc->txn->env->n_dbi;
+}
+
 MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline bool cursor_dbi_changed(const MDBX_cursor *mc) {
   return dbi_changed(mc->txn, cursor_dbi(mc));
 }

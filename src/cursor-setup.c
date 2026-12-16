@@ -541,6 +541,38 @@ int cursor_check(const MDBX_cursor *mc, int txn_bad_bits) {
     return (txn_bad_bits > MDBX_TXN_FINISHED) ? MDBX_EINVAL : MDBX_SUCCESS;
   }
 
+  /* Ворота транзакции - до опознания «утонувшего» курсора: check_txn() зависит только от
+   * транзакции (сигнатура, флаги, владелец потока), но не от dbi-номера курсора. Поэтому
+   * запись поверх read-only транзакции отвечает MDBX_EACCES отсюда независимо ни от того,
+   * «утонул» ли курсор, ни от позиции его слота (освобождение верхнего именованного слота
+   * фактически уменьшает env->n_dbi за освобождённый слот - ход по концевым «дырам», поэтому
+   * для среднего/переиспользованного предикат cursor_drowned() ложен). От dbi-номера зависят
+   * и остаются за воротами утонувшего все проверки ниже: ENSURE отслеживаемости через
+   * cursor_is_tracked() (список txn->cursors[] обходится по cursor_dbi()), быстрый путь
+   * cursor_dbi_changed() в ветке txn_bad_bits и её ветка MDBX_TXN_HAS_CHILD с dbi_check().
+   * Вынос check_txn() вперёд ставит за эти же ворота и ENSURE: для живого, но
+   * неотслеживаемого курсора в плохой транзакции отвечает код check_txn(), а не ENSURE. */
+  if (txn_bad_bits) {
+    int rc = check_txn(mc->txn, txn_bad_bits & ~MDBX_TXN_HAS_CHILD);
+    if (unlikely(rc != MDBX_SUCCESS)) {
+      cASSERT0(mc, rc != MDBX_RESULT_TRUE);
+      return rc;
+    }
+  }
+
+  /* «Утонувший» курсор: таблица исчезла из снимка после чужого mdbx_drop(dbi, del=true)+commit
+   * или синхронного освобождения слота - метку пишут dbi_update() при коммите чужой транзакции
+   * и dbi_close_locked() из mdbx_dbi_close(), из mdbx_drop(del=true) для fresh-хендла и из
+   * bail-out/gone веток dbi_open_locked() (src/dbi.c, см. cursor_drowned()). Опознаём до
+   * cursor_is_tracked()/cursor_dbi()/cursor_dbi_changed(),
+   * которые для такого курсора выполняют assert или индексацию по номеру освобождённого слота,
+   * и отвечаем MDBX_BAD_DBI - как остальные операции того же читателя через
+   * dbi_check()->dbi_import(). Цена: одна предсказуемая ветка и загрузка env->n_dbi на каждое
+   * курсорное API; дешевле нельзя - без этой ветки последующие проверки работают по «дикому» dbi. */
+  /* @anchor: cursor-check-drowned-baddbi */
+  if (unlikely(cursor_drowned(mc)))
+    return MDBX_BAD_DBI;
+
 #if !defined(__SANITIZE_ADDRESS__)
   /* Проверяем что курсор в связанном списке для отслеживания.
    * Исключение допускается только для read-only операций для служебных/временных курсоров на стеке.
@@ -553,12 +585,7 @@ int cursor_check(const MDBX_cursor *mc, int txn_bad_bits) {
 #endif /* __SANITIZE_ADDRESS__ */
 
   if (txn_bad_bits) {
-    int rc = check_txn(mc->txn, txn_bad_bits & ~MDBX_TXN_HAS_CHILD);
-    if (unlikely(rc != MDBX_SUCCESS)) {
-      cASSERT0(mc, rc != MDBX_RESULT_TRUE);
-      return rc;
-    }
-
+    int rc;
     if (likely((mc->txn->flags & MDBX_TXN_HAS_CHILD) == 0))
       /* связанная с курсором транзакций не имеет дочерних, курсор не требует затенения (возможно уже затенён) */
       return likely(!cursor_dbi_changed(mc)) ? MDBX_SUCCESS : MDBX_BAD_DBI;

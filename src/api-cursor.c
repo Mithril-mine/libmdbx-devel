@@ -36,7 +36,13 @@ static int cursor_rebind(MDBX_txn *txn, MDBX_cursor *mc, MDBX_dbi dbi) {
     return LOG_IFERR(rc);
 
   if (mc->signature == cur_signature_live) {
-    if (mc->txn == txn && cursor_dbi(mc) == dbi)
+    /* dbi_state вместо cursor_dbi(): сравнение эквивалентно, но не выполняет assert на номере
+     * dbi-слота. Поэтому перепривязка «утонувшего» курсора (cursor_drowned(), распознаётся в
+     * cursor_check(), @anchor: cursor-check-drowned-baddbi) к валидному хендлу отвечает SUCCESS -
+     * как разрешает документированный контракт mdbx_cursor_bind(): для такого курсора сравнение
+     * всегда ложно, дальше unbind/cursor_init() перепривязывают его, и курсор снова пригоден.
+     * Валидность самого dbi проверена dbi_check() выше. */
+    if (mc->txn == txn && likely(mc->dbi_state == txn->dbi_state + dbi))
       return MDBX_SUCCESS;
     /* @anchor: cursor-rebind-backup-einval */
     if (unlikely(mc->backup)) /* Cursor from parent transaction */
@@ -70,7 +76,7 @@ int mdbx_cursor_renew(MDBX_txn *txn, MDBX_cursor *mc) {
   if (unlikely(rc != MDBX_SUCCESS))
     return LOG_IFERR(rc);
 
-  return cursor_rebind(txn, mc, (MDBX_dbi)((kvx_t *)mc->clc - txn->env->kvs));
+  return cursor_rebind(txn, mc, (MDBX_dbi)cursor_dbi_from_clc(mc, txn));
 }
 
 int mdbx_cursor_reset(MDBX_cursor *mc) {
@@ -112,6 +118,14 @@ int mdbx_cursor_unbind(MDBX_cursor *mc) {
 
   int rc = check_txn(mc->txn, MDBX_TXN_FINISHED | MDBX_TXN_HAS_CHILD);
   if (unlikely(rc != MDBX_SUCCESS)) {
+    /* @anchor: api-cursor-unbind-drowned-baddbi */
+    if (rc == MDBX_BAD_TXN && unlikely(cursor_drowned(mc)) && check_txn(mc->txn, MDBX_TXN_FINISHED) == MDBX_SUCCESS)
+      /* Транзакция жива, но активна вложенная, а dbi-слот курсора освобождён: ниже цикл
+       * «специального случая» зовёт cursor_dbi(), который для «утонувшего» курсора выполняет
+       * assert на номере освободившегося слота (и без ассертов читает дикий номер). Отвечаем
+       * MDBX_BAD_DBI, как остальные операции такого курсора (cursor_check(),
+       * @anchor: cursor-check-drowned-baddbi). */
+      return LOG_IFERR(MDBX_BAD_DBI);
     for (const MDBX_txn *txn = mc->txn; rc == MDBX_BAD_TXN && check_txn(txn, MDBX_TXN_FINISHED) == MDBX_SUCCESS;
          txn = txn->nested)
       if (dbi_state(txn, cursor_dbi(mc)) == 0)
@@ -128,7 +142,10 @@ int mdbx_cursor_unbind(MDBX_cursor *mc) {
   }
 
   if (mc->next != mc) {
-    const size_t dbi = cursor_dbi(mc);
+    /* dbi-номер из clc: и для обычного курсора это его слот, а для «утонувшего» - единственный
+     * способ, ибо cursor_dbi() выполняет assert (см. cursor_drowned(),
+     * @anchor: cursor-check-drowned-baddbi), - как в mdbx_cursor_renew(). */
+    const size_t dbi = cursor_dbi_from_clc(mc, mc->txn);
     cASSERT0(mc, dbi < mc->txn->n_dbi);
     cASSERT0(mc, &mc->txn->env->kvs[dbi].clc == mc->clc);
     if (dbi < mc->txn->n_dbi) {
@@ -203,7 +220,10 @@ int mdbx_cursor_close2(MDBX_cursor *mc) {
   }
 
   if (mc->next != mc) {
-    const size_t dbi = cursor_dbi(mc);
+    /* dbi-номер из clc: и для обычного курсора это его слот, а для «утонувшего» - единственный
+     * способ, ибо cursor_dbi() выполняет assert (см. cursor_drowned(),
+     * @anchor: cursor-check-drowned-baddbi), - как в mdbx_cursor_renew(). */
+    const size_t dbi = cursor_dbi_from_clc(mc, mc->txn);
     cASSERT0(mc, dbi < mc->txn->n_dbi);
     cASSERT0(mc, &mc->txn->env->kvs[dbi].clc == mc->clc);
     if (likely(dbi < txn->n_dbi)) {
@@ -678,7 +698,10 @@ MDBX_txn *mdbx_cursor_txn(const MDBX_cursor *mc) {
 }
 
 MDBX_dbi mdbx_cursor_dbi(const MDBX_cursor *mc) {
-  if (unlikely(!mc || mc->signature != cur_signature_live))
+  if (unlikely(!mc || mc->signature != cur_signature_live) || unlikely(cursor_drowned(mc)))
+    /* Для «утонувшего» курсора cursor_dbi() выполняет assert на номере освобождённого
+     * слота, поэтому отвечаем UINT_MAX - как для неживого курсора (cursor_drowned(),
+     * @anchor: cursor-check-drowned-baddbi). */
     return UINT_MAX;
   return (MDBX_dbi)cursor_dbi(mc);
 }
