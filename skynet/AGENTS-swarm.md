@@ -106,7 +106,9 @@ per harness — the roles, not installation paths:
   read-only; purging, unlinking, tiering (`gc`), the branch layers and the
   schema are the owner's.
   The base-layer structural map and the `meta.map_revision`/`map_scanned_at`
-  revision keys are not agent-regenerated: the catch-up scan launched at
+  revision keys, together with the `meta.map_error`/`map_error_target`/
+  `map_error_at` failure record the scan leaves behind, are not
+  agent-regenerated: the catch-up scan launched at
   server start is their only writer, and it runs whenever master differs
   from the recorded revision — any difference, not only forward. Per-layer
   map data (`cg_put_symbol`, `cg_put_edge`, the "Сканирование под ветку"

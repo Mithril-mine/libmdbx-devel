@@ -5,6 +5,7 @@
 соседних тестов Store; инструменты путей conftest.py добавляет заранее.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -18,12 +19,13 @@ import catch_up_scan as cus  # noqa: E402  (путь tools/ добавляет c
 
 from mcp import Store  # noqa: E402
 from mcp import mcp_server as ms  # noqa: E402
-from mcp.libmdbx import LibmdbxError, RC_BUSY  # noqa: E402
+from mcp.libmdbx import LibmdbxError, RC_BUSY, RC_WANNA_RECOVERY  # noqa: E402
 from mcp.store import ENV_LAYER  # noqa: E402
 from mcp.store import SCHEMA_VERSION as LIVE_SCHEMA  # noqa: E402
 
 TARGET = "b" * 40
 STALE = "0" * 40
+OTHER_HEAD = "c" * 40  # голова, с которой master ушёл (вернулся) назад
 RUN_ID = 42
 
 
@@ -74,6 +76,22 @@ class _FakePipeline:
         return self.rc
 
 
+class _LinesPipeline:
+    """Конвейер, пишущий заданные строки в переданный ему дескриптор журнала
+    (туда же, куда реальный конвейер пишет свой вывод) и возвращающий код."""
+
+    def __init__(self, rc, lines):
+        self.rc = rc
+        self.lines = lines
+
+    def __call__(self, cmd, cwd, out_fh, env=None):
+        if out_fh is not None:  # None: журнал недоступен, stdout наследуется
+            for ln in self.lines:
+                out_fh.write(ln + "\n")
+            out_fh.flush()
+        return self.rc
+
+
 def _seed(db, **fields):
     with Store(db) as st:
         st.cg_map_meta_set(**fields)
@@ -112,17 +130,59 @@ def _journal(tmp_path):
         return fh.read()
 
 
+def _recording_store(writes, busy_rw=0):
+    """Обёртка Store вместо копий в отдельных тестах: каждое rw-открытие
+    попадает в `writes`; первые `busy_rw` из них отказаны RC_BUSY (роевой
+    писатель держит BUSY), `busy_rw=None` — отказаны все; readonly-открытия
+    проходят как есть."""
+    state = {"n": 0}
+
+    class _Recording:
+        def __init__(self, *a, **kw):
+            if not kw.get("readonly"):
+                writes.append(dict(kw))
+                if busy_rw is None or state["n"] < busy_rw:
+                    state["n"] += 1
+                    raise LibmdbxError(RC_BUSY, "роевой писатель держит BUSY")
+            self._real = Store(*a, **kw)
+
+        def __enter__(self):
+            return self._real.__enter__()
+
+        def __exit__(self, *exc):
+            return self._real.__exit__(*exc)
+
+    return _Recording
+
+
 def test_target_equals_recorded_skips_pipeline(monkeypatch, tmp_path, capsys):
+    """Актуальная карта — выход с нулём: конвейер не запускается, ничего
+    не пишется. Остаточная запись сбоя здесь достижимая: карта догнана
+    на этой голове, затем master ушёл на другую, прогон на ней отказал
+    (цель сбоя — та голова), а master вернулся к записанной ревизии.
+    Запись снимает только успешный скан: при совпадении ревизий карта
+    не обязательно цела."""
     repo = str(tmp_path / "repo")
     os.makedirs(repo)
     db = str(tmp_path / "db.mdbx")
-    _seed(db, repo=repo, revision=TARGET)
+    _seed(db, repo=repo, revision=TARGET,
+          error="конвейер завершился с кодом 3", error_target=OTHER_HEAD,
+          error_at="2026-12-16T00:00:00Z")
     git, pipe = _wire(monkeypatch)
     assert cus.main(["--db", db]) == 0
     assert pipe.calls == [], "карта актуальна — конвейер не запускается"
     assert git.calls == [["rev-parse", "--verify",
                           "refs/heads/master^{commit}"]], \
         "актуальности достаточно: только rev-parse, без worktree"
+    meta = _meta(db)
+    assert meta["error"] == "конвейер завершился с кодом 3" \
+        and meta["error_target"] == OTHER_HEAD \
+        and meta["error_at"] == "2026-12-16T00:00:00Z", \
+        "выход с нулём запись сбоя не трогает — снимает только успешный скан"
+    with Store(db, readonly=True) as st:
+        g = st.cg_generations()
+    assert g["error"] == meta["error"] and g["error_target"] == OTHER_HEAD, \
+        "оставленная запись по-прежнему видна cg_generations"
     # бытовое решение в журнал не идёт: журнал растёт бы на каждом старте
     assert not os.path.exists(os.path.join(str(tmp_path), cus.LOG_NAME))
     assert "скан не нужен" in capsys.readouterr().out
@@ -179,6 +239,69 @@ def test_busy_lock_manual_run_fails_naming_holder(monkeypatch, tmp_path, capsys)
         assert "pid=" in capsys.readouterr().out, "держатель назван"
 
 
+def test_busy_lock_refusal_writes_no_error_record(monkeypatch, tmp_path):
+    """Занятый замок — отказ ручного запуска не сбой скана: скан не
+    начинался, повтор на следующем старте. Ненулевой код без записи сбоя
+    в meta."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _seed(db, repo=repo)
+    git, pipe = _wire(monkeypatch, runs=[])
+    with cus._try_lock(db + cus.LOCK_SUFFIX) as outer:
+        assert outer
+        assert cus.main(["--db", db, "--backup"]) != 0
+        assert pipe.calls == [] and git.calls == []
+    meta = _meta(db)
+    assert meta["error"] == "" and meta["error_target"] == "" \
+        and meta["error_at"] == "", "занятый замок — не сбой скана"
+
+
+def test_lock_error_records_unknown_target(monkeypatch, tmp_path):
+    """Отказ самой блокировки (не «занято») — единственный до-сканный отказ,
+    оставляющий запись: в автозапуске это единственный сигнал, что скан не
+    идёт. Цель ещё не определялась — error_target пуст."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _seed(db, repo=repo)
+    git, pipe = _wire(monkeypatch, runs=[])
+    os.makedirs(db + cus.LOCK_SUFFIX)  # замок-каталог: open() даёт OSError
+    assert cus.main(["--db", db]) != 0
+    assert pipe.calls == [] and git.calls == []
+    meta = _meta(db)
+    assert "не доступен" in meta["error"], "отказ блокировки записан"
+    assert meta["error_target"] == "", "цель ещё неизвестна"
+
+
+def test_lock_release_failure_after_success_writes_no_record(monkeypatch,
+                                                             tmp_path):
+    """Ошибка ОСВОБОЖДЕНИЯ замка после завершённого прогона — не сбой
+    скана: прогон успел завершиться (и очистить ключи), второй хвост в
+    журнале есть, а записи сбоя за ним нет."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _seed(db, repo=repo, revision=STALE)
+    _, _ = _wire(monkeypatch)
+    _make_worktree_store(repo)
+
+    @contextlib.contextmanager
+    def leaky_lock(path):
+        yield True
+        raise OSError("unlock failed")
+
+    monkeypatch.setattr(cus, "_try_lock", leaky_lock)
+    assert cus.main(["--db", db, "--repo", repo]) != 0
+    assert _journal(tmp_path).count("=== catch-up exit") == 2, \
+        "второй хвост в журнале есть, как и обещает docstring"
+    meta = _meta(db)
+    assert meta["revision"] == TARGET, "скан успел завершиться успешно"
+    assert meta["error"] == "" and meta["error_target"] == "" \
+        and meta["error_at"] == "", \
+        "запись сбоя после успешного прогона не появляется"
+
+
 def test_map_repo_recorded_before_lock(monkeypatch, tmp_path):
     """map_repo — конфигурация: пишется до захвата блокировки, занятость
     запуска запись не отменяет — намерение ручного запуска с новым --repo
@@ -189,7 +312,7 @@ def test_map_repo_recorded_before_lock(monkeypatch, tmp_path):
     os.makedirs(other)
     db = str(tmp_path / "db.mdbx")
     _seed(db, repo=repo)
-    git, pipe = _wire(monkeypatch, runs=[])
+    _, pipe = _wire(monkeypatch, runs=[])
     with cus._try_lock(db + cus.LOCK_SUFFIX) as outer:
         assert outer
         assert cus.main(["--db", db, "--repo", other]) != 0, \
@@ -221,6 +344,10 @@ def test_bad_repo_refused_before_map_repo_write(monkeypatch, tmp_path, capsys):
     assert git.calls == [] and pipe.calls == [], \
         "отказ до любой другой работы"
     assert "не репозиторий git" in capsys.readouterr().out
+    meta = _meta(db)
+    assert meta["error"] == "" and meta["error_target"] == "" \
+        and meta["error_at"] == "", \
+        "отказ ручного запуска до скана записи сбоя не оставляет"
 
 
 def test_pipeline_pinned_to_base_layer_over_active_feature_layer(
@@ -240,7 +367,7 @@ def test_pipeline_pinned_to_base_layer_over_active_feature_layer(
                          {"kind": "function", "name": "catchup-marker",
                           "file": "src/x.c", "module": "x"}, layer=layer)
     monkeypatch.setenv(ENV_LAYER, layer)  # слой родителя, не конвейера
-    git, pipe = _wire(monkeypatch)
+    _, pipe = _wire(monkeypatch)
     _make_worktree_store(repo)
     assert cus.main(["--db", db, "--repo", repo]) == 0
     assert len(pipe.calls) == 1, "скан идёт при активном слое ветки"
@@ -272,7 +399,7 @@ def test_feature_layer_activated_during_pipeline_is_untouched(
                               "file": "src/y.c", "module": "y"}, layer=layer)
         return 0
 
-    git, _ = _wire(monkeypatch)
+    _, _ = _wire(monkeypatch)
     monkeypatch.setattr(cus, "_pipeline", activate_mid_run)
     _make_worktree_store(repo)
     assert cus.main(["--db", db, "--repo", repo]) == 0
@@ -309,7 +436,7 @@ def test_pipeline_env_carries_base_layer_not_parent_layer(monkeypatch,
     repo = str(tmp_path / "repo")
     os.makedirs(repo)
     db = str(tmp_path / "db.mdbx")
-    git, pipe = _wire(monkeypatch)
+    _, pipe = _wire(monkeypatch)
     _make_worktree_store(repo)
     assert cus.main(["--db", db, "--repo", repo]) == 0
     env = pipe.calls[-1]["env"]
@@ -329,7 +456,7 @@ def test_inherited_mdbx_so_path_dropped_from_pipeline_env(monkeypatch, tmp_path)
     repo = str(tmp_path / "repo")
     os.makedirs(repo)
     db = str(tmp_path / "db.mdbx")
-    git, pipe = _wire(monkeypatch)
+    _, pipe = _wire(monkeypatch)
     _make_worktree_store(repo)
     assert cus.main(["--db", db, "--repo", repo]) == 0
     assert "MDBX_SO_PATH" not in pipe.calls[-1]["env"], \
@@ -347,6 +474,10 @@ def test_schema_mismatch_refuses_without_pipeline(monkeypatch, tmp_path):
     assert cus.main(["--db", db, "--repo", repo]) != 0
     assert pipe.calls == [], "расхождение схемы останавливает конвейер"
     assert git.worktree_removed, "worktree убирается при любом исходе"
+    meta = _meta(db)
+    assert meta["error_target"] == TARGET, "цель известна — в записи сбоя"
+    assert meta["error"].startswith("модуль нужно переустановить"), \
+        "причина в записи — сам отказ схемы: конвейер не запускался"
 
 
 def test_unreadable_worktree_store_refuses_without_pipeline(monkeypatch,
@@ -412,6 +543,9 @@ def test_gh_run_list_wrong_shape_fails_loudly(monkeypatch, tmp_path, capsys):
     assert cus.main(["--db", db, "--repo", repo]) != 0
     assert pipe.calls == [] and git.worktree_added is False
     assert "databaseId" in capsys.readouterr().out
+    meta = _meta(db)
+    assert "databaseId" in meta["error"] and meta["error_target"] == TARGET, \
+        "причина gh и цель ревизии — в записи сбоя"
 
 
 def test_pipeline_failure_keeps_revision_unrecorded_and_removes_worktree(
@@ -419,7 +553,7 @@ def test_pipeline_failure_keeps_revision_unrecorded_and_removes_worktree(
     repo = str(tmp_path / "repo")
     os.makedirs(repo)
     db = str(tmp_path / "db.mdbx")
-    git, pipe = _wire(monkeypatch, pipeline_rc=3)
+    git, _ = _wire(monkeypatch, pipeline_rc=3)
     _make_worktree_store(repo)
     assert cus.main(["--db", db, "--repo", repo]) == 3, \
         "код конвейера возвращается наружу"
@@ -431,6 +565,173 @@ def test_pipeline_failure_keeps_revision_unrecorded_and_removes_worktree(
     assert "переустановите модуль" in _journal(tmp_path), \
         "подсказка: конвейер — scan_all.py целевой ревизии, при master " \
         "новее установленного модуля модуль переустанавливают"
+
+
+@pytest.mark.parametrize(
+    "pipe_rc,exit_code,cause,advice",
+    [(3, 3, "конвейер завершился с кодом 3", True),
+     (124, 124, "остановлен по лимиту", False),
+     (-9, 1, "конвейер завершён сигналом 9", False),
+     (247, 1, "шаг конвейера завершился кодом 247 (сигнал 9)", False)],
+)
+def test_pipeline_failure_cause_is_named(monkeypatch, tmp_path,
+                                         pipe_rc, exit_code, cause, advice):
+    """Причина сбоя конвейера называет, что случилось: собственный код —
+    с советом о переустановке модуля; останов по лимиту и сигнал — без
+    него, с общим хвостом «повтор на следующем старте». Шаг, убитый
+    сигналом, назван обоими числами — кодом выхода и сигналом: собственный
+    код шага из этого диапазона от сигнала неотличим. Цель и время
+    сбоя — в записи, cg_map_meta показывает то же, ревизия не записана."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _, _ = _wire(monkeypatch, pipeline_rc=pipe_rc)
+    _make_worktree_store(repo)
+    assert cus.main(["--db", db, "--repo", repo]) == exit_code
+    with Store(db, readonly=True) as st:
+        g = st.cg_generations()
+        meta = st.cg_map_meta()
+    assert cause in g["error"], "причина — последнее сообщение этого прогона"
+    assert "ревизия не записана" in g["error"], "конвейер ревизию не записал"
+    if advice:
+        assert "переустановите модуль" in g["error"], \
+            "совет о переустановке — собственным кодам конвейера"
+    else:
+        assert "повтор на следующем старте" in g["error"], "общий хвост"
+        assert "переустановите" not in g["error"], \
+            "совет о переустановке модуля не по адресу"
+    assert g["error_target"] == TARGET, \
+        "цель — ревизия, на которую скан не успел догнать"
+    assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", g["error_at"]), \
+        "время сбоя — UTC в ISO 8601"
+    assert meta["error"] == g["error"] \
+        and meta["error_target"] == TARGET and meta["error_at"] == g["error_at"]
+    assert meta["revision"] == "", "неудачный прогон ревизию не записывает"
+
+
+def test_pipeline_failure_cause_carries_journal_tail(monkeypatch, tmp_path):
+    """При упавшем конвейере причина несёт последние строки его вывода:
+    настоящий текст ошибки (трейсбек упавшего шага) пишет сам конвейер
+    в дескриптор журнала, агенту нужен его хвост, а не только обёрточная
+    фраза инструмента. Причина начинается с обёрточной фразы и содержит
+    конец вывода; начало вывода за пределами хвоста не попадает, предел
+    причины не превышен."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _, _ = _wire(monkeypatch)
+    _make_worktree_store(repo)
+    monkeypatch.setattr(cus, "_pipeline", _LinesPipeline(
+        1, ["step line %04d" % n for n in range(1, 41)]))
+    assert cus.main(["--db", db, "--repo", repo]) == 1
+    meta = _meta(db)
+    assert meta["error"].startswith("конвейер завершился с кодом 1"), \
+        "причина начинается с обёрточной фразы инструмента"
+    assert "последние строки вывода конвейера" in meta["error"], \
+        "хвост вывода конвейера присутствует в причине"
+    assert "step line 0040" in meta["error"], \
+        "последняя строка вывода — в причине"
+    assert "step line 0001" not in meta["error"], \
+        "начало вывода (за пределами хвоста) в причину не попадает"
+    assert len(meta["error"]) <= cus.ERROR_CAUSE_LIMIT, "предел причины"
+    assert "конвейер запущен" not in meta["error"]
+    assert "=== catch-up" not in meta["error"]
+
+
+def test_pipeline_tail_absent_without_journal(monkeypatch, tmp_path):
+    """Недоступный журнал (деградировал до запуска конвейера) — хвоста в
+    причине нет: причина — только обёрточная фраза инструмента."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _seed(db, repo=repo, revision=STALE)
+    _, _ = _wire(monkeypatch)
+    _make_worktree_store(repo)
+    os.makedirs(os.path.join(str(tmp_path), cus.LOG_NAME))  # журнал-каталог
+    monkeypatch.setattr(cus, "_pipeline", _LinesPipeline(1, ["step line 1"]))
+    assert cus.main(["--db", db, "--repo", repo]) == 1
+    meta = _meta(db)
+    assert meta["error"].startswith("конвейер завершился с кодом 1")
+    assert "последние строки вывода конвейера" not in meta["error"], \
+        "журнала нет — хвост вывода неоткуда взять"
+
+
+def test_pipeline_tail_clipped_to_cause_limit(monkeypatch, tmp_path):
+    """Длинный вывод с длинными строками: причина обрезана ровно до
+    ERROR_CAUSE_LIMIT, обёрточная фраза — в начале, самая последняя строка
+    вывода конвейера — в конце. Лимит уменьшен: сами константы хвоста
+    (12 строк по 120 символов) держат причину в пределах полного лимита,
+    превышение достигается длинным выводом только с уменьшенным лимитом."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _seed(db, repo=repo, revision=STALE)
+    _, _ = _wire(monkeypatch)
+    _make_worktree_store(repo)
+    monkeypatch.setattr(cus, "ERROR_CAUSE_LIMIT", 800)
+    lines = [("шаг конвейера %02d " % n) + "x" * 200 for n in range(1, 31)]
+    lines[-1] = "ХВОСТ-ВЫВОДА: последний шаг отказал"
+    monkeypatch.setattr(cus, "_pipeline", _LinesPipeline(1, lines))
+    assert cus.main(["--db", db, "--repo", repo]) == 1
+    meta = _meta(db)
+    assert len(meta["error"]) == cus.ERROR_CAUSE_LIMIT, \
+        "причина обрезана ровно до предела"
+    assert meta["error"].startswith("конвейер завершился с кодом 1"), \
+        "обёрточная фраза в начале сохранена"
+    assert meta["error"].endswith("последний шаг отказал"), \
+        "самая последняя строка вывода в конце сохранена"
+    assert meta["error"].count(cus.ERROR_CAUSE_MARK) == 1, "одна пометка"
+
+
+def test_pipeline_tail_starts_at_mark(tmp_path):
+    """Хвост начинается с отметки, взятой перед запуском конвейера:
+    строка инструмента до отметки в хвост не попадает."""
+    j = cus._Journal(str(tmp_path / "db.mdbx"), dry=False)
+    j.start("-", "-", "тест")
+    j.line("до отметки")
+    mark = j.pipeline_mark()
+    j.fh().write("после отметки\n")
+    j.fh().flush()
+    assert j.pipeline_tail(mark) == "после отметки"
+
+
+def test_pipeline_tail_keeps_end_of_long_line(monkeypatch, tmp_path):
+    """Длинная строка хвоста сохраняет конец — текст ошибки обычно в
+    конце строки, а не в её начале."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _, _ = _wire(monkeypatch)
+    _make_worktree_store(repo)
+    monkeypatch.setattr(cus, "_pipeline", _LinesPipeline(
+        1, ["x" * 200 + " ERROR-AT-END"]))
+    assert cus.main(["--db", db, "--repo", repo]) == 1
+    meta = _meta(db)
+    assert "ERROR-AT-END" in meta["error"], "конец длинной строки сохранён"
+    assert "x" * 121 not in meta["error"], "начало длинной строки отброшено"
+
+
+def test_success_after_failure_clears_error_keys(monkeypatch, tmp_path):
+    """Успех после сбоя: поля error* исчезают из cg_generations, ключи meta
+    пусты — вместо устаревшего сбоя агент видит, что карта догнана."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _, pipe = _wire(monkeypatch, pipeline_rc=3)
+    _make_worktree_store(repo)
+    assert cus.main(["--db", db, "--repo", repo]) == 3
+    with Store(db, readonly=True) as st:
+        assert st.cg_generations()["error"], "запись сбоя предшествует успеху"
+    pipe.rc = 0
+    assert cus.main(["--db", db, "--repo", repo]) == 0
+    with Store(db, readonly=True) as st:
+        g = st.cg_generations()
+        meta = st.cg_map_meta()
+    assert g["revision"] == TARGET, "успешный прогон догнал карту"
+    assert "error" not in g and "error_target" not in g \
+        and "error_at" not in g, "успех запись сбоя очищает"
+    assert meta["error"] == "" and meta["error_target"] == "" \
+        and meta["error_at"] == ""
 
 
 def test_pipeline_timeout_kills_process_group(monkeypatch, tmp_path):
@@ -464,6 +765,68 @@ def test_pipeline_timeout_kills_process_group(monkeypatch, tmp_path):
     assert _meta(db)["revision"] == STALE, "ревизия цели не записана"
     with cus._try_lock(db + cus.LOCK_SUFFIX) as got:
         assert got, "замок свободен после остановки"
+
+
+def _record_cause(tmp_path, cause):
+    """record_failure напрямую: единица и содержимое обрезки причины."""
+    db = str(tmp_path / "db.mdbx")
+    j = cus._Journal(db, dry=False)
+    j.target = TARGET
+    j._last = cause
+    j.record_failure()
+    return _meta(db)["error"]
+
+
+@pytest.mark.parametrize("cause", [
+    "x" * cus.ERROR_CAUSE_LIMIT,
+    "ж" * cus.ERROR_CAUSE_LIMIT,
+    "x" * (cus.ERROR_CAUSE_LIMIT + 1),
+    "ж" * (cus.ERROR_CAUSE_LIMIT + 1),
+], ids=["exact", "exact-cyr", "over", "over-cyr"])
+def test_error_cause_clip_boundary(tmp_path, cause):
+    """Граница обрезки причины: длина ровно ERROR_CAUSE_LIMIT — причина
+    без изменений; лимит+1 — ровно лимит символов (кодовых точек: символ
+    не рвётся) с одной пометкой; начало и конец причины сохранены."""
+    error = _record_cause(tmp_path, cause)
+    if len(cause) == cus.ERROR_CAUSE_LIMIT:
+        assert error == cause, "ровно лимит — причина не меняется"
+        return
+    assert len(error) == cus.ERROR_CAUSE_LIMIT, "не длиннее лимита"
+    assert error.count(cus.ERROR_CAUSE_MARK) == 1, "пометка одна"
+    assert error.startswith(cause[0]) and error.endswith(cause[0]), \
+        "начало и конец сохранены, пометка — в середине"
+    if cause[0] == "ж":
+        assert set(error) - set(cus.ERROR_CAUSE_MARK) == {"ж"}, \
+            "не-ASCII символ не разорван"
+
+
+def test_error_cause_truncated_to_limit(monkeypatch, tmp_path):
+    """Причина сбоя в meta ограничена: её читает каждый агент, а строка
+    отказа может тянуть за собой весь stderr (GH_DEBUG — дамп целиком).
+    Режется середина: начало (имя отказавшего шага) и конец (последняя
+    строка, где обычно сама ошибка) сохранены, между ними пометка."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _seed(db, repo=repo, revision=STALE)
+    monkeypatch.setattr(cus, "_git", _FakeGit())
+
+    def gh_with_huge_stderr(args, repo):
+        return subprocess.CompletedProcess(
+            args, 7, "", "x" * 5000 + "\nХВОСТ-STDERR: no space left")
+
+    monkeypatch.setattr(cus, "_gh", gh_with_huge_stderr)
+    assert cus.main(["--db", db, "--repo", repo]) != 0
+    with Store(db, readonly=True) as st:
+        meta = st.cg_map_meta()
+    assert len(meta["error"]) == cus.ERROR_CAUSE_LIMIT, \
+        "причина — ровно лимит"
+    assert meta["error"].startswith("gh run list не удался"), \
+        "начало причины сохранено"
+    assert meta["error"].endswith("no space left"), \
+        "конец причины (последняя строка stderr) сохранён"
+    assert meta["error"].count(cus.ERROR_CAUSE_MARK) == 1, \
+        "одна пометка в середине"
 
 
 def test_interrupt_stops_pipeline_and_removes_worktree(monkeypatch, tmp_path):
@@ -515,8 +878,118 @@ def test_interrupt_journals_failed_worktree_removal(monkeypatch, tmp_path):
         cus.main(["--db", db, "--repo", repo])
     assert "не удалён" in _journal(tmp_path), \
         "строка о неудалённом worktree — в журнале этого прогона"
+    with Store(db, readonly=True) as st:
+        g = st.cg_generations()
+    assert "прерван" in g["error"], \
+        "прерванный прогон тоже оставляет запись сбоя: карта осталась " \
+        "позади master, а вопрос о поколении должен видеть это без журнала"
+    assert g["error_target"] == TARGET, "цель — ревизия, на которую не успели"
     with cus._try_lock(db + cus.LOCK_SUFFIX) as got:
         assert got, "замок свободен после прерывания"
+
+
+def test_interrupt_inside_finished_run_writes_no_record(monkeypatch, tmp_path):
+    """Ctrl-C внутри finish(0) после успешного прогона — ложной записи нет:
+    прогон уже завершён (finished), обработчик прерывания не пишет ни
+    строки после хвоста, ни записи сбоя."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _, _ = _wire(monkeypatch)
+    _make_worktree_store(repo)
+    real_finish = cus._Journal.finish
+
+    def finish_then_interrupt(self, code, **kw):
+        real_finish(self, code, **kw)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cus._Journal, "finish", finish_then_interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        cus.main(["--db", db, "--repo", repo])
+    meta = _meta(db)
+    assert meta["revision"] == TARGET, "успех успел записать ревизию"
+    assert meta["error"] == "" and meta["error_target"] == "" \
+        and meta["error_at"] == "", "Ctrl-C после успеха записи не оставляет"
+
+
+def test_interrupt_after_success_writes_no_false_record(monkeypatch, tmp_path):
+    """Ctrl-C в работе после успешной записи ревизии (удаление worktree в
+    finally идёт секундами реального времени) — записи «прогон прерван»
+    нет: прогон считается завершённым сразу после успешной записи ревизии,
+    и ложная запись с error_target == revision, которую снял бы только
+    следующий успешный скан, за успехом не появляется."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    git, _ = _wire(monkeypatch)
+    _make_worktree_store(repo)
+
+    def interrupt_on_remove(args, r):
+        if args[:2] == ["worktree", "remove"]:
+            raise KeyboardInterrupt
+        return git(args, r)
+
+    monkeypatch.setattr(cus, "_git", interrupt_on_remove)
+    with pytest.raises(KeyboardInterrupt):
+        cus.main(["--db", db, "--repo", repo])
+    assert git.worktree_removed is False, "прерывание застало удаление"
+    meta = _meta(db)
+    assert meta["revision"] == TARGET, "успех успел записать ревизию"
+    assert meta["error"] == "" and meta["error_target"] == "" \
+        and meta["error_at"] == "", \
+        "Ctrl-C после успешной записи ревизии ложной записи не оставляет"
+
+
+def test_interrupt_during_error_record_keeps_original(monkeypatch, tmp_path):
+    """Повторное прерывание во время записи сбоя (окно BUSY-ретраев записи)
+    исходное не подменяет: строка и запись гасятся, наружу выходит исходное
+    прерывание, замок и worktree свободны."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _seed(db, repo=repo)  # map_repo записан: pre-lock записи нет
+    git, _ = _wire(monkeypatch)
+    _make_worktree_store(repo)
+    first = KeyboardInterrupt("исходное")
+    second = KeyboardInterrupt("повтор во время записи")
+
+    def interrupt_pipeline(cmd, cwd, out_fh, env=None):
+        raise first
+
+    monkeypatch.setattr(cus, "_pipeline", interrupt_pipeline)
+
+    def interrupt_record(db, **fields):
+        raise second
+
+    monkeypatch.setattr(cus, "_write_map_meta", interrupt_record)
+    with pytest.raises(KeyboardInterrupt) as ei:
+        cus.main(["--db", db, "--repo", repo])
+    assert ei.value is first, \
+        "наружу выходит исходное прерывание, повторное погашено"
+    assert git.worktree_removed, "worktree убирается при прерывании"
+    with cus._try_lock(db + cus.LOCK_SUFFIX) as got:
+        assert got, "замок свободен после прерывания"
+
+
+def test_outer_crash_handler_keeps_resolved_target(monkeypatch, tmp_path):
+    """Сбой после определения цели, но до конвейера: внешний обработчик
+    _decide сохраняет уже найденную цель — и в заголовке, и в записи
+    сбоя; заполнитель «-» только если цели ещё не было."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _, pipe = _wire(monkeypatch)
+
+    def boom(wt_module, db, run_id, backup):
+        raise RuntimeError("команда конвейера не собралась")
+
+    monkeypatch.setattr(cus, "_pipeline_cmd", boom)
+    assert cus.main(["--db", db, "--repo", repo]) != 0
+    meta = _meta(db)
+    assert meta["error_target"] == TARGET, \
+        "цель сохранена внешним обработчиком прогона"
+    assert "RuntimeError" in meta["error"], "причина — сам сбой"
+    assert pipe.calls == [], "до конвейера дело не дошло"
 
 
 def test_meta_reread_under_lock_failure_is_named(monkeypatch, tmp_path,
@@ -528,7 +1001,7 @@ def test_meta_reread_under_lock_failure_is_named(monkeypatch, tmp_path,
     os.makedirs(repo)
     db = str(tmp_path / "db.mdbx")
     _seed(db, repo=repo, revision=STALE)
-    git, pipe = _wire(monkeypatch)
+    _, pipe = _wire(monkeypatch)
     _make_worktree_store(repo)
     real_read = cus._read_meta
     calls = {"n": 0}
@@ -547,6 +1020,79 @@ def test_meta_reread_under_lock_failure_is_named(monkeypatch, tmp_path,
     log = _journal(tmp_path)
     assert "ошибка чтения meta" in log
     assert "meta не читается под замком" in log
+    assert pipe.calls == [], "конвейер не запускается"
+
+
+def test_meta_read_failure_writes_nothing(monkeypatch, tmp_path):
+    """meta не читается (база ждёт recovery после краша писателя) —
+    хранилище на запись не открывается ни на одном из двух выходов
+    «ошибка чтения meta»: сервер запускает инструмент раньше своего
+    открытия, и фоновый ребёнок не делает выбор за пользователя —
+    открытие на запись в той же загрузке делает steady-sync, откат к
+    устойчивой мете бывает лишь при чужой загрузке или испорченной
+    недавней мете (отказ сервера MDBX_WANNA_RECOVERY,
+    docs/ARCHITECTURE.md)."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _seed(db, repo=repo)  # map_repo записан: pre-lock записи нет
+    writes = []
+    monkeypatch.setattr(cus, "Store", _recording_store(writes))
+    real_read = cus._read_meta
+
+    def refusing_read(path):
+        raise LibmdbxError(RC_WANNA_RECOVERY, "mdbx_env_open")
+
+    monkeypatch.setattr(cus, "_read_meta", refusing_read)
+    assert cus.main(["--db", db]) == 1, "путь 1: чтение meta до замка"
+    assert writes == [], "хранилище на запись не открывается"
+
+    calls = {"n": 0}
+
+    def flaky_read(path):
+        calls["n"] += 1
+        if calls["n"] == 2:  # второе чтение — уже под замком
+            raise LibmdbxError(RC_WANNA_RECOVERY, "mdbx_env_open")
+        return real_read(path)
+
+    monkeypatch.setattr(cus, "_read_meta", flaky_read)
+    assert cus.main(["--db", db]) == 1, "путь 2: чтение meta под замком"
+    assert writes == [], "и под замком на запись не открывается"
+    with Store(db, readonly=True) as st:
+        meta = st.cg_map_meta()
+    assert meta["error"] == "" and meta["error_target"] == "" \
+        and meta["error_at"] == "", "ключи error* пусты на обоих путях"
+
+
+def test_meta_read_oserror_under_lock_is_not_lock_error(monkeypatch, tmp_path,
+                                                        capsys):
+    """OSError чтения meta под замком — не ветвь ошибки блокировки (замок
+    уже захвачен): сообщение об ошибке чтения meta, никакого открытия
+    хранилища на запись (выбор восстановления за пользователем) и код 1.
+    Ошибка замка после успеха записи ревизии была бы ложью вдвойне."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _seed(db, repo=repo)  # map_repo записан: pre-lock записи нет
+    _, pipe = _wire(monkeypatch, runs=[])
+    writes = []
+    monkeypatch.setattr(cus, "Store", _recording_store(writes))
+    real_read = cus._read_meta
+    calls = {"n": 0}
+
+    def flaky_read(path):
+        calls["n"] += 1
+        if calls["n"] == 2:  # второе чтение — уже под замком
+            raise OSError(5, "input/output error")
+        return real_read(path)
+
+    monkeypatch.setattr(cus, "_read_meta", flaky_read)
+    assert cus.main(["--db", db]) == 1
+    assert writes == [], "хранилище на запись после отказа чтения не открывается"
+    assert "meta не читается под замком" in capsys.readouterr().out
+    log = _journal(tmp_path)
+    assert "ошибка чтения meta" in log, "своя ветвь, а не «ошибка блокировки»"
+    assert "ошибка блокировки" not in log, "замок не виноват"
     assert pipe.calls == [], "конвейер не запускается"
 
 
@@ -608,6 +1154,134 @@ def test_result_write_failure_blames_storage_not_pipeline(monkeypatch, tmp_path)
     assert "конвейер завершился успешно" in log
 
 
+def test_error_record_write_failure_leaves_journal_trace(monkeypatch, tmp_path,
+                                                         capsys):
+    """Отказ самой записи сбоя не бесследен: у автозапуска stderr —
+    DEVNULL, поэтому строка-след попадает и в журнал (не через line() —
+    она сделала бы отказ причиной записи); код выхода прежний, попытка
+    записи одна."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _, _ = _wire(monkeypatch, pipeline_rc=3)
+    _make_worktree_store(repo)
+    real_write = cus._write_map_meta
+    attempts = {"n": 0}
+
+    def boom(db, **fields):
+        if "error" in fields:  # только запись сбоя, не ревизия
+            attempts["n"] += 1
+            raise RuntimeError("busy: store busy-io")
+        return real_write(db, **fields)
+
+    monkeypatch.setattr(cus, "_write_map_meta", boom)
+    assert cus.main(["--db", db, "--repo", repo]) == 3, "код выхода прежний"
+    assert attempts["n"] == 1, "попытка записи сбоя одна — без ретраев"
+    assert "не удалось" in capsys.readouterr().err, "строка в stderr"
+    assert "записать сбой скана в meta не удалось" in _journal(tmp_path), \
+        "строка-след и в журнале: stderr автозапуска — DEVNULL"
+
+
+def test_error_record_trace_stderr_only_without_journal(monkeypatch, tmp_path,
+                                                        capsys):
+    """Недоступный журнал — след отказа записи сбоя остаётся только в
+    stderr: деградация журнала не прячет след и не роняет прогон, код
+    выхода прежний."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _, _ = _wire(monkeypatch, pipeline_rc=3)
+    _make_worktree_store(repo)
+    os.makedirs(os.path.join(str(tmp_path), cus.LOG_NAME))  # журнал-каталог
+    real_write = cus._write_map_meta
+
+    def boom(db, **fields):
+        if "error" in fields:  # только запись сбоя, не ревизия
+            raise RuntimeError("busy: store busy-io")
+        return real_write(db, **fields)
+
+    monkeypatch.setattr(cus, "_write_map_meta", boom)
+    assert cus.main(["--db", db, "--repo", repo]) == 3, "код выхода прежний"
+    err = capsys.readouterr().err
+    assert "записать сбой скана в meta не удалось" in err, \
+        "след отказа записи — в stderr"
+
+
+def test_error_record_trace_close_failure_keeps_exit_code(monkeypatch,
+                                                          tmp_path, capsys):
+    """Отказ close() журнала в ветви следа записи сбоя (close сбрасывает
+    буфер и может отказать тем же ENOSPC, что и flush) не меняет исход:
+    исключение не выходит из record_failure, наружу возвращается код
+    конвейера, строка-след в stderr. Подмена журнала — только внутри
+    record_failure: остальной прогон пишет журнал как обычно."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _, _ = _wire(monkeypatch, pipeline_rc=3)
+    _make_worktree_store(repo)
+    real_write = cus._write_map_meta
+    real_record = cus._Journal.record_failure
+    real_open = cus._Journal._open
+
+    class _BoomFH:
+        def write(self, _):
+            raise OSError(28, "no space left on device")
+
+        def flush(self):
+            raise OSError(28, "no space left on device")
+
+        def close(self):
+            raise OSError(28, "no space left on device")
+
+    def boom(db, **fields):
+        if "error" in fields:  # только запись сбоя, не ревизия
+            raise RuntimeError("busy: store busy-io")
+        return real_write(db, **fields)
+
+    def record_with_dying_journal(self):
+        monkeypatch.setattr(cus._Journal, "_open", lambda j: _BoomFH())
+        try:
+            real_record(self)
+        finally:
+            monkeypatch.setattr(cus._Journal, "_open", real_open)
+
+    monkeypatch.setattr(cus, "_write_map_meta", boom)
+    monkeypatch.setattr(cus._Journal, "record_failure",
+                        record_with_dying_journal)
+    assert cus.main(["--db", db, "--repo", repo]) == 3, \
+        "код конвейера наружу: отказ следа в журнал исход не меняет"
+    assert "записать сбой скана в meta не удалось" in capsys.readouterr().err, \
+        "строка-след в stderr"
+
+
+def test_exception_after_success_writes_no_false_record(monkeypatch, tmp_path):
+    """Не-прерывательное исключение после успешной записи ревизии (печать
+    строки «карта догнана» упала — stdout может отдать ошибку) не даёт
+    ложной записи сбоя: настоящий сбой доходит до record_failure с
+    finished == False, а этот прогон уже завершён. Ревизия записана,
+    ключи error* пусты."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _, _ = _wire(monkeypatch)  # конвейер успешен
+    _make_worktree_store(repo)
+    real_line = cus._Journal.line
+
+    def line_boom_on_done(self, text):
+        if "карта догнана" in text:
+            raise RuntimeError("stdout отдал ошибку")
+        return real_line(self, text)
+
+    monkeypatch.setattr(cus._Journal, "line", line_boom_on_done)
+    assert cus.main(["--db", db, "--repo", repo]) != 0, \
+        "прогон с упавшей строкой не успешен, но ложной записи быть не должно"
+    meta = _meta(db)
+    assert meta["revision"] == TARGET, "успех успел записать ревизию"
+    assert meta["error"] == "" and meta["error_target"] == "" \
+        and meta["error_at"] == "", \
+        "завершённому прогону запись сбоя не пишется"
+
+
 def test_write_map_meta_retries_whole_write_on_busy(monkeypatch, tmp_path):
     """BUSY на записи meta повторяет помощник ЦЕЛИКОМ: открытие rw-Store
     начинает write-txn, которую _begin_write Store ретраит только внутри
@@ -616,28 +1290,13 @@ def test_write_map_meta_retries_whole_write_on_busy(monkeypatch, tmp_path):
     os.makedirs(repo)
     db = str(tmp_path / "db.mdbx")
     _seed(db, repo=repo, revision=STALE)
-    git, pipe = _wire(monkeypatch)
+    _, _ = _wire(monkeypatch)
     _make_worktree_store(repo)
-    real_store = Store
-    attempts = {"n": 0}
-
-    class _BusyOnce:
-        def __init__(self, *a, **kw):
-            attempts["n"] += 1
-            if attempts["n"] == 1 and not kw.get("readonly"):
-                raise LibmdbxError(RC_BUSY, "роевой писатель держит BUSY")
-            self._real = real_store(*a, **kw)
-
-        def __enter__(self):
-            return self._real.__enter__()
-
-        def __exit__(self, *exc):
-            return self._real.__exit__(*exc)
-
-    monkeypatch.setattr(cus, "Store", _BusyOnce)
+    writes = []
+    monkeypatch.setattr(cus, "Store", _recording_store(writes, busy_rw=1))
     monkeypatch.setattr(cus, "WRITE_BUSY_PAUSE_SECONDS", 0)
     assert cus.main(["--db", db, "--repo", repo]) == 0
-    assert attempts["n"] >= 2, "отказанная попытка повторена"
+    assert len(writes) >= 2, "отказанная попытка повторена"
     assert _meta(db)["revision"] == TARGET, "ревизия записана повтором"
 
 
@@ -649,23 +1308,10 @@ def test_write_map_meta_busy_exhaustion_is_its_own_failure(monkeypatch,
     os.makedirs(repo)
     db = str(tmp_path / "db.mdbx")
     _seed(db, repo=repo, revision=STALE)
-    git, pipe = _wire(monkeypatch)
+    _, _ = _wire(monkeypatch)
     _make_worktree_store(repo)
-    real_store = Store
-
-    class _AlwaysBusy:
-        def __init__(self, *a, **kw):
-            if not kw.get("readonly"):
-                raise LibmdbxError(RC_BUSY, "роевой писатель держит BUSY")
-            self._real = real_store(*a, **kw)
-
-        def __enter__(self):
-            return self._real.__enter__()
-
-        def __exit__(self, *exc):
-            return self._real.__exit__(*exc)
-
-    monkeypatch.setattr(cus, "Store", _AlwaysBusy)
+    writes = []
+    monkeypatch.setattr(cus, "Store", _recording_store(writes, busy_rw=None))
     monkeypatch.setattr(cus, "WRITE_BUSY_RETRIES", 2)
     monkeypatch.setattr(cus, "WRITE_BUSY_PAUSE_SECONDS", 0)
     assert cus.main(["--db", db, "--repo", repo]) != 0
@@ -693,13 +1339,50 @@ def test_dry_run_writes_nothing_and_prints_command(monkeypatch, tmp_path,
     git, pipe = _wire(monkeypatch)
     assert cus.main(["--db", db, "--repo", repo, "--dry-run"]) == 0
     assert pipe.calls == [] and git.worktree_added is False
-    assert _meta(db) == {"repo": "", "revision": STALE, "scanned_at": ""}
+    assert _meta(db) == {"repo": "", "revision": STALE, "scanned_at": "",
+                         "error": "", "error_target": "", "error_at": ""}
     assert not os.path.exists(db + cus.LOCK_SUFFIX), "dry-run не создаёт замок"
     assert not os.path.exists(os.path.join(str(tmp_path), cus.LOG_NAME))
     out = capsys.readouterr().out
     assert "scan_all.py" in out
     assert "linux,win32,macos" in out
     assert str(RUN_ID) in out
+
+
+def test_dry_run_failure_writes_no_error_record(monkeypatch, tmp_path):
+    """dry-run не пишет ничего и при ненулевом коде: отказ «нечем догонять»
+    на dry-run оставляет ключи error* пустыми."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _seed(db, repo=repo, revision=STALE)  # карта отстаёт — dry-run дойдёт до gh
+    _, _ = _wire(monkeypatch, runs=[])
+    assert cus.main(["--db", db, "--repo", repo, "--dry-run"]) != 0
+    meta = _meta(db)
+    assert meta["error"] == "" and meta["error_target"] == "" \
+        and meta["error_at"] == "", "dry-run и его отказ ничего не пишут"
+
+
+def test_dry_run_interrupt_opens_no_writable_store(monkeypatch, tmp_path):
+    """Ctrl-C на dry-run (внешний вызов gh) ничего не записывает: dry
+    отсечён в record_failure — rw-Store не открывался, прерывание
+    проброшено, конвейер не запускался."""
+    repo = str(tmp_path / "repo")
+    os.makedirs(repo)
+    db = str(tmp_path / "db.mdbx")
+    _seed(db, repo=repo, revision=STALE)  # карта отстаёт — dry-run дойдёт до gh
+    _, pipe = _wire(monkeypatch)
+    writes = []
+    monkeypatch.setattr(cus, "Store", _recording_store(writes))
+
+    def interrupted_gh(args, repo):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cus, "_gh", interrupted_gh)
+    with pytest.raises(KeyboardInterrupt):
+        cus.main(["--db", db, "--repo", repo, "--dry-run"])
+    assert writes == [], "rw-Store на dry-run с прерыванием не открывался"
+    assert pipe.calls == [], "dry-run конвейер не запускает"
 
 
 def test_journal_rotates_at_size_limit(monkeypatch, tmp_path):
@@ -710,7 +1393,7 @@ def test_journal_rotates_at_size_limit(monkeypatch, tmp_path):
     os.makedirs(repo)
     db = str(tmp_path / "db.mdbx")
     _seed(db, repo=repo, revision=STALE)
-    _, pipe = _wire(monkeypatch)
+    _, _ = _wire(monkeypatch)
     _make_worktree_store(repo)
     log_path = os.path.join(str(tmp_path), cus.LOG_NAME)
     with open(log_path, "w", encoding="utf-8") as fh:
@@ -747,7 +1430,7 @@ def test_journal_write_failure_degrades_without_traceback(monkeypatch, tmp_path,
     os.makedirs(repo)
     db = str(tmp_path / "db.mdbx")
     _seed(db, repo=repo, revision=STALE)
-    _, pipe = _wire(monkeypatch)
+    _, _ = _wire(monkeypatch)
     _make_worktree_store(repo)
     assert cus.main(["--db", db, "--repo", repo]) == 0, "код выхода прежний"
     err = capsys.readouterr().err
@@ -765,13 +1448,19 @@ def test_cg_map_meta_set_partial_keeps_other_keys(store_path):
     # БД в одном процессе; чтение работает в read-only режиме
     with Store(store_path, readonly=True) as ro:
         assert ro.cg_map_meta() == {"repo": "/r", "revision": "abc",
-                                    "scanned_at": ""}
+                                    "scanned_at": "", "error": "",
+                                    "error_target": "", "error_at": ""}
 
 
 def test_cg_generations_shape_without_recorded_revision(store):
     g = store.cg_generations()
     assert g["generation"] == 0 and g["symbols"] == 0
     assert "revision" not in g and "scanned_at" not in g
+    assert "error" not in g and "error_target" not in g \
+        and "error_at" not in g, "без сбоя полей error* в ответе нет"
+    assert store.cg_map_meta() == {"repo": "", "revision": "",
+                                   "scanned_at": "", "error": "",
+                                   "error_target": "", "error_at": ""}
 
 
 def test_git_timeout_fails_loudly_and_journals(monkeypatch, tmp_path):
@@ -797,6 +1486,9 @@ def test_git_timeout_fails_loudly_and_journals(monkeypatch, tmp_path):
     log = _journal(tmp_path)
     assert "таймаут" in log and "rev-parse" in log, \
         "в журнале имя зависшей команды"
+    meta = _meta(db)
+    assert "таймаут" in meta["error"] and meta["error_target"] == "", \
+        "цель ещё не определялась — в записи пустая"
 
 
 def test_missing_binary_reported_as_such(monkeypatch, tmp_path):

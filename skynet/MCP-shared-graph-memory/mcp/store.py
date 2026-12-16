@@ -65,11 +65,14 @@ READER_CHECK_INTERVAL_SECONDS = 60.0
 # и его вызовы с layer="" не переключаются чужим branch_activate.
 ENV_LAYER = "SHARED_GRAPH_MEMORY_LAYER"
 
-# Ключи meta структурной карты (пишет догоняющий скан tools/catch_up_scan.py):
-# одна константа вместо литералов — cg_map_meta/cg_map_meta_set/
+# Ключи meta структурной карты (пишет догоняющий скан tools/catch_up_scan.py:
+# конфигурация repo, результат скана revision/scanned_at, запись его сбоя
+# error*): одна константа вместо литералов — cg_map_meta/cg_map_meta_set/
 # cg_generations читают и пишут эти имена только отсюда.
 MAP_META_KEYS = {"repo": "map_repo", "revision": "map_revision",
-                 "scanned_at": "map_scanned_at"}
+                 "scanned_at": "map_scanned_at",
+                 "error": "map_error", "error_target": "map_error_target",
+                 "error_at": "map_error_at"}
 
 # --- резервное копирование и защита от удаления файла БД ----------------------
 ENV_BACKUP_DIR = "SHARED_GRAPH_MEMORY_BACKUP_DIR"
@@ -2939,10 +2942,10 @@ class Store:
 
     def cg_generations(self) -> dict:
         """Текущее поколение карты: canary.y (инкрементируется cg_load_batch
-        при replace) + счётчики символов/рёбер; ревизия master и время
-        догоняющего скана (meta.map_revision/map_scanned_at, пишет
-        catch_up_scan.py) — когда записаны. Одна read-txn на весь ответ
-        (тот же снимок, B1)."""
+        при replace) + счётчики символов/рёбер; ревизия master, время
+        догоняющего скана и запись его последнего сбоя (meta.map_revision/
+        map_scanned_at/map_error*, пишет catch_up_scan.py) — когда записаны.
+        Одна read-txn на весь ответ (тот же снимок, B1)."""
         with self.env.begin(readonly=True) as txn:
             syms = self.dbi(txn, "symbols")
             n_syms = 0
@@ -2958,6 +2961,12 @@ class Store:
                 out["revision"] = mm["revision"]
             if mm["scanned_at"]:
                 out["scanned_at"] = mm["scanned_at"]
+            if mm["error"]:
+                out["error"] = mm["error"]
+            if mm["error_target"]:
+                out["error_target"] = mm["error_target"]
+            if mm["error_at"]:
+                out["error_at"] = mm["error_at"]
             return out
 
     def cg_diff(self, other=None) -> dict:
@@ -5295,26 +5304,26 @@ class Store:
 
     def cg_map_meta(self) -> dict:
         """Ключи meta структурной карты (read-only): репозиторий, ревизия
-        master и время догоняющего скана; пустая строка — ключ не записан.
-        Имя в семействе cg_*: данные карты, а не родственные инструменты
-        map_*."""
+        master, время догоняющего скана и запись его последнего сбоя
+        (причина/цель/время); пустая строка — ключ не записан. Имя в
+        семействе cg_*: данные карты, а не родственные инструменты map_*."""
         with self.env.begin(readonly=True) as txn:
             return self._map_meta_locked(txn)
 
-    def cg_map_meta_set(self, repo=None, revision=None, scanned_at=None) -> dict:
+    def cg_map_meta_set(self, repo=None, revision=None, scanned_at=None,
+                        error=None, error_target=None, error_at=None) -> dict:
         """Одной write-txn записывает переданные ключи meta карты; None —
         не трогать. Пишет их catch_up_scan.py (сервер по умолчанию read-only,
         догоняющий скан — отдельный rw-процесс)."""
         with self._begin_write() as txn:
             meta = self.dbi(txn, "meta")
-            if repo is not None:
-                txn.put(meta, MAP_META_KEYS["repo"].encode(), repo.encode())
-            if revision is not None:
-                txn.put(meta, MAP_META_KEYS["revision"].encode(),
-                        revision.encode())
-            if scanned_at is not None:
-                txn.put(meta, MAP_META_KEYS["scanned_at"].encode(),
-                        scanned_at.encode())
+            fields = (("repo", repo), ("revision", revision),
+                      ("scanned_at", scanned_at), ("error", error),
+                      ("error_target", error_target), ("error_at", error_at))
+            for field, value in fields:
+                if value is not None:
+                    txn.put(meta, MAP_META_KEYS[field].encode(),
+                            value.encode())
         return self.cg_map_meta()
 
     def branch_activate(self, layer: str, expected_prev=None) -> dict:

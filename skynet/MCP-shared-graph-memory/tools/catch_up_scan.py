@@ -14,7 +14,19 @@ SCHEMA_VERSION worktree и работающего модуля («модуль �
 собирает сам в своём worktree перед сканом (шаг module-lib в scan_all.py) —
 биндинг mcp/libmdbx.py и библиотека всегда из одного дерева: MDBX_SO_PATH
 не передаётся, а унаследованная из окружения удаляется — иначе шаг
-module-lib пропускается и load подмешивает чужую библиотеку.
+module-lib пропускается и load подмешивает чужую библиотеку. Запись
+сбоя в meta (map_error/map_error_target/map_error_at) оставляют прогон,
+прошедший чтение meta и замок (включая отказы определения цели, выбора
+прогона CI и проверки схемы) и завершившийся с ненулевым кодом, и
+отказ самой блокировки; не пишут её dry-run и отказы до скана (занятый
+замок ручного запуска, нечитаемая meta, --repo не репозиторий git,
+map_repo не записан). Причину (последнее сообщение прогона, а для
+упавшего конвейера — ещё и последние строки его вывода, когда журнал
+доступен), цель и время сбоя cg_generations возвращает без журнала;
+отказ самой записи сбоя оставляет строку-след в stderr и, когда журнал
+доступен, в журнале.
+Запись снимает только успешный скан — он очищает эти ключи той же
+транзакцией, что и ревизию.
 
 Слои: конвейер закреплён за базовым слоем — он запускается с закреплённым
 базовым именем (PIPELINE_BASE_LAYER, "catch-up.base") в переменной слоя
@@ -54,7 +66,7 @@ sys.path.insert(0, MODULE_DIR)
 
 from mcp.libmdbx import LibmdbxError, RC_BUSY  # noqa: E402
 from mcp.mcp_server import _default_db_path  # noqa: E402
-from mcp.store import ENV_LAYER, SCHEMA_VERSION, Store  # noqa: E402
+from mcp.store import ENV_LAYER, MAP_META_KEYS, SCHEMA_VERSION, Store  # noqa: E402
 
 LOCK_SUFFIX = ".catch-up.lock"
 LOG_NAME = "catch-up.log"
@@ -78,6 +90,12 @@ GH_TIMEOUT_SECONDS = 300
 # десятки минут; лимит — 90 минут, чтобы зависший прогон не держал замок
 # вечно: истечение убивает группу процессов и завершает прогон кодом 124
 PIPELINE_TIMEOUT_SECONDS = 5400
+# хвост вывода упавшего конвейера в причине сбоя: вывод конвейера пишет
+# сам конвейер в дескриптор журнала, агенту нужен текст ошибки, а он
+# обычно в конце вывода — и в конце строки
+PIPELINE_TAIL_LINES = 12
+PIPELINE_TAIL_LINE_CHARS = 120
+PIPELINE_TAIL_BYTES = 32 << 10
 # префикс всех сообщений инструмента (журнал и stdout) — одна константа
 MSG_PREFIX = "catch-up: "
 # ретраи записи meta по BUSY: открытие rw-Store начинает write-txn, а
@@ -87,6 +105,14 @@ MSG_PREFIX = "catch-up: "
 # секунды, не навсегда)
 WRITE_BUSY_RETRIES = 5
 WRITE_BUSY_PAUSE_SECONDS = 1.0
+# предел причины сбоя в meta — в СИМВОЛАХ (кодовых точках, не байтах):
+# её читает каждый агент, а строка отказа может тянуть за собой весь
+# stderr (GH_DEBUG — дамп целиком)
+ERROR_CAUSE_LIMIT = 2048
+# пометка усечения причины: ставится в середине — начало (имя
+# отказавшего шага) и конец (последняя строка stderr, где обычно сама
+# ошибка) сохраняются
+ERROR_CAUSE_MARK = "…(обрезано)"
 # закрепление конвейера за базовым слоем: имя слоя в его окружении
 # (ENV_LAYER). Имя базовое по правилу Store.layer_prefix — суффикс
 # ".base", как "0.15.base", даёт пустой префикс; а переменная окружения
@@ -277,17 +303,28 @@ class _Journal:
     stdout/stderr, вывод конвейера наследует stdout. Ротация по размеру:
     достигнут LOG_MAX_BYTES — одна копия catch-up.log.1. Отказ записи не
     роняет прогон: одна строка в stderr, дальнейшая запись прекращается —
-    трейсбек из обработчиков маскировал бы исход.
+    трейсбек из обработчиков маскировал бы исход. Все кодовые исходы
+    прогона сходятся в finish(): ненулевой код прогона, прошедшего
+    чтение meta и замок, — запись сбоя в meta карты (record_failure),
+    которую видит cg_generations, не открывая журнал; прерывание пишет
+    запись сбоя из обработчика _decide, минуя finish; отказ самой
+    записи оставляет после хвоста строку-след.
     """
 
     def __init__(self, db, dry):
+        self.db = db
         self.dry = dry
         self.path = os.path.join(os.path.dirname(os.path.abspath(db)), LOG_NAME)
         self._fh = None
         self._header = None
         self._broken = False
+        self.target = None
+        self._last = None
+        self.finished = False
 
     def start(self, target, recorded, decision):
+        # цель запоминается для записи сбоя (record_failure)
+        self.target = target
         self._header = "=== catch-up %s | target %s | recorded %s | %s ===" % (
             _now_utc(), target or "-", recorded or "-", decision)
 
@@ -334,7 +371,9 @@ class _Journal:
     def line(self, text):
         """Строка прогона: stdout и журнал (ошибки, конвейер, результат).
         Префикс прогона добавляется здесь — в одном месте, а не в каждом
-        вызове."""
+        вызове. Последнее сообщение запоминается: на ненулевом коде оно
+        становится причиной сбоя в meta (record_failure)."""
+        self._last = text
         text = MSG_PREFIX + text
         print(text)
         fh = self._open()
@@ -353,7 +392,59 @@ class _Journal:
         """Хэндл журнала для вывода конвейера; None — stdout наследуется."""
         return self._open()
 
-    def finish(self, code, write=True):
+    def pipeline_mark(self):
+        """Смещение конца журнала перед запуском конвейера — точка, от
+        которой pipeline_tail() читает его вывод. None — журнала нет
+        (dry-run, недоступен) или размер не прочитать: хвост в причину
+        не попадёт."""
+        fh = self._open()
+        if fh is None:
+            return None
+        try:
+            fh.flush()
+            return os.fstat(fh.fileno()).st_size
+        except OSError:
+            return None
+
+    def pipeline_tail(self, mark):
+        """Последние строки вывода конвейера из журнала (вывод пишет сам
+        конвейер в дескриптор журнала). mark — смещение от pipeline_mark();
+        строки до него в хвост не попадают. Первая строка может быть
+        обрезана посередине (чтение с границы байтов) — допустимо: её
+        остаток не мешает; длинная строка сохраняет свой конец — текст
+        ошибки обычно в конце строки. Отказ журнала — пустой хвост:
+        причина остаётся обёрточной фразой инструмента."""
+        if mark is None:
+            return ""
+        try:
+            with open(self.path, "rb") as fh:
+                size = os.fstat(fh.fileno()).st_size
+                fh.seek(max(mark, size - PIPELINE_TAIL_BYTES))
+                text = fh.read().decode("utf-8", errors="replace")
+        except OSError:
+            return ""
+        lines = [line.rstrip()[-PIPELINE_TAIL_LINE_CHARS:]
+                 for line in text.splitlines()[-PIPELINE_TAIL_LINES:]]
+        return "\n".join(lines)
+
+    def finish(self, code, write=True, record_failure=True):
+        """Хвост прогона; в нём сходятся все кодовые исходы, поэтому
+        ненулевой код пишется в meta одним местом (record_failure);
+        прерывание пишет запись сбоя из обработчика _decide, минуя
+        finish. Запись оставляют только отказ самой блокировки и
+        ненулевой код прогона, прошедшего чтение meta и замок (включая
+        отказы определения цели, выбора прогона CI и проверки схемы);
+        dry-run отсекается самой record_failure (self.dry),
+        остальные отказы до скана (занятый замок ручного запуска,
+        нечитаемая meta, --repo не репозиторий git, map_repo не записан)
+        передают record_failure=False.
+
+        Флаг finished: нулевой код — до хвоста, за успехом ни строки после
+        хвоста, ни записи быть не должно; ненулевой — после попытки записи
+        сбоя: прерывание до той записи оставляет прогон незавершённым, и
+        обработчик прерывания пишет запись настоящего сбоя сам."""
+        if code == 0:
+            self.finished = True
         tail = "=== catch-up exit %d ===" % code
         print(tail)
         if write:
@@ -364,15 +455,71 @@ class _Journal:
                     fh.close()
                 except OSError as e:
                     self._degrade(e)
-                    return
-                self._fh = None
+                else:
+                    self._fh = None
+        if code != 0:
+            if record_failure:
+                self.record_failure()
+            self.finished = True
+
+    def record_failure(self):
+        """Сбой прогона — в meta карты: причина, цель и время видит
+        cg_generations, не открывая журнал, который никто не читает.
+        Не пишет dry-run (self.dry) и завершённый прогон (self.finished):
+        настоящий сбой доходит до записи с finished == False — флаг
+        ставится после записи, а любой исход после успеха (упавшая строка
+        «карта догнана», прерывание в хвосте) записи за успехом не
+        оставляет. Причина — последнее сообщение этого прогона (текст
+        строки, без префикса журнала), обрезанная до ERROR_CAUSE_LIMIT
+        символов (кодовых точек) с пометкой в середине: начало и конец
+        сохранены; цель — из заголовка, заполнитель «-» означает
+        «неизвестна» и записывается пустой строкой. Зовётся из finish до
+        постановки флага finished и из обработчика прерывания
+        незавершённого прогона; отказ самой записи не меняет исход —
+        трейсбек или другой код выхода маскировали бы его."""
+        if self.dry or self.finished:
+            return
+        target = self.target or ""
+        if target == "-":  # заполнитель заголовка, не ревизия
+            target = ""
+        cause = self._last or ""
+        if len(cause) > ERROR_CAUSE_LIMIT:
+            keep = ERROR_CAUSE_LIMIT - len(ERROR_CAUSE_MARK)
+            cause = (cause[:keep - keep // 2] + ERROR_CAUSE_MARK
+                     + cause[len(cause) - keep // 2:])
+        try:
+            _write_map_meta(self.db, error=cause,
+                            error_target=target, error_at=_now_utc())
+        except Exception as e:  # noqa: BLE001
+            # след и в журнале: у автозапуска stderr — DEVNULL, а хвост к
+            # этому моменту уже записан. НЕ line(): она сделала бы этот
+            # отказ причиной записи (_last)
+            trace = ("%sзаписать сбой скана в meta не удалось: %r"
+                     % (MSG_PREFIX, e))
+            print(trace, file=sys.stderr)
+            fh = self._open()
+            if fh is not None:
+                try:
+                    fh.write(trace + "\n")
+                    fh.flush()
+                except OSError:
+                    pass  # журнал тоже не пишется: остаётся stderr
+                finally:
+                    try:
+                        # close() сбрасывает буфер и может отказать той же
+                        # причиной (ENOSPC), что и flush выше: след уже в
+                        # stderr, код выхода прогона менять нельзя
+                        fh.close()
+                    except OSError:
+                        pass  # закрытие отказало той же причиной: след уже в stderr, код выхода не меняем
+                    self._fh = None
 
 
 def _read_meta(db):
     """Ключи meta карты из существующей БД; файла нет — ключей нет (БД для
     чтения не создаётся: её создаёт сервер при старте)."""
     if not os.path.exists(db):
-        return {"repo": "", "revision": "", "scanned_at": ""}
+        return {field: "" for field in MAP_META_KEYS}
     with Store(db, readonly=True) as st:
         return st.cg_map_meta()
 
@@ -431,14 +578,16 @@ def _pipeline_cmd(wt_module, db, run_id, backup):
 
 
 def _write_map_meta(db, **fields):
-    """Запись ключей meta карты (конфигурация repo или результат
-    revision/scanned_at); по BUSY повторяется целиком — до
+    """Запись ключей meta карты — каждая запись ключей meta идёт через
+    этого помощника (конфигурация repo, результат скана
+    revision/scanned_at с очисткой записи сбоя, сама запись сбоя
+    error*); по BUSY повторяется целиком — до
     WRITE_BUSY_RETRIES попыток с паузой WRITE_BUSY_PAUSE_SECONDS:
     открытие rw-Store начинает write-txn, а _begin_write Store ретраит
     BUSY только внутри своей операции, так что без собственного повтора
     писатели роя отказывали бы запись на подъёме. Исчерпание —
     LibmdbxError последней попытки наружу: строку журнала и ненулевой
-    код даёт сбойный путь вызывающего. Шов для тестов: оба записывающих
+    код даёт сбойный путь вызывающего. Шов для тестов: все записывающие
     пути инструмента — один помощник."""
     last = None
     for attempt in range(WRITE_BUSY_RETRIES):
@@ -455,12 +604,16 @@ def _write_map_meta(db, **fields):
     raise last
 
 
-def _abort(j, target, recorded, decision, text, code=1):
+def _abort(j, target, recorded, decision, text, code=1, record_failure=True):
     """Отказ: заголовок, строка и код в одном помощнике вместо копий
-    j.start/j.line/j.finish; возвращает код для return."""
+    j.start/j.line/j.finish; возвращает код для return. Запись сбоя
+    оставляют только отказ самой блокировки и прогон, прошедший чтение
+    meta и замок (включая отказы определения цели, выбора прогона CI и
+    проверки схемы) — остальные отказы до скана передают
+    record_failure=False."""
     j.start(target, recorded, decision)
     j.line(text)
-    j.finish(code)
+    j.finish(code, record_failure=record_failure)
     return code
 
 
@@ -482,6 +635,10 @@ def _decide(args, db, repo, recorded, j):
                 "записать map_repo" % (r.stderr or "").strip())
         target = r.stdout.strip()
         if recorded["revision"] == target:
+            # записанный сбой здесь не снимается: при совпадении ревизий
+            # карта не обязательно цела — прогон, упавший на шаге load,
+            # мог заменить базовый слой частично. Запись снимает только
+            # успешный скан
             j.note(MSG_PREFIX + "карта уже построена на этой ревизии — "
                    "скан не нужен")
             j.finish(0, write=False)
@@ -562,18 +719,66 @@ def _decide(args, db, repo, recorded, j):
                 else:
                     j.line("конвейер запущен (run=%s), вывод в "
                            "stdout (журнал недоступен)" % run_id)
+                # точка отсчёта хвоста — сразу перед запуском (строка
+                # «запущен» уже в журнале): в хвост попадает только вывод
+                # самого конвейера
+                mark = j.pipeline_mark()
                 rc = _pipeline(cmd, wt_module, j.fh(), env)
                 if rc != 0:
-                    fail = (rc if rc > 0 else 1,
-                            "конвейер завершился с кодом %s — ревизия не "
-                            "записана; конвейер — scan_all.py целевой "
-                            "ревизии, инструмент — установленный модуль: "
-                            "если master новее установленного модуля, "
-                            "переустановите модуль" % rc)
+                    # хвост, общий для ветвей «не завершался сам»: конвейер
+                    # ревизию не записал — автоповтор на следующем старте
+                    suffix = (" — ревизия не записана; повтор на следующем "
+                              "старте сервера")
+                    if rc < 0:
+                        # негативный код wait() — группу убил сигнал
+                        # (OOM-killer, внешний kill): конвейер не
+                        # «завершался» сам
+                        fail = (1, "конвейер завершён сигналом %d%s"
+                                % (-rc, suffix))
+                    elif rc == 124:
+                        # лимит: _pipeline остановил группу процессов —
+                        # конвейер не «завершался», и совет о переустановке
+                        # модуля к таймауту не относится. Собственный код
+                        # шага 124 от лимита неотличим — сегодня ни один
+                        # шаг конвейера его не даёт
+                        fail = (124, "конвейер остановлен по лимиту %s с%s"
+                                % (PIPELINE_TIMEOUT_SECONDS, suffix))
+                    elif 225 <= rc <= 255:
+                        # убитый сигналом N шаг — wait-код −N, то есть
+                        # SystemExit(-N) и выход конвейера с 256−N
+                        # (SIGKILL — 247); собственный код шага из этого
+                        # диапазона от сигнала неотличим — в тексте оба
+                        # числа. Совет о переустановке модуля не по
+                        # адресу — как у сигнала самому конвейеру
+                        fail = (1, "шаг конвейера завершился кодом %d "
+                                "(сигнал %d)%s" % (rc, 256 - rc, suffix))
+                    else:
+                        fail = (rc,
+                                "конвейер завершился с кодом %s — ревизия не "
+                                "записана; конвейер — scan_all.py целевой "
+                                "ревизии, инструмент — установленный модуль: "
+                                "если master новее установленного модуля, "
+                                "переустановите модуль" % rc)
+                    # хвост вывода конвейера — одним местом после выбора
+                    # ветви: настоящий текст ошибки (трейсбек упавшего шага)
+                    # остался в журнале, куда конвейер пишет свой вывод.
+                    # Обрезка причины до ERROR_CAUSE_LIMIT в record_failure
+                    # сохраняет начало (обёрточную фразу) и конец (последние
+                    # строки, где обычно сама ошибка)
+                    tail = j.pipeline_tail(mark)
+                    if tail:
+                        fail = (fail[0],
+                                fail[1] + "\nпоследние строки вывода "
+                                "конвейера:\n" + tail)
                 else:
                     try:
+                        # успех одной транзакцией: ревизия и очистка записи
+                        # сбоя — устаревший сбой не должен пережить догнавшую
+                        # его карту
                         _write_map_meta(db, revision=target,
-                                        scanned_at=_now_utc())
+                                        scanned_at=_now_utc(),
+                                        error="", error_target="",
+                                        error_at="")
                     except Exception as e:  # noqa: BLE001
                         # помощник ретраит BUSY сам (WRITE_BUSY_RETRIES);
                         # сюда попадает исчерпание его ретраев и прочие
@@ -583,6 +788,13 @@ def _decide(args, db, repo, recorded, j):
                                 "но записать ревизию не удалось (%r) — "
                                 "повтор на следующем старте сервера" % e)
                     else:
+                        # прогон завершён: флаг — сразу после успешной записи
+                        # ревизии, чтобы ни один выход после неё (прерывание
+                        # в окне удаления worktree, хвост прогона, отказ
+                        # освобождения замка) не оставил записи сбоя за
+                        # успехом — снимает её только следующий успешный
+                        # скан, и ложной записи быть не должно
+                        j.finished = True
                         j.line("карта догнана, записана ревизия %s" % target)
         except Exception as e:  # noqa: BLE001 — сбой прогона: журнал + код 1
             fail = (1, "сбой прогона: %r" % e)
@@ -606,10 +818,31 @@ def _decide(args, db, repo, recorded, j):
         j.finish(0)
         return 0
     except Exception as e:  # noqa: BLE001 — сбой до конвейера: журнал + код 1
-        j.start("-", recorded["revision"], "ошибка")
+        # цель могла быть уже определена (start хранит её публично) —
+        # заполнитель «-» только если нет
+        j.start(j.target or "-", recorded["revision"], "ошибка")
         j.line("%r" % e)
         j.finish(1)
         return 1
+    except BaseException as e:  # noqa: BLE001 — прерывание, не «сбой»
+        # карта осталась позади master: прерванный прогон тоже оставляет
+        # запись сбоя (cg_generations видит её без журнала). Прогон,
+        # завершённый к моменту прерывания, записи не оставляет — за
+        # успехом ложного сбоя быть не должно: finished ставится и сразу
+        # после успешной записи ревизии (окно удаления worktree до хвоста
+        # покрыто), и в finish — в его начале для нулевого кода и после
+        # попытки записи для ненулевого. Повторное прерывание во время
+        # строки или записи (окно BUSY-ретраев записи) исходное не
+        # подменяет — наружу идёт именно оно. Прерывание обязано
+        # пробрасываться, как прежде, — finish() здесь не зовут: второй
+        # хвост и подмена кода нежелательны
+        if not j.finished:
+            try:
+                j.line("прогон прерван: %r" % e)
+                j.record_failure()
+            except BaseException:
+                pass  # повторное прерывание гасим: наружу идёт исходное (raise ниже)
+        raise
 
 
 def main(argv=None):
@@ -647,9 +880,14 @@ def main(argv=None):
     try:
         recorded = _read_meta(db)
     except Exception as e:  # noqa: BLE001 — meta не читается: сообщить и выйти
+        # запись сбоя не нужна: meta может не читаться потому, что база
+        # ждёт recovery после краша писателя. Хранилище на запись не
+        # открываем — почему: docs/ARCHITECTURE.md, «Контракт дурабилити»
+        # (steady-sync и условия отката dxb_setup()); сервер запускает
+        # инструмент раньше своего открытия
         j.start("-", "-", "ошибка чтения meta")
         j.line("%r" % e)
-        j.finish(1)
+        j.finish(1, record_failure=False)
         return 1
     repo = (args.repo or recorded["repo"]).strip()
     if not repo:
@@ -668,12 +906,12 @@ def main(argv=None):
             return _abort(
                 j, "-", recorded["revision"], "ошибка git",
                 "--repo %s не репозиторий git (rev-parse --git-dir):\n%s"
-                % (repo, (r.stderr or "").strip()))
+                % (repo, (r.stderr or "").strip()), record_failure=False)
         try:
             _write_map_meta(db, repo=repo)
         except Exception as e:  # noqa: BLE001
             return _abort(j, "-", recorded["revision"], "ошибка записи map_repo",
-                          "map_repo не записан: %r" % e)
+                          "map_repo не записан: %r" % e, record_failure=False)
     if args.dry_run:
         # без замка: его захват создал бы файл, а dry-run ничего не создаёт
         return _decide(args, db, repo, recorded, j)
@@ -685,28 +923,41 @@ def main(argv=None):
                 holder = _lock_holder(lock_path)
                 if manual:
                     # ручному запуску занятость молча возвращать нельзя:
-                    # --repo/--backup не были бы применены
+                    # --repo/--backup не были бы применены; запись сбоя не
+                    # нужна — скан не начинался, это отказ запуска
                     return _abort(
                         j, "-", recorded["revision"], "замок занят",
                         "скан уже идёт (замок занят: %s, держатель:"
                         " %s) — ручной запуск (--repo/--backup) отклонён"
-                        % (lock_path, holder))
+                        % (lock_path, holder), record_failure=False)
                 j.note(MSG_PREFIX + "скан уже идёт (замок занят: %s, держатель:"
                        " %s)" % (lock_path, holder))
                 j.finish(0, write=False)
                 return 0
             # решение — по мета, перечитанному уже под блокировкой: старт в
-            # момент чужого завершения не даёт лишнего полного скана
-            return _decide(args, db, repo, _read_meta(db), j)
+            # момент чужого завершения не даёт лишнего полного скана.
+            # Чтение — под своим обработчиком: иначе его OSError попадает
+            # в ветвь ошибки блокировки ниже, а record_failure там
+            # открывает хранилище НА ЗАПИСЬ после отказа чтения — выбор
+            # восстановления не за пользователем. Хранилище на запись не
+            # открываем по той же причине, что и до замка
+            # (docs/ARCHITECTURE.md)
+            try:
+                fresh = _read_meta(db)
+            except Exception as e:  # noqa: BLE001 — meta не читается: сообщить и выйти
+                return _abort(j, "-", recorded["revision"],
+                              "ошибка чтения meta",
+                              "meta не читается под замком: %r" % e,
+                              record_failure=False)
+            return _decide(args, db, repo, fresh, j)
     except OSError as e:
-        # не «занято», а сбой самой блокировки: без деградации — журнал + код
+        # сбой самой блокировки — захват, запись держателя или
+        # освобождение: без деградации — журнал + код; отказ ОСВОБОЖДЕНИЯ
+        # после завершённого прогона (finish ставит finished) — не сбой
+        # скана, записи сбоя за ним нет
         return _abort(j, "-", recorded["revision"], "ошибка блокировки",
-                      "замок %s не доступен: %s" % (lock_path, e))
-    except Exception as e:  # noqa: BLE001 — LibmdbxError RuntimeError, не OSError
-        # повторное чтение meta под замком: движок может отказать и здесь —
-        # внятная строка вместо трейсбека
-        return _abort(j, "-", recorded["revision"], "ошибка чтения meta",
-                      "meta не читается под замком: %r" % e)
+                      "замок %s не доступен: %s" % (lock_path, e),
+                      record_failure=not j.finished)
 
 
 if __name__ == "__main__":
