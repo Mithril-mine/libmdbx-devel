@@ -154,6 +154,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 
  - Wrong results and API behavior:
     - Fixed `MDBX_ALLDUPS` adding to the old value of a single-valued key, or misplacing the key ([#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688)).
+    - Fixed `MDBX_PREV`/`MDBX_PREV_DUP` after a missed `MDBX_NEXT` skipping to the previous key (DUPSORT) ([#966](https://github.com/Mithril-mine/libmdbx-devel/issues/966)).
     - Fixed `mdbx_cursor_get()` returning a stale value for the `MDBX_TO_*_GREATER_*` DUPSORT operations ([Mithril-mine/libmdbx#378](https://github.com/Mithril-mine/libmdbx/issues/378)).
     - Fixed `mdbx_env_defrag()` reporting success and no obstacles when stuck at an unmovable page ([#550](https://github.com/Mithril-mine/libmdbx-devel/issues/550)).
     - Fixed `mdbx_env_defrag()` ignoring the time limit when the shrink goal is unreachable ([#550](https://github.com/Mithril-mine/libmdbx-devel/issues/550)).

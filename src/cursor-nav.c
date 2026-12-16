@@ -229,6 +229,31 @@ static __always_inline int cursor_step(const bool inner, const bool forward, MDB
       return MDBX_ENODATA;
     }
 
+    /* The readable park of a missed forward step: the outer stays on its key and the inner stays
+     * on the value the couple was delivered at (the z_eof_soft that eof_hard_clear() leaves on the
+     * `@anchor:cursor-seek-eof-hard-downgrade` path), so the previous data item is the inner's
+     * previous value - exactly what the fast path tries from a clean position. The inner's miss
+     * (its first value) falls through to the previous-key turn below; PREV_DUP reports that miss
+     * as a miss. PREV_NODUP is a key-level turn and skips the inner, as every nodup op does.
+     * The same park shape arises after deleting the key's last value: the inner then carries
+     * z_inner_tail_deleted with z_eof_hard, and inner_prev() re-enters through its own eof-hard
+     * leg to answer the last remaining value (the put_del records of the golden diff). */
+    /* @anchor: cursor-step-eof-soft-inner-turn */
+    if (!inner && !forward && state == z_eof_soft && inner_pointed(mc) && op != MDBX_PREV_NODUP) {
+      int err = inner_prev(&mc->subcur->cursor, data);
+      if (likely(err == MDBX_SUCCESS)) {
+        be_filled(mc);
+        get_key_optional(page_node(mp, ki), key);
+        return MDBX_SUCCESS;
+      }
+      if (unlikely(err != MDBX_NOTFOUND && err != MDBX_ENODATA)) {
+        cASSERT0(mc, !inner_pointed(mc));
+        return err;
+      }
+      if (op == MDBX_PREV_DUP)
+        return err;
+    }
+
     if (!inner && op == (forward ? MDBX_NEXT_DUP : MDBX_PREV_DUP))
       return MDBX_NOTFOUND;
 

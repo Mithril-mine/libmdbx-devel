@@ -201,6 +201,7 @@ set(MDBX_TEST_TIMEOUTS
   "pair-equal-miss-gh0305=30"
   "parameters=30"
   "pnl=30"
+  "prev-after-next-miss-gh0966=30"
   "probes=30"
   "probes-ipc=120"
   "put-current-dangling-gh0485=30"
