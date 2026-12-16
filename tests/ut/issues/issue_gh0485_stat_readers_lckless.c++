@@ -6,6 +6,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
+#include "../../support/child-log.h++"
 #include "../../support/env-guard.h++"
 #include "mdbx.h"
 #include "tool_runner.h++"
@@ -47,19 +48,6 @@ namespace {
  * Probe-build and POSIX only (the fault sites live in the POSIX osal). */
 
 static const std::string stat_tool = tool_runner::tool_path("mdbx_stat");
-
-static std::string slurp(const char *path) {
-  std::string out;
-  FILE *f = fopen(path, "rb");
-  if (!f)
-    return out;
-  char chunk[512];
-  size_t n;
-  while ((n = fread(chunk, 1, sizeof(chunk), f)) > 0)
-    out.append(chunk, n);
-  fclose(f);
-  return out;
-}
 
 TEST(issue_gh0485, stat_readers_absent_is_not_a_failure) {
   const env_files_guard guard({"issue485_lckless.mdbx"});
@@ -107,7 +95,7 @@ TEST(issue_gh0485, stat_readers_absent_is_not_a_failure) {
   ASSERT_EQ(0, unsetenv("MDBX_PROBES"));
   ASSERT_EQ(0, unsetenv("MDBX_PROBE_CTL"));
 
-  const std::string out = slurp(outfile);
+  const std::string out = mdbx_tst::slurp(outfile);
   remove(outfile);
   remove((std::string(ipcdir) + "/cmd").c_str());
   remove((std::string(ipcdir) + "/rep").c_str());

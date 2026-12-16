@@ -39,6 +39,12 @@
   destructor restores it on every exit path (a failed `ASSERT_*`
   included), so a TEST that sets a variable inside the window cannot leak
   it into the next unit of a merged binary.
+- `tests/support/child-log.h++` — the captured-output bundle of a test that
+  spawns a child through `tool_runner::run()`: `mdbx_tst::child_log_path()`
+  derives the `<unit>-child.log` name, `mdbx_tst::slurp()` reads the whole
+  file back, `mdbx_tst::child_log_excerpt()` bounds that read-back to the
+  head and tail windows for a failure message, and the
+  `mdbx_tst::child_log_guard` RAII removes the file on the completed paths.
 - `tests/support/sigpipe-guard.h++` — the `sigpipe_guard` RAII helper of a test
   that commands a child through a pipe (POSIX only): a child gone before its
   command fails the write instead of killing the test binary.

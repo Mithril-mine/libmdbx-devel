@@ -15,8 +15,8 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/child-log.h++"
 #include "../../support/env-guard.h++"
-#include "../../support/log-file.h++"
 #include "../../support/thread-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -69,35 +69,6 @@ constexpr unsigned kChildRunSeconds = 25;
 constexpr unsigned kShrinkWaitSeconds = 5;
 constexpr unsigned kReleaseRemoveSeconds = 1;
 constexpr unsigned kChildWatchdogSeconds = 23;
-
-/* The whole file's bytes - the same locally-owned helper the tool-output
- * units carry (issue_gh0485_stat_readers_lckless.c++, issue_gh0875.c++). */
-std::string slurp(const char *path) {
-  std::string out;
-  FILE *f = fopen(path, "rb");
-  if (!f)
-    return out;
-  char chunk[512];
-  size_t n;
-  while ((n = fread(chunk, 1, sizeof(chunk), f)) > 0)
-    out.append(chunk, n);
-  fclose(f);
-  return out;
-}
-
-/* The path of the child's captured output: the unit's record-name derivation
- * (MDBX_TST_UNIT_NAME plus a suffix, tests/support/log-file.h++, with the
- * executable's own name outside ctest) with `-child` in place of the `.log`
- * one - the file lands in the unit's working directory, the build tree's
- * tests/ut/issues/, where the cell-failure artifact collects every *.log of
- * the tests tree. */
-std::string child_log_path() {
-  std::string base =
-      unit_log_file::derive_record_name(mdbx_tst_getenv(unit_log_file::kUnitNameEnv), ::testing::internal::GetArgvs());
-  if (base.size() > 4 && base.compare(base.size() - 4, 4, ".log") == 0)
-    base.resize(base.size() - 4);
-  return base + "-child.log";
-}
 
 /* The bounded removal: on Windows the child's polling fopen() holds the
  * release-file open up to a scheduling instant, and a sharing violation makes
@@ -279,34 +250,6 @@ int foreign_reader_child() {
   return 0;
 }
 
-/* Removes the unit's auxiliary files - the release-file marker and the
- * child's captured output log - when the TEST scope that owns them is
- * destroyed, fatal assertions included; a timeout kill runs no destructors
- * and leaves the log in the cell-failure artifact on purpose (the artifact
- * collects every *.log of the tests tree). Neither file is a database file,
- * so this is not env_files_guard's contract (mdbx_env_delete, teardown
- * failure reporting): on Windows the child's polling fopen() holds the
- * release-file open up to a scheduling instant and its std::remove() fails
- * transiently - a teardown reporting that would be a spurious red. A
- * namespace-level class with an explicit constructor, brace-initialized at
- * the use site: the previous local aggregate initialized by the
- * parenthesized braced-list form (`guard({a, b})`) is rejected by MSVC arm64
- * (C2665) while GCC, Clang and the MSVC x86/x64 legs accept it - a
- * constructed class is brace-initialized only. */
-class auxiliary_files_guard {
-  const std::string release_file;
-  const std::string child_log;
-
-public:
-  auxiliary_files_guard(const std::string &release, const std::string &log) : release_file(release), child_log(log) {}
-  auxiliary_files_guard(const auxiliary_files_guard &) = delete;
-  auxiliary_files_guard &operator=(const auxiliary_files_guard &) = delete;
-  ~auxiliary_files_guard() {
-    std::remove(release_file.c_str());
-    std::remove(child_log.c_str());
-  }
-};
-
 /* The child's command line: the unit re-runs itself as the foreign reader
  * child, filtered to this very TEST. */
 std::vector<std::string> child_command_line() {
@@ -367,7 +310,7 @@ void check_shrink_deferred(MDBX_env *env, MDBX_dbi dbi, uint64_t grown) {
  * really started, or its output plumbing broke, the state that made the
  * issue's hang undiagnosable. */
 void check_child_result(int child_rc, const std::string &child_log) {
-  const std::string child_out = slurp(child_log.c_str());
+  const std::string child_out = mdbx_tst::child_log_excerpt(child_log.c_str());
   EXPECT_FALSE(child_out.empty()) << "the foreign reader child wrote nothing into " << child_log;
   EXPECT_EQ(0, child_rc) << "foreign reader child must exit cleanly (rc=" << child_rc
                          << ", -2 means killed by the child lifetime budget); its output:\n"
@@ -419,12 +362,16 @@ TEST(shrink_throttle_scope_gh0217, foreign_read_process_skips_shrink) {
    * https://github.com/Mithril-mine/libmdbx-devel/issues/929 printed nothing
    * but this parent's [ RUN ] line). The file is a log, not a database: the
    * hygiene scan does not flag it, the cell-failure artifact collects every
-   * *.log of the tests tree, and the auxiliary guard removes it on the paths
-   * that complete - together with the release-file marker, whose leftovers
-   * would otherwise lie about a live reader. */
-  const std::string child_log = child_log_path();
+   * *.log of the tests tree, and one of the two guards below removes it on
+   * the paths that complete - the other removes the release-file marker,
+   * whose leftovers would otherwise lie about a live reader. */
+  const std::string child_log = mdbx_tst::child_log_path();
   ASSERT_NO_FATAL_FAILURE(create_release_file(release_file));
-  const auxiliary_files_guard auxiliary_guard{release_file, child_log};
+  /* One guard per auxiliary file - the release-file marker, whose leftovers
+   * would lie about a live reader, and the child's captured output (the
+   * tests/support/child-log.h++ bundle). */
+  const mdbx_tst::child_log_guard capture_guard{child_log};
+  const mdbx_tst::child_log_guard release_guard{release_file};
   set_child_mode(true);
 
   /* tool_runner::run() blocks until the child exits, so run it in a background
