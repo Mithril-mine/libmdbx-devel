@@ -122,7 +122,7 @@ internals.h ◄── каждый модуль src/*.c
 |---|---|
 | PNL/DML/TXL | `pnl_merge` (флаг дубликата = сумма−1; мусор при флаге), `pnl_cut` (границы proof by call-sites), `pnl_need/append*` (reserve-first), `dml_*` |
 | DPL/RKL | `txn_dpl_append` (pivot-эвристика 42), `dpl_setlen` (сентинелл, НЕ клампит sorted), `rkl_push/pop/hole` (I1–I5) |
-| Мета/dxb | `meta_snap/meta_update_begin/end` (двухфазный протокол; L6-записи общие для mapping- и alias-ноги, `meta_alias_update_begin/end`), `meta_validate` (14 reject-ветвей), `dxb_sync_locked` (полная карта выходов), `dxb_shrink_*` (two-phase), `meta_rw_alias_*` + `osal_alias_map/unmap/guard_map/place_preheld` (read-write alias, лемма `meta-rw-alias` `libmdbx-invariants.md` §7.2) |
+| Мета/dxb | `meta_snap/meta_update_begin/end` (двухфазный протокол; L6-записи общие для mapping- и alias-ноги, `meta_alias_update_begin/end`), `meta_validate` (14 reject-ветвей), `dxb_sync_locked` (полная карта выходов; обновление `wr.troika` цепочки пишущих txn — лемма `sync-tap-writer-chain` ниже в этом разделе), `dxb_shrink_*` (two-phase), `meta_rw_alias_*` + `osal_alias_map/unmap/guard_map/place_preheld` (read-write alias, лемма `meta-rw-alias` `libmdbx-invariants.md` §7.2) |
 | Страницы/node | `page_new/dirty/touch*/unspill/retire_ex/shadow_*`, `page_check` (полнота и unchecked-список), `iov_*`, `node_add*/del/shrink` |
 | Дерево/dbi/table | `tree_search/rebalance/propagate_key/drop`, `tree_cutoff_*`, `walk_pages/tbl/pgno`, `dbi_open/update/import/rename`, `tbl_*` |
 | Курсоры | `cursor_seek/ops` (таблица исходов R1–R5), `cursor_put(MULTIPLE)/del`, `cursor_distance/distribute`, предикаты `cursor.h` |
@@ -132,6 +132,26 @@ internals.h ◄── каждый модуль src/*.c
 | OSAL | mmap/mresize/sync/fsync/ioring/thread — posix+windows парно |
 | C++ | `slice/buffer` (модальности), `env/txn/cursor` (exception-семантика), inline-API/ODR |
 | Perf | Горячие пути: pnl/dpl/rkl/gc/tree-search/mvcc/iov/comparators — вердикты и рекомендации |
+
+<!-- @anchor: sync-tap-writer-chain -->
+### Лемма `sync-tap-writer-chain`: обновление troika цепочки пишущих транзакций
+
+Под writer-локом — вызывающий держит его: конвейер коммита пишущей
+транзакции; `lck_txn_lock()` в `env_sync()` (`src/env.c`) и в
+`mdbx_env_set_geometry()` (`src/api-env.c`); `dxb_setup()` (`src/dxb.c`)
+идёт в эксклюзивной фазе setup'а — `dxb_sync_locked()` (`src/dxb.c`)
+записывает свежий `meta_tap()` через out-указатель и разносит его по всей
+цепочке пишущих транзакций процесса — basal и её nested (поля
+`parent`/`nested` в `MDBX_txn`, `src/internals.h`; слот `wr.troika`), кроме
+транзакции, чьё `wr.troika` и есть цель записи. Цели вызовов:
+`&env->basal_txn->wr.troika` (`env_sync()` в `src/env.c`,
+`mdbx_env_set_geometry()` в `src/api-env.c`), `&txn->wr.troika`
+(`txn_basal_commit()` в `src/txn-basal.c`, `gc_alloc_ex()` в `src/gc-get.c`,
+`defrag_load_gc()` в `src/defrag.c`), локальная тройка setup'а
+(`dxb_setup()` в `src/dxb.c`). Транспорт записи меты — лемма
+`meta-rw-alias` ([`libmdbx-invariants.md`](libmdbx-invariants.md)), правило
+выборов тройки — `troika-tie-rule` (там же). Комментарий у места записи в
+`src/dxb.c` цитирует имя леммы.
 
 Правило сопровождения: при изменении контракта примитива обновить
 соответствующую строку этой секции и

@@ -546,6 +546,18 @@ cross-file includes (`mdbx.h`, `mdbx.h++`, `mdbx-internals.h`).
   `fork-mutex-child-gh0324` hangs and fails after 15 s, the library is not
   involved — ASan runs use `CC=gcc-13 CXX=g++-13`
   ([issue #702](https://github.com/Mithril-mine/libmdbx-devel/issues/702)).
+  <!-- @anchor: gcc-stringop-overflow-troika-store -->
+- GCC 15's `-Wstringop-overflow` fires on the deliberate whole-`troika_t` store of a `meta_tap()`
+  result through an out-pointer: after inlining the `mdbx_env_close_ex() => env_sync() =>
+  dxb_sync_locked()` chain the size analysis models the destination as its 1-byte first member
+  `fsm` and reports the whole-struct store as an overflow, while every caller passes a full-size
+  object (the build completes, nothing is wrong at runtime). The house cure: land the result in a
+  local `const troika_t` first and copy from it (`dxb_sync_locked()` in `src/dxb.c`). The same
+  pointer-shape stores in `meta_should_retry()` (`src/meta.c`) and in `env_info_snap()` reached by
+  `mdbx_env_info_ex()` (`src/api-env.c`) and by `env_chk()` (`src/chk.c`), and the same whole-object
+  stores in `env_sync()` (`src/env.c`), `meta_wipe_steady()` (`src/meta.c`), `basal_start_locked()`
+  (`src/txn-basal.c`), `mdbx_env_set_geometry()` (`src/api-env.c`) warn nowhere today — do not
+  widen without evidence ([issue #937](https://github.com/Mithril-mine/libmdbx-devel/issues/937)).
 - Units merged into a cluster target carry their per-target settings (compile definitions,
   link options, `if(TARGET ...)` blocks) to the merged target: CMake silently evaluates a
   consumed target's block to false and nothing fails.
