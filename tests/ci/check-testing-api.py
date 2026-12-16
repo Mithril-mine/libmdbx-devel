@@ -3,7 +3,7 @@
 `@anchor:tests-agents-md-testing-api`,
 issue https://github.com/Mithril-mine/libmdbx-devel/issues/519).
 
-Checks four invariants of the staged "no direct inclusion" campaign:
+Checks five invariants of the staged "no direct inclusion" campaign:
 
 (a) every `MDBX_TST_*` mirror macro defined in `tests/api.h` is pinned with
     a `STATIC_ASSERT`/`STATIC_ASSERT_MSG` in `tests/api.c` - a drift of a
@@ -28,7 +28,11 @@ Checks four invariants of the staged "no direct inclusion" campaign:
     ENVIRONMENT set inside either registering function is a violation.
     The record names themselves are not linted: an explicit path is a compile error outside the failure-path
     selftest's translation unit (the token-type constructor,
-    tests/support/log-file.h++), the compiler enforces it.
+    tests/support/log-file.h++), the compiler enforces it;
+(e) the guideline heading the unit-name export check cites stands verbatim
+    as a heading line of tests/AGENTS.md - the citation follows the
+    document, a renamed or reworded section reddens the lint
+    (check_cited_guideline_heading()).
 
 Usage: check-testing-api.py [repo-root]  (defaults to the repo of this file)
 Exit codes: 0 = clean, 1 = violations found (printed to stdout).
@@ -294,12 +298,20 @@ def _sets_environment_without_append(call):
     return "APPEND" not in tokens[:environment_at]
 
 
+# The guideline heading the unit-name export check cites: one constant - the
+# citation of check_unit_name_export() and the guard below both read it, so a
+# rename of the section reddens the lint instead of drifting the citation
+# away from the words the document carries.
+_GUIDELINE_HEADING = ('Per-operation logging goes to a file, never to the '
+                      'captured stdout — MANDATORY')
+
+
 def check_unit_name_export(root=None):
     """The MDBX_TST_UNIT_NAME export is load-bearing: the record owners
-    derive the record name from it (tests/AGENTS.md, "Per-operation
-    logging goes to a file", the APPEND-only contract of the registration
-    chain), so a dropped APPEND silently reverts every unit to the
-    executable-name fallback. Three invariants:
+    derive the record name from it (tests/AGENTS.md, "Per-operation logging
+    goes to a file, never to the captured stdout — MANDATORY"), so a dropped
+    APPEND silently reverts every unit to the executable-name fallback.
+    Three invariants:
     (i) the add_gtest() and add_gtest_unit() bodies of cmake/testing.cmake
     each carry the export literal (a normalized-whitespace textual
     assertion over the comment-stripped file - a commented-out append is
@@ -363,8 +375,7 @@ def check_unit_name_export(root=None):
         with open(path, encoding="utf-8") as f:
             text = f.read()
         text = re.sub(r'#[^\n]*', '', text)
-        cite = ('(tests/AGENTS.md, "Per-operation logging goes to a file", '
-                'the APPEND-only chain)')
+        cite = '(tests/AGENTS.md, "{}")'.format(_GUIDELINE_HEADING)
         for call in _cmake_call_bodies(text, "set_tests_properties"):
             if _sets_environment_without_append(call):
                 problems.append("{}: set_tests_properties() sets ENVIRONMENT without APPEND - "
@@ -381,6 +392,45 @@ def check_unit_name_export(root=None):
     return problems
 
 
+def _document_headings(document):
+    """The ATX heading texts of a markdown document: `#`-lines at the column
+    0 outside the fenced code blocks (``` or ~~~; the closing fence is the
+    same character and no shorter than the opening one), a whitespace-
+    preceded closing-hash run stripped. A `#`-line inside a fence is code,
+    not a heading - a future occurrence of a cited heading there must not
+    mask the rename of the real section. The single-line `<!-- ... -->`
+    comments this document uses start with `<!--`, never with `#`, and need
+    no handling of their own."""
+    headings, fence = set(), None
+    for line in document.splitlines():
+        opening = re.match(r'^(`{3,}|~{3,})', line)
+        if opening:
+            marker = opening.group(1)
+            if fence is None:
+                fence = marker
+            elif marker[0] == fence[0] and len(marker) >= len(fence):
+                fence = None
+        elif fence is None:
+            m = re.match(r'^#+\s+(.+?)\s*$', line)
+            if m:
+                headings.add(re.sub(r'\s+#+\s*$', '', m.group(1)))
+    return headings
+
+
+def check_cited_guideline_heading(root=None):
+    """The guard of the citation itself: the heading check_unit_name_export()
+    cites (_GUIDELINE_HEADING) must stand verbatim as a heading line of
+    tests/AGENTS.md - a renamed or reworded section would otherwise leave
+    the citation pointing at words the document does not carry, silently."""
+    root = root or ROOT
+    with open(os.path.join(root, "tests", "AGENTS.md"), encoding="utf-8") as f:
+        document = f.read()
+    if _GUIDELINE_HEADING not in _document_headings(document):
+        return ['the cited guideline heading is not found verbatim in tests/AGENTS.md: "{}"'
+                .format(_GUIDELINE_HEADING)]
+    return []
+
+
 def main(argv):
     global ROOT
     if len(argv) > 1:
@@ -393,6 +443,7 @@ def main(argv):
     problems += index[2]
     problems += check_merged_suites(index)
     problems += check_unit_name_export()
+    problems += check_cited_guideline_heading()
     if problems:
         print("testing-API regulation violations "
               "(tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519):")

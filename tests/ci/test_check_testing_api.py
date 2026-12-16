@@ -1,6 +1,7 @@
 """Tests of the unit-name export check (check_unit_name_export() of
 tests/ci/check-testing-api.py - tests/AGENTS.md, "Per-operation logging
-goes to a file"): the MDBX_TST_UNIT_NAME export is load-bearing, so both
+goes to a file, never to the captured stdout — MANDATORY"): the
+MDBX_TST_UNIT_NAME export is load-bearing, so both
 registering functions of cmake/testing.cmake must carry the APPEND literal
 of the export and no caller in tests/**/CMakeLists.txt may set the
 ENVIRONMENT property without the APPEND keyword - a replacement silently
@@ -21,6 +22,8 @@ test_merged_keyword_ends_the_sources_list,
 test_keyword_ends_the_source_list, test_quoted_source_is_registered,
 test_unit_name_export_is_pinned, test_unit_name_export_mutations_are_flagged,
 test_unit_name_export_body_set_is_flagged,
+test_cited_guideline_heading_is_guarded,
+test_cited_heading_inside_a_fence_is_not_matched,
 test_header_enumerates_every_case.
 Run: python3 -m pytest tests/ci/test_check_testing_api.py -q"""
 
@@ -230,6 +233,53 @@ def test_unit_name_export_mutations_are_flagged():
         with open(os.path.join(root, "tests", "CMakeLists.txt"), "w") as f:
             f.write('set_property(TEST x APPEND PROPERTY ENVIRONMENT "A=1")\n')
         assert cta.check_unit_name_export(root) == []
+
+
+def test_cited_guideline_heading_is_guarded():
+    # the citation guard: the heading check_unit_name_export() cites stands
+    # verbatim as a heading line of the real tests/AGENTS.md, and a renamed
+    # section reddens the guard on a temporary copy of the document - the
+    # same mechanism as the registration tests above, a synthetic root
+    repo_root = os.path.dirname(os.path.dirname(_here))
+    assert cta.check_cited_guideline_heading(repo_root) == []
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, "tests"))
+        with open(os.path.join(repo_root, "tests", "AGENTS.md"), encoding="utf-8") as f:
+            agents = f.read()
+        drifted = agents.replace(cta._GUIDELINE_HEADING,
+                                 "Per-operation logging goes to a file")
+        assert drifted != agents and cta._GUIDELINE_HEADING not in drifted
+        with open(os.path.join(root, "tests", "AGENTS.md"), "w", encoding="utf-8") as f:
+            f.write(drifted)
+        problems = cta.check_cited_guideline_heading(root)
+        assert len(problems) == 1
+        assert "the cited guideline heading is not found verbatim" in problems[0]
+
+
+def test_cited_heading_inside_a_fence_is_not_matched():
+    # a `#`-line inside a fenced block is code, not a heading: quoting the
+    # old heading in a fence must not mask the rename of the real section -
+    # the guard still reddens on the drifted document
+    repo_root = os.path.dirname(os.path.dirname(_here))
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, "tests"))
+        with open(os.path.join(repo_root, "tests", "AGENTS.md"), encoding="utf-8") as f:
+            agents = f.read()
+        drifted = agents.replace(cta._GUIDELINE_HEADING,
+                                 "Per-operation logging goes to a file")
+        assert drifted != agents and cta._GUIDELINE_HEADING not in drifted
+        drifted = drifted.replace(
+            "### Per-operation logging goes to a file\n",
+            "### Per-operation logging goes to a file\n"
+            "```sh\n"
+            "# " + cta._GUIDELINE_HEADING + "\n"
+            "```\n")
+        assert drifted.count("```") == 2
+        with open(os.path.join(root, "tests", "AGENTS.md"), "w", encoding="utf-8") as f:
+            f.write(drifted)
+        problems = cta.check_cited_guideline_heading(root)
+        assert len(problems) == 1
+        assert "the cited guideline heading is not found verbatim" in problems[0]
 
 
 def test_header_enumerates_every_case():
