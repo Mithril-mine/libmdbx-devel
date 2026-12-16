@@ -251,8 +251,10 @@ If the project's language isn't listed, ask the user: **"What command runs your 
 |---|---|
 | **Test commands** | `ctest` · `make test` · `./build/tests` |
 | **Build/typecheck** | `cmake --build . && cmake --build . -- check` |
-| **Formatter** | `clang-format -i **/*.cpp **/*.h` |
+| **Formatter** | `make reformat` / `tests/ci/check-clang-format.sh` |
 | **Project detection** | `CMakeLists.txt` · `Makefile` · `.cpp`/`.c` files |
+
+`make reformat` (GNUmakefile) pipes the tracked C/C++ sources through `xargs -r clang-format -i --style=file`, preferring `clang-format-19` and falling back to the `clang-format` on PATH; `tests/ci/check-clang-format.sh` checks the tracked files against `.clang-format`.
 
 **Idiomatic style (modern C++):**
 - RAII: resource acquisition = initialization; destructors release resources

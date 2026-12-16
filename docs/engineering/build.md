@@ -541,3 +541,15 @@ cross-file includes (`mdbx.h`, `mdbx.h++`, `mdbx-internals.h`).
 - `make dist` requires git tags present and a clean-enough tree for `@dist-checked.tag`;
   amending `DIST_SRC`/`DIST_EXTRA` or moving a file in/out of `dist-cutoff` regions changes
   the shipped artifact set.
+- GCC 11's ASan runtime deadlocks a child forked while another thread
+  allocates (the default gcc of Ubuntu 22.04): the fork-loop unit
+  `fork-mutex-child-gh0324` hangs and fails after 15 s, the library is not
+  involved — ASan runs use `CC=gcc-13 CXX=g++-13`
+  ([issue #702](https://github.com/Mithril-mine/libmdbx-devel/issues/702)).
+- Units merged into a cluster target carry their per-target settings (compile definitions,
+  link options, `if(TARGET ...)` blocks) to the merged target: CMake silently evaluates a
+  consumed target's block to false and nothing fails.
+- The house `STATIC_ASSERT` expands to a statement valid only in C: a header
+  that C++ translation units include carries no file-scope `STATIC_ASSERT` —
+  it broke the build that way
+  ([PR #675](https://github.com/Mithril-mine/libmdbx-devel/pull/675)).

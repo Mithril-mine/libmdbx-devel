@@ -43,7 +43,11 @@
   Apple M4 without the fix, and the issue was closed on that evidence, not on a CI run.
   A green arm64 cell is therefore no evidence of the memory order. What a test of the
   order is worth, and where its red proof comes from:
-  [tests/AGENTS.md](../../tests/AGENTS.md) section 7.
+  [tests/AGENTS.md](../../tests/AGENTS.md) section 7. Open question (escalated to the
+  owner, [PR #906](https://github.com/Mithril-mine/libmdbx-devel/pull/906)): the CI log
+  of job 151545457841 on `windows-11-vs2026-arm` names a native ARM64 image,
+  contradicting the emulation statement — until resolved that leg is not evidence of
+  either memory model.
 - **Two-tier change addressing** — `tests/ci/select-cells.py`: a diff touching any
   `common_prefixes` entry selects the change-addressed gate
   (`push-quick` ∪ `win-gate`, covering the full Windows axis matrix), otherwise
@@ -113,7 +117,13 @@ and upload via `codecov/codecov-action` with the per-cell flag and the
 `CODECOV_TOKEN` repository secret. codecov.io rejects tokenless reports for
 the protected branches (HTTP 400), and the uploads run with
 `fail_ci_if_error: true` — a missing/invalid token fails the job visibly
-instead of a silently-green run without data.
+instead of a silently-green run without data. The canonical merge of per-exe
+reports is the union export (`llvm-cov export <first> -object <second> ...`,
+one JSON data entry): exporting each executable separately against the merged
+profile reports the same global counters for shared engine functions, and
+merging such exports by summation multiplies the shared-TU counts
+([issue #661](https://github.com/Mithril-mine/libmdbx-devel/issues/661),
+[PR #686](https://github.com/Mithril-mine/libmdbx-devel/pull/686)).
 
 **The uploads are opt-in** (the codecov.io upload quota is limited): only the
 scheduled runs — the weekly `ci-dispatch` coverage export and the daily

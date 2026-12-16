@@ -182,6 +182,10 @@ forbidden in the test suite.
 - Litmus: a test registered in this suite must fail when the exercised
   library code is changed or broken. If no change to the library can make
   your test fail, it is not a test of the library.
+- **A test that exercises a loop drives it to the second round**: the first
+  form can pass with the retry loop never taken (the first read of the lock
+  word returned the healed value and the CAS succeeded), so the state is
+  driven so the loop under test is actually entered.
 
 <!-- @anchor: tests-agents-md-hygiene -->
 ## 4. Test hygiene & cleanup — MANDATORY
@@ -217,6 +221,14 @@ leave nothing behind on success either. This is enforced, not encouraged.
   `hygiene-scan` ctest test (`ctest -L hygiene`) — invoke it **after**
   the whole corpus, never in parallel with the tests. If it goes red, the
   culprit test is missing its guard or its cleanup arguments.
+- **`tests/stochastic.sh` wipes `/dev/shm/mdbx-test.[0-9]*` on start** — a
+  foreign concurrent run loses its directory; a parallel run takes its own
+  `--dir`. In a build with `MDBX_DEBUG=0` the log level is clamped from above at NOTICE
+  (VERBOSE/DEBUG/TRACE unreachable, `src/logging_and_debug.c`), so a
+  diagnostic that must survive runs through `ERROR` lines — and the
+  buffered NOTICE tail of the unit's log file is lost on a hard abort
+  (`tests/support/engine-log-file.h++`). `--prng-seed` accepts values up
+  to 2147483647.
 
 ### Per-operation logging goes to a file, never to the captured stdout — MANDATORY
 
@@ -450,7 +462,24 @@ cell's.
   arm64 cell proves that it runs there, and it is the net that catches the
   defect on a real arm64 host. The evidence in the pull request is the
   reporter's data — the hardware and the count of red runs without the fix
-  (see `issue_gh0710.c++`).
+  (see `issue_gh0710.c++`). The windows-11-vs2026-arm leg is an open
+  question: its CI log (job 151545457841) names a native ARM64 image, which
+  contradicts the "emulated on x86_64" statement — escalated to the owner in
+  [PR #906](https://github.com/Mithril-mine/libmdbx-devel/pull/906), the leg
+  is not evidence of either model until resolved.
+- **A unit commits in the durable mode unless it asks for another** — both
+  APIs default to it (`MDBX_SYNC_DURABLE` = 0,
+  `durability::robust_synchronous`), and a durable commit is a
+  `FlushFileBuffers` on Windows: 312–389 ms on the win-msvc cells and
+  67–79 ms on win-mscl against 0–1 ms on Linux (timing probe runs of
+  [PR #812](https://github.com/Mithril-mine/libmdbx-devel/pull/812)). A unit
+  that commits per operation names the mode it needs or scales its budget
+  for the platform.
+- **A key held as `const char *` is never compared with `==`/`!=` against
+  another `const char *`** — that compares pointers. GCC and Clang merge
+  equal string literals, so the case runs as written on Linux and macOS,
+  while the debug cells of MSVC keep the literals apart and the case
+  misfires there; compare by content.
 
 <!-- @anchor: tests-agents-md-testing-api -->
 ## 8. The testing API (`tests/api.{h,c}`)
@@ -655,6 +684,37 @@ skipped the unit is not evidence. Registered does not mean executed.
   never substituted. The label tree is the comment block in
   `tests/CMakeLists.txt` and the source of truth: a new area gets its
   `ut.<area>` label there and in §1 in the same commit.
+- **The red proof belongs to the unit as it is committed**, not to an
+  earlier form of it: after any edit of the unit or its data the final form
+  runs once on the unfixed code — a case whose first element equals the old
+  value leaves the unfixed engine the same table and goes green there. The
+  recipe without a local build: the CI cells of the branch's head.
+- **Scenarios of one TEST that prove different paths of one defect do not
+  share an environment** when the unfixed code commits the damage: one
+  helper per scenario with its own guarded environment, or the red proof
+  shows one path instead of two
+  ([PR #736](https://github.com/Mithril-mine/libmdbx-devel/pull/736), closed without merge).
+- **An oracle derived from the rule of the implementation proves the
+  implementation only**: for a contract of the form "action X equals the
+  call Y" the oracle is a differential twin — a sibling implementation whose
+  equivalence with the code under test is not the rule being fixed. A state
+  matrix that was green on a regression had already passed three
+  cross-reviews ([PR #736](https://github.com/Mithril-mine/libmdbx-devel/pull/736), closed without merge).
+- **A case that pins an insert-position defect meets the LAST key of the
+  table**, or the last key of a leaf that has a leaf to its right: a
+  middle-key case lands in the right order on the unfixed code and proves
+  nothing about the fix.
+- **A red proof of a checking-class defect needs a tree with checking
+  on**: the assert-like `cASSERT1/2` families are compiled out whenever
+  `MDBX_CHECKING < 2` (`CHECKS1_ENABLED()` is a constant 0 in
+  `src/logging_and_debug.h`) — the CMake default is `MDBX_CHECKING=2` for
+  the Debug configuration and `0` for every other, so a Release or
+  RelWithDebInfo tree without the option carries none of them — with
+  `MDBX_CHECKING=0` the `CHECKS0/1/2_ENABLED()` gates are constant 0
+  (`src/logging_and_debug.h`). A checking-class red proof runs in the
+  Debug configuration or in
+  a tree built with `-DMDBX_CHECKING=2` (the `MDBX_DBG_ASSERT` runtime
+  flag then defaults on, `src/global.c`).
 
 <!-- @anchor: tests-agents-md-determinism -->
 ## 10. Determinism, ordering and signal robustness
@@ -689,6 +749,19 @@ skipped the unit is not evidence. Registered does not mean executed.
   slow-but-correct run turns into a false failure.
 - **The soft runtime limit is a skip, not a kill** — the runtime-limit
   preamble of "Test timeouts" above.
+- **A forked child of a multithreaded parent may die by SIGKILL that
+  nothing in libmdbx or the unit sends** (seen on the macos cells; the same
+  cell passed on the rerun): the fork-loop units retry such a child three
+  times, and a unit's own watchdog kill is reported as a hang, never
+  retried.
+- **A synchronization primitive added to a test is checked on its unwind
+  paths as well as its happy path**: a start-together gate turned a
+  throwing thread creation into a hang of the whole test.
+- **A test that emulates a crash does not pass through the library's close
+  path after planting shared state**: `mdbx_env_close()` runs
+  `rthc_drown()` → `lck_destroy()` and zeroes exactly the planted words —
+  and it re-reads the planted state if the plant is not self-evident
+  ([PR #675](https://github.com/Mithril-mine/libmdbx-devel/pull/675)).
 
 <!-- @anchor: tests-agents-md-word-width -->
 ## 11. Word width, alignment and crafted fixtures
@@ -719,6 +792,24 @@ skipped the unit is not evidence. Registered does not mean executed.
   caller owns the key/value buffers for the whole call and passes them by
   reference (observed as a dangling-key read in the crafted-meta tests,
   issue [#378](https://github.com/Mithril-mine/libmdbx/issues/378)).
+- **Records loaded with MDBX_APPEND or MDBX_APPENDDUP must ascend as byte
+  strings**: the library does not sort an append into place — it compares
+  with the last key only and refuses a disordering insert with
+  `MDBX_EKEYMISMATCH`, so a `v%u`
+  series breaks at `v10` < `v9` — use leading zeroes (`v%03u`) or ordinary
+  MDBX_UPSERT. An ASSERT inside a void helper returns from the helper only,
+  so the test goes on with a partial table and the cascading
+  NOTFOUND/ENODATA failures look like engine defects
+  ([PR #736](https://github.com/Mithril-mine/libmdbx-devel/pull/736), closed without merge).
+- **A test that emulates a torn meta read plants the window with a writer
+  whose value changes at every commit**: repeating the put of an unchanged
+  k/v pair does not reopen the window — the real-hardware validation on
+  Apple M4 caught the first form of the writer
+  ([issue #710](https://github.com/Mithril-mine/libmdbx-devel/issues/710),
+  [comment 7466053608](https://github.com/Mithril-mine/libmdbx-devel/issues/710#issuecomment-7466053608)),
+  and the changing-value writer is the form adopted with its red/green
+  numbers (red 4 of 5 runs without the fix, green 8 of 8 with it;
+  [comment 7466354743](https://github.com/Mithril-mine/libmdbx-devel/issues/710#issuecomment-7466354743)).
 - **The baseline is real**: the corpus snapshots a genuinely committed meta
   page of a freshly created database as its positive control, so a
   silently broken crafting path fails the control case first.
@@ -752,6 +843,20 @@ the C API does.
 - **The coverage consequence is stated**: where the unit used to run (the
   old-standard cells) it now skips (§9) — say it in the PR body, or keep a
   plain-C twin.
+- **A unit converted to the C++ API registers inside the MDBX_BUILD_CXX
+  gate of tests/CMakeLists.txt**: everything registered above the gate is
+  built and linked by the cells built without the C++ API — the Linux
+  cxx-off cells and the Windows mscrt-off cells (`MDBX_WITHOUT_MSVC_CRT`
+  forces `MDBX_BUILD_CXX` off) — and fails there with undefined references
+  to `mdbx::env_managed::...`
+  ([PR #821](https://github.com/Mithril-mine/libmdbx-devel/pull/821)).
+- **Managed C++ objects are declared in their destruction order**: the
+  `mdbx::env_managed` after the `txn_managed` bound to it — on a fatal
+  ASSERT the destructors run in reverse declaration order, the env is
+  closed under the live write transaction and the pending transaction
+  destructor aborts a freed handle; the order of declarations is part of
+  the test's correctness. A helper must not re-open an environment of its
+  own behind the guard.
 
 ## 13. Documentation map (testing)
 
@@ -938,3 +1043,13 @@ it is extended and refactored as part of that work, not postponed.
   CMake helper) already provides, or a change leaves an obviously
   reusable piece duplicated in place, the review flags it and the work is
   not done.
+- **A new `tests/support/*.h++` leaf compiles standalone**: the shared test
+  PCH masks an unlisted include, and the leaf included first by another TU
+  breaks the build ([PR #912](https://github.com/Mithril-mine/libmdbx-devel/pull/912)).
+- **The test PCH anchored at the repository root does not inherit the `-D`
+  of the tests directory**: Clang repeats the command-line `-D` on top of
+  the PCH — a definition that matters for the PCH's own headers is given
+  to the PCH anchor as well (`cmake/testing.cmake`).
+- **Un-hiding a function removes its `static`**: `MDBX_INTERNAL` is empty
+  outside the alloy build, so a function that leaves TU-local visibility
+  drops `static` from the definition — nothing in the tree gates it today.
