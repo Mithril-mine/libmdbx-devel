@@ -208,6 +208,21 @@ MDBX_INTERNAL void lck_closefile_restoring_sibling(MDBX_env *key_holder, mdbx_fi
 ///   the locks belong to the descriptor or the handle.
 MDBX_INTERNAL bool lck_classic_locks(void);
 
+/// \brief Whether the classic (per-process) locks are in force in this
+///   process, read WITHOUT making the one-shot choice: the plain read of the
+///   chosen kind - false under the per-descriptor (OFD) locks and on Windows,
+///   and false while the choice is not made yet in the builds with them; in
+///   the build without the per-descriptor locks the classic kind is the only
+///   one and the answer is true from the start. For the gates that only skip
+///   work the kind keys (the dxb neighbor search of rthc_drown(), the
+///   preopen's identity formation): before the choice no lck_op() of the
+///   process has run, so the process holds no classic locks on any file -
+///   the siblings' classic locks are the process's own - and there is
+///   nothing for a close to drop or for the gated work to do; the sites that
+///   need the choice made use lck_classic_locks() instead.
+/// \return False when the classic kind is not in force (nothing to restore).
+MDBX_INTERNAL bool lck_classic_chosen(void);
+
 /*> dist-cutoff-begin */
 /// \brief Arms the tests' one-shot delay of the fcntl op-codes choice
 ///   (src/lck-posix.c, the OFD builds alone): the next entrant into the

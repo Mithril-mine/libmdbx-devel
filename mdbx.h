@@ -2852,11 +2852,11 @@ typedef enum MDBX_env_delete_mode {
  * while one is open. With the \ref MDBX_ENV_WAIT_FOR_UNUSED mode it waits
  * until another thread closes it, except where the file locks are per-process
  * (for instance with \ref MDBX_DBG_LEGACY_MULTIOPEN), where it answers
- * \ref MDBX_BUSY at once. The refusal keys on the lock file's identity, so an
- * environment that runs without-lck (its lock file could not be opened) is not
- * seen this way: under the per-process locks the deletion of its database is
- * not refused. Under the per-process locks a failed query of the identity
- * fails the deletion with the query's error: nothing is removed.
+ * \ref MDBX_BUSY at once. Under the per-process locks the refusal keys on the
+ * identity of the lock file and of the data file, so an environment that runs
+ * without-lck (its lock file could not be opened) is seen by the data file's
+ * one. Under the per-process locks a failed query of either identity fails
+ * the deletion with the query's error: nothing is removed.
  *
  * \returns A non-zero error value on failure and 0 on success,
  *          some possible errors are:

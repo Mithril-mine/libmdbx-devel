@@ -143,61 +143,83 @@ static __always_inline int op_getlk(void) {
 /* Whether the process runs on the classic (per-process) fcntl-locks, for which
  * a close of any descriptor of a file drops all the locks the process holds on
  * it: the kind is derived from the word's setlk code, which the choice at
- * runtime by choice_fcntl() below has put there. The relaxed load is enough at
- * the two call sites that follow choice_fcntl_once() in their own thread
- * (lck_classic_locks() and lck_sibling_restore()), whose acquire load has
- * already ordered the chosen word for it; the third, lck_destroy(), runs only
- * after a seize of this process made the choice, like the other users of the
- * op-codes (see choice_fcntl_once() below) - its inline restore site is
- * reached only with the drown skipped (an inprocess_neighbor is set), and
- * there the sufficiency of the relaxed load rests on the acquire observation
- * of the chosen word made at the open by this thread, or by the thread that
- * opened the environment handed over as the neighbor, plus the coherence of
- * the reads of one word, the rest being the same for acquire and relaxed and
- * equal to the base's behavior - unless the process has no
- * seize-made choice at all: an open that fails between its rthc_register()
- * and the choice - the neighbor refusal of lck_setup(), a failed lck-file
- * open, the WSL1 refusal at the head of lck_seize() before its
- * choice_fcntl_once() - reaches lck_destroy() with the word still zero,
- * where op_setlk() reads 0 and the kernel takes cmd 0 for F_DUPFD with
- * the flock pointer as its argument: an EINVAL in the usual case, the
- * pointer out of the descriptor range, or a success in the rare one, the
- * pointer inside it (below) - logged nowhere either way (the drown only
- * VERBOSEs its outcome), and classic_locks_p() reads false skipping the
- * inline restore - that environment took no file locks of its own, the
- * seize having refused before any locking, so there is nothing of its own
- * to restore; the sibling restore, when it runs, makes the choice for its
- * own check. The success puts such a call through as well, and the drown
- * branch it enters is empty for the unmapped lck: `env->lck_mmap.lck` is
- * null for an environment that never seized, and `me_sysv_ipc.semid` is
- * -1 from the memset in mdbx_env_create(). The concurrent OFD-to-classic
- * downgrade (the CAS of `@anchor:lck-op-ofd-downgrade`) adds one more
- * staleness direction for this relaxed read: a stale view can only be a
+ * runtime by choice_fcntl() below has put there. The relaxed load is enough:
+ * the concurrent OFD-to-classic downgrade (the CAS of
+ * `@anchor:lck-op-ofd-downgrade`) can only turn a stale view into a
  * pre-downgrade one - "not classic" against a word already classic, never
- * the reverse - and the consumers fall into two groups. A stale "not
- * classic" at lck_classic_locks() has one pair of callers, the two refusal
- * gates of mdbx_env_delete() (src/api-env.c): the stale first gate skips
- * the pathname-keyed lookup, and the second gate takes it over - it runs
- * exactly when that identity is still unset and re-reads the word after
- * the lck-file's open - so the deletion is refused all the same wherever
- * the lck-file exists; the whole-file lock is no guard under the classic
- * kind, the per-process locks never conflicting within a process. Two
- * consumers return without lck_op(): the early `return MDBX_SUCCESS` of
- * lck_sibling_restore() (`@anchor:lck-choice-entry-lck-sibling-restore`)
- * and the skipped inline dxb restore of lck_destroy() - their safety in
- * that window rests on the timing argument alone, and a timing argument it
- * is, not a happens-before relation (an acquire load would not establish
- * it): a classic-coded lock exists only once an lck_op() that has read the
- * word after that CAS - the downgrader's own retry or any later caller -
- * has completed its placing syscall, and a read that still answers "not
- * classic" past the CAS is one issued within the CAS's propagation delay,
- * the window its flight over the coherent memory takes and the placing
- * syscall outlasts; both consumers read the word sequenced after their own
- * close(), so a skipped restore that was needed would take the placing
- * syscall to complete inside that propagation delay - the two windows do
- * not overlap on coherent memory. The corners this timing does not bound
- * are not proven away here: they stay with the owner, the open questions
- * of the PR body. */
+ * the reverse - and every consumer either follows an acquire observation of
+ * the chosen word in its own thread, or needs no ordering for its answer.
+ * The consumers, each with its sufficiency:
+ *  - the op-code accessors (op_setlk(), op_setlkw(), op_getlk()) read the
+ *    word acquire-loaded at every lck_op() entry, and their callers reach
+ *    them after choice_fcntl_once() made the word non-zero (osal_lockfile(),
+ *    lck_seize(), the choice entries below), so a non-zero read is ordered
+ *    and a zero word is the unchosen base the sites already handle;
+ *  - lck_classic_locks() (`@anchor:lck-choice-entry-lck-classic-locks`)
+ *    makes the choice and acquire-loads before its read; its callers are the
+ *    three refusal gates of mdbx_env_deleteW() (src/api-env.c) - the
+ *    lck-identity stat gate, the window's re-check after the lck-file's
+ *    open, and the dxb gate
+ *    (`@anchor:env-delete-dxb-classic-sibling-refusal`) - each reading the
+ *    kind fresh at its own point of decision, no cached value in between: a
+ *    stale "not classic" at the first gate skips the pathname-keyed lookup
+ *    and leaves the lck identity unformed, and the second gate runs exactly
+ *    when that identity is still unset, re-reading the word after the
+ *    lck-file's open - so the deletion is refused all the same wherever the
+ *    lck-file exists (the whole-file lock is no guard under the classic
+ *    kind, the per-process locks never conflicting within a process), and
+ *    the dxb gate re-reads before its own search;
+ *  - lck_sibling_restore()
+ *    (`@anchor:lck-choice-entry-lck-sibling-restore`) makes the choice
+ *    before its read and returns early on "not classic" - under the
+ *    per-descriptor locks a close drops nothing of the sibling's locks;
+ *  - lck_classic_chosen() reads the same word with no choice made (the why
+ *    is stated at its definition), and its callers are exactly the two
+ *    dxb-search gates of rthc_drown() (src/rthc.c,
+ *    `@anchor:rthc-drown-lckless-neighbor-fallback` and
+ *    `@anchor:rthc-drown-lckless-dxb-neighbor`): each pairs the kind with
+ *    the environment's own dxb identity being set, the search handing the
+ *    found neighbor to the restore loop of lck_destroy(), which re-reads
+ *    the kind under the same drown - a stale "not classic" at a gate leaves
+ *    the search unrun in the same two windows the bullets above and below
+ *    name, where the process holds no classic locks of its own and the
+ *    close drops nothing;
+ *  - lck_destroy(): its own-locks drown ops go through the acquire
+ *    accessors and run only after a seize of this process made the choice -
+ *    unless the process has no seize-made choice at all: an open that fails
+ *    between its rthc_register() and the choice - the neighbor refusal of
+ *    lck_setup(), a failed lck-file open, the WSL1 refusal at the head of
+ *    lck_seize() before its choice_fcntl_once() - reaches lck_destroy()
+ *    with the word still zero, where op_setlk() reads 0 and the kernel
+ *    takes cmd 0 for F_DUPFD with the flock pointer as its argument: an
+ *    EINVAL in the usual case, the pointer out of the descriptor range, or
+ *    a success in the rare one, the pointer inside it - logged nowhere
+ *    either way (the drown only VERBOSEs its outcome), and
+ *    classic_locks_p() reads false skipping the restore - that environment
+ *    took no file locks of its own, the seize having refused before any
+ *    locking, so there is nothing of its own to restore; the same zero word
+ *    gates the dxb restore loop, which the failed-open cleanup reaches from
+ *    a process with no seize-made choice as well: no lck_op() of the
+ *    process has run before the choice, so the process holds no classic
+ *    locks on any file - the siblings' classic locks being this process's
+ *    own - and the close dropped nothing;
+ *  - two consumers return without lck_op(): the early `return
+ *    MDBX_SUCCESS` of lck_sibling_restore() and the skipped inline dxb
+ *    restore of lck_destroy() - their safety in that window rests on the
+ *    timing argument alone, and a timing argument it is, not a
+ *    happens-before relation (an acquire load would not establish it): a
+ *    classic-coded lock exists only once an lck_op() that has read the
+ *    word after that CAS - the downgrader's own retry or any later caller -
+ *    has completed its placing syscall, and a read that still answers "not
+ *    classic" past the CAS is one issued within the CAS's propagation delay,
+ *    the window its flight over the coherent memory takes and the placing
+ *    syscall outlasts; both consumers read the word sequenced after their
+ *    own close(), so a skipped restore that was needed would take the
+ *    placing syscall to complete inside that propagation delay - the two
+ *    windows do not overlap on coherent memory. A stale "not classic" at
+ *    lck_classic_locks() is bounded by the gates' re-reads above, not by
+ *    timing. The corners this timing does not bound are not proven away
+ *    here. */
 #define classic_locks_p()                                                                                              \
   (fcntl_ops_code(atomic_load32(&fcntl_ops_word, mo_Relaxed), fcntl_ops_setlk_shift) == MDBX_F_SETLK)
 
@@ -383,6 +405,21 @@ bool lck_classic_locks(void) {
    * seized yet. */
   /* @anchor: lck-choice-entry-lck-classic-locks */
   choice_fcntl_once();
+  return classic_locks_p();
+}
+
+bool lck_classic_chosen(void) {
+  /* No choice_fcntl_once() here, unlike lck_classic_locks() above: the
+   * callers only skip work the kind keys (the two dxb neighbor searches of
+   * the drown, src/rthc.c), and making the choice at such a gate
+   * would publish a word the failed-open cleanup paths expect to find zero
+   * (see choice_fcntl_once() above for what the unchosen base does). Before
+   * the choice no lck_op() of the process has run, so the process holds no
+   * classic locks on any file - the siblings' classic locks are this
+   * process's own - and there is nothing for the gated work to do. In the
+   * build without the per-descriptor locks classic_locks_p() reads true
+   * before the choice as well: the classic kind is the only one there, and
+   * the gated work is right to run. */
   return classic_locks_p();
 }
 
@@ -817,6 +854,45 @@ __cold int lck_sibling_restore(MDBX_env *const sibling) {
   return rc;
 }
 
+/* The form of the classic data-file locks a neighbor holds: the whole file
+ * for a lck-less one (`lck == lckless_stub()`, the same marker txn-ro.c
+ * asserts) or an exclusive one, the byte of the process for a cooperative
+ * one - read-write or read-only alike, for the downgrade of any
+ * non-exclusive open (src/env.c, lck_downgrade()) unlocks the extent around
+ * the byte and leaves the byte itself taken, of the type of the whole-file
+ * lock the seize placed (`F_RDLCK` for a read-only one, src/lck-posix.c).
+ * The read pass takes the read forms, the write pass the write ones
+ * (lck_destroy() below): a whole-file R taken over a write byte would turn
+ * the byte to the shared type, so no read form may come after a write byte;
+ * within the read pass the whole-file and the byte forms are of one shared
+ * type and re-take in any order.
+ *
+ * The take is non-blocking (the `op_setlk()` idiom of the file, never the
+ * raw F_SETLK/F_SETLKW macros, which may not be the remapped 64-bit variant
+ * on some targets): lck_destroy() runs under the rthc_lock() of the drown
+ * that led to it, and a blocking take waiting there would wedge every open
+ * and close of the process - a contender that took a conflicting form in
+ * the window between the close and the restore would hold the whole process
+ * hostage (the one wait kept under rthc_lock() is lck_sibling_restore()'s
+ * take of the operational byte by the blocking op_setlkw(), by the design
+ * of https://github.com/Mithril-mine/libmdbx-devel/pull/865 - its contender
+ * holds the byte form only for the short stretch of its own seize, while a
+ * contender on the dxb may be a lck-less or an exclusive environment that
+ * holds its form for its entire lifetime; see also lck_seize()'s
+ * `@anchor:lck-seize-dxb-collision-deadline`). A
+ * contention - the lock is held by another process, the EACCES/EAGAIN class
+ * as lck_op() reports it - is a FAILED restore of that neighbor: the caller
+ * logs it, flags the neighbor ENV_FATAL_ERROR and goes on with the others,
+ * so the neighbor is marked, not left silently bare. */
+__cold static int lck_dxb_form_take(MDBX_env *const neighbor, const bool read_pass) {
+  const bool whole_file = (neighbor->flags & MDBX_EXCLUSIVE) || neighbor->lck == lckless_stub(neighbor);
+  const bool rdonly = (neighbor->flags & MDBX_RDONLY) != 0;
+  if (read_pass != rdonly)
+    return MDBX_SUCCESS /* the read pass takes the read forms, the write pass - the write forms */;
+  return lck_op(neighbor->lazy_fd, op_setlk(), rdonly ? F_RDLCK : F_WRLCK, whole_file ? 0 : neighbor->pid,
+                whole_file ? OFF_T_MAX : 1);
+}
+
 __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t current_pid) {
   eASSERT0(env, osal_getpid() == current_pid);
 
@@ -900,15 +976,72 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
     if (unlikely(close(env->lazy_fd) != 0) && rc == MDBX_SUCCESS)
       rc = errno;
     env->lazy_fd = INVALID_HANDLE_VALUE;
-    if (classic_locks_p() && inprocess_neighbor && rc == MDBX_SUCCESS) {
-      /* restore file-lock; it is taken before the lck-file's descriptor is
-       * closed below, and that order is load-bearing: the lck close drops
-       * the sibling's locks of that file for a moment, and this lock of the
-       * dxb-file is what keeps a fresh opener that needs the write lock out
-       * of the database while they are being taken back. */
-      rc = lck_op(inprocess_neighbor->lazy_fd, F_SETLKW, (inprocess_neighbor->flags & MDBX_RDONLY) ? F_RDLCK : F_WRLCK,
-                  (inprocess_neighbor->flags & MDBX_EXCLUSIVE) ? 0 : inprocess_neighbor->pid,
-                  (inprocess_neighbor->flags & MDBX_EXCLUSIVE) ? OFF_T_MAX : 1);
+  }
+  /* The restore of the neighbors stands after BOTH closes above (the dsync's
+   * and the lazy's drop the process's classic locks of the file alike), and
+   * is keyed on the identity and the kind alone: it takes the forms through
+   * the neighbors' own descriptors, not through this environment's closed
+   * one. */
+  if (classic_locks_p() && current_pid == env->pid && osal_fileid_is_set(&env->dxb_fileid)) {
+    /* Every neighbor on the data file gets its classic form back, not the
+     * first-found one: the closes above dropped ALL the classic locks of the
+     * process on this file, every neighbor's among them, and one form
+     * alone leaves the other neighbors bare - a lck-less sibling's
+     * whole-file lock next to a cooperative holder's byte, and the like.
+     * The restore runs whatever the closes answered: whether a failed close
+     * dropped the bytes is what a failed close leaves unknown, and taking
+     * back a form the process still holds changes nothing - the same way
+     * the restoring close of the twin
+     * (lck_closefile_restoring_sibling(), src/lck.c) runs past its close's
+     * failure, whose code is dropped on purpose there. The outcome is the
+     * first error across the steps: the close's own error or a restore's
+     * failure, whichever came first - a restore's failure becomes the
+     * outcome only while the result is still clean, and the close's own
+     * error stays the outcome once it is there.
+     *
+     * The takes are non-blocking (lck_dxb_form_take()): the restore runs
+     * under the rthc_lock() of the drown that led here, where a wait wedges
+     * every open and close of the process, and a contender that took a
+     * conflicting form in the close-to-restore window would hold the whole
+     * process hostage. A contention is a failed restore of that neighbor:
+     * it is logged below, the neighbor is flagged ENV_FATAL_ERROR - its
+     * locks could not be taken back, and it is marked, not left silently
+     * bare - and the loop goes on with the rest.
+     *
+     * The forms are taken in two passes, and the order is load-bearing: a
+     * new lock replaces the process's locks on the region it covers, so a
+     * whole-file F_RDLCK taken over a write byte would convert the byte to
+     * the shared type - all the read forms, the whole-file ones and the
+     * byte of a cooperative reader alike, must be back before the write
+     * ones re-take their bytes; within the read pass the forms are of one
+     * shared type, and the write whole-file form is the write type and
+     * sits safely anywhere in the write pass. The locks are
+     * taken before the lck-file's descriptor is closed below, and that
+     * order is load-bearing as before: the lck close drops the siblings'
+     * locks of that file for a moment, and this lock of the dxb-file is
+     * what keeps a fresh opener that needs the write lock out of the
+     * database while they are being taken back. The neighbors here may
+     * also be the ones found by the dxb identity for an environment with
+     * no published lck descriptor (@anchor:rthc-drown-lckless-dxb-neighbor
+     * and the fallback @anchor:rthc-drown-lckless-neighbor-fallback),
+     * without-lck siblings included - for them there is no lck close below
+     * at all. The search runs under the rthc_lock() of the drown that led
+     * here; the after-fork leg above has no neighbor of its own and never
+     * reaches this loop. */
+    for (unsigned pass = 0; pass < 2; ++pass) {
+      for (const MDBX_env *prev = nullptr;;) {
+        MDBX_env *const neighbor = rthc_sibling_find_by_dxb(env, prev);
+        if (!neighbor)
+          break;
+        const int err = lck_dxb_form_take(neighbor, pass == 0);
+        if (unlikely(err != MDBX_SUCCESS)) {
+          neighbor->flags |= ENV_FATAL_ERROR;
+          ERROR("%s, err %u", "the data-file locks of an in-process sibling are not restored after a close", err);
+          if (rc == MDBX_SUCCESS)
+            rc = err;
+        }
+        prev = neighbor;
+      }
     }
   }
 
@@ -917,16 +1050,32 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
     if (unlikely(close(env->lck_mmap.fd) != 0) && rc == MDBX_SUCCESS)
       rc = errno;
     env->lck_mmap.fd = INVALID_HANDLE_VALUE;
-    if (inprocess_neighbor && rc == MDBX_SUCCESS) {
+    if (inprocess_neighbor && inprocess_neighbor->lck_mmap.fd != INVALID_HANDLE_VALUE) {
       /* The close has dropped all the classic locks of the process on this
        * file, the sibling's among them (the per-process lock rule): they are
-       * taken back by the shared restore, the liveness byte first. */
-      rc = lck_sibling_restore(inprocess_neighbor);
+       * taken back by the shared restore, the liveness byte first. The
+       * restore follows a failed close as well, the way of the twin
+       * (lck_closefile_restoring_sibling(), src/lck.c): whether that close
+       * dropped the sibling's bytes is what a failed close leaves unknown,
+       * and lck_sibling_restore() logs its failures and flags the sibling
+       * itself. Its result is taken only into a still-clean outcome, the
+       * way of the dxb restore above: the close's own error stays the
+       * outcome, a restore failure becomes the outcome only when this
+       * destruction has not failed for its own reason, and the sibling is
+       * flagged by the restore either way - so this destruction flags no
+       * neighbor of its own at the tail. The gate skips a neighbor with no
+       * published lck descriptor - the one found by the dxb identity for a
+       * dying environment whose own descriptor is
+       * published (@anchor:rthc-drown-lckless-neighbor-fallback): it holds
+       * no locks of this file, so this close dropped nothing of its, and
+       * there is nothing to take back by the absent descriptor - its
+       * data-file locks are what the dxb restore above returned. */
+      const int err = lck_sibling_restore(inprocess_neighbor);
+      if (rc == MDBX_SUCCESS)
+        rc = err;
     }
   }
 
-  if (inprocess_neighbor && rc != MDBX_SUCCESS)
-    inprocess_neighbor->flags |= ENV_FATAL_ERROR;
   return rc;
 }
 

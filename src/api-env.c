@@ -350,6 +350,37 @@ __cold static int env_delete_file(const pathchar_t *pathname, bool wait) {
   return err;
 }
 
+/* Refuses the deletion when a registered environment of this process works on
+ * the same data file: forms the data-file identity by the pathname stat the
+ * same way the lck refusal does, looks the siblings up under rthc_lock() and
+ * answers MDBX_BUSY. The lookup conservatively includes an environment that
+ * has not published its lck descriptor yet - refusing is safer than removing
+ * under it; a failed query fails the deletion with the query's error; an
+ * absent data file has no identity, the written one is dropped with the
+ * absence and the lookup is skipped. Runs under lck_classic_locks() only, as
+ * the lck refusal it shares the family with. The answer is a snapshot, not a
+ * barrier: the residual windows of the class are named by the lemma
+ * lck-dxb-classic-restore (docs/engineering/libmdbx-invariants.md). */
+__cold static int env_delete_dxb_sibling_refusal(MDBX_env *const dummy_env) {
+  int dxb_fileid_err = osal_fileid_by_path(dummy_env->pathname.dxb, &dummy_env->dxb_fileid);
+  if (unlikely(dxb_fileid_err != MDBX_SUCCESS)) {
+    if (osal_is_pathname_absent_error(dxb_fileid_err)) {
+      /* No identity keys no refusal, as with the lck-file's absence. */
+      dummy_env->dxb_fileid.a = dummy_env->dxb_fileid.b = 0;
+    } else {
+      ERROR("stat(%s), err %d", "DXB", dxb_fileid_err);
+      return dxb_fileid_err;
+    }
+  } else {
+    rthc_lock();
+    const bool dxb_sibling = rthc_sibling_find_by_dxb(dummy_env, nullptr) != nullptr;
+    rthc_unlock();
+    if (dxb_sibling)
+      return MDBX_BUSY;
+  }
+  return MDBX_SUCCESS;
+}
+
 __cold int mdbx_env_delete(const char *pathname, MDBX_env_delete_mode_t mode) {
 #if IS_WINDOWS
   wchar_t *pathnameW = nullptr;
@@ -430,7 +461,12 @@ __cold int mdbx_env_deleteW(const wchar_t *pathname, MDBX_env_delete_mode_t mode
          * snapshot, not a barrier (lck_inprocess_sibling(), src/lck.h): any
          * open that has registered but not published its lck descriptor yet
          * is not seen either, and the deletion goes on under it, as the
-         * contract there states. */
+         * contract there states. The refusal keys on the data file's
+         * identity as well - the single gate below, after the window's
+         * re-check: a without-lck environment has no lck identity at all,
+         * and under the classic locks its whole-file lock of the data file
+         * is no protection - a process never conflicts with its own
+         * locks. */
         int fileid_err = osal_fileid_by_path(dummy_env->pathname.lck, &dummy_env->lck_fileid);
         /* Test-only fault site: inject the failure of the identity query,
          * failing the deletion before anything is opened or removed. */
@@ -452,20 +488,29 @@ __cold int mdbx_env_deleteW(const wchar_t *pathname, MDBX_env_delete_mode_t mode
         err = osal_openfile(MDBX_OPEN_DELETE, dummy_env, dummy_env->pathname.lck, &lck_handle, 0);
         err = osal_is_pathname_absent_error(err) ? MDBX_SUCCESS : err;
       }
+      /* The kind is re-read here, fresh, as at every gate of this deletion:
+       * the first gate's read can predate the OFD-to-classic downgrade of the
+       * one-shot word, and a stale "not classic" there skipped the
+       * stat-keyed lookup leaving the lck identity unformed - exactly this
+       * block's condition. The re-read after the lck-file's open takes the
+       * refusal over in that case, and every gate below keys on a word read
+       * at its own point of decision - no cached value carries a stale "not
+       * classic" past the downgrade.
+       *
+       * The lck-file appeared after the stat saw it absent: the refusal above
+       * keyed nothing, and a sibling registering in this window would be
+       * removed under, with its byte dropped at the close and nobody to take
+       * it back. The identity is taken from the descriptor, keying the
+       * refusal re-check below and the restore at the close the same way; a
+       * failure of the query fails the deletion, as the stat's one above.
+       * The window is a race of the two syscalls of this one call; the pin
+       * reaches it through an injected absence of the stat (the absent-stat
+       * case of the unit). The residual of this query failing - the close
+       * then drops a live sibling's byte with no key to take it back - is
+       * stated with the other close-windows in
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/869. */
       if (err == MDBX_SUCCESS && lck_handle != INVALID_HANDLE_VALUE && lck_classic_locks() &&
           !osal_fileid_is_set(&dummy_env->lck_fileid)) {
-        /* The lck-file appeared after the stat saw it absent: the refusal above
-         * keyed nothing, and a sibling registering in this window would be
-         * removed under, with its byte dropped at the close and nobody to take
-         * it back. The identity is taken from the descriptor, keying the
-         * refusal re-check below and the restore at the close the same way; a
-         * failure of the query fails the deletion, as the stat's one above.
-         * The window is a race of the two syscalls of this one call; the pin
-         * reaches it through an injected absence of the stat (the absent-stat
-         * case of the unit). The residual of this query failing - the close
-         * then drops a live sibling's byte with no key to take it back - is
-         * stated with the other close-windows in
-         * https://github.com/Mithril-mine/libmdbx-devel/issues/869. */
         int fileid_err = osal_fileid_by_fd(lck_handle, &dummy_env->lck_fileid);
         /* Test-only fault site: inject the failure of the descriptor's
          * identity query in the window above. */
@@ -482,6 +527,30 @@ __cold int mdbx_env_deleteW(const wchar_t *pathname, MDBX_env_delete_mode_t mode
           err = fileid_err;
         } else if (lck_inprocess_sibling(dummy_env))
           err = MDBX_BUSY;
+      }
+      /* @anchor: env-delete-dxb-classic-sibling-refusal */
+      if (err == MDBX_SUCCESS && lck_classic_locks()) {
+        /* The refusal keyed on the data file's identity, one gate for every
+         * path of the deletion: the lck stat keyed its sibling or keyed
+         * nothing (absent), the lck descriptor opened or its absence was
+         * swallowed, and the window's re-check above did its part - whatever
+         * got this far, the registered siblings the lck key cannot see are
+         * still to be refused. The classic kind is read fresh here too, as
+         * at the gates above: this one keys on the word at its own point of
+         * decision, the last one before the removal. A without-lck
+         * environment has no lck identity at all, and under the classic
+         * locks its whole-file lock of the data file is no protection - a
+         * process never conflicts with its own locks; a sibling whose
+         * lck-file was removed from the filesystem is reached by the same
+         * key, the lck-side machines having keyed nothing there. The gate
+         * runs before the deletion's own dxb descriptor is opened: on a
+         * refusal that descriptor is never opened, so the close that drops
+         * no sibling's data-file lock is the only one. A refusal here closes
+         * the lck descriptor through the restoring close
+         * (@anchor:env-delete-lck-close-restore): a sibling with a published
+         * descriptor has its lck-file bytes taken back, and a without-lck
+         * one holds no lck-file locks to restore. */
+        err = env_delete_dxb_sibling_refusal(dummy_env);
       }
       if (err == MDBX_SUCCESS) {
         /* The dxb descriptor stands behind the refusals above: on a refused
@@ -1049,6 +1118,36 @@ __cold int mdbx_preopen_snapinfo_exW(const pathchar_t *pathname, const MDBX_preo
   if (unlikely(rc != MDBX_SUCCESS))
     goto bailout;
   rc = osal_openfile(MDBX_OPEN_DXB_READ, &env, env.pathname.dxb, &env.lazy_fd, 0);
+  if (unlikely(rc != MDBX_SUCCESS))
+    goto bailout;
+  /* The dxb-file identity, the way env_open() forms it right after the same
+   * open (src/env.c), formed unconditionally - not behind the plain read of
+   * the one-shot word (lck_classic_chosen(), no choice made): that read and
+   * the bailout's close of this descriptor are not atomic, and in between
+   * another thread of the process may choose the classic kind (the first
+   * seize under the legacy flag, the runtime OFD-to-classic downgrade of the
+   * choice's word) and take the dxb locks - then the kind gate of the
+   * neighbor search in rthc_drown() (src/rthc.c) answers "classic" with the
+   * identity unset: no key for the search, and lck_destroy()'s loop runs
+   * without a neighbor - the holders' classic locks are dropped with no
+   * restore and no marking. The stack environment is registered nowhere, but
+   * its bailout closes this descriptor through env_close() -> rthc_remove()
+   * -> rthc_drown() -> lck_destroy(), and under the classic locks that close
+   * drops all the per-process locks the process holds on the data file - the
+   * live environments' ones included. The cost of forming the identity
+   * always is one fstat-class call on the preopen's cold path. The identity
+   * is what keys the neighbor search of rthc_drown(), gated by
+   * lck_classic_chosen() there: under the per-descriptor locks and on
+   * Windows the gate answers "not classic" and the successful inspection
+   * stays a pure read. A failed query fails the inspection like any other
+   * error of it; the residual is its bailout: the descriptor is closed with
+   * the identity unset, the neighbor search keys on nothing and the holders'
+   * classic locks are dropped with no restore - the same class at the twin
+   * query of env_open() (src/env.c), whose failure aborts the open the same
+   * way; no key without the identity exists, so the residual stays named,
+   * not repaired. */
+  /* @anchor: preopen-dxb-fileid-neighbor-restore */
+  rc = osal_fileid_by_fd(env.lazy_fd, &env.dxb_fileid);
   if (unlikely(rc != MDBX_SUCCESS))
     goto bailout;
 

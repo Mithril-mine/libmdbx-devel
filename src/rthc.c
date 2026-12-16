@@ -41,6 +41,50 @@ __cold MDBX_env *rthc_sibling_find(const MDBX_env *const env) {
   return nullptr;
 }
 
+/* The in-process sibling search by the file identity of the data (dxb) file,
+ * the twin of the lck-keyed search above, as an iterator: a without-lck
+ * neighbor has no lck-file identity at all (see lck_setup() for the
+ * without-lck entry) and a still-opening one has not published its lck
+ * descriptor yet, so the lck-keyed search does not see them in principle -
+ * while the classic (non-OFD) locks of both on this very file are what a
+ * close of any descriptor of it drops. Returns the neighbor following
+ * `after` (nullptr starts the scan), or nullptr when there is no more of
+ * them; the scan resumes after `after`'s table slot, which is stable while
+ * no registration/deregistration runs between the calls (the callers hold
+ * the rthc_lock() over their whole iteration). */
+/* @anchor: rthc-sibling-find-by-dxb */
+__cold MDBX_env *rthc_sibling_find_by_dxb(const MDBX_env *const env, const MDBX_env *const after) {
+  eASSERT0(env, osal_fileid_is_set(&env->dxb_fileid));
+  /* The consumer fence of the publication this search reads: the dxb-fileid
+   * is formed before the neighbors' rthc-registration (env_open()), so its
+   * visibility is ordered by the rthc_lock() of this search - the guarded
+   * load below pairs with the producers' fences the same way
+   * rthc_neighbor_check()'s one does. */
+  osal_fence_consumer();
+  size_t i = 0;
+  if (after) {
+    eASSERT0(env, after != env);
+    /* the resume position, found once per call by identity: the slot numbers
+     * move with the swap-with-last removal, the entries do not while the
+     * iteration is under the rthc_lock() */
+    while (i < rthc_count && rthc_table[i].env != after)
+      ++i;
+    if (i == rthc_count)
+      return nullptr /* nothing to resume from: the caller's `after` is gone */;
+    ++i /* resume after `after`'s own slot */;
+  }
+  for (; i < rthc_count; ++i) {
+    MDBX_env *const scan = rthc_table[i].env;
+    if (scan == env)
+      continue;
+    /* the dxb-fileid is formed before the rthc-registration */
+    eASSERT0(env, osal_fileid_is_set(&scan->dxb_fileid));
+    if (osal_fileid_eq(&scan->dxb_fileid, &env->dxb_fileid))
+      return scan;
+  }
+  return nullptr;
+}
+
 //------------------------------------------------------------------------------
 
 #if IS_WINDOWS
@@ -390,6 +434,53 @@ __cold static int rthc_drown(MDBX_env *const env) {
         rc = rc ? rc : err;
       }
     }
+    if (!inprocess_neighbor && lck_classic_chosen() && osal_fileid_is_set(&env->dxb_fileid)) {
+      /* The lck-keyed search above sees only the neighbors with a published
+       * lck descriptor, but the drop below is not keyed that way: under the
+       * legacy multi-open a holder with its lck descriptor published
+       * coexists with a without-lck sibling on the same data file (the
+       * sibling's lck open genuinely failed - EACCES, a read-only
+       * filesystem), and the close of this environment's dxb descriptor
+       * drops the siblings' whole-file data-file locks the same way it drops
+       * a with-lck neighbor's. Every neighbor is found by the dxb identity
+       * - the restore of each one's form runs in lck_destroy() over the same
+       * search - and this single-neighbor answer keys the ipc-drown skip and
+       * the lck-restore; the sibling holds no locks of the lck-file (it has
+       * no descriptor of it), so only the dxb restore applies - the
+       * lck-restore there is gated by the neighbor's published descriptor.
+       * The kind gates the search (lck_classic_chosen(), the plain read of
+       * the one-shot word, no choice made): under the per-descriptor locks
+       * and on Windows a close drops nothing of the siblings' locks, so the
+       * search has nothing to repair there - and its non-null answer would
+       * only skip the ipc-drown and the lck-file truncation the lck-keyed
+       * search above keys, so those stay keyed on it alone. Before the
+       * choice no lck_op() of the process has run, and there is nothing the
+       * close could have dropped either. */
+      /* @anchor: rthc-drown-lckless-neighbor-fallback */
+      inprocess_neighbor = rthc_sibling_find_by_dxb(env, nullptr);
+    }
+  } else if (current_pid == env->pid && lck_classic_chosen() && osal_fileid_is_set(&env->dxb_fileid)) {
+    /* The neighbor search above is gated by the lck-mmap, but the drop it
+     * repairs is not: closing ANY descriptor of a file drops all the classic
+     * (non-OFD) per-process locks of the process on that file, and both ways
+     * here with no published lck descriptor - the cleanup of an open that
+     * failed in lck_setup() after the dxb descriptor was opened, and the
+     * close of a without-lck environment - close the lazy_fd below, dropping
+     * the data-file locks of the in-process siblings with it. The cleanup of
+     * the readers needs the lck-mmap, the neighbor search does not: the
+     * neighbors are found by the dxb identity, which reaches those the
+     * lck-keyed search cannot see, and lck_destroy() then restores every
+     * found neighbor's data-file lock of the same shape the with-lck path
+     * restores. A dying environment whose dxb identity never formed has
+     * nothing to key the search on. The kind gates the search as at the
+     * first branch (lck_classic_chosen()): without the classic locks in
+     * force the close below drops nothing of the siblings', and there is
+     * nothing for the search to hand to the restore. The search stays keyed
+     * to the owner's process: after a fork the child drowns the inherited
+     * registrations with current_pid != env->pid, and there are no
+     * in-process neighbors of them in the child. */
+    /* @anchor: rthc-drown-lckless-dxb-neighbor */
+    inprocess_neighbor = rthc_sibling_find_by_dxb(env, nullptr);
   }
   int err = lck_destroy(env, inprocess_neighbor, current_pid);
   env->pid = 0;
