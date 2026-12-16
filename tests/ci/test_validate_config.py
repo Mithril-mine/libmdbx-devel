@@ -34,6 +34,20 @@ test_orchestrator_fallback_provenance_is_flagged,
 test_constantless_selector_masks_nothing,
 test_missing_file_is_an_error_entry,
 test_check_runs_under_both_commands.
+And the change-addressed gate pins (the gate is one implementation,
+change_addressed_cells() of tests/ci/select-cells.py, which the validator's
+gated_cells() loads by import — a second loop over the same profiles would
+have drifted from the selector's the day one of them changed, and nothing
+compared the two,
+https://github.com/Mithril-mine/libmdbx-devel/issues/762):
+test_real_gate_is_the_selector_gate,
+test_gate_is_the_selector_answer,
+test_coverage_proves_the_selector_gate,
+test_coverage_gap_in_the_selector_gate_is_flagged,
+test_unimportable_selector_gate_is_an_error_entry,
+test_gateless_selector_is_an_error_entry,
+test_raising_selector_gate_is_an_error_entry,
+test_none_answering_selector_gate_is_an_error_entry.
 """
 
 import importlib.util
@@ -48,6 +62,13 @@ _spec = importlib.util.spec_from_file_location(
     "validate_config_under_test", os.path.join(_here, "validate-config.py"))
 vc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(vc)
+
+# The real selector, for the real-tree gate pin: the gate of the validator
+# must be the cells this module answers.
+_sc_spec = importlib.util.spec_from_file_location(
+    "select_cells_under_test", os.path.join(_here, "select-cells.py"))
+sc = importlib.util.module_from_spec(_sc_spec)
+_sc_spec.loader.exec_module(sc)
 
 # Importable minimal twins of the two audited modules: exactly the surface
 # the check pins (the constant, the parser builder, the candidate chain and
@@ -291,3 +312,164 @@ def test_check_runs_under_both_commands(tmp_path, monkeypatch, capsys, cmd):
                                       "--registry", str(registry)])
     assert vc.main() == 1
     assert "the default BASE is 'origin/devel'" in capsys.readouterr().err
+
+
+# --- the change-addressed gate: one implementation, the selector's
+# change_addressed_cells(), which the validator's gated_cells() loads by
+# import (see the module docstring).
+
+# Importable minimal twin of the selector for the gate pins: the gate is the
+# registry's `gate_cells` key — a value no union over the profiles can
+# produce, so a green pin is provenance (the selector's answer), not a
+# coincidence of today's membership.
+SELECT_CELLS_GATE_OK = (
+    "def change_addressed_cells(cfg):\n"
+    "    return list(cfg.get('gate_cells', []))\n")
+
+# Ten cells covering every mandatory axis the check-coverage gate proof
+# walks (parse_axes derives the axes from the ids): both non-Windows OSes,
+# the seven Windows toolchains, the three Windows arches, both CRT modes,
+# both shared modes, both build types, a runnable Windows cell; the
+# cxx-v143 toolchain has a second x64 carrier, so dropping the arm64 cell
+# moves the arm64 axis alone.
+GATE_AXES_CELLS = [
+    {"id": "linux-gcc-x64-debug", "runs-on": "ubuntu-latest",
+     "cmake": [], "ctest": None, "note": ""},
+    {"id": "macos-arm64-debug", "runs-on": "macos-latest",
+     "cmake": [], "ctest": None, "note": ""},
+    {"id": "win-msvc-v145-x64-mscrt-on-shared-on-debug",
+     "runs-on": "windows-latest", "cmake": [], "ctest": None, "note": ""},
+    {"id": "win-msvc-v143-x64-mscrt-off-shared-off-release",
+     "runs-on": "windows-latest", "cmake": [], "ctest": None, "note": ""},
+    {"id": "win-mscl-x64-mscrt-on-shared-off-debug",
+     "runs-on": "windows-latest", "cmake": [], "ctest": None, "note": ""},
+    {"id": "win-mingw-x64-shared-on-debug",
+     "runs-on": "windows-latest", "cmake": [], "ctest": None, "note": ""},
+    {"id": "win-cxx-v142-win32-shared-off-release",
+     "runs-on": "windows-latest", "cmake": [], "ctest": None, "note": ""},
+    {"id": "win-cxx-v143-arm64-shared-on-release",
+     "runs-on": "windows-latest", "cmake": [], "ctest": None, "note": ""},
+    {"id": "win-cxx-v143-x64-mscrt-off-shared-on-debug",
+     "runs-on": "windows-latest", "cmake": [], "ctest": None, "note": ""},
+    {"id": "win-cxx-v145-x64-mscrt-off-shared-on-debug",
+     "runs-on": "windows-latest", "cmake": [], "ctest": None, "note": ""},
+]
+GATE_AXES_IDS = [c["id"] for c in GATE_AXES_CELLS]
+WIN_ARM64_ID = "win-cxx-v143-arm64-shared-on-release"
+IDS_MINUS_WIN_ARM64 = [i for i in GATE_AXES_IDS if i != WIN_ARM64_ID]
+PROFILES_ALL = {"push-quick": GATE_AXES_IDS[:4], "win-gate": GATE_AXES_IDS[4:]}
+PROFILES_MINUS_WIN_ARM64 = {
+    "push-quick": GATE_AXES_IDS[:4],
+    "win-gate": [i for i in GATE_AXES_IDS[4:] if i != WIN_ARM64_ID],
+}
+
+
+def gate_case(tmp_path, monkeypatch, sc=SELECT_CELLS_GATE_OK,
+              gate_cells=GATE_AXES_IDS, profiles=PROFILES_ALL):
+    """check_coverage() over a synthetic tree whose selector answers
+    `gate_cells` and whose profiles spell `profiles`."""
+    write_tree(tmp_path, monkeypatch, sc=sc)
+    cfg = {"cells": GATE_AXES_CELLS, "profiles": profiles,
+           "gate_cells": list(gate_cells)}
+    errors = []
+    vc.check_coverage(cfg, errors)
+    return errors
+
+
+def test_real_gate_is_the_selector_gate():
+    """The registry test the issue asks for: on the repository as committed,
+    the gate whose axes check-coverage proves is cell for cell the gate the
+    selector answers — the fail-safe pin of test_orchestrate.py, for the
+    gate."""
+    cfg = json.loads(vc.REGISTRY.read_text(encoding="utf-8"))
+    errors = []
+    gate = vc.gated_cells(cfg, errors)
+    assert errors == []
+    assert gate
+    assert gate == sc.change_addressed_cells(cfg)
+
+
+def test_gate_is_the_selector_answer(tmp_path, monkeypatch):
+    """The gate is the selector's answer verbatim, not a union rebuilt over
+    the profiles a second time: a selector answering cells no profile loop
+    can produce is followed — on the second loop this pin fails."""
+    write_tree(tmp_path, monkeypatch, sc=SELECT_CELLS_GATE_OK)
+    cfg = {"cells": [], "profiles": {"push-quick": ["p1"], "win-gate": ["w1"]},
+           "gate_cells": ["sentinel-gate-cell"]}
+    errors = []
+    assert vc.gated_cells(cfg, errors) == ["sentinel-gate-cell"]
+    assert errors == []
+
+
+def test_coverage_proves_the_selector_gate(tmp_path, monkeypatch):
+    """check-coverage proves the axes of the gate the selector answers: the
+    profiles alone miss the Windows arm64 leg, the selector's gate carries
+    the cell, and the proof must go green — on the second loop it flagged a
+    leg the running gate does cover."""
+    assert gate_case(tmp_path, monkeypatch,
+                     profiles=PROFILES_MINUS_WIN_ARM64) == []
+
+
+def test_coverage_gap_in_the_selector_gate_is_flagged(tmp_path, monkeypatch):
+    """The proof runs over the selector's answer, so a real gap in it is
+    still seen: the selector's gate without the arm64 cell is flagged even
+    though the profiles carry it — on the second loop the gap was invisible
+    behind the profile union."""
+    errors = gate_case(tmp_path, monkeypatch,
+                       gate_cells=IDS_MINUS_WIN_ARM64)
+    assert errors == ["COVERAGE-GAP: gate lacks Windows arch 'arm64'"]
+
+
+def test_unimportable_selector_gate_is_an_error_entry(tmp_path, monkeypatch):
+    """A selector that does not import: one error entry, the gate is not
+    provable, no traceback."""
+    errors = gate_case(tmp_path, monkeypatch, sc="import no_such_module\n")
+    assert len(errors) == 1
+    assert "tests/ci/select-cells.py: not importable" in errors[0]
+    assert "no_such_module" in errors[0]
+
+
+def test_gateless_selector_is_an_error_entry(tmp_path, monkeypatch):
+    """A selector without the accessor: an error entry naming the pin, no
+    traceback."""
+    errors = gate_case(tmp_path, monkeypatch, sc="X = 1\n")
+    assert errors == ["tests/ci/select-cells.py: change_addressed_cells() "
+                      "is not found (the gate is pinned through it)"]
+
+
+def test_raising_selector_gate_is_an_error_entry(tmp_path, monkeypatch):
+    """A change_addressed_cells() that raises: an error entry, no
+    traceback."""
+    raising = SELECT_CELLS_GATE_OK.replace(
+        "    return list(cfg.get('gate_cells', []))\n",
+        "    raise RuntimeError('gate exploded')\n")
+    errors = gate_case(tmp_path, monkeypatch, sc=raising)
+    assert len(errors) == 1
+    assert ("tests/ci/select-cells.py: change_addressed_cells() failed"
+            in errors[0])
+
+
+def test_none_answering_selector_gate_is_an_error_entry(
+        tmp_path, monkeypatch):
+    """A change_addressed_cells() that answers None: one error entry naming
+    the accessor and the actual type, gated_cells() is None — and
+    check-coverage is red, not a silent green."""
+    none = SELECT_CELLS_OK.replace(
+        "    return parser\n",
+        "    return parser\n"
+        "\n"
+        "def change_addressed_cells(cfg):\n"
+        "    return None\n")
+    root = write_tree(tmp_path, monkeypatch, sc=none)
+    cfg = {"cells": GATE_AXES_CELLS, "profiles": PROFILES_ALL,
+           "gate_cells": list(GATE_AXES_IDS)}
+    errors = []
+    assert vc.gated_cells(cfg, errors) is None
+    assert errors == ["tests/ci/select-cells.py: change_addressed_cells() "
+                      "returned NoneType instead of a list of cell ids "
+                      "(the gate is pinned through it)"]
+    registry = root / "config.json"
+    registry.write_text(json.dumps(cfg), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["validate-config.py", "check-coverage",
+                                      "--registry", str(registry)])
+    assert vc.main() == 1
