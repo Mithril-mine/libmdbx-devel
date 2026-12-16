@@ -6,7 +6,8 @@
 # Usage:
 #   tests/ci/run-cell.py <cell-id> [--scope fast|full] [--build-dir <dir>]
 #
-# Parses tests/ci/config.json, configures+builds+tests exactly one "cell"
+# Parses tests/ci/config.json, installs (the per-cell `install` argv
+# lists), configures+builds+tests exactly one "cell"
 # (a build configuration mirrored from the legacy workflow matrices). Pure
 # CMake/CTest, no ci.sh. Mirrors the legacy invocation: cmake is run from the
 # build dir with a RELATIVE source path (".."), never -S/-B with absolute
@@ -15,7 +16,7 @@
 #
 # Exit codes:
 #   0  success (or build_only cell built OK)
-#   1  build/test failure
+#   1  build/test/install failure
 #   2  unknown cell id / usage error
 #
 # Env knobs:
@@ -257,6 +258,21 @@ def main() -> int:
             env["PATH"] = join_path_list(value) + os.pathsep + env["PATH"]
         else:
             env[key] = value
+
+    # --- per-cell install commands (issue
+    # https://github.com/Mithril-mine/libmdbx-devel/issues/923: the mingw-32
+    # cells install the MSYS2 i686 toolchain before cmake): the commands run
+    # in the cell's env (the registry PATH entry is prepended to the
+    # inherited runner PATH), cwd the repo root, no shell (argv lists), no
+    # ${VAR} expansion (expand_vars applies to env/cmake only), rc 1 on any
+    # failure incl. an exec failure, no timeout of their own (the job cap
+    # bounds them); a local run-cell.py run executes them locally too. The
+    # field is a list of argv lists, so the ~160 cells without it pay
+    # nothing -----------------------------------------------------------
+    for install_argv in cell.get("install") or []:
+        if run(install_argv, env=env) != 0:
+            print(f"==> install failed: {cell['id']}", file=sys.stderr)
+            return 1
 
     # --- cmake args ('flag|value' pairs or plain '-D...' args) --------------
     cmake_args = []

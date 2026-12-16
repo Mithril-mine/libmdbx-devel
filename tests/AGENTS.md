@@ -652,13 +652,64 @@ skipped the unit is not evidence. Registered does not mean executed.
   that covers the case instead (e.g. the probes units are `DISABLED` on
   Windows and covered by the Linux cells), otherwise the branch is simply
   untested.
-  Known gap (a follow-up pending the owner's decision): the CI registry
-  carries cells outside the profiles, and nothing yet enforces that every
-  non-default `-DMDBX_*` deviation is carried by a gate-profile cell — a
-  `validate-config.py check-coverage` rule is the proposed enforcement. The
-  first such case was real: an option was carried by a Windows cell whose
-  build produces no test units (`MDBX_BUILD_CXX=FALSE` follows from
-  `MDBX_WITHOUT_MSVC_CRT=ON`), and the registry cannot see that today.
+  The cell sets are designed, not linted: the nightly set covers the
+  meaningful option-matrix legs — every `MDBX_*` value that appears in the
+  registry has at least one carrier in the nightly union (`win-nightly` ∪
+  `win-gate` ∪ `linux-nightly` ∪ `mac-nightly` ∪ `android-nightly`). The
+  deliberate exclusions are the states that cannot or need not be carried:
+  `MDBX_META_RW_GUARD=ON` over ALIAS=OFF is impossible by the dependent
+  option and the reverse (`MDBX_META_RW_GUARD=OFF` over ALIAS=ON) has no
+  carrier; `MDBX_PROBES=OFF` is the dist/amalgamated builds' shape (the
+  `make dist` guard of `ci-linux` and the amalgamated job of `ci-windows`
+  compile it); and the zero-carrier knobs (TRUST_RTC, ENV_CHECKPID,
+  ARCH_TSO, MMAP_NEEDS_JOLT, TXN_CHECKOWNER=OFF, USE_MINCORE=OFF,
+  USE_OFDLOCKS, AVOID_FTOK=ON, USE_FALLOCATE,
+  FAKE_NESTED_READONLY_TRANSACTIONS=ON, DISABLE_VALIDATION=ON,
+  DISABLE_GNU_SOURCE=ON, APPLE_SPEED_INSTEADOF_DURABILITY=ON, DEBUG_SPILLING,
+  DEBUG_SEARCH_*, DEBUG_GCU, BUILD_TOOLS=OFF, INSTALL_STATIC,
+  INSTALL_MANPAGES=OFF, LINK_TOOLS_NONSTATIC) — a registry census accounts
+  for every option state by this list. The push/PR set
+  (`push-quick` ∪ `win-gate`) is rationally minimal; the registry still
+  carries 66 cells outside every profile — the win-cxx standard-matrix mass
+  (59) and the android build-only compile checks (7) — unscheduled by
+  design: the nightly covers the meaningful legs, the standard-matrix mass
+  stays for dispatch (the linux cxx-off twin joined linux-nightly). Four
+  push-quick cells never get a nightly full-scope run —
+  `win-cxx-v142-win2022-win32-release-std20` (all-default),
+  `win-msvc-v145-x64-debug-shared-off-mscrt-off-avoid-msync-off`,
+  `linux-gcc-ubuntu-latest-relwithdebinfo-cxx-on-alt-options` and
+  `linux-gcc-ubuntu-latest-relwithdebinfo-cxx-off` — the fast-only
+  instance legs; their value-level deviations carry nightly carriers
+  elsewhere: AVOID_MSYNC=OFF in the win-nightly v143-x64-release CRT+DLL
+  cell, BIGFOOT=OFF in the mingw-64 Release cell (also win-nightly), the
+  six-way alt-options inversion in the win-nightly Windows alt-options
+  cell (the same set incl. PROFGC=ON), and CXX=OFF in the ARM cxx-off twin
+  of linux-nightly. The static link-type leg is
+  covered by one static cell per platform family where a static consumption
+  shape exists in CI — android carries none (the export surface exists only
+  in shared builds — the `LIBMDBX_API` guard of `mdbx.h` defines the exports
+  under `LIBMDBX_EXPORTS`); the android-nightly selection is the Release
+  build across the r26d/r27d ABI legs, one Debug gate (r27d arm64) and the
+  emulator pilot. The eleven CRT-cut cells of the Windows nightly force
+  `MDBX_BUILD_CXX=FALSE` and compile C only — the C++-API coverage does not
+  extend to them. An engine-testing cell
+  carries `MDBX_CHECKING≥1` (an explicit `=1` or a Debug build type
+  deriving 2); CHECKING=0 builds are the deliberate minority in two shapes:
+  the designated Release/warnings gates run the full suite as a user would
+  see the flavor (their notes say so), and the android build-only cells are
+  compile-ability checks. Known lattice asymmetries: the Debug×DLL×with-CRT
+  shape of the win-msvc family is carried on ARM64 only (unscheduled), and
+  the macOS static build is compounded with ALLOY=OFF (the non-alloy static
+  link untested). The mingw-32 cells' link failure (the runner's
+  x86_64-w64-mingw32 toolchain carries no 32-bit import libraries — run
+  49458454605) is addressed: the cells install the MSYS2 i686 toolchain
+  before cmake — mingw32-make resolves from the runner's inherited PATH
+  (the image's preinstalled mingw64 provides it; make is
+  architecture-agnostic; the toolchain group carries no make) — and point
+  env.CC/CXX at C:/msys64/mingw32 (issue https://github.com/Mithril-mine/libmdbx-devel/issues/923),
+  plus the ior width fix (the commit); the runtime layer (the ctest
+  failures: the ior gather write, error 998) is tracked in issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/944; the first green nightly pass is the final proof.
 - **A skip must explain itself**: `GTEST_SKIP()` with the reason and the
   condition; a silent `return` on an unmet precondition is forbidden.
 - **A unit specific to one locking flavor skips through

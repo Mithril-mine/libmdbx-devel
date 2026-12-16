@@ -752,7 +752,10 @@ int main(int argc, char *const argv[]) {
         timeout_seconds_left = left_monotonic.seconds();
       }
 
-      mdbx_pid_t pid;
+      /* The zero init is the defined fallback for the paths where the poll
+       * returns without an actor (the callee is in another TU, the compiler
+       * cannot prove the write): zero pid means "no actor" below. */
+      mdbx_pid_t pid = 0;
       int rc = osal_actor_poll(pid, timeout_seconds_left);
 #if !defined(_WIN32) && !defined(_WIN64)
       if (rc == ECHILD) {

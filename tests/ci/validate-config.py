@@ -123,6 +123,14 @@ def check_structure(cfg, errors):
                           f"'{c.get('runs-on')}'")
         if c.get("build_only") and c.get("ctest"):
             errors.append(f"cell {c['id']}: build_only with non-null ctest")
+        install = c.get("install")
+        if install is not None and (
+                not isinstance(install, list)
+                or not all(isinstance(cmd, list) and cmd for cmd in install)
+                or not all(isinstance(a, str) and a.strip()
+                           for cmd in install for a in cmd)):
+            errors.append(f"cell {c['id']}: 'install' must be a list "
+                          f"of non-empty argv lists of non-empty strings")
         # MDBX_* build options must be explicit cmake[] args: the runner is
         # cmake-based and never reads env (CMake does not consume arbitrary
         # env vars; the legacy GNUmakefile CMAKE_OPT bridge is out of the v3
@@ -346,6 +354,109 @@ def check_selection_default(errors):
                               f"('{line.strip()}')")
 
 
+
+# --- the option census (complements the checks above: per the owner's call,
+# the per-deviation enforcement was withdrawn in favour of the designed cell
+# sets - the census pins the option-leg accounting mechanically instead).
+SCHEDULED_PROFILES = ("push-quick", "win-gate", "win-nightly", "linux-nightly",
+                      "mac-nightly", "android-nightly", "full", "coverage")
+CENSUS_SETTINGS = {"MDBX_BUILD_CXX", "MDBX_CHECKING", "MDBX_DEBUG",
+                   "MDBX_ENABLE_TESTS", "MDBX_TEST_TIMEOUT_SCALE",
+                   "MDBX_SMOKE_EXTRA", "MDBX_TEST_EXPECT_LOCKING"}
+_CENSUS_BOOL = {"ON": "ON", "TRUE": "ON", "1": "ON", "YES": "ON", "Y": "ON",
+                "OFF": "OFF", "FALSE": "OFF", "0": "OFF", "NO": "OFF", "N": "OFF"}
+
+
+def _cm_add_options():
+    """The MDBX_* options of CMakeLists.txt: name -> the default expression
+    (a paren-balanced scan of the add_option()/cmake_dependent_option()
+    calls; the default is the last call argument)."""
+    path = REPO_ROOT / "CMakeLists.txt"
+    if not path.exists():
+        return {}
+    text = path.read_text(encoding="utf-8")
+    out = {}
+    for m in re.finditer(r"\b(add_option|cmake_dependent_option)\s*\(\s*MDBX\s+(\w+)", text):
+        depth, i = 1, m.end()
+        while depth and i < len(text):
+            if text[i] == "(":
+                depth += 1
+            elif text[i] == ")":
+                depth -= 1
+            i += 1
+        call = text[m.end():i - 1]
+        out["MDBX_" + m.group(2)] = call.rsplit(",", 1)[-1].strip()
+    return out
+
+
+def _census_default(name, default, cid, args, cmake):
+    """The option's default for a cell; None = the census skips it (an
+    explicit AUTO default is its own coverage: any pin is a deviation)."""
+    if default == "AUTO":
+        return None
+    fixed = {"${BUILD_SHARED_LIBS}": "ON", "${MDBX_BUILD_TOOLS_DEFAULT}": "ON",
+             "${MDBX_ENABLE_TESTS}": "ON"}
+    if default in fixed:
+        return fixed[default]
+    if default in ("${MDBX_AVOID_MSYNC_DEFAULT}", "${MDBX_ENABLE_EXCLUSIVE_FASTPATH_DEFAULT}"):
+        return "ON" if cid.startswith("win") else "OFF"
+    if default == "${MDBX_NATIVE_SEH_DEFAULT}":
+        cut = args.get("MDBX_WITHOUT_MSVC_CRT", "OFF") == "ON"
+        if "mingw" in cid:
+            return "OFF"
+        return "OFF" if "win32" in cid and cut else "ON"
+    if default == "${MDBX_ALLOY_BUILD_DEFAULT}":
+        multi = any(a.split("|", 1)[0] in ("-A", "-T") for a in cmake)
+        return "OFF" if "debug" in cid or multi else "ON"
+    return default
+
+
+def check_option_census(cfg, errors):
+    """The option census: every MDBX_* option of CMakeLists.txt is either
+    set non-default by a cell of a scheduled profile or named in the
+    registry's accounting note (the designed zero-carrier list of
+    tests/AGENTS.md, "Coverage honesty"). An MDBX_* argument that is not an
+    add_option option and not a known build setting fails loudly."""
+    scheduled = set(SCHEDULED_PROFILES) & set(cfg.get("profiles", {}))
+    options = _cm_add_options()
+    if not options:
+        errors.append("option census: CMakeLists.txt holds no MDBX add_option "
+                      "calls (or the file is missing) - nothing to account")
+        return
+    accounting = cfg.get("zones_notes", "") + " " + " ".join(cfg.get("notes", []))
+    carried = set()
+    for cell in cfg.get("cells", []):
+        cid = cell["id"]
+        in_sched = bool({p for p, ids in cfg.get("profiles", {}).items()
+                         if cid in ids} & scheduled)
+        args, cmake = {}, cell.get("cmake") or []
+        for arg in cmake:
+            m = re.match(r"-D(MDBX_[A-Z0-9_]+)(?::\w+)?=(.*)", arg)
+            if m:
+                args[m.group(1)] = m.group(2)
+        for name, raw in args.items():
+            if name in CENSUS_SETTINGS:
+                continue
+            if name not in options:
+                errors.append(
+                    f"option census: cell {cid}: {name} is not an add_option "
+                    f"option of CMakeLists.txt and not a known build setting - "
+                    f"extend the census")
+                continue
+            if in_sched and name not in carried:
+                default = _census_default(name, options[name], cid, args, cmake)
+                value = raw.strip().strip('"').upper()
+                value = _CENSUS_BOOL.get(value, value)
+                if default is None or value != default:
+                    carried.add(name)
+    for name in sorted(options):
+        if name not in carried and not re.search(r"\b" + name + r"\b", accounting):
+            errors.append(
+                f"option census: {name} has no non-default value carried by a "
+                f"scheduled cell and is not named in the registry's accounting "
+                f"note - carry it or document the exclusion")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("cmd", choices=("check-coverage", "check-structure"))
@@ -358,6 +469,7 @@ def main():
     check_selection_default(errors)
     if args.cmd == "check-coverage":
         check_coverage(cfg, errors)
+        check_option_census(cfg, errors)
 
     if errors:
         print(f"validate-config[{args.cmd}]: {len(errors)} issue(s):",

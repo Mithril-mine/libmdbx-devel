@@ -144,7 +144,10 @@ jobs:
         # tests/ci/test_check_testing_api.py (the testing-API pins and the
         # unit-name export check); tests/ci/test_validate_config.py (the
         # selection-default consistency of validate-config.py); and
-        # tests/ci/test_lcov_to_cobertura.py (the coverage converter). The
+        # tests/ci/test_lcov_to_cobertura.py (the coverage converter);
+        # tests/ci/test_run_cell.py (the per-cell install step of run-cell.py)
+        # and tests/ci/test_select_cells.py (the composed profile selection).
+        # The
         # orchestrator tests read the git history of this checkout: the full
         # fetch above is what they need.
         shell: bash

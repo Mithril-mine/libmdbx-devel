@@ -1,10 +1,12 @@
 name: ci-windows
 
 # Infra v3 platform nightly gate for Windows (compact matrix, see
-# tests/ci/config.json zones_notes). Runs the win-gate profile (10 registry
-# cells: the cxx-v142/v143/v145 diagonals, an msvc-v145 static run cell,
-# clang-cl (mscl) and mingw run cells, including the non-default option
-# deviations nodbisp/nobigfoot/nativeseh-off) at the FULL ctest scope.
+# tests/ci/config.json zones_notes). Runs the win-nightly-gate composition —
+# the win-gate profile (9 registry cells: the cxx-v142/v143/v145 diagonals,
+# an msvc-v145 static run cell, clang-cl (mscl) and mingw run cells,
+# including the non-default option deviations nodbisp/nativeseh-off)
+# plus the win-nightly profile (the settled option-deviation cells) — at the
+# FULL ctest scope.
 #
 # NOT a duplicate: ci-dispatch handles push-quick and manual/agent profile
 # dispatches; the nightly ownership belongs to the four platform workflows.
@@ -57,7 +59,7 @@ jobs:
           GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          CELLS=$(tests/ci/select-cells.py --profile win-gate)
+          CELLS=$(tests/ci/select-cells.py --profile win-nightly-gate)
           REF="${EVENT_REF:-${GITHUB_REF_NAME:-master}}"
           JSON=$(tests/ci/resolve-cells.py "$CELLS" full 2> >(sed 's/^/==> /' >&2) || { echo "resolve-cells failed" >&2; exit 1; })
           echo "cells=${JSON}" >> "$GITHUB_OUTPUT"

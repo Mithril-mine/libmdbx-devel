@@ -87,13 +87,18 @@ remains only as the SourceCraft cube runner.
   CMake never reads env), `cmake[]` (args, `flag|value` form),
   `ctest` (`regex`/`exclude`/null), `build_only` (Android), `ndk` (Android NDK version, consumed
   by `setup-ndk` in ci-run.yml), `emulator` (B5 pilot: `{api-level, arch}` — the cell is built
-  and its tests are replayed on a booted Android emulator via adb instead of ctest), `note`.
+  and its tests are replayed on a booted Android emulator via adb instead of ctest), `note`,
+  `install` (a list of argv lists run through run-cell.py before the cmake
+  section, in the cell's env — the registry `PATH` entry prepended to the
+  inherited runner PATH — cwd the repo root, no shell, no `${VAR}` expansion, rc 1 on
+  any failure incl. an exec failure, no timeout of its own: the job cap bounds it; a
+  local run-cell.py run executes the install locally too).
   The historical ARM64 Windows
   `ctest.exclude=smoke_sp_` quarantine was removed in 2026-10 after the smoke-framework
   fixes. Generator pinning: a cell that passes `-G`/`-A`/`-T`
   is never overridden with Ninja; cells without them default to Ninja when available.
  - **Local runner** — `tests/ci/run-cell.py <cell-id> [--scope fast|full] [--build-dir <dir>]`: pure CMake/CTest,
-  no `ci.sh`; rc 0 = ok, 1 = build/test fail, 2 = unknown id/usage. Reproduces a failing cell
+  no `ci.sh`; rc 0 = ok, 1 = build/test/install fail, 2 = unknown id/usage. Reproduces a failing cell
   locally on Linux-capable cells. Exports `GTEST_RUNTIME_LIMIT` (default `CI_CTEST_TIMEOUT − 60`,
   i.e. 540s) for the in-test soft deadline and passes through `GTEST_RUNTIME_DEADLINE` (an absolute
   UTC-epoch deadline so a whole parallel run stops at one shared instant; the earliest of the two
@@ -128,7 +133,8 @@ remains only as the SourceCraft cube runner.
 - **Runner** — `.github/workflows/ci-run.yml` (`workflow_call`): checkout ref (fetch-depth 0 +
   tags), optional `setup-ndk` (Android `ndk` field) with NDK_PATH/ANDROID_NDK_HOME export,
   toolchain env (a registry `PATH` entry is prepended to the runner PATH in-process by
-  `run-cell.py`), configure+build (with `--config` for multi-config generators; Ninja only when the cell does
+  `run-cell.py`), the per-cell `install` argv lists (before cmake; rc 1 on any failure
+  incl. an exec failure), configure+build (with `--config` for multi-config generators; Ninja only when the cell does
   not pin `-G`/`-A`/`-T`), ctest per-cell regex/exclude and `-C` config (skipped for
   `build_only`), artifacts on failure. Emulator cells (`emulator` field) run the whole build +
   test replay after the emulator boot step (`tests/ci/android-emulator-boot.sh`: two bounded
@@ -137,16 +143,17 @@ remains only as the SourceCraft cube runner.
 
   | Profile | Cells | Use |
   |---|---|---|
-  | `push-quick` | 13 | every push (devel/master) / PR gate baseline |
-  | `win-gate` | 10 | added on common-code changes (Windows axis matrix, full scope nightly) |
+  | `push-quick` | 12 | every push (devel/master) / PR gate baseline |
+  | `win-gate` | 9 | added on common-code changes (Windows axis matrix, full scope nightly) |
   | `full` | 24 | with the change-addressed gate, the fail-safe of the orchestrator; on-demand dispatch |
   | `coverage` | 3 | coverage-export cells |
   | `linux-locking` | 8 | MDBX_LOCKING flavors (SYSV/1988/2001/2008 x gcc/clang, Linux-only — fixed on Windows) |
   | `win-arm64` | 24 | ARM64-Windows cells |
   | `android-emulator` | 1 | android emulator pilot |
-  | `linux-nightly` | 12 | `ci-linux` schedule (+ the classic `make check` gate) |
+  | `linux-nightly` | 14 | `ci-linux` schedule (+ the classic `make check` gate) |
   | `mac-nightly` | 5 | `ci-macos` schedule (incl. the three `macos-lock-futex*` cells) |
-  | `android-nightly` | 4 | `ci-android` schedule |
+    | `android-nightly` | 9 | `ci-android` schedule (the r26d/r27d build-only matrix + the r29 arm64 gate + the emulator pilot) |
+  | `win-nightly` | 31 | `ci-windows` schedule (the settled option-deviation cells + the static/CRT/toolset/target legs) |
 
 - **master-config rule**: GitHub `repository_dispatch`/`schedule` fire only if the workflow file
   exists on the default branch and run against its HEAD; SourceCraft reads CI config from

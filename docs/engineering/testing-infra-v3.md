@@ -10,10 +10,15 @@
 
 ## 1. Components
 
-- **Registry** — `tests/ci/config.json`, single source of truth: 193 build/test cells
+- **Registry** — `tests/ci/config.json`, single source of truth: 171 build/test cells
   (`id`, `runs-on`, `cmake` args incl. the `flag|value` pair form, `ctest`
   regex/exclude/runtime, `env`, optional `coverage`/`build_only`/`ndk`/`emulator`/
-  `expected_sec`/`build_parallel`), profiles, and `common_prefixes` (12 entries).
+  `expected_sec`/`build_parallel`/`install` — a list of argv lists run through
+  run-cell.py before the cmake section, in the cell's env (the registry `PATH` entry
+  prepended to the inherited runner PATH), cwd the repo root, no shell, no `${VAR}`
+  expansion, rc 1 on any failure incl. an exec failure, no timeout of its own (the job
+  cap bounds it), a local run-cell.py run executes the install locally too), profiles,
+  and `common_prefixes` (12 entries).
   All MDBX build options are explicit `cmake` args — an `MDBX_*` env key is
   forbidden by the structure check (CMake never reads env; the runner is cmake-based).
   Every test-running cell carries an explicit `MDBX_CHECKING > 0` (the checked tier:
@@ -79,8 +84,9 @@
   less than an ordinary push; the matrix resolver refuses a selection without a cell, so
   a failed orchestrator fails the `resolve` job instead of running nothing.
 - **Runner** — `.github/workflows/ci-run.yml` (`workflow_call`): exactly one registry
-  cell per call, scope `fast`|`fast+hygiene`|`full`, per-cell env/cmake/ctest
-  semantics (build-only, emulator, NDK), the `nightly` input (the platform schedules
+  cell per call, scope `fast`|`fast+hygiene`|`full`, per-cell env/install/cmake/ctest
+  semantics (build-only, emulator, NDK, the `install` argv lists before cmake), the
+  `nightly` input (the platform schedules
   pass `CI_NIGHTLY=1` through it, enabling `GTEST_SHUFFLE` so a different subset of
   the suite runs each night under the soft deadline), `cell-metrics-<cell>` metrics
   artifact, coverage export and failure artifacts.
@@ -92,18 +98,19 @@
 
 | Profile | Cells | Consumed by |
 |---|---|---|
-| `push-quick` | 13 | every push (devel/master) / PR gate baseline |
-| `win-gate` | 10 | added on common-code changes (Windows axis matrix) |
+| `push-quick` | 12 | every push (devel/master) / PR gate baseline |
+| `win-gate` | 9 | added on common-code changes (Windows axis matrix, full scope nightly) |
 | `full` | 24 | with the change-addressed gate, the fail-safe of the orchestrator; on-demand dispatch |
 | `coverage` | 3 | weekly `ci-dispatch` schedule (Sunday, the codecov export) + on-demand dispatch |
 | `linux-locking` | 8 | `MDBX_LOCKING` flavors |
 | `win-arm64` | 24 | ARM64-Windows cells |
 | `android-emulator` | 1 | emulator pilot |
-| `linux-nightly` | 12 | `ci-linux` schedule (+ the classic `make check` gate) |
+| `linux-nightly` | 14 | `ci-linux` schedule (+ the classic `make check` gate) |
 | `mac-nightly` | 5 | `ci-macos` schedule (incl. the three `macos-lock-futex*` cells) |
-| `android-nightly` | 4 | `ci-android` schedule |
+| `android-nightly` | 9 | `ci-android` schedule (the r26d/r27d build-only matrix + the r29 arm64 gate + the emulator pilot) |
+| `win-nightly` | 31 | `ci-windows` schedule (the settled option-deviation cells + the static/CRT/toolset/target legs) |
 
-`ci-windows` nightly runs the `win-gate` profile; the platform workflows also
+`ci-windows` nightly runs the `win-nightly-gate` composition (the `win-gate` and `win-nightly` profiles); the platform workflows also
 consume `repository_dispatch {dispatch-event}` (payload `ref`) — the shared agent
 fan-out signal (together with `ci-dispatch` and `ci-mcp-shared-graph-memory`).
 
@@ -135,7 +142,8 @@ even when a run happens to select a coverage cell.
 
 - `tests/ci/validate-config.py check-structure` — unique ids, required fields,
   runners from `KNOWN_RUNNERS`, profile references resolve, common prefixes exist
-  on disk, `build_only` cells carry no ctest.
+  on disk, `build_only` cells carry no ctest, the `install` field is a list of
+  non-empty argv lists.
 - `check-coverage` — the change-addressed gate covers every OS/toolchain/arch/build
   axis derived from cell ids (`parse_axes`); additions to the id scheme must be
   mirrored there.
@@ -149,7 +157,9 @@ even when a run happens to select a coverage cell.
   orchestrator (`test_orchestrate.py`, over the git history of the checkout), the
   matrix resolver (`test_resolve_cells.py`), the testing-API pins
   (`test_check_testing_api.py`), the selection-default consistency
-  (`test_validate_config.py`) and the coverage converter
+  (`test_validate_config.py`), the per-cell install step of run-cell.py
+  (`test_run_cell.py`), the composed profile selection
+  (`test_select_cells.py`) and the coverage converter
   (`test_lcov_to_cobertura.py`): `python3 -m pytest tests/ci -q`. pytest is required.
 
 ## 4. Extending

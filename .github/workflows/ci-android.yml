@@ -2,8 +2,9 @@ name: ci-android
 
 # Infra v3 platform nightly gate for Android (compact matrix, see
 # tests/ci/config.json zones_notes). Runs the android-nightly profile
-# (3 build-only cells: NDK r26d/r27d/r29 x oldest/newest ABI surface, plus
-# the r30 x86_64 emulator pilot running smoke-basic/smoke-chk via adb).
+# (8 build-only cells: the r26d/r27d x ABI matrix completed and the r29
+# arm64 gate, plus the r30 x86_64 emulator pilot running
+# smoke-basic/smoke-chk via adb).
 #
 # NDK builds are clang by definition (Bionic toolchain); deeper ABI coverage
 # (15 legacy combinations) stays available via ci-dispatch manual profile

@@ -86,8 +86,15 @@ int osal_ioring_add(osal_ioring_t *ior, const size_t offset, void *data, const s
     item = ior->last;
     if (unlikely(ior_offset(item) + ior_last_bytes(ior, item) == offset) &&
         likely(ior_last_bytes(ior, item) + bytes <= MAX_IO_BYTES)) {
+      /* The gather-alignment check ORs the low bits of data, the last
+       * item's tail and both segment buffers. Buffer holds PtrToPtr64() of
+       * a host pointer, so the low bits of the SDK's canonical Ptr64ToPtr()
+       * down-cast equal those of the original pointer; the former
+       * (uint64_t) hop widened a 32-bit pointer and tripped -Werror on
+       * mingw-32 - the first true i686 compile exposed it (issue
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/923). */
       if (use_gather &&
-          ((bytes | (uintptr_t)data | ior->last_bytes | (uintptr_t)(uint64_t)item->sgv[0].Buffer) &
+          ((bytes | (uintptr_t)data | ior->last_bytes | (uintptr_t)Ptr64ToPtr(item->sgv[0].Buffer)) &
            ior_alignment_mask) == 0 &&
           (item->single.iov_len & ior_WriteFile_flag) == 0 && ior->last_sgvcnt + (size_t)segments < OSAL_IOV_MAX) {
         ASSERT(ior->overlapped_fd);

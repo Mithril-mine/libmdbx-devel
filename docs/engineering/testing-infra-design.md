@@ -108,7 +108,7 @@ in a workflow matrix row: `runs-on`, toolchain env, cmake args, ctest args.
   - `pull_request` → **change-addressed** selection: diff against the merge base;
     any change touching a `common_prefix` (`src/`, `cmake/`, `CMakeLists.txt`,
     `mdbx.h`, `.github/workflows/`, ...) runs the gate
-    `union(push-quick, win-gate)` (~16 cells) — the full Windows axis matrix
+    `union(push-quick, win-gate)` (21 cells) — the full Windows axis matrix
     (v142/v143/v145, mscl, mingw, x64/win32/arm64, mscrt on/off, shared on/off,
     debug/release) plus Linux/macOS. Docs-only changes run `push-quick`.
   - `workflow_dispatch` → inputs: `profile` (choice) or `cell` (choice/free), plus `ref`.
@@ -141,7 +141,7 @@ in a workflow matrix row: `runs-on`, toolchain env, cmake args, ctest args.
 | Request | Resolved to |
 | --- | --- |
 | `push` on any branch | `push-quick` profile (7 cells) |
-| `pull_request` (common change vs merge-base) | `change-addressed` = union(`push-quick`, `win-gate`) (~16 cells) |
+| `pull_request` (common change vs merge-base) | `change-addressed` = union(`push-quick`, `win-gate`) (21 cells) |
 | `pull_request` (docs/skynet only) | `push-quick` profile |
 | `schedule` daily | `full` profile on `master` HEAD (190 cells, nightly depth) |
 | `workflow_dispatch` with `cell=win-msvc-v145-arm64-...` | that single cell |

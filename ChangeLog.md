@@ -74,6 +74,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed a failed audit validation during a cursor delete or put leaving the transaction committable ([#757](https://github.com/Mithril-mine/libmdbx-devel/issues/757)).
     - Fixed a bunch-delete on an unpositioned cursor aborting assert-enabled builds ([#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)).
     - Fixed a wrong-size `MDBX_SET` key on an `MDBX_INTEGERKEY` table aborting assert-enabled builds when the cursor was positioned ([#690](https://github.com/Mithril-mine/libmdbx-devel/issues/690)).
+    - Fixed a wrong-size `MDBX_GET_BOTH` or `MDBX_GET_BOTH_RANGE` value aborting assert-enabled builds ([#917](https://github.com/Mithril-mine/libmdbx-devel/issues/917)).
     - Fixed a GC-record corruption when the retired-pages list grows during a GC write ([#494](https://github.com/Mithril-mine/libmdbx-devel/issues/494)).
     - Fixed unbounded dense-solving work stalling commits on boundary GC shapes, with fewer GC slots consumed by the solver ([#497](https://github.com/Mithril-mine/libmdbx-devel/issues/497)).
     - Fixed a failed begin of a nested transaction corrupting the parent's geometry with a spurious resize-undo ([#448](https://github.com/Mithril-mine/libmdbx-devel/issues/448)).
@@ -202,6 +203,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed the C++ `map_handle::info` mode accessors producing undeclared `key_mode`/`value_mode` values ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
     - Fixed 32-bit overflow of the C++ hex and Base58 encoders' length estimation ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
     - Fixed the C++ `buffer_pair_spec` allocator constructor being unconditionally `noexcept` ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
+    - Fixed the out-of-bounds clone of a reference buffer in the C++ API on 32-bit builds ([#923](https://github.com/Mithril-mine/libmdbx-devel/issues/923)).
     - Fixed `mdbx_cursor_del()` and `MDBX_PREV` misbehaving after `mdbx_cursor_scan()` reached the end ([#707](https://github.com/Mithril-mine/libmdbx-devel/issues/707)).
     - Fixed `mdbx_cursor_del()` and `MDBX_PREV` after an empty delete of the records following the cursor ([#814](https://github.com/Mithril-mine/libmdbx-devel/issues/814)).
     - Fixed readers getting spurious `MDBX_CORRUPTED` while a writer commits without `MDBX_WRITEMAP` ([#710](https://github.com/Mithril-mine/libmdbx-devel/issues/710), [Mithril-mine/libmdbx#380](https://github.com/Mithril-mine/libmdbx/issues/380)).
