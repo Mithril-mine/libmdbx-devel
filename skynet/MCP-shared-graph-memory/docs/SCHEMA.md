@@ -18,7 +18,7 @@
 | `simhash` | INTEGERKEY | uint64 id → uint64 hash | дедупликация (Hamming ≤ 3) |
 | `access` | INTEGERKEY | uint64 id → 24 B: score+last_access+count | LRU/тиринг |
 | `archive` | DEFAULTS | record_key → JSON | миграция cold-записей |
-| `meta` | DEFAULTS | `next_id` → uint64; `schema_ver` → str; `map_repo`/`map_revision`/`map_scanned_at` → str | sequence id; версия схемы (SCHEMA_VERSION); репозиторий/ревизия/время догоняющего скана карты (пишет `tools/catch_up_scan.py`) |
+| `meta` | DEFAULTS | `next_id` → uint64; `schema_ver` → str; `map_repo`/`map_revision`/`map_scanned_at`/`map_error`/`map_error_target`/`map_error_at` → str | sequence id; версия схемы (SCHEMA_VERSION); репозиторий/ревизия/время догоняющего скана карты и запись его последнего сбоя (пишет `tools/catch_up_scan.py`) |
 | `symbols` | DEFAULTS | fq-имя символа → JSON | карта исходников (codegraph) |
 | `call_edges` | DUPSORT | `caller_id` → JSON `{kind, resolved, ambiguous, callee}` | вызовы (syntax/semantic) |
 | `call_edges_rev` | DUPSORT | `callee_id` → `caller_id` | обратные рёбра (impact) |
