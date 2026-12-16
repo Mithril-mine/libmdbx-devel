@@ -33,22 +33,43 @@
   `MDBX_TEST_EXPECT_LOCKING=6`: a unit of that flavor that would skip turns into a
   failure, so the cell cannot be green without its flavor (a cell that built another
   flavor fails every unit of the declared one).
-- **The memory order of the arm64 cells** — the arm64 runners of the registry
-  (`macos-latest` and `xcode-27` on macOS, `ubuntu-26.04-arm`,
-  `windows-11-vs2026-arm`) emulate
-  arm64 on x86_64 hosts, by the owner's word of 2026-12-07: their memory model is
-  effectively that of x86_64 — TSO — and not the relaxed memory order of a real ARM64
-  processor (the owner's note of 2026-12-08), so a defect of the weak order does not
-  reproduce on them. The torn meta-page read of
-  [#710](https://github.com/Mithril-mine/libmdbx-devel/issues/710) was red on a real
-  Apple M4 without the fix, and the issue was closed on that evidence, not on a CI run.
-  A green arm64 cell is therefore no evidence of the memory order. What a test of the
-  order is worth, and where its red proof comes from:
-  [tests/AGENTS.md](../../tests/AGENTS.md) section 7. Open question (escalated to the
-  owner, [PR #906](https://github.com/Mithril-mine/libmdbx-devel/pull/906)): the CI log
-  of job 151545457841 on `windows-11-vs2026-arm` names a native ARM64 image,
-  contradicting the emulation statement — until resolved that leg is not evidence of
-  either memory model.
+- **The mscrt-off proof is non-Debug and MSVC-only** — the CRT-free proof
+  lives in the non-Debug MSVC flavors alone: `CMakeLists.txt` applies
+  `/NODEFAULTLIB` to the `mdbx` target inside `if(MSVC)`, with
+  `MDBX_NTDLL_EXTRA_IMPLIB` and `MDBX_WITHOUT_MSVC_CRT`, in the non-`Debug`
+  configurations only, so a `Debug` cell with `MDBX_WITHOUT_MSVC_CRT=ON`
+  links the CRT runtime anyway and its green run is not evidence of anything
+  CRT-free; no mingw build carries the proof at all — the proof cells are
+  the release `mscrt-off` ones of the MSVC toolchains. Found by the nightly
+  of [PR #911](https://github.com/Mithril-mine/libmdbx-devel/pull/911)
+  ([issue #924](https://github.com/Mithril-mine/libmdbx-devel/issues/924) and
+  [issue #925](https://github.com/Mithril-mine/libmdbx-devel/issues/925)).
+  <!-- @anchor: testing-infra-arm64-memory-order -->
+- **The memory order of the arm64 cells** — an MP litmus probe decided the
+  question on 2026-12-16, by the owner's criterion (a difference between the
+  arm64 and the x86 legs in the expected direction, and only then a verdict):
+  relaxed `std::atomic` stores with compiler barriers alone (the disassembly
+  shows bare `str`/`ldr`, no `dmb`/`dsb`/`isb`), the writer pinned to cpu0 and
+  the reader to cpu3, 40M iterations — the x86 control (`ubuntu-latest`) 0
+  reorderings; `windows-11-vs2026-arm` 1,927,864; `windows-11-arm` 2,147,165;
+  `ubuntu-26.04-arm` 1,197,908. The three ARM runners show the relaxed order
+  of a real ARM64 — they are native ARM64, and their cells are valid evidence
+  of the memory order: a weak-order regression test takes its red/green proof
+  from them. The registry hosts cells on two of the three
+  (`ubuntu-26.04-arm`, `windows-11-vs2026-arm`); no cell runs on
+  `windows-11-arm` yet, so until one is registered the proof cells are those
+  two. The macOS arm64 runners (`macos-latest`, `xcode-27`) were not
+  covered by the probe — no statement about their memory model until one is
+  made. A runner is an arm64 runner by the notes of the registry, not by the
+  word arm in its label (`xcode-27` carries none). The probe is the litmus run
+  [49652642415](https://github.com/Mithril-mine/libmdbx-devel/actions/runs/49652642415)
+  of the closed throwaway PR (the branch is deleted, the run and its logs
+  remain); the torn meta-page read of
+  [#710](https://github.com/Mithril-mine/libmdbx-devel/issues/710) — red on a
+  real Apple M4 without the fix — was the incident behind the refuted
+  emulation assumption. What a test of the order is worth, and where its red
+  proof comes from: [tests/AGENTS.md](../../tests/AGENTS.md),
+  "Cross-platform correctness".
 - **Two-tier change addressing** — `tests/ci/select-cells.py`: a diff touching any
   `common_prefixes` entry selects the change-addressed gate
   (`push-quick` ∪ `win-gate`, covering the full Windows axis matrix), otherwise
