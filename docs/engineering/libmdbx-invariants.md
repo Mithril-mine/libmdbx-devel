@@ -198,6 +198,7 @@ S2/S3/S4/S6/S7/S11/S14 (B+tree↔CoW↔GC↔Txn↔Cursor↔Overflow↔WAF) —
 | PAIR-N5 | `F_ISSET` — ALL-bits: advance-ветка `cursor_del` недостижима для не-filled outer-состояний |
 | INV-CC4/CC5 | Каждая явная регистрация временного курсора в `txn->cursors[dbi]` обязана париться на каждом выходе (23 сайта проверены; единственное нарушение — cursor-put-current-dangling-registration, исправлен) |
 | INV-CB1..CB6 | Границы роста sub-page (subpage_limit ≤ leaf_nodemax−NODESIZE); dupfix size bound; «отравленный» txn содержит курсоры; clc pin discipline; единая кодировка seek-промаха за концом; full-collapse навигация |
+| INV-SEEK-MISS | Дополнение к `cursor-seek-exact-miss-hollow` (точный промах ⇒ полая пара — там): EQUAL-вердикты `MDBX_TO_KEY_EQUAL`, `MDBX_TO_PAIR_EQUAL`, `MDBX_TO_EXACT_KEY_VALUE_EQUAL` детерминированы и после seek шага не делают — классы исходов промахов даёт таблица семейства [cursor-mechanics.md](cursor-mechanics.md) (`@anchor:cursor-both-family-tables`); судьба курсора при промахе `MDBX_TO_KEY_EQUAL` оговорена в контракте `mdbx.h` — NOTFOUND при существующем большем ключе, курсор остаётся на ближайшем большем ключе, запись читаема и removable; промах за концом — единая EOF-кодировка (INV-CB6), после незавершённого SET_RANGE за концом отказавший курсор не читает и не перезаписывает последнюю запись (issue [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689), фикс [b1d2f87a](https://github.com/Mithril-mine/libmdbx-devel/commit/b1d2f87a21cb6e681daf6dbaf45187f328651a66), юнит `tests/ut/issues/issue_gh0689.c++`); измеренные классы и судьбы промахов — [cursor-mechanics.md](cursor-mechanics.md) (+ `.en`, [PR #926](https://github.com/Mithril-mine/libmdbx-devel/pull/926)) |
 | INV-CUT-COUNT | Счётчик таблицы (`tree->items`) — свидетельство удалений для cut-API (`mdbx_cursor_bunch_delete()` и `mdbx_cursor_delete_range()` в `api-cursor.c`): на каждом выходе после удалённой записи счётчик уже уменьшен, поэтому одно сравнение на выходе (`tree_cutoff_range()` в `tree-cutoff.c` и выход `mdbx_cursor_bunch_delete()`) отличает ошибку после удаления — счётчик изменён, транзакция помечается `MDBX_TXN_ERROR` — от ошибки до первого удаления — счётчик цел, транзакция остаётся в состоянии, которое оставил отказавший шаг. Свойство держат сайты: `cursor_del()` в `cursor-mut.c` считает целый ключ до `node_del()` и одно значение DUPSORT-ключа — на выходе ошибки вложенного удаления; дубликатный цикл `cutoff_storey()` сводит счётчик таблицы и копию второго курсора на каждом выходе, ошибочные включены; заголовок вложенного дерева в узле на успехе пишет хвост выреза — внешний `cursor_del()` возвращает в узел освеженную копию `begin` или удаляет узел вместе с последними значениями ключа, на ошибочном выходе пишет заголовок сам выход, поскольку ошибка возвращается мимо хвоста; `tree_cutoff_twig()` уменьшает счётчик на листе до его retire; `cutoff_zikkurat()` и `tbl_purge()` в `table.c` помечают транзакцию при любой своей ошибке, а счётчик очищаемой таблицы обнуляется только по завершении очистки. Доказано матрицами отказов с fault'ом после первого удаления: `cut-txn-error` (все 11 действий и все 7 форм диапазона) и `delete-range-contracts` ([#670](https://github.com/Mithril-mine/libmdbx-devel/issues/670)) |
 | cursor-seek-exact-miss-hollow | Каждый промах точного поиска в `cursor_seek()` модуля `cursor-seek.c` (`SET`/`SET_KEY` — по ключу; `GET_BOTH` — по паре; `GET_BOTH_RANGE` — по ключу и по значению, на мульти- и на одиночном ключе) выходит из функции только через общий `target_not_found` (`@anchor:cursor-seek-target-not-found-hollow`): `NOTFOUND` ⇒ hollow пары. Постусловие проверяют `cASSERT0` в `cursor_ops()`; иные `NOTFOUND`-выходы — транзиентные пустые структуры (пустой первый лист при создании первой страницы, пустой корень пустой таблицы), исключённые условием `mc->tree->items` постусловия. Закрепления: юнит `both-range-single-miss-hollow-gh0674`, ячейки `key_single_value_above_all` измерителя `mechanics-measure`; близнецы `stable`/`lts` несут ту же ногу без исправления — лемма верна для master; перенос — отдельная производная для ветки |
 
@@ -261,15 +262,16 @@ loads), mdbx.h inline layer, C++-обёртки zero-overhead (асс-прове
 
 Что этим документом ещё не описано — ведётся по [AGENTS.md](../../AGENTS.md), `@anchor:agents-md-doc-map`:
 отсутствие леммы здесь — не свидетельство отсутствия требования. По состоянию
-на 2026-12-15 документ не называет — ни именем файла без расширения (регистр
-не важен, дефис или подчёркивание), ни именем функции, определённой в этом
-файле, — 31 модуль `src/`: `alloy.c`, `api-cold.c`, `api-copy.c`,
+на 2026-12-16 документ не называет — в тексте до заголовка этого раздела, —
+ни именем файла без расширения (регистр не важен, дефис и подчёркивание
+опускаются, достаточно подстрочного вхождения), ни именем функции,
+определённой в этом файле (достаточно вхождения имени с границами слова), — 27 модулей `src/`: `alloy.c`, `api-copy.c`,
 `api-dbi.c`, `api-extra.c`, `api-gc.c`, `api-get-cached.c`,
 `api-key-transform.c`, `api-misc.c`, `api-opts.c`, `api-range-estimate.c`,
-`api-txn-data.c`, `api-txn.c`, `chk-report.c`, `chk-walk.c`, `cursor-nav.c`,
+`api-txn-data.c`, `chk-report.c`, `chk-walk.c`, `cursor-nav.c`,
 `cursor-setup.c`, `dml.c`, `gc-get.c`,
-`histogram.c`, `lck-windows.c`, `logging_and_debug.c`, `mvcc-readers.c`,
-`page-get.c`, `page-iov.c`, `page-ops.c`, `rthc.c`,
+`histogram.c`, `logging_and_debug.c`, `mvcc-readers.c`,
+`page-get.c`, `page-iov.c`, `page-ops.c`,
 `tree-search.c`, `txl.c`, `txn-ro.c`, `utils.c`.
 
 Часть из них покрыта предметными леммами без имени модуля (`txn-ro` — только
