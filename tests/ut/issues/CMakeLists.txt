@@ -62,7 +62,8 @@ add_gtest_merged(t_issues-cursor-tree SOURCES
         "issue_gh0940.c++"
         "issue_gh0958.c++"
         "issue_gh0966.c++"
-        "issue_gh0967.c++")
+        "issue_gh0967.c++"
+        "issue_gh0976.c++")
 add_gtest_unit(t_issues-cursor-tree subtree-root-corrupt-gh0017 SUITE subtree_root_corrupt_gh0017 LABELS "ut;ut.issues")
 # t_issues-cxx-api: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-cxx-api SOURCES
@@ -272,6 +273,7 @@ add_gtest_unit(t_issues-cursor-tree cursor-get-key-untouched-gh0940 SUITE cursor
 add_gtest_unit(t_issues-cursor-tree cursor-put-current-at-eof-gh0958 SUITE cursor_put_current_at_eof_gh0958 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree prev-after-next-miss-gh0966 SUITE prev_after_next_miss_gh0966 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree missed-backward-keeps-eof-gh0967 SUITE missed_backward_keeps_eof_gh0967 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree dropped-table-cursor-baddbi-gh0976 SUITE dropped_table_cursor_baddbi_gh0976 LABELS "ut;ut.issues")
 
 add_gtest_unit(t_issues-txn open-by-name-not-stale-gh0995 SUITE open_by_name_not_stale_gh0995 LABELS "ut;ut.issues")
 

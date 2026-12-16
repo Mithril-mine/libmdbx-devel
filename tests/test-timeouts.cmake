@@ -105,6 +105,7 @@ set(MDBX_TEST_TIMEOUTS
   "distance-scroll-distribute=90"
   "distribute-invalid-args-gh0033=30"
   "doubtless-positioning=240"
+  "dropped-table-cursor-baddbi-gh0976=30"
   "dump-arg-order-gh0071=30"
   "dump-truncation-gh0070=30"
   "dup-cursor-fulldepth-gh0084=60"

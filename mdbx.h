@@ -6389,7 +6389,16 @@ LIBMDBX_API MDBX_cursor *mdbx_cursor_create(void *context);
  *                     or \ref mdbx_cursor_open().
  * \param [in] ctx     An arbitrary pointer for whatever the application needs.
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success.
+ * \retval MDBX_BAD_DBI  The cursor's table was dropped and deleted, as recognized
+ *                       by \ref mdbx_cursor_get() - while the cursor's handle
+ *                       lies beyond the current handle space of the environment,
+ *                       which the release of the table's top DBI-slot
+ *                       effectively brings about; otherwise the recognition
+ *                       does not fire here and the former answer stands.
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 LIBMDBX_API int mdbx_cursor_set_userctx(MDBX_cursor *cursor, void *ctx);
 
 /** \brief Get the application information associated with the MDBX_cursor.
@@ -6442,7 +6451,9 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API void *mdbx_cursor_get_userctx(const MDBX_
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
  * \retval MDBX_BAD_DBI    The table is absent from the snapshot of the
- *                         transaction, \see mdbx_dbi_stat().
+ *                         transaction, e.g. it was dropped and deleted
+ *                         by another committed transaction,
+ *                         \see mdbx_dbi_stat().
  * \retval MDBX_EINVAL  An invalid parameter was specified. */
 LIBMDBX_API int mdbx_cursor_bind(MDBX_txn *txn, MDBX_cursor *cursor, MDBX_dbi dbi);
 
@@ -6457,6 +6468,18 @@ LIBMDBX_API int mdbx_cursor_bind(MDBX_txn *txn, MDBX_cursor *cursor, MDBX_dbi db
  * one is refused with MDBX_EINVAL: such cursors are managed by the nested
  * transaction lifecycle (see \ref mdbx_cursor_bind()). Otherwise unbinding is
  * performed as usual, including from a live nested transaction.
+ *
+ * Unbinding a cursor whose table handle is no longer valid for the transaction
+ * succeeds as usual (see \ref mdbx_cursor_get() for the \ref MDBX_BAD_DBI case
+ * of such a cursor), since unbind touches no table, except while a nested
+ * transaction of the cursor's own transaction is active: then it answers
+ * \ref MDBX_BAD_DBI like the other operations of such a cursor. The recognition
+ * holds while the cursor's handle lies beyond the current handle space of the
+ * environment - what the release of the table's top DBI-slot effectively
+ * brings about; once a later table takes the freed slot back, the recognition
+ * ends and the former answers hold: the unbind succeeds,
+ * or is refused with \ref MDBX_EINVAL for a cursor continuing from the parent
+ * transaction.
  *
  * \see mdbx_cursor_renew()
  * \see mdbx_cursor_bind()
@@ -6483,7 +6506,12 @@ LIBMDBX_API int mdbx_cursor_unbind(MDBX_cursor *cursor);
  *
  * \param [in] cursor   A cursor handle returned by \ref mdbx_cursor_open().
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success.
+ * \retval MDBX_BAD_DBI  The cursor's table is not in the transaction's snapshot,
+ *                       see \ref mdbx_cursor_get().
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 LIBMDBX_API int mdbx_cursor_reset(MDBX_cursor *cursor);
 
 /** \brief Create a cursor handle for the specified transaction and DBI handle.
@@ -6643,7 +6671,9 @@ LIBMDBX_INLINE_API(int, mdbx_txn_release_all_cursors, (const MDBX_txn *txn, bool
  *                               by current thread.
  * \retval MDBX_EINVAL  An invalid parameter was specified.
  * \retval MDBX_BAD_DBI The cursor was not bound to a DBI-handle,
- *                      such a handle became invalid, or the table is
+ *                      such a handle became invalid, e.g. the table was
+ *                      dropped and deleted by another committed transaction
+ *                      (see \ref mdbx_cursor_get()), or the table is
  *                      absent from the snapshot of the transaction,
  *                      \see mdbx_dbi_stat(). */
 LIBMDBX_API int mdbx_cursor_renew(MDBX_txn *txn, MDBX_cursor *cursor);
@@ -6659,7 +6689,14 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API MDBX_txn *mdbx_cursor_txn(const MDBX_curs
  * \ingroup c_cursors
  *
  * \param [in] cursor  A cursor handle returned by \ref mdbx_cursor_open().
- * \returns The table handle the given cursor is associated with. */
+ * \returns The table handle the given cursor is associated with, or `UINT_MAX`
+ *          for a non-live cursor or a cursor whose table handle is no longer
+ *          valid for the transaction and whose handle lies beyond the current
+ *          handle space of the environment (see \ref mdbx_cursor_get()) - what
+ *          the release of the top DBI-slot effectively brings about; while the
+ *          handle is inside that current handle space (in particular, once a
+ *          later table has taken the freed slot back), the former answer - the
+ *          slot's number - is kept. */
 LIBMDBX_API MDBX_dbi mdbx_cursor_dbi(const MDBX_cursor *cursor);
 
 /** \brief Copy cursor position and state.
@@ -6671,7 +6708,10 @@ LIBMDBX_API MDBX_dbi mdbx_cursor_dbi(const MDBX_cursor *cursor);
  * \param [in,out] dest  A destination cursor handle returned
  * by \ref mdbx_cursor_create() or \ref mdbx_cursor_open().
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success.
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 LIBMDBX_API int mdbx_cursor_copy(const MDBX_cursor *src, MDBX_cursor *dest);
 
 /** \brief Compares the position of the cursors.
@@ -6691,7 +6731,12 @@ LIBMDBX_API int mdbx_cursor_copy(const MDBX_cursor *src, MDBX_cursor *dest);
  *                              the multi-value positions are also compared.
  *
  * \retval A signed value in the semantics of the operator `<=>` (less than zero, zero, or greater than zero) as
- * a result of comparing cursor positions. */
+ * a result of comparing cursor positions.
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction: the same operation
+ * checks run here, but no error code is answered - the result for a cursor
+ * that fails the check is unspecified. */
 LIBMDBX_API int mdbx_cursor_compare(const MDBX_cursor *left, const MDBX_cursor *right, bool ignore_multival);
 
 /** \brief Retrieve by cursor.
@@ -6737,6 +6782,46 @@ LIBMDBX_API int mdbx_cursor_compare(const MDBX_cursor *left, const MDBX_cursor *
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
  * \retval MDBX_NOTFOUND  No matching key found.
+ * \retval MDBX_BAD_DBI  The cursor's table handle is no longer valid for the
+ *                      transaction: it was dropped and deleted by another
+ *                      committed transaction (or by the commit of a nested one)
+ *                      and the cursor's handle lies beyond the current handle
+ *                      space of the environment - what the release of its top
+ *                      DBI-slot effectively brings about. The recognition holds
+ *                      only while the handle stays beyond that current handle
+ *                      space: for any other slot position, and once a later
+ *                      table has taken the freed slot back, the cursor keeps
+ *                      the former answers (no new refusals; the reads then go
+ *                      through the ordinary dbi-sequence staleness check).
+ *                      A cursor over such a table answers
+ *                      this error from its read operations, the same as the
+ *                      other reads of the same transaction do (writes of a
+ *                      read-only transaction answer their own MDBX_EACCES first;
+ *                      unbind and a rebind to a valid handle succeed, except the
+ *                      unbind while a nested transaction of the cursor's own
+ *                      transaction is active - it answers MDBX_BAD_DBI). The
+ *                      transaction-state checks take priority: the operations
+ *                      whose check includes the erroneous bit - the reads and
+ *                      writes above - answer MDBX_BAD_TXN for an erroneous
+ *                      transaction, while the rebind family, whose check_txn()
+ *                      call omits that bit, and \ref mdbx_cursor_set_userctx()
+ *                      and \ref mdbx_cursor_ignord(), which run no transaction
+ *                      gate, answer from the drowned gate instead (the unbind
+ *                      answers MDBX_BAD_DBI when the erroneous and the
+ *                      active-child states coincide); an active nested
+ *                      transaction is answered with MDBX_BAD_TXN by the rebind
+ *                      family only, whose check_txn() call carries the
+ *                      MDBX_TXN_HAS_CHILD bit which the entry check of the
+ *                      operations above strips. A parked
+ *                      transaction is answered with MDBX_BAD_TXN only by the
+ *                      operations whose check includes the parked bit (without
+ *                      auto-unpark) - the pure checks, \ref mdbx_cursor_eof(),
+ *                      \ref mdbx_cursor_on_first(),
+ *                      \ref mdbx_cursor_on_last(), \ref mdbx_cursor_on_first_dup(),
+ *                      \ref mdbx_cursor_on_last_dup()
+ *                      and \ref mdbx_estimate_distance(), answer
+ *                      MDBX_BAD_DBI, while \ref mdbx_cursor_compare() answers
+ *                      no error code - its result is unspecified for such a cursor.
  * \retval MDBX_EINVAL    An invalid parameter was specified. */
 LIBMDBX_API int mdbx_cursor_get(MDBX_cursor *cursor, MDBX_val *key, MDBX_val *data, MDBX_cursor_op op);
 
@@ -6753,7 +6838,16 @@ LIBMDBX_API int mdbx_cursor_get(MDBX_cursor *cursor, MDBX_val *key, MDBX_val *da
  *
  * \param [in] cursor  A cursor handle returned by \ref mdbx_cursor_open().
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success.
+ * \retval MDBX_BAD_DBI  The cursor's table was dropped and deleted, as recognized
+ *                       by \ref mdbx_cursor_get() - while the cursor's handle
+ *                       lies beyond the current handle space of the environment,
+ *                       which the release of the table's top DBI-slot
+ *                       effectively brings about; otherwise the recognition
+ *                       does not fire here and the former answer stands.
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 LIBMDBX_API int mdbx_cursor_ignord(MDBX_cursor *cursor);
 
 /** \brief The type of predicative callback functions used by \ref mdbx_cursor_scan() and \ref mdbx_cursor_scan_from()
@@ -6828,6 +6922,8 @@ typedef int (*MDBX_predicate_func)(void *context, MDBX_val *key, MDBX_val *value
  * \see MDBX_predicate_func
  * \see mdbx_cursor_scan_from()
  * \see mdbx_cursor_get_batch()
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction.
  *
  * \returns The result of the scan operation, or an error code.
  *
@@ -6901,6 +6997,8 @@ LIBMDBX_API int mdbx_cursor_scan(MDBX_cursor *cursor, MDBX_predicate_func predic
  * \see MDBX_predicate_func
  * \see mdbx_cursor_scan()
  * \see mdbx_cursor_get_batch()
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction.
  *
  * \returns The result of the scan operation, or an error code.
  *
@@ -6968,7 +7066,12 @@ LIBMDBX_API int mdbx_cursor_scan_from(MDBX_cursor *cursor, MDBX_predicate_func p
  * \retval MDBX_ENODATA          The cursor has no position to continue from,
  *                               i.e. it has never been positioned or was reset
  *                               (MDBX_NEXT).
- * \retval MDBX_EINVAL           An invalid parameter was specified. */
+ * \retval MDBX_BAD_DBI          The cursor's table is not in the transaction's snapshot
+ *                               (see \ref mdbx_cursor_get()).
+ * \retval MDBX_EINVAL           An invalid parameter was specified.
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 LIBMDBX_API int mdbx_cursor_get_batch(MDBX_cursor *cursor, size_t *count, MDBX_val *pairs, size_t limit,
                                       MDBX_cursor_op op);
 
@@ -7056,6 +7159,9 @@ LIBMDBX_API int mdbx_cursor_get_batch(MDBX_cursor *cursor, size_t *count, MDBX_v
  * \retval MDBX_TXN_FULL      The transaction has too many dirty pages.
  * \retval MDBX_EACCES        An attempt was made to write in a read-only
  *                            transaction.
+ * \retval MDBX_BAD_DBI      The cursor's table is not in the transaction's snapshot
+ *                          (see \ref mdbx_cursor_get()); for a read-only transaction
+ *                          the MDBX_EACCES above is answered first.
  * \retval MDBX_EINVAL        An invalid parameter was specified. */
 LIBMDBX_API int mdbx_cursor_put(MDBX_cursor *cursor, const MDBX_val *key, MDBX_val *data, MDBX_put_flags_t flags);
 
@@ -7097,6 +7203,9 @@ LIBMDBX_API int mdbx_cursor_put(MDBX_cursor *cursor, const MDBX_val *key, MDBX_v
  * \retval MDBX_TXN_FULL      The transaction has too many dirty pages.
  * \retval MDBX_EACCES        An attempt was made to write in a read-only
  *                            transaction.
+ * \retval MDBX_BAD_DBI      The cursor's table is not in the transaction's snapshot
+ *                          (see \ref mdbx_cursor_get()); for a read-only transaction
+ *                          the MDBX_EACCES above is answered first.
  * \retval MDBX_EINVAL        An invalid parameter was specified. */
 LIBMDBX_API int mdbx_cursor_del(MDBX_cursor *cursor, MDBX_put_flags_t flags);
 
@@ -7132,7 +7241,12 @@ LIBMDBX_API int mdbx_cursor_del(MDBX_cursor *cursor, MDBX_put_flags_t flags);
  *                               or position of `begin` cursor is after the `end` cursor.
  * \retval MDBX_TXN_FULL         The transaction has too many dirty pages.
  * \retval MDBX_EACCES           An attempt was made to write in a read-only transaction.
- * \retval MDBX_EINVAL           An invalid parameter was specified. */
+ * \retval MDBX_BAD_DBI          The cursor's table is not in the transaction's snapshot
+ *                               (see \ref mdbx_cursor_get()).
+ * \retval MDBX_EINVAL           An invalid parameter was specified.
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 LIBMDBX_API int mdbx_cursor_delete_range(MDBX_cursor *begin, MDBX_cursor *end, bool end_including,
                                          uint64_t *number_of_affected);
 
@@ -7166,7 +7280,12 @@ LIBMDBX_API int mdbx_cursor_delete_range(MDBX_cursor *begin, MDBX_cursor *end, b
  *          some possible errors are:
  * \retval MDBX_ENODATA          One or both of the given cursor(s) is not positioned to a data.
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned by current thread.
- * \retval MDBX_EINVAL           An invalid parameter was specified. */
+ * \retval MDBX_BAD_DBI          The cursor's table is not in the transaction's snapshot
+ *                               (see \ref mdbx_cursor_get()).
+ * \retval MDBX_EINVAL           An invalid parameter was specified.
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 LIBMDBX_API int mdbx_cursor_distance(const MDBX_cursor *first, const MDBX_cursor *last, intptr_t *distance,
                                      unsigned deepness);
 
@@ -7198,7 +7317,12 @@ LIBMDBX_API int mdbx_cursor_distance(const MDBX_cursor *first, const MDBX_cursor
  * \retval MDBX_NOTFOUND         The end of the data was reached before the cursor moved
  *                               by the requested number of steps.
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned by current thread.
- * \retval MDBX_EINVAL           An invalid parameter was specified. */
+ * \retval MDBX_BAD_DBI          The cursor's table is not in the transaction's snapshot
+ *                               (see \ref mdbx_cursor_get()).
+ * \retval MDBX_EINVAL           An invalid parameter was specified.
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 LIBMDBX_API int mdbx_cursor_scroll(MDBX_cursor *cursor, intptr_t amount, unsigned deepness);
 
 /** \brief Distributes cursors for multithreaded range scanning.
@@ -7237,7 +7361,12 @@ LIBMDBX_API int mdbx_cursor_scroll(MDBX_cursor *cursor, intptr_t amount, unsigne
  *                               over all the cursors, some cursors remained unset and \ref mdbx_cursor_eof()
  *                               will return \ref MDBX_RESULT_TRUE for ones.
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned by current thread.
- * \retval MDBX_EINVAL           An invalid parameter was specified. */
+ * \retval MDBX_BAD_DBI          The cursor's table is not in the transaction's snapshot
+ *                               (see \ref mdbx_cursor_get()).
+ * \retval MDBX_EINVAL           An invalid parameter was specified.
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 LIBMDBX_API int mdbx_cursor_distribute(const MDBX_cursor *first, const MDBX_cursor *last, MDBX_cursor **array,
                                        intptr_t count, unsigned deepness);
 
@@ -7293,7 +7422,12 @@ typedef enum MDBX_bunch_action {
  * \retval MDBX_ENODATA       The given cursor is not positioned to a data.
  * \retval MDBX_TXN_FULL      The transaction has too many dirty pages.
  * \retval MDBX_EACCES        An attempt was made to write in a read-only transaction.
- * \retval MDBX_EINVAL        An invalid parameter was specified. */
+ * \retval MDBX_BAD_DBI      The cursor's table is not in the transaction's snapshot
+ *                          (see \ref mdbx_cursor_get()).
+ * \retval MDBX_EINVAL        An invalid parameter was specified.
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 LIBMDBX_API int mdbx_cursor_bunch_delete(MDBX_cursor *cursor, MDBX_bunch_action_t action, uint64_t *number_of_affected);
 
 /** \brief Return count values (aka duplicates) for current key.
@@ -7311,6 +7445,9 @@ LIBMDBX_API int mdbx_cursor_bunch_delete(MDBX_cursor *cursor, MDBX_bunch_action_
  *          some possible errors are:
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
+ * \retval MDBX_BAD_DBI  The cursor's table is not in the transaction's snapshot,
+ *                       e.g. it was dropped and deleted by another committed
+ *                       transaction, see \ref mdbx_cursor_get().
  * \retval MDBX_EINVAL   Cursor is not initialized, or an invalid parameter
  *                       was specified. */
 LIBMDBX_API int mdbx_cursor_count(const MDBX_cursor *cursor, size_t *count);
@@ -7335,8 +7472,13 @@ LIBMDBX_API int mdbx_cursor_count(const MDBX_cursor *cursor, size_t *count);
  *          some possible errors are:
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
+ * \retval MDBX_BAD_DBI  The cursor's table is not in the transaction's snapshot,
+ *                       see \ref mdbx_cursor_get().
  * \retval MDBX_EINVAL   Cursor is not initialized, or an invalid parameter
- *                       was specified. */
+ *                       was specified.
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 LIBMDBX_API int mdbx_cursor_count_ex(const MDBX_cursor *cursor, size_t *count, MDBX_stat *stat, size_t bytes);
 
 /** \brief Determines whether the cursor is pointed to a key-value pair or not,
@@ -7362,7 +7504,10 @@ LIBMDBX_API int mdbx_cursor_count_ex(const MDBX_cursor *cursor, size_t *count, M
  * \retval MDBX_RESULT_TRUE    No more data available or cursor not
  *                             positioned
  * \retval MDBX_RESULT_FALSE   A data is available
- * \retval OTHERWISE the error code */
+ * \retval OTHERWISE the error code
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API int mdbx_cursor_eof(const MDBX_cursor *cursor);
 
 /** \brief Determines whether the cursor is pointed to the first key-value pair
@@ -7384,7 +7529,12 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API int mdbx_cursor_eof(const MDBX_cursor *cu
  *                           sense to move it backward.
  * \retval MDBX_RESULT_FALSE  Cursor NOT positioned to the first key-value
  *                           pair, i.e. moving backward makes sense.
- * \retval OTHERWISE the error code */
+ * \retval MDBX_BAD_DBI      The cursor's table is not in the transaction's snapshot
+ *                           (see \ref mdbx_cursor_get()).
+ * \retval OTHERWISE the error code
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API int mdbx_cursor_on_first(const MDBX_cursor *cursor);
 
 /** \brief Determines whether the cursor is on the first or single multi-value corresponding to the key.
@@ -7410,7 +7560,12 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API int mdbx_cursor_on_first(const MDBX_curso
  *                           single multi-value corresponding to the key, i.e.
  *                           moving backward makes sense.
  *
- * \retval OTHERWISE the error code */
+ * \retval MDBX_BAD_DBI      The cursor's table is not in the transaction's snapshot
+ *                           (see \ref mdbx_cursor_get()).
+ * \retval OTHERWISE the error code
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API int mdbx_cursor_on_first_dup(const MDBX_cursor *cursor);
 
 /** \brief Determines whether the cursor is pointed to the last key-value pair or not.
@@ -7430,7 +7585,12 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API int mdbx_cursor_on_first_dup(const MDBX_c
  *                           sense to move it forward.
  * \retval MDBX_RESULT_FALSE  Cursor NOT positioned to the last key-value
  *                           pair, i.e. moving forward makes sense.
- * \retval OTHERWISE the error code */
+ * \retval MDBX_BAD_DBI      The cursor's table is not in the transaction's snapshot
+ *                           (see \ref mdbx_cursor_get()).
+ * \retval OTHERWISE the error code
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API int mdbx_cursor_on_last(const MDBX_cursor *cursor);
 
 /** \brief Determines whether the cursor is on the last or single multi-value corresponding to the key.
@@ -7455,7 +7615,12 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API int mdbx_cursor_on_last(const MDBX_cursor
  *                           single multi-value corresponding to the key, i.e.
  *                           moving forward makes sense.
  *
- * \retval OTHERWISE the error code */
+ * \retval MDBX_BAD_DBI      The cursor's table is not in the transaction's snapshot
+ *                           (see \ref mdbx_cursor_get()).
+ * \retval OTHERWISE the error code
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API int mdbx_cursor_on_last_dup(const MDBX_cursor *cursor);
 
 /** \addtogroup c_rqest
@@ -7501,7 +7666,10 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API int mdbx_cursor_on_last_dup(const MDBX_cu
  * \param [out] distance_items  The pointer to store estimated distance value,
  *                              i.e. `*distance_items = distance(first, last)`.
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success.
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 LIBMDBX_API int mdbx_estimate_distance(const MDBX_cursor *first, const MDBX_cursor *last, ptrdiff_t *distance_items);
 
 /** \brief Estimates the move distance.
@@ -7523,7 +7691,12 @@ LIBMDBX_API int mdbx_estimate_distance(const MDBX_cursor *first, const MDBX_curs
  * \param [out] distance_items   A pointer to store estimated move distance
  *                               as the number of elements.
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success.
+ * \retval MDBX_BAD_DBI  The cursor's table is not in the transaction's snapshot,
+ *                       see \ref mdbx_cursor_get().
+ *
+ * \see mdbx_cursor_get() for the \ref MDBX_BAD_DBI case of a cursor whose table
+ * was dropped and deleted by another committed transaction. */
 LIBMDBX_API int mdbx_estimate_move(const MDBX_cursor *cursor, MDBX_val *key, MDBX_val *data, MDBX_cursor_op move_op,
                                    ptrdiff_t *distance_items);
 
