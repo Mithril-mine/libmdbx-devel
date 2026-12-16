@@ -884,6 +884,42 @@ static char *mprobe_reply(char *out, const char *const end, const char *fmt, ...
   return out;
 }
 
+/* The decimal-only parse of the probe-ctl's alloc-fault argument, replacing
+ * the CRT strtoull(): ntdll.def lists no strtoull and the CRT-free link
+ * (/NODEFAULTLIB in non-Debug configs) would not resolve it; ntdll's
+ * strtol/strtoul cap at the 32-bit long on Windows and its _atoi64 lacks
+ * the endptr, so neither substitutes
+ * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/924). Digits
+ * only and the whole argument must be consumed - no leading whitespace,
+ * no sign - which is stricter than strtoull() for malformed arguments. The
+ * result has the counter's own width, size_t: on overflow the value
+ * saturates to SIZE_MAX, so an absurd count arms "fail them all" on every
+ * host width and no narrowing remains at the store (a 64-bit parse used to
+ * narrow 2^32 to zero on a 32-bit host, arming nothing). */
+static bool mprobe_parse_decimal10(const char *arg, size_t *out) {
+  if (!arg[0])
+    return false;
+  size_t n = 0;
+  for (const char *p = arg;; ++p) {
+    const unsigned digit = (unsigned)*p - (unsigned)'0';
+    if (digit > 9) {
+      if (*p)
+        return false;
+      break;
+    }
+    if (n > (SIZE_MAX - digit) / 10) {
+      n = SIZE_MAX;
+      for (++p; *p; ++p)
+        if ((unsigned)*p - (unsigned)'0' > 9)
+          return false;
+      break;
+    }
+    n = n * 10 + digit;
+  }
+  *out = n;
+  return true;
+}
+
 static int mdbx_probe_ctl_apply(const char *request, char *reply, size_t reply_size) {
   char *const end = reply + reply_size;
   char *out = reply;
@@ -931,11 +967,10 @@ static int mdbx_probe_ctl_apply(const char *request, char *reply, size_t reply_s
     if (strcmp(arg, "none") == 0 || arg[0] == 0) {
       atomic_store_size(&mprobe_alloc_fault, 0, mo_AcquireRelease);
     } else {
-      char *endptr;
-      const unsigned long long n = strtoull(arg, &endptr, 10);
-      if (endptr == arg || *endptr)
+      size_t n;
+      if (!mprobe_parse_decimal10(arg, &n))
         return -1;
-      atomic_store_size(&mprobe_alloc_fault, (size_t)n, mo_AcquireRelease);
+      atomic_store_size(&mprobe_alloc_fault, n, mo_AcquireRelease);
     }
     out = mprobe_reply(out, end, "ok\n");
   } else if (strcmp(op, "reset") == 0) {
