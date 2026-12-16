@@ -640,6 +640,20 @@ __cold int mdbx_tst_lck_choice_delay(const unsigned ms) {
   return lck_tst_choice_delay(ms);
 }
 
+__cold int mdbx_tst_lck_op_hold_arm(void) {
+  /* A thin forward: the engine's legs answer where the hold of the next
+   * lck_op() entry exists (the OFD locks of src/lck-posix.c) and refuse on
+   * the others (no OFD locks, Windows), see lck_tst_lck_op_hold_arm() in
+   * src/lck.h. */
+  return lck_tst_lck_op_hold_arm();
+}
+
+__cold int mdbx_tst_lck_op_hold_hit(void) { return lck_tst_lck_op_hold_hit(); }
+
+__cold int mdbx_tst_lck_op_hold_release(void) { return lck_tst_lck_op_hold_release(); }
+
+__cold int mdbx_tst_lck_fcntl_ops_downgrade(void) { return lck_tst_fcntl_ops_downgrade(); }
+
 __cold int mdbx_tst_lck_inject_probe_err(const MDBX_env *env, const int err, const unsigned count) {
   if (unlikely(!env))
     return MDBX_EINVAL;

@@ -47,6 +47,18 @@
  * its full-size lck-file, for two concurrent opens of a yet-uninitialized one can fail on the lck-file's
  * initialization race - a contention artifact of its own (the progress under such contention is the
  * gh0317 unit's subject), not the choice race of this issue.
+ *
+ * The third leg pins the second fix - the classification of an lck_op() call by the value it was passed
+ * (a decision rests on the caller's one observation of the word, no re-read): a live reader of another
+ * process holds a reader slot, a stage child fills its table's remaining slots and attempts a read
+ * transaction of its own, so the registering clean-up runs with the reader-table lock held and probes
+ * the live reader's pid by GETLK - the one call whose raced verdict stands. The testing API's hold
+ * (mdbx_tst_lck_op_hold_arm(), a hold of the next lck_op() entry before its fcntl call) keeps that probe
+ * inside lck_op() while the forced OFD-to-classic downgrade (mdbx_tst_lck_fcntl_ops_downgrade(), the same
+ * CAS as the real one) lands between the probe's op-code capture and its decision. The double-reading
+ * code takes the flipped kind for the probe's own and answers "dead": the live reader's slot is cleaned
+ * and the attempt claims it. The by-value classification answers "live": the attempt is refused
+ * MDBX_READERS_FULL and the slot stays listed.
  */
 #include "mdbx.h"
 #include <gtest/gtest.h>
@@ -66,6 +78,7 @@
 
 #include <atomic>
 #include <thread>
+#include <vector>
 
 #include <sys/wait.h>
 
@@ -132,45 +145,75 @@ namespace {
   _exit(0);
 }
 
-/* The keeper's fork-and-ack, shared by both legs: forks the keeper child
- * (child_keeper() above), drops the ends given away to it, and reads its 'k'
- * report. The pid belongs to this helper: the reaper is armed right after
- * the fork, so a keeper that died before reporting or failed its open is
- * killed and reaped here instead of staying a zombie with the pid lost to
- * the -1 return, and the reaper is released when the healthy keeper's pid
- * goes to the caller - the caller re-arms it where it waits the keeper's end
- * (release_and_reap_keeper() below). The caller owns the pipes. Returns the
- * keeper's pid, or -1 when anything went wrong - a failure is recorded for
+/* The probe leg's child: a live reader of another process - opens the
+ * database and starts a read transaction (its reader slot registered, its
+ * pid's liveness byte held), reports 'r' through `ack_fd` once reading,
+ * 'f' on a failure, and holds until the parent's byte through `go_fd`. */
+[[noreturn]] void child_reader(const char *const db, const int ack_fd, const int go_fd) {
+  MDBX_env *env = nullptr;
+  MDBX_txn *txn = nullptr;
+  int rc = mdbx_env_create(&env);
+  if (rc == MDBX_SUCCESS)
+    rc = mdbx_env_open(env, db, MDBX_NOSUBDIR, 0644);
+  if (rc == MDBX_SUCCESS)
+    rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn);
+  const char report = (rc == MDBX_SUCCESS) ? 'r' : 'f';
+  if (mdbx_tst::xwrite(ack_fd, &report, 1) != 1)
+    _exit(6) /* the parent could not be told, nothing to keep then */;
+  if (rc != MDBX_SUCCESS) {
+    if (txn)
+      mdbx_txn_abort(txn);
+    mdbx_env_close(env);
+    _exit(7);
+  }
+  char byte = 0;
+  (void)mdbx_tst::xread(go_fd, &byte, 1) /* blocks until the parent ends the leg */;
+  mdbx_txn_abort(txn);
+  mdbx_env_close(env);
+  _exit(0);
+}
+
+/* The leg child's fork-and-ack, shared by all the legs: forks the child
+ * (child_keeper() above, child_reader()), drops the ends given away to it,
+ * and reads its report ('k' the keeper, 'r' the reader, 'f' a failure). The
+ * pid belongs to this helper: the reaper is armed right after the fork, so
+ * a child that died before reporting or failed its open is killed and
+ * reaped here instead of staying a zombie with the pid lost to the -1
+ * return, and the reaper is released when the healthy child's pid goes to
+ * the caller - the caller re-arms it where it waits the child's end
+ * (release_and_reap_child() below). The caller owns the pipes. Returns the
+ * child's pid, or -1 when anything went wrong - a failure is recorded for
  * every bad outcome, so the caller's own ASSERT sees it all the same. */
-[[nodiscard]] pid_t fork_keeper_with_ack(const char *const db, int (&ack)[2], int (&release)[2]) {
+[[nodiscard]] pid_t fork_child_with_ack(const char *const db, int (&ack)[2], int (&release)[2],
+                                        void (*const child_body)(const char *const, const int, const int)) {
   fflush(nullptr) /* no buffered records into the forked children */;
-  const pid_t keeper = fork();
-  if (keeper < 0) {
-    ADD_FAILURE() << "keeper: fork";
+  const pid_t child = fork();
+  if (child < 0) {
+    ADD_FAILURE() << "the leg's child: fork";
     return -1;
   }
-  if (keeper == 0) {
+  if (child == 0) {
     /* A path that ends in _exit() drops its ends itself: no destructor runs
-     * there, and the parent's two are not the keeper's
+     * there, and the parent's two are not the child's
      * (tests/support/fd-guard.h++). */
     mdbx_tst::drop_fd(ack[0]);
     mdbx_tst::drop_fd(release[1]);
-    child_keeper(db, ack[1], release[0]) /* never returns: _exit()s */;
+    child_body(db, ack[1], release[0]) /* never returns: _exit()s */;
   }
-  mdbx_tst::child_guard reaper(keeper);
-  mdbx_tst::drop_fd(ack[1]) /* given away to the keeper */;
-  mdbx_tst::drop_fd(release[0]) /* given away to the keeper */;
+  mdbx_tst::child_guard reaper(child);
+  mdbx_tst::drop_fd(ack[1]) /* given away to the child */;
+  mdbx_tst::drop_fd(release[0]) /* given away to the child */;
   char report = '?';
   if (1 != mdbx_tst::xread(ack[0], &report, 1)) {
-    ADD_FAILURE() << "the keeper died before reporting";
-    return -1 /* the reaper kills and reaps the keeper */;
+    ADD_FAILURE() << "the leg's child died before reporting";
+    return -1 /* the reaper kills and reaps the child */;
   }
-  if (report != 'k') {
-    ADD_FAILURE() << "the keeper's open failed";
-    return -1 /* the reaper kills and reaps the keeper */;
+  if (report == 'f') {
+    ADD_FAILURE() << "the leg's child's open failed";
+    return -1 /* the reaper kills and reaps the child */;
   }
-  reaper.release() /* the healthy keeper's pid goes to the caller */;
-  return keeper;
+  reaper.release() /* the healthy child's pid goes to the caller */;
+  return child;
 }
 
 /* The fork-in-window leg's stage child: the process whose chooser thread is
@@ -253,20 +296,164 @@ int stage_body(const char *const db, const unsigned delay_ms, const unsigned set
   _exit(stage_body(db, delay_ms, settle_ms, child_budget));
 }
 
-/* The shared tail of both legs: releases the keeper and waits its exit. The
- * keeper's pid comes back from fork_keeper_with_ack() with its reaper
- * released, and the end of the healthy keeper is waited here - so this
- * helper arms the reaper again, owning the pid for the wait. */
-void release_and_reap_keeper(int (&release)[2], const pid_t keeper) {
-  mdbx_tst::child_guard reaper(keeper);
-  mdbx_tst::drop_fd(release[1]) /* the keeper's read returns, it closes and exits */;
+/* The reader slot enumeration's context of the probe leg: whether the
+ * sought pid is still listed. */
+struct slot_listed_ctx {
+  mdbx_pid_t pid;
+  bool listed;
+};
+
+/* The mdbx_reader_list() callback of the probe leg: marks the context when
+ * the sought pid passes by. */
+static int slot_listed_cb(void *const ctx, int, int, const mdbx_pid_t pid, mdbx_tid_t, uint64_t, uint64_t, size_t,
+                          size_t) noexcept {
+  slot_listed_ctx *const state = (slot_listed_ctx *)ctx;
+  if (pid == state->pid)
+    state->listed = true;
+  return MDBX_SUCCESS /* enumerate on */;
+}
+
+/* The probe leg's stage child body: pins the second fix - the classification
+ * of an lck_op() call by the value it was passed. The choreography: this
+ * child opens the database (MDBX_NOSTICKYTHREADS, so every read transaction
+ * holds its own reader slot) while the live reader child of another process
+ * (given by `reader_pid`) holds a read transaction of its own; the fill
+ * transactions then take every slot but the live reader's one, so this
+ * child's next registering attempt (a read transaction of its own) runs the
+ * clean-up whose verdict stands - it takes place with the reader-table lock
+ * held, and the GETLK liveness probe of the live reader's pid is its only
+ * file-lock operation. The testing API's hold keeps that probe inside
+ * lck_op() while the forced OFD-to-classic downgrade (the same CAS as the
+ * real one) lands in the window between the probe's op-code capture and its
+ * decision. The double-reading code (the first commit's shape) takes the
+ * flipped kind for the probe's own and answers "dead": the live reader's
+ * slot is cleaned and the attempt claims it. The by-value classification
+ * answers "live": the clean-up removes nobody and the attempt is refused
+ * MDBX_READERS_FULL. Returns the verdict for the parent (the gtest asserts
+ * stay there): 0 all good, 1 the attempt's transaction succeeded - the live
+ * reader's slot was cleaned, 2 the live reader's pid left the reader table,
+ * 3 the probe never reached the hold, 4 the forced downgrade found no OFD
+ * choice to flip (MDBX_NOTFOUND: the word was not the OFD triple - the
+ * process runs the classic leg already, or the choice has not been made
+ * yet), 5 a setup step failed, 6 the downgrade contract's pin failed - the
+ * second call after a successful flip answered other than MDBX_NOTFOUND. */
+int probe_leg_body(const char *const db, const mdbx_pid_t reader_pid) {
+  MDBX_env *env = nullptr;
+  int rc = mdbx_env_create(&env);
+  if (rc == MDBX_SUCCESS)
+    rc = mdbx_env_open(env, db, MDBX_NOSUBDIR | MDBX_NOSTICKYTHREADS, 0644);
+  MDBX_envinfo info = {};
+  if (rc == MDBX_SUCCESS)
+    rc = mdbx_env_info_ex(env, nullptr, &info, sizeof(info));
+  if (rc != MDBX_SUCCESS || info.mi_maxreaders < 8) {
+    if (env)
+      mdbx_env_close(env);
+    return 5;
+  }
+  /* The fill transactions take every slot but the live reader's one: their
+   * pids are this process's, so the clean-up's probe loop skips them and
+   * probes the live reader's pid alone. */
+  std::vector<MDBX_txn *> fill;
+  fill.reserve(info.mi_maxreaders - 1);
+  for (uint32_t i = 0; i + 1 < info.mi_maxreaders && rc == MDBX_SUCCESS; ++i) {
+    MDBX_txn *txn = nullptr;
+    rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn);
+    if (rc == MDBX_SUCCESS)
+      fill.push_back(txn);
+  }
+  if (rc != MDBX_SUCCESS) {
+    for (auto txn : fill)
+      mdbx_txn_abort(txn);
+    mdbx_env_close(env);
+    return 5;
+  }
+  /* The hold is armed before the victim thread starts, so its probe is the
+   * entrant the hold catches. */
+  int verdict = 0;
+  if (mdbx_tst_lck_op_hold_arm() != MDBX_SUCCESS)
+    verdict = 5;
+  std::atomic<int> attempt_rc{MDBX_SUCCESS};
+  if (verdict == 0) {
+    std::thread attempt([&]() {
+      /* A thread function: no gtest asserts here, the outcome goes to the
+       * parent through the atomic. A successful begin means the registering
+       * clean-up freed a slot - the live reader's one on the double-reading
+       * code. */
+      MDBX_txn *txn = nullptr;
+      attempt_rc.store(mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn), std::memory_order_relaxed);
+      if (attempt_rc.load(std::memory_order_relaxed) == MDBX_SUCCESS)
+        mdbx_txn_abort(txn);
+    });
+    /* The window between the start and the join below carries no early exit
+     * and no fatal assert: the hold strands this thread, so the release
+     * precedes the only join. */
+    const auto hit_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(5));
+    bool hit = false;
+    while (std::chrono::steady_clock::now() < hit_deadline) {
+      if (mdbx_tst_lck_op_hold_hit() == MDBX_RESULT_TRUE) {
+        hit = true;
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    int forced = MDBX_SUCCESS, second = MDBX_SUCCESS;
+    if (hit) {
+      forced = mdbx_tst_lck_fcntl_ops_downgrade();
+      if (forced == MDBX_SUCCESS)
+        /* The contract's pin, right after the successful forced flip: the
+         * word is classic now, so an immediate second call must find no OFD
+         * choice to flip and answer MDBX_NOTFOUND. */
+        second = mdbx_tst_lck_fcntl_ops_downgrade();
+    }
+    mdbx_tst_lck_op_hold_release();
+    attempt.join();
+    if (!hit)
+      verdict = 3;
+    else if (forced != MDBX_SUCCESS)
+      /* MDBX_NOTFOUND: the word was not an OFD triple, nothing to flip - the
+       * leg cannot race the kind-change and is skipped visibly by the
+       * parent. */
+      verdict = 4;
+    else if (second != MDBX_NOTFOUND)
+      verdict = 6 /* the contract's pin failed, see the call above */;
+    else if (attempt_rc.load(std::memory_order_relaxed) != MDBX_READERS_FULL)
+      verdict = 1;
+    else {
+      /* The live reader's slot must still be listed: the clean-up of the
+       * refused attempt removed nobody. */
+      slot_listed_ctx state = {reader_pid, false};
+      if (mdbx_reader_list(env, slot_listed_cb, &state) != MDBX_SUCCESS)
+        verdict = 5;
+      else if (!state.listed)
+        verdict = 2;
+    }
+  }
+  for (auto txn : fill)
+    mdbx_txn_abort(txn);
+  mdbx_env_close(env);
+  return verdict;
+}
+
+/* The probe leg's stage child wrapper: the verdict leaves through the exit
+ * code, for the gtest asserts stay in the parent. */
+[[noreturn]] void child_probe_stage(const char *const db, const mdbx_pid_t reader_pid) {
+  _exit(probe_leg_body(db, reader_pid));
+}
+
+/* The shared tail of the legs: releases the fork-and-ack child and waits
+ * its exit. The child's pid comes back from fork_child_with_ack() with its
+ * reaper released, and the end of the healthy child is waited here - so
+ * this helper arms the reaper again, owning the pid for the wait. */
+void release_and_reap_child(int (&release)[2], const pid_t child) {
+  mdbx_tst::child_guard reaper(child);
+  mdbx_tst::drop_fd(release[1]) /* the child's read returns, it closes and exits */;
   int status = 0;
-  if (!mdbx_tst::waited_status_within(keeper, &status, mdbx_tst_scaled_wait_seconds(10))) {
-    ADD_FAILURE() << "the keeper hangs";
+  if (!mdbx_tst::waited_status_within(child, &status, mdbx_tst_scaled_wait_seconds(10))) {
+    ADD_FAILURE() << "the leg's child hangs";
     return /* the reaper's destructor kills and reaps it */;
   }
   reaper.release();
-  EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << "the keeper failed";
+  EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << "the leg's child failed";
 }
 
 } // namespace
@@ -294,7 +481,7 @@ TEST(first_open_choice_race_gh0891, concurrent_first_opens_survive_the_one_shot_
   mdbx_tst::pipes_guard<2> pipes;
   ASSERT_TRUE(pipes.make()) << "pipe() failed, errno " << errno;
   int (&ack)[2] = pipes.ends[0], (&release)[2] = pipes.ends[1];
-  const pid_t keeper = fork_keeper_with_ack(db, ack, release);
+  const pid_t keeper = fork_child_with_ack(db, ack, release, child_keeper);
   ASSERT_GE(keeper, 0);
 
   for (unsigned attempt = 0; attempt < 3; ++attempt) {
@@ -333,7 +520,7 @@ TEST(first_open_choice_race_gh0891, concurrent_first_opens_survive_the_one_shot_
     }
   }
 
-  release_and_reap_keeper(release, keeper);
+  release_and_reap_child(release, keeper);
 }
 
 TEST(first_open_choice_race_gh0891, fork_inside_the_choice_window_the_childs_first_open_survives) {
@@ -380,7 +567,7 @@ TEST(first_open_choice_race_gh0891, fork_inside_the_choice_window_the_childs_fir
   mdbx_tst::pipes_guard<2> pipes;
   ASSERT_TRUE(pipes.make()) << "pipe() failed, errno " << errno;
   int (&ack)[2] = pipes.ends[0], (&release)[2] = pipes.ends[1];
-  const pid_t keeper = fork_keeper_with_ack(db, ack, release);
+  const pid_t keeper = fork_child_with_ack(db, ack, release, child_keeper);
   ASSERT_GE(keeper, 0);
 
   /* The whole fork-in-window choreography runs in a stage child of its own,
@@ -419,5 +606,71 @@ TEST(first_open_choice_race_gh0891, fork_inside_the_choice_window_the_childs_fir
                             : verdict == 3  ? "an environment handle could not be created"
                                             : "an unexpected stage failure");
 
-  release_and_reap_keeper(release, keeper);
+  release_and_reap_child(release, keeper);
+}
+
+TEST(first_open_choice_race_gh0891, liveness_probe_survives_the_concurrent_kind_downgrade) {
+  const env_files_guard guard({"issue_gh0891.db"});
+  MDBX_TST_TIMEOUT_SKIP();
+  /* The choice exists in the OFD-locks builds alone; the zero delay is the
+   * availability probe and leaves the state disarmed. */
+  if (mdbx_tst_lck_choice_delay(0) == MDBX_ENOSYS)
+    GTEST_SKIP() << "no fcntl op-codes choice in this build (no OFD locks)";
+
+  /* The leg runs in a stage child of its own (the choreography's
+   * environment, fill transactions and victim thread are its), so this
+   * process stays unchosen and the racing legs' children inherit the
+   * unchosen state regardless of the legs' order (the nightly shuffles).
+   * The live reader child is forked before the stage one, from this
+   * never-opened process, so no open environment handle is inherited
+   * anywhere. */
+  const char *db = "issue_gh0891.db";
+
+  /* The live reader runs through the whole choreography, see child_reader(). */
+  mdbx_tst::pipes_guard<2> pipes;
+  ASSERT_TRUE(pipes.make()) << "pipe() failed, errno " << errno;
+  int (&ack)[2] = pipes.ends[0], (&release)[2] = pipes.ends[1];
+  const pid_t reader = fork_child_with_ack(db, ack, release, child_reader);
+  ASSERT_GE(reader, 0);
+
+  const pid_t stage = fork();
+  ASSERT_GE(stage, 0) << "stage: fork";
+  if (stage == 0) {
+    /* The parent's pipe ends are not this child's either, and its path ends
+     * in _exit() as well: drop the inherited ones by the ready primitive
+     * (tests/support/fd-guard.h++). */
+    mdbx_tst::drop_fd(ack[0]);
+    mdbx_tst::drop_fd(release[1]);
+    child_probe_stage(db, reader) /* never returns: _exit()s */;
+  }
+  mdbx_tst::child_guard stage_reaper(stage);
+  int status = 0;
+  /* The stage child's choreography is bounded by its own poll deadline (the
+   * scaled five seconds on top of the fill's transactions), so the budget
+   * covers it twice over. */
+  ASSERT_TRUE(mdbx_tst::waited_status_within(stage, &status, mdbx_tst_scaled_wait_seconds(10)))
+      << "the stage child hangs";
+  stage_reaper.release();
+  ASSERT_TRUE(WIFEXITED(status)) << "the stage child was killed by the signal "
+                                 << (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+  const int verdict = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  /* The reader is released and reaped before the skip below: GTEST_SKIP()
+   * leaves this test at once, and a reader left unreleased would wake by EOF
+   * and exit unreaped - a zombie until the process ends. */
+  release_and_reap_child(release, reader);
+  if (verdict == 4)
+    GTEST_SKIP() << "the forced downgrade found no OFD choice to flip: rc "
+                    "MDBX_NOTFOUND - the word was not the OFD triple (the "
+                    "process runs the classic leg already, or the choice was "
+                    "not made yet), nothing to race";
+  EXPECT_EQ(0, verdict) << "the liveness-probe leg failed: "
+                        << (verdict == 1   ? "the registering attempt's transaction succeeded - the live reader's slot "
+                                             "was cleaned by the raced probe (the double-reading code answers \"dead\" "
+                                             "for a live reader)"
+                            : verdict == 2 ? "the live reader's pid left the reader table"
+                            : verdict == 3 ? "the victim never reached the hold inside lck_op()"
+                            : verdict == 6 ? "the downgrade contract's pin failed - the second call after the "
+                                             "successful flip answered other than MDBX_NOTFOUND"
+                            : verdict == 5 ? "a setup step of the stage child failed"
+                                           : "an unexpected stage failure");
 }

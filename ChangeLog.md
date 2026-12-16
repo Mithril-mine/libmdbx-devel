@@ -92,6 +92,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed a failed second in-process open releasing the first handle's file locks ([#59](https://github.com/Mithril-mine/libmdbx-devel/issues/59)).
     - Fixed an environment's locks lost to a failed reopen or `mdbx_env_delete()`, files to the delete ([#692](https://github.com/Mithril-mine/libmdbx-devel/issues/692)).
     - Fixed concurrent first opens by two threads aborting debug builds or breaking the file locks ([#891](https://github.com/Mithril-mine/libmdbx-devel/issues/891)).
+    - Fixed a working process reported dead by the liveness check while its lock type was being switched ([#891](https://github.com/Mithril-mine/libmdbx-devel/issues/891)).
     - Fixed a compacting copy to a pipe reporting success but writing a wrong root page, losing records ([#309](https://github.com/Mithril-mine/libmdbx-devel/issues/309)).
     - Fixed a non-compacting copy on Linux that could be corrupt on some network or FUSE filesystems ([#327](https://github.com/Mithril-mine/libmdbx-devel/issues/327)).
     - Fixed a copy deleting a pre-existing destination on a lock failure or keeping its old tail ([#58](https://github.com/Mithril-mine/libmdbx-devel/issues/58), [#112](https://github.com/Mithril-mine/libmdbx-devel/issues/112)).

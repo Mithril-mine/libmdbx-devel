@@ -129,6 +129,17 @@ static __always_inline int op_getlk(void) {
   return fcntl_ops_code(atomic_load32(&fcntl_ops_word, mo_AcquireRelease), fcntl_ops_getlk_shift);
 }
 
+/* The command's classification by value, for the decisions of lck_op(): the
+ * call is decided by the code it was passed - the caller's single observation
+ * of the word - and lck_op() does not re-read the word, for a concurrent
+ * downgrade could flip it between the caller's accessor and the check and
+ * turn a decision false (a successful GETLK taken for a SETLK's success, an
+ * EINTR of a blocking SETLKW taken for a non-blocking one's). Both kinds'
+ * codes are accepted: a code captured before the downgrade keeps its
+ * command's meaning, the downgrade changes the kind alone. */
+#define cmd_getlk_p(cmd) ((cmd) == MDBX_F_OFD_GETLK || (cmd) == MDBX_F_GETLK)
+#define cmd_setlkw_p(cmd) ((cmd) == MDBX_F_OFD_SETLKW || (cmd) == MDBX_F_SETLKW)
+
 /* Whether the process runs on the classic (per-process) fcntl-locks, for which
  * a close of any descriptor of a file drops all the locks the process holds on
  * it: the kind is derived from the word's setlk code, which the choice at
@@ -150,20 +161,23 @@ static __always_inline int op_getlk(void) {
  * choice_fcntl_once() - reaches lck_destroy() with the word still zero,
  * where op_setlk() reads 0 and the kernel takes cmd 0 for F_DUPFD with
  * the flock pointer as its argument: an EINVAL in the usual case, the
- * pointer out of the descriptor range, and a success in the rare one, the
- * pointer inside it - logged nowhere either way (the drown only VERBOSEs
- * its outcome), and classic_locks_p() reads false skipping the inline
- * restore - that environment took no file locks of its own, the seize
- * having refused before any locking, so there is nothing of its own to
- * restore; the sibling restore, when it runs, makes the choice for its
- * own check. The concurrent OFD-to-classic downgrade (the CAS of
- * `@anchor:lck-op-ofd-downgrade`) adds one more staleness direction for
- * this relaxed read: a stale view can only be a pre-downgrade one - "not
- * classic" against a word already classic, never the reverse - and the
- * consumers fall into two groups. A stale "not classic" at
- * lck_classic_locks() has one pair of callers, the two refusal gates of
- * mdbx_env_delete() (src/api-env.c): the stale first gate skips the
- * pathname-keyed lookup, and the second gate takes it over - it runs
+ * pointer out of the descriptor range, or a success in the rare one, the
+ * pointer inside it (below) - logged nowhere either way (the drown only
+ * VERBOSEs its outcome), and classic_locks_p() reads false skipping the
+ * inline restore - that environment took no file locks of its own, the
+ * seize having refused before any locking, so there is nothing of its own
+ * to restore; the sibling restore, when it runs, makes the choice for its
+ * own check. The success puts such a call through as well, and the drown
+ * branch it enters is empty for the unmapped lck: `env->lck_mmap.lck` is
+ * null for an environment that never seized, and `me_sysv_ipc.semid` is
+ * -1 from the memset in mdbx_env_create(). The concurrent OFD-to-classic
+ * downgrade (the CAS of `@anchor:lck-op-ofd-downgrade`) adds one more
+ * staleness direction for this relaxed read: a stale view can only be a
+ * pre-downgrade one - "not classic" against a word already classic, never
+ * the reverse - and the consumers fall into two groups. A stale "not
+ * classic" at lck_classic_locks() has one pair of callers, the two refusal
+ * gates of mdbx_env_delete() (src/api-env.c): the stale first gate skips
+ * the pathname-keyed lookup, and the second gate takes it over - it runs
  * exactly when that identity is still unset and re-reads the word after
  * the lck-file's open - so the deletion is refused all the same wherever
  * the lck-file exists; the whole-file lock is no guard under the classic
@@ -207,6 +221,62 @@ MDBX_INTERNAL int lck_tst_choice_delay(const unsigned ms) {
    * minutes. */
   atomic_store32(&tst_choice_delay_ms, (ms < UINT32_MAX / 1000u) ? ms : (UINT32_MAX / 1000u), mo_AcquireRelease);
   return MDBX_SUCCESS;
+}
+
+/* The tests' hold of the next lck_op() entry, armed through the testing API
+ * (mdbx_tst_lck_op_hold_arm(), tests/api.h): the entrant that finds the arm
+ * consumes it, reports itself by the hit word and spins until the test
+ * releases it (mdbx_tst_lck_op_hold_release()), holding the window between
+ * the caller's capture of the op-code and lck_op()'s decisions - the
+ * regression unit lands its forced downgrade inside it. Dev-only: the
+ * consult costs one relaxed load on every lck_op() call of the dev tree -
+ * the CAS runs only when that load finds the arm - and in the builds
+ * without the hooks there is neither a branch nor a barrier of the hold:
+ * the state and the consult below follow the testing API under the same
+ * cutoff, and the amalgamated lck_op() carries no trace of it. */
+static mdbx_atomic_uint32_t tst_op_hold_armed, tst_op_hold_hit, tst_op_hold_release;
+
+MDBX_INTERNAL int lck_tst_lck_op_hold_arm(void) {
+  atomic_store32(&tst_op_hold_release, 0, mo_Relaxed);
+  atomic_store32(&tst_op_hold_hit, 0, mo_Relaxed);
+  atomic_store32(&tst_op_hold_armed, 1, mo_AcquireRelease);
+  return MDBX_SUCCESS;
+}
+
+MDBX_INTERNAL int lck_tst_lck_op_hold_hit(void) {
+  return atomic_load32(&tst_op_hold_hit, mo_AcquireRelease) ? MDBX_RESULT_TRUE : MDBX_RESULT_FALSE;
+}
+
+MDBX_INTERNAL int lck_tst_lck_op_hold_release(void) {
+  atomic_store32(&tst_op_hold_release, 1, mo_AcquireRelease);
+  return MDBX_SUCCESS;
+}
+
+static __always_inline void tst_op_hold_consult(void) {
+  /* The relaxed load gates the CAS: one relaxed load on every call, the
+   * locked RMW only when the arm is found. The relaxed order is enough: a
+   * stale zero only skips the CAS - the same state as a failed one - and
+   * the CAS carries the ordering of the armed path itself. */
+  if (unlikely(atomic_load32(&tst_op_hold_armed, mo_Relaxed) != 0) && atomic_cas32(&tst_op_hold_armed, 1, 0)) {
+    atomic_store32(&tst_op_hold_hit, 1, mo_AcquireRelease);
+    while (atomic_load32(&tst_op_hold_release, mo_AcquireRelease) == 0)
+      atomic_yield();
+  }
+}
+
+/* The tests' forced OFD-to-classic downgrade of the one-shot word: the same
+ * CAS as the real downgrade of lck_op() (@anchor:lck-op-ofd-downgrade), so
+ * the unit's leg lands a real-shaped kind-flip inside the held probe's
+ * window. MDBX_NOTFOUND says the word was not the OFD triple and there is
+ * nothing to force - the process runs the classic leg already (the run-time
+ * downgrade fired at the first locks), or the word is still zero and the
+ * choice has not been made yet: the forced downgrade flips an existing OFD
+ * choice alone, it never makes the choice. MDBX_NOTFOUND, not
+ * MDBX_RESULT_FALSE, for the latter is MDBX_SUCCESS's alias, and a refused
+ * force must be distinguishable from a performed one. Dev-only: the only
+ * caller is tests/api.c, cut from the amalgamated sources. */
+MDBX_INTERNAL int lck_tst_fcntl_ops_downgrade(void) {
+  return atomic_cas32(&fcntl_ops_word, fcntl_ops_word_ofd, fcntl_ops_word_classic) ? MDBX_SUCCESS : MDBX_NOTFOUND;
 }
 
 /*< dist-cutoff-end */
@@ -281,15 +351,28 @@ __cold static void choice_fcntl_once(void) {
  * (per-process) fcntl-locks, and nothing to choose. */
 #define classic_locks_p() (true)
 #define choice_fcntl_once() ((void)0)
+/* The classification by value of lck_op(): only the classic codes are ever
+ * passed here, so it is the plain literal comparison (the word is not
+ * re-read, see the OFD leg above). */
+#define cmd_getlk_p(cmd) ((cmd) == MDBX_F_GETLK)
+#define cmd_setlkw_p(cmd) ((cmd) == MDBX_F_SETLKW)
 /*> dist-cutoff-begin */
-/* No choice exists on this leg, so the tests' hook refuses: the testing
- * API's mdbx_tst_lck_choice_delay() forwards here unchanged, and a zero
- * arming doubles as its availability probe. Dev-only: the caller is
- * tests/api.c, cut from the amalgamated sources. */
+/* No choice exists on this leg, so the tests' hooks refuse: the testing
+ * API's mdbx_tst_lck_choice_delay(), mdbx_tst_lck_op_hold_arm()/
+ * mdbx_tst_lck_op_hold_hit()/mdbx_tst_lck_op_hold_release() and
+ * mdbx_tst_lck_fcntl_ops_downgrade() forward here unchanged, and a zero
+ * arming doubles as the choice's availability probe. The consult of
+ * lck_op() below is nothing here: there is no armed state to hold.
+ * Dev-only: the caller is tests/api.c, cut from the amalgamated sources. */
 MDBX_INTERNAL int lck_tst_choice_delay(unsigned ms) {
   (void)ms;
   return MDBX_ENOSYS;
 }
+MDBX_INTERNAL int lck_tst_lck_op_hold_arm(void) { return MDBX_ENOSYS; }
+MDBX_INTERNAL int lck_tst_lck_op_hold_hit(void) { return MDBX_ENOSYS; }
+MDBX_INTERNAL int lck_tst_lck_op_hold_release(void) { return MDBX_ENOSYS; }
+MDBX_INTERNAL int lck_tst_fcntl_ops_downgrade(void) { return MDBX_ENOSYS; }
+#define tst_op_hold_consult() ((void)0)
 /*< dist-cutoff-end */
 #endif /* MDBX_USE_OFDLOCKS */
 
@@ -319,6 +402,12 @@ int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offse
 
   ASSERT((uint64_t)((off_t)((uint64_t)offset + (uint64_t)len)) == ((uint64_t)offset + (uint64_t)len));
 
+  /*> dist-cutoff-begin */
+  /* The tests' hold of this entry, see tst_op_hold_consult() above: consumed
+   * here, before the fcntl call, so the window the regression unit lands its
+   * downgrade into stretches from the caller's capture of the op-code. */
+  tst_op_hold_consult();
+  /*< dist-cutoff-end */
   jitter4testing(true);
   for (;;) {
     MDBX_STRUCT_FLOCK lock_op = {.l_type = lck, .l_whence = SEEK_SET, .l_start = offset, .l_len = len};
@@ -330,7 +419,7 @@ int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offse
     int rc = MDBX_FCNTL(fd, cmd, &lock_op);
     jitter4testing(true);
     if (rc != -1) {
-      if (cmd == op_getlk()) {
+      if (cmd_getlk_p(cmd)) {
         ASSERT(lock_op.l_pid != getpid());
         /* Checks liveness of a process working with DB, by pid. Returns:
          *   MDBX_RESULT_TRUE   - if pid is live (the process holds a lock).
@@ -363,7 +452,7 @@ int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offse
       continue;
     }
 #endif /* MDBX_USE_OFDLOCKS */
-    if (rc != EINTR || cmd == op_setlkw()) {
+    if (rc != EINTR || cmd_setlkw_p(cmd)) {
       ASSERT(MDBX_IS_ERROR(rc));
       /* EACCES from fcntl() means a lock contention, not a permission problem. */
       return (rc == EACCES) ? EBUSY : rc;

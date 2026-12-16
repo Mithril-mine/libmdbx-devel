@@ -642,14 +642,20 @@ int lck_sibling_restore(MDBX_env *sibling) {
 bool lck_classic_locks(void) { return false; }
 
 /*> dist-cutoff-begin */
-/* No fcntl op-codes and no choice of them on Windows: the tests' hook
- * refuses (the testing API's mdbx_tst_lck_choice_delay() forwards here
- * unchanged). Dev-only: the caller is tests/api.c, cut from the amalgamated
- * sources. */
+/* No fcntl op-codes and no choice of them on Windows: the tests' hooks
+ * refuse (the testing API's mdbx_tst_lck_choice_delay(),
+ * mdbx_tst_lck_op_hold_arm()/mdbx_tst_lck_op_hold_hit()/
+ * mdbx_tst_lck_op_hold_release() and mdbx_tst_lck_fcntl_ops_downgrade()
+ * forward here unchanged). Dev-only: the caller is tests/api.c, cut from
+ * the amalgamated sources. */
 int lck_tst_choice_delay(unsigned ms) {
   (void)ms;
   return MDBX_ENOSYS;
 }
+int lck_tst_lck_op_hold_arm(void) { return MDBX_ENOSYS; }
+int lck_tst_lck_op_hold_hit(void) { return MDBX_ENOSYS; }
+int lck_tst_lck_op_hold_release(void) { return MDBX_ENOSYS; }
+int lck_tst_fcntl_ops_downgrade(void) { return MDBX_ENOSYS; }
 /*< dist-cutoff-end */
 
 int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t current_pid) {
