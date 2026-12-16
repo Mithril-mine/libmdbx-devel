@@ -352,9 +352,10 @@ python3 tools/scan_all.py --configs linux,win32 \
 | Шаг | Команда/скрипт | Флаг пропуска |
 |---|---|---|
 | `configure` | `cmake -S . -B _build-scan -DCMAKE_BUILD_TYPE=Debug -DMDBX_BUILD_CXX=ON -DMDBX_ENABLE_TESTS=ON -DMDBX_BUILD_TOOLS=ON -DINTERPROCEDURAL_OPTIMIZATION=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DMDBX_ALLOY_BUILD=ON -DMDBX_USE_MINCORE=OFF` | `--skip-build` |
+| `module-lib` | `build_libmdbx.py --src .` — сборка библиотеки модуля, когда не задан `MDBX_SO_PATH`, в `mcp/_lib/` нет ни одного имени библиотеки из `_PACKAGE_LIB_NAMES` (`mcp/libmdbx.py`: платформенные `.so`/`.dylib`/`.dll`) и нет `--skip-load`; нужна шагам `backup` и `load`. Раньше была вложена в ветку бэкапа и при `--skip-backup` не выполнялась — конвейер падал на load | `--skip-load` |
 | `scan linux` | `scan_symbols.py --config linux` | `--configs` |
 | `scan win32` | `scan_symbols.py --config win32 --target x86_64-w64-windows-gnu` | `--configs` |
-| `scan macos` | из CI-артефакта (`--artifacts-from-ci <run-id>`), локально невозможен без osxcross/SDK | `--configs` |
+| `scan macos` | из CI-артефакта запрошенного прогона (`--artifacts-from-ci <run-id>` — источник истины: скачивание выполняется и при существующем локальном файле; настоящий gh существующий файл не перезаписывает — тогда скачивание отказывает громко, устаревший локальный файл молча не используется), локально невозможен без osxcross/SDK; флаг без `macos` в `--configs` — отказ до любой работы | `--configs` |
 | `merge` | `scan_symbols.py --merge {linux,win32,macos}` + `scan_uncovered.py` | `--skip-merge` |
 | `project` | `scan_project.py --repo $REPO` | `--skip-project` |
 | `probes` | `scan_probes.py --src src --probe-bus docs/engineering/probe-bus.md` | `--skip-probes` |
@@ -412,6 +413,9 @@ POSIX-ветки `#if`.
   с ненулевым кодом и сообщением (раньше писался молча, из-за чего
   macOS-скан с 0 функций «успешно» доезжал в merged).
 - `--merge`: конфиг, внёсший 0 символов, **отклоняется** с ошибкой.
+- `--artifacts-from-ci` без `macos` в `--configs` — отказ до любой работы
+  (в `--dry-run` тоже): флаг без конфига macos принимался, но молча
+  не использовался, и карта выходила без macOS-тел.
 - CI `merge-validate`: проверка непустоты каждого конфига (иначе job красный).
 - CI `scan-macos`: после скана — явная проверка `functions > 0` на раннере.
 
