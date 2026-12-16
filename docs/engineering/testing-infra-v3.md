@@ -53,7 +53,7 @@
   (`push-quick` ∪ `win-gate`, covering the full Windows axis matrix), otherwise
   `push-quick`. Explicit path lists, fixed profiles (`--profile`) and a diversity-
   preserving cap (`--cap N`) are supported.
-- **Dispatcher** — `.github/workflows/ci-dispatch.yml`: `push` (devel/master) and
+- **Dispatcher** — `.github/workflows/ci-dispatch.yml`: `push` (master) and
   `pull_request` (unfiltered: the gate must follow the PR whatever its current base,
   [#492](https://github.com/Mithril-mine/libmdbx-devel/issues/492)) run the
   orchestrated change-addressed gate; `workflow_dispatch`/`repository_dispatch` carry
@@ -92,7 +92,7 @@
 
 | Profile | Cells | Consumed by |
 |---|---|---|
-| `push-quick` | 13 | every push (devel/master) / PR gate baseline |
+| `push-quick` | 13 | every push (master) / PR gate baseline |
 | `win-gate` | 10 | added on common-code changes (Windows axis matrix) |
 | `full` | 24 | with the change-addressed gate, the fail-safe of the orchestrator; on-demand dispatch |
 | `coverage` | 3 | weekly `ci-dispatch` schedule (Sunday, the codecov export) + on-demand dispatch |

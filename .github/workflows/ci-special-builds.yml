@@ -13,7 +13,7 @@ name: ci-special-builds
 
 on:
   push:
-    branches: [devel, master]
+    branches: [master]
   pull_request:
   workflow_dispatch:
 

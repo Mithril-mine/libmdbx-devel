@@ -24,7 +24,7 @@ on:
   # (push + PR share the concurrency group), and the cancelled duplicate
   # surfaces as red checks on the PR.
   push:
-    branches: [devel, master]
+    branches: [master]
   pull_request:
     paths:
       - "src/**"

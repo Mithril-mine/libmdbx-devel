@@ -4,6 +4,10 @@
 > Status: **approved design** (owner 2026-09-21). Next step: implementation plan
 > (`writing-plans`), then a task list. The old infra (7 GitHub workflows + `tests/ci/ci.sh`)
 > stays untouched as a fallback until the new one is proven.
+>
+> Reader's note (2026-12-16): the repository no longer has the `devel` branch —
+> the development line is `master` ([#916](https://github.com/Mithril-mine/libmdbx-devel/issues/916)).
+> The `devel` mentions below are design history, kept as written.
 
 ---
 
