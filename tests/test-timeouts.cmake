@@ -74,6 +74,7 @@ set(MDBX_TEST_TIMEOUTS
   "cursor-closing=600"
   "cursor-contracts=30"
   "cursor-full-txn-error-gh0870=30"
+  "cursor-get-key-untouched-gh0940=30"
   "cursor-multis=30"
   "cut-txn-error=30"
   "cyclic-branch-drop-gh0074=30"
