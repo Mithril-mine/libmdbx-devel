@@ -105,6 +105,12 @@ per harness — the roles, not installation paths:
   `vocab_add`, `cbm_link`, reads with `touch=true` — and returns the store to
   read-only; purging, unlinking, tiering (`gc`), the branch layers and the
   schema are the owner's.
+  The base-layer structural map and the `meta.map_revision`/`map_scanned_at`
+  revision keys are not agent-regenerated: the catch-up scan launched at
+  server start is their only writer, and it runs whenever master differs
+  from the recorded revision — any difference, not only forward. Per-layer
+  map data (`cg_put_symbol`, `cg_put_edge`, the "Сканирование под ветку"
+  procedure) stays agent-writable.
 - **Config section**: `"shared-graph-memory.mdbx"` in `opencode.json`.
 
 ### Skills mapping

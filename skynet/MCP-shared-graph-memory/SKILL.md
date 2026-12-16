@@ -84,7 +84,7 @@ shared-graph-memory.mdbx — персистентная память роя на
 | `cg_alias(old_key, new_key)` / `cg_refresh_stale()` | Фиксировать переименование / перецепить висячие ссылки |
 | `cg_mark_stale(live_keys, layer?)` | Пометить отсутствующие символы stale (alive остальным) |
 | `cg_port_status(module?, layer?)` | **Приборная панель C→C++**: cpp_status по модулям + топ непортированных (по блокам) |
-| `cg_generations()` / `cg_snapshot()` | Поколение карты (canary.y) / полный снимок |
+| `cg_generations()` / `cg_snapshot()` | Поколение карты (canary.y; + ревизия/время догоняющего скана, когда записаны) / полный снимок |
 | `cg_diff(other?)` | Разница текущего снимка с прошлым (added/removed/common) |
 | `adr_update(name, ...)` / `adr_get(name)` | ADR: сохранить/прочитать архитектурное решение |
 | `adr_outline(prefix?)` / `adr_delete(name)` | Обзор ADR / удаление |
@@ -205,13 +205,24 @@ shared-graph-memory.mdbx — персистентная память роя на
   `cg_symbols("fn:gc")` (фильтр по module-полю).
   `regions` (#if-дерево), `uncovered` (острова смысла вне union-AST всех конфигов).
 - Данные генерируются `tools/scan_symbols.py` (+scan_regions/uncovered),
-  загружаются `tools/load_map.py --db <живая> --replace`, сверяются
+  в живую БД загружаются догоняющим сканом `tools/catch_up_scan.py`
+  (см. «Перегенерацию» ниже; прямые `scan_all.py`/`load_map.py` —
+  отладка конвейера, в живую БД только с `--skip-load`), сверяются
   `tools/validate_map.py` (golden: «не меньше»).
-- **Многоплатформенность**: полная карта = merge linux+win32+macos.
-  Локально конвейер воспроизводится одной командой
-  `python3 tools/scan_all.py --configs linux,win32 [--db <живая>]`
-  (macos-артефакт — из CI). Подробности и root-cause заметки — в
-  `docs/CODEGRAPH.md`, секция «Многоплатформенное сканирование».
+- **Перегенерация — `tools/catch_up_scan.py`, единая точка входа**:
+  автоматически при старте сервера (выключается
+  `SHARED_GRAPH_MEMORY_CATCH_UP`), вручную —
+  `python3 tools/catch_up_scan.py --repo <репозиторий> --backup`
+  (первый запуск — ручной, с `--repo`). Конвейер скана закреплён за
+  базовым слоем (имя `catch-up.base` в его окружении): слой ветки —
+  активный или активированный во время скана — не трогается и скану
+  не мешает; скан идёт при любом отличии master от записанной ревизии;
+  полный механизм — в `docs/CODEGRAPH.md`, секция
+  «Многоплатформенное сканирование».
+- **Многоплатформенность**: полная карта = merge linux+win32+macos
+  (macos-артефакт — из CI, выбирает catch_up_scan). Подробности и
+  root-cause заметки — в `docs/CODEGRAPH.md`, секция «Многоплатформенное
+  сканирование».
 - Использование для рефакторинга: `cg_edges_of('fn:x')` — кто вызывается;
   `cg_callers_of('fn:x')` — impact; `cg_uncovered('api-copy')` — непокрытые
   острова в модуле; `cg_regions('region:chk')` — платформенные ветки.

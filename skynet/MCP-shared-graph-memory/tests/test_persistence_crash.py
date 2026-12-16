@@ -369,6 +369,8 @@ def test_server_main_sigterm_flushes(tmp_path):
         sys.path.insert(0, {moddir!r})
         os.environ["SHARED_GRAPH_MEMORY_PATH"] = {db!r}
         os.environ["SHARED_GRAPH_MEMORY_READONLY"] = "0"
+        # main([]) не порождает реальный дочерний процесс догоняющего скана
+        os.environ["SHARED_GRAPH_MEMORY_CATCH_UP"] = "0"
         from mcp.mcp_server import main
         from mcp import Store
         # пишем запись, затем запускаем сервер (read-write) и держим живым

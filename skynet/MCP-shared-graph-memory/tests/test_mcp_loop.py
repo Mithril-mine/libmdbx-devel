@@ -47,7 +47,7 @@ def test_default_db_path_fallback(monkeypatch):
 
 
 def test_main_function(monkeypatch, tmp_path, store):
-    from mcp.mcp_server import main
+    from mcp.mcp_server import ENV_CATCH_UP, main
 
     called = {}
 
@@ -56,6 +56,8 @@ def test_main_function(monkeypatch, tmp_path, store):
 
     monkeypatch.setattr(McpServer, "loop", fake_loop)
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_PATH", str(tmp_path / "main.mdbx"))
+    # main([]) не порождает реальный дочерний процесс догоняющего скана
+    monkeypatch.setenv(ENV_CATCH_UP, "0")
     rc = main([])
     assert rc == 0
     assert called.get("loop") is True
