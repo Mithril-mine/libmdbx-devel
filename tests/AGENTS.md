@@ -1065,4 +1065,8 @@ it is extended and refactored as part of that work, not postponed.
   to the PCH anchor as well (`cmake/testing.cmake`).
 - **Un-hiding a function removes its `static`**: `MDBX_INTERNAL` is empty
   outside the alloy build, so a function that leaves TU-local visibility
-  drops `static` from the definition — nothing in the tree gates it today.
+  drops `static` from the definition — a forgotten one behind an
+  `MDBX_INTERNAL` declaration is rejected by the
+  `tests/ci/check-internal-static.py` lint (issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/753, the `hygiene`
+  ctest label).

@@ -348,6 +348,14 @@ else()
   # and the testing-API lint.
   add_test(NAME license-header-lint COMMAND python3
            ${CMAKE_CURRENT_SOURCE_DIR}/ci/check-license-headers.py ${CMAKE_SOURCE_DIR})
+  # The internal-linkage lint (issue https://github.com/Mithril-mine/libmdbx-devel/issues/753, tests/AGENTS.md,
+  # "Un-hiding a function removes its `static`"): no `static` definition in
+  # a src/**/*.c file behind an MDBX_INTERNAL declaration - the amalgamated
+  # build (MDBX_INTERNAL = static) cannot see the defect and the per-source
+  # build breaks on it. Pure python, no build artifacts - wired into the
+  # same hygiene label as the testing-API regulation lint.
+  add_test(NAME internal-static-lint COMMAND python3
+           ${CMAKE_CURRENT_SOURCE_DIR}/ci/check-internal-static.py ${CMAKE_SOURCE_DIR})
   # The scan must run after EVERY fixture-cleanup test (each chain deletes
   # its intentionally leftover files at the end, e.g. smoke-cleanup removes
   # the smoke.db* of the quick-smoke suite and smoke_t1_*_cleanup the t1
@@ -360,6 +368,8 @@ else()
   set_tests_properties(testing-api-lint
     PROPERTIES LABELS "hygiene" TIMEOUT 30)
   set_tests_properties(license-header-lint
+    PROPERTIES LABELS "hygiene" TIMEOUT 30)
+  set_tests_properties(internal-static-lint
     PROPERTIES LABELS "hygiene" TIMEOUT 30)
 
   if(MDBX_ENABLE_SINGLEPROCESS_TESTS)
