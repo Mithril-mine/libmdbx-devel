@@ -124,6 +124,7 @@ set(MDBX_TEST_TIMEOUTS
   "estimate-zero-pages-gh0075=90"
   "exceptions=30"
   "exclusive-durable-iopath-gh0179=150"
+  "first-open-choice-race-gh0891=30"
   "fluent-params=30"
   "flush-error-fatal-gh0322=30"
   "foliage-dupfix=30"

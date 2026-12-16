@@ -633,6 +633,13 @@ __cold int mdbx_tst_lck_livepid_check(const MDBX_env *env, uint32_t pid) {
   return lck_livepid_check((MDBX_env *)env, pid);
 }
 
+__cold int mdbx_tst_lck_choice_delay(const unsigned ms) {
+  /* A thin forward: the engine's legs answer where the choice of the fcntl
+   * op-codes exists (the OFD locks of src/lck-posix.c) and refuse on the
+   * others (no OFD locks, Windows), see lck_tst_choice_delay() in src/lck.h. */
+  return lck_tst_choice_delay(ms);
+}
+
 __cold int mdbx_tst_lck_inject_probe_err(const MDBX_env *env, const int err, const unsigned count) {
   if (unlikely(!env))
     return MDBX_EINVAL;

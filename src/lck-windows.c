@@ -641,6 +641,17 @@ int lck_sibling_restore(MDBX_env *sibling) {
 
 bool lck_classic_locks(void) { return false; }
 
+/*> dist-cutoff-begin */
+/* No fcntl op-codes and no choice of them on Windows: the tests' hook
+ * refuses (the testing API's mdbx_tst_lck_choice_delay() forwards here
+ * unchanged). Dev-only: the caller is tests/api.c, cut from the amalgamated
+ * sources. */
+int lck_tst_choice_delay(unsigned ms) {
+  (void)ms;
+  return MDBX_ENOSYS;
+}
+/*< dist-cutoff-end */
+
 int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t current_pid) {
   (void)current_pid;
   /* LY: should unmap before releasing the locks to avoid race condition and

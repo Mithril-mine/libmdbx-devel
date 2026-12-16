@@ -68,51 +68,229 @@
  */
 
 #if MDBX_USE_OFDLOCKS
-static int op_setlk, op_setlkw, op_getlk;
+/* The process's one-shot choice of the fcntl op-codes, packed into a single
+ * atomic word: 0 = "not chosen yet", otherwise the chosen triple with the
+ * codes in the byte slots [23:16] setlk, [15:8] setlkw, [7:0] getlk. One
+ * location carries the codes and the kind together, so the triple's
+ * consistency is structural: a reader takes them from one acquire-load, and
+ * both writers (the choice and the OFD-to-classic downgrade of lck_op())
+ * publish by a single CAS of the whole word. There is no transient state and
+ * nobody waits: an entrant that loses the publishing CAS, or one that a fork
+ * removed together with the copying of the process, leaves the word as the
+ * winner published it, or zero - and the next entrant then makes the choice
+ * itself. The statement is the lemma `LEM-LCK-FCNTL-KIND-ONE-SHOT` in
+ * docs/engineering/libmdbx-invariants.md, which cites this anchor. */
+/* @anchor: lck-fcntl-kind-one-shot */
+enum {
+  /* The op-codes' slots of the word. */
+  fcntl_ops_setlk_shift = 16,
+  fcntl_ops_setlkw_shift = 8,
+  fcntl_ops_getlk_shift = 0
+};
+
+/* Every code is non-zero and fits its byte's slot, so a published word is
+ * never zero (the "not chosen yet" value), and the setlk's codes of the two
+ * kinds are distinct - the kind's derivation below relies on both. */
+STATIC_ASSERT(MDBX_F_SETLK > 0 && MDBX_F_SETLK < 256);
+STATIC_ASSERT(MDBX_F_SETLKW > 0 && MDBX_F_SETLKW < 256);
+STATIC_ASSERT(MDBX_F_GETLK > 0 && MDBX_F_GETLK < 256);
+STATIC_ASSERT(MDBX_F_OFD_SETLK > 0 && MDBX_F_OFD_SETLK < 256);
+STATIC_ASSERT(MDBX_F_OFD_SETLKW > 0 && MDBX_F_OFD_SETLKW < 256);
+STATIC_ASSERT(MDBX_F_OFD_GETLK > 0 && MDBX_F_OFD_GETLK < 256);
+STATIC_ASSERT(MDBX_F_OFD_SETLK != MDBX_F_SETLK);
+
+/* The word's packed triples of the two kinds. */
+enum {
+  fcntl_ops_word_ofd =
+      (MDBX_F_OFD_SETLK << fcntl_ops_setlk_shift) | (MDBX_F_OFD_SETLKW << fcntl_ops_setlkw_shift) | MDBX_F_OFD_GETLK,
+  fcntl_ops_word_classic =
+      (MDBX_F_SETLK << fcntl_ops_setlk_shift) | (MDBX_F_SETLKW << fcntl_ops_setlkw_shift) | MDBX_F_GETLK
+};
+static mdbx_atomic_uint32_t fcntl_ops_word;
+
+/* The code of an op-codes' slot of a word's snapshot: the one implementation
+ * shared by the accessors below and by the downgrade of lck_op(). */
+static __always_inline int fcntl_ops_code(const uint32_t word, const unsigned shift) {
+  return (int)((word >> shift) & 0xff);
+}
+
+/* The readers' accessors: one acquire-load of the word, this operation's code
+ * out of it. On the leg without the per-descriptor locks these are the
+ * literals (there is nothing to choose), so the users' bodies stay shared. */
+static __always_inline int op_setlk(void) {
+  return fcntl_ops_code(atomic_load32(&fcntl_ops_word, mo_AcquireRelease), fcntl_ops_setlk_shift);
+}
+
+static __always_inline int op_setlkw(void) {
+  return fcntl_ops_code(atomic_load32(&fcntl_ops_word, mo_AcquireRelease), fcntl_ops_setlkw_shift);
+}
+
+static __always_inline int op_getlk(void) {
+  return fcntl_ops_code(atomic_load32(&fcntl_ops_word, mo_AcquireRelease), fcntl_ops_getlk_shift);
+}
+
 /* Whether the process runs on the classic (per-process) fcntl-locks, for which
  * a close of any descriptor of a file drops all the locks the process holds on
- * it: the op-codes are chosen at runtime by choice_fcntl() below. */
-#define classic_locks_p() (op_setlk == MDBX_F_SETLK)
+ * it: the kind is derived from the word's setlk code, which the choice at
+ * runtime by choice_fcntl() below has put there. The relaxed load is enough at
+ * the two call sites that follow choice_fcntl_once() in their own thread
+ * (lck_classic_locks() and lck_sibling_restore()), whose acquire load has
+ * already ordered the chosen word for it; the third, lck_destroy(), runs only
+ * after a seize of this process made the choice, like the other users of the
+ * op-codes (see choice_fcntl_once() below) - its inline restore site is
+ * reached only with the drown skipped (an inprocess_neighbor is set), and
+ * there the sufficiency of the relaxed load rests on the acquire observation
+ * of the chosen word made at the open by this thread, or by the thread that
+ * opened the environment handed over as the neighbor, plus the coherence of
+ * the reads of one word, the rest being the same for acquire and relaxed and
+ * equal to the base's behavior - unless the process has no
+ * seize-made choice at all: an open that fails between its rthc_register()
+ * and the choice - the neighbor refusal of lck_setup(), a failed lck-file
+ * open, the WSL1 refusal at the head of lck_seize() before its
+ * choice_fcntl_once() - reaches lck_destroy() with the word still zero,
+ * where op_setlk() reads 0 and the kernel takes cmd 0 for F_DUPFD with
+ * the flock pointer as its argument: an EINVAL in the usual case, the
+ * pointer out of the descriptor range, and a success in the rare one, the
+ * pointer inside it - logged nowhere either way (the drown only VERBOSEs
+ * its outcome), and classic_locks_p() reads false skipping the inline
+ * restore - that environment took no file locks of its own, the seize
+ * having refused before any locking, so there is nothing of its own to
+ * restore; the sibling restore, when it runs, makes the choice for its
+ * own check. The concurrent OFD-to-classic downgrade (the CAS of
+ * `@anchor:lck-op-ofd-downgrade`) adds one more staleness direction for
+ * this relaxed read: a stale view can only be a pre-downgrade one - "not
+ * classic" against a word already classic, never the reverse - and the
+ * consumers fall into two groups. A stale "not classic" at
+ * lck_classic_locks() has one pair of callers, the two refusal gates of
+ * mdbx_env_delete() (src/api-env.c): the stale first gate skips the
+ * pathname-keyed lookup, and the second gate takes it over - it runs
+ * exactly when that identity is still unset and re-reads the word after
+ * the lck-file's open - so the deletion is refused all the same wherever
+ * the lck-file exists; the whole-file lock is no guard under the classic
+ * kind, the per-process locks never conflicting within a process. Two
+ * consumers return without lck_op(): the early `return MDBX_SUCCESS` of
+ * lck_sibling_restore() (`@anchor:lck-choice-entry-lck-sibling-restore`)
+ * and the skipped inline dxb restore of lck_destroy() - their safety in
+ * that window rests on the timing argument alone, and a timing argument it
+ * is, not a happens-before relation (an acquire load would not establish
+ * it): a classic-coded lock exists only once an lck_op() that has read the
+ * word after that CAS - the downgrader's own retry or any later caller -
+ * has completed its placing syscall, and a read that still answers "not
+ * classic" past the CAS is one issued within the CAS's propagation delay,
+ * the window its flight over the coherent memory takes and the placing
+ * syscall outlasts; both consumers read the word sequenced after their own
+ * close(), so a skipped restore that was needed would take the placing
+ * syscall to complete inside that propagation delay - the two windows do
+ * not overlap on coherent memory. The corners this timing does not bound
+ * are not proven away here: they stay with the owner, the open questions
+ * of the PR body. */
+#define classic_locks_p()                                                                                              \
+  (fcntl_ops_code(atomic_load32(&fcntl_ops_word, mo_Relaxed), fcntl_ops_setlk_shift) == MDBX_F_SETLK)
+
+/*> dist-cutoff-begin */
+/* The tests' one-shot delay of the choice, armed through the testing API
+ * (mdbx_tst_lck_choice_delay(), tests/api.h): the next entrant into the
+ * choice sleeps the armed milliseconds between the word's zero-load and the
+ * publishing CAS, making the choice's window wide enough for the regression
+ * unit to hit the race deterministically - the racing entries and a fork land
+ * inside it together. Consumed by the entrant that consults it (one-shot), so
+ * a child forked in the window inherits no armed delay and makes its own
+ * choice without it; no-op otherwise - no cost beyond one relaxed load on
+ * this cold path. Dev-only: the only caller is tests/api.c, which is cut from
+ * the amalgamated sources, and the armed state and the consult below follow
+ * it under the same cutoff. */
+static mdbx_atomic_uint32_t tst_choice_delay_ms;
+
+MDBX_INTERNAL int lck_tst_choice_delay(const unsigned ms) {
+  /* The cap keeps the consult's milliseconds-to-microseconds product inside
+   * the useconds_t range: the tests arm sane hundreds, the cap is about 71.6
+   * minutes. */
+  atomic_store32(&tst_choice_delay_ms, (ms < UINT32_MAX / 1000u) ? ms : (UINT32_MAX / 1000u), mo_AcquireRelease);
+  return MDBX_SUCCESS;
+}
+
+/*< dist-cutoff-end */
+
 __cold static void choice_fcntl(void) {
-  ASSERT(!op_setlk && !op_setlkw && !op_getlk);
-  if ((globals.runtime_flags & MDBX_DBG_LEGACY_MULTIOPEN) == 0
-#if defined(__linux__) || defined(__gnu_linux__)
-      && globals.linux_kernel_version > 0x030f0000 /* OFD locks are available since 3.15, but engages here
-                                                      only for 3.16 and later kernels (i.e. LTS) because
-                                                      of reliability reasons */
-#endif                                             /* linux */
-  ) {
-    op_setlk = MDBX_F_OFD_SETLK;
-    op_setlkw = MDBX_F_OFD_SETLKW;
-    op_getlk = MDBX_F_OFD_GETLK;
+  /* The word is zero only until the choice is published, and a non-zero word
+   * is the final answer of this process: there is nothing to wait out, the
+   * readers take the winner's word (or a concurrent downgrade's) as it is. */
+  if (atomic_load32(&fcntl_ops_word, mo_AcquireRelease) != 0)
     return;
-  }
-  op_setlk = MDBX_F_SETLK;
-  op_setlkw = MDBX_F_SETLKW;
-  op_getlk = MDBX_F_GETLK;
+  /*> dist-cutoff-begin */
+  /* The one-shot delay armed by the tests, see tst_choice_delay_ms above: it
+   * holds this entrant between the zero-load above and the publishing CAS
+   * below, so the racing entries and a fork land inside the window together
+   * with it. Consumed here, so a child forked in the window inherits no
+   * armed delay and makes its own choice without it. */
+  const uint32_t delay = atomic_load32(&tst_choice_delay_ms, mo_Relaxed);
+  if (unlikely(delay != 0) && atomic_cas32(&tst_choice_delay_ms, delay, 0))
+    usleep(delay * 1000u) /* no overflow: the setter caps the armed value */;
+  /*< dist-cutoff-end */
+  /* Two threads' concurrent first opens (and the other paths that reach the
+   * choice, see choice_fcntl_once() below) used to enter this one-shot work
+   * in parallel - the loser's assert fired (a MDBX_PANIC in a checked build),
+   * and with the process's debug flags changed between the entries the
+   * interleaved writes could leave the op-codes mixed, breaking every later
+   * lock operation of the process. Here the compute is local and the
+   * publication is one CAS of the whole word: the first publisher wins, a
+   * loser's CAS fails for the word is no longer zero, and its readers take
+   * the winner's word - there is nothing left to interleave. */
+  const uint32_t chosen = ((globals.runtime_flags & MDBX_DBG_LEGACY_MULTIOPEN) == 0
+#if defined(__linux__) || defined(__gnu_linux__)
+                           && globals.linux_kernel_version > 0x030f0000 /* OFD locks are available since 3.15, but
+                                                                           engages here only for 3.16 and later kernels
+                                                                           (i.e. LTS) because of reliability reasons */
+#endif                                                                  /* linux */
+                           )
+                              ? fcntl_ops_word_ofd
+                              : fcntl_ops_word_classic;
+  (void)atomic_cas32(&fcntl_ops_word, 0, chosen);
 }
 
 /* Makes the process's one-shot choice of the op-codes when it is not made
  * yet, with the debug flags of this moment: a MDBX_DBG_LEGACY_MULTIOPEN set
  * later does not apply to the process any more. The paths that can run
  * before the process's first seize make the choice here: osal_lockfile(),
- * lck_seize() and lck_classic_locks() would otherwise read the unchosen zero
- * and mistake the classic locks for the per-descriptor ones, and
- * lck_sibling_restore() makes it for the early one-shot determinism alone,
- * its outcome being the same either way. The other users reach the op-codes
- * only after a seize. */
+ * lck_seize() and lck_classic_locks() would otherwise take the unchosen word
+ * for the per-descriptor locks, and lck_sibling_restore() makes it for the
+ * early one-shot determinism alone, its outcome being the same either way.
+ * The other users reach the op-codes only after a seize - except the
+ * destruction of an environment whose open failed before the choice (the
+ * neighbor refusal of lck_setup(), a failed lck-file open, the WSL1 refusal
+ * at the head of lck_seize() above its choice_fcntl_once()): it reaches
+ * lck_destroy() with the word still zero, where the accessors read 0 - the
+ * kernel takes cmd 0 for F_DUPFD with the flock pointer as its argument,
+ * an EINVAL in the usual case or a success where the pointer lands inside
+ * the descriptor range (see classic_locks_p() above) - and nothing is
+ * logged at the ERROR level - and classic_locks_p() reads false - the
+ * behavior of the unchosen base, see classic_locks_p() above. */
 __cold static void choice_fcntl_once(void) {
-  if (unlikely(op_setlk == 0))
+  if (unlikely(atomic_load32(&fcntl_ops_word, mo_AcquireRelease) == 0))
+    /* Not chosen yet: make the choice - the publishing CAS of choice_fcntl()
+     * puts this entrant's triple, or fails for a concurrent entrant has
+     * published its own while this one was computing, and the readers take
+     * the winner's word either way. */
     choice_fcntl();
 }
 #else
-#define op_setlk MDBX_F_SETLK
-#define op_setlkw MDBX_F_SETLKW
-#define op_getlk MDBX_F_GETLK
+#define op_setlk() MDBX_F_SETLK
+#define op_setlkw() MDBX_F_SETLKW
+#define op_getlk() MDBX_F_GETLK
 /* There are no per-descriptor (OFD) locks in the build: only the classic
  * (per-process) fcntl-locks, and nothing to choose. */
 #define classic_locks_p() (true)
 #define choice_fcntl_once() ((void)0)
+/*> dist-cutoff-begin */
+/* No choice exists on this leg, so the tests' hook refuses: the testing
+ * API's mdbx_tst_lck_choice_delay() forwards here unchanged, and a zero
+ * arming doubles as its availability probe. Dev-only: the caller is
+ * tests/api.c, cut from the amalgamated sources. */
+MDBX_INTERNAL int lck_tst_choice_delay(unsigned ms) {
+  (void)ms;
+  return MDBX_ENOSYS;
+}
+/*< dist-cutoff-end */
 #endif /* MDBX_USE_OFDLOCKS */
 
 bool lck_classic_locks(void) {
@@ -120,6 +298,7 @@ bool lck_classic_locks(void) {
    * the process's first seize when a concurrent first open of another thread
    * has registered the sibling and published its lck descriptor, but has not
    * seized yet. */
+  /* @anchor: lck-choice-entry-lck-classic-locks */
   choice_fcntl_once();
   return classic_locks_p();
 }
@@ -151,7 +330,7 @@ int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offse
     int rc = MDBX_FCNTL(fd, cmd, &lock_op);
     jitter4testing(true);
     if (rc != -1) {
-      if (cmd == op_getlk) {
+      if (cmd == op_getlk()) {
         ASSERT(lock_op.l_pid != getpid());
         /* Checks liveness of a process working with DB, by pid. Returns:
          *   MDBX_RESULT_TRUE   - if pid is live (the process holds a lock).
@@ -164,20 +343,27 @@ int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offse
 #if MDBX_USE_OFDLOCKS
     if (ignore_enosys_and_einval(rc) == MDBX_RESULT_TRUE &&
         (cmd == MDBX_F_OFD_SETLK || cmd == MDBX_F_OFD_SETLKW || cmd == MDBX_F_OFD_GETLK)) {
-      /* fallback to non-OFD locks */
-      if (cmd == MDBX_F_OFD_SETLK)
-        cmd = MDBX_F_SETLK;
-      else if (cmd == MDBX_F_OFD_SETLKW)
-        cmd = MDBX_F_SETLKW;
-      else
-        cmd = MDBX_F_GETLK;
-      op_setlk = MDBX_F_SETLK;
-      op_setlkw = MDBX_F_SETLKW;
-      op_getlk = MDBX_F_GETLK;
+      /* fallback to non-OFD locks: the one-shot downgrade of the word, the
+       * OFD triple to the classic one (the second writer of the one-shot, see
+       * `@anchor:lck-fcntl-kind-one-shot`
+       * (docs/engineering/libmdbx-invariants.md)). One CAS publishes the
+       * whole word, so no reader can take the two kinds' codes mixed: a
+       * failed CAS means a concurrent downgrade has published the same
+       * classic triple already, and either way the word carries it now. */
+      /* @anchor: lck-op-ofd-downgrade */
+      (void)atomic_cas32(&fcntl_ops_word, fcntl_ops_word_ofd, fcntl_ops_word_classic);
+      /* The retry takes this operation's code from the word: a downgrade
+       * can no longer be concurrent with it (the word's transitions end at
+       * the classic triple), so the code read here is the final one of this
+       * process. */
+      const uint32_t word = atomic_load32(&fcntl_ops_word, mo_AcquireRelease);
+      cmd = (cmd == MDBX_F_OFD_SETLK)    ? fcntl_ops_code(word, fcntl_ops_setlk_shift)
+            : (cmd == MDBX_F_OFD_SETLKW) ? fcntl_ops_code(word, fcntl_ops_setlkw_shift)
+                                         : fcntl_ops_code(word, fcntl_ops_getlk_shift);
       continue;
     }
 #endif /* MDBX_USE_OFDLOCKS */
-    if (rc != EINTR || cmd == op_setlkw) {
+    if (rc != EINTR || cmd == op_setlkw()) {
       ASSERT(MDBX_IS_ERROR(rc));
       /* EACCES from fcntl() means a lock contention, not a permission problem. */
       return (rc == EACCES) ? EBUSY : rc;
@@ -192,7 +378,7 @@ static int lck_setlk_with3retries(const mdbx_filehandle_t fd, const int lck, con
   retry_left *= 3;
 #endif /* Android */
   while (true) {
-    int rc = lck_op(fd, op_setlk, lck, offset, len);
+    int rc = lck_op(fd, op_setlk(), lck, offset, len);
     if (!osal_is_sharing_violation_error(rc) || --retry_left < 1)
       return rc;
 #if defined(__ANDROID_API__)
@@ -207,8 +393,9 @@ static int lck_setlk_with3retries(const mdbx_filehandle_t fd, const int lck, con
 }
 
 int osal_lockfile(mdbx_filehandle_t fd, bool wait) {
+  /* @anchor: lck-choice-entry-osal-lockfile */
   choice_fcntl_once();
-  const int rc = lck_op(fd, wait ? op_setlkw : op_setlk, F_WRLCK, 0, OFF_T_MAX);
+  const int rc = lck_op(fd, wait ? op_setlkw() : op_setlk(), F_WRLCK, 0, OFF_T_MAX);
   return osal_is_sharing_violation_error(rc) ? MDBX_BUSY : rc;
 }
 
@@ -217,20 +404,20 @@ int lck_livepid_set(MDBX_env *env) {
   ASSERT(env->pid > 0);
   if (unlikely(osal_getpid() != env->pid))
     return MDBX_PANIC;
-  const int rc = lck_op(env->lck_mmap.fd, op_setlk, F_WRLCK, env->pid, 1);
+  const int rc = lck_op(env->lck_mmap.fd, op_setlk(), F_WRLCK, env->pid, 1);
   return osal_is_sharing_violation_error(rc) ? MDBX_BUSY : rc;
 }
 
 int lck_livepid_clear(MDBX_env *env) {
   ASSERT(env->lck_mmap.fd != INVALID_HANDLE_VALUE);
   ASSERT(env->pid > 0);
-  return lck_op(env->lck_mmap.fd, op_setlk, F_UNLCK, env->pid, 1);
+  return lck_op(env->lck_mmap.fd, op_setlk(), F_UNLCK, env->pid, 1);
 }
 
 int lck_livepid_check(MDBX_env *env, uint32_t pid) {
   ASSERT(env->lck_mmap.fd != INVALID_HANDLE_VALUE);
   ASSERT(pid > 0);
-  return lck_op(env->lck_mmap.fd, op_getlk, F_WRLCK, pid, 1);
+  return lck_op(env->lck_mmap.fd, op_getlk(), F_WRLCK, pid, 1);
 }
 
 /*---------------------------------------------------------------------------*/
@@ -328,6 +515,7 @@ __cold int lck_seize(MDBX_env *env) {
   }
 #endif /* Linux */
 
+  /* @anchor: lck-choice-entry-lck-seize */
   choice_fcntl_once();
 
   if (env->lck_mmap.fd == INVALID_HANDLE_VALUE) {
@@ -347,7 +535,7 @@ __cold int lck_seize(MDBX_env *env) {
   uint64_t dxb_collision_since = 0;
 retry:
   if (rc == MDBX_RESULT_TRUE) {
-    rc = lck_op(env->lck_mmap.fd, op_setlk, F_UNLCK, 0, 1);
+    rc = lck_op(env->lck_mmap.fd, op_setlk(), F_UNLCK, 0, 1);
     if (rc != MDBX_SUCCESS) {
       ERROR("%s, err %u", "unlock-before-retry", rc);
       eASSERT0(env, MDBX_IS_ERROR(rc));
@@ -406,7 +594,7 @@ retry:
    * the seize is performed without rthc_lock(), so the exclusive holder of the lck is either another
    * process, or a sibling thread that completes its failing open and releases the lck without
    * rthc_lock(). */
-  rc = lck_op(env->lck_mmap.fd, op_setlkw, F_RDLCK, 0, 1);
+  rc = lck_op(env->lck_mmap.fd, op_setlkw(), F_RDLCK, 0, 1);
   if (rc != MDBX_SUCCESS) {
     ERROR("%s, err %u", "try-shared", rc);
     eASSERT0(env, MDBX_IS_ERROR(rc));
@@ -453,9 +641,9 @@ int lck_downgrade(MDBX_env *env) {
 
   int rc = MDBX_SUCCESS;
   if ((env->flags & MDBX_EXCLUSIVE) == 0) {
-    rc = lck_op(env->lazy_fd, op_setlk, F_UNLCK, 0, env->pid);
+    rc = lck_op(env->lazy_fd, op_setlk(), F_UNLCK, 0, env->pid);
     if (rc == MDBX_SUCCESS)
-      rc = lck_op(env->lazy_fd, op_setlk, F_UNLCK, env->pid + 1, OFF_T_MAX - env->pid - 1);
+      rc = lck_op(env->lazy_fd, op_setlk(), F_UNLCK, env->pid + 1, OFF_T_MAX - env->pid - 1);
   }
   if (rc == MDBX_SUCCESS)
     rc = lck_setlk_with3retries(env->lck_mmap.fd, F_RDLCK, 0, 1);
@@ -473,7 +661,7 @@ int lck_upgrade(MDBX_env *env, bool dont_wait) {
   if (unlikely(osal_getpid() != env->pid))
     return MDBX_PANIC;
 
-  const int cmd = dont_wait ? op_setlk : op_setlkw;
+  const int cmd = dont_wait ? op_setlk() : op_setlkw();
   int rc = lck_op(env->lck_mmap.fd, cmd, F_WRLCK, 0, 1);
   if (rc == MDBX_SUCCESS && (env->flags & MDBX_EXCLUSIVE) == 0) {
     rc = lck_op(env->lazy_fd, cmd, F_WRLCK, 0, env->pid);
@@ -505,10 +693,14 @@ __cold int lck_sibling_restore(MDBX_env *const sibling) {
    * a pre-seize sibling - one that has published its descriptor but not
    * seized yet, the only one this restore can reach unchosen - holds no lck
    * locks of its own, so the restore's outcome is the same whether the
-   * choice stands or the unchosen op_setlk reads as "not the classic locks"
-   * below. The call makes this path a writer of the op-codes under the held
-   * rthc_lock(), a new site of the choice_fcntl() race class deferred to
-   * https://github.com/Mithril-mine/libmdbx-devel/issues/891. */
+   * choice stands or the unchosen word reads as "not the classic locks"
+   * below. The call makes this path an entrant into the choice under the
+   * held rthc_lock(); the choice's single word and its one CAS publication
+   * (the fix of
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/891) leave nothing
+   * to serialize against the concurrent first opens, so the held lock does
+   * not matter here. */
+  /* @anchor: lck-choice-entry-lck-sibling-restore */
   choice_fcntl_once();
   if (!classic_locks_p())
     return MDBX_SUCCESS;
@@ -528,7 +720,7 @@ __cold int lck_sibling_restore(MDBX_env *const sibling) {
    * visibly failed. */
   int rc = sibling->registered_livepid ? lck_livepid_set(sibling) : MDBX_SUCCESS;
   if (rc == MDBX_SUCCESS)
-    rc = lck_op(sibling->lck_mmap.fd, op_setlkw, F_RDLCK, 0, 1);
+    rc = lck_op(sibling->lck_mmap.fd, op_setlkw(), F_RDLCK, 0, 1);
   if (unlikely(rc != MDBX_SUCCESS)) {
     sibling->flags |= ENV_FATAL_ERROR;
     ERROR("%s, err %u", "the file locks of an in-process sibling are not restored after a lck-descriptor close", rc);
@@ -548,9 +740,9 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
             __Wpedantic_format_voidptr(inprocess_neighbor));
   } else {
     if ((env->lck_mmap.fd == INVALID_HANDLE_VALUE ||
-         /* acquire LCK exclusive */ lck_op(env->lck_mmap.fd, op_setlk, F_WRLCK, 0, OFF_T_MAX) == 0) &&
+         /* acquire LCK exclusive */ lck_op(env->lck_mmap.fd, op_setlk(), F_WRLCK, 0, OFF_T_MAX) == 0) &&
         (env->lazy_fd == INVALID_HANDLE_VALUE ||
-         /* acquire DXB exclusive */ lck_op(env->lazy_fd, op_setlk, (env->flags & MDBX_RDONLY) ? F_RDLCK : F_WRLCK, 0,
+         /* acquire DXB exclusive */ lck_op(env->lazy_fd, op_setlk(), (env->flags & MDBX_RDONLY) ? F_RDLCK : F_WRLCK, 0,
                                             OFF_T_MAX) == 0)) {
       VERBOSE("%p got exclusive, drown ipc-locks", __Wpedantic_format_voidptr(env));
 #if MDBX_LOCKING == MDBX_LOCKING_SYSV

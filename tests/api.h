@@ -581,6 +581,23 @@ LIBMDBX_API int mdbx_tst_lck_inject_probe_err(const MDBX_env *env, int err, unsi
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_lck_inject_wait_err(const MDBX_env *env, int err, unsigned count);
 
+/** \brief Arms the one-shot delay of the process's choice of the fcntl
+ * op-codes (src/lck-posix.c, the OFD-locks builds alone): the next entrant
+ * into the choice sleeps `ms` milliseconds between the word's zero-load and
+ * the publishing CAS, so the regression unit (first-open-choice-race-gh0891)
+ * hits the choice's race window deterministically instead of statistically -
+ * the racing entries and a fork land inside it together. The delay is
+ * consumed by the entrant that consults it (a child forked in the window
+ * inherits no armed delay); zero disarms. A zero call doubles as the
+ * availability probe, for the choice exists only where the OFD locks are
+ * compiled in.
+ * \param ms  The delay of the next choice, in milliseconds; zero disarms.
+ * \return MDBX_SUCCESS, or MDBX_ENOSYS in a build without the op-codes'
+ *   choice (where the choice does not exist, the engine's leg answers
+ *   MDBX_ENOSYS).
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_lck_choice_delay(unsigned ms);
+
 /** \brief Runs the FUTEX flavor's heal of the crash leftovers - the one an
  * open of the process performs (src/lck-futex.c) - with the first waiter of
  * another process played inside it: between the heal's read of the lock
