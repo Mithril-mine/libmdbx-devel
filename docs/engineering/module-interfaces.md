@@ -129,7 +129,7 @@ internals.h ◄── каждый модуль src/*.c
 | Транзакции | `txn_commit/abort` (4 формы), `nested_start/join/merge/undo`, `txn_basal_commit` (окно без падающих операций), `txn_ro_park/unpark` |
 | Координация | `mvcc_bind_slot/cleanup_dead/kick_laggards`, `lck_*` (flavors), `rthc_*` (TLS/fork) |
 | API-поверхность | Матрица `MDBX_opt_*` (24 случая), лестницы env create/open/close, park/clone/info, get-cached (7-статусная машина) |
-| OSAL | mmap/mresize/sync/fsync/ioring/thread — posix+windows парно |
+| OSAL | mmap/mresize/sync/fsync/ioring/thread — posix+windows парно; ior-gather: сегменты и терминатор заполняются через полноразмерный `Alignment` 8-байтового `FILE_SEGMENT_ELEMENT` (пины `STATIC_ASSERT` в `osal-ioring.c`), перекрытие `single.iov_len` декодируется детерминированно и на 32-битных сборках ([#944](https://github.com/Mithril-mine/libmdbx-devel/issues/944)) |
 | C++ | `slice/buffer` (модальности), `env/txn/cursor` (exception-семантика), inline-API/ODR |
 | Perf | Горячие пути: pnl/dpl/rkl/gc/tree-search/mvcc/iov/comparators — вердикты и рекомендации |
 
