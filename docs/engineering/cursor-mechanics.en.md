@@ -41,11 +41,12 @@
   the cursor under observation.
 - **Provenance of statements**: «by L-N» — derived from a law of section 3;
   «measured by CM-…» — confirmed by `tests/ut/cursor/mechanics-measure.c++`
-  (the `CM|` lines): 23,862 lines in five golden phases (the line count +
+  (the `CM|` lines): 34,876 lines in five golden phases (the line count +
   the digest of masked lines are pinned in the harness — any behaviour
-  change breaks the golden test): get 23,362, put_del 250,
-  mc 23, bunch 198, put_flags_lifecycle 29; outside the digests are only
-  the 9 setup header lines and the one `put_del` note (see §9). Every
+  change breaks the golden test): get 34,278, put_del 346,
+  mc 23, bunch 198, put_flags_lifecycle 31; outside the digests are only
+  the 11 setup header lines (the environment and the ten tables) and the
+  one `put_del` note (see §9). Every
   `CM|` line passes through
   the platform mask (page size, maxkey, depth, value lengths); the phase
   digest is asserted inline at the end of each phase — the test order does
@@ -349,11 +350,11 @@ anchor/measurement. The full measured matrices live in the
 | key found | `MDBX_SUCCESS`, state `R` (±V*: on the first/given value) | L-2 |
 | exact miss (no such key, a greater one exists) | `SET`/`SET_KEY`: `NOTFOUND`, `H`; `SET_RANGE`: positioned on the greater one, `SUCCESS` | L-2/L-6 |
 | miss past the end, **a rightmost-leaf anchor** | `SET`/`SET_KEY`: `NOTFOUND`, `H`; `SET_RANGE`/LB/UB: `NOTFOUND`, **`Xa`** (the fast path `ki==numkeys`, @code `@anchor:cursor-seek-eof-right-edge`) | L-2, L-6 |
-| miss past the end, **no anchor or another-leaf anchor** | `SET`/`SET_KEY`: `NOTFOUND`, `H`; `SET_RANGE`/LB/UB: `NOTFOUND`, **`Xa`** — the same slot as the fast path (tree+sibling_right, the search normalizes `ki==numkeys`, @code `@anchor:cursor-seek-inexact-leaf-sibling` + `@anchor:cursor-seek-miss-past-end-slot` + `cursor-nav.c:cursor_sibling_right`); an inner reset on the DUPSORT inner does not change the outer slot (measured: `GET_CURRENT`=`NOTFOUND` on plain/DUPSORT; the harness runs no DUPFIXED table) | L-2, L-6 |
+| miss past the end, **no anchor or another-leaf anchor** | `SET`/`SET_KEY`: `NOTFOUND`, `H`; `SET_RANGE`/LB/UB: `NOTFOUND`, **`Xa`** — the same slot as the fast path (tree+sibling_right, the search normalizes `ki==numkeys`, @code `@anchor:cursor-seek-inexact-leaf-sibling` + `@anchor:cursor-seek-miss-past-end-slot` + `cursor-nav.c:cursor_sibling_right`); an inner reset on the DUPSORT inner does not change the outer slot (measured: `GET_CURRENT`=`NOTFOUND` on plain/DUPSORT/DUPFIXED) | L-2, L-6 |
 | empty table | `NOTFOUND`; **the state unchanged** (`N` stays `N`, `D0` stays `D0` — measured; other poor — poor) | L-1 |
 | `key==NULL` | `MDBX_EINVAL`, the state unchanged | L-1 |
 | `key>maxkey`, a variable-length-key table | the key is searched as absent → the "miss" outcomes above (`NOTFOUND`+H/Xa; measured, @code `cogs.h:check_key` — `BAD_VALSIZE` only when `lmin==lmax`) | L-1 |
-| `key>maxkey`, fixed-size keys (`INTEGERKEY`) | `MDBX_BAD_VALSIZE`, the state unchanged — the check precedes any cursor touch (@code `cogs.h:check_key`, `cursor-seek.c:cursor_ops`) | L-1 |
+| `key>maxkey`, fixed-size keys (`INTEGERKEY`) | `MDBX_BAD_VALSIZE`, the state unchanged — the check precedes any cursor touch; the contract admits a key of length 4 or 8 (`uint32_t`/`uint64_t`), any other length is `BAD_VALSIZE` (@code `cogs.h:check_key`, `cursor-seek.c:cursor_ops`; measured: `sizeof(size_t)` keys and `key_too_long` (`maxkey+1`), the `N` state stays `N`) | L-1 |
 
 <!-- @anchor: cursor-both-family-tables-en -->
 ### 5.3 `GET_BOTH`, `GET_BOTH_RANGE` (DUPSORT only)
@@ -415,8 +416,8 @@ returns a page of values wholesale (`data` = the array), the cursor lands
 on the last element of the batch; a non-filled cursor → `ENODATA`.
 `NEXT_MULTIPLE` = a `NEXT_DUP` step + the batch; **from `N` it degenerates
 to FIRST (L-3) and returns the first batch** (@code
-`cursor-seek.c:cursor_ops`; unmeasured — the harness matrix runs no
-`MDBX_DUPFIXED` table; the exhaustion of a first key with a single value
+`cursor-seek.c:cursor_ops`; measured on the harness's `dupfix_small`
+table; the exhaustion of a first key with a single value
 is pinned by the `issue_gh0687` unit). `PREV_MULTIPLE` —
 a step to the previous dupfix page; from the readable eof-soft park `E` it
 cancels the park up front, whatever the answer
@@ -541,12 +542,12 @@ Every put that writes leaves the cursor on the written record without the end-of
 | APPEND with a key **equal** to the last one | `SUCCESS`, an **in-place update** (@code `@anchor:cursor-put-append-equal-update-inplace` — `cmp==0 → exact`; measured); the state `R` on the written record (the end-of-data marks dropped) |
 | a replace of the same size (CURRENT/UPSERT) | `SUCCESS`, the position kept (L-5: a replace does not move); the eof mark dropped - the cursor stays on the written record in `R` |
 | CURRENT with a different size / a DUPSORT value | a delete + an insert: as a delete, then as an insert after a new seek (L-9; @code `@anchor:cursor-put-current-replace-values`, `@anchor:cursor-put-current-oversize-node-del`) |
-| CURRENT not on a record | the code from GET_CURRENT: `Xb` → replaces the last record on a key match, the post-state `R` on the replaced record, otherwise `EKEYMISMATCH`; `Xa` → `NOTFOUND`; `N`/`P`/`H` → `ENODATA`; `Xv` → `ENODATA` (a hollow inner, measured); from `D`/`Vt` the nested GET_CURRENT executes the swallow step and moves the cursor onto the next record first, and only then the key compare runs — a `MDBX_EKEYMISMATCH` is answered after the move (measured, @code `@anchor:cursor-put-current-get-ekeymismatch`) |
+| CURRENT not on a record | the code from GET_CURRENT: `Xb` → on a key match: the same data — `SUCCESS` without a write, the state unchanged (the same-data exit, @code `@anchor:cursor-put-same-data-nothing-to-update`; measured by `current_last`), other data — on a plain table a replacement with the post-state `R` on the replaced record (from the code `cursor-mut.c:cursor_put`, not measured), on a dup multi-value key the replacement starts with a nested `del` — refused from the eof-hard `Xb`, the outcome `ENODATA` (measured); on a key mismatch — `EKEYMISMATCH` (measured from `Xub_lastrec`); `Xa` → `NOTFOUND` (measured); `N`/`P`/`H` → `ENODATA`; `Xv` → `ENODATA` (a hollow inner, measured); from `D`/`Vt` the nested GET_CURRENT executes the swallow step and moves the cursor onto the next record first, and only then the key compare runs — a `MDBX_EKEYMISMATCH` is answered after the move (measured, @code `@anchor:cursor-put-current-get-ekeymismatch`) |
 | NOOVERWRITE on an existing key | `MDBX_KEYEXIST`, positioned on the existing record, `data` = the old value (@code `@anchor:cursor-put-nooverwrite-keyexist`; measured — the contract's "KEYEXIST vs EKEYMISMATCH" disagreement does not reproduce) |
 | APPENDDUP with a value below an existing single one | `EKEYMISMATCH` (@code `@anchor:cursor-put-appenddup-ekeymismatch`); an equal one writes nothing and the cursor state is kept — the equality is answered before the ordering check (@code `@anchor:cursor-put-samedata-noop`) |
 | RESERVE | `SUCCESS`, `data` receives a pointer to the reserved space; on DUPSORT/REVERSEDUP/INTEGERDUP/DUPFIXED tables → `INCOMPATIBLE` (@code `@anchor:api-cursor-reserve-incompatible`; measured) |
 | MULTIPLE | requires `MDBX_DUPFIXED` (otherwise `INCOMPATIBLE`); `data[1]` — the in/out counter; +RESERVE → `EINVAL`; a zero element size → `BAD_VALSIZE` (@code `@anchor:cursor-check-multiple-flags`); an empty batch → `SUCCESS`, nothing is written, the cursor state is kept (@code `@anchor:cursor-put-multiple-zero-len-success`) — without `MDBX_CURRENT`: with it the current values are deleted before that answer and the cursor stays where the deletion left it (@code `@anchor:cursor-put-multiple-del-then-insert`); with CURRENT requires a subcur → `EINVAL` (@code `@anchor:cursor-put-multiple-leg`) |
-| ALLDUPS without CURRENT | legal: on a match — a single value in a plain node equal to the put value writes nothing, and answers `MDBX_KEYEXIST` with `MDBX_NODUPDATA` (not with `MDBX_MULTIPLE`: the batch is written, its first element equal to the old value or not); any other state of the key — other values, or one value left in a sub-page or a sub-tree by a delete (@code `@anchor:cursor-del-nested-tree-update`) — is replaced: the key's node is deleted with all its values, the key is sought again and the new value is inserted at the slot the seek gives (L-9), and `MDBX_NODUPDATA` answers `SUCCESS` there as well — nothing is left to conflict with; with `MDBX_APPENDDUP` the ordering check does not apply, the value set is replaced, an equal single value of a plain node writes nothing; with `MDBX_APPEND` the key must be the last of the table, as without `MDBX_ALLDUPS`: a key before the last is refused with `EKEYMISMATCH` before anything is deleted; on a plain table it works as an upsert-replace (@code `@anchor:cursor-put-append-block` for the append, `@anchor:cursor-put-alldups-replace-values` for the branch; the `alldups-single-value-gh0688` unit pins every case of this row) |
+| ALLDUPS without CURRENT | legal: on a match — a single value in a plain node equal to the put value writes nothing, and answers `MDBX_SUCCESS`, or `MDBX_KEYEXIST` when the call also carries `MDBX_NODUPDATA` (with `MDBX_MULTIPLE` the batch is written, its first element equal to the old value or not; measured: a bare `MDBX_ALLDUPS` on an equal single value answers `SUCCESS`, the `alldups_dup_single_equal` cell); any other state of the key — other values, or one value left in a sub-page or a sub-tree by a delete (@code `@anchor:cursor-del-nested-tree-update`) — is replaced: the key's node is deleted with all its values, the key is sought again and the new value is inserted at the slot the seek gives (L-9), and `MDBX_NODUPDATA` answers `SUCCESS` there as well — nothing is left to conflict with; with `MDBX_APPENDDUP` the ordering check does not apply, the value set is replaced, an equal single value of a plain node writes nothing; with `MDBX_APPEND` the key must be the last of the table, as without `MDBX_ALLDUPS`: a key before the last is refused with `EKEYMISMATCH` before anything is deleted; on a plain table it works as an upsert-replace (@code `@anchor:cursor-put-append-block` for the append, `@anchor:cursor-put-alldups-replace-values` for the branch; the `alldups-single-value-gh0688` unit pins every case of this row) |
 | an insert with a page split | the position on the inserted record (on the sister or with new ancestors — L-7) |
 | `key/data == NULL`, unknown flag bits | `EINVAL` (@code `@anchor:api-cursor-put-args-validation`) |
 | a key length outside `lmin..lmax` | `BAD_VALSIZE` unconditionally (unlike seek; @code `@anchor:cursor-put-checklen-key-size`) |
@@ -846,10 +847,10 @@ list temporarily and must unregister on every exit (INV-CC4/CC5).
   ctest entry names the record after the unit through `MDBX_TST_UNIT_NAME`;
   a direct run of the binary names it after the executable). The
   file holds the phases of the «operation × pre-state × argument →
-  outcome/state» matrix (23,862 lines by the golden digests: get 23,362,
-  put_del 250, mc 23, bunch 198, put_flags_lifecycle 29), the 9 setup
-  header lines and one `put_del` note - 23,872 lines on a green run (5
-  phases, 0 unmatched states); stdout carries only the `CM|golden` lines
+  outcome/state» matrix (34,876 lines by the golden digests: get 34,278,
+  put_del 346, mc 23, bunch 198, put_flags_lifecycle 31), the 11 setup
+  header lines (the environment and the ten tables) and one `put_del` note
+  - 34,888 lines on a green run (5 phases, 0 unmatched states); stdout carries only the `CM|golden` lines
   (line-by-line output through the captured stdout was measured at ~1 ms
   per line on some runner fleets). The file survives the run; a red cell
   collects it into the `cell-failure` artifact. The tables of section 5 are
@@ -858,11 +859,14 @@ list temporarily and must unregister on every exit (INV-CC4/CC5).
 - **Coverage honesty**: the tables §5.1–5.13, §5.15 and the mc/bunch parts
   of §6 are "measured" (the golden digests); §5.16 (scan), parts of §5.14
   and §5.18 are "@code" (the harness does not generate those paths; a scan
-  phase is a candidate for the harness extension). Known gaps of the
-  harness matrix: no `MDBX_DUPFIXED` or `MDBX_INTEGERKEY` tables (so §5.7
-  and the `INTEGERKEY` row of 5.2 are "@code"); the put/del start set has
-  no `Xa`/`Xb`; the `MDBX_ALLDUPS` put is measured on a plain table only;
-  the `E_afterLAST` start on dup tables actually yields `R.Vn` — the last
+  phase is a candidate for the harness extension). The harness matrix carries
+  an `MDBX_INTEGERKEY` table `plain_int` (the `INTEGERKEY` row of 5.2 is
+  measured) and an `MDBX_DUPFIXED` table `dupfix_small` — the whole
+  MULTIPLE family of §5.7 is measured; the put/del start set has `Xa`/`Xb`;
+  the `MDBX_ALLDUPS` put is measured on a plain and on a dup table; the aux
+  `plain_int`/`dupfix_small` tables stay out of the bunch phase — its
+  matrix remains "plain and dup" (§5.15). The remaining known gap: the
+  `E_afterLAST` start on dup tables actually yields `R.Vn` — the last
   key always carries three values, so the dup cells from it are read by
   the log's `state` column. The regression contract
   is implemented by the per-phase golden digests asserted inline at the end

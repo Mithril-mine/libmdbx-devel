@@ -20,7 +20,7 @@
 // with the probe set (on mdbx_cursor_copy() copies, so the probes do not move the cursor under test).
 // It RECORDS the matrix into the record file named after the unit (mechanics-measure.log
 // under the ctest entry, the executable's own name in a direct run): one line per operation case, one `CM|start` per
-// table and start recipe, the 9 setup header lines and the `put_del` service line. Lines start with `CM|`. No row's
+// table and start recipe, the 11 setup header lines and the `put_del` service line. Lines start with `CM|`. No row's
 // outcome is asserted - the setup steps are asserted, and the behaviour is pinned by the per-phase digests. The lines
 // emitted while a phase is open are passed through the platform mask
 // (page/maxkey/depth/long-value fields vary per platform) and accumulated into that phase's digest;
@@ -115,6 +115,9 @@ MDBX_val val_of(const std::string &s) {
 struct table {
   const char *name;
   bool dup;
+  bool aux = false;      // the aux tables serve the get-phase scope only
+  bool integer = false;  // MDBX_INTEGERKEY: the keys are fixed-width native integers
+  bool dupfixed = false; // MDBX_DUPFIXED: the MULTIPLE-family ops are legal
   bool empty;
   std::vector<std::string> keys;
   std::vector<int> nvals; // values per key (dup tables)
@@ -123,7 +126,10 @@ struct table {
   unsigned depth = 0;
 
   std::string value(size_t, int vi) const { return std::string(1, char('a' + vi)) + std::string(pad, 'p'); }
-  std::string value_between_b_and_c() const { return "b" + std::string(pad, 'p') + "~"; }
+  /* strictly between the values "b"+pad and "c"+pad; the length must stay
+   * within the dupset's lmin..lmax - a DUPFIXED dupset refuses a longer
+   * value with BAD_VALSIZE instead of seeking it */
+  std::string value_between_b_and_c() const { return "b" + std::string(pad - 1, 'p') + "q"; }
   size_t n() const { return keys.size(); }
 };
 
@@ -146,9 +152,55 @@ table make_table(const char *name, bool dup, size_t count, size_t pad) {
   return t;
 }
 
+MDBX_db_flags_t dbi_flags(const table &t) {
+  MDBX_db_flags_t flags = MDBX_CREATE;
+  if (t.dup)
+    flags |= MDBX_DUPSORT;
+  if (t.dupfixed)
+    flags |= MDBX_DUPFIXED;
+  if (t.integer)
+    flags |= MDBX_INTEGERKEY;
+  return flags;
+}
+
+/* The key argument at the API boundary. An INTEGERKEY table takes a key of
+ * 4 or 8 bytes compared as native integers (check_key in src/cogs.h: the
+ * uint32_t/uint64_t widths of the mdbx.h contract), so the harness's decimal
+ * key strings ("k00120") are converted to the sizeof(size_t) integer form on
+ * the way in and decoded back to the canonical string by key_show() on the
+ * way out. The log lines keep the decimal form on every platform, so the
+ * digests carry no byte order. */
+MDBX_val key_val(const table &t, const std::string &key, std::string &buf) {
+  if (!t.integer)
+    return val_of(key);
+  size_t v = 0;
+  if (sscanf(key.c_str() + 1, "%zu", &v) != 1)
+    return val_of(key); /* not a harness key - the too-long probe of the 5.2 row: raw bytes, wrong length */
+  buf.assign(sizeof(size_t), '\0');
+  memcpy(buf.data(), &v, sizeof(size_t)); /* the native order the library compares */
+  MDBX_val k;
+  k.iov_base = buf.data();
+  k.iov_len = buf.size();
+  return k;
+}
+
+/* The decode leg of key_val(): only the harness's own sizeof(size_t) keys
+ * are decoded back to the decimal form, anything else (the too-long probe)
+ * is shown as-is - the table only ever holds keys of the harness's width. */
+std::string key_show(const table *t, const MDBX_val &v) {
+  if (!t || !t->integer || !v.iov_base || v.iov_len != sizeof(size_t))
+    return show(v);
+  size_t x = 0;
+  memcpy(&x, v.iov_base, sizeof(size_t));
+  char buf[16];
+  snprintf(buf, sizeof(buf), "k%05zu", x);
+  return buf;
+}
+
 void fill(MDBX_txn *txn, const table &t) {
   for (size_t i = 0; i < t.n(); ++i) {
-    MDBX_val k = val_of(t.keys[i]);
+    std::string kbuf;
+    MDBX_val k = key_val(t, t.keys[i], kbuf);
     for (int v = 0; v < t.nvals[i]; ++v) {
       const std::string s = t.value(i, v);
       MDBX_val d = val_of(s);
@@ -186,11 +238,11 @@ template <typename F> std::string on_copy(const MDBX_cursor *src, F &&f) {
   return r;
 }
 
-std::string get_rec(const MDBX_cursor *src, MDBX_cursor_op op) {
+std::string get_rec(const MDBX_cursor *src, const table *t, MDBX_cursor_op op) {
   return on_copy(src, [&](MDBX_cursor *c) {
     MDBX_val k = {nullptr, 0}, d = {nullptr, 0};
     const int rc = mdbx_cursor_get(c, &k, &d, op);
-    return rc == MDBX_SUCCESS ? "{" + show(k) + "/" + show(d) + "}" : rcname(rc);
+    return rc == MDBX_SUCCESS ? "{" + key_show(t, k) + "/" + show(d) + "}" : rcname(rc);
   });
 }
 
@@ -199,8 +251,10 @@ std::string get_rec(const MDBX_cursor *src, MDBX_cursor_op op) {
 // (GC, GCK) and the moving NEXT/PREV take their own fresh copy, because
 // GET_CURRENT consumes the after-delete/tail-deleted marks and advances
 // the cursor (the doc's L-3). 5 copies instead of 8 keeps the
-// 22k-scenario matrix affordable on the slow CI platforms.
-probes probe(const MDBX_cursor *src) {
+// 22k-scenario matrix affordable on the slow CI platforms. The table is
+// needed only to decode the keys of an INTEGERKEY table (key_show); the
+// callers without one at hand pass nullptr, for the keys stay as-is.
+probes probe(const MDBX_cursor *src, const table *t = nullptr) {
   probes p;
   p.eof = on_copy(src, [&](MDBX_cursor *c) {
     const std::string eof = tf(mdbx_cursor_eof(c));
@@ -214,14 +268,14 @@ probes probe(const MDBX_cursor *src) {
   // a failed copy (unbound cursor) must fill every probe field alike
   if (p.eof.rfind("copy:", 0) == 0)
     p.first = p.last = p.fdup = p.ldup = p.eof;
-  p.gc = get_rec(src, MDBX_GET_CURRENT);
-  p.gc_key = on_copy(src, [](MDBX_cursor *c) {
+  p.gc = get_rec(src, t, MDBX_GET_CURRENT);
+  p.gc_key = on_copy(src, [&](MDBX_cursor *c) {
     MDBX_val kk = {nullptr, 0};
     const int rc = mdbx_cursor_get(c, &kk, nullptr, MDBX_GET_CURRENT);
-    return rc == MDBX_SUCCESS ? "{" + show(kk) + "}" : rcname(rc);
+    return rc == MDBX_SUCCESS ? "{" + key_show(t, kk) + "}" : rcname(rc);
   });
-  p.next = get_rec(src, MDBX_NEXT);
-  p.prev = get_rec(src, MDBX_PREV);
+  p.next = get_rec(src, t, MDBX_NEXT);
+  p.prev = get_rec(src, t, MDBX_PREV);
   return p;
 }
 
@@ -370,10 +424,18 @@ void cm_begin_phase(const char *phase) {
 // the committed golden contract: phase -> "lines/digest" of the masked CM|
 // lines. Asserted inline by cm_end_phase() from the very TEST that produced
 // the phase, so the check does not depend on the TEST execution order.
+// Values measured by a green run of this tree. Versus master af5e100f4ded:
+// get 23362/0e6918f445146267 -> 34278/311382fa5b9a8fed (the aux tables
+// plain_int/dupfix_small join the get matrix), put_del
+// 250/2bb0a9a71d30c836 -> 346/9db87e013edd59dd (the past-the-end starts
+// Xr_fromN/Xub_lastrec join the put/del matrix and the current_last case
+// adds the CURRENT legs of Xb/Xa - the section 5.12/5.13 rows),
+// put_flags_lifecycle 29/9e2af280fce782e6 -> 31/5f19bc8b57ee1ecd (the two
+// dup ALLDUPS cells join); mc and bunch are unchanged.
 static const char *const kGoldenDigests[][2] = {
-    {"get", "23362/0e6918f445146267"}, {"put_del", "250/2bb0a9a71d30c836"},
+    {"get", "34278/311382fa5b9a8fed"}, {"put_del", "346/9db87e013edd59dd"},
     {"mc", "23/4e57cf113823bbcd"}, // the depth mask covers the "depth N->M" action labels
-    {"bunch", "198/26dc6c7efd990079"}, {"put_flags_lifecycle", "29/9e2af280fce782e6"},
+    {"bunch", "198/26dc6c7efd990079"}, {"put_flags_lifecycle", "31/5f19bc8b57ee1ecd"},
 };
 
 void cm_end_phase(const char *phase) {
@@ -414,8 +476,9 @@ struct start {
   bool (*run)(MDBX_txn *, MDBX_cursor *, const table &); // returns false if a setup step failed
 };
 
-int cget(MDBX_cursor *c, MDBX_cursor_op op, const std::string &key, const std::string *data = nullptr) {
-  MDBX_val k = val_of(key), d = {nullptr, 0};
+int cget(const table &t, MDBX_cursor *c, MDBX_cursor_op op, const std::string &key, const std::string *data = nullptr) {
+  std::string kbuf;
+  MDBX_val k = key_val(t, key, kbuf), d = {nullptr, 0};
   if (data)
     d = val_of(*data);
   return mdbx_cursor_get(c, &k, &d, op);
@@ -440,12 +503,13 @@ std::string mid_miss(const table &t) {
 bool st_new(MDBX_txn *, MDBX_cursor *, const table &) { return true; }
 
 bool st_P(MDBX_txn *txn, MDBX_cursor *c, const table &t) {
-  if (!OK_(cget(c, MDBX_SET, t.keys[t.n() / 2])))
+  if (!OK_(cget(t, c, MDBX_SET, t.keys[t.n() / 2])))
     return false;
   if (!OK_(mdbx_drop(txn, t.dbi, false)))
     return false;
   for (size_t i = 0; i < t.n(); ++i) {
-    MDBX_val k = val_of(t.keys[i]);
+    std::string kbuf;
+    MDBX_val k = key_val(t, t.keys[i], kbuf);
     for (int v = 0; v < t.nvals[i]; ++v) {
       const std::string s = t.value(i, v);
       MDBX_val d = val_of(s);
@@ -456,81 +520,84 @@ bool st_P(MDBX_txn *txn, MDBX_cursor *c, const table &t) {
   return true;
 }
 
-bool st_Hlo(MDBX_txn *, MDBX_cursor *c, const table &) { return cget(c, MDBX_SET, kLow) == MDBX_NOTFOUND; }
-bool st_Hmid(MDBX_txn *, MDBX_cursor *c, const table &t) { return cget(c, MDBX_SET, mid_miss(t)) == MDBX_NOTFOUND; }
-bool st_Hhi(MDBX_txn *, MDBX_cursor *c, const table &) { return cget(c, MDBX_SET, kHigh) == MDBX_NOTFOUND; }
+bool st_Hlo(MDBX_txn *, MDBX_cursor *c, const table &t) { return cget(t, c, MDBX_SET, kLow) == MDBX_NOTFOUND; }
+bool st_Hmid(MDBX_txn *, MDBX_cursor *c, const table &t) { return cget(t, c, MDBX_SET, mid_miss(t)) == MDBX_NOTFOUND; }
+bool st_Hhi(MDBX_txn *, MDBX_cursor *c, const table &t) { return cget(t, c, MDBX_SET, kHigh) == MDBX_NOTFOUND; }
 
-bool st_Rf(MDBX_txn *, MDBX_cursor *c, const table &t) { return OK_(cget(c, MDBX_SET, t.keys[0])); }
-bool st_Rm(MDBX_txn *, MDBX_cursor *c, const table &t) { return OK_(cget(c, MDBX_SET, t.keys[t.n() / 2])); }
-bool st_Rr(MDBX_txn *, MDBX_cursor *c, const table &t) { return OK_(cget(c, MDBX_SET, t.keys[t.n() - 2])); }
-bool st_Rl(MDBX_txn *, MDBX_cursor *c, const table &t) { return OK_(cget(c, MDBX_SET, t.keys[t.n() - 1])); }
+bool st_Rf(MDBX_txn *, MDBX_cursor *c, const table &t) { return OK_(cget(t, c, MDBX_SET, t.keys[0])); }
+bool st_Rm(MDBX_txn *, MDBX_cursor *c, const table &t) { return OK_(cget(t, c, MDBX_SET, t.keys[t.n() / 2])); }
+bool st_Rr(MDBX_txn *, MDBX_cursor *c, const table &t) { return OK_(cget(t, c, MDBX_SET, t.keys[t.n() - 2])); }
+bool st_Rl(MDBX_txn *, MDBX_cursor *c, const table &t) { return OK_(cget(t, c, MDBX_SET, t.keys[t.n() - 1])); }
 
 bool st_Elast(MDBX_txn *, MDBX_cursor *c, const table &) { return OK_(cmove(c, MDBX_LAST)); }
 bool st_Enext(MDBX_txn *, MDBX_cursor *c, const table &) {
   return OK_(cmove(c, MDBX_LAST)) && cmove(c, MDBX_NEXT) == MDBX_NOTFOUND;
 }
 bool st_EnextRl(MDBX_txn *, MDBX_cursor *c, const table &t) {
-  return OK_(cget(c, MDBX_SET, t.keys[t.n() - 1])) && (!t.dup || OK_(cmove(c, MDBX_LAST_DUP))) &&
+  return OK_(cget(t, c, MDBX_SET, t.keys[t.n() - 1])) && (!t.dup || OK_(cmove(c, MDBX_LAST_DUP))) &&
          cmove(c, MDBX_NEXT) == MDBX_NOTFOUND;
 }
 
-bool st_XrN(MDBX_txn *, MDBX_cursor *c, const table &) { return cget(c, MDBX_SET_RANGE, kHigh) == MDBX_NOTFOUND; }
+bool st_XrN(MDBX_txn *, MDBX_cursor *c, const table &t) { return cget(t, c, MDBX_SET_RANGE, kHigh) == MDBX_NOTFOUND; }
 bool st_XrRl(MDBX_txn *, MDBX_cursor *c, const table &t) {
-  return OK_(cget(c, MDBX_SET, t.keys[t.n() - 1])) && cget(c, MDBX_SET_RANGE, kHigh) == MDBX_NOTFOUND;
+  return OK_(cget(t, c, MDBX_SET, t.keys[t.n() - 1])) && cget(t, c, MDBX_SET_RANGE, kHigh) == MDBX_NOTFOUND;
 }
 bool st_XrRf(MDBX_txn *, MDBX_cursor *c, const table &t) {
-  return OK_(cget(c, MDBX_SET, t.keys[0])) && cget(c, MDBX_SET_RANGE, kHigh) == MDBX_NOTFOUND;
+  return OK_(cget(t, c, MDBX_SET, t.keys[0])) && cget(t, c, MDBX_SET_RANGE, kHigh) == MDBX_NOTFOUND;
 }
 bool st_XubL(MDBX_txn *, MDBX_cursor *c, const table &t) {
   // exact pair of the very last record, then SET_UPPERBOUND: nothing greater
   const std::string &k = t.keys[t.n() - 1];
   const std::string d = t.value(t.n() - 1, t.nvals[t.n() - 1] - 1);
-  MDBX_val kk = val_of(k), dd = val_of(d);
+  std::string kbuf;
+  MDBX_val kk = key_val(t, k, kbuf), dd = val_of(d);
   return mdbx_cursor_get(c, &kk, &dd, MDBX_SET_UPPERBOUND) == MDBX_NOTFOUND;
 }
 
 bool del_(MDBX_cursor *c, const table &t) { return OK_(mdbx_cursor_del(c, t.dup ? MDBX_ALLDUPS : MDBX_CURRENT)); }
 bool st_Dmid(MDBX_txn *, MDBX_cursor *c, const table &t) {
-  return OK_(cget(c, MDBX_SET, t.keys[t.n() / 2])) && del_(c, t);
+  return OK_(cget(t, c, MDBX_SET, t.keys[t.n() / 2])) && del_(c, t);
 }
-bool st_Dfirst(MDBX_txn *, MDBX_cursor *c, const table &t) { return OK_(cget(c, MDBX_SET, t.keys[0])) && del_(c, t); }
+bool st_Dfirst(MDBX_txn *, MDBX_cursor *c, const table &t) {
+  return OK_(cget(t, c, MDBX_SET, t.keys[0])) && del_(c, t);
+}
 bool st_Dlast(MDBX_txn *, MDBX_cursor *c, const table &t) {
-  return OK_(cget(c, MDBX_SET, t.keys[t.n() - 1])) && del_(c, t);
+  return OK_(cget(t, c, MDBX_SET, t.keys[t.n() - 1])) && del_(c, t);
 }
 
 // DUPSORT value axis (keys[1] has three values, so does the last key)
-bool st_Rv1(MDBX_txn *, MDBX_cursor *c, const table &t) { return OK_(cget(c, MDBX_SET, t.keys[1])); }
+bool st_Rv1(MDBX_txn *, MDBX_cursor *c, const table &t) { return OK_(cget(t, c, MDBX_SET, t.keys[1])); }
 bool st_Rvm(MDBX_txn *, MDBX_cursor *c, const table &t) {
-  return OK_(cget(c, MDBX_SET, t.keys[1])) && OK_(cmove(c, MDBX_NEXT_DUP));
+  return OK_(cget(t, c, MDBX_SET, t.keys[1])) && OK_(cmove(c, MDBX_NEXT_DUP));
 }
 bool st_Rvn(MDBX_txn *, MDBX_cursor *c, const table &t) {
-  return OK_(cget(c, MDBX_SET, t.keys[1])) && OK_(cmove(c, MDBX_LAST_DUP));
+  return OK_(cget(t, c, MDBX_SET, t.keys[1])) && OK_(cmove(c, MDBX_LAST_DUP));
 }
-bool st_Rvs(MDBX_txn *, MDBX_cursor *c, const table &t) { return OK_(cget(c, MDBX_SET, t.keys[0])); }
+bool st_Rvs(MDBX_txn *, MDBX_cursor *c, const table &t) { return OK_(cget(t, c, MDBX_SET, t.keys[0])); }
 bool st_RvnLast(MDBX_txn *, MDBX_cursor *c, const table &t) {
-  return OK_(cget(c, MDBX_SET, t.keys[t.n() - 1])) && OK_(cmove(c, MDBX_LAST_DUP));
+  return OK_(cget(t, c, MDBX_SET, t.keys[t.n() - 1])) && OK_(cmove(c, MDBX_LAST_DUP));
 }
 bool st_Vd(MDBX_txn *, MDBX_cursor *c, const table &t) {
-  return OK_(cget(c, MDBX_SET, t.keys[1])) && OK_(cmove(c, MDBX_NEXT_DUP)) && OK_(mdbx_cursor_del(c, MDBX_CURRENT));
+  return OK_(cget(t, c, MDBX_SET, t.keys[1])) && OK_(cmove(c, MDBX_NEXT_DUP)) && OK_(mdbx_cursor_del(c, MDBX_CURRENT));
 }
 bool st_Vt(MDBX_txn *, MDBX_cursor *c, const table &t) {
-  return OK_(cget(c, MDBX_SET, t.keys[1])) && OK_(cmove(c, MDBX_LAST_DUP)) && OK_(mdbx_cursor_del(c, MDBX_CURRENT));
+  return OK_(cget(t, c, MDBX_SET, t.keys[1])) && OK_(cmove(c, MDBX_LAST_DUP)) && OK_(mdbx_cursor_del(c, MDBX_CURRENT));
 }
 bool st_VtLast(MDBX_txn *, MDBX_cursor *c, const table &t) {
-  return OK_(cget(c, MDBX_SET, t.keys[t.n() - 1])) && OK_(cmove(c, MDBX_LAST_DUP)) &&
+  return OK_(cget(t, c, MDBX_SET, t.keys[t.n() - 1])) && OK_(cmove(c, MDBX_LAST_DUP)) &&
          OK_(mdbx_cursor_del(c, MDBX_CURRENT));
 }
 bool vx(MDBX_cursor *c, const table &t, size_t ki) {
-  if (!OK_(cget(c, MDBX_SET, t.keys[ki])))
+  if (!OK_(cget(t, c, MDBX_SET, t.keys[ki])))
     return false;
   // a miss of the exact pair search among the values of an existing key
   const std::string btw = t.value_between_b_and_c();
-  return cget(c, MDBX_TO_PAIR_EQUAL, t.keys[ki], &btw) == MDBX_NOTFOUND;
+  return cget(t, c, MDBX_TO_PAIR_EQUAL, t.keys[ki], &btw) == MDBX_NOTFOUND;
 }
 bool st_Vx(MDBX_txn *, MDBX_cursor *c, const table &t) { return vx(c, t, 1); }
 bool st_VxLast(MDBX_txn *, MDBX_cursor *c, const table &t) { return vx(c, t, t.n() - 1); }
 
-bool st_D0(MDBX_txn *, MDBX_cursor *c, const table &t) { return OK_(cget(c, MDBX_SET, t.keys[0])) && del_(c, t); }
+bool st_D0(MDBX_txn *, MDBX_cursor *c, const table &t) { return OK_(cget(t, c, MDBX_SET, t.keys[0])) && del_(c, t); }
 
 //                                                  name        int  anch  rmost dup    nonempty one
 const start kStarts[] = {
@@ -819,6 +886,20 @@ struct setup_ctx {
     tabs.push_back(make_table("plain_multi", false, 60, psize / 6));
     tabs.push_back(make_table("dup_small", true, 5, 4));
     tabs.push_back(make_table("dup_multi", true, 60, psize / 16));
+    /* The INTEGERKEY table: the same shape as plain_small, but the keys are
+     * fixed-width integers - the §5.2 row of a wrong-length key (BAD_VALSIZE
+     * before any cursor touch) and every other op become measured against it. */
+    tabs.push_back(make_table("plain_int", false, 5, 4));
+    tabs.back().aux = true;
+    tabs.back().integer = true;
+    /* The DUPFIXED table: the whole MULTIPLE family of §5.7 (GET/NEXT/PREV/
+     * SEEK_AND_GET_MULTIPLE) requires MDBX_DUPFIXED and was @code-only before;
+     * every key carries three values, so each batch is a real multi-value one. */
+    tabs.push_back(make_table("dupfix_small", true, 5, 4));
+    tabs.back().aux = true;
+    tabs.back().dupfixed = true;
+    for (auto &nv : tabs.back().nvals)
+      nv = 3;
     tabs.push_back(make_table("plain_one", false, 1, 4));
     tabs.push_back(make_table("dup_one", true, 1, 4));
     tabs.push_back(make_table("plain_empty", false, 0, 4));
@@ -835,13 +916,11 @@ struct setup_ctx {
       return false;
     bool ok = true;
     for (auto &t : tabs) {
-      if (mdbx_dbi_open(txn.handle(), t.name, t.dup ? (MDBX_CREATE | MDBX_DUPSORT) : MDBX_CREATE, &t.dbi) !=
-          MDBX_SUCCESS)
+      if (mdbx_dbi_open(txn.handle(), t.name, dbi_flags(t), &t.dbi) != MDBX_SUCCESS)
         return false;
       if (mdbx_drop(txn.handle(), t.dbi, true) != MDBX_SUCCESS)
         return false;
-      if (mdbx_dbi_open(txn.handle(), t.name, t.dup ? (MDBX_CREATE | MDBX_DUPSORT) : MDBX_CREATE, &t.dbi) !=
-          MDBX_SUCCESS)
+      if (mdbx_dbi_open(txn.handle(), t.name, dbi_flags(t), &t.dbi) != MDBX_SUCCESS)
         return false;
       fill(txn.handle(), t);
       MDBX_stat ds;
@@ -891,7 +970,7 @@ void print_start(setup_ctx &x, const table &t, const start &s) {
   MDBX_cursor *c = nullptr;
   if (mdbx_cursor_open(txn, t.dbi, &c) == MDBX_SUCCESS) {
     const bool ok = s.run(txn, c, t);
-    const probes p = probe(c);
+    const probes p = probe(c, &t);
     cm_emit("CM|start tbl=" + std::string(t.name) + " depth=D start=" + s.name + " intended=" + s.intended +
             " setup_ok=" + std::to_string(ok) + " state=" + classify(p, t.dup) + " " + raw(p));
     mdbx_cursor_close(c);
@@ -914,11 +993,12 @@ void run_scenario(setup_ctx &x, const table &t, const start &s, const opinfo &o,
       ++x.setup_failures;
       g_cm_record.line(std::string("CM|SETUP-FAIL tbl=") + t.name + " start=" + s.name);
     }
-    const probes p0 = probe(c);
+    const probes p0 = probe(c, &t);
     s0 = classify(p0, t.dup);
   }
   if (ok) {
-    MDBX_val key = val_of(k.key), data = {nullptr, 0};
+    std::string kbuf;
+    MDBX_val key = key_val(t, k.key, kbuf), data = {nullptr, 0};
     std::string dstr = k.data;
     if (k.has_data)
       data = val_of(dstr);
@@ -936,21 +1016,25 @@ void run_scenario(setup_ctx &x, const table &t, const start &s, const opinfo &o,
         MDBX_cursor *tmp = nullptr;
         exists = mdbx_cursor_open(txn, t.dbi, &tmp) == MDBX_SUCCESS;
         if (exists) {
-          MDBX_val k2 = val_of(kc.key), d2 = val_of(kc.data);
+          std::string k2buf;
+          MDBX_val k2 = key_val(t, kc.key, k2buf), d2 = val_of(kc.data);
           exists = mdbx_cursor_get(tmp, &k2, &d2, MDBX_GET_BOTH) == MDBX_SUCCESS;
           mdbx_cursor_close(tmp);
         }
       } else {
-        MDBX_val k2 = val_of(kc.key), d2 = {nullptr, 0};
+        std::string k2buf;
+        MDBX_val k2 = key_val(t, kc.key, k2buf), d2 = {nullptr, 0};
         exists = mdbx_get(txn, t.dbi, &k2, &d2) == MDBX_SUCCESS;
       }
       if (!exists) {
-        MDBX_val k2 = val_of(kc.key), d2 = {nullptr, 0};
+        std::string k2buf;
+        MDBX_val k2 = key_val(t, kc.key, k2buf), d2 = {nullptr, 0};
         kc.c = mdbx_get_equal_or_great(txn, t.dbi, &k2, &d2) == MDBX_NOTFOUND ? cls::PAST : cls::GT;
       }
     } else if ((kc.c == cls::GT || kc.c == cls::PAST) && !(t.dup && kc.has_data)) {
       // the table may be too small for "a key between": decide GT or PAST from the data
-      MDBX_val k2 = val_of(kc.key), d2 = {nullptr, 0};
+      std::string k2buf;
+      MDBX_val k2 = key_val(t, kc.key, k2buf), d2 = {nullptr, 0};
       kc.c = mdbx_get_equal_or_great(txn, t.dbi, &k2, &d2) == MDBX_NOTFOUND ? cls::PAST : cls::GT;
     }
     const int rc = mdbx_cursor_get(c, kp, dp, o.op);
@@ -958,13 +1042,13 @@ void run_scenario(setup_ctx &x, const table &t, const start &s, const opinfo &o,
     if (rc == MDBX_SUCCESS || rc == MDBX_RESULT_TRUE) {
       ret = "{";
       if (kp)
-        ret += show(*kp);
+        ret += key_show(&t, *kp);
       ret += "/";
       if (dp)
         ret += show(*dp);
       ret += "}";
     }
-    const probes p1 = probe(c);
+    const probes p1 = probe(c, &t);
     cm_emit("CM|op=" + std::string(o.name) + "|tbl=" + t.name + "|start=" + s.name + "|intended=" + s.intended +
             "|start_state=" + s0 + "|case=" + k.label + "|rc=" + rcname(rc) + "|ret=" + ret + "|" + raw(p1) +
             "|state=" + classify(p1, t.dup));
@@ -1071,7 +1155,8 @@ void run_mutation(ctx &x, const table &t, const start &s, const char *act, MDBX_
       ++x.setup_failures;
   }
   if (ok) {
-    MDBX_val k = val_of(key), d = val_of(data);
+    std::string kbuf;
+    MDBX_val k = key_val(t, key, kbuf), d = val_of(data);
     int rc;
     if (via_put)
       rc = mdbx_cursor_put(c, &k, &d, put_flags);
@@ -1133,7 +1218,8 @@ TEST(ut_cursor_mechanics_measure, put_del) {
   struct pvar {
     const char *name;
     MDBX_put_flags_t flags;
-    int which; // 0 = new mid key, 1 = existing key, 2 = beyond-last key, 3 = new value under an existing dup key
+    int which; // 0 = new mid key, 1 = existing key, 2 = beyond-last key, 3 = new value under an existing dup key,
+               // 4 = the last record's key (the same-data SUCCESS on plain, ENODATA on dup, from the Xb start)
     const char *data;
   };
   const pvar pvars[] = {
@@ -1144,10 +1230,21 @@ TEST(ut_cursor_mechanics_measure, put_del) {
       {"noover_existing", MDBX_NOOVERWRITE, 1, "z"},
       {"current_same", MDBX_CURRENT, 1, nullptr},
       {"current_diff", MDBX_CURRENT, 1, "zz"},
+      {"current_last", MDBX_CURRENT, 4, nullptr}, // the existing data of the last record, resolved per table
       {"append_tail", MDBX_APPEND, 2, "x"},
       {"append_nontail", MDBX_APPEND, 0, "x"},
   };
-  const char *const put_start_list[] = {"N", "Rfirst", "Rmid", "Rlast", "E_afterNEXT", "Hmid", "Dmid"};
+  /* Xr_fromN and Xub_lastrec add the past-the-end starts to the mutation
+   * matrix: put(MDBX_CURRENT) from Xb answers SUCCESS with the last
+   * record's key and data (the current_last case: the same-data exit keeps
+   * the state, cursor-put-same-data-nothing-to-update) on the plain table
+   * and ENODATA on the dup one (a multi-value dupset replacement starts
+   * with a nested del, refused from eof-hard), EKEYMISMATCH on a key
+   * mismatch (current_same/current_diff), NOTFOUND from Xa; del answers
+   * ENODATA from both (the §5.12/§5.13 rows) - measured on the plain and
+   * the dup table alike. */
+  const char *const put_start_list[] = {"N",    "Rfirst", "Rmid",     "Rlast",      "E_afterNEXT",
+                                        "Hmid", "Dmid",   "Xr_fromN", "Xub_lastrec"};
 
   for (const auto &t : tabs) {
     for (const char *sn : put_start_list) {
@@ -1187,12 +1284,17 @@ TEST(ut_cursor_mechanics_measure, put_del) {
               key = make_key(v + 10);
             }
             break;
+          case 4:
+            key = t.keys[t.n() - 1];
+            break;
           default:
             key = t.keys[1];
             break;
           }
           if (std::string(pv.name) == "upsert_same" || std::string(pv.name) == "current_same")
-            data = t.dup ? t.value(t.n() / 2, 0) : t.value(t.n() / 2, 0);
+            data = t.value(t.n() / 2, 0);
+          else if (std::string(pv.name) == "current_last")
+            data = t.value(t.n() - 1, t.dup ? t.nvals[t.n() - 1] - 1 : 0); // the last record's own data
           else
             data = pv.data;
         }
@@ -1281,8 +1383,8 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(txn, t);
     MDBX_cursor *a = nullptr, *b = nullptr, *c = nullptr;
     ASSERT_TRUE(mc_open_all(txn, t.dbi, &a, &b, &c));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[1])));
-    ASSERT_TRUE(OK_(cget(c, MDBX_SET, t.keys[t.n() - 1])));
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[1])));
+    ASSERT_TRUE(OK_(cget(t, c, MDBX_SET, t.keys[t.n() - 1])));
     mc_print("mc-1-before", t.name, "-", b, c, t.dup, txn, t.dbi);
     // insert enough mid keys to force at least one leaf split
     int inserted = 0;
@@ -1312,7 +1414,7 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(txn, t);
     MDBX_cursor *a = nullptr, *b = nullptr;
     ASSERT_TRUE(mc_open_all(txn, t.dbi, &a, &b, nullptr));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[0])));
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[0])));
     MDBX_stat before;
     ASSERT_EQ(mdbx_dbi_stat(txn, t.dbi, &before, sizeof(before)), MDBX_SUCCESS);
     mc_print("mc-2-before", t.name, "-", b, nullptr, t.dup, txn, t.dbi);
@@ -1342,7 +1444,7 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(txn, t);
     MDBX_cursor *a = nullptr, *b = nullptr;
     ASSERT_TRUE(mc_open_all(txn, t.dbi, &a, &b, nullptr));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[t.n() - 1])));
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[t.n() - 1])));
     mc_print("mc-3-before", t.name, "-", b, nullptr, t.dup, txn, t.dbi);
     for (size_t i = 0; i < 30; ++i) {
       MDBX_val k = val_of(t.keys[i]);
@@ -1364,9 +1466,9 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(txn, t);
     MDBX_cursor *a = nullptr, *b = nullptr;
     ASSERT_TRUE(mc_open_all(txn, t.dbi, &a, &b, nullptr));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[5])));
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[5])));
     mc_print("mc-4-before", t.name, "-", b, nullptr, t.dup, txn, t.dbi);
-    ASSERT_TRUE(OK_(cget(a, MDBX_SET, t.keys[5])));
+    ASSERT_TRUE(OK_(cget(t, a, MDBX_SET, t.keys[5])));
     ASSERT_EQ(mdbx_cursor_del(a, MDBX_CURRENT), MDBX_SUCCESS);
     mc_print("mc-4-after", t.name, "del_same_slot", b, nullptr, t.dup, txn, t.dbi);
     mdbx_cursor_close(a);
@@ -1384,8 +1486,8 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(txn, t);
     MDBX_cursor *a = nullptr, *b = nullptr;
     ASSERT_TRUE(mc_open_all(txn, t.dbi, &a, &b, nullptr));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[6])));
-    ASSERT_TRUE(OK_(cget(a, MDBX_SET, t.keys[5])));
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[6])));
+    ASSERT_TRUE(OK_(cget(t, a, MDBX_SET, t.keys[5])));
     ASSERT_EQ(mdbx_cursor_del(a, MDBX_CURRENT), MDBX_SUCCESS);
     mc_print("mc-5-after", t.name, "del_left_neighbor", b, nullptr, t.dup, txn, t.dbi);
     mdbx_cursor_close(a);
@@ -1403,8 +1505,8 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(txn, t);
     MDBX_cursor *a = nullptr, *b = nullptr;
     ASSERT_TRUE(mc_open_all(txn, t.dbi, &a, &b, nullptr));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[t.n() - 1])));
-    ASSERT_TRUE(OK_(cget(a, MDBX_SET, t.keys[t.n() - 2])));
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[t.n() - 1])));
+    ASSERT_TRUE(OK_(cget(t, a, MDBX_SET, t.keys[t.n() - 2])));
     ASSERT_EQ(mdbx_cursor_del(a, MDBX_CURRENT), MDBX_SUCCESS); // now b sits past the new tail
     mc_print("mc-6-after", t.name, "del_below_b", b, nullptr, t.dup, txn, t.dbi);
     mdbx_cursor_close(a);
@@ -1422,7 +1524,7 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(txn, t);
     MDBX_cursor *a = nullptr, *b = nullptr;
     ASSERT_TRUE(mc_open_all(txn, t.dbi, &a, &b, nullptr));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[3])));
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[3])));
     ASSERT_TRUE(OK_(cmove(a, MDBX_FIRST)));
     for (size_t i = 0; i < t.n(); ++i)
       ASSERT_EQ(mdbx_cursor_del(a, MDBX_CURRENT), MDBX_SUCCESS);
@@ -1442,9 +1544,9 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(txn, t);
     MDBX_cursor *a = nullptr, *b = nullptr;
     ASSERT_TRUE(mc_open_all(txn, t.dbi, &a, &b, nullptr));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[1]))); // keys[1] has three values
-    ASSERT_TRUE(OK_(cmove(b, MDBX_NEXT_DUP)));      // parked on the second value
-    ASSERT_TRUE(OK_(cget(a, MDBX_SET, t.keys[1]))); // a on the first value
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[1]))); // keys[1] has three values
+    ASSERT_TRUE(OK_(cmove(b, MDBX_NEXT_DUP)));         // parked on the second value
+    ASSERT_TRUE(OK_(cget(t, a, MDBX_SET, t.keys[1]))); // a on the first value
     ASSERT_EQ(mdbx_cursor_del(a, MDBX_CURRENT), MDBX_SUCCESS);
     mc_print("mc-8-after", t.name, "del_first_value_under_b", b, nullptr, t.dup, txn, t.dbi);
     mdbx_cursor_close(a);
@@ -1462,9 +1564,9 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(txn, t);
     MDBX_cursor *a = nullptr, *b = nullptr;
     ASSERT_TRUE(mc_open_all(txn, t.dbi, &a, &b, nullptr));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[1])));
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[1])));
     ASSERT_TRUE(OK_(cmove(b, MDBX_NEXT_DUP)));
-    ASSERT_TRUE(OK_(cget(a, MDBX_SET, t.keys[1])));
+    ASSERT_TRUE(OK_(cget(t, a, MDBX_SET, t.keys[1])));
     ASSERT_EQ(mdbx_cursor_del(a, MDBX_ALLDUPS), MDBX_SUCCESS);
     mc_print("mc-9-after", t.name, "alldups_under_b", b, nullptr, t.dup, txn, t.dbi);
     mdbx_cursor_close(a);
@@ -1482,7 +1584,7 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(txn, t);
     MDBX_cursor *a = nullptr, *b = nullptr;
     ASSERT_TRUE(mc_open_all(txn, t.dbi, &a, &b, nullptr));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[t.n() - 1])));
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[t.n() - 1])));
     const std::string ks(make_key(99999)), dv("x");
     MDBX_val k = val_of(ks), d = val_of(dv);
     ASSERT_EQ(mdbx_cursor_put(a, &k, &d, MDBX_APPEND), MDBX_SUCCESS);
@@ -1502,10 +1604,10 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(parent, t);
     MDBX_cursor *a = nullptr, *b = nullptr;
     ASSERT_TRUE(mc_open_all(parent, t.dbi, &a, &b, nullptr));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[3])));
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[3])));
     MDBX_txn *child = nullptr;
     ASSERT_EQ(mdbx_txn_begin(x.env, parent, MDBX_TXN_READWRITE, &child), MDBX_SUCCESS);
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[3]))); // the cursor transparently works in the child
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[3]))); // the cursor transparently works in the child
     const std::string dchild("child");
     MDBX_val k = val_of(t.keys[3]), d = val_of(dchild);
     ASSERT_EQ(mdbx_cursor_put(b, &k, &d, MDBX_CURRENT), MDBX_SUCCESS);
@@ -1526,7 +1628,7 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(parent, t);
     MDBX_cursor *a = nullptr, *b = nullptr;
     ASSERT_TRUE(mc_open_all(parent, t.dbi, &a, &b, nullptr));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[3])));
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[3])));
     MDBX_txn *child = nullptr;
     ASSERT_EQ(mdbx_txn_begin(x.env, parent, MDBX_TXN_READWRITE, &child), MDBX_SUCCESS);
     MDBX_val k = val_of(t.keys[3]);
@@ -1548,7 +1650,7 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(txn, t);
     MDBX_cursor *a = nullptr, *b = nullptr;
     ASSERT_TRUE(mc_open_all(txn, t.dbi, &a, &b, nullptr));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[3])));
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[3])));
     ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
     mc_print("mc-13-after", t.name, "txn_commit_keep", b, nullptr, t.dup, txn, t.dbi);
     // renew into a fresh txn
@@ -1571,9 +1673,9 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(txn, t);
     MDBX_cursor *a = nullptr, *b = nullptr, *c = nullptr;
     ASSERT_TRUE(mc_open_all(txn, t.dbi, &a, &b, &c));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[2])));
-    ASSERT_TRUE(OK_(cget(c, MDBX_SET, t.keys[8])));
-    ASSERT_TRUE(OK_(cget(a, MDBX_SET, t.keys[4])));
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[2])));
+    ASSERT_TRUE(OK_(cget(t, c, MDBX_SET, t.keys[8])));
+    ASSERT_TRUE(OK_(cget(t, a, MDBX_SET, t.keys[4])));
     const std::string kmid(mid_miss(t)), dv("x");
     MDBX_val k = val_of(kmid), d = val_of(dv);
     ASSERT_EQ(mdbx_cursor_put(a, &k, &d, MDBX_UPSERT), MDBX_SUCCESS);
@@ -1594,13 +1696,13 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(txn, t);
     MDBX_cursor *a = nullptr, *b = nullptr;
     ASSERT_TRUE(mc_open_all(txn, t.dbi, &a, &b, nullptr));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[5])));
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[5])));
     ASSERT_TRUE(OK_(cmove(b, MDBX_NEXT_DUP)));
-    ASSERT_TRUE(OK_(cget(a, MDBX_SET, t.keys[1])));
+    ASSERT_TRUE(OK_(cget(t, a, MDBX_SET, t.keys[1])));
     ASSERT_TRUE(OK_(cmove(a, MDBX_NEXT_DUP))); // begin after the first value of keys[1]
     MDBX_cursor *rend = nullptr;
     ASSERT_TRUE(mdbx_cursor_open(txn, t.dbi, &rend) == MDBX_SUCCESS);
-    ASSERT_TRUE(OK_(cget(rend, MDBX_SET, t.keys[7])));
+    ASSERT_TRUE(OK_(cget(t, rend, MDBX_SET, t.keys[7])));
     ASSERT_TRUE(OK_(cmove(rend, MDBX_LAST_DUP)));
     uint64_t affected = 0;
     ASSERT_EQ(mdbx_cursor_delete_range(a, rend, true, &affected), MDBX_SUCCESS);
@@ -1625,9 +1727,9 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(txn, t);
     MDBX_cursor *a = nullptr, *b = nullptr;
     ASSERT_TRUE(mc_open_all(txn, t.dbi, &a, &b, nullptr));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[t.n() - 1])));
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[t.n() - 1])));
     ASSERT_TRUE(OK_(cmove(b, MDBX_LAST_DUP)));
-    ASSERT_TRUE(OK_(cget(a, MDBX_SET, t.keys[t.n() - 2])));
+    ASSERT_TRUE(OK_(cget(t, a, MDBX_SET, t.keys[t.n() - 2])));
     ASSERT_EQ(mdbx_cursor_del(a, MDBX_CURRENT), MDBX_SUCCESS); // deletes a single-value key that is not the last
     mc_print("mc-16-after", t.name, "del_below_b_dup", b, nullptr, t.dup, txn, t.dbi);
     mdbx_cursor_close(a);
@@ -1647,9 +1749,9 @@ TEST(ut_cursor_mechanics_measure, multicursor) {
     fill(txn, t);
     MDBX_cursor *a = nullptr, *b = nullptr;
     ASSERT_TRUE(mc_open_all(txn, t.dbi, &a, &b, nullptr));
-    ASSERT_TRUE(OK_(cget(b, MDBX_SET, t.keys[t.n() - 1]))); // the last key, three values
+    ASSERT_TRUE(OK_(cget(t, b, MDBX_SET, t.keys[t.n() - 1]))); // the last key, three values
     ASSERT_TRUE(OK_(cmove(b, MDBX_LAST_DUP)));
-    ASSERT_TRUE(OK_(cget(a, MDBX_SET, t.keys[t.n() - 1])));
+    ASSERT_TRUE(OK_(cget(t, a, MDBX_SET, t.keys[t.n() - 1])));
     ASSERT_EQ(mdbx_cursor_del(a, MDBX_ALLDUPS), MDBX_SUCCESS); // its whole dupset vanishes
     mc_print("mc-17-after", t.name, "alldups_last_key_under_b", b, nullptr, t.dup, txn, t.dbi);
     mdbx_cursor_close(a);
@@ -1732,10 +1834,15 @@ TEST(ut_cursor_mechanics_measure, bunch_delete) {
       {MDBX_DELETE_AFTER_EXCLUDING, "DELETE_AFTER_EXCLUDING"},
       {MDBX_DELETE_WHOLE, "DELETE_WHOLE"},
   };
-  // NOTE: the phase characterizes the plain positioned starts alone. The
-  // edge states of a cursor - after a delete, hollow, past the end, fresh -
-  // are the cut_state_matrix of delete-range-contracts, which pins the
-  // admission of each action of the cut APIs to the record of its own scope
+  // NOTE: the phase characterizes the positioned starts alone - R on the
+  // plain tables, R.Vm/R.Vn on the DUPSORT ones - and never starts from N
+  // or from any edge state. For every action but DELETE_WHOLE a fresh (N)
+  // cursor is refused with MDBX_ENODATA by the admission guard before any
+  // deletion (5.15; DELETE_WHOLE needs no record), as is every state
+  // without the record the action acts on; the edge states of a cursor -
+  // after a delete, hollow, past the end, fresh - are the cut_state_matrix
+  // of delete-range-contracts, which pins the admission of each action of
+  // the cut APIs to the record of its own scope
   // (https://github.com/Mithril-mine/libmdbx-devel/issues/670). The lines of
   // the last-record starts show the cursor an *_AFTER_EXCLUDING action leaves
   // with nothing after the current record; nothing_after_keeps_cursor_usable
@@ -1744,8 +1851,8 @@ TEST(ut_cursor_mechanics_measure, bunch_delete) {
   const char *const starts[] = {"Rfirst", "Rmid", "Rlast", "Rvm", "Rvn"};
 
   for (const auto &t : x.tabs) {
-    if (t.empty)
-      continue;
+    if (t.empty || t.aux)
+      continue; // the aux tables serve the get phase (5.2/5.7); the bunch matrix stays "plain and dup" (5.15)
     for (const char *sn : starts) {
       const start *s = nullptr;
       for (const auto &cand : kStarts)
@@ -1917,11 +2024,36 @@ TEST(ut_cursor_mechanics_measure, put_flags_lifecycle) {
     ASSERT_EQ(mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
     MDBX_cursor *c = nullptr;
     ASSERT_EQ(mdbx_cursor_open(txn, plain.dbi, &c), MDBX_SUCCESS);
-    ASSERT_TRUE(OK_(cget(c, MDBX_SET, plain.keys[1])));
+    ASSERT_TRUE(OK_(cget(plain, c, MDBX_SET, plain.keys[1])));
     const std::string dz("z");
     MDBX_val k = val_of(plain.keys[1]), d = val_of(dz);
     probe_print(x.env.handle(), "putflag", "alldups_plain", plain.name, "ALLDUPS_put", c, false, txn, plain.dbi,
                 mdbx_cursor_put(c, &k, &d, MDBX_ALLDUPS));
+    mdbx_cursor_close(c);
+    mdbx_txn_abort(txn);
+  }
+  // --- ALLDUPS without CURRENT on a DUPSORT table: the two §5.12 cases the
+  // plain twin above cannot reach - the equal single value of a plain node
+  // (keys[0] carries one value) writes nothing and answers MDBX_SUCCESS
+  // (MDBX_KEYEXIST only when the call also carries MDBX_NODUPDATA - the
+  // cursor-put-alldups-equal-single-kept branch), while a multi-value dupset
+  // (keys[1] carries three) is replaced wholesale
+  // (the alldups-single-value-gh0688 unit pins the legs; here the dup cells
+  // join the measurement)
+  {
+    MDBX_txn *txn = nullptr;
+    ASSERT_EQ(mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    MDBX_cursor *c = nullptr;
+    ASSERT_EQ(mdbx_cursor_open(txn, dup.dbi, &c), MDBX_SUCCESS);
+    ASSERT_TRUE(OK_(cget(dup, c, MDBX_SET, dup.keys[0])));
+    const std::string same(dup.value(0, 0));
+    MDBX_val k = val_of(dup.keys[0]), d = val_of(same);
+    probe_print(x.env.handle(), "putflag", "alldups_dup_single_equal", dup.name, "ALLDUPS_put_equal", c, true, txn,
+                dup.dbi, mdbx_cursor_put(c, &k, &d, MDBX_ALLDUPS));
+    const std::string dz("z");
+    MDBX_val k2 = val_of(dup.keys[1]), d2 = val_of(dz);
+    probe_print(x.env.handle(), "putflag", "alldups_dup_multi_replace", dup.name, "ALLDUPS_put_replace", c, true, txn,
+                dup.dbi, mdbx_cursor_put(c, &k2, &d2, MDBX_ALLDUPS));
     mdbx_cursor_close(c);
     mdbx_txn_abort(txn);
   }
@@ -1992,7 +2124,7 @@ TEST(ut_cursor_mechanics_measure, put_flags_lifecycle) {
     ASSERT_EQ(mdbx_txn_begin(x.env.handle(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
     MDBX_cursor *c = nullptr;
     ASSERT_EQ(mdbx_cursor_open(txn, plain.dbi, &c), MDBX_SUCCESS);
-    ASSERT_TRUE(OK_(cget(c, MDBX_SET, plain.keys[1])));
+    ASSERT_TRUE(OK_(cget(plain, c, MDBX_SET, plain.keys[1])));
     size_t count = 0;
     ASSERT_EQ(mdbx_txn_release_all_cursors_ex(txn, true, &count), MDBX_SUCCESS);
     MDBX_val k = {nullptr, 0}, d = {nullptr, 0};
