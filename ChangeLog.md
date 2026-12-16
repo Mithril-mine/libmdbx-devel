@@ -153,6 +153,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed negating `INT64_MIN` (formal undefined behavior) in the scroll and readahead heuristics ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
 
  - Wrong results and API behavior:
+    - Fixed `mdbx_cursor_eof()` and `MDBX_PREV` answers after a successful `mdbx_cursor_put()` ([#958](https://github.com/Mithril-mine/libmdbx-devel/issues/958)).
     - Fixed `MDBX_ALLDUPS` adding to the old value of a single-valued key, or misplacing the key ([#688](https://github.com/Mithril-mine/libmdbx-devel/issues/688)).
     - Fixed `MDBX_PREV`/`MDBX_PREV_DUP` after a missed `MDBX_NEXT` skipping to the previous key (DUPSORT) ([#966](https://github.com/Mithril-mine/libmdbx-devel/issues/966)).
     - Fixed `mdbx_cursor_get()` returning a stale value for the `MDBX_TO_*_GREATER_*` DUPSORT operations ([Mithril-mine/libmdbx#378](https://github.com/Mithril-mine/libmdbx/issues/378)).
