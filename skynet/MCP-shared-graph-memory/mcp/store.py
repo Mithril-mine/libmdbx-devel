@@ -65,6 +65,12 @@ READER_CHECK_INTERVAL_SECONDS = 60.0
 # и его вызовы с layer="" не переключаются чужим branch_activate.
 ENV_LAYER = "SHARED_GRAPH_MEMORY_LAYER"
 
+# Ключи meta структурной карты (пишет догоняющий скан tools/catch_up_scan.py):
+# одна константа вместо литералов — cg_map_meta/cg_map_meta_set/
+# cg_generations читают и пишут эти имена только отсюда.
+MAP_META_KEYS = {"repo": "map_repo", "revision": "map_revision",
+                 "scanned_at": "map_scanned_at"}
+
 # --- резервное копирование и защита от удаления файла БД ----------------------
 ENV_BACKUP_DIR = "SHARED_GRAPH_MEMORY_BACKUP_DIR"
 ENV_AUTO_BACKUP_SECONDS = "SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS"
@@ -2933,7 +2939,10 @@ class Store:
 
     def cg_generations(self) -> dict:
         """Текущее поколение карты: canary.y (инкрементируется cg_load_batch
-        при replace) + счётчики символов/рёбер."""
+        при replace) + счётчики символов/рёбер; ревизия master и время
+        догоняющего скана (meta.map_revision/map_scanned_at, пишет
+        catch_up_scan.py) — когда записаны. Одна read-txn на весь ответ
+        (тот же снимок, B1)."""
         with self.env.begin(readonly=True) as txn:
             syms = self.dbi(txn, "symbols")
             n_syms = 0
@@ -2943,7 +2952,13 @@ class Store:
                     n_syms += 1
                     rc, _, _ = cur.get(mdbx.CURSOR_NEXT)
             canary = txn.canary_get()  # в той же txn (без вложенной)
-            return {"generation": canary.get("y", 0), "symbols": n_syms}
+            out = {"generation": canary.get("y", 0), "symbols": n_syms}
+            mm = self._map_meta_locked(txn)
+            if mm["revision"]:
+                out["revision"] = mm["revision"]
+            if mm["scanned_at"]:
+                out["scanned_at"] = mm["scanned_at"]
+            return out
 
     def cg_diff(self, other=None) -> dict:
         """Разница текущего снимка карты с `other` (генерацией или списком).
@@ -5266,6 +5281,41 @@ class Store:
                 rc2, rcval = txn.get(self.dbi(txn, "meta"), b"branch_ver")
                 layer = rcval.decode() if rcval else ""
             return {"layer": layer}
+
+    def _map_meta_locked(self, txn) -> dict:
+        """Ключи meta карты ВНУТРИ переданной txn (по образцу
+        _effective_layer_locked): cg_map_meta и cg_generations берут их
+        одним снимком, без второй read-txn."""
+        meta = self.dbi(txn, "meta")
+        out = {}
+        for field, key in MAP_META_KEYS.items():
+            rc, val = txn.get(meta, key.encode())
+            out[field] = val.decode() if val else ""
+        return out
+
+    def cg_map_meta(self) -> dict:
+        """Ключи meta структурной карты (read-only): репозиторий, ревизия
+        master и время догоняющего скана; пустая строка — ключ не записан.
+        Имя в семействе cg_*: данные карты, а не родственные инструменты
+        map_*."""
+        with self.env.begin(readonly=True) as txn:
+            return self._map_meta_locked(txn)
+
+    def cg_map_meta_set(self, repo=None, revision=None, scanned_at=None) -> dict:
+        """Одной write-txn записывает переданные ключи meta карты; None —
+        не трогать. Пишет их catch_up_scan.py (сервер по умолчанию read-only,
+        догоняющий скан — отдельный rw-процесс)."""
+        with self._begin_write() as txn:
+            meta = self.dbi(txn, "meta")
+            if repo is not None:
+                txn.put(meta, MAP_META_KEYS["repo"].encode(), repo.encode())
+            if revision is not None:
+                txn.put(meta, MAP_META_KEYS["revision"].encode(),
+                        revision.encode())
+            if scanned_at is not None:
+                txn.put(meta, MAP_META_KEYS["scanned_at"].encode(),
+                        scanned_at.encode())
+        return self.cg_map_meta()
 
     def branch_activate(self, layer: str, expected_prev=None) -> dict:
         """Переключает активный слой (глобальный default чтения/записи).

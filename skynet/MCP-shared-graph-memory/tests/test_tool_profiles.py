@@ -64,7 +64,7 @@ def test_unknown_profile_fails_loud():
 
 
 def test_main_applies_profile_from_env(monkeypatch, tmp_path):
-    from mcp.mcp_server import main
+    from mcp.mcp_server import ENV_CATCH_UP, main
 
     seen = {}
 
@@ -74,16 +74,19 @@ def test_main_applies_profile_from_env(monkeypatch, tmp_path):
     monkeypatch.setattr(McpServer, "loop", fake_loop)
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_PATH", str(tmp_path / "db.mdbx"))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_TOOL_PROFILE", "knowledge")
+    # main([]) не порождает реальный дочерний процесс догоняющего скана
+    monkeypatch.setenv(ENV_CATCH_UP, "0")
     assert main([]) == 0
     assert seen["tools"] == load_tool_profile("knowledge")
 
 
 def test_main_bad_profile_fails_before_opening_db(monkeypatch, tmp_path, capsys):
-    from mcp.mcp_server import main
+    from mcp.mcp_server import ENV_CATCH_UP, main
 
     db = tmp_path / "db.mdbx"
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_PATH", str(db))
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_TOOL_PROFILE", "no-such-profile")
+    monkeypatch.setenv(ENV_CATCH_UP, "0")
     assert main([]) == 2
     assert not db.exists()
     assert "TOOL_PROFILE" in capsys.readouterr().err

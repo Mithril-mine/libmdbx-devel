@@ -85,6 +85,19 @@ def _step_indices(calls, *tools):
     return out
 
 
+@pytest.fixture()
+def load_inputs(tmp_path):
+    """Одинаковая подготовка четырёх тестов load/build-размещения: два
+    артефакта (linux/win32) и merged-артефакт для отчёта."""
+    _write_artifact(tmp_path, "codegraph-linux.json", 3)
+    _write_artifact(tmp_path, "codegraph-win32.json", 3)
+    merged = os.path.join(str(tmp_path), "codegraph.json")
+    with open(merged, "w", encoding="utf-8") as f:
+        json.dump({"configs": ["linux", "win32"], "counts": {"functions": 7},
+                   "uncovered": [], "symbols": {}, "edges": [], "regions": []}, f)
+    return tmp_path
+
+
 def test_win32_scan_uses_mingw_target(fake_run, tmp_path):
     """win32-конфиг сканируется через clang --target=x86_64-w64-windows-gnu."""
     _write_artifact(tmp_path, "codegraph-linux.json", 3)
@@ -164,19 +177,12 @@ def test_merge_fails_loudly_on_missing_requested_config(fake_run, tmp_path, caps
     err = capsys.readouterr().err
     assert "win32" in err and "artifact" in err.lower()
 
-def test_load_makes_pin_backup_before_replace(fake_run, tmp_path, capsys):
+def test_load_makes_pin_backup_before_replace(fake_run, load_inputs, capsys):
     """load: pin-бэкап (mcp.cli backup) идёт ПЕРЕД load_map --replace.
 
     Защита от перезаписи структурного слоя без контрактной точки
     сохранения — то, что обещает CODEGRAPH.md.
     """
-    _write_artifact(tmp_path, "codegraph-linux.json", 3)
-    _write_artifact(tmp_path, "codegraph-win32.json", 3)
-    # merged-артефакт для отчёта
-    merged = os.path.join(str(tmp_path), "codegraph.json")
-    with open(merged, "w", encoding="utf-8") as f:
-        json.dump({"configs": ["linux", "win32"], "counts": {"functions": 7},
-                   "uncovered": [], "symbols": {}, "edges": [], "regions": []}, f)
     sa.main(_argv(skip_load=False))
     backup_i = _step_indices(fake_run, "mcp.cli", "backup")
     load_i = _step_indices(fake_run, "load_map.py")
@@ -185,14 +191,8 @@ def test_load_makes_pin_backup_before_replace(fake_run, tmp_path, capsys):
     assert backup_i[0] < load_i[0], "pin-бэкап должен идти раньше load_map --replace"
 
 
-def test_load_skips_backup_with_skip_backup(fake_run, tmp_path):
+def test_load_skips_backup_with_skip_backup(fake_run, load_inputs):
     """--skip-backup отключает pin-бэкап, load_map остаётся."""
-    _write_artifact(tmp_path, "codegraph-linux.json", 3)
-    _write_artifact(tmp_path, "codegraph-win32.json", 3)
-    merged = os.path.join(str(tmp_path), "codegraph.json")
-    with open(merged, "w", encoding="utf-8") as f:
-        json.dump({"configs": ["linux", "win32"], "counts": {"functions": 7},
-                   "uncovered": [], "symbols": {}, "edges": [], "regions": []}, f)
     sa.main(_argv(skip_load=False, skip_backup=True))
     assert not _step_indices(fake_run, "mcp.cli", "backup"), \
         "--skip-backup не должен вызывать pin-бэкап"
@@ -231,20 +231,14 @@ def test_artifacts_from_ci_downloads_despite_existing_local(fake_run, tmp_path):
 
 
 def test_module_library_built_before_scan_regardless_of_backup(fake_run,
-                                                               tmp_path,
+                                                               load_inputs,
                                                                monkeypatch):
     """Сборка библиотеки — перед сканом, независимо от --skip-backup:
     раньше она была вложена в ветку бэкапа, и конвейер с --skip-backup
     на свежем checkout отсканировал всё и падал на load с
     "cannot load library"."""
-    monkeypatch.setattr(sa, "MODULE_DIR", str(tmp_path / "module"))
+    monkeypatch.setattr(sa, "MODULE_DIR", str(load_inputs / "module"))
     monkeypatch.delenv("MDBX_SO_PATH", raising=False)
-    _write_artifact(tmp_path, "codegraph-linux.json", 3)
-    _write_artifact(tmp_path, "codegraph-win32.json", 3)
-    merged = os.path.join(str(tmp_path), "codegraph.json")
-    with open(merged, "w", encoding="utf-8") as f:
-        json.dump({"configs": ["linux", "win32"], "counts": {"functions": 7},
-                   "uncovered": [], "symbols": {}, "edges": [], "regions": []}, f)
     sa.main(_argv(skip_load=False, skip_backup=True))
     builds = _step_indices(fake_run, "build_libmdbx.py")
     # fake_run хранит списки: позиция после "--config" — имя конфига
@@ -256,18 +250,12 @@ def test_module_library_built_before_scan_regardless_of_backup(fake_run,
         "--skip-backup не вызывает pin-бэкап"
 
 
-def test_module_library_built_once_before_backup(fake_run, tmp_path,
+def test_module_library_built_once_before_backup(fake_run, load_inputs,
                                                  monkeypatch):
     """С бэкапом библиотека собирается РОВНО один раз и до бэкапа:
     вынос не должен удвоить сборку, а шаг бэкапа больше ничего не строит."""
-    monkeypatch.setattr(sa, "MODULE_DIR", str(tmp_path / "module"))
+    monkeypatch.setattr(sa, "MODULE_DIR", str(load_inputs / "module"))
     monkeypatch.delenv("MDBX_SO_PATH", raising=False)
-    _write_artifact(tmp_path, "codegraph-linux.json", 3)
-    _write_artifact(tmp_path, "codegraph-win32.json", 3)
-    merged = os.path.join(str(tmp_path), "codegraph.json")
-    with open(merged, "w", encoding="utf-8") as f:
-        json.dump({"configs": ["linux", "win32"], "counts": {"functions": 7},
-                   "uncovered": [], "symbols": {}, "edges": [], "regions": []}, f)
     sa.main(_argv(skip_load=False))
     builds = _step_indices(fake_run, "build_libmdbx.py")
     backups = _step_indices(fake_run, "mcp.cli", "backup")

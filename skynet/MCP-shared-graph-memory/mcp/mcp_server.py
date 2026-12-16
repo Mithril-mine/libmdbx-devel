@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
+import threading
 import traceback
 
 from . import libmdbx as mdbx
@@ -516,7 +518,8 @@ class McpServer:
                  "type": "object",
                  "properties": {"live_keys": {"type": "array"}},
                  "required": ["live_keys"]}),
-            ("cg_generations", "Поколение карты (canary.y) + счётчики.", [],
+            ("cg_generations", "Поколение карты (canary.y) + счётчики; "
+             "ревизия master и время догоняющего скана, когда записаны.", [],
              {"type": "object"}),
             ("cg_snapshot", "Полный снимок карты (для diff поколений).", [],
              {"type": "object",
@@ -1093,9 +1096,46 @@ class McpServer:
                 stdout.flush()
 
 
+ENV_CATCH_UP = "SHARED_GRAPH_MEMORY_CATCH_UP"
+
+
+def _env_switch(name: str) -> bool:
+    """Переключатель окружения в общей форме: 0/false/пусто — выключено,
+    отсутствие и любое другое значение — включено. READONLY и CATCH_UP
+    разбираются одной формой, а не двойниками по комментарии."""
+    return os.environ.get(name, "1") not in ("0", "false", "")
+
+
+def _spawn_catch_up_scan(db_path: str) -> None:
+    """Фоновый «догоняющий» скан карты master при старте сервера.
+
+    Отдельный процесс tools/catch_up_scan.py из каталога запущенного модуля:
+    тот сам решает, нужно ли догонять (по meta.map_revision против головы
+    master). Старт сервера скан не задерживает и не ломает: запуск фоновый,
+    ошибка запуска — строка в stderr. Выключается
+    SHARED_GRAPH_MEMORY_CATCH_UP (0/false/пусто; разбор — _env_switch).
+    Дочерний дожидается фоновым потоком-демоном: без wait() он остался бы
+    зомби, пока жив сервер.
+    """
+    if not _env_switch(ENV_CATCH_UP):
+        return
+    tool = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "tools", "catch_up_scan.py")
+    try:
+        proc = subprocess.Popen([sys.executable, tool, "--db", db_path],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True,
+                                close_fds=True)
+    except OSError as e:
+        print("shared-graph-memory: догоняющий скан не запущен (%s): %s"
+              % (tool, e), file=sys.stderr)
+        return
+    threading.Thread(target=proc.wait, daemon=True).start()
+
+
 def main(argv=None):
     path = _default_db_path()
-    readonly = os.environ.get("SHARED_GRAPH_MEMORY_READONLY", "1") not in ("0", "false", "")
+    readonly = _env_switch("SHARED_GRAPH_MEMORY_READONLY")
     profile = os.environ.get("SHARED_GRAPH_MEMORY_TOOL_PROFILE", "")
     try:
         allowed_tools = load_tool_profile(profile) if profile else None
@@ -1114,6 +1154,12 @@ def main(argv=None):
         # временный Store ЗАКРЫВАЕМ до основного открытия
         with Store(path, readonly=False) as _upg:
             _upg.upgrade()
+    # после создания/upgrade БД: скан — отдельный процесс со своим Store;
+    # старт после блока создания убирает гонку за файл БД (ребёнок иначе
+    # застаёт файл в момент создания и открывает свой Store поверх
+    # достраивающейся схемы). Первый старт скан всё равно пропускает —
+    # map_repo ещё не записан; это задумано, а не дефект
+    _spawn_catch_up_scan(path)
     # readonly-старт существующей БД НЕ выполняет upgrade (никаких rw-записей
     # без явного выбора write-режима): новые таблицы создаются при первом
     # rw-старте или переключении режима; readonly-чтение переживает их

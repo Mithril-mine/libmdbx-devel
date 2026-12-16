@@ -21,11 +21,12 @@
 | `mcp/store.py` | Store: 23 таблицы, все операции, одна write-txn на операцию, бэкап и защита от удаления |
 | `mcp/mcp_server.py` | MCP-сервер (JSON-RPC 2.0 над stdio), db_* инструменты интроспекции |
 | `mcp/cli.py` | memory-cli (dump/stats/graph/audit/gc/vocab/purge/test-metrics/coverage/ci-jobs/backup/export/upgrade) |
-| `tests/` | ~410 тестов |
+| `tests/` | ~620 тестов |
 | `tools/install.sh` | Безопасная установка (никогда не трогает db.mdbx/backups) |
 | `tools/collect_test_metrics.py` | Коллектор test_metrics из ctest XML / LastTest.log (+ ci_jobs) |
 | `tools/collect_coverage.py` | lcov / llvm-cov → coverage (тест→символы) + covered_by |
 | `tools/map_ci_jobs.py` | Парсер `.github/workflows/*.yml` → ci_jobs (matrix/scope/tests) |
+| `tools/catch_up_scan.py` | Догоняющий скан карты master — единая точка входа: автозапуск при старте сервера + вручную; ревизия в `meta`, журнал, предохранитель схемы (см. `docs/CODEGRAPH.md`, «Оркестратор») |
 | `tools/scan_project.py` | Карта всего репозитория (cmake/scripts/docs/ci/config) → project-map.json |
 | `tools/scan_probes.py` | Реестр зондов: MPROBE_*/DEV_ASSERT из src/ + USDT из probe-bus.md |
 | `tools/scan_anchors.py` | Явные якоря кода: теги `@anchor` в исходниках и в документах (HTML-комментарий над заголовком, собирается каждым запуском) → `anchors.json` / таблица anchors; проверка ссылок `--check` — документы и комментарии исходников; новые ссылки «файл:строка» — отказ (E_LINE_REF); код-спан `:N` с числом или диапазоном, наследующий файл от предыдущей ссылки, — тоже отказ (E_LINE_REF); мёртвая относительная ссылка документа из LINK_SCOPE — отказ (E_LINK_DEAD, исключения — EXCLUDE_LINK_DEAD); несуществующий путь `docs/**`/`skynet/**` в комментарии `src/**` или `tests/*.{h,c}` — отказ (E_PATH_DEAD); ссылка на раздел документа по номеру — отказ (E_SECTION_REF), список исключений только сокращается и освобождает файл только от ссылок на другие документы, сгенерированные экспорты хранилища исключены |
@@ -40,6 +41,12 @@
   (см. «Сборка из master»), результат кладётся в `mcp/_lib/` и находится
   автоматически. Порядок поиска: env `MDBX_SO_PATH` → `mcp/_lib/` →
   legacy-дефолт → системная библиотека.
+- Догоняющий скан карты (`tools/catch_up_scan.py`): `git` и `gh` с
+  аутентификацией в неинтерактивной сессии (автозапуск «по ssh»), сеть
+  для CI-артефакта macOS; конвейеру `scan_all.py` нужны `cmake`, `clang`,
+  компилятор C (шаг `module-lib` собирает библиотеку модуля),
+  `mingw-w64`; `ninja` необязателен (используется, когда найден); место
+  под временный worktree у записанного репозитория.
 
 ## Сборка из master (основной способ)
 
@@ -67,11 +74,16 @@ ctest --test-dir build -L mcp-shared-graph-memory --output-on-failure
 `.github/workflows/ci-codegraph.yml` (Linux + macOS + win32-cross)
 готовит `_build-scan`, запускает `scan_symbols.py` (linux/macos/win32 +
 merge), `scan_project.py`, `scan_probes.py` и валидатор против
-golden-счётчиков. Локально тот же конвейер воспроизводится одной командой:
-`python3 tools/scan_all.py --configs linux,win32 [--db <живая>]`
-(подробности, включая root-cause заметки про AppleClang и fuse против
-POSIX-кодов, — в `docs/CODEGRAPH.md`, секция «Многоплатформенное
-сканирование»).
+golden-счётчиков. Единственная точка входа для скана —
+`tools/catch_up_scan.py`: автоматически он запускается при старте сервера
+(выключается `SHARED_GRAPH_MEMORY_CATCH_UP`), вручную —
+`python3 tools/catch_up_scan.py --repo <репозиторий> --backup`
+(первый запуск — ручной, с `--repo`). Конвейер скана закреплён за
+базовым слоем (имя `catch-up.base` в его окружении): слой ветки —
+активный или активированный во время скана — не трогается и скану не
+мешает; скан идёт при любом отличии master от записанной ревизии;
+подробности (выбор прогона CI, слои, замок, лимит конвейера, журнал) —
+в `docs/CODEGRAPH.md`, секция «Многоплатформенное сканирование».
 
 ## Запуск
 
@@ -99,6 +111,7 @@ python3 -m mcp.cli --path ~/mem.mdbx gc --dry-run # тиринг hot/warm/cold
 |---|---|---|
 | `SHARED_GRAPH_MEMORY_PATH` | путь к `db.mdbx` | `~/.local/share/shared-graph-memory/db.mdbx` |
 | `SHARED_GRAPH_MEMORY_READONLY` | `1` — старт read-only | `1` |
+| `SHARED_GRAPH_MEMORY_CATCH_UP` | `0`/`false`/пусто — не запускать догоняющий скан карты при старте | включён |
 | `SHARED_GRAPH_MEMORY_TOOL_PROFILE` | профиль инструментов: имя из `mcp/profiles/` или путь к файлу | пусто (все инструменты) |
 | `SHARED_GRAPH_MEMORY_BACKUP_DIR` | каталог бэкапов (та же ФС!) | `<каталог БД>/backups` |
 | `SHARED_GRAPH_MEMORY_AUTO_BACKUP_SECONDS` | тихий интервал бэкапа (не-Windows) | `0` (выкл) |
@@ -137,7 +150,8 @@ writer-контеншена per-process), `db_stat(table?)`, `db_readers`, `db_f
 `db_recover`.
 Карта исходников (codegraph): `cg_symbol(s)`, `cg_edges_of`,
 `cg_callers_of`, `cg_group_members`, `cg_regions`/`cg_region`,
-`cg_uncovered` (данные — `tools/load_map.py --db <живая> --replace`).
+`cg_uncovered` (данные — догоняющий скан `tools/catch_up_scan.py`,
+полный механизм в `docs/CODEGRAPH.md`).
 Слой тестов/CI: `test_metrics_insert/get/all` (окно длительностей),
 `coverage_insert/get/all` (тест → символы), `ci_jobs_insert/all`
 (коллектор — `tools/collect_test_metrics.py` из ctest XML).
