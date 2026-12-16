@@ -8,6 +8,10 @@
 > behavior of `tests/ci/test_orchestrate.py`. This document supersedes the phantom
 > `.skynet/plans/testing-infra-v3-plan.md` pointer and resolves the contradictions listed
 > in §8.
+>
+> Reader's note (2026-12-16): the repository no longer has the `devel` branch —
+> the development line is `master` ([#916](https://github.com/Mithril-mine/libmdbx-devel/issues/916)).
+> The `devel` mentions in the §8 audit rows are history, kept as written.
 
 ## 1. Purpose
 
@@ -158,8 +162,8 @@ current tip as "rewritten history" must not kill the authoritative gate.
 ORCH-22. If the branch-tip lookup fails, no verdict is possible and the previous
 behavior is kept ("assuming this run is current").
 
-ORCH-26. **The ci-dispatch push trigger is restricted to the main lines
-(devel, master).** A feature branch with an open PR is covered by its
+ORCH-26. **The ci-dispatch push trigger is restricted to the main line
+(master).** A feature branch with an open PR is covered by its
 pull_request run; firing both for the same branch made the runs supersede
 each other, and the cancelled duplicate surfaced as red cancelled checks on
 the PR. A branch without a PR can be gated on demand via
@@ -176,7 +180,7 @@ failed open-PR lookup keeps the previous behavior. (INV-1: the coverage is
 provided by the PR gate.)
 
 ORCH-27. **The pull_request leg is unfiltered.** Only the push leg is
-restricted to the main lines (ORCH-26); the pull_request trigger carries no
+restricted to the main line (ORCH-26); the pull_request trigger carries no
 `branches` filter. A filtered pull_request leg silently disabled the whole
 gate when a PR was temporarily retargeted to a non-main base (a stacked
 integration): the sibling unfiltered workflows kept running, the base's
@@ -189,7 +193,7 @@ whatever its current base is; a stacked base gets gated the same way.
 | # | Contradiction | Resolution |
 |---|---|---|
 | C1 | ci-dispatch header mentions `CI_PUSH_CAP`, which exists nowhere | header comment corrected (the cap is `select-cells --cap N`, currently unused on push) |
-| C2 | header says push = "diff vs previous commit, branches devel/master"; actual = any branch, orchestrated diff vs the nearest successful base | header rewritten to the shipped semantics |
+| C2 | header said push = "diff vs previous commit, branches devel/master"; actual = any branch, orchestrated diff vs the nearest successful base | header rewritten to the shipped semantics |
 | C3 | cell counts differ across docs (5/7, 148/24, 186/190/192) | counts are stated only in [testing-infra-v3.md](testing-infra-v3.md) §2, kept in sync with the registry |
 | C4 | v2 design doc describes merge-base diff and a dispatcher-owned schedule | v2 doc is explicitly labeled background; this document defines the shipped semantics |
 | C5 | docstring "exit 1 = fatal" vs always-exit-0 fail-safe | exit contract redefined: always 0 after JSON; argparse usage errors exit 2 |

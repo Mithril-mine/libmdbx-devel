@@ -101,7 +101,7 @@ remains only as the SourceCraft cube runner.
   sets `GTEST_SHUFFLE=1` only when `CI_NIGHTLY=1` (the platform schedules pass it via the
   ci-run.yml `nightly` input); on Windows CI the env `CI`/`MDBX_TEST_NO_CRT_POPUP` additionally silences
   CRT assert popups in the test binaries.
-- **Orchestrator** — `.github/workflows/ci-dispatch.yml`: `push` (devel/master) → the
+- **Orchestrator** — `.github/workflows/ci-dispatch.yml`: `push` (master) → the
   orchestrated change-addressed gate (diff vs the nearest successful base run anchored by
   temporary `ci-ok-*` tags; no successful anchor in ancestry → the fail-safe, the gate
   plus `full`); `pull_request`
@@ -137,7 +137,7 @@ remains only as the SourceCraft cube runner.
 
   | Profile | Cells | Use |
   |---|---|---|
-  | `push-quick` | 13 | every push (devel/master) / PR gate baseline |
+  | `push-quick` | 13 | every push (master) / PR gate baseline |
   | `win-gate` | 10 | added on common-code changes (Windows axis matrix, full scope nightly) |
   | `full` | 24 | with the change-addressed gate, the fail-safe of the orchestrator; on-demand dispatch |
   | `coverage` | 3 | coverage-export cells |

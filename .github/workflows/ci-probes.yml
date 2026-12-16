@@ -14,7 +14,7 @@ name: ci-probes
 
 on:
   push:
-    branches: [devel, master]
+    branches: [master]
   pull_request:
   workflow_dispatch:
 
