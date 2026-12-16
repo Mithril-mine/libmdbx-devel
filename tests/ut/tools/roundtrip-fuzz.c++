@@ -9,7 +9,7 @@
 #include "../../support/env-guard.h++"
 #include "../../support/fd-guard.h++"
 #include "../../support/timeout-skip.h++"
-#include "../issues/tool_runner.h"
+#include "../issues/tool_runner.h++"
 #include "../test-env.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>

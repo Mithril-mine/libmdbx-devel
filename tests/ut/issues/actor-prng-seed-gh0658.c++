@@ -10,7 +10,7 @@
 
 #include "../../support/env-guard.h++"
 #include "../test-env.h++"
-#include "tool_runner.h"
+#include "tool_runner.h++"
 #include <gtest/gtest.h>
 
 #include <cstdlib>

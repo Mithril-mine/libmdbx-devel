@@ -21,7 +21,7 @@
 #include "../../support/meta-alias-skip.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
-#include "tool_runner.h"
+#include "tool_runner.h++"
 
 #include <cstdio>
 #include <cstdlib>

@@ -15,7 +15,7 @@
 #include "../../support/env-guard.h++"
 #include "../test-env.h++"
 #include "mdbx.h"
-#include "tool_runner.h"
+#include "tool_runner.h++"
 #include <gtest/gtest.h>
 
 #include <algorithm>

@@ -94,7 +94,7 @@
 #include "../../support/reaped-pid.h++"
 #include "../../support/sigpipe-guard.h++"
 #include "../../support/thread-guard.h++"
-#include "../issues/tool_runner.h"
+#include "../issues/tool_runner.h++"
 #include "../test-env.h++"
 
 #include <signal.h>

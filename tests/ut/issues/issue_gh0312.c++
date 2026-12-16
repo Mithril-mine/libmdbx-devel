@@ -14,7 +14,7 @@
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
 #include "mdbx.h++"
-#include "tool_runner.h"
+#include "tool_runner.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/check.h++"

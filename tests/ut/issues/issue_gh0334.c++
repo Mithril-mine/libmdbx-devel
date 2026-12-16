@@ -21,7 +21,7 @@
 #include "../../support/mapping-layout.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
-#include "tool_runner.h"
+#include "tool_runner.h++"
 
 #include <cstdio>
 #include <cstdlib>

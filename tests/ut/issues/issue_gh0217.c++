@@ -20,7 +20,7 @@
 #include "../../support/thread-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
-#include "tool_runner.h"
+#include "tool_runner.h++"
 
 #include <chrono>
 #include <cstdio>
