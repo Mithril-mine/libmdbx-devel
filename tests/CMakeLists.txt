@@ -337,6 +337,17 @@ else()
   # same hygiene label as the leftovers scan.
   add_test(NAME testing-api-lint COMMAND python3
            ${CMAKE_CURRENT_SOURCE_DIR}/ci/check-testing-api.py ${CMAKE_SOURCE_DIR})
+  # The license-header lint of the test-suite files (issue
+  # https://github.com/Mithril-mine/libmdbx-devel/issues/755): no file of the
+  # suite claims a license for itself other than tests/LICENCE (an SPDX line
+  # or the Apache boilerplate); the reference-header rule of the issue's
+  # item 3 awaits the owner's word - the lint lists such files as pending and
+  # passes, `--require-header` turns them into failures
+  # (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`). Pure python, no
+  # build artifacts - wired into the same hygiene label as the leftovers scan
+  # and the testing-API lint.
+  add_test(NAME license-header-lint COMMAND python3
+           ${CMAKE_CURRENT_SOURCE_DIR}/ci/check-license-headers.py ${CMAKE_SOURCE_DIR})
   # The scan must run after EVERY fixture-cleanup test (each chain deletes
   # its intentionally leftover files at the end, e.g. smoke-cleanup removes
   # the smoke.db* of the quick-smoke suite and smoke_t1_*_cleanup the t1
@@ -347,6 +358,8 @@ else()
     PROPERTIES LABELS "hygiene" RUN_SERIAL ON TIMEOUT 30
     DEPENDS "smoke-cleanup;smoke-fault-cleanup;smoke-long-cleanup;dupsort-writemap-cleanup;uniq-nested-cleanup;smoke-sp-cleanup;smoke-t1-hill-cleanup;smoke-t1-nested-cleanup;smoke-t1-copy-cleanup")
   set_tests_properties(testing-api-lint
+    PROPERTIES LABELS "hygiene" TIMEOUT 30)
+  set_tests_properties(license-header-lint
     PROPERTIES LABELS "hygiene" TIMEOUT 30)
 
   if(MDBX_ENABLE_SINGLEPROCESS_TESTS)

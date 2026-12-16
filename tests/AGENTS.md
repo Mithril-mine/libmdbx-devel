@@ -227,6 +227,13 @@ leave nothing behind on success either. This is enforced, not encouraged.
   `hygiene-scan` ctest test (`ctest -L hygiene`) — invoke it **after**
   the whole corpus, never in parallel with the tests. If it goes red, the
   culprit test is missing its guard or its cleanup arguments.
+- **The license-header lint** (the rule itself lives in CONTRIBUTING.md,
+  "License & Copyright" — the suite is proprietary in full,
+  `tests/LICENCE`): `tests/ci/check-license-headers.py` (the
+  `license-header-lint` ctest entry, the `hygiene` label) checks that no
+  file under `tests/` claims another license for itself; the files without
+  the reference header stay pending the owner's word
+  (issue https://github.com/Mithril-mine/libmdbx-devel/issues/755).
 - **`tests/stochastic.sh` wipes `/dev/shm/mdbx-test.[0-9]*` on start** — a
   foreign concurrent run loses its directory; a parallel run takes its own
   `--dir`. In a build with `MDBX_DEBUG=0` the log level is clamped from above at NOTICE
