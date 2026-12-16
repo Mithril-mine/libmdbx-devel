@@ -154,9 +154,12 @@ a raw `cursor_step` without `eof_hard_clear`, so its exhaustion lands in
 position along their axis. `z_after_delete` swallows the nearest relative
 move (the physical position is already the next record), but the swallowed
 move is only the outer `NEXT`/`NEXT_NODUP`: `NEXT_DUP` and `PREV_DUP` from
-`z_after_delete` and from eof states answer `MDBX_NOTFOUND` at once — the
-inner cursor steps only when the outer byte is plain (L-4, @code
-`cursor-nav.c:cursor_step`) — and `PREV` is an ordinary backward step.
+`z_after_delete` and from the eof states carrying `z_eof_hard` answer
+`MDBX_NOTFOUND` at once: the inner cursor steps when the outer byte is
+plain, and backward also from the readable eof-soft park `E` (only
+`z_eof_soft`, the inner is pointed) for `PREV`/`PREV_DUP` (L-4, @code
+`cursor-nav.c:cursor_step`, `@anchor:cursor-step-eof-soft-inner-turn`);
+`PREV` is an ordinary backward step.
 `GET_CURRENT` also swallows: it executes a `NEXT_NODUP`/`NEXT` step instead
 of reading and clears `z_after_delete`/`z_inner_tail_deleted`, so from `D`
 it answers a record and turns the cursor into `R` (measured: after a
@@ -170,9 +173,12 @@ NOT to `FIRST_DUP`/`LAST_DUP` (from `N` — `ENODATA`; measured and @code
 `cursor-seek.c:cursor_ops`).
 
 **L-4 — The outer+inner couple.** In a DUPSORT couple a relative move first
-runs the inner cursor (the values of the current key) — and only when the
-outer byte is plain: from an edge or eof outer state a `*_DUP` step answers
-`MDBX_NOTFOUND` at once (@code `cursor-nav.c:cursor_step`). The inner's
+runs the inner cursor (the values of the current key) — when the outer byte
+is plain, or backward from the readable eof-soft park `E` (only
+`z_eof_soft`, the inner pointed; @code
+`@anchor:cursor-step-eof-soft-inner-turn`): from an edge state or an eof
+state carrying `z_eof_hard` a `*_DUP` step answers `MDBX_NOTFOUND` at once
+(@code `cursor-nav.c:cursor_step`). The inner's
 exhaustion means
 moving to the adjacent key for `NEXT`/`PREV` and the dupset boundary
 (`MDBX_NOTFOUND`) for `*_DUP`. The `V*` value-axis states are a projection
@@ -272,7 +278,7 @@ implementer.
 | `P` | `eof=T`, all three `ENODATA`, first=last=T | poor | after drop / defrag / errors; emptying by deletion yields `D0` (poor + `z_after_delete` — `be_poor` keeps the low bits, and a `D` cursor under a `drop` reads as `D0`); on a one-page tree indistinguishable from H by probes only while the search stop of `H` sits at `ki==0` (see "probe-set limitations") |
 | `H` | `eof=T`, GC=`ENODATA`, NEXT=`ENODATA`, PREV=`ENODATA` | `z_hollow`, warm stack | an exact-key search miss (SET/SET_KEY/GET_BOTH/GET_BOTH_RANGE, by value on a single-value key included — 5.3) and an exact-pair search miss (`TO_EXACT_KEY_VALUE_*` with the key absent); a `SEEK_AND_GET_MULTIPLE` miss (its seek is `MDBX_SET`, @code `cursor-seek.c:cursor_ops`) |
 | `R` | `eof=F`, GC=a record | plain/edge | successful positioning |
-| `E` | `eof=T`, GC=a record, NEXT=`NOTFOUND`, PREV≠GC | `z_eof_soft` | a user forward move from the last record (`eof_hard_clear` fired) |
+| `E` | `eof=T`, GC=a record, NEXT=`NOTFOUND`, PREV≠GC | `z_eof_soft` | a user forward move from the last record (`eof_hard_clear` fired); a `NEXT_NODUP` miss past the last key (the inner keeps the delivered value) |
 | `Xa` | `eof=T`, GC=`NOTFOUND`, GCK=`NOTFOUND`, NEXT=`NOTFOUND`, PREV=a record | `z_eof_soft|z_eof_hard`, `ki==numkeys` | a miss past the end, **any search path** (`@anchor:cursor-seek-eof-right-edge`, `@anchor:cursor-seek-miss-past-end-slot`) |
 | `Xb` | `eof=T`, GC=a record (the last one), GCK=a record, NEXT=`NOTFOUND`, PREV==GC | the same flags, `ki==numkeys−1` | the raw-step exceptions (the UB fixup; the TO_KEY_GREATER raw next — on plain, on a DUPSORT multi key it leaves a readable eof hybrid with a dead inner — described in 5.9, a single value on the last key is unmeasured; the tree+sibling miss parks `Xa` since the seek normalization), a service UB/scan step, deleting the last record |
 | `Xv` | `eof=T`, GC=`ENODATA`, NEXT=`NOTFOUND`, PREV=a record, `on_*_dup=T` | like `Xb` + the inner reset (`inner_gone`) | the raw-step hybrids of a DUPSORT couple via an inner-resetting path (from N/P; deleting the last key) |
@@ -369,7 +375,7 @@ anchor/measurement. The full measured matrices live in the
 | `P`/`H` without `z_after_delete` | `ENODATA` (L-3) | `ENODATA` (L-3) |
 | `D` (a position exists, `z_after_delete`) | `SUCCESS` — returns the physically-next record (the L-3 swallow; `mdbx_cursor_del()`); `NEXT_DUP` — `MDBX_NOTFOUND` at once (the inner is reset, L-4) | `PREV`/`PREV_NODUP` — a move backward from the position; `PREV_DUP` — `MDBX_NOTFOUND` without a move (L-4) |
 | `D0` (poor+after_delete) | `NOTFOUND` (the swallow on poor, L-3); the state becomes plain poor and the next step answers `MDBX_ENODATA` (measured) | `NOTFOUND` (the same swallow expense) |
-| `E`/`Xa`/`Xb`/`Xv` (eof) | `NOTFOUND` without moving (L-2); `*_DUP` — `MDBX_NOTFOUND` at once (L-4); from `Xb` the move canonicalizes the state into the readable eof-soft `E` on the same last record (`eof_hard_clear` while `ki` is inside the page, @code `@anchor:cursor-seek-eof-hard-downgrade`; measured), from `Xa`/`Xv` — the state unchanged | `E`/`Xb`/`Xv`: PREV → the second-to-last / the same record; `PREV_DUP` — `MDBX_NOTFOUND` at once (L-4); `Xa`: re-entry into the last one (L-2) |
+| `E`/`Xa`/`Xb`/`Xv` (eof) | `NOTFOUND` without moving (L-2); `*_DUP` — `MDBX_NOTFOUND` at once (L-4); from `Xb` the move canonicalizes the state into the readable eof-soft `E` on the same last record (`eof_hard_clear` while `ki` is inside the page, @code `@anchor:cursor-seek-eof-hard-downgrade`; measured), from `Xa`/`Xv` — the state unchanged | from `E` on a DUPSORT with a pointed inner PREV follows the `R` row (the previous value of the same key, the previous key from its first value), `PREV_DUP` → the previous value of the same key, `MDBX_NOTFOUND` from its first value; plain-`E`, `Xb`, `Xv`: PREV → the second-to-last / the same record, `PREV_DUP` — `MDBX_NOTFOUND` at once (L-4); `Xa`: re-entry into the last one (L-2) |
 | `R` (±V*) | the next position along the axis: SUCCESS; the end of the axis → `NOTFOUND` + an eof state (L-2, L-4) | the previous position along the axis; from the first → `NOTFOUND` keeping the position |
 | `*_DUP` at the dupset boundary | `NOTFOUND` (L-4) | symmetric (L-4) |
 

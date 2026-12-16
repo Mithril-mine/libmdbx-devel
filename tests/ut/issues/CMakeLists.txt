@@ -57,7 +57,8 @@ add_gtest_merged(t_issues-cursor-tree SOURCES
         "issue_gh0689.c++"
         "issue_gh0870.c++"
         "issue_gh0917.c++"
-        "issue_gh0940.c++")
+        "issue_gh0940.c++"
+        "issue_gh0966.c++")
 add_gtest_unit(t_issues-cursor-tree subtree-root-corrupt-gh0017 SUITE subtree_root_corrupt_gh0017 LABELS "ut;ut.issues")
 # t_issues-cxx-api: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-cxx-api SOURCES
@@ -263,6 +264,7 @@ add_gtest_unit(t_issues-env-io meta-alias-exclusive-commit-gh0380 SUITE meta_ali
 add_gtest_unit(t_issues-env-io meta-undo-fault-injection-gh0882 SUITE meta_undo_fault_injection_gh0882 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree dupset-miss-inner-cursor-gh0917 SUITE dupset_miss_inner_cursor_gh0917 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree cursor-get-key-untouched-gh0940 SUITE cursor_get_key_untouched_gh0940 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-cursor-tree prev-after-next-miss-gh0966 SUITE prev_after_next_miss_gh0966 LABELS "ut;ut.issues")
 
 # load-nul-byte-silent-truncation/load-purge-multitable-trailing-main of https://github.com/Mithril-mine/libmdbx-devel/issues/485 need the dump/load tool binaries (the gh0070 pattern).
 if(MDBX_BUILD_TOOLS)

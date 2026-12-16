@@ -148,9 +148,11 @@
 одну позицию соответствующей оси. `z_after_delete` поглощает ближайший
 относительный ход (физическая позиция уже следующая), но поглощаемый ход —
 только внешний `NEXT`/`NEXT_NODUP`: `NEXT_DUP` и `PREV_DUP` из
-`z_after_delete` и из eof-состояний отвечают `MDBX_NOTFOUND` сразу —
-внутренний курсор шагает лишь при plain-байте внешнего (З4, @код
-`cursor-nav.c:cursor_step`), а `PREV` — обычный шаг назад. Поглощает и
+`z_after_delete` и из eof-состояний с `z_eof_hard` отвечают `MDBX_NOTFOUND`
+сразу: внутренний курсор шагает при plain-байте внешнего, а назад — ещё и
+из читаемого eof-soft парка `E` (только `z_eof_soft`, внутренний наведён)
+для `PREV`/`PREV_DUP` (З4, @код `cursor-nav.c:cursor_step`,
+`@anchor:cursor-step-eof-soft-inner-turn`); `PREV` — обычный шаг назад. Поглощает и
 `GET_CURRENT`: он исполняет шаг `NEXT_NODUP`/`NEXT` вместо чтения и снимает
 `z_after_delete`/`z_inner_tail_deleted`, поэтому из `D` он отвечает
 запись и переводит курсор в `R` (измерено: после удаления `GET_CURRENT`
@@ -163,8 +165,10 @@
 `cursor-seek.c:cursor_ops`).
 
 **З4 — Пара outer+inner.** В DUPSORT-паре относительный ход идёт сначала
-по внутреннему курсору (значения текущего ключа) — и только при plain-байте
-внешнего: из краевого или eof-состояния внешнего шаг `*_DUP` отвечает
+по внутреннему курсору (значения текущего ключа) — при plain-байте внешнего
+или назад из читаемого eof-soft парка `E` (только `z_eof_soft`, внутренний
+наведён; @код `@anchor:cursor-step-eof-soft-inner-turn`): из краевого
+состояния или eof-состояния с `z_eof_hard` шаг `*_DUP` отвечает
 `MDBX_NOTFOUND` сразу (@код `cursor-nav.c:cursor_step`). Исчерпание
 внутреннего означает переход к соседнему ключу для `NEXT`/`PREV` и границу
 дупсета (`MDBX_NOTFOUND`) для `*_DUP`. Состояния оси значений `V*` — проекция
@@ -264,7 +268,7 @@ eof-состояние.
 | `P` | `eof=T`, все три `ENODATA`, first=last=T | poor | после drop/defrag/ошибок; опустошение удалением даёт `D0` (poor + `z_after_delete` — младшие биты `be_poor` сохраняет, и `D` поверх `drop` читается как `D0`); на одностраничном дереве пробами не отличим от H, только пока стоп поиска `H` лежит на `ki==0` (см. «Ограничения проб-набора») |
 | `H` | `eof=T`, GC=`ENODATA`, NEXT=`ENODATA`, PREV=`ENODATA` | `z_hollow`, стек тёплый | промах точного поиска по ключу (SET/SET_KEY/GET_BOTH/GET_BOTH_RANGE, в том числе по значению на одиночном ключе — 5.3) и по паре (`TO_EXACT_KEY_VALUE_*` при отсутствии ключа); промах `SEEK_AND_GET_MULTIPLE` (ее seek — `MDBX_SET`, @код `cursor-seek.c:cursor_ops`) |
 | `R` | `eof=F`, GC=запись | plain/edge | успешное позиционирование |
-| `E` | `eof=T`, GC=запись, NEXT=`NOTFOUND`, PREV≠GC | `z_eof_soft` | пользовательский ход вперёд от последней записи (`eof_hard_clear` сработал) |
+| `E` | `eof=T`, GC=запись, NEXT=`NOTFOUND`, PREV≠GC | `z_eof_soft` | пользовательский ход вперёд от последней записи (`eof_hard_clear` сработал); промах `NEXT_NODUP` за последним ключом (внутренний сохраняет выданное значение) |
 | `Xa` | `eof=T`, GC=`NOTFOUND`, GCK=`NOTFOUND`, NEXT=`NOTFOUND`, PREV=запись | `z_eof_soft|z_eof_hard`, `ki==numkeys` | промах за концом, **любой путь поиска** (`@anchor:cursor-seek-eof-right-edge`, `@anchor:cursor-seek-miss-past-end-slot`) |
 | `Xb` | `eof=T`, GC=запись (последняя), GCK=запись, NEXT=`NOTFOUND`, PREV==GC | те же флаги, `ki==numkeys−1` | сырые-шаговые исключения (фиксация UB; сырой следующий шаг `TO_KEY_GREATER` — на plain, на DUPSORT-мультиключе он оставляет читаемый eof-гибрид с мёртвым внутренним — описан в 5.9, одиночное значение на последнем ключе не измерено; tree+sibling-промах паркует `Xa` с seek-нормализации), служебный шаг UB/scan, удаление последней записи |
 | `Xv` | `eof=T`, GC=`ENODATA`, NEXT=`NOTFOUND`, PREV=запись, `on_*_dup=T` | как `Xb` + внутренний сброшен (`inner_gone`) | сырые-шаговые гибриды DUPSORT-пары путём со сбросом inner (из N/P; удаление последнего ключа) |
@@ -361,7 +365,7 @@ eof-состояние.
 | `P`/`H` без `z_after_delete` | `ENODATA` (З3) | `ENODATA` (З3) |
 | `D` (есть позиция, `z_after_delete`) | `SUCCESS` — возвращает ту же физически-следующую запись (поглощение З3; `mdbx_cursor_del()`); `NEXT_DUP` — `MDBX_NOTFOUND` сразу (внутренний сброшен, З4) | `PREV`/`PREV_NODUP` — ход назад от позиции; `PREV_DUP` — `MDBX_NOTFOUND` без движения (З4) |
 | `D0` (poor+after_delete) | `NOTFOUND` (поглощение на poor, З3); состояние становится plain-poor, и следующий шаг отвечает `MDBX_ENODATA` (измерено) | `NOTFOUND` (тот же расход поглощения) |
-| `E`/`Xa`/`Xb`/`Xv` (eof) | `NOTFOUND` без движения (З2); `*_DUP` — `MDBX_NOTFOUND` сразу (З4); из `Xb` ход канонизирует состояние в читаемый eof-soft `E` на той же последней записи (`eof_hard_clear` при `ki` внутри страницы, @код `@anchor:cursor-seek-eof-hard-downgrade`; измерено), из `Xa`/`Xv` — состояние без изменений | `E`/`Xb`/`Xv`: PREV → предпоследняя / та же запись; `PREV_DUP` — `MDBX_NOTFOUND` сразу (З4); `Xa`: ре-вход в последнюю (З2) |
+| `E`/`Xa`/`Xb`/`Xv` (eof) | `NOTFOUND` без движения (З2); `*_DUP` — `MDBX_NOTFOUND` сразу (З4); из `Xb` ход канонизирует состояние в читаемый eof-soft `E` на той же последней записи (`eof_hard_clear` при `ki` внутри страницы, @код `@anchor:cursor-seek-eof-hard-downgrade`; измерено), из `Xa`/`Xv` — состояние без изменений | из `E` на DUPSORT с наведённым внутренним `PREV` идёт по закону строки `R` (предыдущее значение того же ключа, с первого — предыдущий ключ), `PREV_DUP` — предыдущее значение того же ключа, с первого — `MDBX_NOTFOUND`; plain-`E`, `Xb`, `Xv`: PREV → предпоследняя / та же запись, `PREV_DUP` — `MDBX_NOTFOUND` сразу (З4); `Xa`: ре-вход в последнюю (З2) |
 | `R` (±V*) | следующая позиция оси: SUCCESS; конец оси → `NOTFOUND` + eof-состояние (З2, З4) | предыдущая позиция оси; из первой → `NOTFOUND` с сохранением позиции |
 | `*_DUP` на границе дупсета | `NOTFOUND` (З4) | симметрично (З4) |
 
