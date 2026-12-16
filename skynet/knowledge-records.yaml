@@ -1,6 +1,6 @@
 # Экспорт проектных знаний живой MCP-памяти (генерируется).
 # Регенерация: python3 skynet/MCP-shared-graph-memory/tools/export-knowledge.py
-# generated_at: 2026-12-16 01:03 UTC
+# generated_at: 2026-12-16 23:50 UTC
 
 vocab:
   modules:
@@ -58,7 +58,10 @@ vocab:
     - api-txn-data:put-dangling-cursor
     - build:bunches-removal-off
     - build:cmake-notes
+    - build:gcc-stringop-overflow
     - build:options-gates
+    - ci:change-gate-union
+    - ci:gather-half-filled
     - ci:msvc-crtfree-debug
     - commit:durability-window-matrix
     - core:cpp-api-layer
@@ -77,6 +80,8 @@ vocab:
     - cursor:distance-eof-hard
     - cursor:distance-multipage-hive
     - cursor:estimate-past-end
+    - cursor:full-marks
+    - cursor:full-marks-transaction
     - cursor:key-equal-miss
     - cursor:next-multiple
     - cursor:put-seeks-own
@@ -102,6 +107,8 @@ vocab:
     - global:rthc-postfini-reuse
     - issue485-fix-campaign:stash-lesson
     - issue485:final-rollup
+    - lck:fcntl-kind
+    - lck:fcntl-kind-one
     - lck:replaced-lck-copy
     - locking:futex-flavor-ci
     - locking:no-dead-owner
@@ -120,6 +127,7 @@ vocab:
     - meta:ast-data-lifecycle
     - meta:background-round
     - meta:backlog-reader
+    - meta:catch-up-scan
     - meta:ci-fix-rewrite
     - meta:clang-format-batch
     - meta:comment-claims-traced
@@ -145,6 +153,7 @@ vocab:
     - meta:merged-target-settings
     - meta:no-swarm-state
     - meta:not-run-configure
+    - meta:pipeline-step-import
     - meta:prose-names-predicate
     - meta:reachability-verdict-sourced
     - meta:refactor-map-phase
@@ -161,6 +170,7 @@ vocab:
     - meta:step-did-work
     - meta:stop-gate-coverage
     - meta:stop-instrument
+    - meta:sync-tap-chain
     - meta:teardown-unit-boundaries
     - meta:test-sync-unwind
     - meta:troika-dump-tail
@@ -402,6 +412,11 @@ records:
   date: 2026-09-27
   importance: 0.8
   summary: "CMake-особенности (архив роя): CMake 4.0 убрал CMP0026/CMP0006 OLD (LOCATION) — используется IMPORTED_LOCATION->PATH (ENVIRONMENT) + POST_BUILD копия DLL; string(TOUPPER CMAKE_BUILD_TYPE) защищён от пустого типа. Subproject footgun: include(testing.cmake) НЕ гейтится NOT_SUBPROJECT (потребитель с BUILD_TESTING=ON потянет GTest). GTest: find_package -> gtest_paths -> download (GTEST_CLONE_URL, tag). Функции testing.cmake: add_gtest/add_ut/add_long_test/add_perf_test."
+- key: fact:build:gcc-stringop-overflow
+  type: fact
+  date: 2026-12-16
+  importance: 0.7
+  summary: "gcc-stringop-overflow-troika-store: the gotcha `@anchor:gcc-stringop-overflow-troika-store` of docs/engineering/build.md, landed 2026-12-16 by https://github.com/Mithril-mine/libmdbx-devel/pull/950 for https://github.com/Mithril-mine/libmdbx-devel/issues/937. GCC 15's `-Wstringop-overflow` fires on the deliberate whole-`troika_t` store of a `meta_tap()` result through an out-pointer: after inlining the `mdbx_env_close_ex() => env_sync() => dxb_sync_locked()` chain the size analysis models the destination as its 1-byte first member `fsm` and reports the whole-struct store as an overflow, although every caller passes a full-size object (the build completes; nothing is wrong at runtime). HOUSE CURE: land the result in a local `const troika_t` first and copy from it (`dxb_sync_locked()` in src/dxb.c) - a restructure of the store, never a suppression (tests/AGENTS.md, the \"tool false positive\" class). The same pointer-shape stores in `meta_should_retry()` (src/meta.c) and `env_info_snap()` (reached by mdbx_env_info_ex() in src/api-env.c and by env_chk() in src/chk.c), and the whole-object stores in env_sync() (src/env.c), meta_wipe_steady() (src/meta.c), basal_start_locked() (src/txn-basal.c), mdbx_env_set_geometry() (src/api-env.c) warn nowhere - do not widen without evidence. The pin is the flavor build log: one occurrence before the change, zero after. The contract of the store itself is the lemma fact:meta:sync-tap-chain."
 - key: fact:build:options-gates
   type: fact
   date: 2026-09-27
@@ -416,7 +431,7 @@ records:
   type: fact
   date: 2026-09-27
   importance: 0.8
-  summary: "Структуры данных (архив роя): pnl — массив pgno DESCENDING, pl[0]=count; порядок нисходящий зафиксирован 2026-04-01, опция переключения MDBX_PNL_ASCENDING удалена из сборки (ChangeLog v0.15.1, descending page order is always used, [#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)); rkl (Reclaimed Key List) — сортированный набор txnid как интервал [solid_begin,solid_end) + массив, используется для GC-потоков reclamation (rkl_push, rkl_hole для дыр); dpl — lazy-сортированный список грязных страниц txn->wr.dirtylist (radix/quicksort, границы 42/142/256)."
+  summary: "Структуры данных (архив роя): pnl — массив pgno DESCENDING, pl[0]=count, MDBX_PNL_ASCENDING=0 зафиксирован (2026-04-01); rkl (Reclaimed Key List) — сортированный набор txnid как интервал [solid_begin,solid_end) + массив, используется для GC-потоков reclamation (rkl_push, rkl_hole для дыр); dpl — lazy-сортированный список грязных страниц txn->wr.dirtylist (radix/quicksort, границы 42/142/256)."
 - key: fact:core:engine-invariants
   type: fact
   date: 2026-09-27
@@ -486,7 +501,7 @@ records:
   type: fact
   date: 2026-12-08
   importance: 0.7
-  summary: "The house reformat is `make reformat` (GNUmakefile): the target picks `clang-format-19`, falling back to `which clang-format`, and pipes the tracked C/C++ sources through `xargs -r clang-format -i --style=file`; `tests/ci/check-clang-format.sh` verifies the tracked files. Verified here is the target's own command; whether a multi-file `-i` call formats every listed file under the version actually picked is not measured, and the earlier observation of a silent no-op from a batched `clang-format -i` (issued 2026-12-08, issue [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656) comment 7326560101 item 9) stands as recorded, without a stated mechanism; the drain site skills/refactor/references/language-profiles.md no longer carries the glob form."
+  summary: "A batched `clang-format -i` over a file list is a silent no-op on this corpus — format per file (single invocations) or through `make reformat`/check-clang-format.sh; skills/refactor/references/language-profiles.md:254 still recommends the broken glob form and is the drain site ([issue #656](https://github.com/Mithril-mine/libmdbx-devel/issues/656), comment 7326560101 item 9)."
 - key: fact:meta:gh-api-posting
   type: fact
   date: 2026-12-08
@@ -499,14 +514,19 @@ records:
   summary: "Схема знаний MCP-памяти (домен = модуль словаря). meta — нулевой обязательный раздел: знания о знаниях, карта и процедуры. practice — общие практики (Кайдзен, методологии). swarm и coordination — рой и протоколы, доки в skynet-draft/devel. Прочие модули — project (libmdbx, master). todo — неклассифицированное ждёт разбора; archive — устаревшее/legacy (хранить, не импортировать). Правила: devel НЕ правим до конца задачи, полезное извлекаем рядом в память; знания преимущественно про master; бэкпорты — по месту, каждый фикс отдельная ситуация. Рецепты выборок: recall('{тип}:{модуль-домена}:*') и search(терм). Процедуры и double-loop — SKILL.md в skynet/MCP-shared-graph-memory/. Дистилляция архива памяти роя (dump 25.09, 126/104) в домены выполнена 27.09: технические знания -> fact:core:*, сборка/тесты -> fact:build:*, fact:testing:*, практики -> proc:practice:*, рой -> fact:swarm:*, инвентарь и double-loop -> fact:meta:archive-index / proc:meta:archive-distillation (рабочее состояние роя: ящики/письма/реестры — в память НЕ переносится)."
 - key: fact:meta:map-data-passport
   type: fact
-  date: 2026-11-19
+  date: 2026-12-16
   importance: 0.7
-  summary: "CODEGRAPH+COVERAGE PASSPORT (2026-11-19, post-#485): structural map regenerated from master 34141f323 by scan_all.py (linux+win32 local, macos merged from the nightly CI artifact run 44452512943) — cg_generation 5, symbols 6732 (was 5566 at gen 2), edges 13202, regions 992, uncovered islands 469/1654 lines, map coverage_pct 95.05. Coverage tables populated from the CI coverage-profile run 44608982010 (cells linux-gcc-ubuntu24-debug-coverage + win-mscl-x64-debug-coverage via collect_coverage.py --lcov lines.info; win-mingw cell empty — the known mingw gcov mystery): union 6732 symbols total / 3913 covered = 58.1% (109-111 files, 1598+3591 symbols per cell, block records 32-33k). test_id format: ut/<cell>. Per-module breakdown via coverage_summary(module=''). The knowledge records of the #485 campaign are in bug:issue485:final-rollup, fact:core:verification-state, proc:verification:methodology-effectiveness (+ earlier bug:issue485-fix-campaign:*, bug:gc:*, proc:verification:ptr-disp-byte); ADR verification-campaign-protocol updated to closed."
+  summary: "CODEGRAPH+COVERAGE PASSPORT (updated 2026-12-16): the structural map is regenerated by the catch-up scan - tools/catch_up_scan.py of skynet/MCP-shared-graph-memory, launched at every MCP server start; it compares meta.map_revision with the LOCAL master of the main checkout and rescans on any difference (read the revision with cg_generations; the first run must be manual with --repo). Canonical text: the orchestrator section of docs/CODEGRAPH.md; landed by [PR 945](https://github.com/Mithril-mine/libmdbx-devel/pull/945), squash commit 5d3020f4a. State after the first real run: cg_generation 8, symbols 7077, revision 984ca48d9, scanned_at 2026-12-16T18:41Z (linux+win32 scanned locally, macos bodies from the successful ci-codegraph run - the exact head, else the newest ancestor). The pipeline is pinned to the base layer by the env layer name catch-up.base (Store.layer_prefix maps any .base name to the empty prefix; the env layer stands above branch_current), so a branch layer is never touched. Coverage tables are NOT refreshed by the catch-up scan: last populated from the CI coverage-profile run 44608982010 (union 6732 symbols / 3913 covered = 58.1%, win-mingw cell empty - the known mingw gcov mystery). The former state (generation 5, 6732 symbols, master 34141f323, 2026-11-19) stays in the history of this record."
 - key: fact:meta:merged-target-settings
   type: fact
   date: 2026-12-08
   importance: 0.7
   summary: "When units merge into a cluster target their per-target settings (compile definitions, link options, `if(TARGET ...)` properties) are carried to the merged target — CMake silently evaluates a consumed target's block to false and nothing fails (the PROBES-def round; [issue #656](https://github.com/Mithril-mine/libmdbx-devel/issues/656), comment 7326560101 item 5)."
+- key: fact:meta:pipeline-step-import
+  type: fact
+  date: 2026-12-16
+  importance: 0.6
+  summary: "pipeline-step-import-own-package: a script step that imports its own package runs from its directory and fails under a pipeline (empty PYTHONPATH, foreign cwd) - the module-lib step of scan_all.py died with ModuleNotFoundError before any scan. Found only by the end-to-end rehearsal of the catch-up tool (proc:meta:catch-up-scan), never by the in-tree test runs. Fix in [PR 945](https://github.com/Mithril-mine/libmdbx-devel/pull/945): the step makes its package importable (one sys.path.insert, the load_map.py pattern) and a subprocess test runs it the way the pipeline does (test_module_lib_step_imports_own_package_without_pythonpath, tests/test_scan_all.py). Lesson: a step is proven in its caller's environment, not in the author's shell."
 - key: fact:meta:prose-names-predicate
   type: fact
   date: 2026-12-08
@@ -517,6 +537,11 @@ records:
   date: 2026-12-08
   importance: 0.7
   summary: "The house `STATIC_ASSERT` expands to a statement valid only in C: a header that C++ translation units include carries no file-scope STATIC_ASSERT — commit c628b427 of [PR #675](https://github.com/Mithril-mine/libmdbx-devel/pull/675) broke the build this way; caught by the gate in minutes (comment 7409077420)."
+- key: fact:meta:sync-tap-chain
+  type: fact
+  date: 2026-12-16
+  importance: 0.7
+  summary: "sync-tap-writer-chain: the lemma `sync-tap-writer-chain` of docs/engineering/module-interfaces.md (`@anchor:sync-tap-writer-chain`), landed 2026-12-16 by https://github.com/Mithril-mine/libmdbx-devel/pull/950 for https://github.com/Mithril-mine/libmdbx-devel/issues/937. Under the writer lock - the caller holds it - `dxb_sync_locked()` (src/dxb.c) writes a fresh `meta_tap()` through an out-pointer and propagates it along the whole chain of the process's writing transactions: the basal one and its nested ones (the `parent`/`nested` fields of `MDBX_txn`, src/internals.h; the `wr.troika` slot), except the transaction whose `wr.troika` is the destination of the write. Call targets: `&env->basal_txn->wr.troika` (env_sync() in src/env.c, mdbx_env_set_geometry() in src/api-env.c), `&txn->wr.troika` (txn_basal_commit() in src/txn-basal.c, gc_alloc_ex() in src/gc-get.c, defrag_load_gc() in src/defrag.c), the local troika of the setup (dxb_setup() in src/dxb.c). The transport of the meta write is the lemma `meta-rw-alias` (libmdbx-invariants.md), the choice among the pages is `troika-tie-rule` (there). The comment at the write in src/dxb.c cites the lemma by name. No pinning test exists and none is possible: the defect of the issue was a compiler diagnostic (fact:build:gcc-stringop-overflow), not a runtime fault - the behavior is unchanged. Twins left alone on purpose: the direct whole-object stores of `meta_tap()` results (src/env.c, src/meta.c, src/txn-basal.c, src/api-env.c) are a different shape and warn nowhere."
 - key: fact:practice:clang-ast-dump
   type: fact
   date: 2026-09-25
@@ -586,7 +611,7 @@ records:
   type: fact
   date: 2026-12-08
   importance: 0.8
-  summary: "The arm64 runners of the libmdbx CI emulate arm64 on x86_64 hosts (the owner's word of 2026-12-07; the memory-model consequence noted by the owner on 2026-12-08): their memory model is effectively TSO, not the relaxed order of a real ARM64. Open question (escalated to the owner, [PR #906](https://github.com/Mithril-mine/libmdbx-devel/pull/906)): the CI log of job 151545457841 on `windows-11-vs2026-arm` names a native ARM64 image, contradicting the emulation statement - until resolved that leg is not evidence of either memory model. The arm64 runners of the registry tests/ci/config.json: macos-latest and xcode-27 on macOS, ubuntu-26.04-arm, windows-11-vs2026-arm - 40 cells, three of them in push-quick and one in win-gate; the third macOS label, macos-26-intel, is x86_64. Consequence: a defect of the weak memory order does not reproduce there, and a green arm64 cell is no evidence of the order; such a defect is fixed from its mechanism and the data from real hardware, and its test is still added - it runs on the arm64 cells (the build targets arm64, MDBX_ARCH_TSO resolves to 0) and is the net on a real arm64 host. Incident: https://github.com/Mithril-mine/libmdbx-devel/issues/710, the torn meta-page read - red on a real Apple M4 without the fix, closed on the data of the reporter, not on a CI run. Trap: a runner is an arm64 runner by the notes of the registry, not by the word arm in its label - xcode-27 carries none. Where stated in git: docs/engineering/testing-infra-v3.md section 1 (the bullet \"The memory order of the arm64 cells\"); tests/AGENTS.md section 7 and the first item of section 14. Proof: https://github.com/Mithril-mine/libmdbx-devel/pull/808 (merged 2026-12-08)."
+  summary: "The arm64 runners of the libmdbx CI emulate arm64 on x86_64 hosts (the owner's word of 2026-12-07; the memory-model consequence noted by the owner on 2026-12-08): their memory model is effectively TSO, not the relaxed order of a real ARM64. The arm64 runners of the registry tests/ci/config.json: macos-latest and xcode-27 on macOS, ubuntu-26.04-arm, windows-11-vs2026-arm - 40 cells, three of them in push-quick and one in win-gate; the third macOS label, macos-26-intel, is x86_64. Consequence: a defect of the weak memory order does not reproduce there, and a green arm64 cell is no evidence of the order; such a defect is fixed from its mechanism and the data from real hardware, and its test is still added - it runs on the arm64 cells (the build targets arm64, MDBX_ARCH_TSO resolves to 0) and is the net on a real arm64 host. Incident: https://github.com/Mithril-mine/libmdbx-devel/issues/710, the torn meta-page read - red on a real Apple M4 without the fix, closed on the data of the reporter, not on a CI run. Trap: a runner is an arm64 runner by the notes of the registry, not by the word arm in its label - xcode-27 carries none. Where stated in git: docs/engineering/testing-infra-v3.md section 1 (the bullet \"The memory order of the arm64 cells\"); tests/AGENTS.md section 7 and the first item of section 14. Proof: https://github.com/Mithril-mine/libmdbx-devel/pull/808 (merged 2026-12-08)."
 - key: fact:testing:oracle-independent
   type: fact
   date: 2026-12-09
@@ -662,6 +687,11 @@ records:
   date: 2026-12-06
   importance: 0.8
   summary: "The background round (AGENTS.md §15 \"The background round\", on master since 2026-12-06): self-improvement and the engineering documentation run as a bounded round that the owner launches between the issue work. Fixed order: drain the project knowledge that lives only in discussions, sessions and the store into git (comments, lemmas, records, then the knowledge export); retrospect on the deviations of the period by class; repair the stale references; document one slice of the known gaps of the mandatory-context documents; report in the round's draft PR. Additive and reversible: nothing is purged, code does not change, a rule or a check lands through a draft PR of its own. Execution of the steps: skills/profiles/documentation/SKILL.md. The first round starts from GitHub issues #717 (dead documentation references) and #718 (export filter, stale statements of the invariants, inaccuracies of the store skill)."
+- key: proc:meta:catch-up-scan
+  type: proc
+  date: 2026-12-16
+  importance: 0.6
+  summary: "catch-up-scan-rehearsal: how to prove the catch-up scan end-to-end before a merge (it runs the TARGET revision's scan_all.py, so the unmerged tree cannot be the target and a target without the module-lib step refuses at the load step). (1) Copy the live store with the MCP tool db_export into a scratch directory inside the session directory. (2) Throwaway shared clone: git clone --shared --no-checkout <repo> <scratch>/repo; point its origin at the GitHub HTTPS URL (gh resolves the repository from the remote); git update-ref refs/heads/master <PR head>. (3) From the PR worktree's module directory, under env -i PATH=/usr/bin:/bin HOME=<home>, run tools/catch_up_scan.py --db <copy> --repo <clone> in the background: about 13 minutes, about 8 GB peak; expect exit 0 and the recorded revision. (4) A second run exits with \"no scan needed\"; remove the clone. Four rehearsals of [PR 945](https://github.com/Mithril-mine/libmdbx-devel/pull/945) paid for themselves: the first found the import failure fact:meta:pipeline-step-import, the second the target-without-module-lib refusal."
 - key: proc:meta:comment-claims-traced
   type: proc
   date: 2026-12-08
@@ -866,6 +896,9 @@ links:
 - subject: fact:core:module-traps
   predicate: related-to
   object: decision:meta:schema-refactor-map
+- subject: fact:meta:sync-tap-chain
+  predicate: related-to
+  object: fact:build:gcc-stringop-overflow
 - subject: fact:practice:clang-ast-dump
   predicate: related-to
   object: fact:core:data-structures-pnl
@@ -875,6 +908,12 @@ links:
 - subject: fact:testing:fork-child-killed
   predicate: related
   object: fact:meta:asan-fork
+- subject: fact:meta:map-data-passport
+  predicate: related-to
+  object: proc:meta:catch-up-scan
+- subject: proc:meta:catch-up-scan
+  predicate: related-to
+  object: fact:meta:pipeline-step-import
 - subject: fact:testing:char-pointer-key
   predicate: related-to
   object: fact:testing:red-proof-final
