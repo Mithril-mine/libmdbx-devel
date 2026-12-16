@@ -97,6 +97,15 @@ def test_same_sha_matrix_pr_wins():
         ("push", "pull_request", "completed", "cancelled", orchestrate.NEUTRAL),
         ("push", "push", "in_progress", None, orchestrate.DEFER),
         ("pull_request", "pull_request", "in_progress", None, orchestrate.DEFER),
+        ("push", "push", "completed", "success", orchestrate.DEFER),
+        ("pull_request", "pull_request", "completed", "success", orchestrate.DEFER),
+        # A failed same-event twin produced no result: the re-run provides the
+        # gate (issue https://github.com/Mithril-mine/libmdbx-devel/issues/764);
+        # a timed-out or startup-failed twin goes the same way.
+        ("push", "push", "completed", "failure", orchestrate.NEUTRAL),
+        ("pull_request", "pull_request", "completed", "failure", orchestrate.NEUTRAL),
+        ("push", "push", "completed", "timed_out", orchestrate.NEUTRAL),
+        ("push", "push", "completed", "startup_failure", orchestrate.NEUTRAL),
     ]
     for this, tev, st, con, want in cases:
         twin = runinfo(701, sha, event=tev, status=st, conclusion=con)
@@ -262,6 +271,19 @@ def test_same_sha_duplicate_skips(monkeypatch, capsys):
     assert out["skip"] is True
     assert out["cancel_ids"] == []
     assert out["cells"] == ""
+
+
+def test_same_event_reruns_after_failed_twin(monkeypatch, capsys):
+    """ORCH-13/14: a failed same-event twin produced no result — the re-run
+    proceeds with the gate instead of skipping green on top of the red
+    (issue https://github.com/Mithril-mine/libmdbx-devel/issues/764)."""
+    head, _ = head_shas()
+    fake = FakeApi(head_runs=[staged_run(707, head, status="completed",
+                                         conclusion="failure")], tip=head)
+    out = run_main(monkeypatch, capsys, fake, "feature/x", head)
+    assert out["skip"] is False
+    assert fake.cancelled == []
+    assert out["cells"] == "cell-a\ncell-b"
 
 
 def test_pr_run_supersedes_alive_push_duplicate(monkeypatch, capsys):

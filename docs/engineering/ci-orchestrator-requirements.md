@@ -115,6 +115,7 @@ ORCH-13. For each listed run of the head branch with `head_sha == this head_sha`
 | push | pull_request | alive or success | skip (the PR gate is authoritative) |
 | push | pull_request | failure/other | proceed |
 | same event | — | alive or success | skip (conservative) |
+| same event | — | failure/other | proceed (a failed twin produced no result; ORCH-14) |
 | any | any | cancelled | neutral — proceed (a cancelled run produced no result) |
 
 ORCH-14. A cancelled same-SHA run must never cause a skip: it produced no result, and
