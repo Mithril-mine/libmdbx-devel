@@ -121,7 +121,9 @@ in a workflow matrix row: `runs-on`, toolchain env, cmake args, ctest args.
   - `schedule` → profile `full` on `master` HEAD (00:30 UTC daily).
 - `job validate-config` (always, before resolve): runs
   `tests/ci/validate-config.py check-structure` + `check-coverage`, enforcing
-  that the change-addressed gate covers every mandatory axis. It fails the run
+  that the change-addressed gate covers every mandatory axis (the gate is the
+  selector's `change_addressed_cells()` — one implementation, imported, not
+  rebuilt). It fails the run
   (blocking the PR/push) when the registry is inconsistent or an axis is missing,
   so the coverage stays correct **without manual bookkeeping**.
 - `job resolve`: reads the registry **from the requested ref** (checkout the ref, parse

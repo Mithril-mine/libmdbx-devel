@@ -138,7 +138,10 @@ even when a run happens to select a coverage cell.
   on disk, `build_only` cells carry no ctest.
 - `check-coverage` — the change-addressed gate covers every OS/toolchain/arch/build
   axis derived from cell ids (`parse_axes`); additions to the id scheme must be
-  mirrored there.
+  mirrored there. The gate is `change_addressed_cells()` of `tests/ci/select-cells.py`,
+  imported — not a union rebuilt a second time
+  ([#762](https://github.com/Mithril-mine/libmdbx-devel/issues/762)), so the proof
+  cannot silently cover a set the workflows do not run.
 - Both commands also run the selection-default consistency check: the
   change-selection default base is one constant per language — the selector
   defaults `--base` to its `DEFAULT_BASE` and the orchestrator falls back to

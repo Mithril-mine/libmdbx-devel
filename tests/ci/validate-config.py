@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # Infra v3 (D2): validate the CI cell registry (tests/ci/config.json) for
 # structural consistency and axis coverage of the change-addressed gate
-# (= union of push-quick + win-gate), and the change-selection default base
-# for spelling agreement.
+# (the selector's union(push-quick + win-gate), pinned by import), and the
+# change-selection default base for spelling agreement.
 #
 # Guarantees (auto-checks, no manual bookkeeping):
 #   * every id referenced by a profile/common_prefixes exists in cells;
 #   * cell ids are unique; required fields are present; runs-on is known;
 #   * the change-addressed gate covers every mandatory axis (OS, Windows
-#     toolchain family, arch, CRT mode, shared mode, build type);
+#     toolchain family, arch, CRT mode, shared mode, build type) — the gate
+#     is change_addressed_cells() of tests/ci/select-cells.py, the same
+#     implementation the workflows run;
 #   * every common_prefix exists in the repository tree;
 #   * the change-selection default base is one constant per language: the
 #     selector defaults --base to its DEFAULT_BASE and the orchestrator
@@ -89,17 +91,33 @@ def find_cell(cells, cid):
     return None
 
 
-def gated_cells(cfg):
-    """Union of the profiles that make up the change-addressed gate."""
-    prof = cfg.get("profiles", {})
-    ids = []
-    seen = set()
-    for name in ("push-quick", "win-gate"):
-        for cid in prof.get(name, []):
-            if cid not in seen:
-                seen.add(cid)
-                ids.append(cid)
-    return ids
+def gated_cells(cfg, errors):
+    """The cells of the change-addressed gate: change_addressed_cells() of
+    tests/ci/select-cells.py, the one implementation of the union the
+    workflows run — a second loop here would have drifted from the selector's
+    the day one of them changed, and nothing compared the two
+    (https://github.com/Mithril-mine/libmdbx-devel/issues/762). A broken
+    selector is an error entry and an unprovable gate, never a traceback."""
+    sc = _import_rel("tests/ci/select-cells.py", "select_cells_gate", errors)
+    if sc is None:
+        return None
+    gate_of = getattr(sc, "change_addressed_cells", None)
+    if gate_of is None:
+        errors.append("tests/ci/select-cells.py: change_addressed_cells() "
+                      "is not found (the gate is pinned through it)")
+        return None
+    try:
+        res = gate_of(cfg)
+    except Exception as e:  # noqa: BLE001 — the audit must not crash the audit
+        errors.append(f"tests/ci/select-cells.py: change_addressed_cells() "
+                      f"failed ({e})")
+        return None
+    if not isinstance(res, list):
+        errors.append(f"tests/ci/select-cells.py: change_addressed_cells() "
+                      f"returned {type(res).__name__} instead of a list of "
+                      "cell ids (the gate is pinned through it)")
+        return None
+    return res
 
 
 def check_structure(cfg, errors):
@@ -147,7 +165,9 @@ def check_structure(cfg, errors):
 
 def check_coverage(cfg, errors):
     """Mandatory axes that the change-addressed gate must cover."""
-    ids = gated_cells(cfg)
+    ids = gated_cells(cfg, errors)
+    if ids is None:
+        return
     by_id = {c["id"]: c for c in cfg["cells"]}
     present = []
     for cid in ids:

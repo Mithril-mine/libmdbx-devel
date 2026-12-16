@@ -75,7 +75,12 @@ def _union_cells(cfg, names):
 
 
 def change_addressed_cells(cfg):
-    """union(push-quick, win-gate), deduplicated, order-preserving."""
+    """union(push-quick, win-gate), deduplicated, order-preserving. The
+    validator's axis-coverage proof consumes this accessor too —
+    `gated_cells()` of tests/ci/validate-config.py imports it instead of
+    building the union a second time, so the gate proven by `check-coverage`
+    is the gate the workflows run
+    (https://github.com/Mithril-mine/libmdbx-devel/issues/762)."""
     return _union_cells(cfg, ("push-quick", "win-gate"))
 
 
