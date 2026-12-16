@@ -944,12 +944,14 @@ else()
         # phase digests (docs/engineering/cursor-mechanics.md §9)
         add_ut(mechanics-measure SOURCE ut/cursor/mechanics-measure.c++)
         set_tests_properties(mechanics-measure PROPERTIES LABELS "ut;ut.cursor")
-        # The in-test soft budget, 3/4 of the manifest TIMEOUT (tests/AGENTS.md,
-        # "Runtime budget and timeouts"): without it the guard is a dead letter -
-        # the run-cell default (CI_CTEST_TIMEOUT - 60) is far beyond this unit's
-        # hard TIMEOUT, and the ctest kill would leave the database files behind
-        # for hygiene-scan instead of the graceful matrix truncation.
-        set_property(TEST mechanics-measure APPEND PROPERTY ENVIRONMENT "GTEST_RUNTIME_LIMIT=22")
+        # The in-test soft budget (tests/AGENTS.md, "Runtime budget and
+        # timeouts"): without it the guard is a dead letter - the run-cell
+        # default (CI_CTEST_TIMEOUT - 60) is far beyond this unit's hard
+        # TIMEOUT, and the ctest kill would leave the database files behind
+        # for hygiene-scan instead of the graceful matrix truncation. The
+        # GTEST_RUNTIME_LIMIT shares of the heavy units, this one included,
+        # are derived from the scaled TIMEOUTs at one point, the loop after
+        # the mdbx_scale_dir_test_timeouts() call at the bottom of this file.
         add_gtest_unit(t_cursor-nav key-comparators SUITE ut_key_comparators LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav foliage-nav SUITE ut_foliage_nav LABELS "ut;ut.cursor")
         add_gtest_unit(t_cursor-nav foliage-dupfix SUITE ut_foliage_dupfix LABELS "ut;ut.cursor")
@@ -1168,3 +1170,38 @@ endif()
 # chains, the tools' golden-runners, the hygiene/probes - the ones that bypass
 # the add_gtest() resolution; see cmake/utils.cmake).
 mdbx_scale_dir_test_timeouts()
+
+# The in-test soft budgets of the heavy units (tests/AGENTS.md, "Test
+# timeouts", "Runtime budget and timeouts"): the RUNTIME_LIMIT guards run on a
+# share of the unit's own scaled ctest TIMEOUT (3/4), not on the shared cell
+# budget. Derived here - after mdbx_scale_dir_test_timeouts() - from the final
+# TIMEOUT property, so the platform/configuration and valgrind factors apply
+# exactly once and the soft budget follows the same growth as the hard timeout
+# it backs (at the reference scale the values are 450, 180, 1350, 67, 450 and
+# 22; issue https://github.com/Mithril-mine/libmdbx-devel/issues/730). APPEND
+# keeps the entries the registrations placed into ENVIRONMENT first (the ASAN
+# options, the timeout scale, the record owner, the probe knobs) - the chain
+# contract of add_gtest_unit(): a (re)definition of ENVIRONMENT must not
+# replace it. A guarded registration leaves its entry absent (get-cached-full
+# - only with the target built; the merged-binary units - absent on win32 with
+# a C++ standard below 17), and an absent entry has nothing to configure.
+# `rkl-full` is deliberately absent: its source (`tests/ut/details/details_rkl.c++`)
+# carries no runtime-limit guard. The stub path of add_gtest_unit() (GoogleTest
+# unavailable, or the requested standard below its minimum) registers an echo
+# entry with the unit's name and a TIMEOUT - the loop sets the limit on it too,
+# inertly: the echo command ignores the environment.
+foreach(mdbx_runtime_limit_name IN ITEMS cursor-closing doubtless-positioning
+                                         crunched-delete distance-scroll-distribute
+                                         get-cached-full mechanics-measure)
+  if(TEST ${mdbx_runtime_limit_name})
+    get_property(mdbx_runtime_limit_timeout TEST ${mdbx_runtime_limit_name}
+                 PROPERTY TIMEOUT)
+    if(NOT mdbx_runtime_limit_timeout)
+      message(FATAL_ERROR "tests/CMakeLists.txt: the heavy unit ${mdbx_runtime_limit_name}"
+                " has no ctest TIMEOUT - its GTEST_RUNTIME_LIMIT cannot be derived")
+    endif()
+    math(EXPR mdbx_runtime_limit_share "(3 * ${mdbx_runtime_limit_timeout}) / 4")
+    set_property(TEST ${mdbx_runtime_limit_name} APPEND PROPERTY
+      ENVIRONMENT "GTEST_RUNTIME_LIMIT=${mdbx_runtime_limit_share}")
+  endif()
+endforeach()
