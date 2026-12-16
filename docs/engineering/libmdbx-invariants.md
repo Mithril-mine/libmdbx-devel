@@ -110,6 +110,49 @@ page state machine, GC/читатели, курсорная машина) — в
 состояния и правило «одного сравнения» fastpath/slowpath — в комментарии
 перед `enum cursor_state` в `src/cursor.h` (зафиксировано `STATIC_ASSERT`).
 
+**`eof-soft-park-backward-miss-cancels`.** Любой ход назад из читаемого
+eof-soft парка `E` — `MDBX_PREV`, `MDBX_PREV_NODUP`, `MDBX_PREV_DUP`,
+`MDBX_PREV_MULTIPLE` — сначала снимает парк, при любом ответе. Успех
+сбрасывает те же биты сам (be_filled() на новом месте); промах (`MDBX_PREV`
+на левом крае, `MDBX_PREV_NODUP` на первом ключе таблицы, `MDBX_PREV_DUP` при
+внутреннем на первом значении ключа либо без наведённого внутреннего —
+plain-таблица включительно — с ответом `MDBX_NOTFOUND` сразу) оставляет
+курсор на той же записи читаемым, но без метки: состояние `R`,
+`mdbx_cursor_eof()` отвечает «данные доступны», а следующий `MDBX_NEXT`
+выдает следующий элемент, как и после того же промаха из чистой позиции.
+Отмена выполняется до попытки хода, поэтому «парка после хода назад» нет —
+это зеркальное дополнение правила о снятии `z_eof_hard` после ходов
+`NEXT`-семейства (З2/L-2 `docs/engineering/cursor-mechanics.md`). Метка `E`
+— байтовое состояние внешнего курсора, и возникает она не только из
+неустранённого хода вперёд (парк `cursor_sibling_right()`
+`z_eof_soft|z_eof_hard`, у которого `eof_hard_clear()` на наведённой внутри
+страницы позиции снимает `z_eof_hard`), но и напрямую от ноги eof в
+`cursor_bring()` на последней записи (`!tend2first`): `MDBX_LAST` на
+plain-узле и `put(APPEND)` с равным ключом
+(`@anchor:cursor-put-append-equal-update-inplace`) оставляют внешнему ровно
+`z_eof_soft` — гейт байтовый и накрывает все эти происхождения. Отказ без
+попытки хода метки не
+трогает: в ветке `MDBX_PREV_MULTIPLE` проверки `EINVAL` и `INCOMPATIBLE`
+стоят до гейта парка; её входной отказ `ENODATA` (пара не заполнена:
+hollow, за-конечные `Xb`/`Xv`, ненаведённый внутренний после вырожденного
+`NEXT_MULTIPLE` [#687](https://github.com/Mithril-mine/libmdbx-devel/issues/687),
+внутренний за хвостом удалённых мультизначений — `z_inner_tail_deleted` с
+`z_eof_hard`; отмена снимает только внешний байт, guard
+`inner_plain_positioned()` маркер хвоста сохраняет)
+стоит сразу после гейта — обратный ход из парка снимает его и при ответе
+этим отказом, а из состояний, которых гейт не касается, отказ отвечает без
+попытки хода и без мутации состояния; сбой же попытанного хода застает
+курсор уже после отмены, когда метки нет. Сайты — медленный путь
+`cursor_step()`
+(`@anchor:cursor-step-eof-soft-backward-miss`; в повороте внутреннего
+`@anchor:cursor-step-eof-soft-inner-turn` отмены нет) и ветка
+`MDBX_PREV_MULTIPLE` в `cursor_ops()`
+(`@anchor:cursor-get-prev-multiple-eof-soft-cancel`), помощник
+`eof_soft_park_cancel()` с гейтом `is_eof_soft_park()` и guard-ом
+`inner_plain_positioned()` в `src/cursor.h`; закреплено юнитом
+`missed-backward-keeps-eof-gh0967`
+(issue [#967](https://github.com/Mithril-mine/libmdbx-devel/issues/967)).
+
 **`cursor-seek-error-pair-consistent`.** Ошибочные выходы ноги N_DUP в
 `cursor_seek()` — отказ вложенного поиска значения либо `inner_first()`,
 происходящие после того, как `cursor_dupsort_setup()` уже настроил пару

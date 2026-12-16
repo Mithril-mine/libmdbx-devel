@@ -78,6 +78,11 @@
   helper of a test that starts a thread of its own: joins it on every exit
   path, and joins on request (`release_and_join()`) when the test reads the
   threads' final state before leaving the scope.
+- [`tests/support/cursor-probe.h++`](support/cursor-probe.h++) — the shared
+  helpers of the issue units that drive a cursor through the readable
+  end-of-data park (the state `E` of `docs/engineering/cursor-mechanics.md`):
+  the `cursor_probe` namespace with the MDBX_val/string bridges, a checked
+  put, the local-env opener and the park's premises helper.
 - [`tests/test-timeouts.cmake`](test-timeouts.cmake) — the per-test CTest
   `TIMEOUT` registry (see the "Test timeouts" section below).
 - `tests/ut/tools/cleanup-tool.c++` — the `t_cleanup-tool` binary:

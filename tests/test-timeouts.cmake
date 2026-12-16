@@ -174,6 +174,7 @@ set(MDBX_TEST_TIMEOUTS
   "meta-alias-exclusive-commit-gh0380=30"
   "meta-undo-fault-injection-gh0882=90"
   "meta-validate-corpus=30"
+  "missed-backward-keeps-eof-gh0967=30"
   "multi-page-nav=30"
   "multivalue-nav=30"
   "nested-begin-geo-undo-gh0448=60"

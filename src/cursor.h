@@ -232,6 +232,28 @@ MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline uint8_t couple_state_
   return cursor_state_byte(&couple->outer) | cursor_state_byte(&couple->inner.cursor);
 }
 
+/* Точный гейт eof-soft парка (`E`): у внешнего курсора из краевых битов
+ * установлен только z_eof_soft, то есть пара наведена и читаема. Единая точка
+ * истины для мест отмены парка: cursor_step() и ветка MDBX_PREV_MULTIPLE
+ * в cursor_ops(). Сравнение ведётся по усечённому байту состояния — той же
+ * ширины, что и захват `state` в cursor_step(): в int16_t маска из-за
+ * z_hollow (-128) захватывала бы и биты 8-15, к байту состояния не
+ * относящиеся. Захват `state` в cursor_step() остается до отмены и не
+ * меняется: медленные ноги поворота ниже классифицируют то состояние, из
+ * которого ход начинался, — гейт лишь выравнивается с ним по ширине. */
+MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline bool is_eof_soft_park(const MDBX_cursor *mc) {
+  return ((uint8_t)mc->flags & (uint8_t)(z_after_delete | z_hollow | z_eof_hard | z_eof_soft)) == (uint8_t)z_eof_soft;
+}
+
+/* Внутренний курсор стоит на обычной наведённой позиции внутри своей страницы:
+ * не несёт маркер хвоста удалённых мультизначений (его снятие сломало бы
+ * легальный no-op повторного удаления) и не стоит за хвостом. Единый guard
+ * eof_hard_clear() и eof_soft_park_cancel() — одна точка истины вместо
+ * дословного дубля условия. */
+MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline bool inner_plain_positioned(const MDBX_cursor *mi) {
+  return !(mi->flags & z_inner_tail_deleted) && is_pointed(mi) && mi->ki[mi->top] < page_numkeys(mi->pg[mi->top]);
+}
+
 /* Даунгрейд внутреннего состояния перемещения у пары курсоров: снимает
  * z_eof_hard, когда курсор стоит на элементе; z_eof_soft сохраняется — он
  * документирует «логически в конце, но читаемо в текущей позиции». Вызывать
@@ -265,7 +287,7 @@ MDBX_MAYBE_UNUSED static inline void eof_hard_clear(MDBX_cursor *mc) {
     mc->flags &= ~z_eof_hard;
     MDBX_cursor *const mi = &container_of(mc, cursor_couple_t, outer)->inner.cursor;
     cASSERT0(mc, is_inner(mi));
-    if (!(mi->flags & z_inner_tail_deleted) && is_pointed(mi) && mi->ki[mi->top] < page_numkeys(mi->pg[mi->top]))
+    if (inner_plain_positioned(mi))
       mi->flags &= ~z_eof_hard;
   }
 }
@@ -338,6 +360,48 @@ MDBX_MAYBE_UNUSED static inline void be_filled(MDBX_cursor *mc) {
   mc->flags &= z_clear_mask;
   cASSERT0(mc, is_filled(mc));
   cASSERT0(mc, inner == is_inner(mc));
+}
+
+/* Отмена читаемого eof-soft парка (`E`): курсор остается на той же записи, где
+ * стоял, читаемым, но без метки конца данных - состояние `R`. Вызывается до
+ * попытки любого хода назад из парка (cursor_step(), в том числе PREV_DUP без
+ * попытки хода) и перед шагом внутреннего курсора в ветке MDBX_PREV_MULTIPLE
+ * в cursor_ops() - каким бы ни был ожидаемый ответ: при успехе be_filled()
+ * на новом месте и так сбросил бы те же биты, при промахе обещание
+ * mdbx_cursor_eof() ("a data is available") должно восстановиться - уцелевший
+ * z_eof_soft иначе отправлял бы следующий NEXT в ранний возврат конца данных,
+ * хотя следующий элемент существует (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/967). Строка `E` таблицы
+ * операций и правило «любой ход назад из парка снимает его при любом ответе» -
+ * docs/engineering/cursor-mechanics.md, лемма eof-soft-park-backward-miss-cancels
+ * docs/engineering/libmdbx-invariants.md. Контур зеркалит eof_hard_clear():
+ * внутренний курсор не трогается вне обычной наведённой позиции
+ * (inner_plain_positioned()) и не трогается вовсе, когда его нет:
+ * has_inner(mc) отсекает курсоры без subcur - у такой пары inner не
+ * слинкован (couple_init() линкует его только при наличии вложенного
+ * дерева), а у служебного стекового клона такой пары (например, end-клон
+ * с null-аргументом mdbx_cursor_delete_range()) inner-часть вовсе
+ * неинициализирована, касание её - UB (ассерт в проверочной сборке,
+ * дикий доступ в release). be_filled(внешний) безопасен
+ * без guard-а: в `E` внешний наведён и внутри страницы при любом
+ * происхождении байта, а Xb/Xv/D отсечены точным сравнением
+ * is_eof_soft_park(). Происхождения байта `E` —
+ * не только даунгрейд с guard-ом после промаха вперёд (парк
+ * cursor_sibling_right() `z_eof_soft|z_eof_hard`, у которого
+ * eof_hard_clear() снимает `z_eof_hard`): тот же байт напрямую оставляет
+ * нога eof в cursor_bring() на последней записи (`!tend2first`) —
+ * `MDBX_LAST` на plain-узле и put(APPEND) с равным ключом через
+ * outer_last() (@anchor:cursor-put-append-equal-update-inplace). Гейт
+ * байтовый, поэтому отменяет парк у всех этих происхождений. */
+MDBX_MAYBE_UNUSED static inline void eof_soft_park_cancel(MDBX_cursor *mc) {
+  cASSERT0(mc, !is_inner(mc));
+  be_filled(mc);
+  if (has_inner(mc)) {
+    MDBX_cursor *const mi = &container_of(mc, cursor_couple_t, outer)->inner.cursor;
+    cASSERT0(mc, is_inner(mi));
+    if (inner_plain_positioned(mi))
+      be_filled(mi);
+  }
 }
 
 MDBX_MAYBE_UNUSED static inline bool is_related_include(const MDBX_cursor *base, const MDBX_cursor *scan) {

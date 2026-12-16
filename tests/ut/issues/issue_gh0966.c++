@@ -15,6 +15,10 @@
 #include <string>
 #include <vector>
 
+#include "../../support/cursor-probe.h++"
+
+using namespace cursor_probe;
+
 // Regression test for https://github.com/Mithril-mine/libmdbx-devel/issues/966 "cursor: after a NEXT miss,
 // MDBX_PREV skips to the previous key instead of the current key's previous value".
 //
@@ -52,37 +56,6 @@ const char *const kDbPlain = "issue0966-plain.mdbx";
 const char *const kDbSingle = "issue0966-single.mdbx";
 const char *const kDbEdge = "issue0966-left-edge.mdbx";
 
-MDBX_val val_of(const char *text) { return MDBX_val{const_cast<char *>(text), strlen(text)}; }
-MDBX_val val_of(const std::string &s) { return MDBX_val{const_cast<char *>(s.data()), s.size()}; }
-/* An MDBX_val borrows its buffer: an rvalue std::string would dangle by the following call. */
-MDBX_val val_of(const std::string &&) = delete;
-
-std::string text_of(const MDBX_val &v) { return std::string((const char *)v.iov_base, v.iov_len); }
-
-/* The caller owns the key and value buffers for the whole call: named strings, not temporaries. */
-void must_put(MDBX_txn *txn, MDBX_dbi dbi, const std::string &k, const std::string &v) {
-  MDBX_val key = val_of(k), data = val_of(v);
-  ASSERT_EQ(mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT), MDBX_SUCCESS);
-}
-
-/* Positions the cursor exactly on the pair, then makes the forward miss and checks the park's premises:
- * the miss answers MDBX_NOTFOUND with mdbx_cursor_eof() true and the parked position kept readable on the
- * same pair - the state the contract speaks about. */
-void park_by_miss(MDBX_cursor *mc, const std::string &key, const std::string &value, MDBX_cursor_op miss_op) {
-  MDBX_val k = val_of(key), d = val_of(value);
-  ASSERT_EQ(mdbx_cursor_get(mc, &k, &d, MDBX_GET_BOTH), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_cursor_get(mc, &k, &d, MDBX_GET_CURRENT), MDBX_SUCCESS);
-  EXPECT_EQ(text_of(k), key);
-  EXPECT_EQ(text_of(d), value);
-  ASSERT_EQ(mdbx_cursor_get(mc, &k, &d, miss_op), MDBX_NOTFOUND) << "the forward step misses past the end";
-  EXPECT_TRUE(mdbx_cursor_eof(mc)) << "the cursor is logically at the end of data";
-  k.iov_len = d.iov_len = 0;
-  ASSERT_EQ(mdbx_cursor_get(mc, &k, &d, MDBX_GET_CURRENT), MDBX_SUCCESS)
-      << "the eof-soft park keeps the position readable";
-  EXPECT_EQ(text_of(k), key);
-  EXPECT_EQ(text_of(d), value);
-}
-
 /* From the park PREV answers the previous value of the same key, and the steps continue the round trip
  * through it - the contract of the issue. */
 void expect_prev_and_roundtrip(MDBX_cursor *mc, const std::string &key, const std::string &prev_value,
@@ -118,11 +91,6 @@ std::string wide_value_no(size_t i, size_t bytes) {
   std::string value(head);
   value.append(bytes - value.size(), 'x');
   return value;
-}
-
-mdbx::env_managed open_env(const char *name) {
-  return mdbx::env_managed(name, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
-                           mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
 }
 
 /* The issue's repro: GET_BOTH on (k2, "zzz"), the NEXT miss, then PREV must answer (k2, "b2"). */
