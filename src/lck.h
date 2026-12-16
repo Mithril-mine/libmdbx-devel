@@ -222,6 +222,49 @@ MDBX_INTERNAL bool lck_classic_locks(void);
 /// \return MDBX_SUCCESS where the choice exists (the delay armed), or
 ///   MDBX_ENOSYS on the legs without the choice (no OFD locks, Windows).
 MDBX_MAYBE_UNUSED MDBX_INTERNAL int lck_tst_choice_delay(unsigned ms);
+
+/// \brief Arms the tests' hold of the next lck_op() entry (src/lck-posix.c,
+///   the OFD builds alone): the entrant that finds the arm consumes it,
+///   reports itself by the hit word and spins until the release, holding the
+///   window between the caller's capture of the op-code and lck_op()'s
+///   decisions - the regression unit (first-open-choice-race-gh0891) lands
+///   its forced downgrade inside it. Precondition: the hold is honored by an
+///   entry whose lck_op() call happens-after this arming - the consult's
+///   relaxed load may miss an arm raised concurrently with an entry already
+///   in flight, so the test starts its victim only after arming (the unit
+///   does). Dev-only: the only caller is the
+///   testing API (tests/api.{h,c}), itself cut from the amalgamated sources.
+/// \return MDBX_SUCCESS where the choice exists (the hold armed), or
+///   MDBX_ENOSYS on the legs without the choice (no OFD locks, Windows).
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int lck_tst_lck_op_hold_arm(void);
+
+/// \brief Reports the hold of lck_op() above: whether the entrant armed by
+///   lck_tst_lck_op_hold_arm() has reached it already. Dev-only: the only
+///   caller is the testing API (tests/api.{h,c}).
+/// \return MDBX_RESULT_TRUE once the held entrant reported itself,
+///   MDBX_RESULT_FALSE until then, or MDBX_ENOSYS on the legs without the
+///   choice (no OFD locks, Windows).
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int lck_tst_lck_op_hold_hit(void);
+
+/// \brief Releases the hold of lck_op() armed by lck_tst_lck_op_hold_arm():
+///   the held entrant resumes its call. Dev-only: the only caller is the
+///   testing API (tests/api.{h,c}).
+/// \return MDBX_SUCCESS where the choice exists, or MDBX_ENOSYS on the legs
+///   without the choice (no OFD locks, Windows).
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int lck_tst_lck_op_hold_release(void);
+
+/// \brief Performs the tests' forced OFD-to-classic downgrade of the one-shot
+///   word (src/lck-posix.c, the OFD builds alone): the same CAS as the real
+///   downgrade of lck_op(), so the regression unit lands a real-shaped
+///   kind-flip inside the held probe's window. Dev-only: the only caller is
+///   the testing API (tests/api.{h,c}), itself cut from the amalgamated
+///   sources.
+/// \return MDBX_SUCCESS if the classic triple was published,
+///   MDBX_NOTFOUND if the word was not the OFD triple and nothing was done
+///   (the process runs the classic leg already, or the choice has not been
+///   made yet - the word is still zero), or MDBX_ENOSYS on the legs without
+///   the choice (no OFD locks, Windows).
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int lck_tst_fcntl_ops_downgrade(void);
 /*< dist-cutoff-end */
 
 /// \brief Whether an environment of this process is open on the lck-file whose

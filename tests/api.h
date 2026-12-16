@@ -598,6 +598,54 @@ LIBMDBX_API int mdbx_tst_lck_inject_wait_err(const MDBX_env *env, int err, unsig
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_lck_choice_delay(unsigned ms);
 
+/** \brief Arms the hold of the next lck_op() entry (src/lck-posix.c, the
+ * OFD-locks builds alone): the entrant that finds the arm consumes it,
+ * reports itself and spins until \ref mdbx_tst_lck_op_hold_release(),
+ * holding the window between the caller's capture of the fcntl op-code and
+ * lck_op()'s decisions - so the regression unit
+ * (first-open-choice-race-gh0891) lands \ref mdbx_tst_lck_fcntl_ops_downgrade()
+ * inside a liveness probe deterministically. Arming resets the hit word.
+ * The hold is honored by an entrant whose lck_op() call happens-after this
+ * arming (the consult's relaxed load may miss an arm raised concurrently
+ * with an entry already in flight): start the victim after arming, as the
+ * unit does.
+ * \return MDBX_SUCCESS, or MDBX_ENOSYS in a build without the op-codes'
+ *   choice (no OFD locks, Windows).
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_lck_op_hold_arm(void);
+
+/** \brief Reports whether the entrant armed by \ref mdbx_tst_lck_op_hold_arm()
+ * has reached the hold inside lck_op() already. The test polls it with a
+ * deadline of its own - the held entrant waits for the release, not for the
+ * poll.
+ * \return MDBX_RESULT_TRUE once the held entrant reported itself,
+ *   MDBX_RESULT_FALSE until then, or MDBX_ENOSYS in a build without the
+ *   op-codes' choice (no OFD locks, Windows).
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_lck_op_hold_hit(void);
+
+/** \brief Releases the hold armed by \ref mdbx_tst_lck_op_hold_arm(): the
+ * held entrant resumes its lck_op() call. Releasing with no hold pending is
+ * harmless.
+ * \return MDBX_SUCCESS, or MDBX_ENOSYS in a build without the op-codes'
+ *   choice (no OFD locks, Windows).
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_lck_op_hold_release(void);
+
+/** \brief Performs the forced OFD-to-classic downgrade of the one-shot word
+ * (src/lck-posix.c): the same CAS of the whole word as the engine's real
+ * downgrade (lck_op()'s ENOSYS/EINVAL fallback), so the regression unit's
+ * held probe races a real-shaped kind-flip between its capture of the
+ * op-code and the call's decision.
+ * \return MDBX_SUCCESS if the classic triple was published,
+ *   MDBX_NOTFOUND if the word was not the OFD triple and nothing was
+ *   done - the process runs the classic leg already, or the choice has not
+ *   been made yet (the word is still zero) and there was no OFD choice to
+ *   flip - or MDBX_ENOSYS in a build without the op-codes' choice (no OFD
+ *   locks, Windows).
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_lck_fcntl_ops_downgrade(void);
+
 /** \brief Runs the FUTEX flavor's heal of the crash leftovers - the one an
  * open of the process performs (src/lck-futex.c) - with the first waiter of
  * another process played inside it: between the heal's read of the lock
