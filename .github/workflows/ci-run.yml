@@ -95,12 +95,28 @@ jobs:
         shell: bash
         env:
           CELL_ID: ${{ inputs.cell }}
+          # The ref this checkout holds (inputs.ref for a dispatch, github.sha
+          # otherwise): the unknown-cell refusal names it, because the cell
+          # matrix was resolved by the caller from ITS checkout - the default
+          # branch's registry for repository_dispatch - not from this ref's
+          # (https://github.com/Mithril-mine/libmdbx-devel/issues/933).
+          CELL_REF: ${{ inputs.ref || github.sha }}
         run: |
           set -euo pipefail
           python3 - <<'EOF'
-          import json, os
+          import json, os, sys
           cfg = json.load(open("tests/ci/config.json", encoding="utf-8"))
-          cell = next(x for x in cfg["cells"] if x["id"] == os.environ["CELL_ID"])
+          cell = next((x for x in cfg["cells"] if x["id"] == os.environ["CELL_ID"]), None)
+          if cell is None:
+              # A loud, named refusal instead of a StopIteration traceback:
+              # the same exit-2 convention as run-cell.py's unknown-cell path.
+              print("error: unknown cell id '%s' in tests/ci/config.json of ref %s "
+                    "(the cell matrix was resolved from the caller's checkout: "
+                    "the default branch's registry for repository_dispatch, so "
+                    "a ref whose registry dropped or renamed the id cannot run it)"
+                    % (os.environ["CELL_ID"], os.environ.get("CELL_REF", "")),
+                    file=sys.stderr)
+              sys.exit(2)
           emu = cell.get("emulator") or {}
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write("emulator=%s\n" % ("true" if emu else "false"))
