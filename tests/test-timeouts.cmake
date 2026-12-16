@@ -249,6 +249,7 @@ set(MDBX_TEST_TIMEOUTS
   "tables-and-chk=30"
   "templates-compile-gh0100=30"
   "test-env-selftest=30"
+  "tool-runner-win32-failures-gh0970=30"
   "transcoders-matrix=30"
   "transforms=30"
   "tree-height-bounds-gh0063=30"

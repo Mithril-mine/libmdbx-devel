@@ -311,6 +311,15 @@ if(WIN32)
   # test: no probe-bus dependency, so the regular Windows CI cells run it.
   add_ut(shrink-throttle-scope-gh0217 SOURCE "issue_gh0217.c++" LABELS "ut;ut.issues")
   add_ut(env-delete-unused-gh0336 SOURCE "issue_gh0336.c++" LABELS "ut;ut.issues")
+  # issue https://github.com/Mithril-mine/libmdbx-devel/issues/970: the Win32 leg of tool_runner::run() must answer
+  # a refused capture open (CreateFileA's INVALID_HANDLE_VALUE) before the spawn and check GetExitCodeProcess();
+  # the unit drives the refused stdout_file/stderr_file/stdin_file opens and the capture control. The child is the
+  # scenario driver (mdbx_test), reached through MDBX_TEST_EXE like actor-prng-seed-gh0658.
+  add_ut(tool-runner-win32-failures-gh0970 SOURCE "issue_gh0970.c++" LABELS "ut;ut.issues")
+  # APPEND, never a replacement: the ENVIRONMENT chain of the registration
+  # (the ASAN options, the scale, MDBX_TST_UNIT_NAME) must survive
+  set_property(TEST tool-runner-win32-failures-gh0970 APPEND PROPERTY
+      ENVIRONMENT "MDBX_TEST_EXE=$<TARGET_FILE:mdbx_test>")
 else()
   # t_issues-posix-env: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
   add_gtest_merged(t_issues-posix-env SOURCES
