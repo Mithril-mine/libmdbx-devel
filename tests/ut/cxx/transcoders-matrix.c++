@@ -14,7 +14,9 @@
 
 #include "../../support/env-guard.h++"
 #include "mdbx.h++"
+#include <cstdint>
 #include <gtest/gtest.h>
+#include <stdexcept>
 
 #include "../test-env.h++"
 
@@ -83,6 +85,30 @@ TEST(ut_transcoders_matrix, envisage_result_length_64bit_safe) {
   const uint64_t b58_exact = ((uint64_t(huge.length()) * 11 + 7) / 8) * 2;
   EXPECT_EQ(b58_wrapped.envisage_result_length(), clamped(b58_exact));
   EXPECT_GE(b58_wrapped.envisage_result_length(), mdbx::to_base58(huge).envisage_result_length());
+
+  /* Base64: the wrapping addition is the only overflowing step here, and
+   * wrap_width = 1 doubles the plain estimate of a ~2 Gb source past the
+   * 32-bit size_t range
+   * (https://github.com/Mithril-mine/libmdbx-devel/issues/551): silently
+   * wrapped, it would make the estimate SMALLER than the plain one. The
+   * oracle values are literals, not the implementation's expressions, each
+   * derived from slice::max_length = MDBX_MAXDATASIZE = 2 147 418 112. */
+  /* plain: (2 147 418 112 + 2) / 3 * 4 = 2 863 224 152 */
+  EXPECT_EQ(mdbx::to_base64(huge).envisage_result_length(), size_t(2863224152));
+
+  const mdbx::to_base64 b64_wrapped(huge, /*wrap_width=*/1);
+  /* doubled: 2 * 2 863 224 152 = 5 726 448 304 > UINT32_MAX, i.e. SIZE_MAX
+   * (saturation) on the 32-bit leg, the literal itself on the 64-bit one */
+  EXPECT_EQ(b64_wrapped.envisage_result_length(), clamped(uint64_t(5726448304)));
+  EXPECT_GE(b64_wrapped.envisage_result_length(), mdbx::to_base64(huge).envisage_result_length());
+
+  /* clean on both widths post-fix: SIZE_MAX (32 bits) and 5 726 448 304 (64) exceed MDBX_MAXDATASIZE */
+  EXPECT_THROW(mdbx::to_base64(huge, 1).as_buffer(), std::length_error);
+
+  /* the Base64 decoder has no wrap_width and its estimate exceeds the
+   * source by no more than 3 bytes, so it must stay exact on any platform:
+   * (2 147 418 112 + 3) / 4 * 3 = 1 610 563 584 */
+  EXPECT_EQ(mdbx::from_base64(huge).envisage_result_length(), size_t(1610563584));
 }
 
 TEST(ut_transcoders_matrix, string_and_vector_modalities) {
