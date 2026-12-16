@@ -1890,9 +1890,11 @@ typedef enum MDBX_cursor_op {
   /** Position at last data item of previous key */
   MDBX_PREV_NODUP,
 
-  /** Position at specified key. On success the `key`/`data` arguments
-   * receive the found pair; \ref MDBX_NOTFOUND is returned when the key
-   * is absent. */
+  /** Position at specified key. On success the `data` argument receives
+   * the found data item unless `data` is NULL, while the `key` argument
+   * is left unchanged as the caller passed it (the options that leave
+   * it so are listed by \ref mdbx_cursor_get()); \ref MDBX_NOTFOUND is
+   * returned when the key is absent. */
   MDBX_SET,
 
   /** Position at specified key, return both key and data.
@@ -6648,10 +6650,12 @@ LIBMDBX_API int mdbx_cursor_compare(const MDBX_cursor *left, const MDBX_cursor *
  * \ingroup c_crud
  *
  * This function retrieves key/data pairs from the table. The address and
- * length of the key are returned in the object to which key refers (except
- * for the case of the \ref MDBX_SET option, in which the key object is
- * unchanged), and the address and length of the data are returned in the object
- * to which data refers.
+ * length of the key are returned in the object to which key refers, except
+ * for the \ref MDBX_SET, \ref MDBX_GET_BOTH, \ref MDBX_GET_BOTH_RANGE and
+ * \ref MDBX_PREV_MULTIPLE options, in which the key object is left unchanged
+ * as the caller passed it (for the other options the returned key points
+ * into the database). The address and length of the data are returned
+ * in the object to which data refers.
  * \see mdbx_get()
  *
  * \note The memory pointed to by the returned values is owned by the
