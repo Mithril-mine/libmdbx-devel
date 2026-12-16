@@ -314,7 +314,9 @@ aliasing mistakes that compile quietly on the other platform.
 - **Module interfaces**: a function used across modules is declared in
   `src/proto.h` or its module header — in the alloy build an undeclared one
   turns `static` and is lost. A function moved between modules is checked in
-  both build modes, alloy and `-DMDBX_ALLOY_BUILD=OFF`. The C core never
+  both build modes, alloy and `-DMDBX_ALLOY_BUILD=OFF`; a `static` definition
+  behind an `MDBX_INTERNAL` declaration is rejected by
+  `tests/ci/check-internal-static.py`. The C core never
   depends on `mdbx.h++` or `mdbx++/`.
 - **The class of a fix**: a fix repairs every path on which the same cause
   acts — the class is defined by the broken invariant, not by the incident —
@@ -573,6 +575,7 @@ ctest --test-dir $B -L hygiene                                                # 
 ```sh
 tests/ci/check-clang-format.sh                       # tracked C/C++ vs .clang-format (`make reformat` applies it)
 tests/ci/check-testing-api.py                        # testing-API pins, the sanctioned src/ inclusions and the unit-name export check
+tests/ci/check-internal-static.py                    # no static definition behind an MDBX_INTERNAL declaration (src/**)
 python3 skynet/MCP-shared-graph-memory/tools/scan_anchors.py --check . --no-out   # anchor tags and references (§8.7)
 python3 tests/ci/validate-config.py check-structure  # CI cell registry; then with check-coverage
 make test-doxygen                                    # strict audit of the public-header Doxygen comments (doxygen >= 1.18)
