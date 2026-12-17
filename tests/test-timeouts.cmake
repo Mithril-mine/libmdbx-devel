@@ -24,6 +24,7 @@
 # given configuration carries entries it does not register - that is
 # expected, the gate above only fails on a MISSING entry.
 set(MDBX_TEST_TIMEOUTS
+  "absent-open-anomaly-gh0987=30"
   "absent-snapshot-table-codes-gh0630=30"
   "actor-prng-seed-gh0658=30"
   "alias-orphan-reservations=30"

@@ -27,6 +27,7 @@ add_gtest_merged(t_issues-txn SOURCES
         "issue_gh0444.c++"
         "issue_gh0630.c++"
         "issue_gh0696.c++"
+        "issue_gh0987.c++"
         "issue_gh0995.c++")
 add_gtest_unit(t_issues-txn nested-spill-abort-gh0010 SUITE nested_spill_abort_gh0010 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn txn-lifecycle-stress-gh0011 SUITE txn_lifecycle_stress_gh0011 LABELS "ut;ut.issues")
@@ -275,6 +276,7 @@ add_gtest_unit(t_issues-cursor-tree prev-after-next-miss-gh0966 SUITE prev_after
 add_gtest_unit(t_issues-cursor-tree missed-backward-keeps-eof-gh0967 SUITE missed_backward_keeps_eof_gh0967 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree dropped-table-cursor-baddbi-gh0976 SUITE dropped_table_cursor_baddbi_gh0976 LABELS "ut;ut.issues")
 
+add_gtest_unit(t_issues-txn absent-open-anomaly-gh0987 SUITE absent_open_anomaly_gh0987 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn open-by-name-not-stale-gh0995 SUITE open_by_name_not_stale_gh0995 LABELS "ut;ut.issues")
 
 # load-nul-byte-silent-truncation/load-purge-multitable-trailing-main of https://github.com/Mithril-mine/libmdbx-devel/issues/485 need the dump/load tool binaries (the gh0070 pattern).
