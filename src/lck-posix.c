@@ -615,6 +615,19 @@ __cold int lck_seize(MDBX_env *env) {
       eASSERT0(env, MDBX_IS_ERROR(rc));
       return osal_is_sharing_violation_error(rc) ? MDBX_BUSY : rc;
     }
+    /* The uniqueness resolution of lck_seize(), probed at each of the three
+     * decision exits under the same tag: the value is pid·3 + the decision
+     * (0 = exclusive via the lck - the decision that lets lck_init_flavor()
+     * pthread_mutex_init() the shared mutexes, 1 = shared/cooperative,
+     * 2 = exclusive without-lck, no shared mutexes involved). The encoding
+     * fits both word widths: a Linux pid is at most 2^22, so pid·3 + 2 stays
+     * under 2^31 even on the 32-bit legs. An exclusive resolution while
+     * other processes hold these very mutexes is the uniqueness-window shape
+     * of issue https://github.com/Mithril-mine/libmdbx-devel/issues/562 - it
+     * correlates with the ipclock_mutex_init fire of the same pid. Outside
+     * MDBX_PROBES MPROBE_WATCH_IF is a full no-op: the value is not
+     * evaluated and the dist cost is zero (the function is __cold anyway). */
+    MPROBE_WATCH_IF(true, ipclock_seize_uniqueness, (intptr_t)env->pid * 3 + 2);
     return MDBX_RESULT_TRUE /* Done: return with exclusive locking. */;
   }
 
@@ -641,8 +654,12 @@ retry:
 
   continue_dxb_exclusive:
     rc = lck_setlk_with3retries(env->lazy_fd, (env->flags & MDBX_RDONLY) ? F_RDLCK : F_WRLCK, 0, OFF_T_MAX);
-    if (rc == MDBX_SUCCESS)
+    if (rc == MDBX_SUCCESS) {
+      /* Decision 0 of ipclock_seize_uniqueness: exclusive via the lck, the
+       * mutex-init-driving resolution (the encoding above). */
+      MPROBE_WATCH_IF(true, ipclock_seize_uniqueness, (intptr_t)env->pid * 3 + 0);
       return MDBX_RESULT_TRUE /* Done: return with exclusive locking. */;
+    }
 
     int err = check_fstat(env);
     if (MDBX_IS_ERROR(err))
@@ -719,6 +736,9 @@ retry:
   }
 
   /* Done: return with shared locking. */
+  /* Decision 1 of ipclock_seize_uniqueness: shared/cooperative (the encoding
+   * above). */
+  MPROBE_WATCH_IF(true, ipclock_seize_uniqueness, (intptr_t)env->pid * 3 + 1);
   /* @anchor: lck-seize-shared-return-false */
   return MDBX_RESULT_FALSE;
 }
@@ -1240,6 +1260,13 @@ __cold int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, int glob
   if (rc && rc != ENOTSUP)
     goto bailout;
 
+  /* The (re-)initialization of the shared mutexes: the direct marker of the
+   * fork-reinit hypothesis of issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/562 - a fire of this
+   * site while other processes hold these very mutexes destroys the held
+   * write-critical-section. The value is the initializing process' pid; it
+   * is fresh here, for env_open() takes env->pid before the lck setup. */
+  MPROBE_WATCH(ipclock_mutex_init, (intptr_t)env->pid);
   rc = pthread_mutex_init(&env->lck_mmap.lck->rdt_lock, &ma);
   if (rc)
     goto bailout;
@@ -1327,6 +1354,13 @@ __cold int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const int err
 #error "FIXME"
 #endif /* MDBX_LOCKING */
 
+  /* The failure without a dead-owner recovery: the POSIX-2001 arm (and the
+   * other non-recovering flavors) lands here with the raw errno, the
+   * environment is flagged hosed below. The captured err is the call-time
+   * evidence of the failure
+   * (https://github.com/Mithril-mine/libmdbx-devel/issues/562); the
+   * recovered EOWNERDEAD paths return above and do not reach this probe. */
+  MPROBE_WATCH(ipclock_failed, err);
   ERROR("mutex (un)lock failed, %s", mdbx_strerror(err));
   if (rc != EDEADLK)
     env->flags |= ENV_FATAL_ERROR;
@@ -1357,9 +1391,27 @@ int osal_check_tid4bionic(void) {
 int osal_ipclock_lock(MDBX_env *env, osal_ipclock_t *ipc, const bool dont_wait) {
 #if MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
   int rc = osal_check_tid4bionic();
+  /* The call-time evidence of the write-lock contention
+   * (https://github.com/Mithril-mine/libmdbx-devel/issues/562): a blocking
+   * capture enters with the pid the env recorded (even value = wrt_lock,
+   * odd = rdt_lock) and reports its wait once the capture returns; an entry
+   * without the matching waittime/result growth is a capture stuck inside
+   * pthread_mutex_lock(), the orphan-holder shape of the non-robust flavors.
+   * The waittime value is a duration in osal_monotime() units: nanoseconds
+   * on the CLOCK_MONOTONIC legs, mach_absolute_time() ticks on Darwin (the
+   * unit of src/osal's monotime, see osal_monotime_to_16dot16()).
+   * A dont_wait attempt is not probed here, for its outcome (MDBX_BUSY or
+   * the capture) is reported by the ipclock_lock_result site. The probes and
+   * the wait_started assignment are evaluated in probe builds only: outside
+   * MDBX_PROBES MPROBE_WATCH_IF is a full no-op, so osal_monotime() is not
+   * called. */
+  MDBX_MAYBE_UNUSED uint64_t wait_started = 0;
+  MPROBE_WATCH_IF(!dont_wait, ipclock_lock_entry,
+                  (wait_started = osal_monotime(), (intptr_t)env->pid * 2 + (ipc != &env->lck->wrt_lock)));
   if (likely(rc == 0))
     rc = dont_wait ? pthread_mutex_trylock(ipc) : pthread_mutex_lock(ipc);
   rc = (rc == EBUSY && dont_wait) ? MDBX_BUSY : rc;
+  MPROBE_WATCH_IF(!dont_wait, ipclock_lock_waittime, osal_monotime() - wait_started);
 #elif MDBX_LOCKING == MDBX_LOCKING_POSIX1988
   int rc = MDBX_SUCCESS;
   if (dont_wait) {
@@ -1450,14 +1502,34 @@ int lck_txn_lock(MDBX_env *env, bool dont_wait) {
 
 void lck_txn_unlock(MDBX_env *env) {
   TRACE("%s", ">>");
+  /* The txnid of the env's basal transaction, captured before its owner is
+   * cleared below: the unlock-failure probe reports it against the mutex's
+   * verdict, in the same units as the dxb_sync_locked_txnid_collision site
+   * (its low half on the 32-bit legs). Every open env carries the basal
+   * transaction with its txnid assigned at the start and never reset, so
+   * this is that transaction's current txnid: at the txn_basal_end() callers
+   * - the just-completed write transaction, at an exclusive operation (a
+   * sync, a copy, a geometry change) - the last completed one; 0 only until
+   * the env's first write transaction. The POSIX-2001 mutex keeps no
+   * readable owner slot (src/layout-lck.h), so a non-zero value alongside
+   * the EPERM names the write-transaction whose seat the mutex denies - the
+   * "what was written in the writer's seat" evidence of issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/562. The read below
+   * stands in the hot path ahead of the failure branch: dead code the
+   * compiler eliminates in dist builds, the probe's actual feed in probe
+   * builds. */
+  txnid_t recorded_txnid = 0;
   if (env->basal_txn) {
     eASSERT1(env, env->basal_txn->owner == osal_thread_self());
+    recorded_txnid = env->basal_txn->txnid;
     env->basal_txn->owner = 0;
   }
   int err = osal_ipclock_unlock(env, &env->lck->wrt_lock);
   TRACE("<< err %d", err);
-  if (unlikely(err != MDBX_SUCCESS))
+  if (unlikely(err != MDBX_SUCCESS)) {
+    MPROBE_WATCH(ipclock_wrt_unlock_failed, (intptr_t)recorded_txnid);
     panic_fmt(env, "%s-unlock error %d", "wrt", err);
+  }
   jitter4testing(true);
 }
 

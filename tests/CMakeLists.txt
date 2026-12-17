@@ -301,6 +301,18 @@ else()
     RUN_SERIAL OFF
     WILL_FAIL TRUE
     FIXTURES_SETUP smoke-fault)
+  # Runtime activation of the probe-bus for the scenario's actors: the
+  # MDBX_PROBES build option defaults to MDBX_ENABLE_TESTS, so every CI cell
+  # building the tests (the linux-lock-2001-gcc cell included) compiles the
+  # ipclock_*/env_afterfork_*/dxb_sync_locked_* sites in; this variable turns
+  # the bus on at run time, so the sites record the call-time evidence of the
+  # writer-crash incident
+  # (https://github.com/Mithril-mine/libmdbx-devel/issues/562), readable via
+  # the file-IPC (MDBX_PROBE_CTL) or a query dump. On the builds without
+  # MDBX_PROBES the variable is inert: the probe sites compile out.
+  # Appended, not replaced: the registration chain owns the other entries
+  # (the ASAN options, the timeout scale).
+  set_property(TEST smoke-fault APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
   # The --timeout deadline is enforced by the OVERLORD main
   # thread (tests/framework/main.c++), with no worker threads, from the very
   # start including the setup/barrier phase. The writefault hits at op 42 and

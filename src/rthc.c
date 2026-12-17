@@ -528,6 +528,18 @@ __cold void rthc_afterfork(void) {
 #endif /* ENABLE_MEMCHECK */
     }
     env->lck = lckless_stub(env);
+    /* The fork-drown entry of the writer-crash diagnosis (issue
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/562): each
+     * environment here still carries its pre-fork owner's pid, which
+     * rthc_drown() below zeroes. The pair - the carried pid (the fork
+     * actors' parent, since the child has just inherited it) and this
+     * child's own pid - is the call-time marker of the child-side fork
+     * timeline: env_afterfork_prev_pid then env_afterfork_pid, both raw
+     * pids, fired per environment before the drown. Outside MDBX_PROBES
+     * MPROBE_WATCH_IF is a full no-op: neither the condition nor the values
+     * are evaluated, and the handler is __cold anyway. */
+    MPROBE_WATCH_IF(true, env_afterfork_prev_pid, (intptr_t)env->pid);
+    MPROBE_WATCH_IF(true, env_afterfork_pid, (intptr_t)osal_getpid());
     rthc_drown(env);
   }
   if (rthc_table != rthc_table_static)

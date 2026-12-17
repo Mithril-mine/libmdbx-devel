@@ -154,6 +154,40 @@ int child_step(mode m, mdbx::env_managed &db) {
     return 2;
   fprintf(stderr, "gh0329: child[%d] %s: resurrect ok\n", getpid(), mode_name[m]);
   fflush(stderr);
+  /* The fork-drown entry probes (the writer-crash evidence of issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/562): the atfork
+   * child handler (rthc_afterfork(), src/rthc.c) fired them during the fork
+   * above, while every environment still carried its pre-fork owner's pid -
+   * this child's parent's pid, i.e. getppid() here - and recorded this
+   * child's own pid. A forked child before _exit(): the gtest macros would
+   * not report home, so a mismatch maps to the exit code 4. */
+  if (mdbx_tst_probes_active()) {
+    char reply[512];
+    if (mdbx_tst_probe_ctl("query env_afterfork_*", reply, sizeof reply) != 0)
+      return 4;
+    long prev_pid_value = -1, pid_value = -1;
+    for (char *line = strtok(reply, "\n"); line; line = strtok(nullptr, "\n")) {
+      char name[64];
+      unsigned kind = 0, armed = 0;
+      unsigned long long seen = 0, hits = 0, suppressed = 0, raw = 0;
+      if (sscanf(line, "site %63s %u %u %llu %llu %llu %llu", name, &kind, &armed, &seen, &hits, &suppressed, &raw) !=
+          7)
+        continue;
+      const long value = static_cast<long>(static_cast<int32_t>(raw));
+      if (strcmp(name, "env_afterfork_prev_pid") == 0)
+        prev_pid_value = value;
+      else if (strcmp(name, "env_afterfork_pid") == 0)
+        pid_value = value;
+    }
+    if (prev_pid_value != static_cast<long>(getppid()) /* the carried pre-fork owner's pid */ ||
+        pid_value != static_cast<long>(getpid())) {
+      fprintf(
+          stderr, "gh0329: child[%d] %s: afterfork probes mismatch, prev_pid %ld (parent %ld), pid %ld (self %ld)\n",
+          getpid(), mode_name[m], prev_pid_value, static_cast<long>(getppid()), pid_value, static_cast<long>(getpid()));
+      fflush(stderr);
+      return 4;
+    }
+  }
   const int rc = (m == CLOSE) ? mdbx_tst_rc_of([&] { db.close(); }) : operation(m, db.handle(), 1);
   fprintf(stderr, "gh0329: child[%d] %s: step rc %d\n", getpid(), mode_name[m], rc);
   fflush(stderr);

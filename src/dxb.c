@@ -1479,6 +1479,16 @@ __cold static void dxb_pwrite_meta_undo_tail(MDBX_env *env, const meta_t *const 
   LOG_IFERR(dxb_pwrite_meta_undo(env, target, undo_meta));
 }
 
+/* The txnid-collision predicate of dxb_sync_locked(): the commit's txnid is
+ * already taken by a meta's one, and not in the legal steady-recycling shape
+ * (a steady pending replacing a non-steady meta). One predicate serves both
+ * the eASSERT1s and the dxb_sync_locked_txnid_collision probe, so the tag
+ * arms exactly on the shape that trips an assert. MAYBE_UNUSED static: both
+ * eASSERT1 and MPROBE_WATCH_IF may compile their expressions out. */
+MDBX_MAYBE_UNUSED static inline bool txnid_collision_with(const meta_t *pending, const meta_t *meta) {
+  return pending->unsafe_txnid == constmeta_txnid(meta) && !(meta_is_steady(pending) && !meta_is_steady(meta));
+}
+
 int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika_t *const troika) {
   eASSERT0(env, ((env->flags ^ flags) & MDBX_WRITEMAP) == 0);
   eASSERT0(env, pending->trees.gc.flags == MDBX_INTEGERKEY);
@@ -1734,9 +1744,23 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
                               : "stay",
         durable_caption(meta2), constmeta_txnid(meta2), meta2->trees.main.root, meta2->trees.gc.root);
 
-  eASSERT1(env, pending->unsafe_txnid != constmeta_txnid(meta0) || (meta_is_steady(pending) && !meta_is_steady(meta0)));
-  eASSERT1(env, pending->unsafe_txnid != constmeta_txnid(meta1) || (meta_is_steady(pending) && !meta_is_steady(meta1)));
-  eASSERT1(env, pending->unsafe_txnid != constmeta_txnid(meta2) || (meta_is_steady(pending) && !meta_is_steady(meta2)));
+  /* The txnid-collision shape of the "two processes in the
+   * write-critical-section" failure
+   * (https://github.com/Mithril-mine/libmdbx-devel/issues/562): the commit's
+   * txnid is already taken by an existing meta. The predicate is the
+   * eASSERT1s' own one (txnid_collision_with() above), so the tag fires
+   * exactly when an assert would trip; the legal steady-recycling does not
+   * arm it. The captured value is the pending txnid (its low half on the
+   * 32-bit legs; the full width is named by the DEBUG() meta dump above);
+   * the colliding meta's number is identified by the assert's own message
+   * when it fires. */
+  MPROBE_WATCH_IF(txnid_collision_with(pending, meta0) || txnid_collision_with(pending, meta1) ||
+                      txnid_collision_with(pending, meta2),
+                  dxb_sync_locked_txnid_collision, (intptr_t)pending->unsafe_txnid);
+
+  eASSERT1(env, !txnid_collision_with(pending, meta0));
+  eASSERT1(env, !txnid_collision_with(pending, meta1));
+  eASSERT1(env, !txnid_collision_with(pending, meta2));
 
   eASSERT0(env, ((env->flags ^ flags) & MDBX_WRITEMAP) == 0);
   ENSURE_OBJ(env, target == head.ptr_c || constmeta_txnid(target) < pending->unsafe_txnid);

@@ -345,6 +345,17 @@ else()
   add_gtest_unit(t_issues-posix-fork fork-mutex-child-gh0324 SUITE fork_mutex_child_gh0324 LABELS "ut;ut.issues")
   add_gtest_unit(t_issues-posix-fork killed-writer-recovery-gh0328 SUITE killed_writer_recovery_gh0328 LABELS "ut;ut.issues")
   add_gtest_unit(t_issues-posix-fork fork-env-locks-gh0329 SUITE fork_env_locks_gh0329 LABELS "ut;ut.issues")
+  # The pins of the fork-drown probes (the writer-crash evidence of issue
+  # https://github.com/Mithril-mine/libmdbx-devel/issues/562): the child
+  # asserts the pair the atfork handler (rthc_afterfork(), src/rthc.c)
+  # recorded during the fork - the carried parent's pid and the child's own
+  # - right after its resurrect (the child_step() of issue_gh0329.c++),
+  # which needs the probe-bus active. The build carries the probe sites
+  # whenever the tests build (the MDBX_PROBES option defaults to
+  # MDBX_ENABLE_TESTS); APPENDed like the other per-unit activations.
+  if(MDBX_PROBES)
+    set_property(TEST fork-env-locks-gh0329 APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
+  endif()
   # first-open-choice-race-gh0891: the OFD-locks builds alone; the unit skips
   # at runtime with a stated reason where the fcntl op-codes' choice (and so
   # the testing API's mdbx_tst_lck_choice_delay()) does not exist.

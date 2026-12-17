@@ -202,6 +202,45 @@ CI: `.github/workflows/ci-probes.yml` (ubuntu/windows/macos).
   POSIX-flavor'ов (`src/lck-posix.c`, `src/lck-futex.c`): call-time
   упорядочивание событий блокировки для диагностики инцидентов; используется
   durability-тестом `lock-events`.
+- `src/lck-posix.c` — доказательные точки инцидента writer-crash
+  (https://github.com/Mithril-mine/libmdbx-devel/issues/562), все вне
+  горячих путей dist-сборки (`MPROBE_WATCH_IF` не оценивается вне
+  probe-сборок): `ipclock_lock_entry` / `ipclock_lock_waittime` — вход
+  блокирующего захвата ipc-мьютекса (значение: pid·2 + (0 = wrt_lock,
+  1 = rdt_lock)) и длительность захвата в единицах `osal_monotime()`
+  (наносекунды на CLOCK_MONOTONIC-платформах, тики mach_absolute_time()
+  на Darwin) в POSIX-2001/2008-ветви `osal_ipclock_lock()`;
+  `ipclock_failed` — код errno без восстановившего владельца в общем хвосте
+  `osal_ipclock_failed()`; `ipclock_seize_uniqueness` — решение
+  уникальности в `lck_seize()` (значение: pid·3 + решение: 0 = exclusive
+  через lck — то самое, при котором `lck_init_flavor()` инициализирует
+  мьютексы, 1 = shared/cooperative, 2 = exclusive without-lck; кодировка
+  умещается в обе ширины слова: pid на Linux ≤ 2^22, поэтому pid·3 + 2 < 2^31
+  и на 32-битной ноге; сам `lck_seize()` живет в общем `src/lck-posix.c` без
+  flavor-гейтов, так что зонд срабатывает и в FUTEX-сборках) — прямой
+  маркер гипотезы «окна уникальности», коррелирует с `ipclock_mutex_init`
+  того же pid; `ipclock_mutex_init` — (пере)инициализация общих мьютексов в
+  `lck_init_flavor()` (значение: pid инициатора — маркер гипотезы
+  fork-reinit); `ipclock_wrt_unlock_failed` — при неудаче unlock
+  write-блокировки — текущий txnid basal-транзакции env: у `txn_basal_end()`
+  — только что завершённой write-транзакции, у эксклюзивной операции (sync,
+  copy, geometry) — последней завершённой; ноль — только до первой
+  write-транзакции env (в тех же единицах, что
+  `dxb_sync_locked_txnid_collision`; против вердикта мьютекса). Активация в
+  CI: option `MDBX_PROBES` по умолчанию равен `${MDBX_ENABLE_TESTS}`
+  (`@anchor:cmake-mdbx-probes-option`), т.е. каждая клетка CI, собирающая
+  тесты, компилирует пробники; включение шины в рантайме — свойство теста
+  `smoke-fault` (`ENVIRONMENT "MDBX_PROBES=1"`, tests/CMakeLists.txt).
+- `src/rthc.c` — `env_afterfork_prev_pid` / `env_afterfork_pid` в
+  atfork-обработчике потомка `rthc_afterfork()`, на каждый env цикла до
+  `rthc_drown()` (который обнуляет `env->pid`): pid, который env ещё несёт —
+  pid родителя, унаследованный потомком, — и собственный pid потомка
+  (`osal_getpid()`); оба значения — сырые pid. Call-time-маркеры
+  fork-таймлайна fork-актёров: воскрешение и reopen того же потомка продолжают
+  его же pid в `ipclock_seize_uniqueness`/`ipclock_mutex_init`.
+- `src/dxb.c` — `dxb_sync_locked_txnid_collision` — txnid готовимого коммита
+  равен txnid существующей меты (второй симптом «двух процессов в
+  write-critical-section») рядом с ассертами `dxb_sync_locked()`.
 - `src/osal/osal.h` — redirect аллокаций под `MDBX_PROBES` + `osal_*_raw`, в cutoff.
 - `src/atomics-types.h` / `src/atomics-ops.h` — `mdbx_atomic_size_t` и helpers.
 - `CMakeLists.txt` — option `MDBX_PROBES` (OFF, dist-cutoff);

@@ -167,6 +167,16 @@ struct lock_probe_snapshot {
   size_t unlock_seen = 0;
   long unlock_value = 0;
   size_t swallow_seen = 0;
+  /* The writer-crash evidence sites (issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/562), present in
+   * the flavor arms that compile them. */
+  size_t entry_seen = 0;    /* ipclock_lock_entry: the blocking captures */
+  long entry_value = 0;     /* pid·2 + (0 = wrt_lock, 1 = rdt_lock) */
+  size_t waittime_seen = 0; /* ipclock_lock_waittime: the completed captures */
+  size_t init_seen = 0;     /* ipclock_mutex_init: the shared-mutex (re)init */
+  long init_value = 0;      /* the initializing process' pid */
+  size_t seize_seen = 0;    /* ipclock_seize_uniqueness: lck_seize() decisions */
+  long seize_value = 0;     /* pid·3 + the decision (0 = exclusive via lck) */
 };
 
 /* The reply lines follow the ctl format "site <name> <kind> <armed> <seen>
@@ -196,6 +206,17 @@ lock_probe_snapshot query_lock_probes() {
       snap.unlock_value = value;
     } else if (strcmp(name, "ipclock_unlock_forkswallow") == 0) {
       snap.swallow_seen = static_cast<size_t>(seen);
+    } else if (strcmp(name, "ipclock_lock_entry") == 0) {
+      snap.entry_seen = static_cast<size_t>(seen);
+      snap.entry_value = value;
+    } else if (strcmp(name, "ipclock_lock_waittime") == 0) {
+      snap.waittime_seen = static_cast<size_t>(seen);
+    } else if (strcmp(name, "ipclock_mutex_init") == 0) {
+      snap.init_seen = static_cast<size_t>(seen);
+      snap.init_value = value;
+    } else if (strcmp(name, "ipclock_seize_uniqueness") == 0) {
+      snap.seize_seen = static_cast<size_t>(seen);
+      snap.seize_value = value;
     }
   }
   return snap;
@@ -485,5 +506,35 @@ TEST(lock_events, contention_capture) {
     ASSERT_EQ(mdbx_tst_probe_ctl("list", reply, sizeof reply), 0);
     EXPECT_NE(strstr(reply, "ipclock_lock_result"), nullptr) << reply;
     EXPECT_NE(strstr(reply, "ipclock_unlock_result"), nullptr) << reply;
+
+    /* The pins of the writer-crash evidence sites (issue
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/562): the parent's
+     * own operations above must have fired them with the documented values.
+     * The entry/waittime/init sites exist in the POSIX-2001/2008 arms only,
+     * the seize site in the fcntl lck_seize() of src/lck-posix.c that every
+     * POSIX flavor shares (FUTEX included - the file carries no flavor gate
+     * around it and the FUTEX flavor has no own lck_seize); the asserts
+     * follow the flavor the build resolved. */
+    const lock_probe_snapshot snap = query_lock_probes();
+    ASSERT_TRUE(snap.valid);
+    if (locking == MDBX_TST_LOCKING_POSIX2001 || locking == MDBX_TST_LOCKING_POSIX2008) {
+      /* The blocking captures of this process: at least the read and the
+       * write transactions above, the last one is the write capture (even
+       * value, pid·2 = wrt), and every entry carries a matching waittime -
+       * no capture is left stuck inside pthread_mutex_lock(). */
+      EXPECT_GE(snap.entry_seen, 2u) << "the read and write captures must both enter";
+      EXPECT_EQ(snap.entry_value, static_cast<long>(getpid()) * 2) << "the write capture must encode pid*2 + wrt";
+      EXPECT_EQ(snap.waittime_seen, snap.entry_seen) << "every blocking entry must report its wait";
+      /* The parent's open ran as the sole (post-mortem) opener: the shared
+       * mutexes were (re)initialized by this process. */
+      EXPECT_GE(snap.init_seen, 1u) << "the sole opener must initialize the shared mutexes";
+      EXPECT_EQ(snap.init_value, static_cast<long>(getpid())) << "the initializer pid must be the opener's";
+    }
+    /* The fcntl lck_seize() runs for every flavor this unit can resolve: the
+     * sole opener's decision is the exclusive-via-lck one (pid·3 + 0), the
+     * decision that drives the shared-mutex initialization. */
+    EXPECT_GE(snap.seize_seen, 1u) << "the opener must resolve the uniqueness";
+    EXPECT_EQ(snap.seize_value, static_cast<long>(getpid()) * 3)
+        << "the sole opener's decision must be exclusive-via-lck (pid*3 + 0)";
   }
 }
