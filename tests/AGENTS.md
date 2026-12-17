@@ -704,6 +704,18 @@ skipped the unit is not evidence. Registered does not mean executed.
   the unfixed code (red before green), and the PR body says which leg
   proves it — a 64-bit host proves the 64-bit leg only, the 32-bit leg is
   proven by the win32/armeabi cells.
+- **The GCC (mingw) 32-bit Windows legs**: the mingw-32 cells are enabled
+  by the compiler-flag pairs (`-DCMAKE_C_FLAGS=-m32`/
+  `-DCMAKE_CXX_FLAGS=-m32`; a bare `-m32` cmake element fails the
+  configure as an unknown argument) and the MSYS2 toolchain install step
+  of the registry `install` field. The runtime gather-write layer they
+  exercise is the one fixed in
+  [PR #947](https://github.com/Mithril-mine/libmdbx-devel/pull/947) (issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/944). The cells are
+  in no profile (the profile membership - see the `profiles` of `tests/ci/config.json`) -
+  an explicit single-cell dispatch - `workflow_dispatch`
+  with `cell=<id>`, or `repository_dispatch` with `{cell, ref}` - is the
+  only path that runs them.
 - **Labels are contract, not decoration**: every test carries the root `ut`
   label plus its area label; the attribute labels of the tree are added,
   never substituted. The label tree is the comment block in

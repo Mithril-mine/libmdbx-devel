@@ -141,6 +141,16 @@ def check_structure(cfg, errors):
                           f"'{c.get('runs-on')}'")
         if c.get("build_only") and c.get("ctest"):
             errors.append(f"cell {c['id']}: build_only with non-null ctest")
+        install = c.get("install")
+        if install is not None and (
+            not isinstance(install, list)
+            or not install
+            or not all(isinstance(argv, list) and argv
+                       and all(isinstance(a, str) and a.strip() for a in argv)
+                       for argv in install)
+        ):
+            errors.append(f"cell {c['id']}: 'install' must be a list of "
+                          f"non-empty argv lists of non-empty strings")
         # MDBX_* build options must be explicit cmake[] args: the runner is
         # cmake-based and never reads env (CMake does not consume arbitrary
         # env vars; the legacy GNUmakefile CMAKE_OPT bridge is out of the v3

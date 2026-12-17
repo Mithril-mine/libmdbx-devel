@@ -15,7 +15,10 @@
 #
 # Exit codes:
 #   0  success (or build_only cell built OK)
-#   1  build/test failure
+#   1  build/test failure, or a failed install step (the registry `install`
+#      argv lists run before the configure; any failure - including the
+#      executable not being found - fails the cell here, and the cells
+#      without the field pay nothing)
 #   2  unknown cell id / usage error
 #
 # Env knobs:
@@ -257,6 +260,24 @@ def main() -> int:
             env["PATH"] = join_path_list(value) + os.pathsep + env["PATH"]
         else:
             env[key] = value
+
+    # --- the registry install step ------------------------------------------
+    # Each element is an argv list (e.g. the MSYS2 pacman invocation of the
+    # mingw-32 cells): run before the configure, against the toolchain env
+    # above. Any failure - a non-zero exit or an unexecutable argv[0] -
+    # fails the cell before any cmake invocation; the cells without the
+    # field pay nothing.
+    for argv in cell.get("install") or []:
+        try:
+            rc = run(argv, env=env)
+        except OSError as exc:
+            print(f"error: the install step failed to execute {argv}: {exc}",
+                  file=sys.stderr)
+            return 1
+        if rc != 0:
+            print(f"error: the install step failed (rc={rc}): {argv}",
+                  file=sys.stderr)
+            return 1
 
     # --- cmake args ('flag|value' pairs or plain '-D...' args) --------------
     cmake_args = []
