@@ -195,6 +195,7 @@ set(MDBX_TEST_TIMEOUTS
   "nonwritemap-meta-torn-read-gh0710=90"
   "oldest-reader-scan-gh0325=30"
   "open=30"
+  "open-by-name-not-stale-gh0995=30"
   "open-names-flags-gh0107=30"
   "open-stderr-quiet-gh0535=30"
   "options-flags-roundtrip-gh0318=30"
