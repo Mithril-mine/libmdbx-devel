@@ -26,7 +26,7 @@
 | Транзакционное ядро | финальная линза: ноль новых опровергнутых; INV-T1..T10 |
 | GC (после фиксов gc-store-retired-growth-corruption/gc-dense-solver-unbounded-stall) | store-retired закрыт регресс-тестом; dense-solver заменён на закрытую форму (валидация против брутфорса и независимого DP-оракула) |
 | Координация (S9) | INV-S9-1..S9-6, PAIR-N10/N11 |
-| API/C++ | INV-CC/INV-E1/INV-CXX*, C++-обёртки zero-overhead |
+| API/C++ (после фиксов `cxx-is-printable-ascii-mask-aliasing`, байтов C0/C1 в ASCII-режиме `slice::is_printable`, предикатов пустого источника и семейства `cxx-map-handle-slice-minors`) | INV-CC/INV-E1/INV-CXX*, C++-обёртки zero-overhead; mask-aliasing закрыт [#586](https://github.com/Mithril-mine/libmdbx-devel/pull/586) — передискретизация тегов (LS с 4 на 5), `static_assert` и сдвиг switch, e0-строка несла теги E0..EE и до, и после; байты C0/C1 в ASCII-режиме — `N_` ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)); пустой источник отвергается всеми тремя dump-предикатами единообразно ([#586](https://github.com/Mithril-mine/libmdbx-devel/pull/586)); семейство `cxx-map-handle-slice-minors` закрыто: `slice::assign` проверяет длину до изменения, `map_handle::info` отображает комбинации флагов на объявленные enum-ы, 64-битная оценка длины кодировщиков, условный noexcept `buffer_pair_spec`, доки пустого dump и dirty-page-ограничение `txn::replace` ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)) |
 
 Перформанс-негативы тоже результат: branchless-поиск, cmov-bsearch, DPL
 42-window pivot, oldest-scan bound, scan4seq dispatch и др. — проверены
@@ -58,24 +58,9 @@
    - `defrag-adopted-txn-mid-commit-user-writes` — adopted-транзакция
      коммитит записи пользователя mid-txn (put переживает
      mdbx_txn_abort после defrag), недокументировано (машина-проверено);
-3. **C++ API minors** ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)) — отложены:
-   - `cxx-decoder-empty-source-predicate` — `from_hex`/`from_base64`:
-     `is_erroneous()` отвергает источники без декодируемых символов,
-     которые decode принимает (`is_hex("")==false`, `is_base58("")==true`)
-     — несогласованный предикат пустого источника;
-   - `cxx-is-printable-ascii-mask-aliasing` — ASCII-режим
-     `slice::is_printable` принимает 0xE0–0xEF: `3<<LS` алиасит `P_` в
-     маске (проверено исчерпывающе; соседние классы лидов корректны);
-   - `cxx-map-handle-slice-minors` — семейство мелочей: b58 size-estimate
-     32-битное переполнение для ~2 ГБ значений (недостижимо), out-of-range
-     scoped-enum из комбинаций флагов в `map_handle::info`,
-     `slice::assign` пишет base до проверки длины, noexcept-трейт
-     `buffer_pair_spec` на патологических аллокаторах, доки
-     `is_hex("")`/`try_*_reserve`, нетемплейтный `txn::replace` не
-     трогает old_value на dirty-page старых значениях;
-4. **Инфраструктура** ([#552](https://github.com/Mithril-mine/libmdbx-devel/issues/552)) — Windows RDONLY тест (зависит от [#549](https://github.com/Mithril-mine/libmdbx-devel/issues/549));
+3. **Инфраструктура** ([#552](https://github.com/Mithril-mine/libmdbx-devel/issues/552)) — Windows RDONLY тест (зависит от [#549](https://github.com/Mithril-mine/libmdbx-devel/issues/549));
    round-trip fuzz инфраструктура mdbx_dump/mdbx_load/mdbx_copy;
-5. **chk-interrupt-exit-code** ([#553](https://github.com/Mithril-mine/libmdbx-devel/issues/553)) — SIGINT во время `mdbx_env_chk()`
+4. **chk-interrupt-exit-code** ([#553](https://github.com/Mithril-mine/libmdbx-devel/issues/553)) — SIGINT во время `mdbx_env_chk()`
    давал код 3 на master против 5 после фикса; единственный
    воспроизведённый дефект кампании без suite-теста (shell-probe only) —
    нужен ограниченный дизайн теста (тайминги сигнала).

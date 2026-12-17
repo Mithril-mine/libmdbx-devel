@@ -158,17 +158,18 @@ static bool predicates() {
 /// The exact ASCII-mode (disable_utf8 == true) acceptance, pinned here by the
 /// exhaustive 0..255 sweep: printable ASCII-7, the Latin-1 extended printable
 /// codes (A0..BF), the CP1252-styled printable positions inside the C1 controls,
-/// plus C0/C1 and F5..FF which are never UTF8 lead bytes. The UTF8 lead bytes
-/// C2..DF, E0..EF and F0..F4, as well as the other controls, must be rejected.
+/// and F5..FF - not UTF8 lead bytes, so printable extended codes by the
+/// documented contract (the Doxygen of slice::is_printable). The UTF8 lead
+/// bytes C0..DF, E0..EF and F0..F4, as well as the other controls, must be
+/// rejected: C0/C1 are the leads of the always-invalid overlong two-byte
+/// encodings, never printable in either mode.
 static bool ascii_printable_expected(unsigned c) {
   if (c >= 0x20 && c <= 0x7E)
     return true; // printable ASCII-7
   if (c >= 0xA0 && c <= 0xBF)
     return true; // Latin-1 extended printable
   if (c >= 0xF5)
-    return true; // above the last UTF8 lead byte, printable by design
-  if (c == 0xC0 || c == 0xC1)
-    return true; // Latin-1 letters, never valid UTF8 lead bytes
+    return true; // not a UTF8 lead byte: a printable extended code in this mode
   return (c >= 0x82 && c <= 0x8C) || c == 0x8E || (c >= 0x91 && c <= 0x9C) || c == 0x9E || c == 0x9F;
 }
 
@@ -179,14 +180,18 @@ static bool printable() {
   for (unsigned c = 0; c < 256; ++c) {
     const char single[1] = {static_cast<char>(c)};
     const mdbx::slice slice(single, 1);
-    if (slice.is_printable(true) != ascii_printable_expected(c)) {
-      std::cerr << "is_printable(true) mismatch for the byte 0x" << std::hex << c << std::dec << "\n";
+    const bool got = slice.is_printable(true);
+    const bool expected = ascii_printable_expected(c);
+    if (got != expected) {
+      std::cerr << "is_printable(true) mismatch for the byte 0x" << std::hex << c << std::dec << ": expected "
+                << expected << ", got " << got << "\n";
       ok = false;
     }
   }
 
   // multi-byte sequences in the extended-ASCII mode: any UTF8 lead byte rejects
-  if (!mdbx::slice("Hello, World!").is_printable(true) || !mdbx::slice("\xA0\xC0\xC1\xF5\xFF").is_printable(true) ||
+  if (!mdbx::slice("Hello, World!").is_printable(true) || !mdbx::slice("\xA0\xF5\xFF").is_printable(true) ||
+      mdbx::slice("\xC0\x80").is_printable(true) || mdbx::slice("\xC1\xBF").is_printable(true) ||
       mdbx::slice("\xC2\x80").is_printable(true) || mdbx::slice("\xDF\xBF").is_printable(true) ||
       mdbx::slice("\xE0\xA0\x80").is_printable(true) || mdbx::slice("\xE2\x82\xAC").is_printable(true) ||
       mdbx::slice("\xED\x9F\xBF").is_printable(true) || mdbx::slice("\xF0\x9F\x98\x80").is_printable(true) ||
@@ -198,13 +203,16 @@ static bool printable() {
 
   // the UTF8 mode: an empty content and the broken sequences are rejected
   if (mdbx::slice("").is_printable() || !mdbx::slice("Hello, World!").is_printable() ||
-      !mdbx::slice("\xD0\x9F").is_printable() || !mdbx::slice("\xE0\xA0\x80").is_printable() ||
-      !mdbx::slice("\xE2\x82\xAC").is_printable() || !mdbx::slice("\xED\x9F\xBF").is_printable() ||
-      !mdbx::slice("\xF0\x9F\x98\x80").is_printable() || !mdbx::slice("\xF4\x8F\xBF\xBF").is_printable() ||
-      mdbx::slice("\xC0\x80").is_printable() || mdbx::slice("\xE0\x80").is_printable() ||
-      mdbx::slice("\xED\xA0\x80").is_printable() || mdbx::slice("\xF4\x90\x80\x80").is_printable() ||
-      mdbx::slice("\xF5\x80\x80\x80").is_printable() || mdbx::slice("\xA0").is_printable() ||
-      mdbx::slice("\x80").is_printable() || mdbx::slice("\xC2").is_printable()) {
+      !mdbx::slice("\xD0\x9F").is_printable() || !mdbx::slice("\xDF\xBF").is_printable() ||
+      !mdbx::slice("\xE0\xA0\x80").is_printable() || !mdbx::slice("\xE2\x82\xAC").is_printable() ||
+      !mdbx::slice("\xED\x9F\xBF").is_printable() || !mdbx::slice("\xF0\x9F\x98\x80").is_printable() ||
+      !mdbx::slice("\xF4\x8F\xBF\xBF").is_printable() || !mdbx::slice("\xF1\x80\x80\x80").is_printable() ||
+      mdbx::slice("\xC0\x80").is_printable() || mdbx::slice("\xC1\xBF").is_printable() ||
+      mdbx::slice("\xC0").is_printable() || mdbx::slice("\xE0\x80").is_printable() ||
+      mdbx::slice("\xE0").is_printable() || mdbx::slice("\xED\xA0\x80").is_printable() ||
+      mdbx::slice("\xF4\x90\x80\x80").is_printable() || mdbx::slice("\xF5\x80\x80\x80").is_printable() ||
+      mdbx::slice("\xA0").is_printable() || mdbx::slice("\x80").is_printable() || mdbx::slice("\xC2").is_printable() ||
+      mdbx::slice("\xFF").is_printable()) {
     std::cerr << "is_printable() failed\n";
     ok = false;
   }
