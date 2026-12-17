@@ -278,6 +278,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed the C++ dumps API treating an empty source as a valid dump: the dump predicates now uniformly reject it ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
     - Fixed the C++ `slice::is_printable(true)` treating UTF-8 lead bytes as printable extended-ASCII ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
     - Fixed flags conversion dropping `MDBX_NOSTICKYTHREADS` used with `MDBX_EXCLUSIVE` ([#318](https://github.com/Mithril-mine/libmdbx-devel/issues/318)).
+    - Fixed a copy of an empty or null `mdbx::buffer` referring to the source, not owning its storage ([#990](https://github.com/Mithril-mine/libmdbx-devel/issues/990)).
 
  - Performance:
     - Fixed the ~8x slowdown of short reads on Linux: ending a read-only transaction called `getpid()` ([#348](https://github.com/Mithril-mine/libmdbx-devel/issues/348)).

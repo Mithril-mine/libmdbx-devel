@@ -170,11 +170,16 @@ struct buffer_tag {};
 ///
 /// \note Unlike the base `slice`, a buffer by default owns its content: the
 /// constructors from strings/views copy the bytes (freestanding modality), so
-/// there are no lifetime requirements on the source. The `make_reference=true`
-/// overloads switch to slice-like behavior: the buffer just refers to external
-/// data, which must outlive the buffer (the same temporary-lifetime rules as
-/// for `slice` apply). The rvalue-string constructor steals the string's
-/// storage and leaves the source empty.
+/// there are no lifetime requirements on the source. A copy of a buffer — the
+/// copy constructor, the buffer/range/string-source constructors and
+/// `buffer_pair_spec` — always detaches from the source's storage: an empty or
+/// null source yields a freestanding empty copy. Only the copy constructor and
+/// the `buffer_pair_spec` constructors let the deliberately invalid state
+/// (`slice::invalid()`) flow by reference; the range/string-source constructors
+/// reject it. The `make_reference=true` overloads switch to slice-like behavior:
+/// the buffer just refers to external data, which must outlive the buffer (the
+/// same temporary-lifetime rules as for `slice` apply). The rvalue-string
+/// constructor steals the string's storage and leaves the source empty.
 template <class ALLOCATOR, typename CAPACITY_POLICY>
 class MDBX_MSVC_DECLSPEC_EMPTY_BASES buffer : public slice, public buffer_tag {
 public:
@@ -839,6 +844,9 @@ public:
 
   /// \brief Constructs a buffer storing a copy of the given slice; empty or null
   /// slices are referenced instead of copied.
+  /// \note The empty-or-null rule applies to slice sources only: the copy
+  /// constructor and the buffer/range/string-source constructors always store
+  /// their content, even for an empty or null source.
   /// \param src    The source slice.
   /// \param alloc  The allocator for the buffer storage.
   MDBX_CXX20_CONSTEXPR
@@ -846,10 +854,16 @@ public:
       : buffer(src, src.empty() || src.is_null(), alloc) {}
 
   /// \brief Copy constructor.
+  /// \details The copy always detaches from the source's storage: an empty or
+  /// null source yields a freestanding empty buffer, never a reference into
+  /// the source's storage. The one exception is the deliberately invalid
+  /// state (\ref slice::invalid()), which keeps flowing by reference, without
+  /// copying or checks.
   /// \param src  The source buffer.
   MDBX_CXX20_CONSTEXPR
   explicit buffer(const buffer &src)
-      : buffer(src, allocator_traits::select_on_container_copy_construction(src.get_allocator())) {}
+      : buffer(src, /* the invalid marker must keep flowing by reference, see slice::invalid() */
+               !src.is_valid(), allocator_traits::select_on_container_copy_construction(src.get_allocator())) {}
 
   /// \brief Constructs a buffer storing a copy of the given memory range.
   /// \param ptr    The address of the source data.
@@ -857,7 +871,7 @@ public:
   /// \param alloc  The allocator for the buffer storage.
   MDBX_CXX20_CONSTEXPR
   buffer(const void *ptr, size_t bytes, const allocator_type &alloc = allocator_type())
-      : buffer(inherited(ptr, bytes), alloc) {}
+      : buffer(inherited(ptr, bytes), false, alloc) {}
 
   /// \brief Copies `bytes` from `ptr`; keeps an integer length away from `buffer(const char *, bool)`.
   /// \param ptr  The address of the source data.
@@ -916,7 +930,7 @@ public:
   /// \param c_str  The source null-terminated string.
   /// \param alloc  The allocator for the buffer storage.
   MDBX_CXX20_CONSTEXPR
-  buffer(const char *c_str, const allocator_type &alloc = allocator_type()) : buffer(inherited(c_str), alloc) {}
+  buffer(const char *c_str, const allocator_type &alloc = allocator_type()) : buffer(inherited(c_str), false, alloc) {}
 
 #if defined(DOXYGEN) || (defined(__cpp_lib_string_view) && __cpp_lib_string_view >= 201606L)
   /// \brief Constructs a buffer storing a copy of a string view.
@@ -925,7 +939,7 @@ public:
   template <class CHAR, class T>
   MDBX_CXX20_CONSTEXPR buffer(const ::std::basic_string_view<CHAR, T> &view,
                               const allocator_type &alloc = allocator_type())
-      : buffer(inherited(view), alloc) {}
+      : buffer(inherited(view), false, alloc) {}
 #endif /* __cpp_lib_string_view >= 201606L */
 
   /// \brief Constructs an empty buffer with the given headroom and tailroom.
@@ -1950,11 +1964,17 @@ template <typename ALLOCATOR, typename CAPACITY_POLICY> struct buffer_pair_spec 
       : key(alloc), value(alloc) {}
 
   /// \brief Constructs the pair from the given key and value buffers.
+  /// \details The buffers are copied: the members never refer to the sources'
+  /// storage, even for empty or null sources. The deliberately invalid state
+  /// (\ref slice::invalid()) is the one exception: it keeps flowing by
+  /// reference, without copying or checks.
   /// \param key    The key buffer.
   /// \param value  The value buffer.
   /// \param alloc  The allocator for both buffers.
   buffer_pair_spec(const buffer_type &key, const buffer_type &value, const allocator_type &alloc = allocator_type())
-      : key(key, alloc), value(value, alloc) {}
+      : key(key, /* the invalid marker must keep flowing by reference, see slice::invalid() */
+            !key.is_valid(), alloc),
+        value(value, !value.is_valid(), alloc) {}
   /// \brief Constructs the pair from the given key and value buffers.
   /// \param key             The key buffer.
   /// \param value           The value buffer.
@@ -1977,11 +1997,17 @@ template <typename ALLOCATOR, typename CAPACITY_POLICY> struct buffer_pair_spec 
       : buffer_pair_spec(pair.first, pair.second, make_reference, alloc) {}
 
   /// \brief Constructs the pair from the given key and value slices.
+  /// \details The content is copied into the members: they never refer to the
+  /// sources' storage, even for empty or null slices. The deliberately
+  /// invalid state (\ref slice::invalid()) is the one exception: it keeps
+  /// flowing by reference, without copying or checks.
   /// \param key    The key slice.
   /// \param value  The value slice.
   /// \param alloc  The allocator for both buffers.
   buffer_pair_spec(const slice &key, const slice &value, const allocator_type &alloc = allocator_type())
-      : key(key, alloc), value(value, alloc) {}
+      : key(key, /* the invalid marker must keep flowing by reference, see slice::invalid() */
+            !key.is_valid(), alloc),
+        value(value, !value.is_valid(), alloc) {}
   /// \brief Constructs the pair from the given key and value slices.
   /// \param key             The key slice.
   /// \param value           The value slice.

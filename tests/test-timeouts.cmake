@@ -35,6 +35,7 @@ set(MDBX_TEST_TIMEOUTS
   "buffer-assign-noexcept-gh0078=30"
   "buffer-clone-silo=30"
   "buffer-empty-append-gh0025=30"
+  "buffer-empty-copy=30"
   "buffer-extra=30"
   "buffer-move-assign-gh0024=30"
   "buffer-self-storage-gh0094=30"
