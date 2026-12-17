@@ -25,6 +25,7 @@ add_gtest_merged(t_issues-txn SOURCES
         "issue_gh0341.c++"
         "issue_gh0342.c++"
         "issue_gh0444.c++"
+        "issue_gh0630.c++"
         "issue_gh0696.c++"
         "issue_gh0995.c++")
 add_gtest_unit(t_issues-txn nested-spill-abort-gh0010 SUITE nested_spill_abort_gh0010 LABELS "ut;ut.issues")
@@ -248,6 +249,7 @@ add_gtest_unit(t_issues-cursor-tree both-range-single-miss-hollow-gh0674 SUITE b
 add_gtest_unit(t_issues-cursor-tree alldups-single-value-gh0688 SUITE alldups_single_value_gh0688 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree set-range-past-end-gh689 SUITE set_range_past_end_gh689 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree cursor-full-txn-error-gh0870 SUITE cursor_full_txn_error_gh0870 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn absent-snapshot-table-codes-gh0630 SUITE absent_snapshot_table_codes_gh0630 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn txn-amend-first-write-gh0696 SUITE txn_amend_first_write_gh0696 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-env-io nonwritemap-meta-torn-read-gh0710 SUITE nonwritemap_meta_torn_read_gh0710 LABELS "ut;ut.issues")
 # The exclusive+durable commit through the read-write meta alias of https://github.com/Mithril-mine/libmdbx/issues/380:
