@@ -510,10 +510,10 @@ test-ci-config:
 # The local emulation of the CI: the gate validation above, then the classic
 # targets.
 test-ci: test-ci-config
-	$(QUIET)for T in check \
+	$(QUIET)status=0; for T in check \
 		smoke-singleprocess smoke-fault smoke-memcheck \
 		test-leak test-asan test-ubsan test-singleprocess test-memcheck; \
-	do $(MAKE) $$T || break; done
+	do $(MAKE) $$T || { status=$$?; break; }; done; exit $$status
 
 define uname2osal
   case "$(UNAME)" in
@@ -608,8 +608,14 @@ check-posix-locking-sysv: check
 check-posix-locking-1988: check
 check-posix-locking-2001: check
 check-posix-locking-2008: check
+# The status of the loop is the status of its last command: a bare `|| break`
+# ends it with the zero of `break` and reports a failed leg green. The
+# failing leg's status is carried out instead; the legs keep their order and
+# stop at the first failure, as before (issue
+# https://github.com/Mithril-mine/libmdbx-devel/issues/988). The same shape
+# is in `test-ci`.
 check-posix-locking:
-	$(QUIET)for LCK in sysv 1988 2001 2008; do $(MAKE) check-posix-locking-$${LCK} || break; done;
+	$(QUIET)status=0; for LCK in sysv 1988 2001 2008; do $(MAKE) check-posix-locking-$${LCK} || { status=$$?; break; }; done; exit $$status
 
 smoke: export MALLOC_CHECK_ := 7
 smoke: export MALLOC_PERTURB_ := 42

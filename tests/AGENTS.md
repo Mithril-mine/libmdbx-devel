@@ -239,9 +239,20 @@ leave nothing behind on success either. This is enforced, not encouraged.
   file under `tests/` claims another license for itself; the files without
   the reference header stay pending the owner's word
   (issue https://github.com/Mithril-mine/libmdbx-devel/issues/755).
-- **`tests/stochastic.sh` wipes `/dev/shm/mdbx-test.[0-9]*` on start** — a
-  foreign concurrent run loses its directory; a parallel run takes its own
-  `--dir`. In a build with `MDBX_DEBUG=0` the log level is clamped from above at NOTICE
+- **`tests/stochastic.sh` reaps on start only the leftovers of dead runs on
+  Linux** — the owning pid is the `mdbx-test.<pid>` name's suffix, and a
+  directory is reaped only when its owner is proven gone (`/proc/<pid>`
+  absent, proc(5)); everything is kept when no verdict is provable — an
+  unreadable pid, no procfs, a restricted `/proc`, `hidepid=<nonzero>` on
+  the `/proc` mount, the script itself being pid 1; a pid reused between
+  the probe and the `rm -rf` stays a known residual window. A live
+  concurrent run keeps its directory, a parallel run takes its own
+  `--dir`. The FreeBSD `/tmp`, Darwin `/Volumes` and MSYS `/tmp` legs keep
+  the master's unconditional sweep of their own leftover ramdisks/tmpfs,
+  and its known limit stays there: a foreign concurrent run loses its
+  directory (issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/988). In a build
+  with `MDBX_DEBUG=0` the log level is clamped from above at NOTICE
   (VERBOSE/DEBUG/TRACE unreachable, `src/logging_and_debug.c`), so a
   diagnostic that must survive runs through `ERROR` lines — and the
   buffered NOTICE tail of the unit's log file is lost on a hard abort

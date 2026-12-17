@@ -337,13 +337,75 @@ fi
 ###############################################################################
 # 1. clean data from prev runs and examine available RAM
 
+# Is the owner of a leftover test-directory gone, so the directory is a
+# leftover of a dead run? On Linux the owning run names its directory after
+# its own pid (`mdbx-test.<pid>`, the Linux leg below); a name whose pid is
+# not a plain number keeps its directory - never risk a live run for an
+# unknown leftover.
+#
+# The verdict of every probe, with its source; the sweep may only miss a
+# stale leftover, never kill a live run, and keeps everything whenever no
+# verdict is provable:
+# - proc(5), "/proc/<pid>": "There is a numerical subdirectory for each
+#   running process; the subdirectory is named by the process id" - within
+#   the pid namespace we observe, an absent /proc/<pid> proves the owner
+#   gone (the only "stale" verdict), a present one proves it alive.
+# - $$ == 1 - keep all: /proc/1 is ourselves then and always visible, so
+#   the /proc/1 probe proves nothing and hidepid below is the only signal.
+# - No /proc/self - procfs is not mounted or unavailable - keep all.
+# - /proc/1 absent while /proc/self is present - the view is not the plain
+#   procfs, proc(5)'s semantics above do not hold (under them the pid
+#   namespace's init is visible to every observer; hidepid=2|4 hides it
+#   from an unprivileged caller too) - keep all.
+# - hidepid=<nonzero> on a procfs mount of /proc/mounts - keep all, an
+#   explicit fail-safe: the kernel prints the option symbolically there,
+#   hidepid=noaccess|invisible|ptraceable for 1|2|4 (fs/proc/inode.c,
+#   hidepid2str() of proc_show_options()), the numeric spell is kept for
+#   other procfs implementations. proc(5): with hidepid=1 (noaccess) the
+#   other users' /proc/<pid> directories stay visible, only their contents
+#   are inaccessible - the existence probe answers "alive" on its own;
+#   with hidepid=2 (invisible) "all /proc/<pid>/ will be fully invisible
+#   to other users" (docs.kernel.org/filesystems/proc.html) and hidepid=4
+#   (ptraceable) hides likewise but keeps the ptraceable ones visible, so
+#   an absent /proc/<pid> of a foreign live owner proves nothing. A user
+#   exempt by the mount's gid= option could reap safely; not distinguished
+#   here - the guard stays fail-safe.
+# Known residual limit: between the /proc/<pid> probe and the `rm -rf` the
+# kernel may hand the same pid to a fresh process, and the directory of
+# that fresh run would be reaped (pid reuse). The window is tiny and no
+# probe closes it; a unique per-run name would, and is deliberately not
+# introduced here.
+#
+# The FreeBSD, Darwin and MSYS legs below keep the master's unconditional
+# sweep of their own leftovers with its known limit - a foreign concurrent
+# run loses its directory there (issue
+# https://github.com/Mithril-mine/libmdbx-devel/issues/988); the pid guard
+# is Linux-only.
+function stale_testdir {
+  local pid="${1##*.}"
+  case "$pid" in
+    ''|*[!0-9]*) return 1 ;;        # pid unreadable - keep
+  esac
+  [ "$$" -ne 1 ] || return 1         # we are pid 1 - keep all
+  [ -d /proc/self ] || return 1      # no procfs - keep all
+  [ -e /proc/1 ] || return 1         # restricted procfs - keep all
+  if grep -Eq '/proc proc [^ ]*hidepid=(noaccess|invisible|ptraceable|[1-9])' \
+       /proc/mounts 2>/dev/null; then
+    return 1                         # hidepid on the procfs mount - keep all
+  fi
+  [ -e "/proc/$pid" ] && return 1    # the owner lives - keep
+  return 0                           # the owner is gone - stale
+}
+
 WANNA_MOUNT=0
 case ${UNAME} in
   Linux)
     MAKE=make
     if [ -z "${TESTDB_DIR:-}" ]; then
       for old_test_dir in $(ls -d /dev/shm/mdbx-test.[0-9]* 2>/dev/null); do
-        rm -rf $old_test_dir
+        if stale_testdir "$old_test_dir"; then
+          rm -rf "$old_test_dir"
+        fi
       done
       TESTDB_DIR="/dev/shm/mdbx-test.$$"
     fi
