@@ -451,7 +451,8 @@ MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline size_t cursor_dbi_fro
  * мимо mc->txn->dbi_state + env->n_dbi. Метку слота пишут сайты (src/dbi.c): dbi_update()
  * при коммите чужой транзакции после mdbx_drop(dbi, del=true), и dbi_close_locked() - из
  * mdbx_dbi_close() и из mdbx_drop(dbi, del=true) для fresh-хендла (обе через
- * dbi_close_release()), а также из bail-out/gone веток dbi_open_locked(); все - без
+ * dbi_close_release()), а также из bail-out ветки dbi_open_locked(), которая
+ * закрывает только слот, заявленный этим вызовом (gone чужой слот не закрывает); все - без
  * какого-либо коммита читающей транзакции; все очищают env->dbs_flags[dbi] и сдвигают
  * последовательность, а env->n_dbi за освобождённый слот уменьшает фактически лишь
  * освобождение верхнего именованного слота: dbi_update() пропускает хендл, который

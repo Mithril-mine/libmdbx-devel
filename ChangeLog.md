@@ -175,6 +175,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed the default geometry upper reaching the mappable limit exactly, breaking tool pipelines with `MDBX_TOO_LARGE`.
     - Fixed `mdbx_chk -s` silently succeeding when the named table is absent; now an error ([#386](https://github.com/Mithril-mine/libmdbx-devel/issues/386)).
     - Fixed `mdbx_dbi_flags_ex()` reporting success for a table absent from the transaction's snapshot ([#630](https://github.com/Mithril-mine/libmdbx-devel/issues/630)).
+    - Fixed `mdbx_dbi_open()` silently closing another transaction's table handle on a failed open ([#987](https://github.com/Mithril-mine/libmdbx-devel/issues/987)).
     - Fixed a whole-table range delete resetting the table's sequence ([#311](https://github.com/Mithril-mine/libmdbx-devel/issues/311)).
     - Fixed `mdbx_env_info_ex()` leaving the output unset on a not-open environment; zeroed now ([2/15 of #319](https://github.com/Mithril-mine/libmdbx-devel/issues/319)).
     - Fixed `MDBX_NEXT/PREV_MULTIPLE` without `MDBX_DUPFIXED` giving empty data and moving past the end ([3/15 of #319](https://github.com/Mithril-mine/libmdbx-devel/issues/319)).
