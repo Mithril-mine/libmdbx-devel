@@ -38,6 +38,10 @@ namespace {
 
 void do_ctl(const char *request, char *reply, size_t size) { EXPECT_EQ(0, mdbx_tst_probe_ctl(request, reply, size)); }
 
+void do_ctl_reject(const char *request, char *reply, size_t size) {
+  EXPECT_NE(0, mdbx_tst_probe_ctl(request, reply, size));
+}
+
 void fire_sites(void) {
   MDBX_TST_MPROBE_COLLECT(test_counter, 42);
   MDBX_TST_MPROBE_WATCH(test_event, 7);
@@ -100,6 +104,32 @@ TEST(probes, bus_end_to_end) {
     EXPECT_NE(nullptr, p);
     free(p);
   }
+
+  /* 6b. The alloc-fault count is decimal digits only: the parser refuses a
+   * leading whitespace, a sign and trailing garbage, where the former CRT
+   * strtoull() accepted the whitespace and the sign forms; an overflow
+   * saturates to the maximum, so an absurd count still arms and the next
+   * allocation fails
+   * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/924). */
+  do_ctl_reject("alloc-fault  1", reply, sizeof(reply));
+  do_ctl_reject("alloc-fault +1", reply, sizeof(reply));
+  do_ctl_reject("alloc-fault -1", reply, sizeof(reply));
+  do_ctl_reject("alloc-fault 1x", reply, sizeof(reply));
+  do_ctl("alloc-fault 18446744073709551616", reply, sizeof(reply));
+  EXPECT_EQ(nullptr, mdbx_tst_mprobe_alloc(64, "test"));
+  do_ctl("alloc-fault none", reply, sizeof(reply));
+  {
+    void *p = mdbx_tst_mprobe_alloc(64, "test");
+    EXPECT_NE(nullptr, p);
+    free(p);
+  }
+
+  /* 6c. A count beyond the counter's width on a 32-bit host (2^32) arms as
+   * well: the parse saturates to SIZE_MAX instead of narrowing to zero
+   * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/924). */
+  do_ctl("alloc-fault 4294967296", reply, sizeof(reply));
+  EXPECT_EQ(nullptr, mdbx_tst_mprobe_alloc(64, "test"));
+  do_ctl("alloc-fault none", reply, sizeof(reply));
 
   /* 7. mode count: a failing DEV_ASSERT records but does not abort. */
   do_ctl("mode count", reply, sizeof(reply));

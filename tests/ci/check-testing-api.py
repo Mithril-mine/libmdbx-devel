@@ -3,7 +3,7 @@
 `@anchor:tests-agents-md-testing-api`,
 issue https://github.com/Mithril-mine/libmdbx-devel/issues/519).
 
-Checks five invariants of the staged "no direct inclusion" campaign:
+Checks six invariants of the staged "no direct inclusion" campaign:
 
 (a) every `MDBX_TST_*` mirror macro defined in `tests/api.h` is pinned with
     a `STATIC_ASSERT`/`STATIC_ASSERT_MSG` in `tests/api.c` - a drift of a
@@ -32,7 +32,13 @@ Checks five invariants of the staged "no direct inclusion" campaign:
 (e) the guideline heading the unit-name export check cites stands verbatim
     as a heading line of tests/AGENTS.md - the citation follows the
     document, a renamed or reworded section reddens the lint
-    (check_cited_guideline_heading()).
+    (check_cited_guideline_heading());
+(f) `tests/api.c` allocates through the osal allocators
+    (`osal_malloc`/`osal_calloc`/`osal_realloc`/`osal_free`), never the raw
+    CRT allocators - the Release CRT-free Windows links resolve no CRT
+    allocators in the library TU the file is compiled into
+    (check_api_allocators(), tests/AGENTS.md, issue
+    https://github.com/Mithril-mine/libmdbx-devel/issues/924).
 
 Usage: check-testing-api.py [repo-root]  (defaults to the repo of this file)
 Exit codes: 0 = clean, 1 = violations found (printed to stdout).
@@ -62,6 +68,15 @@ MIRROR_RE = re.compile(r'^#\s*define\s+(MDBX_TST_[A-Za-z0-9_]+)', re.M)
 # the API functions are lowercase `mdbx_tst_*` and the macro mirrors are
 # uppercase `MDBX_TST_*`.
 TYPES_RE = re.compile(r'\bMDBX_tst_[A-Za-z0-9_]+\b')
+
+# C comments and string/char literals are not code: an allocator name
+# inside them is no reference (tests/api.c is C - no raw strings; a
+# backslash-newline splice is not unwound - the file carries none).
+_C_NONCODE_RE = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'", re.S)
+
+# The raw CRT allocator names as whole words in the code: a call, an
+# address-of or a macro reference all pull the CRT symbol into the library TU.
+_RAW_ALLOCATOR_RE = re.compile(r"\b(malloc|calloc|realloc|strdup|free)\b")
 
 
 def check_mirror_pins():
@@ -134,6 +149,35 @@ def check_sanctioned_includes():
                         problems.append("{}: unsanctioned direct inclusion of {} "
                                         "(issue https://github.com/Mithril-mine/libmdbx-devel/issues/519)"
                                         .format(unit_key, src_ref))
+    return problems
+
+
+def _code_only(text):
+    """`text` with every comment and string/char literal blanked out - the
+    newlines are kept, so a match is still reported at its own line."""
+    return _C_NONCODE_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+
+
+def check_api_allocators(root=None):
+    """No raw CRT allocators in tests/api.c: the osal wrappers only.
+
+    The file is compiled into the library TU, and the Release CRT-free
+    Windows links (/NODEFAULTLIB) resolve no CRT allocators
+    (tests/AGENTS.md, issue https://github.com/Mithril-mine/libmdbx-devel/issues/924).
+    Under MDBX_PROBES the osal_* wrappers route through the probe-bus, so
+    the testing API's allocations stay probe-controllable on every leg.
+    The scan runs over the code only - comments and string/char literals
+    are not code - and flags every whole-word reference to a raw allocator
+    name: a call, an address-of, a macro line."""
+    with open(os.path.join(root or ROOT, "tests", "api.c"), encoding="utf-8") as f:
+        text = f.read()
+    problems = []
+    for m in _RAW_ALLOCATOR_RE.finditer(_code_only(text)):
+        problems.append("tests/api.c:{}: the raw CRT {} - use the osal wrappers "
+                        "(osal_malloc/osal_calloc/osal_realloc/osal_strdup/osal_free); the "
+                        "CRT-free links resolve no CRT allocators in the library "
+                        "TU (issue https://github.com/Mithril-mine/libmdbx-devel/issues/924)"
+                        .format(text.count("\n", 0, m.start()) + 1, m.group(1)))
     return problems
 
 
@@ -439,6 +483,7 @@ def main(argv):
     types, type_problems = check_type_pins()
     problems += type_problems
     problems += check_sanctioned_includes()
+    problems += check_api_allocators()
     index = registration_index()
     problems += index[2]
     problems += check_merged_suites(index)
@@ -453,7 +498,8 @@ def main(argv):
         print("types found in tests/api.h: " + (", ".join(types) if types else "(none)"))
         return 1
     print("testing-API regulation: clean ({} mirror(s) and {} type(s) pinned, "
-          "the src/-includes within the sanctioned list, "
+          "the src/-includes within the sanctioned list, the api.c allocators "
+          "through the osal wrappers, "
           "the MDBX_TST_UNIT_NAME export and its APPEND-only chain checked)".format(
               len(mirrors), len(types)))
     return 0

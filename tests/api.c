@@ -21,7 +21,13 @@
  * Naming rules: every public function here is prefixed with `mdbx_tst_`,
  * every private (implementation-internal) function/type with `tst_`. As
  * this API grows, the monolithic tests/api.c will be split into per-area
- * parts in the tests/api/ directory. */
+ * parts in the tests/api/ directory.
+ *
+ * All the allocations here go through the osal allocators (osal_malloc/
+ * osal_calloc/osal_realloc/osal_free), never the CRT directly: the CRT-free
+ * Windows links resolve no CRT allocators in the library TU this file is
+ * compiled into (issues https://github.com/Mithril-mine/libmdbx-devel/issues/924,
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/925). */
 
 #include "../src/internals.h"
 
@@ -349,7 +355,7 @@ int tst_cursor_put_stub(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, un
   for (unsigned r = 0; r < tst_nrecords; ++r)
     if (!tst_abandoned[r] && tst_record_keys[r] == k)
       tst_abandoned[r] = true;
-  data->iov_base = malloc(data->iov_len);
+  data->iov_base = osal_malloc(data->iov_len);
   assert(data->iov_base != nullptr);
   memset(data->iov_base, 0, data->iov_len); /* RESERVE leaves the buffer uninitialized */
   assert(tst_nrecords < sizeof(tst_records) / sizeof(tst_records[0]));
@@ -415,7 +421,7 @@ static void tst_scenario(size_t N, unsigned g, unsigned grow_at_put, bool lifo, 
    * scratch of the real pnl_sort lives in the tail beyond the data, so the
    * allocation must be ~2x the size (see pnl_size2bytes' doubling) plus the
    * headroom for the appended pages and the canary prefix. */
-  uint32_t *const raw = (uint32_t *)malloc((32 + 2 + 2 * N + 64) * sizeof(uint32_t));
+  uint32_t *const raw = (uint32_t *)osal_malloc((32 + 2 + 2 * N + 64) * sizeof(uint32_t));
   assert(raw != nullptr);
   for (unsigned i = 0; i < 32; ++i)
     raw[i] = 0xA5C3A5C3u;           /* canaries before the alloclen slot */
@@ -464,14 +470,14 @@ static void tst_scenario(size_t N, unsigned g, unsigned grow_at_put, bool lifo, 
   /* The stored records must jointly hold exactly the crafted pages plus the
    * appended ones - no junk, nothing dropped. */
   const size_t expect_n = N + g;
-  uint32_t *expect = (uint32_t *)malloc((expect_n + 1) * sizeof(uint32_t));
+  uint32_t *expect = (uint32_t *)osal_malloc((expect_n + 1) * sizeof(uint32_t));
   size_t expect_count = 0;
   for (size_t i = 0; i < N; ++i)
     expect[expect_count++] = (uint32_t)(fu - 100 - 2 * i);
   for (unsigned i = 0; i < g; ++i)
     expect[expect_count++] = (uint32_t)(tst_appended_hi - i);
 
-  uint32_t *got = (uint32_t *)malloc((expect_n + 1) * sizeof(uint32_t));
+  uint32_t *got = (uint32_t *)osal_malloc((expect_n + 1) * sizeof(uint32_t));
   size_t got_count = 0;
   bool records_valid = true, counts_ok = true, order_ok = true;
   size_t stored_pages = 0;
@@ -526,12 +532,12 @@ static void tst_scenario(size_t N, unsigned g, unsigned grow_at_put, bool lifo, 
   snprintf(what, sizeof(what), "records == crafted+appended (N=%zu g=%u)", N, g);
   tst_report(what, multiset_ok);
 
-  free(expect);
-  free(got);
+  osal_free(expect);
+  osal_free(got);
   for (unsigned r = 0; r < tst_nrecords; ++r)
-    free(tst_records[r]);
+    osal_free(tst_records[r]);
   tst_nrecords = 0;
-  free(raw);
+  osal_free(raw);
   tst_txn = nullptr;
 }
 

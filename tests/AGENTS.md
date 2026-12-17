@@ -522,6 +522,13 @@ with fault injection (the probe-bus/MPROBE family).
   and the non-alloy CMake source list appends it under the same gate.
   There is nothing per-test to wire up: every consumer of `mdbx.h` sees
   the declarations;
+- **allocations through the osal allocators**: the implementation uses
+  `osal_malloc`/`osal_calloc`/`osal_realloc`/`osal_free`, never the CRT
+  allocators directly - the Release CRT-free Windows links resolve no CRT
+  allocators in the library TU (`/NODEFAULTLIB` in non-Debug configs;
+  issues https://github.com/Mithril-mine/libmdbx-devel/issues/924 and
+  https://github.com/Mithril-mine/libmdbx-devel/issues/925);
+  `tests/ci/check-testing-api.py` refuses the raw spellings;
 - **no direct `#include` from `src/**` in tests**: neither tests nor the
   framework `#include` anything from `src/` - not the implementation code
   (`src/*.c`) and not the headers. The single exception is `tests/api.c`,

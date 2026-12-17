@@ -16,7 +16,13 @@ and the SUITE agreement the merged-suite check consumes; the real-tree
 export pin; the export mutations (an append dropped from either
 registering function, a commented-out append counted as a dropped one, a
 caller replacing the ENVIRONMENT chain, a value containing the word APPEND
-masking nothing); and the module docstring's enumeration of the tests.
+masking nothing); the api.c allocator pin (the real tree is clean, and a
+synthetic tests/api.c shows comments and string/char literals are not
+code, a char literal included, a multi-line comment, a comment opener
+inside a literal, an apostrophe inside a comment, an escaped quote; a
+macro line is code, a call split across lines is reported once, and a
+bare reference with no call parentheses is flagged); and the module
+docstring's enumeration of the tests.
 The cases, named for the check at the bottom of this file:
 test_merged_keyword_ends_the_sources_list,
 test_keyword_ends_the_source_list, test_quoted_source_is_registered,
@@ -24,6 +30,7 @@ test_unit_name_export_is_pinned, test_unit_name_export_mutations_are_flagged,
 test_unit_name_export_body_set_is_flagged,
 test_cited_guideline_heading_is_guarded,
 test_cited_heading_inside_a_fence_is_not_matched,
+test_api_allocators_are_the_osal_wrappers,
 test_header_enumerates_every_case.
 Run: python3 -m pytest tests/ci/test_check_testing_api.py -q"""
 
@@ -280,6 +287,67 @@ def test_cited_heading_inside_a_fence_is_not_matched():
         problems = cta.check_cited_guideline_heading(root)
         assert len(problems) == 1
         assert "the cited guideline heading is not found verbatim" in problems[0]
+
+
+def test_api_allocators_are_the_osal_wrappers():
+    # the allocator check: the real tests/api.c is clean (the osal wrappers
+    # only), and a synthetic file pins both directions - comments and
+    # string/char literals are not code (a char literal included, a
+    # multi-line comment, a comment opener inside a literal, an apostrophe
+    # inside a comment, an escaped quote), a macro line is code, a call
+    # split across lines is reported once at the line of the name, and a
+    # bare reference with no call parentheses is flagged
+    repo_root = os.path.dirname(os.path.dirname(_here))
+    assert cta.check_api_allocators(repo_root) == []
+    clean = ("void *a = osal_malloc(16);\n"
+             "void *b = osal_calloc(2, 16);\n"
+             "void *c = osal_realloc(a, 32);\n"
+             "char *d = osal_strdup(\"x\");\n"
+             "osal_free(b);\n"
+             "/* free(p) in a comment */\n"
+             "// malloc(1)\n"
+             "int x = 0; /* free(p) */\n"
+             "char q = '\"'; log(\"free()\");\n"
+             "/* a block comment over\n"
+             "   two lines: calloc(2, 16) */\n"
+             "log(\"/* not a comment: free()\");\n"
+             "/* don't realloc here */\n"
+             "log(\"escaped \\\"quote: strdup()\");\n")
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, "tests"))
+        with open(os.path.join(root, "tests", "api.c"), "w") as f:
+            f.write(clean)
+        assert cta.check_api_allocators(root) == []
+        dirty = ("void *a = malloc(16);\n"
+                 "void *b = calloc(2, 16);\n"
+                 "void *c = realloc(a, 32);\n"
+                 "char *d = strdup(\"x\");\n"
+                 "free(b);\n"
+                 "#define xmalloc(n) malloc(n)\n"
+                 "void *e =\n"
+                 "malloc\n"
+                 "(16);\n"
+                 "void *(*alias)() = malloc;\n")
+        with open(os.path.join(root, "tests", "api.c"), "w") as f:
+            f.write(dirty)
+        problems = cta.check_api_allocators(root)
+        assert len(problems) == 8
+        # each of the five raw names in a plain call: exactly once, at its
+        # own line, the name in the message
+        for name, line_no in (("malloc", 1), ("calloc", 2), ("realloc", 3),
+                              ("strdup", 4), ("free", 5)):
+            hits = [p for p in problems
+                    if p.startswith("tests/api.c:{}:".format(line_no))]
+            assert len(hits) == 1 and "the raw CRT {}".format(name) in hits[0]
+        # the macro line is code: `#define xmalloc(n) malloc(n)` is reported
+        hits = [p for p in problems if p.startswith("tests/api.c:6:")]
+        assert len(hits) == 1 and "the raw CRT malloc" in hits[0]
+        # the split call is reported once, at the line of the name
+        hits = [p for p in problems if p.startswith("tests/api.c:8:")]
+        assert len(hits) == 1 and "the raw CRT malloc" in hits[0]
+        # a bare reference with no call parentheses is flagged too
+        hits = [p for p in problems if p.startswith("tests/api.c:10:")]
+        assert len(hits) == 1 and "the raw CRT malloc" in hits[0]
 
 
 def test_header_enumerates_every_case():
