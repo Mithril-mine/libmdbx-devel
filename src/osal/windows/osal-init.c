@@ -131,6 +131,11 @@ void windows_import(void) {
       MDBX_IMPORT(hNtdll, NtFsControlFile);
       MDBX_IMPORT(hNtdll, NtExtendSection);
       ENSURE(imports.NtExtendSection);
+      /* The granular flush of osal_fsync(): absence is a supported state
+       * (Windows 7 and older), osal_fsync() falls back to FlushFileBuffers(),
+       * so no ENSURE here - unlike the section extension above. Skipped under
+       * Wine for the same reason as the rest of the ntdll imports. */
+      MDBX_IMPORT(hNtdll, NtFlushBuffersFileEx);
     }
   }
 

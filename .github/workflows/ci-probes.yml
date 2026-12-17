@@ -5,7 +5,7 @@ name: ci-probes
 # that MDBX_PROBES builds cleanly and the probe-gated regression tests pass on
 # Linux, Windows and macOS. Lightweight: a single cell, the probe self-tests
 # plus the MDBX_PROBES-gated issue regressions (gh0103_restart, gh0104_clone,
-# gh0327, gh0332, gh0333, gh0337, gh0331_direct, gh0334_remap — the
+# gh0327, gh0332, gh0333, gh0337, gh0331_direct, gh0334_remap, gh0847 — the
 # inapplicable ones skip themselves: the Windows-only regressions skip
 # elsewhere, the POSIX-side ones skip on Windows).
 # Supersedes ci-tracing (mprobe v1, tests/tracing/): the engine-side
@@ -57,7 +57,7 @@ jobs:
     - name: build
       shell: bash
       run: |
-        cmake --build @ci-probes --target t_details-probes t_issues-probes t_issues-probes-defs t_issues-env-io t_reader-lock-failure-gh0332 t_remap-suspend-failure-gh0333 -j 4
+        cmake --build @ci-probes --target t_details-probes t_issues-probes t_issues-probes-defs t_issues-env-io t_ntflush-granularity-gh0847 t_reader-lock-failure-gh0332 t_remap-suspend-failure-gh0333 -j 4
 
     - name: test
       shell: bash
@@ -65,4 +65,4 @@ jobs:
         # The -R regex pins the registered names of the probe cells;
         # --no-tests=error fails the cell when a rename empties the
         # selection instead of passing a run of nothing.
-        ctest --test-dir @ci-probes -R '^probes$|^probes-ipc$|^nested-rollback-restart-gh0103$|^txn-park-clone-gh0104$|^copy-range-fallback-gh0327$|^reader-lock-failure-gh0332$|^remap-suspend-failure-gh0333$|^copy-renew-ousted-gh0337$|^copy-create-direct-gh0331$|^mapsize-fail-remap-gh0334$|^meta-undo-fault-injection-gh0882$' --output-on-failure --no-tests=error --schedule-random -j 4
+        ctest --test-dir @ci-probes -R '^probes$|^probes-ipc$|^nested-rollback-restart-gh0103$|^ntflush-granularity-gh0847$|^txn-park-clone-gh0104$|^copy-range-fallback-gh0327$|^reader-lock-failure-gh0332$|^remap-suspend-failure-gh0333$|^copy-renew-ousted-gh0337$|^copy-create-direct-gh0331$|^mapsize-fail-remap-gh0334$|^meta-undo-fault-injection-gh0882$' --output-on-failure --no-tests=error --schedule-random -j 4

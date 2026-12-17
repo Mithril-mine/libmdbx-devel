@@ -76,8 +76,61 @@ bool osal_pathequal(const pathchar_t *l, const pathchar_t *r, size_t len) {
   return true;
 }
 
+/* The latch of the last full flush: the handle, the identity of that file and
+ * the EOF it covered. This is the airtight growth rule of the granularity - a
+ * data-only flush does not guarantee that a grown EOF reaches the medium, so
+ * the permission to skip the metadata flush is earned by the unchanged size
+ * alone, not by any engine-side proxy - the lemma
+ * windows-data-only-flush-unchanged-eof of
+ * docs/engineering/libmdbx-invariants.md. The identity is the volume serial
+ * number with the file index (osal_fileid_t, the same pair as
+ * osal_fileid_by_fd()/osal_fileid_by_path() deliver): Windows reuses handle
+ * numbers aggressively, so the number alone cannot key the latch - a reused
+ * number of another file must not inherit a stale permission. The latch is
+ * keyed by the exact handle number, so a second descriptor of the same file
+ * (the lazy/dsync/overlapped handles carry their own numbers) does not
+ * inherit the permission - its data-only-grade flush downgrades to the full
+ * one, and the full flush re-latches with that number. The latch holds ONE
+ * handle: two environments of one process, or an environment beside a copy,
+ * evict each other's permission, so their interleaved bare data flushes are
+ * all full flushes - correct, only slower. Otherwise the state is advisory:
+ * any mismatch, unmeasurable size or racing value merely downgrades the
+ * flush to the full one, which is always durability-safe - and the size is
+ * measured both before and after the full flush, with the permission latched
+ * only when the two measurements are equal, so a size change inside the
+ * flush's window is never latched as covered.
+ *
+ * The accesses are serialized by the process-wide SRWLock, not by the fences
+ * alone: the payload is wider than the atomic word on the 32-bit legs, where
+ * a torn or mixed-with-the-previous-store read could otherwise coincide with
+ * the measured EOF of the same handle under parallel flushes. The lock is
+ * zero-initialized, which is the initialized state of both the native SRWLOCK
+ * (SRWLOCK_INIT) and the stub fallback of osal-init.c. */
+static osal_srwlock_t osal_full_flush_latch_lock;
+static mdbx_filehandle_t osal_full_flush_fd = INVALID_HANDLE_VALUE;
+static osal_fileid_t osal_full_flush_fileid;
+static uint64_t osal_full_flush_eof;
+
+/* Invalidates the latch: every handle creation and destruction point of the
+ * OSAL calls it, so a fresh or a Windows-reused handle number always starts
+ * with the unknown state - its first flush is a full one. The enumeration is
+ * closed: every file handle that may reach osal_fsync() is created by
+ * osal_openfile() and destroyed by osal_closefile() - including the ioring's
+ * overlapped_fd, whose direct CloseHandle() is routed through
+ * osal_closefile() - while the event/thread/section handles and the transient
+ * probe handle of osal_fileid_by_path() never reach osal_fsync(). */
+static void osal_full_flush_latch_reset(void) {
+  imports.srwl_AcquireExclusive(&osal_full_flush_latch_lock);
+  osal_full_flush_fd = INVALID_HANDLE_VALUE;
+  imports.srwl_ReleaseExclusive(&osal_full_flush_latch_lock);
+}
+
 int osal_openfile(const enum osal_openfile_purpose purpose, const MDBX_env *env, const pathchar_t *pathname,
                   mdbx_filehandle_t *fd, mdbx_mode_t unix_mode_bits) {
+  /* A fresh handle starts with the unknown full-flush latch - its first flush
+   * is a full one (`@anchor: windows-full-flush-eof-latch`); Windows reuses
+   * the handle numbers, so the reset must precede any CreateFileW(). */
+  osal_full_flush_latch_reset();
   *fd = INVALID_HANDLE_VALUE;
 
   DWORD CreationDisposition = unix_mode_bits ? OPEN_ALWAYS : OPEN_EXISTING;
@@ -175,7 +228,13 @@ int osal_openfile(const enum osal_openfile_purpose purpose, const MDBX_env *env,
   return MDBX_SUCCESS;
 }
 
-int osal_closefile(mdbx_filehandle_t fd) { return CloseHandle(fd) ? MDBX_SUCCESS : (int)GetLastError(); }
+int osal_closefile(mdbx_filehandle_t fd) {
+  /* The latch dies with its handle: a closed number may be reused by Windows
+   * for another file, which must start with the unknown state
+   * (`@anchor: windows-full-flush-eof-latch`). */
+  osal_full_flush_latch_reset();
+  return CloseHandle(fd) ? MDBX_SUCCESS : (int)GetLastError();
+}
 
 int osal_pread(mdbx_filehandle_t fd, void *buf, size_t bytes, uint64_t offset) {
   return osal_pread_ev(fd, 0, buf, bytes, offset);
@@ -287,18 +346,115 @@ int osal_dxb_write_stubv(const MDBX_env *env, struct iovec *iov, size_t sgvcnt, 
   return osal_pwritev(env->lazy_fd, iov, sgvcnt, offset);
 }
 
+/* The per-process latch of the data-only flush acceptance: flipped off by
+ * the first rejected data-only attempt, whatever NTSTATUS it answered, so a
+ * steady NOMETASYNC commit never pays a failing syscall per commit. The
+ * latch is process-wide: one rejection - from any environment's volume -
+ * disables the data-only flush for every environment of the process for its
+ * life, the safe side of the bargain. The relaxed atomic of the suite keeps
+ * the access race-free by construction. The absence of the import (Windows 7
+ * and older, Wine) is the same "full flush only" state, just decided once at
+ * startup by windows_import(). */
+static mdbx_atomic_uint32_t osal_dsync_only_rejected;
+
+/* Why the full-flush leg was taken, as the osal_sync_full probe's value. */
+enum osal_sync_full_reason {
+  osal_sync_full_requested,     /* the SIZE and/or IODQ bits request the full flush */
+  osal_sync_full_import_absent, /* NtFlushBuffersFileEx() is not available */
+  osal_sync_full_flag_latched,  /* the data-only flag was rejected, latched off */
+  osal_sync_full_eof_unmatched, /* the unchanged-size proof failed */
+  osal_sync_full_query_failed   /* the candidate identity/size query failed */
+};
+
+/* The single Windows flush primitive behind osal_fsync()/osal_msync(): the
+ * granularity rides the existing `enum osal_syncmode_bits` - a bare
+ * MDBX_SYNC_DATA request is the fdatasync-grade data-only flush served by
+ * NtFlushBuffersFileEx()'s FLUSH_FLAGS_FILE_DATA_SYNC_ONLY, every other
+ * flush-capable combination (SIZE and/or IODQ, in any pairing with DATA) is
+ * the full flush, the FlushFileBuffers() equivalent of NtFlushBuffersFileEx()
+ * with no flags - the conservative, pre-existing behaviour of this leg. The
+ * POSIX leg differs in its own way (it switches on DATA|SIZE alone: DATA with
+ * IODQ is fdatasync() there, IODQ alone a no-op), so the legs are aligned in
+ * intent, not bit-for-bit. */
+/* @anchor: windows-osal-fsync-granularity */
 int osal_fsync(mdbx_filehandle_t fd, enum osal_syncmode_bits mode_bits) {
-  if ((mode_bits & (MDBX_SYNC_DATA | MDBX_SYNC_IODQ)) && !FlushFileBuffers(fd))
+  if ((mode_bits & (MDBX_SYNC_DATA | MDBX_SYNC_IODQ)) == 0)
+    return MDBX_SUCCESS /* nothing to flush, as before */;
+
+  /* The candidate check, before the fallback's per-process latch: once the
+   * data-only flag is rejected there is nothing to serve, so the check - and
+   * its single metadata query - must not be paid anymore. The query itself is
+   * one osal_fileid_size_by_fd() call, which serves both the unchanged-size
+   * proof and the identity. */
+  osal_fileid_t fileid;
+  uint64_t eof;
+  bool unchanged_since_full_flush = false;
+  bool candidate_query_failed = false;
+  if (mode_bits == MDBX_SYNC_DATA && !atomic_load32(&osal_dsync_only_rejected, mo_Relaxed) &&
+      imports.NtFlushBuffersFileEx != nullptr) {
+    const int rc = osal_fileid_size_by_fd(fd, &fileid, &eof);
+    if (likely(rc == MDBX_SUCCESS)) {
+      imports.srwl_AcquireExclusive(&osal_full_flush_latch_lock);
+      unchanged_since_full_flush =
+          osal_full_flush_fd == fd && osal_fileid_eq(&fileid, &osal_full_flush_fileid) && osal_full_flush_eof == eof;
+      imports.srwl_ReleaseExclusive(&osal_full_flush_latch_lock);
+    } else {
+      candidate_query_failed = true;
+      WARNING("osal_fsync: the candidate identity/size query failed: fd %p, error %d", fd, rc);
+    }
+  }
+
+  if (unchanged_since_full_flush) {
+    IO_STATUS_BLOCK iosb;
+    NTSTATUS status = imports.NtFlushBuffersFileEx(fd, FLUSH_FLAGS_FILE_DATA_SYNC_ONLY, nullptr, 0, &iosb);
+    /* The fault site allows tests to fail the data-only attempt deterministically. */
+    MPROBE_FAULT(osal_sync_data_only_err, status);
+    MPROBE_WATCH(osal_sync_data_only, status);
+    if (NT_SUCCESS(status))
+      return MDBX_SUCCESS;
+    /* Anything but success latches the process onto the full flush and this
+     * call falls back to it: which systems reject the flag with which status
+     * is undocumented, so the outcome is the full flush's own - returned
+     * below through the existing conversion, nothing swallowed. */
+    /* @anchor: windows-dsync-only-latch */
+    atomic_store32(&osal_dsync_only_rejected, true, mo_Relaxed);
+  }
+
+  const enum osal_sync_full_reason reason = (mode_bits != MDBX_SYNC_DATA)   ? osal_sync_full_requested
+                                            : !imports.NtFlushBuffersFileEx ? osal_sync_full_import_absent
+                                            : candidate_query_failed        ? osal_sync_full_query_failed
+                                            : atomic_load32(&osal_dsync_only_rejected, mo_Relaxed)
+                                                ? osal_sync_full_flag_latched
+                                                : osal_sync_full_eof_unmatched;
+  MPROBE_WATCH(osal_sync_full, reason);
+
+  if (!FlushFileBuffers(fd))
     return (int)GetLastError();
+
+  /* Latch what this full flush covered, with the file's identity. The size
+   * is measured before and after the flush, and the latch is filled only
+   * when the two measurements are equal: a size change inside the flush's
+   * window is not covered by it, so the latch stays unset and the next bare
+   * data request takes the full flush again. Invalidated first, so a failed
+   * size query leaves no stale permission behind. The resets at the
+   * open/close points pair with this latch. */
+  /* @anchor: windows-full-flush-eof-latch */
+  imports.srwl_AcquireExclusive(&osal_full_flush_latch_lock);
+  osal_full_flush_fd = INVALID_HANDLE_VALUE;
+  uint64_t eof_before_flush;
+  if (osal_fileid_size_by_fd(fd, &fileid, &eof_before_flush) == MDBX_SUCCESS &&
+      osal_fileid_size_by_fd(fd, &fileid, &eof) == MDBX_SUCCESS && eof_before_flush == eof) {
+    osal_full_flush_fileid = fileid;
+    osal_full_flush_eof = eof;
+    osal_full_flush_fd = fd;
+  }
+  imports.srwl_ReleaseExclusive(&osal_full_flush_latch_lock);
   return MDBX_SUCCESS;
 }
 
 int osal_filesize(mdbx_filehandle_t fd, uint64_t *length) {
-  BY_HANDLE_FILE_INFORMATION info;
-  if (!GetFileInformationByHandle(fd, &info))
-    return (int)GetLastError();
-  *length = info.nFileSizeLow | (uint64_t)info.nFileSizeHigh << 32;
-  return MDBX_SUCCESS;
+  osal_fileid_t unused;
+  return osal_fileid_size_by_fd(fd, &unused, length);
 }
 
 int osal_is_pipe(mdbx_filehandle_t fd) {

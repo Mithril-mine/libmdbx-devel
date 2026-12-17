@@ -191,6 +191,16 @@ typedef enum _SECTION_INHERIT { ViewShare = 1, ViewUnmap = 2 } SECTION_INHERIT;
 
 typedef NTSTATUS(NTAPI *MDBX_NtExtendSection)(IN HANDLE SectionHandle, IN PLARGE_INTEGER NewSectionSize);
 
+/* NtFlushBuffersFileEx() and its flags are delivered by the WDK's <ntifs.h> only,
+ * not by the user-mode headers: values from the WDK header (wdm/ntifs, see MS Learn
+ * NtFlushBuffersFileEx and the phnt ntioapi.h). */
+#ifndef FLUSH_FLAGS_FILE_DATA_SYNC_ONLY
+#define FLUSH_FLAGS_FILE_DATA_SYNC_ONLY 0x00000004 /* NTDDI_REDSTONE1, NTFS only */
+#endif                                             /* FLUSH_FLAGS_FILE_DATA_SYNC_ONLY */
+
+typedef NTSTATUS(NTAPI *MDBX_NtFlushBuffersFileEx)(IN HANDLE FileHandle, IN ULONG Flags, IN OPTIONAL PVOID Parameters,
+                                                   IN ULONG ParametersSize, OUT PIO_STATUS_BLOCK IoStatusBlock);
+
 typedef LSTATUS(WINAPI *MDBX_RegGetValueA)(HKEY hkey, LPCSTR lpSubKey, LPCSTR lpValue, DWORD dwFlags, LPDWORD pdwType,
                                            PVOID pvData, LPDWORD pcbData);
 
@@ -208,6 +218,7 @@ struct libmdbx_imports {
   osal_srwlock_t_function srwl_ReleaseExclusive;
   osal_srwlock_t_try_function srwl_TryAcquireExclusive;
   MDBX_NtExtendSection NtExtendSection;
+  MDBX_NtFlushBuffersFileEx NtFlushBuffersFileEx;
   MDBX_GetFileInformationByHandleEx GetFileInformationByHandleEx;
   MDBX_GetVolumeInformationByHandleW GetVolumeInformationByHandleW;
   MDBX_GetFinalPathNameByHandleW GetFinalPathNameByHandleW;

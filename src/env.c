@@ -259,23 +259,31 @@ __cold int env_open(MDBX_env *env, mdbx_mode_t mode) {
    *         использовать O_DSYNC;
    *       - не использовать O_DSYNC и вызывать fdatasync() после записи данных.
    *
-   *      На Windows же следует минимизировать использование FlushFileBuffers()
-   *      из-за проблем с производительностью. Однако в режиме MDBX_NOMETASYNC
-   *      на Windows сброс выполняется на каждом коммите: этот режим исключён
+   *      На Windows же следует минимизировать полные сбросы (FlushFileBuffers())
+   *      из-за проблем с производительностью. В режиме MDBX_NOMETASYNC на
+   *      Windows сброс выполняется на каждом коммите: этот режим исключён
    *      из write-through пути (см. durable_iopath ниже), поэтому дескриптор
    *      данных с FILE_FLAG_WRITE_THROUGH не открывается, fd4meta остаётся
    *      на буферизованном lazy_fd, т.е. данные и мета пишутся через обычный
    *      буферизованный дескриптор, а dxb_sync_locked() на коммите с
-   *      несброшенными страницами данных выполняет FlushFileBuffers().
+   *      несброшенными страницами данных выполняет сброс через osal_fsync().
+   *      Сброс здесь гранулярный (`@anchor:windows-osal-fsync-granularity` в
+   *      src/osal/windows/osal-file.c): пока размер файла не менялся
+   *      с последнего полного сброса, коммит завершается data-only сбросом
+   *      NtFlushBuffersFileEx() без дорогой записи метаданных файловой
+   *      системы, а при росте файла выполняется полный сброс (лемма
+   *      windows-data-only-flush-unchanged-eof в
+   *      docs/engineering/libmdbx-invariants.md).
    *
    *      Убрать такой сброс полностью нельзя, пока мета остаётся отложенной:
    *      CoW-инвариант требует, чтобы мета предыдущей транзакции была
    *      закреплена на носителе до переиспользования освобождённых ею
    *      страниц. Поэтому даже реализация write-through дизайна для данных
-   *      (FlushFileBuffers() перед записью данных только при несовпадении
-   *      meta_sync_txnid) оставила бы один FlushFileBuffers() на коммит,
+   *      (полный сброс перед записью данных только при несовпадении
+   *      meta_sync_txnid) оставила бы один полный сброс на коммит,
    *      который для мелких транзакций дороже нескольких write-through
-   *      записей durable-режима, см.
+   *      записей durable-режима; гранулярный сброс делает этот сценарий
+   *      дешевле, см.
    *      https://github.com/Mithril-mine/libmdbx-devel/issues/847
    *
    *   3) В режиме MDBX_SAFE_NOSYNC - O_DSYNC нет смысла использовать, пока не
@@ -321,10 +329,14 @@ __cold int env_open(MDBX_env *env, mdbx_mode_t mode) {
    * scatter/gather, которые работают в обход проблемного unified page
    * cache и поэтому почти бесполезны в libmdbx).
    *
-   * При этом всё еще хуже при использовании FlushFileBuffers(), что также
-   * требуется после FlushViewOfFile() в режиме MDBX_WRITEMAP. Поэтому
-   * на Windows вместо FlushViewOfFile() и FlushFileBuffers() следует
-   * использовать запись через дескриптор с FILE_FLAG_WRITE_THROUGH.
+   * При этом всё еще хуже при использовании полного сброса FlushFileBuffers():
+   * в режиме MDBX_WRITEMAP сброс выполняется после FlushViewOfFile(), и он
+   * гранулярный (`@anchor:windows-osal-fsync-granularity` в
+   * src/osal/windows/osal-file.c): пока размер файла не менялся с последнего
+   * полного сброса, выполняется дешёвый data-only сброс, а при росте файла -
+   * полный FlushFileBuffers(). Поэтому на Windows в durable-режимах вместо
+   * FlushViewOfFile() с последующим полным сбросом следует использовать
+   * запись через дескриптор с FILE_FLAG_WRITE_THROUGH.
    *
    * В свою очередь, запись с FILE_FLAG_WRITE_THROUGH дешевле/быстрее
    * при использовании FILE_FLAG_OVERLAPPED. В результате, на Windows

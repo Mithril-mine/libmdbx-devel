@@ -136,13 +136,19 @@ uint32_t osal_monotime_to_16dot16(uint64_t monotime) {
   return ret;
 }
 
-int osal_fileid_by_fd(mdbx_filehandle_t fd, osal_fileid_t *id) {
+int osal_fileid_size_by_fd(mdbx_filehandle_t fd, osal_fileid_t *id, uint64_t *size) {
   BY_HANDLE_FILE_INFORMATION info;
   if (unlikely(!GetFileInformationByHandle(fd, &info)))
     return (int)GetLastError();
   id->a = info.dwVolumeSerialNumber;
   id->b = ((uint64_t)info.nFileIndexHigh << 32) | info.nFileIndexLow;
+  *size = info.nFileSizeLow | (uint64_t)info.nFileSizeHigh << 32;
   return MDBX_SUCCESS;
+}
+
+int osal_fileid_by_fd(mdbx_filehandle_t fd, osal_fileid_t *id) {
+  uint64_t size;
+  return osal_fileid_size_by_fd(fd, id, &size);
 }
 
 int osal_fileid_by_path(const pathchar_t *pathname, osal_fileid_t *id) {

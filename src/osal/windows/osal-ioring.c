@@ -552,7 +552,9 @@ void osal_ioring_destroy(osal_ioring_t *ior) {
   osal_free(ior->event_pool);
   CloseHandle(ior->async_done);
   if (ior->overlapped_fd)
-    CloseHandle(ior->overlapped_fd);
+    /* Via osal_closefile(): the direct CloseHandle() would skip the
+     * full-flush latch reset (`@anchor: windows-full-flush-eof-latch`). */
+    (void)osal_closefile(ior->overlapped_fd);
   memset(ior, 0, sizeof(osal_ioring_t));
 }
 

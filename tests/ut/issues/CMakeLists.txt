@@ -307,6 +307,26 @@ if(WIN32)
   # test: no probe-bus dependency, so the regular Windows CI cells run it.
   add_ut(shrink-throttle-scope-gh0217 SOURCE "issue_gh0217.c++" LABELS "ut;ut.issues")
   add_ut(env-delete-unused-gh0336 SOURCE "issue_gh0336.c++" LABELS "ut;ut.issues")
+  # issue https://github.com/Mithril-mine/libmdbx-devel/issues/847: the granular NtFlushBuffersFileEx
+  # flush of osal_fsync() (data-only while the file's size is unchanged since the last full flush),
+  # observed through the probe-bus (osal_sync_data_only / osal_sync_full), the flag-rejection fallback
+  # via the osal_sync_data_only_err FAULT site. Windows-only: the sites live in the Windows osal-file.c.
+  # The unit drives the bus through probe-ctl.h++, whose declarations gate on MDBX_PROBES, which the
+  # C++ test TUs do not see from config-cmake.h: the definition moves to the target (the
+  # t_issues-probes-defs scheme; no header of the PCH branches on it), and the MDBX_PROBES=1
+  # environment activates the registry at runtime.
+  # Coverage honesty: the unit needs the probe-bus (mdbx_probe_ctl), which exists only in the
+  # MDBX_PROBES builds - the Windows CI cells without probes do not cover it; the ci-probes workflow
+  # builds and runs it (its Windows matrix leg).
+  if(MDBX_PROBES)
+    add_ut(ntflush-granularity-gh0847 SOURCE "issue_gh0847_ntflush.c++" LABELS "ut;ut.issues")
+    if(TARGET t_ntflush-granularity-gh0847)
+      # no target without GoogleTest (the requested C++ standard below its minimum)
+      target_compile_definitions(t_ntflush-granularity-gh0847 PRIVATE MDBX_PROBES)
+    endif()
+    set_property(TEST ntflush-granularity-gh0847 APPEND PROPERTY
+      ENVIRONMENT "MDBX_PROBES=1")
+  endif()
 else()
   # t_issues-posix-env: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
   add_gtest_merged(t_issues-posix-env SOURCES

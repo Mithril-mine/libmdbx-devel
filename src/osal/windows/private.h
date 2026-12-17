@@ -81,3 +81,9 @@ extern LARGE_INTEGER performance_frequency;
 
 /* Map a result from an NTAPI call to WIN32 error code. */
 MDBX_INTERNAL int osal_ntstatus2errcode(NTSTATUS status);
+
+/* One GetFileInformationByHandle() query serving both the file's identity
+ * (the volume serial with the file index) and its current EOF: the shared
+ * extraction of osal_fileid_by_fd(), osal_filesize() and the full-flush
+ * latch of osal-file.c. */
+MDBX_INTERNAL int osal_fileid_size_by_fd(mdbx_filehandle_t fd, osal_fileid_t *id, uint64_t *size);

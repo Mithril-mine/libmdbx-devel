@@ -31,6 +31,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 
 ### Changed:
 
+ - Changed Windows commit flushing to a granular data-only sync while the file size is unchanged ([#847](https://github.com/Mithril-mine/libmdbx-devel/issues/847)).
  - Changed stale-reader reclamation: a reused process id now keeps its slot until that opener closes.
  - **Breaking:** Changed macOS 14.4+ default locking to `FUTEX`; an older build's concurrent open is refused ([#565](https://github.com/Mithril-mine/libmdbx-devel/issues/565)).
  - **Breaking:** Changed the C++ `env::mode`/`env::durability` enums to scoped; old names stay deprecated aliases.

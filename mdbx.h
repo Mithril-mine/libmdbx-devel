@@ -1464,11 +1464,14 @@ typedef enum MDBX_env_flags {
    *
    * \note On Windows this mode switches the commit from write-through to
    * write-and-flush: the data goes through the usual buffered file descriptor
-   * and is flushed to disk by one FlushFileBuffers() call per commit, with or
-   * without \ref MDBX_WRITEMAP. The durable modes write through and flush on
-   * most commits not at all, so for small transactions a commit in this mode is
-   * several times slower than with \ref MDBX_SYNC_DURABLE, and the benefit
-   * appears only for large transactions, from about two hundred dirty pages.
+   * and each commit flushes it, with or without \ref MDBX_WRITEMAP. Where the
+   * system provides the data-only sync (the fdatasync-grade
+   * NtFlushBuffersFileEx call), a commit is flushed by it while the database
+   * file's size is unchanged since the last full flush, avoiding the costly
+   * metadata writeback that made a commit in this mode several times slower
+   * than \ref MDBX_SYNC_DURABLE for small transactions in the previous
+   * versions; everywhere else, and for a commit that extends the file, the
+   * full flush is performed, as before.
    *
    * This trade-off maintains database integrity, but a system crash may
    * undo the last committed transaction. I.e. it preserves the ACI
