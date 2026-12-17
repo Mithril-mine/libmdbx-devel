@@ -125,7 +125,8 @@
       "runs-on": "ubuntu-latest",
       "env": {
         "CC": "clang",
-        "CXX": "clang++"
+        "CXX": "clang++",
+        "CXXFLAGS": "-Wpedantic -fno-elide-constructors"
       },
       "cmake": [
         "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
@@ -135,7 +136,7 @@
         "-DENABLE_UBSAN:BOOL=ON"
       ],
       "ctest": null,
-      "note": "UndefinedBehaviorSanitizer gate (clang): RelWithDebInfo + CHECKING=2 per the checking-first test policy (mirrors make test-ubsan); push-quick + linux-nightly"
+      "note": "UndefinedBehaviorSanitizer gate (clang): RelWithDebInfo + CHECKING=2 per the checking-first test policy (mirrors make test-ubsan); push-quick + linux-nightly; CXXFLAGS=-Wpedantic -fno-elide-constructors: the copies are really made here - a pin that depends on a copy is seen here, an eliding compiler is blind to it (https://github.com/Mithril-mine/libmdbx-devel/pull/962)"
     },
     {
       "id": "linux-gcc-ubuntu-latest-relwithdebinfo-cxx-off",
@@ -944,7 +945,8 @@
       "env": {
         "STUDIO_CLANG_DIR": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin",
         "CC": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin/clang.exe",
-        "CXX": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin/clang++.exe"
+        "CXX": "C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/Llvm/x64/bin/clang++.exe",
+        "CXXFLAGS": "-fno-elide-constructors"
       },
       "cmake": [
         "-DCMAKE_BUILD_TYPE=Release",
@@ -953,7 +955,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "note": "ci-windows-mscl studio=18 target=x64 Release dll=ON without-msvc-crt=OFF"
+      "note": "ci-windows-mscl studio=18 target=x64 Release dll=ON without-msvc-crt=OFF; CXXFLAGS=-fno-elide-constructors: the copies are really made here - a pin that depends on a copy is seen here, an eliding compiler is blind to it (https://github.com/Mithril-mine/libmdbx-devel/pull/962)"
     },
     {
       "id": "win-mscl-arm64-debug-shared-on-mscrt-on",
