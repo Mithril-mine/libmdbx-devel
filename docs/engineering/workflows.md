@@ -87,13 +87,16 @@ remains only as the SourceCraft cube runner.
   CMake never reads env), `cmake[]` (args, `flag|value` form),
   `ctest` (`regex`/`exclude`/null), `build_only` (Android), `ndk` (Android NDK version, consumed
   by `setup-ndk` in ci-run.yml), `emulator` (B5 pilot: `{api-level, arch}` — the cell is built
-  and its tests are replayed on a booted Android emulator via adb instead of ctest), `note`.
+  and its tests are replayed on a booted Android emulator via adb instead of ctest), `install`
+  (optional argv lists run in-process by `run-cell.py` before the configure — e.g. the MSYS2
+  `pacman` step of the mingw-32 cells; any failure, including the executable not being found,
+  fails the cell, and the cells without the field pay nothing), `note`.
   The historical ARM64 Windows
   `ctest.exclude=smoke_sp_` quarantine was removed in 2026-10 after the smoke-framework
   fixes. Generator pinning: a cell that passes `-G`/`-A`/`-T`
   is never overridden with Ninja; cells without them default to Ninja when available.
  - **Local runner** — `tests/ci/run-cell.py <cell-id> [--scope fast|full] [--build-dir <dir>]`: pure CMake/CTest,
-  no `ci.sh`; rc 0 = ok, 1 = build/test fail, 2 = unknown id/usage. Reproduces a failing cell
+  no `ci.sh`; rc 0 = ok, 1 = build/install/test fail, 2 = unknown id/usage. Reproduces a failing cell
   locally on Linux-capable cells. Exports `GTEST_RUNTIME_LIMIT` (default `CI_CTEST_TIMEOUT − 60`,
   i.e. 540s) for the in-test soft deadline and passes through `GTEST_RUNTIME_DEADLINE` (an absolute
   UTC-epoch deadline so a whole parallel run stops at one shared instant; the earliest of the two
@@ -128,7 +131,9 @@ remains only as the SourceCraft cube runner.
 - **Runner** — `.github/workflows/ci-run.yml` (`workflow_call`): checkout ref (fetch-depth 0 +
   tags), optional `setup-ndk` (Android `ndk` field) with NDK_PATH/ANDROID_NDK_HOME export,
   toolchain env (a registry `PATH` entry is prepended to the runner PATH in-process by
-  `run-cell.py`), configure+build (with `--config` for multi-config generators; Ninja only when the cell does
+  `run-cell.py`), the registry install steps (`install` argv lists, in-process by
+  `run-cell.py`, before the configure — any failure, including the executable not being
+  found, fails the cell), configure+build (with `--config` for multi-config generators; Ninja only when the cell does
   not pin `-G`/`-A`/`-T`), ctest per-cell regex/exclude and `-C` config (skipped for
   `build_only`), artifacts on failure. Emulator cells (`emulator` field) run the whole build +
   test replay after the emulator boot step (`tests/ci/android-emulator-boot.sh`: two bounded

@@ -13,7 +13,8 @@
 - **Registry** — `tests/ci/config.json`, single source of truth: 193 build/test cells
   (`id`, `runs-on`, `cmake` args incl. the `flag|value` pair form, `ctest`
   regex/exclude/runtime, `env`, optional `coverage`/`build_only`/`ndk`/`emulator`/
-  `expected_sec`/`build_parallel`), profiles, and `common_prefixes` (12 entries).
+  `install` (argv lists run before the configure)/`expected_sec`/`build_parallel`),
+  profiles, and `common_prefixes` (12 entries).
   All MDBX build options are explicit `cmake` args — an `MDBX_*` env key is
   forbidden by the structure check (CMake never reads env; the runner is cmake-based).
   Every test-running cell carries an explicit `MDBX_CHECKING > 0` (the checked tier:
@@ -80,7 +81,9 @@
   a failed orchestrator fails the `resolve` job instead of running nothing.
 - **Runner** — `.github/workflows/ci-run.yml` (`workflow_call`): exactly one registry
   cell per call, scope `fast`|`fast+hygiene`|`full`, per-cell env/cmake/ctest
-  semantics (build-only, emulator, NDK), the `nightly` input (the platform schedules
+  semantics (the `install` argv lists run in-process before the configure — any
+  failure, including the executable not being found, fails the cell; build-only,
+  emulator, NDK), the `nightly` input (the platform schedules
   pass `CI_NIGHTLY=1` through it, enabling `GTEST_SHUFFLE` so a different subset of
   the suite runs each night under the soft deadline), `cell-metrics-<cell>` metrics
   artifact, coverage export and failure artifacts.
@@ -135,7 +138,8 @@ even when a run happens to select a coverage cell.
 
 - `tests/ci/validate-config.py check-structure` — unique ids, required fields,
   runners from `KNOWN_RUNNERS`, profile references resolve, common prefixes exist
-  on disk, `build_only` cells carry no ctest.
+  on disk, `build_only` cells carry no ctest, the `install` field is a non-empty
+  list of non-empty argv lists of non-empty strings.
 - `check-coverage` — the change-addressed gate covers every OS/toolchain/arch/build
   axis derived from cell ids (`parse_axes`); additions to the id scheme must be
   mirrored there. The gate is `change_addressed_cells()` of `tests/ci/select-cells.py`,
@@ -150,7 +154,8 @@ even when a run happens to select a coverage cell.
 - Both run as the blocking `validate-config` job of every dispatch and locally via
   `make test-ci-config`, together with the Python tests of `tests/ci` — the
   orchestrator (`test_orchestrate.py`, over the git history of the checkout), the
-  matrix resolver (`test_resolve_cells.py`), the testing-API pins
+  matrix resolver (`test_resolve_cells.py`), the single-cell runner's install
+  step (`test_run_cell.py`), the testing-API pins
   (`test_check_testing_api.py`), the selection-default consistency
   (`test_validate_config.py`) and the coverage converter
   (`test_lcov_to_cobertura.py`): `python3 -m pytest tests/ci -q`. pytest is required.

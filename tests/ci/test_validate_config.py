@@ -48,6 +48,8 @@ test_unimportable_selector_gate_is_an_error_entry,
 test_gateless_selector_is_an_error_entry,
 test_raising_selector_gate_is_an_error_entry,
 test_none_answering_selector_gate_is_an_error_entry.
+The `install` registry-field shape (check_structure) is pinned separately
+by test_install_field_shape_is_enforced at the bottom of this file.
 """
 
 import importlib.util
@@ -473,3 +475,34 @@ def test_none_answering_selector_gate_is_an_error_entry(
     monkeypatch.setattr(sys, "argv", ["validate-config.py", "check-coverage",
                                       "--registry", str(registry)])
     assert vc.main() == 1
+
+
+def test_install_field_shape_is_enforced():
+    """check_structure rejects a malformed `install` field: the runner's
+    install loop would crash on an empty argv list (subprocess argv) or
+    silently mis-run a non-list element, so the field must be a non-empty
+    list of non-empty argv lists of non-empty strings; a well-formed field
+    passes and the cells without the field are unconstrained."""
+    def cell_with(install):
+        cell = {"id": "cell-x", "runs-on": "windows-latest",
+                "cmake": ["-DCMAKE_BUILD_TYPE=Debug"], "ctest": None,
+                "note": "t"}
+        if install is not None:
+            cell["install"] = install
+        return cell
+
+    errors = []
+    vc.check_structure({"cells": [cell_with([["pacman", "-S", "pkg"]])],
+                        "profiles": {}}, errors)
+    assert errors == []
+
+    for bad in ([], [[]], [["pacman", ""]], [["pacman", "  "]],
+                [["pacman"], []], "pacman -S", [["pacman", 1]]):
+        errors = []
+        vc.check_structure({"cells": [cell_with(bad)], "profiles": {}}, errors)
+        assert any("'install' must be a list of non-empty argv lists" in e
+                   for e in errors), bad
+
+    errors = []
+    vc.check_structure({"cells": [cell_with(None)], "profiles": {}}, errors)
+    assert errors == []
