@@ -1,9 +1,9 @@
 # Backlog
 
-> The operational plan complementing [roadmap.md](roadmap.md). State as of **2026-12-14**: the issue and pull request states were
+> The operational plan complementing [roadmap.md](roadmap.md). State as of **2026-12-17**: the issue and pull request states were
 > re-checked against the tracker on that date; the branch heads and the nightlies were last checked on 2026-12-08.
 > Decisions belong to the owner; agent recommendations below are proposals. First edition, 2026-11-29; refreshed 2026-11-30,
-> 2026-12-08 and 2026-12-14. **Written for agents**: the owner does not read this document (the owner's word of 2026-12-08), so a
+> 2026-12-08, 2026-12-14 and 2026-12-17. **Written for agents**: the owner does not read this document (the owner's word of 2026-12-08), so a
 > decision the work waits for is put to the owner in a report or in an issue - never left here alone.
 
 ## 1. How to read
@@ -157,7 +157,8 @@ be fixed properly in v0.15.2. Not a v0.15.1 item by that decision; listed so tha
 - The fix of [#713](https://github.com/Mithril-mine/libmdbx-devel/issues/713) ([#725](https://github.com/Mithril-mine/libmdbx-devel/pull/725)) has no `ChangeLog.md` entry: `MDBX_FIRST_DUP`/`MDBX_LAST_DUP` after a delete kept the pending-delete
   state. One line under `Fixed`. **Done** — [#758](https://github.com/Mithril-mine/libmdbx-devel/pull/758), merged 2026-12-08.
 - [#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551) — two leftovers of the C++ API: the length estimate of the Base64 encoder for a source of about 2 Gb wrapped at one character
-  per line, and whether ASCII mode should additionally reject the `0xC0` and `0xC1` lead bytes. **Ready** — the first is small.
+  per line, and the ASCII mode of `slice::is_printable()` still counting the always-invalid lead bytes C0/C1 printable. **In progress** — the first
+  is [#980](https://github.com/Mithril-mine/libmdbx-devel/pull/980), the second is [#984](https://github.com/Mithril-mine/libmdbx-devel/pull/984).
 - [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) — the corrections of [cursor-mechanics.md](cursor-mechanics.md) and of the invariants table — three wrong rows, one wrong law, about forty statements, nine defects
   of the measuring harness — checked against the code and measured by the reporter, who offers a pull request. Mechanical but large;
   several rows change again when [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674) and [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689) are fixed. **Ready after those.**
