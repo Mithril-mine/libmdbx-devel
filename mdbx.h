@@ -5483,7 +5483,8 @@ typedef int (*MDBX_cmp_func)(const MDBX_val *a, const MDBX_val *b) MDBX_CXX17_NO
  * \returns A non-zero error value on failure and 0 on success,
  *          some possible errors are:
  * \retval MDBX_NOTFOUND   The specified table doesn't exist in the
- *                         environment and \ref MDBX_CREATE was not specified.
+ *                         environment or is absent from the snapshot of the
+ *                         transaction, and \ref MDBX_CREATE was not specified.
  * \retval MDBX_DBS_FULL   Too many tables have been opened.
  *                         \see mdbx_env_set_maxdbs()
  * \retval MDBX_INCOMPATIBLE  Table is incompatible with given flags,
@@ -5535,7 +5536,10 @@ MDBX_DEPRECATED LIBMDBX_API int mdbx_dbi_open_ex2(MDBX_txn *txn, const MDBX_val 
  *
  * \param [in]     name  A new name to rename.
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success,
+ *          some possible errors are:
+ * \retval MDBX_BAD_DBI    The table is absent from the snapshot of the
+ *                         transaction, \see mdbx_dbi_stat(). */
 LIBMDBX_API int mdbx_dbi_rename(MDBX_txn *txn, MDBX_dbi dbi, const char *name);
 /** \copydoc mdbx_dbi_rename()
  * \ingroup c_dbi */
@@ -5712,6 +5716,10 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API int64_t mdbx_int64_from_key(const MDBX_va
  *          some possible errors are:
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
+ * \retval MDBX_NOTFOUND  The table is absent from the snapshot of the
+ *                         transaction: it was created after the snapshot
+ *                         began, or was deleted by a committed transaction
+ *                         of another process.
  * \retval MDBX_EINVAL   An invalid parameter was specified. */
 LIBMDBX_API int mdbx_dbi_stat(const MDBX_txn *txn, MDBX_dbi dbi, MDBX_stat *stat, size_t bytes);
 
@@ -5755,9 +5763,29 @@ MDBX_DEFINE_ENUM_FLAG_OPERATORS(MDBX_dbi_state)
  * \param [in] txn     A transaction handle returned by \ref mdbx_txn_begin().
  * \param [in] dbi     A table handle returned by \ref mdbx_dbi_open().
  * \param [out] flags  Address where the flags will be returned.
- * \param [out] state  Address where the state will be returned.
+ * \param [out] state  Address where the state will be returned, with the
+ *                     \ref MDBX_DBI_STALE bit set when the handle's cache
+ *                     is not refreshed in this transaction - e.g. the table
+ *                     was re-created or changed by another committed
+ *                     transaction. In such a case the returned \p flags are
+ *                     the ones of the handle's cache in this transaction -
+ *                     sampled when the handle was bound or imported into
+ *                     it, not those of the snapshot's incarnation.
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success,
+ *          some possible errors are:
+ * \retval MDBX_NOTFOUND  The table is absent from the snapshot of the
+ *                         transaction, as \ref mdbx_dbi_stat() answers.
+ * \retval MDBX_BAD_TXN   The transaction is parked or has failed
+ *                         (\ref MDBX_TXN_ERROR), and the handle is stale -
+ *                         the lookup over the transaction's snapshot
+ *                         cannot proceed.
+ * \retval MDBX_INCOMPATIBLE  On the stale-handle leg, the errors \ref
+ *                         mdbx_dbi_stat() answers for a malformed record
+ *                         of the snapshot (\ref MDBX_CORRUPTED and
+ *                         \ref MDBX_BAD_DBI among them; \ref MDBX_BAD_DBI
+ *                         is answered also when the given table handle
+ *                         is not valid for the transaction). */
 LIBMDBX_API int mdbx_dbi_flags_ex(const MDBX_txn *txn, MDBX_dbi dbi, unsigned *flags, unsigned *state);
 /** \brief The shortcut to calling \ref mdbx_dbi_flags_ex() with `state=NULL`
  * for discarding it result.
@@ -5852,6 +5880,8 @@ LIBMDBX_API int mdbx_drop(MDBX_txn *txn, MDBX_dbi dbi, bool del);
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
  * \retval MDBX_NOTFOUND  The key was not in the table.
+ * \retval MDBX_BAD_DBI    The table is absent from the snapshot of the
+ *                         transaction, \see mdbx_dbi_stat().
  * \retval MDBX_EINVAL    An invalid parameter was specified. */
 LIBMDBX_API int mdbx_get(const MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val *key, MDBX_val *data);
 
@@ -6173,6 +6203,8 @@ LIBMDBX_API MDBX_cache_result_t mdbx_cache_get_SingleThreaded(const MDBX_txn *tx
  * \retval MDBX_TXN_FULL  The transaction has too many dirty pages.
  * \retval MDBX_EACCES    An attempt was made to write
  *                        in a read-only transaction.
+ * \retval MDBX_BAD_DBI    The table is absent from the snapshot of the
+ *                         transaction, \see mdbx_dbi_stat().
  * \retval MDBX_EINVAL    An invalid parameter was specified. */
 LIBMDBX_API int mdbx_put(MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val *key, MDBX_val *data, MDBX_put_flags_t flags);
 
@@ -6320,6 +6352,8 @@ LIBMDBX_API int mdbx_replace_ex(MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val *key
  *          some possible errors are:
  * \retval MDBX_EACCES   An attempt was made to write
  *                       in a read-only transaction.
+ * \retval MDBX_BAD_DBI   The table is absent from the snapshot of the
+ *                       transaction, \see mdbx_dbi_stat().
  * \retval MDBX_EINVAL   An invalid parameter was specified. */
 LIBMDBX_API int mdbx_del(MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val *key, const MDBX_val *data);
 
@@ -6407,6 +6441,8 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API void *mdbx_cursor_get_userctx(const MDBX_
  *          some possible errors are:
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
+ * \retval MDBX_BAD_DBI    The table is absent from the snapshot of the
+ *                         transaction, \see mdbx_dbi_stat().
  * \retval MDBX_EINVAL  An invalid parameter was specified. */
 LIBMDBX_API int mdbx_cursor_bind(MDBX_txn *txn, MDBX_cursor *cursor, MDBX_dbi dbi);
 
@@ -6479,6 +6515,8 @@ LIBMDBX_API int mdbx_cursor_reset(MDBX_cursor *cursor);
  *          some possible errors are:
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
+ * \retval MDBX_BAD_DBI    The table is absent from the snapshot of the
+ *                         transaction, \see mdbx_dbi_stat().
  * \retval MDBX_EINVAL  An invalid parameter was specified. */
 LIBMDBX_API int mdbx_cursor_open(MDBX_txn *txn, MDBX_dbi dbi, MDBX_cursor **cursor);
 
@@ -6604,8 +6642,10 @@ LIBMDBX_INLINE_API(int, mdbx_txn_release_all_cursors, (const MDBX_txn *txn, bool
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
  * \retval MDBX_EINVAL  An invalid parameter was specified.
- * \retval MDBX_BAD_DBI The cursor was not bound to a DBI-handle
- *                      or such a handle became invalid. */
+ * \retval MDBX_BAD_DBI The cursor was not bound to a DBI-handle,
+ *                      such a handle became invalid, or the table is
+ *                      absent from the snapshot of the transaction,
+ *                      \see mdbx_dbi_stat(). */
 LIBMDBX_API int mdbx_cursor_renew(MDBX_txn *txn, MDBX_cursor *cursor);
 
 /** \brief Return the cursor's transaction handle.
@@ -7572,6 +7612,8 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API int mdbx_is_dirty(const MDBX_txn *txn, co
  *
  * \returns A non-zero error value on failure and 0 on success,
  *          some possible errors are:
+ * \retval MDBX_BAD_DBI    The table is absent from the snapshot of the
+ *                         transaction, \see mdbx_dbi_stat().
  * \retval MDBX_RESULT_TRUE   Increasing the sequence has resulted in an
  *                            overflow and therefore cannot be performed. */
 LIBMDBX_API int mdbx_dbi_sequence(MDBX_txn *txn, MDBX_dbi dbi, uint64_t *result, uint64_t increment);
