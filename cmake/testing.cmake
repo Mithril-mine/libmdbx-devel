@@ -645,8 +645,20 @@ int main() { return 0; }
       mdbx_add_pch_anchor(mdbx_test_pch "${UT_PCH_HEADER}" "${UT_PCH_ANCHOR_SOURCE}"
                           CXX_STANDARD ${MDBX_CXX_STANDARD}
                           INCLUDE ${UT_TEST_ENV_INCLUDE_DIR}
-                          LINK ${UT_LIBRARIES}
-                          LINK_PRIVATE ${TOOL_MDBX_LIB})
+                          LINK ${UT_LIBRARIES})
+      # The anchor carries no code of its own and must never carry an
+      # engine library: every consumer links the library itself, and a
+      # PRIVATE dependency of a static anchor is re-appended by CMake to
+      # every consumer's link line (via $<LINK_ONLY:...>), which the Apple
+      # ld reports as the "ignoring duplicate libraries" warnings. The LINK
+      # above stays: gtest's include dirs reach the anchor no other way
+      # (PUBLIC, so it merges into the consumers' ordering and dedupes).
+      # The repo root include below is what precompiling pch.h++
+      # additionally needs (mdbx.h/mdbx.h++), the same one the test-env
+      # object library gets above.
+      if(TARGET mdbx_test_pch)
+        target_include_directories(mdbx_test_pch PRIVATE "${CMAKE_CURRENT_LIST_DIR}/..")
+      endif()
       # The anchor is created in this scope, while a dedicated locking flavor cell hands its
       # expected flavor to the tests directory alone (the compile definition of
       # MDBX_TEST_EXPECT_LOCKING, tests/CMakeLists.txt; the value comes from the command line of
