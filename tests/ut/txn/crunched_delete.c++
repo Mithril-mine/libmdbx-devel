@@ -12,6 +12,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2015-2026
 
+#include "../../support/engine-log-file.h++"
 #include "../../support/env-guard.h++"
 #include "mdbx.h++"
 #include <gtest/gtest.h>
@@ -134,8 +135,19 @@ static mdbx::map_handle create_and_fill(mdbx::txn &txn, const acase &thecase, co
   return map;
 }
 
-static void chunched_delete(mdbx::txn &txn, const acase &thecase, const unsigned n) {
-  // printf(">> %s, case #%i\n", __FUNCTION__, n);
+/* The per-case tally of the dup-boundary/eof-zone refusals (the engine's
+ * MDBX_ENODATA refusals, see issue 691's eof zones): reported by one digest
+ * line per case instead of a line per hit - a line to the captured stdout
+ * costs milliseconds on the windows-latest runners (tests/AGENTS.md,
+ * `@anchor:tests-agents-md-hygiene`), and the unit hits the boundaries
+ * hundreds of thousands of times per run. */
+struct del_stats {
+  unsigned multi_refusals = 0;
+  unsigned erase_refusals = 0;
+};
+
+static del_stats chunched_delete(mdbx::txn &txn, const acase &thecase, const unsigned n) {
+  del_stats stats;
   mdbx::default_buffer k, v;
   auto map = txn.open_map_accede(name(n));
 
@@ -143,48 +155,31 @@ static void chunched_delete(mdbx::txn &txn, const acase &thecase, const unsigned
     auto cursor = txn.open_cursor(map);
     while (true) {
       const auto all = cursor.txn().get_map_stat(cursor.map()).ms_entries;
-      // printf("== seek random of %u\n", all);
 
-      const char *last_op;
-      bool last_r;
-
-      if (true == ((last_op = "MDBX_GET_BOTH"),
-                   (last_r = cursor.find_multivalue(mk_key(k, thecase), mk_val(v, thecase), false))) ||
-          rnd() % 3 == 0 ||
-          true == ((last_op = "MDBX_SET_RANGE"), (last_r = cursor.lower_bound(mk_key(k, thecase), false)))) {
+      if (true == cursor.find_multivalue(mk_key(k, thecase), mk_val(v, thecase), false) || rnd() % 3 == 0 ||
+          true == cursor.lower_bound(mk_key(k, thecase), false)) {
         int i = int(rnd() % 7) - 3;
-        // if (i)
-        //   printf(" %s -> %s\n", last_op, last_r ? "true" : "false");
-        // printf("== shift multi %i\n", i);
         try {
-          while (i < 0 && true == ((last_op = "MDBX_PREV_DUP"), (last_r = cursor.to_current_prev_multi(false))))
+          while (i < 0 && true == cursor.to_current_prev_multi(false))
             ++i;
-          while (i > 0 && true == ((last_op = "MDBX_NEXT_DUP"), (last_r = cursor.to_current_next_multi(false))))
+          while (i > 0 && true == cursor.to_current_next_multi(false))
             --i;
         } catch (const mdbx::no_data &) {
-          printf("cursor_del() -> exception, last %s %s\n", last_op, last_r ? "true" : "false");
+          ++stats.multi_refusals;
           continue;
         }
       }
-      // printf(" %s -> %s\n", last_op, last_r ? "true" : "false");
 
-      if (all < 42) {
-        // printf("== erase-tail\n");
+      if (all < 42)
         break;
-      }
       auto i = all % 17 + 1;
       try {
-        last_r = cursor.erase();
+        cursor.erase();
         do {
-          // printf("== erase-chunk: %u\n", i);
-          // printf(" cursor_del() -> %s\n", last_r ? "true" : "false");
         } while (cursor.to_next(false) && --i > 0);
       } catch (const mdbx::no_data &) {
-        printf("cursor_del() -> exception, last %s %s\n", last_op, last_r ? "true" : "false");
+        ++stats.erase_refusals;
       }
-
-      // (void) last_op;
-      // (void) last_r;
     }
 
     if (cursor.to_first(false))
@@ -193,21 +188,9 @@ static void chunched_delete(mdbx::txn &txn, const acase &thecase, const unsigned
       while (cursor.to_next(false));
   }
 
-  // printf("<< %s, case #%i\n", __FUNCTION__, n);
-}
-
-static char log_buffer[1024];
-
-static void logger_nofmt(MDBX_log_level_t loglevel, const char *function, int line, const char *msg,
-                         unsigned length) noexcept {
-  (void)length;
-  (void)loglevel;
-  std::cout.flush();
-  if (function)
-    fprintf(stdout, "%s:%u %s", function, line, msg);
-  else
-    fputs(msg, stdout);
-  fflush(stdout);
+  printf("== crunched_delete case #%u: dup-boundary refusals %u, erase-chunk refusals %u\n", n, stats.multi_refusals,
+         stats.erase_refusals);
+  return stats;
 }
 
 bool outofrange_prev(mdbx::env env) {
@@ -420,12 +403,16 @@ int doit() {
     create_and_fill(txn, testset[i], i);
   txn.checkpoint();
 
-  // mdbx_setup_debug_nofmt(MDBX_LOG_TRACE, MDBX_DBG_AUDIT | MDBX_DBG_ASSERT,
-  //                       logger_nofmt, log_buffer, sizeof(log_buffer));
-  for (unsigned i = 0; i < testset.size(); ++i)
-    chunched_delete(txn, testset[i], i);
+  del_stats total;
+  for (unsigned i = 0; i < testset.size(); ++i) {
+    const del_stats stats = chunched_delete(txn, testset[i], i);
+    total.multi_refusals += stats.multi_refusals;
+    total.erase_refusals += stats.erase_refusals;
+  }
   txn.commit();
 
+  printf("== crunched_delete total: %u cases, dup-boundary refusals %u, erase-chunk refusals %u\n",
+         unsigned(testset.size()), total.multi_refusals, total.erase_refusals);
   std::cout << "OK\n";
   return EXIT_SUCCESS;
 }
@@ -433,7 +420,13 @@ int doit() {
 TEST(crunched_delete, all) {
   const env_files_guard guard({"test-crunched-del"});
   MDBX_TST_TIMEOUT_SKIP();
-  mdbx_setup_debug_nofmt(MDBX_LOG_NOTICE, MDBX_DBG_ASSERT, logger_nofmt, log_buffer, sizeof(log_buffer));
+  /* The NOTICE level and the assert-flag are the unit's own choice, kept as
+   * they were; only the sink is handed over to the owner, so the engine's
+   * records go to the unit's log file instead of the captured stdout/stderr
+   * (tests/AGENTS.md, "Per-operation logging goes to a file, never to the
+   * captured stdout"). */
+  mdbx_setup_debug_nofmt(MDBX_LOG_NOTICE, MDBX_DBG_ASSERT, nullptr, nullptr, 0);
+  unit_engine_logger engine_record;
   try {
     ASSERT_EQ(EXIT_SUCCESS, doit());
   } catch (const std::exception &ex) {
