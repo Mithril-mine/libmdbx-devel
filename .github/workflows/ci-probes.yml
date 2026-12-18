@@ -75,4 +75,4 @@ jobs:
         # The -R regex pins the registered names of the probe cells;
         # --no-tests=error fails the cell when a rename empties the
         # selection instead of passing a run of nothing.
-        ctest --test-dir @ci-probes -R '^probes$|^probes-ipc$|^nested-rollback-restart-gh0103$|^txn-park-clone-gh0104$|^copy-range-fallback-gh0327$|^reader-lock-failure-gh0332$|^remap-suspend-failure-gh0333$|^copy-renew-ousted-gh0337$|^copy-create-direct-gh0331$|^mapsize-fail-remap-gh0334$|^meta-undo-fault-injection-gh0882$|^sibling-dxb-locks-gh0869$' --output-on-failure --no-tests=error --schedule-random -j 4
+        ctest --test-dir @ci-probes -R '^probes$|^probes-ipc$|^nested-rollback-restart-gh0103$|^txn-park-clone-gh0104$|^copy-range-fallback-gh0327$|^reader-lock-failure-gh0332$|^remap-suspend-failure-gh0333$|^copy-renew-ousted-gh0337$|^copy-create-direct-gh0331$|^mapsize-fail-remap-gh0334$|^meta-undo-fault-injection-gh0882$|^sibling-dxb-locks-gh0869$|^ntflush-granularity-gh0847$' --output-on-failure --no-tests=error --schedule-random -j 4

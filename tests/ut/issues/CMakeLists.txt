@@ -122,6 +122,7 @@ add_gtest_merged(t_issues-env-io SOURCES
         "issue_gh0592.c++"
         "issue_gh0694.c++"
         "issue_gh0710.c++"
+        "issue_gh0847.c++"
         "issue_gh0882.c++")
 add_gtest_unit(t_issues-env-io writemap-nosync-flush-gh0065 SUITE writemap_nosync_flush_gh0065 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree append-positioning-gh0066 SUITE append_positioning_gh0066 LABELS "ut;ut.issues")
@@ -253,6 +254,18 @@ add_gtest_unit(t_issues-cursor-tree cursor-full-txn-error-gh0870 SUITE cursor_fu
 add_gtest_unit(t_issues-txn absent-snapshot-table-codes-gh0630 SUITE absent_snapshot_table_codes_gh0630 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn txn-amend-first-write-gh0696 SUITE txn_amend_first_write_gh0696 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-env-io nonwritemap-meta-torn-read-gh0710 SUITE nonwritemap_meta_torn_read_gh0710 LABELS "ut;ut.issues")
+# issue https://github.com/Mithril-mine/libmdbx-devel/issues/847: the granular NtFlushBuffersFileEx()
+# flush of osal_fsync(), the single flush primitive behind the Windows osal_fsync()/osal_msync().
+# The Windows body is _WIN32-gated and the POSIX cells run it as skips, so the file compiles
+# everywhere and the registration is flat. The functional TEST runs in every Windows cell; the
+# flush-leg TEST observes the legs through the probe-bus sites (msync_fsync_* over
+# mdbx_tst_probe_ctl, the testing API seam - no per-target compile definition, so the PCH flags
+# stay intact) and skips with the reason where the bus is not built in or not activated. The
+# MDBX_PROBES=1 environment activates the registry in the probes builds; it is inert elsewhere.
+add_gtest_unit(t_issues-env-io ntflush-granularity-gh0847 SUITE ntflush_granularity_gh0847 LABELS "ut;ut.issues")
+# APPEND, never a replacement: the ENVIRONMENT chain of the registration
+# (the ASAN options, the scale, MDBX_TST_UNIT_NAME) must survive
+set_property(TEST ntflush-granularity-gh0847 APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
 # The exclusive+durable commit through the read-write meta alias of https://github.com/Mithril-mine/libmdbx/issues/380:
 # the body is _WIN32-gated (the byte-range-locks-vs-mapped-writes case) and compiles for POSIX, whose cells
 # carry the registration as a self-skipping unit (tests/AGENTS.md, "Coverage honesty"); MDBX_META_RW_ALIAS

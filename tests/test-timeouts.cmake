@@ -195,6 +195,7 @@ set(MDBX_TEST_TIMEOUTS
   "nofmt-log-truncation-gh0116=30"
   "non-error-results-gh0102=30"
   "nonwritemap-meta-torn-read-gh0710=90"
+  "ntflush-granularity-gh0847=30"
   "oldest-reader-scan-gh0325=30"
   "open=30"
   "open-by-name-not-stale-gh0995=30"
