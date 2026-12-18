@@ -935,12 +935,14 @@ else()
         # the purely in-memory units, no env is opened by any of them.
         add_gtest_merged(t_cxx-slice SOURCES
             ut/cxx/slice-view.c++ ut/cxx/buffer-extra.c++ ut/cxx/slice-pod.c++
-            ut/cxx/buffer-clone-silo.c++ ut/cxx/buffer-empty-copy.c++ ut/cxx/key-from.c++)
+            ut/cxx/buffer-clone-silo.c++ ut/cxx/buffer-empty-copy.c++ ut/cxx/buffer-aliasing.c++
+            ut/cxx/key-from.c++)
         add_gtest_unit(t_cxx-slice slice-view SUITE ut_slice_view LABELS "ut;ut.cxx")
         add_gtest_unit(t_cxx-slice key-from SUITE ut_key_from LABELS "ut;ut.cxx")
         add_gtest_unit(t_cxx-slice buffer-clone-silo SUITE ut_buffer_clone_silo LABELS "ut;ut.cxx")
         add_gtest_unit(t_cxx-slice buffer-empty-copy SUITE ut_buffer_empty_copy LABELS "ut;ut.cxx")
         add_gtest_unit(t_cxx-slice buffer-extra SUITE ut_buffer_extra LABELS "ut;ut.cxx")
+        add_gtest_unit(t_cxx-slice buffer-aliasing SUITE ut_buffer_aliasing LABELS "ut;ut.cxx")
         add_gtest_unit(t_cxx-txn txn-metadata SUITE ut_txn_metadata LABELS "ut;ut.cxx;ut.txn")
         add_gtest_unit(t_api-surface env-params SUITE ut_env_params LABELS "ut;ut.api")
         add_gtest_unit(t_cxx-slice slice-pod SUITE ut_slice_pod LABELS "ut;ut.cxx")

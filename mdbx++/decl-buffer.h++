@@ -689,11 +689,20 @@ private:
   };
 
   MDBX_CXX14_CONSTEXPR void fixup_imported_inplace(const typename silo::bin &src) noexcept {
-    auto ptr = inherited::byte_ptr();
+    const auto ptr = inherited::const_byte_ptr();
     if (src.is_inplace(ptr)) {
       MDBX_CONSTEXPR_ASSERT(silo_.bin_.is_inplace());
-      intptr_t offset = &silo_.bin_.inplace_.buffer_[0] - &src.inplace_.buffer_[0];
-      iov_base = ptr + offset;
+      /* The two bins' inplace storages are unrelated objects, so the offset
+       * is computed via addr_diff() within the source's storage array and
+       * applied to the destination's one, see the lemma
+       * cxx-api-address-arithmetic-domain of `docs/engineering/cxx-api.md`.
+       * The boundary offset (an empty payload at the storage end) is the
+       * one-past pointer of the source's storage array, so the difference
+       * stays same-array; no constant evaluation carves a non-zero headroom
+       * (the carving runs through the non-constexpr insulate() and
+       * clear_and_reserve()), and the run-time leg is exact. */
+      const auto offset_within = addr_diff(ptr, src.inplace_.buffer_);
+      iov_base = silo_.bin_.inplace_.buffer_ + offset_within;
       MDBX_CONSTEXPR_ASSERT(is_freestanding());
     }
   }
@@ -769,8 +778,7 @@ public:
      * buffer parked immediately after the storage is accepted, as by the old
      * inclusive `<=` form. A null `begin_ptr` needs no guard: the zero up-end
      * wraps the modular difference to a huge value and yields false, exactly
-     * what the dropped early-return did
-     * (https://github.com/Mithril-mine/libmdbx-devel/issues/1009). */
+     * what the dropped early-return did. */
     const byte *const begin_ptr = inherited::byte_ptr();
     return is_pointer_within_inclusive(begin_ptr, silo_begin(), silo_end());
   }
@@ -1458,12 +1466,17 @@ public:
     if (MDBX_LIKELY(this != &src))
       MDBX_CXX20_LIKELY {
         const auto kind = src.content_modality();
-        if (MDBX_UNLIKELY(kind == modality::reference && src.const_data() &&
-                          size_t(static_cast<const byte *>(src.const_data()) - silo_begin()) < silo_.capacity())) {
+        /* the aliased-check is computed in the address-integer domain: the raw
+         * difference of the possibly-unrelated pointers is UB, and the
+         * capacity of a referencing `*this` does not bound its content, so
+         * the comparison stays a wrapped-integer one, see the lemma
+         * cxx-api-address-arithmetic-domain of `docs/engineering/cxx-api.md` */
+        if (MDBX_UNLIKELY(kind == modality::reference && src.const_byte_ptr() &&
+                          addr_diff(src.const_byte_ptr(), silo_begin()) < silo_.capacity())) {
           /* `src` refers into this buffer's own storage, which the move below would release first,
            * so just move the bytes to the start of the storage without any (re)allocation */
-          MDBX_INLINE_API_ASSERT(static_cast<const byte *>(src.const_data()) + src.length() <= silo_end());
-          iov_base = ::std::memmove(silo_.data(), src.const_data(), src.length());
+          MDBX_INLINE_API_ASSERT(src.const_byte_ptr() + src.length() <= silo_end());
+          iov_base = ::std::memmove(silo_.data(), src.const_byte_ptr(), src.length());
           iov_len = src.length();
           src.invalidate();
           return *this;
@@ -1678,16 +1691,19 @@ public:
   buffer &append(const void *src, size_t bytes) {
     if (MDBX_LIKELY(bytes))
       MDBX_CXX20_LIKELY {
-        const auto begin_ptr = inherited::byte_ptr();
+        const auto begin_ptr = inherited::const_byte_ptr();
         const auto src_ptr = static_cast<const byte *>(src);
         /* In case `src` refers into the own storage, save its relative offset
-         * since the storage may be relocated by the reserve below. */
-        const bool aliased = src_ptr >= begin_ptr && src_ptr < inherited::end_byte_ptr() &&
-                             bytes <= size_t(inherited::end_byte_ptr() - src_ptr);
-        const size_t src_offset = aliased ? size_t(src_ptr - begin_ptr) : 0;
+         * since the storage may be relocated by the reserve below. The checks
+         * are computed in the address-integer domain: the raw difference and
+         * ordering of the possibly-unrelated pointers is UB, see the lemma
+         * cxx-api-address-arithmetic-domain of `docs/engineering/cxx-api.md`. */
+        const bool aliased = is_pointer_within(src_ptr, begin_ptr, inherited::const_end_byte_ptr()) &&
+                             bytes <= addr_diff(inherited::const_end_byte_ptr(), src_ptr);
+        const auto src_offset = aliased ? addr_diff(src_ptr, begin_ptr) : 0;
         if (MDBX_UNLIKELY(tailroom() < check_length(bytes)))
           MDBX_CXX20_UNLIKELY {
-            if (MDBX_UNLIKELY(!aliased && size_t(src_ptr - silo_begin()) < silo_.capacity())) {
+            if (MDBX_UNLIKELY(!aliased && addr_diff(src_ptr, silo_begin()) < silo_.capacity())) {
               /* `src` is in the own storage, but not wholly in the content, which alone the reserve preserves */
               const buffer chunk(src, bytes, get_allocator());
               return append(chunk.data(), chunk.size());
@@ -1723,16 +1739,19 @@ public:
   buffer &add_header(const void *src, size_t bytes) {
     if (MDBX_LIKELY(bytes))
       MDBX_CXX20_LIKELY {
-        const auto begin_ptr = inherited::byte_ptr();
+        const auto begin_ptr = inherited::const_byte_ptr();
         const auto src_ptr = static_cast<const byte *>(src);
         /* In case `src` refers into the own storage, save its relative offset
-         * since the storage may be relocated by the reserve below. */
-        const bool aliased = src_ptr >= begin_ptr && src_ptr < inherited::end_byte_ptr() &&
-                             bytes <= size_t(inherited::end_byte_ptr() - src_ptr);
-        const size_t src_offset = aliased ? size_t(src_ptr - begin_ptr) : 0;
+         * since the storage may be relocated by the reserve below. The checks
+         * are computed in the address-integer domain: the raw difference and
+         * ordering of the possibly-unrelated pointers is UB, see the lemma
+         * cxx-api-address-arithmetic-domain of `docs/engineering/cxx-api.md`. */
+        const bool aliased = is_pointer_within(src_ptr, begin_ptr, inherited::const_end_byte_ptr()) &&
+                             bytes <= addr_diff(inherited::const_end_byte_ptr(), src_ptr);
+        const auto src_offset = aliased ? addr_diff(src_ptr, begin_ptr) : 0;
         if (MDBX_UNLIKELY(headroom() < check_length(bytes)))
           MDBX_CXX20_UNLIKELY {
-            if (MDBX_UNLIKELY(!aliased && size_t(src_ptr - silo_begin()) < silo_.capacity())) {
+            if (MDBX_UNLIKELY(!aliased && addr_diff(src_ptr, silo_begin()) < silo_.capacity())) {
               /* `src` is in the own storage, but not wholly in the content, which alone the reserve preserves */
               const buffer chunk(src, bytes, get_allocator());
               return add_header(chunk.data(), chunk.size());
