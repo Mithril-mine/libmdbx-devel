@@ -71,7 +71,7 @@ set(MDBX_TEST_TIMEOUTS
   "crash-safety=30"
   "crash-storm=120"
   "crash-windows=60"
-  "crunched-delete=1800"
+  "crunched-delete=120"
   "cursor-api=30"
   "cursor-batch=30"
   "cursor-closing=600"
