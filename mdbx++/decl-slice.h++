@@ -420,11 +420,17 @@ struct LIBMDBX_API_TYPE slice : public ::MDBX_val {
 
   /// \brief Returns casted to pointer to byte an address of data.
   /// \returns The read-only pointer to the first byte.
+  MDBX_CXX11_CONSTEXPR const byte *const_byte_ptr() const noexcept;
+  /// \brief Returns casted to pointer to byte an address of data.
+  /// \returns The read-only pointer to the first byte.
   MDBX_CXX11_CONSTEXPR const byte *byte_ptr() const noexcept;
   /// \brief Returns casted to pointer to byte an address of data.
   /// \returns The mutable pointer to the first byte.
   MDBX_CXX11_CONSTEXPR byte *byte_ptr() noexcept;
 
+  /// \brief Returns casted to pointer to byte an end of data.
+  /// \returns The read-only pointer just after the last byte.
+  MDBX_CXX11_CONSTEXPR const byte *const_end_byte_ptr() const noexcept;
   /// \brief Returns casted to pointer to byte an end of data.
   /// \returns The read-only pointer just after the last byte.
   MDBX_CXX11_CONSTEXPR const byte *end_byte_ptr() const noexcept;
@@ -434,11 +440,17 @@ struct LIBMDBX_API_TYPE slice : public ::MDBX_val {
 
   /// \brief Returns casted to pointer to char an address of data.
   /// \returns The read-only pointer to the first byte.
+  MDBX_CXX11_CONSTEXPR const char *const_char_ptr() const noexcept;
+  /// \brief Returns casted to pointer to char an address of data.
+  /// \returns The read-only pointer to the first byte.
   MDBX_CXX11_CONSTEXPR const char *char_ptr() const noexcept;
   /// \brief Returns casted to pointer to char an address of data.
   /// \returns The mutable pointer to the first byte.
   MDBX_CXX11_CONSTEXPR char *char_ptr() noexcept;
 
+  /// \brief Returns casted to pointer to char an end of data.
+  /// \returns The read-only pointer just after the last byte.
+  MDBX_CXX11_CONSTEXPR const char *const_end_char_ptr() const noexcept;
   /// \brief Returns casted to pointer to char an end of data.
   /// \returns The read-only pointer just after the last byte.
   MDBX_CXX11_CONSTEXPR const char *end_char_ptr() const noexcept;
@@ -448,11 +460,18 @@ struct LIBMDBX_API_TYPE slice : public ::MDBX_val {
 
   /// \brief Return a pointer to the beginning of the referenced data.
   /// \returns The read-only pointer to the data.
+  MDBX_CXX11_CONSTEXPR const void *const_data() const noexcept;
+  /// \brief Return a pointer to the beginning of the referenced data.
+  /// \returns The read-only pointer to the data.
   MDBX_CXX11_CONSTEXPR const void *data() const noexcept;
   /// \brief Return a pointer to the beginning of the referenced data.
   /// \returns The mutable pointer to the data.
   MDBX_CXX11_CONSTEXPR void *data() noexcept;
 
+  /// \brief Return a pointer to the end of the referenced data.
+  /// \details An iterator-style pointer (one past the last byte).
+  /// \returns The read-only pointer just after the last byte.
+  MDBX_CXX11_CONSTEXPR const byte *const_end() const noexcept;
   /// \brief Return a pointer to the end of the referenced data.
   /// \details An iterator-style pointer (one past the last byte).
   /// \returns The read-only pointer just after the last byte.

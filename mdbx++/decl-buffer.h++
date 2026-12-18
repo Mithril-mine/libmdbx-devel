@@ -813,7 +813,15 @@ public:
 
   /// \brief Returns casted to const pointer to byte an address of data.
   /// \returns The read-only pointer to the first byte.
+  MDBX_CXX11_CONSTEXPR const byte *const_byte_ptr() const noexcept { return inherited::const_byte_ptr(); }
+
+  /// \brief Returns casted to const pointer to byte an address of data.
+  /// \returns The read-only pointer to the first byte.
   MDBX_CXX11_CONSTEXPR const byte *byte_ptr() const noexcept { return inherited::byte_ptr(); }
+
+  /// \brief Returns casted to const pointer to byte an end of data.
+  /// \returns The read-only pointer just after the last byte.
+  MDBX_CXX11_CONSTEXPR const byte *const_end_byte_ptr() const noexcept { return inherited::const_end_byte_ptr(); }
 
   /// \brief Returns casted to const pointer to byte an end of data.
   /// \returns The read-only pointer just after the last byte.
@@ -837,7 +845,15 @@ public:
 
   /// \brief Returns casted to const pointer to char an address of data.
   /// \returns The read-only pointer to the first byte.
+  MDBX_CXX11_CONSTEXPR const char *const_char_ptr() const noexcept { return inherited::const_char_ptr(); }
+
+  /// \brief Returns casted to const pointer to char an address of data.
+  /// \returns The read-only pointer to the first byte.
   MDBX_CXX11_CONSTEXPR const char *char_ptr() const noexcept { return inherited::char_ptr(); }
+
+  /// \brief Returns casted to const pointer to char an end of data.
+  /// \returns The read-only pointer just after the last byte.
+  MDBX_CXX11_CONSTEXPR const char *const_end_char_ptr() const noexcept { return inherited::const_end_char_ptr(); }
 
   /// \brief Returns casted to const pointer to char an end of data.
   /// \returns The read-only pointer just after the last byte.
@@ -869,11 +885,11 @@ public:
 
   /// \brief Return a const pointer to the beginning of the referenced data.
   /// \returns The read-only pointer to the data.
-  MDBX_CXX11_CONSTEXPR const void *const_data() const noexcept { return inherited::data(); }
+  MDBX_CXX11_CONSTEXPR const void *const_data() const noexcept { return inherited::const_data(); }
 
   /// \brief Return a const pointer to the end of the referenced data.
   /// \returns The read-only pointer just after the last byte.
-  MDBX_CXX11_CONSTEXPR const void *const_end() const noexcept { return inherited::end(); }
+  MDBX_CXX11_CONSTEXPR const void *const_end() const noexcept { return inherited::const_end(); }
 
   /// \brief Return a pointer to the beginning of the referenced data.
   /// \returns The mutable pointer to the data.
