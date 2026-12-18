@@ -41,6 +41,7 @@ set(MDBX_TEST_TIMEOUTS
   "buffer-empty-copy=30"
   "buffer-extra=30"
   "buffer-move-assign-gh0024=30"
+  "buffer-null-source=30"
   "buffer-self-storage-gh0094=30"
   "buffers=30"
   "bunches-removal=30"
