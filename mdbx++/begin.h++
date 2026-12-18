@@ -209,6 +209,21 @@
 #define MDBX_IF_CONSTEXPR
 #endif /* MDBX_IF_CONSTEXPR */
 
+/** Workaround for the compilers without support of the C++23 `if consteval`:
+ * expands to the `if` statement that is true during constant evaluation.
+ * In the absence of any constant-evaluation query (C++17 and older, where
+ * the MDBX_CXX20_CONSTEXPR functions are plain `inline`) expands to
+ * `if (false)`, i.e. always takes the else-branch. */
+#if defined(DOXYGEN)
+#define MDBX_IF_CONSTEVAL if consteval
+#elif defined(__cpp_if_consteval) && __cpp_if_consteval >= 202106L
+#define MDBX_IF_CONSTEVAL if consteval
+#elif defined(__cpp_lib_is_constant_evaluated) && __cpp_lib_is_constant_evaluated >= 201811L
+#define MDBX_IF_CONSTEVAL if (::std::is_constant_evaluated())
+#else
+#define MDBX_IF_CONSTEVAL if (false)
+#endif /* MDBX_IF_CONSTEVAL */
+
 #if defined(DOXYGEN) || (__has_cpp_attribute(fallthrough) && (!defined(__clang__) || __clang__ > 4)) ||                \
     __cplusplus >= 201703L
 #define MDBX_CXX17_FALLTHROUGH [[fallthrough]]

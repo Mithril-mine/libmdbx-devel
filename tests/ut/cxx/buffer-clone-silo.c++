@@ -170,3 +170,67 @@ TEST(ut_buffer_clone_silo, append_strided_sizes) {
   b.append_byte(0x7f);
   EXPECT_EQ(b.size(), 1u);
 }
+
+TEST(ut_buffer_clone_silo, is_pointer_within_and_modality) {
+  MDBX_TST_TIMEOUT_SKIP();
+  // mdbx::is_pointer_within(): полуинтервал [first, last), корректен для
+  // любых указателей, включая unrelated (модульное сравнение на run time);
+  // во время constexpr-вычисления допустимы только same-object указатели.
+  /* constexpr-случаи, пока MDBX_CXX20_CONSTEXPR является `constexpr`
+   * (тот же набор FTMs, что и в mdbx++/begin.h++) */
+#if defined(__cpp_lib_is_constant_evaluated) && __cpp_lib_is_constant_evaluated >= 201811L &&                          \
+    defined(__cpp_lib_constexpr_string) && __cpp_lib_constexpr_string >= 201907L
+  static constexpr mdbx::byte probe[] = {'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'};
+  static_assert(mdbx::is_pointer_within(probe, probe, probe + 8));
+  static_assert(mdbx::is_pointer_within(probe + 4, probe, probe + 8));
+  static_assert(mdbx::is_pointer_within(probe + 7, probe, probe + 8));
+  static_assert(!mdbx::is_pointer_within(probe + 8, probe, probe + 8));
+  // mdbx::is_pointer_within_inclusive(): закрытый [first, last], p == last истинно
+  static_assert(mdbx::is_pointer_within_inclusive(probe, probe, probe + 7));
+  static_assert(mdbx::is_pointer_within_inclusive(probe + 4, probe, probe + 7));
+  static_assert(mdbx::is_pointer_within_inclusive(probe + 7, probe, probe + 7));
+  static_assert(!mdbx::is_pointer_within_inclusive(probe + 8, probe, probe + 7));
+  // nullptr безопасен и во время constexpr-вычисления (контекстуальная
+  // проверка на равенство, без unspecified-сравнения порядка)
+  static_assert(!mdbx::is_pointer_within(static_cast<const mdbx::byte *>(nullptr), probe, probe + 8));
+  static_assert(!mdbx::is_pointer_within_inclusive(static_cast<const mdbx::byte *>(nullptr), probe, probe + 8));
+  // mdbx::addr_diff(): байты, а не элементы (compile- и run-time формы согласованы)
+  static constexpr int iprobe[] = {0, 1, 2, 3};
+  static_assert(mdbx::addr_diff(iprobe + 3, iprobe) == 3 * sizeof(int));
+#endif /* constexpr-evaluation available */
+
+  alignas(16) mdbx::byte storage[16];
+  const mdbx::byte *const first = storage + 4;
+  const mdbx::byte *const last = storage + 12;
+  // в диапазоне: первый, средний, предпоследний
+  EXPECT_TRUE(mdbx::is_pointer_within(storage + 4, first, last));
+  EXPECT_TRUE(mdbx::is_pointer_within(storage + 8, first, last));
+  EXPECT_TRUE(mdbx::is_pointer_within(storage + 11, first, last));
+  // последний исключён (one-past-last) и обе стороны вне диапазона
+  EXPECT_FALSE(mdbx::is_pointer_within(storage + 12, first, last));
+  EXPECT_FALSE(mdbx::is_pointer_within(storage, first, last));
+  EXPECT_FALSE(mdbx::is_pointer_within(storage + 15, first, last));
+  // unrelated-объект: false без какого-либо UB
+  alignas(16) mdbx::byte elsewhere[16];
+  EXPECT_FALSE(mdbx::is_pointer_within(elsewhere, first, last));
+  EXPECT_FALSE(mdbx::is_pointer_within(elsewhere + 8, first, last));
+  // mdbx::addr_diff() на run time: число байт
+  EXPECT_EQ(mdbx::addr_diff(storage + 12, storage + 4), 8u);
+  // закрытый диапазон: p == last истинно (главное отличие от строгой формы),
+  // one-past-last по-прежнему false, nullptr на run time — false
+  EXPECT_TRUE(mdbx::is_pointer_within_inclusive(storage + 12, first, last));
+  EXPECT_FALSE(mdbx::is_pointer_within_inclusive(storage + 13, first, last));
+  EXPECT_TRUE(mdbx::is_pointer_within_inclusive(storage + 4, first, last));
+  EXPECT_FALSE(mdbx::is_pointer_within_inclusive(storage, first, last));
+  EXPECT_FALSE(mdbx::is_pointer_within_inclusive(static_cast<const mdbx::byte *>(nullptr), first, last));
+  EXPECT_FALSE(mdbx::is_pointer_within_inclusive(elsewhere, first, last));
+
+  // предикаты буфера через публичный API: reference vs freestanding
+  std::string src = "modality-payload";
+  const buf referencing(src, /*make_reference=*/true);
+  EXPECT_TRUE(referencing.is_reference());
+  EXPECT_FALSE(referencing.is_freestanding());
+  const buf freestanding(src, /*make_reference=*/false);
+  EXPECT_FALSE(freestanding.is_reference());
+  EXPECT_TRUE(freestanding.is_freestanding());
+}

@@ -140,3 +140,23 @@ mdbx.h++            — single public C++ header (amalgamated-style even in the 
    [PR #962](https://github.com/Mithril-mine/libmdbx-devel/pull/962) её выполнял — pin был
    зеленым на всех GCC/Clang-сборках и красным на семи MSVC-клетках гейта. Такие изменения
    дополнительно проверять в отдельном Debug-дереве с `-DCMAKE_CXX_FLAGS=-fno-elide-constructors`.
+
+<!-- @anchor: cxx-api-address-arithmetic-domain -->
+## 9. Address-arithmetic domain of the buffer predicates
+
+All the range/address arithmetic of the `buffer` predicates is computed in the
+`mdbx::addr_uint_t` domain — the unsigned integer type guaranteed to hold both
+`std::uintptr_t` and `std::size_t` without truncation (declared in
+`mdbx++/decl-exceptions.h++` before the `check_length()`/`check_nullptr_length()`
+checkers, which take it as their parameter type) — through the helpers
+`mdbx::is_pointer_within()`, `mdbx::is_pointer_within_inclusive()` and
+`mdbx::addr_diff()`, never as a subtraction or ordering of possibly-unrelated
+pointers. The sites: `buffer::is_freestanding()`, `silo::bin::is_inplace(const
+void *)`, `buffer::is_inplace()`, `buffer::headroom()`, `buffer::tailroom()` and
+the three helpers above (all in `mdbx++/decl-buffer.h++`). Each helper compares
+honestly during constant evaluation (same-object pointers only; a `nullptr`
+payload is rejected by a contextual equality, for an unrelated-pointer
+relational comparison is not a constant expression) and computes modulo the
+converted addresses at run time, so a null or an outside pointer just yields
+false; `addr_diff()` contracts same-array pointers and returns the byte
+difference.
