@@ -426,8 +426,11 @@ std::vector<op_result> run_leg(mdbx::env_managed &env, MDBX_dbi dbi, bool use_sc
 
 /* The issue's matrix: the cursor moved to the end by the two means, then the
  * "after" sequences - the results must be identical, and must be the
- * get-loop semantics (a successful deletion of the last record, the position
- * on the penultimate one, MDBX_NOTFOUND past the tail). */
+ * get-loop semantics (a successful deletion of the last record parks the
+ * cursor past the end: MDBX_GET_CURRENT refuses with MDBX_NOTFOUND there
+ * since the issue https://github.com/Mithril-mine/libmdbx-devel/issues/691,
+ * MDBX_PREV re-enters the record that is the last one now, and MDBX_NEXT
+ * answers MDBX_NOTFOUND past the tail). */
 void check_matrix(const char *name, MDBX_db_flags_t extra) {
   mdbx::env_managed env(kScanEofDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
@@ -452,7 +455,7 @@ void check_matrix(const char *name, MDBX_db_flags_t extra) {
       {"PREV", {'P'}, {{MDBX_SUCCESS, '2'}}},
       {"NEXT", {'N'}, {{MDBX_NOTFOUND, 0}}},
       {"GET_CURRENT", {'C'}, {{MDBX_SUCCESS, '3'}}},
-      {"DEL, GET_CURRENT", {'D', 'C'}, {{MDBX_SUCCESS, 0}, {MDBX_SUCCESS, '2'}}},
+      {"DEL, GET_CURRENT", {'D', 'C'}, {{MDBX_SUCCESS, 0}, {MDBX_NOTFOUND, 0}}},
       {"DEL, PREV", {'D', 'P'}, {{MDBX_SUCCESS, 0}, {MDBX_SUCCESS, '2'}}},
       {"DEL, NEXT", {'D', 'N'}, {{MDBX_SUCCESS, 0}, {MDBX_NOTFOUND, 0}}},
   };

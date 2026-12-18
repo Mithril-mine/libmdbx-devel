@@ -24,7 +24,7 @@
 // MDBX_SET_RANGE with a key greater than every key answers MDBX_NOTFOUND. Before the fix the state it left
 // depended on the cursor's history. From a positioned cursor the fast path (`@anchor:cursor-seek-eof-right-edge`)
 // parked the cursor in the past-the-end slot ki == numkeys with z_eof_soft | z_eof_hard, where
-// MDBX_GET_CURRENT refuses (`@anchor:cursor-ops-ki-numkeys-notfound`) and a mdbx_cursor_put(MDBX_CURRENT) is
+// MDBX_GET_CURRENT refuses (`@anchor:cursor-ops-eof-hard-notfound`) and a mdbx_cursor_put(MDBX_CURRENT) is
 // refused with it (`@anchor:cursor-put-current-get-ekeymismatch`). A fresh cursor went through the tree search
 // instead, and on a miss beyond the last key the sibling exhaustion (`@anchor:cursor-seek-inexact-leaf-sibling`,
 // the cursor_sibling_right() tail) parked it on the LAST record (ki == numkeys - 1) keeping the same eof flags.

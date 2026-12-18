@@ -91,7 +91,7 @@ pinned by `STATIC_ASSERT`):
 | 0x08 | `z_after_delete` | the previous operation was a delete; physically standing on the next record; the nearest relative move is swallowed |
 | 0x10 | `z_inner_tail_deleted` | the inner cursor is past the tail of the key's values; a repeated delete is a legal no-op |
 | 0x20 | `z_eof_soft` | logical end, physically on the last record; the position is readable and CRUD is allowed (the edge zone) |
-| 0x40 | `z_eof_hard` | logically past the end; `GET_CURRENT` from `Xa` — `NOTFOUND` (reading refused), from `Xb` — the last record; `del` from either — `MDBX_ENODATA`; a backward move re-enters the last record; `put(MDBX_CURRENT)` from `Xb` replaces it (5.1, 5.12, 5.13) |
+| 0x40 | `z_eof_hard` | logically past the end; the whole zone forbids CRUD: `GET_CURRENT` — `NOTFOUND` from `Xa` and from `Xb` alike, `put(MDBX_CURRENT)` — `NOTFOUND` (it follows the internal `GET_CURRENT`), `del` — `MDBX_ENODATA`; a backward move re-enters the last record ([issue #691](https://github.com/Mithril-mine/libmdbx-devel/issues/691); 5.1, 5.12, 5.13) |
 | 0x80 | `z_hollow` | position undefined (the stack may be warm) |
 
 Byte zones: `0x00–0x07` plain, `0x08–0x3F` edge, `0x40–0x7F` eof,
@@ -112,19 +112,21 @@ operations check differently — see §5.14.
 
 **L-1 — Zones.** The state byte is monotone: plain (full access) → edge
 (the position is readable, CRUD possible: `z_after_delete`,
-`z_inner_tail_deleted`, `z_eof_soft`) → eof (only `z_eof_hard`: reads and
-deletes are refused (from `Xb` the last entry is still read and replaced by
-`put(MDBX_CURRENT)` — the `0x40` row of the state table), the position
-partially readable) → hollow (nothing to
-read). A zone is a coarse fastpath/slowpath classification, not the
-decision: the outcome of an operation follows from the full state (byte +
-`top` + `ki` + the inner cursor), and one byte may carry states with
-different outcomes — `Xa`, `Xb` and `Xv` share the byte `0x60`, yet
-`GET_CURRENT` answers `NOTFOUND` from `Xa`
-(`@anchor:cursor-ops-ki-numkeys-notfound`), a record from `Xb`
-(`@anchor:cursor-ops-get-current-node-read`) and `ENODATA` from `Xv`
-(`@anchor:cursor-ops-nodup-descend-subcur`); `put(MDBX_CURRENT)` writes
-from `Xb` and refuses from `Xa` (5.12); the `H`/`P` pair — both hollow —
+`z_inner_tail_deleted`, `z_eof_soft`) → eof (only `z_eof_hard`: reads,
+replaces and deletes are refused — the whole `0x40–0x7F` zone, `Xb`
+(physically on the last record) included, the `0x40` row of the state
+table, issue [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691)) →
+hollow (nothing to read). A zone is a coarse fastpath/slowpath
+classification, not the decision: the outcome of an operation follows from
+the full state (byte + `top` + `ki` + the inner cursor). Inside the eof
+zone the `GET_CURRENT` answers are uniform: `NOTFOUND` from `Xa` and `Xb`
+alike (the zone gate `@anchor:cursor-ops-eof-hard-notfound`; before
+[#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) `Xb`
+answered a record through `@anchor:cursor-ops-get-current-node-read`) and
+`NOTFOUND` from `Xv` — the outer gate fires before the descent to the
+inner (`@anchor:cursor-ops-nodup-descend-subcur`); `put(MDBX_CURRENT)`
+follows the internal `GET_CURRENT` and refuses from all three (5.12); the
+`H`/`P` pair — both hollow —
 diverges under `scroll`/`estimate` (the `is_pointed` gate: from `H` the
 move runs from the stale `ki`, 5.14) and under the `on_first`/`on_last`
 probes (from `H` they read the stale stack, from `P` they are always TRUE,
@@ -210,8 +212,10 @@ does relocate or reclassify a foreign position: a foreign delete of the
 last record turns a hollow cursor `H` with a warm stack into the
 past-the-end `Xb`/`Xv` — the same lot as the deleting cursor itself
 (the `cursor_sibling_right` parking, `@anchor:cursor-del-inner-past-end`;
-measured: on a plain table `GET_CURRENT` reads the new last record, on a
-DUPSORT multi key it answers `ENODATA`); a delete also re-anchors foreign
+measured: on a plain table `GET_CURRENT` answered the new last record, on a
+DUPSORT multi key it answered `ENODATA`; since
+[#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) both reads
+answer `NOTFOUND` — the eof-zone gate); a delete also re-anchors foreign
 cursors to the next page of the tree (the same loop); a single-to-dupset
 conversion resets the inner positions of the foreign cursors on the key's
 node (@code `cursor-mut.c`, the insertion canonicalization loop); a cut
@@ -293,8 +297,8 @@ implementer.
 | `R` | `eof=F`, GC=a record | plain/edge | successful positioning |
 | `E` | `eof=T`, GC=a record, NEXT=`NOTFOUND`, PREV≠GC | `z_eof_soft` | a user forward move from the last record that missed (the `cursor_sibling_right()` park, `eof_hard_clear` fired; `NEXT_NODUP` — the inner keeps the delivered value); `cursor_bring()`'s eof leg on the last record (`!tend2first`) — `MDBX_LAST` on a plain node and `put(APPEND)` with an equal key (the three origins of the `eof-soft-park-backward-miss-cancels` lemma) |
 | `Xa` | `eof=T`, GC=`NOTFOUND`, GCK=`NOTFOUND`, NEXT=`NOTFOUND`, PREV=a record | `z_eof_soft|z_eof_hard`, `ki==numkeys` | a miss past the end, **any search path** (`@anchor:cursor-seek-eof-right-edge`, `@anchor:cursor-seek-miss-past-end-slot`) |
-| `Xb` | `eof=T`, GC=a record (the last one), GCK=a record, NEXT=`NOTFOUND`, PREV==GC | the same flags, `ki==numkeys−1` | the raw-step exceptions (the UB fixup; the TO_KEY_GREATER raw next — on plain, on a DUPSORT multi key it leaves a readable eof hybrid with a dead inner — described in 5.9, a single value on the last key is unmeasured; the tree+sibling miss parks `Xa` since the seek normalization), a service UB/scan step, deleting the last record |
-| `Xv` | `eof=T`, GC=`ENODATA`, NEXT=`NOTFOUND`, PREV=a record, `on_*_dup=T` | like `Xb` + the inner reset (`inner_gone`) | the raw-step hybrids of a DUPSORT couple via an inner-resetting path (from N/P; deleting the last key) |
+| `Xb` | `eof=T`, GC=`NOTFOUND`, GCK=`NOTFOUND`, NEXT=`NOTFOUND`, PREV==PREV(`Xa`) — a record | the same flags, `ki==numkeys−1` | the raw-step exceptions (the UB fixup; the TO_KEY_GREATER raw next — on plain, on a DUPSORT multi key it leaves an eof hybrid with a dead inner — described in 5.9, a single value on the last key is unmeasured; the tree+sibling miss parks `Xa` since the seek normalization), a service UB/scan step, deleting the last record; since [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) probe-indistinguishable from `Xa` — the difference is the origin and `ki` alone |
+| `Xv` | `eof=T`, GC=`NOTFOUND`, NEXT=`NOTFOUND`, PREV=a record, `on_*_dup=T` | like `Xb` + the inner reset (`inner_gone`) | the raw-step hybrids of a DUPSORT couple via an inner-resetting path (from N/P; deleting the last key); GC answers `NOTFOUND` by the outer gate |
 | `D` | `eof=F`, GC=a record, NEXT==GC | `z_after_delete` | deleting the current record (the position is on the next one) |
 | `D0` | like N, NEXT/PREV=`NOTFOUND` | poor + `z_after_delete` | a delete that emptied the table |
 
@@ -315,11 +319,16 @@ the `eof` probe (`TRUE`/`FALSE`, @code `api-cursor.c:mdbx_cursor_eof`),
 while `NEXT` does not tell them: from both it answers `MDBX_NOTFOUND`.
 `N`/`D0` on an empty table are indistinguishable (NEXT/PREV=`NOTFOUND` for
 both). **The extra
-GCK probe** (`GET_CURRENT` with `data==NULL`) tells `Xa` (`NOTFOUND`) from
-`Xb`/`Xv` (both return the last key, @code `@anchor:cursor-ops-get-current-node-read`);
-`Xb`/`Xv` are told apart by the GC probe (a record vs `ENODATA`). The
-hybrid `Xb.Vx` (an outer `Xb` + the inner in the past-the-tail state) has
-a fourth signature: GC=`NOTFOUND` (via the inner), GCK=the outer key.
+GCK probe** (`GET_CURRENT` with `data==NULL`): before
+[#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) it told
+`Xa` (`NOTFOUND`) from `Xb`/`Xv` (both returned the last key, @code
+`@anchor:cursor-ops-get-current-node-read`), and `Xb`/`Xv` were told apart
+by the GC probe (a record vs `ENODATA`); since
+[#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) the zone
+gate answers before the key is read, all three answer `NOTFOUND` and are
+probe-indistinguishable — `Xa`/`Xb` differ in the origin and `ki` alone.
+The hybrid `Xb.Vx` (an outer eof park + the inner in the past-the-tail
+state) answers `NOTFOUND` from both probes too.
 Another probe-indistinguishable pair is `Vx`/`Vt` on the last key.
 
 ## 5. Transition tables per family
@@ -333,15 +342,14 @@ anchor/measurement. The full measured matrices live in the
 
 | Pre-state | Outcome |
 |---|---|
-| `R`, `E`, `Xb` (±V*) | the current record; the state unchanged (L-1: the position is readable) |
+| `R`, `E` (±V*) | the current record; the state unchanged (L-1: the position is readable) |
 | `D` (±V*) | a record (the physically next one) and **the state becomes `R`**: the swallow step `NEXT_NODUP`/`NEXT_DUP` executes and clears `z_after_delete` (measured: after a delete, `GET_CURRENT` then `NEXT` return the record after the next one) |
 | `H`, `P`, `N`, `D0` | `MDBX_ENODATA` (L-1: hollow) |
-| `Xa` | `MDBX_NOTFOUND` — `ki==numkeys` (@code `@anchor:cursor-ops-ki-numkeys-notfound`) |
-| `Xb` | a record (the last one) — `ki==numkeys−1` is readable |
-| `Xv` | `MDBX_ENODATA` — the inner is reset (@code `@anchor:cursor-ops-nodup-descend-subcur`) |
+| `Xa`, `Xb` | `MDBX_NOTFOUND` — the eof-zone gate (@code `@anchor:cursor-ops-eof-hard-notfound`; before [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) `Xb` — `ki==numkeys−1` — answered a record) |
+| `Xv` | `MDBX_NOTFOUND` — the same gate of the outer fires before the descent to the inner; before [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) — `MDBX_ENODATA` from the reset inner (@code `@anchor:cursor-ops-nodup-descend-subcur`) |
 | `Vx` | `MDBX_NOTFOUND` — the position is past the value tail, no step |
 | `Vt` | a step to the next record (the tail swallow): on a key that is not the last — `MDBX_SUCCESS` on the adjacent key's first value; on the last key — `MDBX_NOTFOUND` with `z_eof_hard` left set, so a subsequent `del` answers `MDBX_ENODATA` (measured) |
-| `data==NULL` | the key is returned without a value: from `Xb`/`Xv` — the last key with `SUCCESS` (the key is read before descending to the inner); from `Xa` — `NOTFOUND`; from `H` — `ENODATA` (@code `@anchor:cursor-ops-get-current-node-read`) |
+| `data==NULL` | `NOTFOUND` from `Xa`/`Xb`/`Xv` — the same zone gate, before the key is read; `ENODATA` from `H` (@code `@anchor:cursor-ops-eof-hard-notfound`) |
 
 ### 5.2 Absolute search: `SET`, `SET_KEY`, `SET_RANGE`
 
@@ -443,9 +451,10 @@ semantics) and an exact key answers `MDBX_RESULT_TRUE`, not `SUCCESS`
 `MDBX_NOTFOUND` — never `MDBX_RESULT_TRUE`; the state — **`Xa`** for both paths (the fast path and
 tree+sibling_right). An inner value miss on the **last multi key** — the
 fourth past-the-end outcome: a raw `outer_next` parks the outer `Xb` with
-the inner left past its tail by its own miss; the couple reads as `Xa`
-except GCK — `SUCCESS` with the last key, while `GET_CURRENT` answers
-`MDBX_NOTFOUND` (via the inner) and `del` — `MDBX_ENODATA` (measured).
+the inner left past its tail by its own miss; the couple reads as `Xa` —
+since [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) the
+eof-zone gate answers before the descent to the inner: `GET_CURRENT` and
+GCK answer `MDBX_NOTFOUND`, and `del` — `MDBX_ENODATA` (measured).
 
 `SET_UPPERBOUND`: the first pair > the given one; found (not the last) →
 `SUCCESS`, `R`. A match with the last record → `NOTFOUND` + **`Xb`**: the
@@ -528,9 +537,11 @@ The past-end-miss cells — **`Xa`** for both paths, as in 5.2 (an inner reset
 on a DUPSORT does not change the outer slot).
 The exception: the `GREATER_*` misses on a DUPSORT multi key leave the
 hybrid `Xb.Vx` — the outer past the end of the last key, the inner in the
-past-the-tail Vx; GET_CURRENT=`NOTFOUND` (via the inner), GCK=the outer
-key (@code `@anchor:cursor-ops-pair-greater-outer-next`,
-`@anchor:cursor-ops-nodup-descend-subcur`; measured, 128 log lines).
+past-the-tail Vx; GET_CURRENT and GCK=`NOTFOUND` (the outer's eof-zone
+gate; before [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691)
+GCK answered the outer key, while GET_CURRENT answered `NOTFOUND` via the
+inner) (@code `@anchor:cursor-ops-pair-greater-outer-next`,
+`@anchor:cursor-ops-eof-hard-notfound`; measured, 128 log lines).
 
 ### 5.12 `mdbx_cursor_put` — post-states and flags
 
@@ -542,7 +553,7 @@ Every put that writes leaves the cursor on the written record without the end-of
 | APPEND with a key **equal** to the last one | `SUCCESS`, an **in-place update** (@code `@anchor:cursor-put-append-equal-update-inplace` — `cmp==0 → exact`; measured); the state `R` on the written record (the end-of-data marks dropped) |
 | a replace of the same size (CURRENT/UPSERT) | `SUCCESS`, the position kept (L-5: a replace does not move); the eof mark dropped - the cursor stays on the written record in `R` |
 | CURRENT with a different size / a DUPSORT value | a delete + an insert: as a delete, then as an insert after a new seek (L-9; @code `@anchor:cursor-put-current-replace-values`, `@anchor:cursor-put-current-oversize-node-del`) |
-| CURRENT not on a record | the code from GET_CURRENT: `Xb` → on a key match: the same data — `SUCCESS` without a write, the state unchanged (the same-data exit, @code `@anchor:cursor-put-same-data-nothing-to-update`; measured by `current_last`), other data — on a plain table a replacement with the post-state `R` on the replaced record (from the code `cursor-mut.c:cursor_put`, not measured), on a dup multi-value key the replacement starts with a nested `del` — refused from the eof-hard `Xb`, the outcome `ENODATA` (measured); on a key mismatch — `EKEYMISMATCH` (measured from `Xub_lastrec`); `Xa` → `NOTFOUND` (measured); `N`/`P`/`H` → `ENODATA`; `Xv` → `ENODATA` (a hollow inner, measured); from `D`/`Vt` the nested GET_CURRENT executes the swallow step and moves the cursor onto the next record first, and only then the key compare runs — a `MDBX_EKEYMISMATCH` is answered after the move (measured, @code `@anchor:cursor-put-current-get-ekeymismatch`) |
+| CURRENT not on a record | the code from GET_CURRENT: `Xa`/`Xb`/`Xv` → `NOTFOUND` — the eof-zone gate (@code `@anchor:cursor-ops-eof-hard-notfound`); before [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) `Xb` replaced the last record on a key match (`SUCCESS`, the post-state `R` on the replaced record) or answered `EKEYMISMATCH` on a mismatch, and `Xv` — `ENODATA`; `N`/`P`/`H` → `ENODATA`; from `D`/`Vt` the nested GET_CURRENT executes the swallow step and moves the cursor onto the next record first, and only then the key compare runs — a `MDBX_EKEYMISMATCH` is answered after the move (measured, @code `@anchor:cursor-put-current-get-ekeymismatch`) |
 | NOOVERWRITE on an existing key | `MDBX_KEYEXIST`, positioned on the existing record, `data` = the old value (@code `@anchor:cursor-put-nooverwrite-keyexist`; measured — the contract's "KEYEXIST vs EKEYMISMATCH" disagreement does not reproduce) |
 | APPENDDUP with a value below an existing single one | `EKEYMISMATCH` (@code `@anchor:cursor-put-appenddup-ekeymismatch`); an equal one writes nothing and the cursor state is kept — the equality is answered before the ordering check (@code `@anchor:cursor-put-samedata-noop`) |
 | RESERVE | `SUCCESS`, `data` receives a pointer to the reserved space; on DUPSORT/REVERSEDUP/INTEGERDUP/DUPFIXED tables → `INCOMPATIBLE` (@code `@anchor:api-cursor-reserve-incompatible`; measured) |
@@ -559,14 +570,14 @@ Every put that writes leaves the cursor on the written record without the end-of
 |---|---|
 | deleting a record that has a successor | `SUCCESS`, `D` (L-3, L-5); the position is physically on the next record |
 | deleting the last record of a plain table | `SUCCESS`, `Xb` — past the end, PREV returns the former last one (L-6; measured) |
-| deleting the last **key** of a DUPSORT table with a multi-value on the new last one | `SUCCESS`; the state **`Xv`** in every choreography of the deletion — for the cursor on the key itself and for the foreign cursors (the one standing on the key and the one past the end; all three measured, one signature: GET_CURRENT=`ENODATA`, GCK=the new last key): `cursor_sibling_right` seats the outer half on the new last record, `inner_gone` resets the inner; PREV restores the values (after `cursor_sibling_right`+`inner_gone`, @code `@anchor:cursor-del-inner-past-end`) |
+| deleting the last **key** of a DUPSORT table with a multi-value on the new last one | `SUCCESS`; the state **`Xv`** in every choreography of the deletion — for the cursor on the key itself and for the foreign cursors (the one standing on the key and the one past the end; all three measured): `cursor_sibling_right` seats the outer half on the new last record, `inner_gone` resets the inner; PREV restores the values (after `cursor_sibling_right`+`inner_gone`, @code `@anchor:cursor-del-inner-past-end`); the reads from the state: before [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) GET_CURRENT=`ENODATA`, GCK=the new last key — since [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) both answer `NOTFOUND` (the outer's eof-zone gate) |
 | deleting the only record of a page → merge/rebalance | as above after the L-7 corrections; `D` or `Xb` |
 | a delete that emptied the table | `SUCCESS`, poor (the `D0` class); every cursor of the table poor+`z_after_delete` (L-7) |
 | DUPSORT: deleting a value of a multi-value | `R` on the next value; the cursors to the right get an inner `ki−1` |
 | DUPSORT: deleting the last value of a key | `Vt` (`z_inner_tail_deleted`); a repeated del — a `SUCCESS` no-op; GET_CURRENT moves on to the next key |
-| DUPSORT: a foreign cursor stood on the deleted last value of a sub-page | the outer stays on the key, the inner is parked by a step on the new last value with eof flags; `GET_CURRENT` answers **the new last value** (measured), `del` — `MDBX_ENODATA` (a position reached by a foreign deletion forbids CRUD the same way a seek does, @code `cursor-mut.c:cursor_del`); the corrections — the "del: a sub-page shrinks" row of §6 |
+| DUPSORT: a foreign cursor stood on the deleted last value of a sub-page | the outer stays on the key, the inner is parked by a step on the new last value with eof flags; `GET_CURRENT` answers `NOTFOUND` — the inner's eof-zone gate (before [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) it answered the new last value, measured), `del` — `MDBX_ENODATA` (a position reached by a foreign deletion forbids CRUD the same way a seek does, @code `cursor-mut.c:cursor_del`); the corrections — the "del: a sub-page shrinks" row of §6 |
 | DUPSORT: `ALLDUPS` | as deleting the whole key |
-| a non-filled cursor | `ENODATA`; the forward-step attempt followed by `ENODATA` is only for the **inner** with `z_inner|z_eof_hard`: the `F_ISSET(z_inner | z_eof_hard)` gate requires **both** bits and passes for the inner only, an outer eof-hard fails it (@code `@anchor:cursor-del-not-filled-enodata`); an outer cursor in eof-hard (`Xa`/`Xb`) answers `MDBX_ENODATA` at once, without a step — and a forward step from the outer's eof state would be a no-op anyway, `MDBX_NOTFOUND` without a move (L-2), so the observable outcome is the same (measured) |
+| a non-filled cursor | `ENODATA`; the forward-step attempt followed by `ENODATA` runs for a state carrying the `z_inner` or the `z_eof_hard` bit (the `F_ISSET(z_inner | z_eof_hard)` check — any of the bits, @code `@anchor:cursor-del-not-filled-enodata`); an outer cursor in eof-hard (`Xa`/`Xb`) passes the check, but its forward step from an eof state is a no-op, `MDBX_NOTFOUND` without a move (L-2), so the observable outcome is `MDBX_ENODATA` (measured); the step executes and moves on to the next record only for an inner carrying `z_inner` while the outer has a following record (delete_after_tail) |
 | the Vt state | a `SUCCESS` no-op |
 
 ### 5.14 Mass operations and "positioned"
@@ -579,8 +590,8 @@ position is valid" (`is_filled`).
 |---|---|---|---|---|
 | `get_batch` | `is_eof` → `NOTFOUND`/`ENODATA` | `NOTFOUND` (every eof variant) | `ENODATA` | **from the current record inclusive** (@code `@anchor:api-cursor-get-batch-eof`); `D` — from the next one; the end of the table → `MDBX_RESULT_TRUE`; only `NEXT`/`FIRST`; non-DUPSORT only |
 | `scroll` | `is_pointed` only (`ENODATA`) | **passes** — runs from the stale `ki` | `ENODATA` | `scroll(amount)` |
-| `delete_range` | both endpoints act on the record `MDBX_GET_CURRENT` answers from the table (§5.15, `ENODATA`); a refused cut consumes neither | `ENODATA` (`H`, past-tail `Xa` — after any search path past the end, the anchor and the tree alike); the readable states (`Xb` on the last record, `D`, eof-soft) are canonicalized onto the `GET_CURRENT` record | `ENODATA` | a cursor pair |
-| `bunch_delete` | by the record of the action (§5.15): `DELETE_CURRENT_VALUE`/`MULTIVAL_ALL` are the plain delete, unadmitted; `*_CURRENT_MULTIVAL_*` need a value of the key under the cursor; `*_BEFORE/AFTER_*` act on the `GET_CURRENT` record of the table; `DELETE_WHOLE` is always available (`[#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)`) | `ENODATA` (`H`, past-tail `Xa`, the DUPSORT tail: always for the actions on the key, without a following record for the actions on the table); the readable states are canonicalized — the actions run from the `GET_CURRENT` record | `ENODATA` | see 5.15 |
+| `delete_range` | both endpoints act on the record `MDBX_GET_CURRENT` answers from the table (§5.15, `ENODATA`); a refused cut consumes neither | `ENODATA` (`H`, past-tail `Xa` — after any search path past the end, the anchor and the tree alike; the whole eof zone since [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) — `Xb` on the last record refuses too); the readable states (`D`, eof-soft) are canonicalized onto the `GET_CURRENT` record | `ENODATA` | a cursor pair |
+| `bunch_delete` | by the record of the action (§5.15): `DELETE_CURRENT_VALUE`/`MULTIVAL_ALL` are the plain delete, unadmitted; `*_CURRENT_MULTIVAL_*` need a value of the key under the cursor; `*_BEFORE/AFTER_*` act on the `GET_CURRENT` record of the table; `DELETE_WHOLE` is always available (`[#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)`) | `ENODATA` (`H`, past-tail `Xa`, the whole eof zone since [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691), the DUPSORT tail: always for the actions on the key, without a following record for the actions on the table); the readable states are canonicalized — the actions run from the `GET_CURRENT` record | `ENODATA` | see 5.15 |
 | `estimate_move/distance` | `is_pointed` | passes (a clone) | `ENODATA` | a cursor clone |
 
 ### 5.15 `mdbx_cursor_bunch_delete` — 11 actions
@@ -610,10 +621,14 @@ follows the record the action acts on (@code `api-cursor.c:mdbx_cursor_bunch_del
   `MDBX_GET_CURRENT` answers** (`cut_position_current()`): a state without
   such a record — poor/fresh (no stack), hollow after a failed exact seek,
   past the tail `Xa` (`ki == numkeys` with eof flags after a miss past the
-  end — any search path, the anchor and the tree alike), the DUPSORT tail
+  end — any search path, the anchor and the tree alike), the eof park on
+  the last record `Xb` (the eof-zone gate; before
+  [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) the
+  admission went through the `GET_CURRENT` read and canonicalized `Xb` onto
+  the record), the DUPSORT tail
   without a following record — **is refused
   with `MDBX_ENODATA` before any deletion**; a readable state (`D`/
-  `z_after_delete`, eof-soft `E`, past the tail `Xb` on the last record, the
+  `z_after_delete`, eof-soft `E`, the
   tail with a following record) **is canonicalized**: the cursor lands filled
   plain on the `GET_CURRENT` record, and the actions run from it (in
   particular, `*_EXCLUDING` excludes exactly the `GET_CURRENT` record);
@@ -683,7 +698,7 @@ with `MDBX_ENODATA`: for a cursor without the eof-soft mark always, and for
 one reached by `MDBX_LAST` / `MDBX_LAST_DUP` since the admission consumes
 that mark (@code `api-cursor.c:mdbx_cursor_bunch_delete`;
 `nothing_after_keeps_cursor_usable` of `delete-range-contracts`; the
-`bunch` golden 198/26dc6c7efd990079; [#814](https://github.com/Mithril-mine/libmdbx-devel/issues/814)).
+`bunch` golden 198/c4677bb4e1c9df1e; [#814](https://github.com/Mithril-mine/libmdbx-devel/issues/814)).
 
 ### 5.16 `mdbx_cursor_scan`, `mdbx_cursor_scan_from`
 

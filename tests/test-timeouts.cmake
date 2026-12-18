@@ -284,5 +284,6 @@ set(MDBX_TEST_TIMEOUTS
   "windows-mmap-extent=60"
   "writemap-dirty-counters-gh0117=30"
   "writemap-nosync-flush-gh0065=30"
+  "z2-crud-refuse-gh0691=30"
   "zero-element-size-gh0073=30"
   "zero-length-replace-gh0444=30")
