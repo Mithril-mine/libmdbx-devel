@@ -258,7 +258,8 @@
  *
  * 0/OFF = Historical behavior: the data file is opened with ShareMode == 0 and
  * the overlapped write-through / dsync handles are not opened at all, so an
- * exclusive durable env commits through lazy writes + FlushFileBuffers (~2x
+ * exclusive durable env commits through lazy writes + the per-commit flush
+ * (the granular osal_fsync(); its historical FlushFileBuffers() shape was ~2x
  * slower, see https://github.com/Mithril-mine/libmdbx-devel/issues/179).
  *
  * 1/ON = The exclusive env uses the very same i/o path as a non-exclusive one.

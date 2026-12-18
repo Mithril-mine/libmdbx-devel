@@ -81,3 +81,20 @@ extern LARGE_INTEGER performance_frequency;
 
 /* Map a result from an NTAPI call to WIN32 error code. */
 MDBX_INTERNAL int osal_ntstatus2errcode(NTSTATUS status);
+
+/* NtFlushBuffersFileEx() and its Flags values are delivered by the WDK's <ntifs.h>
+ * only, not by the user-mode headers: the values are from the WDK header (wdm/ntifs,
+ * see MS Learn "NtFlushBuffersFileEx" and the phnt ntioapi.h). The granular flush
+ * levels of osal_fsync() correspond to them (see its comment). */
+#ifndef NT_SUCCESS
+#define NT_SUCCESS(status) (((NTSTATUS)(status)) >= 0)
+#endif /* NT_SUCCESS */
+#ifndef FLUSH_FLAGS_FILE_DATA_ONLY
+#define FLUSH_FLAGS_FILE_DATA_ONLY 0x00000001 /* NTDDI_WIN8, not ReFS */
+#endif                                        /* FLUSH_FLAGS_FILE_DATA_ONLY */
+#ifndef FLUSH_FLAGS_NO_SYNC
+#define FLUSH_FLAGS_NO_SYNC 0x00000002 /* NTDDI_WIN8, not ReFS */
+#endif                                 /* FLUSH_FLAGS_NO_SYNC */
+#ifndef FLUSH_FLAGS_FILE_DATA_SYNC_ONLY
+#define FLUSH_FLAGS_FILE_DATA_SYNC_ONLY 0x00000004 /* NTDDI_REDSTONE1, NTFS only */
+#endif                                             /* FLUSH_FLAGS_FILE_DATA_SYNC_ONLY */

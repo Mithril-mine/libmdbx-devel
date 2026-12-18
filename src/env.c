@@ -260,22 +260,24 @@ __cold int env_open(MDBX_env *env, mdbx_mode_t mode) {
    *       - не использовать O_DSYNC и вызывать fdatasync() после записи данных.
    *
    *      На Windows же следует минимизировать использование FlushFileBuffers()
-   *      из-за проблем с производительностью. Однако в режиме MDBX_NOMETASYNC
+   *      из-за проблем с производительностью. В режиме MDBX_NOMETASYNC
    *      на Windows сброс выполняется на каждом коммите: этот режим исключён
    *      из write-through пути (см. durable_iopath ниже), поэтому дескриптор
    *      данных с FILE_FLAG_WRITE_THROUGH не открывается, fd4meta остаётся
    *      на буферизованном lazy_fd, т.е. данные и мета пишутся через обычный
    *      буферизованный дескриптор, а dxb_sync_locked() на коммите с
-   *      несброшенными страницами данных выполняет FlushFileBuffers().
+   *      несброшенными страницами данных выполняет сброс через osal_fsync().
    *
    *      Убрать такой сброс полностью нельзя, пока мета остаётся отложенной:
    *      CoW-инвариант требует, чтобы мета предыдущей транзакции была
    *      закреплена на носителе до переиспользования освобождённых ею
-   *      страниц. Поэтому даже реализация write-through дизайна для данных
-   *      (FlushFileBuffers() перед записью данных только при несовпадении
-   *      meta_sync_txnid) оставила бы один FlushFileBuffers() на коммит,
-   *      который для мелких транзакций дороже нескольких write-through
-   *      записей durable-режима, см.
+   *      страниц. Но гранулярный сброс osal_fsync()
+   *      (`@anchor:windows-msync-fsync-granularity`) снимает его основную
+   *      боль: при неизменившемся размере файла сброс коммита не платит запись
+   *      метаданных файла, т.е. для мелких транзакций больше не платит полный
+   *      FlushFileBuffers() (там, где система не обслуживает гранулярный сброс
+   *      - Windows 7 и более ранние, Wine, ReFS и прочие не-NTFS - срабатывает откат
+   *      к тому же полному FlushFileBuffers()), см.
    *      https://github.com/Mithril-mine/libmdbx-devel/issues/847
    *
    *   3) В режиме MDBX_SAFE_NOSYNC - O_DSYNC нет смысла использовать, пока не
@@ -321,10 +323,11 @@ __cold int env_open(MDBX_env *env, mdbx_mode_t mode) {
    * scatter/gather, которые работают в обход проблемного unified page
    * cache и поэтому почти бесполезны в libmdbx).
    *
-   * При этом всё еще хуже при использовании FlushFileBuffers(), что также
-   * требуется после FlushViewOfFile() в режиме MDBX_WRITEMAP. Поэтому
-   * на Windows вместо FlushViewOfFile() и FlushFileBuffers() следует
-   * использовать запись через дескриптор с FILE_FLAG_WRITE_THROUGH.
+   * При этом всё еще хуже при использовании FlushFileBuffers() (теперь -
+   * гранулярного osal_fsync(), который требуется после FlushViewOfFile()
+   * в режиме MDBX_WRITEMAP). Поэтому на Windows вместо FlushViewOfFile()
+   * и FlushFileBuffers() следует использовать запись через дескриптор
+   * с FILE_FLAG_WRITE_THROUGH.
    *
    * В свою очередь, запись с FILE_FLAG_WRITE_THROUGH дешевле/быстрее
    * при использовании FILE_FLAG_OVERLAPPED. В результате, на Windows

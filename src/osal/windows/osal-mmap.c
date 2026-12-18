@@ -80,9 +80,10 @@ int osal_msync(const osal_mmap_t *map, size_t length, enum osal_syncmode_bits mo
 
   if (!FlushViewOfFile(map->base, length))
     return (int)GetLastError();
-  if ((mode_bits & (MDBX_SYNC_DATA | MDBX_SYNC_IODQ)) && !FlushFileBuffers(map->fd))
-    return (int)GetLastError();
-  return MDBX_SUCCESS;
+  /* The flush granularity and the FlushFileBuffers() fallback live in the
+   * osal_fsync() (`@anchor:windows-msync-fsync-granularity`), shared with
+   * the explicit-write path instead of a second copy of the same logic. */
+  return osal_fsync(map->fd, mode_bits);
 }
 
 int osal_mmap(const int flags, osal_mmap_t *map, size_t size, const size_t limit, const unsigned options,
