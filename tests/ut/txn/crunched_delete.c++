@@ -21,6 +21,7 @@
 
 #include "../../support/timeout-skip.h++"
 
+#include <algorithm>
 #include <array>
 #include <iostream>
 #include <random>
@@ -42,7 +43,13 @@ namespace {
 #define RELIEF_FACTOR 1
 #endif
 
-#define NN (2048 / RELIEF_FACTOR)
+/* The per-map key count: 512/RELIEF gives 64 keys per map in the CI release
+ * cells. Every class of the coverage map is kept (the key/value length
+ * classes, the dupset sizes up to 2^10, the multi-page trees, the ordinal
+ * maps, multi vs multi_samelength), only the number of same-class repeats
+ * shrinks - with it the run time, which on the windows-latest runners was
+ * the point of issue 887. */
+#define NN (512 / RELIEF_FACTOR)
 
 std::string format_va(const char *fmt, va_list ap) {
   va_list ones;
@@ -135,6 +142,35 @@ static mdbx::map_handle create_and_fill(mdbx::txn &txn, const acase &thecase, co
   return map;
 }
 
+/* The deliberate eof-zone/boundary probes (issue 691's zones): per testset,
+ * the first `probe_budget` refusals of each class are made through the
+ * throwing mdbx++ calls, pinning the no_data contract of cursor::move() and
+ * cursor::erase() at the dup boundaries and the eof zones; the bulk of the
+ * same situations then goes through the C API codes, without the exception
+ * machinery - the bulk's throw/catch tax was ~50% of this unit's wall, and
+ * the per-throw cost is far larger on the Windows runners. Only MDBX_ENODATA
+ * is a refusal there (MDBX_NOTFOUND ends the walk as the suppressed
+ * throw_notfound=false did, exactly as in the old all-throwing shape); any
+ * other code is an engine error, not a boundary situation, and fails the
+ * test immediately with the operation's name and the code.
+ *
+ * The budget adapts to the testset's size: the CI-debug/memcheck shapes run
+ * NN=32 (512/RELIEF at RELIEF=16), where a small testset meets fewer
+ * refusals - the counts do not scale linearly with the map size (measured,
+ * issue 887: testset #0 yields ~2.2k erase-class refusals at NN=256 but
+ * only 59 at NN=32, since the whole erase loop of a small map is a couple
+ * of hundred iterations). The budget is the smaller of probe_budget and
+ * the half of the testset's initial entries, floored at probe_budget_floor.
+ * A class that meets fewer refusals than its budget spends all of them as
+ * throwing probes - nothing is left for the bulk and the coverage is
+ * complete. doit() accepts both, and requires each class to have met at
+ * least probe_class_floor refusals - a class that stopped refusing at the
+ * end of the data at all is a lost contract. */
+static constexpr unsigned probe_budget = 1000;
+static constexpr unsigned probe_budget_floor = 100;
+/* The fewest refusals one class meets in the smallest CI shape is 59. */
+static constexpr unsigned probe_class_floor = 20;
+
 /* The per-case tally of the dup-boundary/eof-zone refusals (the engine's
  * MDBX_ENODATA refusals, see issue 691's eof zones): reported by one digest
  * line per case instead of a line per hit - a line to the captured stdout
@@ -144,12 +180,21 @@ static mdbx::map_handle create_and_fill(mdbx::txn &txn, const acase &thecase, co
 struct del_stats {
   unsigned multi_refusals = 0;
   unsigned erase_refusals = 0;
+  unsigned multi_probes = 0;
+  unsigned erase_probes = 0;
+  unsigned multi_budget = 0;
+  unsigned erase_budget = 0;
 };
 
-static del_stats chunched_delete(mdbx::txn &txn, const acase &thecase, const unsigned n) {
-  del_stats stats;
+static void chunched_delete(mdbx::txn &txn, const acase &thecase, const unsigned n, del_stats &stats) {
   mdbx::default_buffer k, v;
   auto map = txn.open_map_accede(name(n));
+  const auto entries0 = txn.get_map_stat(map).ms_entries;
+  stats.multi_budget = stats.erase_budget = std::min(probe_budget, unsigned(entries0 / 2));
+  if (stats.multi_budget < probe_budget_floor)
+    stats.multi_budget = stats.erase_budget = probe_budget_floor;
+  unsigned multi_probes_left = stats.multi_budget;
+  unsigned erase_probes_left = stats.erase_budget;
 
   {
     auto cursor = txn.open_cursor(map);
@@ -159,26 +204,110 @@ static del_stats chunched_delete(mdbx::txn &txn, const acase &thecase, const uns
       if (true == cursor.find_multivalue(mk_key(k, thecase), mk_val(v, thecase), false) || rnd() % 3 == 0 ||
           true == cursor.lower_bound(mk_key(k, thecase), false)) {
         int i = int(rnd() % 7) - 3;
-        try {
-          while (i < 0 && true == cursor.to_current_prev_multi(false))
-            ++i;
-          while (i > 0 && true == cursor.to_current_next_multi(false))
-            --i;
-        } catch (const mdbx::no_data &) {
-          ++stats.multi_refusals;
-          continue;
+        /* The +/-dup walk: the throwing mdbx++ leg until the probe budget
+         * is spent, then the same refusals as the C API codes; a refusal
+         * skips the erase-chunk, exactly as the thrown no_data did. */
+        bool refused = false;
+        if (multi_probes_left) {
+          try {
+            while (i < 0 && true == cursor.to_current_prev_multi(false))
+              ++i;
+            while (i > 0 && true == cursor.to_current_next_multi(false))
+              --i;
+          } catch (const mdbx::no_data &) {
+            ++stats.multi_refusals;
+            ++stats.multi_probes;
+            --multi_probes_left;
+            continue;
+          }
+        } else {
+          while (i < 0) {
+            const int rc = mdbx_cursor_get(cursor, nullptr, nullptr, MDBX_PREV_DUP);
+            if (rc == MDBX_SUCCESS) {
+              ++i;
+              continue;
+            }
+            if (rc == MDBX_ENODATA) {
+              ++stats.multi_refusals;
+              refused = true;
+              break;
+            }
+            if (rc == MDBX_NOTFOUND)
+              break;
+            fprintf(stderr, "crunched_delete: unexpected %s code %d (%s)\n", "MDBX_PREV_DUP", rc,
+                    mdbx::error(MDBX_error_t(rc)).what());
+            FAIL() << "unexpected code " << rc << " (" << mdbx::error(MDBX_error_t(rc)).what()
+                   << ") from MDBX_PREV_DUP";
+            return;
+          }
+          while (!refused && i > 0) {
+            const int rc = mdbx_cursor_get(cursor, nullptr, nullptr, MDBX_NEXT_DUP);
+            if (rc == MDBX_SUCCESS) {
+              --i;
+              continue;
+            }
+            if (rc == MDBX_ENODATA) {
+              ++stats.multi_refusals;
+              refused = true;
+              break;
+            }
+            if (rc == MDBX_NOTFOUND)
+              break;
+            fprintf(stderr, "crunched_delete: unexpected %s code %d (%s)\n", "MDBX_NEXT_DUP", rc,
+                    mdbx::error(MDBX_error_t(rc)).what());
+            FAIL() << "unexpected code " << rc << " (" << mdbx::error(MDBX_error_t(rc)).what()
+                   << ") from MDBX_NEXT_DUP";
+            return;
+          }
+          if (refused)
+            continue;
         }
       }
 
       if (all < 42)
         break;
       auto i = all % 17 + 1;
-      try {
-        cursor.erase();
-        do {
-        } while (cursor.to_next(false) && --i > 0);
-      } catch (const mdbx::no_data &) {
-        ++stats.erase_refusals;
+      if (erase_probes_left) {
+        try {
+          cursor.erase();
+          do {
+          } while (cursor.to_next(false) && --i > 0);
+        } catch (const mdbx::no_data &) {
+          ++stats.erase_refusals;
+          ++stats.erase_probes;
+          --erase_probes_left;
+        }
+      } else {
+        /* the erase-chunk: the first to_next ran unconditionally in the
+         * throwing shape, so it does here */
+        const int del_rc = mdbx_cursor_del(cursor, MDBX_CURRENT);
+        if (del_rc == MDBX_ENODATA)
+          ++stats.erase_refusals;
+        else if (del_rc != MDBX_SUCCESS && del_rc != MDBX_NOTFOUND) {
+          fprintf(stderr, "crunched_delete: unexpected %s code %d (%s)\n", "MDBX_CURRENT", del_rc,
+                  mdbx::error(MDBX_error_t(del_rc)).what());
+          FAIL() << "unexpected code " << del_rc << " (" << mdbx::error(MDBX_error_t(del_rc)).what()
+                 << ") from MDBX_CURRENT erase";
+          return;
+        } else
+          while (true) {
+            const int rc = mdbx_cursor_get(cursor, nullptr, nullptr, MDBX_NEXT);
+            if (rc == MDBX_SUCCESS) {
+              if (--i <= 0)
+                break;
+              continue;
+            }
+            if (rc == MDBX_ENODATA) {
+              ++stats.erase_refusals;
+              break;
+            }
+            if (rc == MDBX_NOTFOUND)
+              break;
+            fprintf(stderr, "crunched_delete: unexpected %s code %d (%s)\n", "MDBX_NEXT", rc,
+                    mdbx::error(MDBX_error_t(rc)).what());
+            FAIL() << "unexpected code " << rc << " (" << mdbx::error(MDBX_error_t(rc)).what() << ") from MDBX_NEXT";
+            return;
+          }
       }
     }
 
@@ -188,9 +317,11 @@ static del_stats chunched_delete(mdbx::txn &txn, const acase &thecase, const uns
       while (cursor.to_next(false));
   }
 
-  printf("== crunched_delete case #%u: dup-boundary refusals %u, erase-chunk refusals %u\n", n, stats.multi_refusals,
-         stats.erase_refusals);
-  return stats;
+  printf(
+      "== crunched_delete case #%u: dup-boundary refusals %u (probes %u of %u), erase-chunk refusals %u (probes %u of "
+      "%u)\n",
+      n, stats.multi_refusals, stats.multi_probes, stats.multi_budget, stats.erase_refusals, stats.erase_probes,
+      stats.erase_budget);
 }
 
 bool outofrange_prev(mdbx::env env) {
@@ -405,14 +536,30 @@ int doit() {
 
   del_stats total;
   for (unsigned i = 0; i < testset.size(); ++i) {
-    const del_stats stats = chunched_delete(txn, testset[i], i);
+    del_stats stats;
+    chunched_delete(txn, testset[i], i, stats);
+    if (testing::Test::HasFailure())
+      return EXIT_FAILURE;
+    /* every refusal of a class is a throwing probe until its budget is
+     * spent (the budget floor is probe_budget_floor); a class with fewer
+     * refusals than probe_class_floor lost its end-of-data zone */
+    if (stats.multi_probes < std::min(stats.multi_budget, probe_class_floor) ||
+        stats.erase_probes < std::min(stats.erase_budget, probe_class_floor)) {
+      fprintf(stderr, "crunched_delete case #%u: eof-zone probes %u+%u of budgets %u/%u (refusals %u/%u)\n", i,
+              stats.multi_probes, stats.erase_probes, stats.multi_budget, stats.erase_budget, stats.multi_refusals,
+              stats.erase_refusals);
+      return EXIT_FAILURE;
+    }
     total.multi_refusals += stats.multi_refusals;
     total.erase_refusals += stats.erase_refusals;
+    total.multi_probes += stats.multi_probes;
+    total.erase_probes += stats.erase_probes;
   }
   txn.commit();
 
-  printf("== crunched_delete total: %u cases, dup-boundary refusals %u, erase-chunk refusals %u\n",
-         unsigned(testset.size()), total.multi_refusals, total.erase_refusals);
+  printf(
+      "== crunched_delete total: %u cases, dup-boundary refusals %u (probes %u), erase-chunk refusals %u (probes %u)\n",
+      unsigned(testset.size()), total.multi_refusals, total.multi_probes, total.erase_refusals, total.erase_probes);
   std::cout << "OK\n";
   return EXIT_SUCCESS;
 }
