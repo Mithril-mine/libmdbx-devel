@@ -152,8 +152,11 @@ checkers, which take it as their parameter type) — through the helpers
 `mdbx::is_pointer_within()`, `mdbx::is_pointer_within_inclusive()` and
 `mdbx::addr_diff()`, never as a subtraction or ordering of possibly-unrelated
 pointers. The sites: `buffer::is_freestanding()`, `silo::bin::is_inplace(const
-void *)`, `buffer::is_inplace()`, `buffer::headroom()`, `buffer::tailroom()` and
-the three helpers above (all in `mdbx++/decl-buffer.h++`). Each helper compares
+void *)`, `buffer::is_inplace()`, `buffer::headroom()`, `buffer::tailroom()`,
+`buffer::fixup_imported_inplace()`, `buffer::assign(buffer &&)`,
+`buffer::append(const void *, size_t)`, `buffer::add_header(const void *,
+size_t)` and the three helpers above (all in `mdbx++/decl-buffer.h++`). Each
+helper compares
 honestly during constant evaluation (same-object pointers only; a `nullptr`
 payload is rejected by a contextual equality, for an unrelated-pointer
 relational comparison is not a constant expression) and computes modulo the
