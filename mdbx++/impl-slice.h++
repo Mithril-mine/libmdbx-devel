@@ -54,21 +54,33 @@ inline slice &slice::operator=(::MDBX_val &&src) { return assign(::std::move(src
 
 MDBX_CXX11_CONSTEXPR const byte *slice::byte_ptr() const noexcept { return static_cast<const byte *>(iov_base); }
 
+MDBX_CXX11_CONSTEXPR const byte *slice::const_byte_ptr() const noexcept { return static_cast<const byte *>(iov_base); }
+
 MDBX_CXX11_CONSTEXPR const byte *slice::end_byte_ptr() const noexcept { return byte_ptr() + length(); }
+
+MDBX_CXX11_CONSTEXPR const byte *slice::const_end_byte_ptr() const noexcept { return const_byte_ptr() + length(); }
 
 MDBX_CXX11_CONSTEXPR byte *slice::byte_ptr() noexcept { return static_cast<byte *>(iov_base); }
 
 MDBX_CXX11_CONSTEXPR byte *slice::end_byte_ptr() noexcept { return byte_ptr() + length(); }
 
+MDBX_CXX11_CONSTEXPR const char *slice::const_char_ptr() const noexcept { return static_cast<const char *>(iov_base); }
+
 MDBX_CXX11_CONSTEXPR const char *slice::char_ptr() const noexcept { return static_cast<const char *>(iov_base); }
 
 MDBX_CXX11_CONSTEXPR const char *slice::end_char_ptr() const noexcept { return char_ptr() + length(); }
+
+MDBX_CXX11_CONSTEXPR const char *slice::const_end_char_ptr() const noexcept { return const_char_ptr() + length(); }
 
 MDBX_CXX11_CONSTEXPR char *slice::char_ptr() noexcept { return static_cast<char *>(iov_base); }
 
 MDBX_CXX11_CONSTEXPR char *slice::end_char_ptr() noexcept { return char_ptr() + length(); }
 
+MDBX_CXX11_CONSTEXPR const void *slice::const_data() const noexcept { return iov_base; }
+
 MDBX_CXX11_CONSTEXPR const void *slice::data() const noexcept { return iov_base; }
+
+MDBX_CXX11_CONSTEXPR const byte *slice::const_end() const noexcept { return const_end_byte_ptr(); }
 
 MDBX_CXX11_CONSTEXPR const byte *slice::end() const noexcept { return end_byte_ptr(); }
 
