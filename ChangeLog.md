@@ -123,6 +123,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed crafted huge item counts overflowing the estimate arithmetic; the result is clamped now ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
 
  - Crashes, hangs and undefined behavior:
+    - Fixed the C++ `buffer::append()`/`add_header()` crash on a null, non-zero-length source; now throws ([#1014](https://github.com/Mithril-mine/libmdbx-devel/issues/1014)).
     - Fixed a cursor aborting after its table was dropped and deleted by another or a nested transaction ([#976](https://github.com/Mithril-mine/libmdbx-devel/issues/976)).
     - Fixed `mdbx_txn_amend()` crashing on a read-only environment; it now returns `MDBX_EACCESS` ([#694](https://github.com/Mithril-mine/libmdbx-devel/issues/694)).
     - Fixed a writer crashing with `SIGBUS` while another thread of its process starts a read transaction ([#592](https://github.com/Mithril-mine/libmdbx-devel/issues/592)).
