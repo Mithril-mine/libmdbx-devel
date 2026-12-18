@@ -552,9 +552,11 @@ TEST(missed_backward_keeps_eof_gh0967, dupfixed_prev_multiple_from_hollow) {
 
 /* The eof-hard Xb twin: the whole dupset of the multi-value last key deleted by another cursor
  * under a positioned one (the mechanics-measure mc-17 shape with the new last key keeping a single
- * value): the victim lands past-the-end of the remaining data and still reads the last record by
- * GET_CURRENT. PREV_MULTIPLE from there is the entry rejection: MDBX_ENODATA without a move attempt
- * and without a state mutation. */
+ * value): the victim lands past-the-end of the remaining data, and since the issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/691 GET_CURRENT refuses the park instead of
+ * reading the last record. PREV_MULTIPLE from there is the entry rejection: MDBX_ENODATA without a
+ * move attempt and without a state mutation, and the record under the park stays reachable by
+ * MDBX_PREV. */
 TEST(missed_backward_keeps_eof_gh0967, dupfixed_prev_multiple_from_eof_hard_xb) {
   const env_files_guard guard({kDbDupFix});
   MDBX_TST_TIMEOUT_SKIP();
@@ -581,16 +583,18 @@ TEST(missed_backward_keeps_eof_gh0967, dupfixed_prev_multiple_from_eof_hard_xb) 
         << "the whole dupset of the last key vanishes under the positioned victim";
     EXPECT_TRUE(mdbx_cursor_eof(victim.handle())) << "the victim is past the end after the deletion";
     k.iov_len = d.iov_len = 0;
-    ASSERT_EQ(mdbx_cursor_get(victim.handle(), &k, &d, MDBX_GET_CURRENT), MDBX_SUCCESS)
-        << "the Xb state keeps the last remaining record readable";
-    EXPECT_EQ(text_of(k), "k2");
-    EXPECT_EQ(text_of(d), "b0000");
+    EXPECT_EQ(mdbx_cursor_get(victim.handle(), &k, &d, MDBX_GET_CURRENT), MDBX_NOTFOUND)
+        << "the eof-hard park refuses the read (issue "
+           "https://github.com/Mithril-mine/libmdbx-devel/issues/691)";
     ASSERT_EQ(mdbx_cursor_get(victim.handle(), &k, &d, MDBX_PREV_MULTIPLE), MDBX_ENODATA)
         << "the entry rejection answers without a move attempt";
     EXPECT_TRUE(mdbx_cursor_eof(victim.handle())) << "the rejection keeps the state unchanged";
+    ASSERT_EQ(mdbx_cursor_get(victim.handle(), &k, &d, MDBX_PREV_MULTIPLE), MDBX_ENODATA)
+        << "the rejection answers the same way again";
+    /* The record under the park is still there: PREV re-enters it. */
     k.iov_len = d.iov_len = 0;
-    ASSERT_EQ(mdbx_cursor_get(victim.handle(), &k, &d, MDBX_GET_CURRENT), MDBX_SUCCESS)
-        << "the rejection keeps the last record readable";
+    d.iov_len = 0;
+    ASSERT_EQ(mdbx_cursor_get(victim.handle(), &k, &d, MDBX_PREV), MDBX_SUCCESS);
     EXPECT_EQ(text_of(k), "k2");
     EXPECT_EQ(text_of(d), "b0000");
   }
@@ -599,9 +603,11 @@ TEST(missed_backward_keeps_eof_gh0967, dupfixed_prev_multiple_from_eof_hard_xb) 
 
 /* The eof-hard Xv twin: the whole dupset of the multi-value last key deleted by another cursor
  * under a positioned one (the mechanics-measure mc-17 shape with the new last key keeping several
- * values): the victim lands past-the-end with the inner reset - GET_CURRENT answers MDBX_ENODATA
- * while the key-only probe answers the new last key. PREV_MULTIPLE from there is the entry rejection
- * the same way - MDBX_ENODATA, the state unchanged. */
+ * values): the victim lands past-the-end with the inner reset - since the issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/691 both the value read and the key-only
+ * probe of GET_CURRENT refuse the park with MDBX_NOTFOUND. PREV_MULTIPLE from there is the entry
+ * rejection the same way - MDBX_ENODATA, the state unchanged, the last key's records reachable by
+ * MDBX_PREV. */
 TEST(missed_backward_keeps_eof_gh0967, dupfixed_prev_multiple_from_eof_hard_xv) {
   const env_files_guard guard({kDbDupFix});
   MDBX_TST_TIMEOUT_SKIP();
@@ -629,18 +635,21 @@ TEST(missed_backward_keeps_eof_gh0967, dupfixed_prev_multiple_from_eof_hard_xv) 
         << "the whole dupset of the last key vanishes under the positioned victim";
     EXPECT_TRUE(mdbx_cursor_eof(victim.handle())) << "the victim is past the end after the deletion";
     k.iov_len = d.iov_len = 0;
-    EXPECT_EQ(mdbx_cursor_get(victim.handle(), &k, &d, MDBX_GET_CURRENT), MDBX_ENODATA)
-        << "the inner is reset: nothing is readable in the position";
+    EXPECT_EQ(mdbx_cursor_get(victim.handle(), &k, &d, MDBX_GET_CURRENT), MDBX_NOTFOUND)
+        << "the eof-hard park refuses the read (issue "
+           "https://github.com/Mithril-mine/libmdbx-devel/issues/691)";
     k.iov_len = d.iov_len = 0;
-    EXPECT_EQ(mdbx_cursor_get(victim.handle(), &k, nullptr, MDBX_GET_CURRENT), MDBX_SUCCESS)
-        << "the key-only probe answers the new last key";
-    EXPECT_EQ(text_of(k), "k2");
+    EXPECT_EQ(mdbx_cursor_get(victim.handle(), &k, nullptr, MDBX_GET_CURRENT), MDBX_NOTFOUND)
+        << "the key-only probe refuses the same way";
     ASSERT_EQ(mdbx_cursor_get(victim.handle(), &k, &d, MDBX_PREV_MULTIPLE), MDBX_ENODATA)
         << "the entry rejection answers without a move attempt";
     EXPECT_TRUE(mdbx_cursor_eof(victim.handle())) << "the rejection keeps the state unchanged";
+    /* The last key's records are still there: PREV re-enters the key. The value it lands on is the
+     * dupset navigation of the re-entry shape, not the contract this unit pins. */
     k.iov_len = d.iov_len = 0;
-    EXPECT_EQ(mdbx_cursor_get(victim.handle(), &k, &d, MDBX_GET_CURRENT), MDBX_ENODATA)
-        << "the rejection keeps the state unchanged";
+    d.iov_len = 0;
+    ASSERT_EQ(mdbx_cursor_get(victim.handle(), &k, &d, MDBX_PREV), MDBX_SUCCESS);
+    EXPECT_EQ(text_of(k), "k2");
   }
   ASSERT_NO_THROW(txn.abort());
 }

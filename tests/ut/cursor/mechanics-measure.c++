@@ -424,18 +424,22 @@ void cm_begin_phase(const char *phase) {
 // the committed golden contract: phase -> "lines/digest" of the masked CM|
 // lines. Asserted inline by cm_end_phase() from the very TEST that produced
 // the phase, so the check does not depend on the TEST execution order.
-// Values measured by a green run of this tree. Versus master af5e100f4ded:
-// get 23362/0e6918f445146267 -> 34278/311382fa5b9a8fed (the aux tables
-// plain_int/dupfix_small join the get matrix), put_del
-// 250/2bb0a9a71d30c836 -> 346/9db87e013edd59dd (the past-the-end starts
+// Values measured by a green run of this tree. Versus the af5e100f4ded
+// base (the master the harness extension was written on): get
+// 23362/0e6918f445146267 -> 34278/0831b7878efa3845 (the aux tables
+// plain_int/dupfix_small join the get matrix; from the Xb starts
+// GET_CURRENT answers NOTFOUND - the eof-zone gate of issue 691), put_del
+// 250/2bb0a9a71d30c836 -> 346/92bac3bebc4bd37a (the past-the-end starts
 // Xr_fromN/Xub_lastrec join the put/del matrix and the current_last case
-// adds the CURRENT legs of Xb/Xa - the section 5.12/5.13 rows),
-// put_flags_lifecycle 29/9e2af280fce782e6 -> 31/5f19bc8b57ee1ecd (the two
-// dup ALLDUPS cells join); mc and bunch are unchanged.
+// adds the CURRENT legs of Xb/Xa - the section 5.12/5.13 rows; every
+// CURRENT put leg from Xb answers NOTFOUND likewise), put_flags_lifecycle
+// 29/9e2af280fce782e6 -> 31/5f19bc8b57ee1ecd (the two dup ALLDUPS cells
+// join); mc and bunch carry the same issue-691 refusals in their
+// post-state probes.
 static const char *const kGoldenDigests[][2] = {
-    {"get", "34278/311382fa5b9a8fed"}, {"put_del", "346/9db87e013edd59dd"},
-    {"mc", "23/4e57cf113823bbcd"}, // the depth mask covers the "depth N->M" action labels
-    {"bunch", "198/26dc6c7efd990079"}, {"put_flags_lifecycle", "31/5f19bc8b57ee1ecd"},
+    {"get", "34278/0831b7878efa3845"}, {"put_del", "346/92bac3bebc4bd37a"},
+    {"mc", "23/a185f159ef6edc2b"}, // the depth mask covers the "depth N->M" action labels
+    {"bunch", "198/c4677bb4e1c9df1e"}, {"put_flags_lifecycle", "31/5f19bc8b57ee1ecd"},
 };
 
 void cm_end_phase(const char *phase) {
@@ -1219,7 +1223,7 @@ TEST(ut_cursor_mechanics_measure, put_del) {
     const char *name;
     MDBX_put_flags_t flags;
     int which; // 0 = new mid key, 1 = existing key, 2 = beyond-last key, 3 = new value under an existing dup key,
-               // 4 = the last record's key (the same-data SUCCESS on plain, ENODATA on dup, from the Xb start)
+               // 4 = the last record's key (from the Xb start the eof-zone gate answers NOTFOUND for every CURRENT leg)
     const char *data;
   };
   const pvar pvars[] = {
@@ -1235,12 +1239,11 @@ TEST(ut_cursor_mechanics_measure, put_del) {
       {"append_nontail", MDBX_APPEND, 0, "x"},
   };
   /* Xr_fromN and Xub_lastrec add the past-the-end starts to the mutation
-   * matrix: put(MDBX_CURRENT) from Xb answers SUCCESS with the last
-   * record's key and data (the current_last case: the same-data exit keeps
-   * the state, cursor-put-same-data-nothing-to-update) on the plain table
-   * and ENODATA on the dup one (a multi-value dupset replacement starts
-   * with a nested del, refused from eof-hard), EKEYMISMATCH on a key
-   * mismatch (current_same/current_diff), NOTFOUND from Xa; del answers
+   * matrix: put(MDBX_CURRENT) from Xb answers NOTFOUND like from Xa - the
+   * eof-zone gate refuses the CURRENT read before any key compare or write
+   * (the current_last/current_same/current_diff cases, the §5.12 row; before
+   * #691 the plain table answered the same-data SUCCESS and a mismatch
+   * EKEYMISMATCH, the dup one ENODATA via the nested del); del answers
    * ENODATA from both (the §5.12/§5.13 rows) - measured on the plain and
    * the dup table alike. */
   const char *const put_start_list[] = {"N",    "Rfirst", "Rmid",     "Rlast",      "E_afterNEXT",

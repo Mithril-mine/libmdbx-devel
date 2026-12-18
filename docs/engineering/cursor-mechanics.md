@@ -87,7 +87,7 @@
 | 0x08 | `z_after_delete` | предыдущая операция — удаление; физически стоим на следующей записи; ближайший относительный ход поглощается; снимается позиционированием на запись, включая `FIRST_DUP`/`LAST_DUP` ([issue #713](https://github.com/Mithril-mine/libmdbx-devel/issues/713)) |
 | 0x10 | `z_inner_tail_deleted` | внутренний курсор за хвостом значений ключа; повторное удаление — легальный no-op |
 | 0x20 | `z_eof_soft` | логический конец, физически на последней записи; позиция читается и CRUD разрешён (зона edge) |
-| 0x40 | `z_eof_hard` | логически за концом; `GET_CURRENT` из `Xa` — `NOTFOUND` (чтение запрещено), из `Xb` — последняя запись; `del` из обоих — `MDBX_ENODATA`, ход назад — ре-вход в последнюю запись; `put(MDBX_CURRENT)` из `Xb` замещает её (5.1, 5.12, 5.13) |
+| 0x40 | `z_eof_hard` | логически за концом; вся зона запрещает CRUD: `GET_CURRENT` — `NOTFOUND` из `Xa` и из `Xb`, `put(MDBX_CURRENT)` — `NOTFOUND` (следует за внутренним `GET_CURRENT`), `del` — `MDBX_ENODATA`; ход назад — ре-вход в последнюю запись ([issue #691](https://github.com/Mithril-mine/libmdbx-devel/issues/691); 5.1, 5.12, 5.13) |
 | 0x80 | `z_hollow` | позиция не определена (стек может быть тёплым) |
 
 Зоны байта: `0x00–0x07` plain, `0x08–0x3F` edge, `0x40–0x7F` eof,
@@ -108,19 +108,21 @@
 
 **З1 — Зоны.** Байт состояния монотонен: plain (полный доступ) → edge
 (позиция читается, CRUD возможен: `z_after_delete`,
-`z_inner_tail_deleted`, `z_eof_soft`) → eof (только `z_eof_hard`: чтение и
-удаление запрещены (из `Xb` последняя запись всё же читается и замещается
-`put(MDBX_CURRENT)` — строка `0x40` таблицы состояний), позиция частично
-читается) → hollow (читать нечего).
+`z_inner_tail_deleted`, `z_eof_soft`) → eof (только `z_eof_hard`: чтение,
+замещение и удаление запрещены — вся зона `0x40–0x7F`, включая `Xb`
+(физически на последней записи; строка `0x40` таблицы состояний, issue
+[#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691)) → hollow
+(читать нечего).
 Зона — грубая классификация fastpath/slowpath, а не решающий исход:
 исход операции определяется полным состоянием (байт + `top` + `ki` +
-внутренний курсор), и одинаковый байт может нести состояния с разными
-исходами — `Xa`, `Xb` и `Xv` несут один и тот же байт `0x60`, а
-`GET_CURRENT` отвечает `NOTFOUND` из `Xa`
-(`@anchor:cursor-ops-ki-numkeys-notfound`), записью из `Xb`
-(`@anchor:cursor-ops-get-current-node-read`) и `ENODATA` из `Xv`
-(`@anchor:cursor-ops-nodup-descend-subcur`); `put(MDBX_CURRENT)` пишет из
-`Xb` и отказывает из `Xa` (5.12); пара `H`/`P` — обе hollow — расходится в
+внутренний курсор). Внутри eof-зоны ответы `GET_CURRENT` едины: `NOTFOUND`
+из `Xa` и `Xb` (гейт зоны `@anchor:cursor-ops-eof-hard-notfound`, до
+[#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) `Xb`
+отвечал записью через `@anchor:cursor-ops-get-current-node-read`) и
+`NOTFOUND` из `Xv` — гейт внешнего срабатывает раньше спуска к внутреннему
+(`@anchor:cursor-ops-nodup-descend-subcur`); `put(MDBX_CURRENT)` следует за
+внутренним `GET_CURRENT` и отказывает изо всех трёх (5.12); пара `H`/`P` —
+обе hollow — расходится в
 `scroll`/`estimate` (гейт `is_pointed`: из `H` ход идёт от несвежей `ki`,
 5.14) и в пробах `on_first`/`on_last` (из `H` они читают несвежий стек,
 из `P` — всегда TRUE, 4). Шапка `src/cursor.h` описывает те же зоны
@@ -197,8 +199,10 @@ inner; стоящий правее — `ki−=1`. Массовые удален�
 чужую позицию: чужое удаление последней записи переводит hollow-курсор
 `H` с тёплым стеком в за-конечный `Xb`/`Xv` — как и курсор-удалятель
 (`cursor_sibling_right` парковки, `@anchor:cursor-del-inner-past-end`;
-измерено: на plain-таблице `GET_CURRENT` читает новую последнюю запись,
-на DUPSORT-мультиключе — `ENODATA`); удаление переезжает чужие курсоры
+измерено: на plain-таблице `GET_CURRENT` отвечала новую последнюю запись,
+на DUPSORT-мультиключе — `ENODATA`; с
+[#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) оба чтения
+отвечают `NOTFOUND` — гейт eof-зоны); удаление переезжает чужие курсоры
 на следующую страницу дерева (`cursor_sibling_right`, тот же цикл);
 конверсия одиночного значения в дупсет сбрасывает внутренние позиции
 чужих курсоров на узле ключа (@код `cursor-mut.c`, цикл канонизации
@@ -280,8 +284,8 @@ eof-состояние.
 | `R` | `eof=F`, GC=запись | plain/edge | успешное позиционирование |
 | `E` | `eof=T`, GC=запись, NEXT=`NOTFOUND`, PREV≠GC | `z_eof_soft` | пользовательский ход вперёд от последней записи с промахом (парк `cursor_sibling_right()`, `eof_hard_clear` сработал; `NEXT_NODUP` — внутренний сохраняет выданное значение); нога eof в `cursor_bring()` на последней записи (`!tend2first`) — `MDBX_LAST` на plain-узле и `put(APPEND)` с равным ключом (три происхождения леммы `eof-soft-park-backward-miss-cancels`) |
 | `Xa` | `eof=T`, GC=`NOTFOUND`, GCK=`NOTFOUND`, NEXT=`NOTFOUND`, PREV=запись | `z_eof_soft|z_eof_hard`, `ki==numkeys` | промах за концом, **любой путь поиска** (`@anchor:cursor-seek-eof-right-edge`, `@anchor:cursor-seek-miss-past-end-slot`) |
-| `Xb` | `eof=T`, GC=запись (последняя), GCK=запись, NEXT=`NOTFOUND`, PREV==GC | те же флаги, `ki==numkeys−1` | сырые-шаговые исключения (фиксация UB; сырой следующий шаг `TO_KEY_GREATER` — на plain, на DUPSORT-мультиключе он оставляет читаемый eof-гибрид с мёртвым внутренним — описан в 5.9, одиночное значение на последнем ключе не измерено; tree+sibling-промах паркует `Xa` с seek-нормализации), служебный шаг UB/scan, удаление последней записи |
-| `Xv` | `eof=T`, GC=`ENODATA`, NEXT=`NOTFOUND`, PREV=запись, `on_*_dup=T` | как `Xb` + внутренний сброшен (`inner_gone`) | сырые-шаговые гибриды DUPSORT-пары путём со сбросом inner (из N/P; удаление последнего ключа) |
+| `Xb` | `eof=T`, GC=`NOTFOUND`, GCK=`NOTFOUND`, NEXT=`NOTFOUND`, PREV==PREV(`Xa`) — запись | те же флаги, `ki==numkeys−1` | сырые-шаговые исключения (фиксация UB; сырой следующий шаг `TO_KEY_GREATER` — на plain, на DUPSORT-мультиключе он оставляет eof-гибрид с мёртвым внутренним — описан в 5.9, одиночное значение на последнем ключе не измерено; tree+sibling-промах паркует `Xa` с seek-нормализации), служебный шаг UB/scan, удаление последней записи; с [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) пробами неотличим от `Xa` — различие только в происхождении и `ki` |
+| `Xv` | `eof=T`, GC=`NOTFOUND`, NEXT=`NOTFOUND`, PREV=запись, `on_*_dup=T` | как `Xb` + внутренний сброшен (`inner_gone`) | сырые-шаговые гибриды DUPSORT-пары путём со сбросом inner (из N/P; удаление последнего ключа); GC отвечает `NOTFOUND` гейтом внешнего |
 | `D` | `eof=F`, GC=запись, NEXT==GC | `z_after_delete` | удаление текущей записи (позиция на следующей) |
 | `D0` | как N, NEXT/PREV=`NOTFOUND` | poor + `z_after_delete` | удаление, опустошившее таблицу |
 
@@ -302,12 +306,16 @@ eof-состояние.
 @код `api-cursor.c:mdbx_cursor_eof`), а `NEXT` — нет: из обоих он
 отвечает `MDBX_NOTFOUND`. `N`/`D0` на пустой таблице неразличимы
 (NEXT/PREV=`NOTFOUND` в обоих).
-**Дополнительная проба GCK** (`GET_CURRENT` с `data==NULL`) отделяет
-`Xa` (`NOTFOUND`) от `Xb`/`Xv` (оба возвращают последний ключ, @код
-`@anchor:cursor-ops-get-current-node-read`); `Xb`/`Xv` различаются пробой GC (запись против
-`ENODATA`). Гибрид `Xb.Vx` (внешний `Xb` + внутренний в past-the-tail)
-имеет четвёртую сигнатуру: GC=`NOTFOUND` (через внутренний), GCK=внешний
-ключ. Ещё одна неразличимая пробами пара — `Vx`/`Vt` на последнем ключе.
+**Дополнительная проба GCK** (`GET_CURRENT` с `data==NULL`): до
+[#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) она
+отделяла `Xa` (`NOTFOUND`) от `Xb`/`Xv` (оба возвращали последний ключ, @код
+`@anchor:cursor-ops-get-current-node-read`), а `Xb`/`Xv` различались пробой
+GC (запись против `ENODATA`); с [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691)
+гейт eof-зоны отвечает до чтения ключа, все три отвечают `NOTFOUND` и
+пробами не различаются — `Xa`/`Xb` различаются только происхождением и
+`ki`. Гибрид `Xb.Vx` (внешний eof-парк + внутренний в past-the-tail) тоже
+отвечает `NOTFOUND` из обоих проб. Ещё одна неразличимая пробами пара —
+`Vx`/`Vt` на последнем ключе.
 
 ## 5. Таблицы переходов по семействам
 
@@ -320,15 +328,14 @@ eof-состояние.
 
 | Предсостояние | Исход |
 |---|---|
-| `R`, `E`, `Xb` (±V*) | запись текущей позиции, состояние без изменений (З1: позиция читается) |
+| `R`, `E` (±V*) | запись текущей позиции, состояние без изменений (З1: позиция читается) |
 | `D` (±V*) | запись (физически следующую) и **состояние становится `R`**: шаг поглощения `NEXT_NODUP`/`NEXT_DUP` исполняется и снимает `z_after_delete` (измерено: после удаления `GET_CURRENT` затем `NEXT` возвращают запись через одну) |
 | `H`, `P`, `N`, `D0` | `MDBX_ENODATA` (З1: hollow) |
-| `Xa` | `MDBX_NOTFOUND` — `ki==numkeys` (@код `@anchor:cursor-ops-ki-numkeys-notfound`) |
-| `Xb` | запись (последняя) — `ki==numkeys−1` читается |
-| `Xv` | `MDBX_ENODATA` — внутренний сброшен (@код `@anchor:cursor-ops-nodup-descend-subcur`) |
+| `Xa`, `Xb` | `MDBX_NOTFOUND` — гейт eof-зоны (@код `@anchor:cursor-ops-eof-hard-notfound`; до [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) `Xb` — `ki==numkeys−1` — отвечал записью) |
+| `Xv` | `MDBX_NOTFOUND` — тот же гейт внешнего срабатывает раньше спуска к внутреннему; до [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) — `MDBX_ENODATA` от сброшенного внутреннего (@код `@anchor:cursor-ops-nodup-descend-subcur`) |
 | `Vx` | `MDBX_NOTFOUND` — позиция за хвостом значений, шага нет |
 | `Vt` | шаг к следующей записи (поглощение хвоста): на ключе, который не последний — `MDBX_SUCCESS` на первом значении соседнего ключа; на последнем ключе — `MDBX_NOTFOUND`, причём `z_eof_hard` остаётся установленным и последующий `del` отвечает `MDBX_ENODATA` (измерено) |
-| `data==NULL` | ключ возвращается без значения: из `Xb`/`Xv` — последний ключ с `SUCCESS` (чтение ключа до спуска к внутреннему); из `Xa` — `NOTFOUND`; из `H` — `ENODATA` (@код `@anchor:cursor-ops-get-current-node-read`) |
+| `data==NULL` | `NOTFOUND` из `Xa`/`Xb`/`Xv` — тот же гейт зоны, до чтения ключа; `ENODATA` из `H` (@код `@anchor:cursor-ops-eof-hard-notfound`) |
 
 ### 5.2 Абсолютный поиск: `SET`, `SET_KEY`, `SET_RANGE`
 
@@ -375,7 +382,7 @@ eof-состояние.
 | `P`/`H` без `z_after_delete` | `ENODATA` (З3) | `ENODATA` (З3) |
 | `D` (есть позиция, `z_after_delete`) | `SUCCESS` — возвращает ту же физически-следующую запись (поглощение З3; `mdbx_cursor_del()`); `NEXT_DUP` — `MDBX_NOTFOUND` сразу (внутренний сброшен, З4) | `PREV`/`PREV_NODUP` — ход назад от позиции; `PREV_DUP` — `MDBX_NOTFOUND` без движения (З4) |
 | `D0` (poor+after_delete) | `NOTFOUND` (поглощение на poor, З3); состояние становится plain-poor, и следующий шаг отвечает `MDBX_ENODATA` (измерено) | `NOTFOUND` (тот же расход поглощения) |
-| `E`/`Xa`/`Xb`/`Xv` (eof) | `NOTFOUND` без движения (З2); `*_DUP` — `MDBX_NOTFOUND` сразу (З4); из `Xb` ход канонизирует состояние в читаемый eof-soft `E` на той же последней записи (`eof_hard_clear` при `ki` внутри страницы, @код `@anchor:cursor-seek-eof-hard-downgrade`; измерено), из `Xa`/`Xv` — состояние без изменений | из `E` на DUPSORT с наведённым внутренним `PREV` идёт по закону строки `R` (предыдущее значение того же ключа, с первого — предыдущий ключ), `PREV_DUP` — предыдущее значение того же ключа, с первого — `MDBX_NOTFOUND`, причём любой ход назад из `E` снимает парк до попытки, при любом ответе: при успехе курсор на записи, куда пришёл ход, при промахе — на той же без метки, eof=`FALSE`, следующий `NEXT` выдает следующий элемент (@код `@anchor:cursor-step-eof-soft-backward-miss`; З2); plain-`E`: PREV → предпоследняя, его промах на левом крае (таблица из одной записи) снимает метку так же, `PREV_DUP` без наведённого внутреннего — `MDBX_NOTFOUND` сразу со снятым парком; `Xb`, `Xv`: PREV → та же запись, `PREV_DUP` — `MDBX_NOTFOUND` сразу (З4), состояние без изменений; `Xa`: ре-вход в последнюю (З2) |
+| `E`/`Xa`/`Xb`/`Xv` (eof) | `NOTFOUND` без движения (З2); `*_DUP` — `MDBX_NOTFOUND` сразу (З4); из `Xb` ход канонизирует состояние в читаемый eof-soft `E` на той же последней записи (`eof_hard_clear` при `ki` внутри страницы, @код `@anchor:cursor-seek-eof-hard-downgrade`; измерено), из `Xa`/`Xv` — состояние без изменений | из `E` на DUPSORT с наведённым внутренним `PREV` идёт по закону строки `R` (предыдущее значение того же ключа, с первого — предыдущий ключ), `PREV_DUP` — предыдущее значение того же ключа, с первого — `MDBX_NOTFOUND`, причём любой ход назад из `E` снимает парк до попытки, при любом ответе: при успехе курсор на записи, куда пришёл ход, при промахе — на той же без метки, eof=`FALSE`, следующий `NEXT` выдает следующий элемент (@код `@anchor:cursor-step-eof-soft-backward-miss`; З2); plain-`E`: PREV → предпоследняя, его промах на левом крае (таблица из одной записи) снимает метку так же, `PREV_DUP` без наведённого внутреннего — `MDBX_NOTFOUND` сразу со снятым парком; `Xb`, `Xv`: PREV → последняя запись (ре-вход), `PREV_DUP` — `MDBX_NOTFOUND` сразу (З4), состояние без изменений; `Xa`: ре-вход в последнюю (З2) |
 | `R` (±V*) | следующая позиция оси: SUCCESS; конец оси → `NOTFOUND` + eof-состояние (З2, З4) | предыдущая позиция оси; из первой → `NOTFOUND` с сохранением позиции |
 | `*_DUP` на границе дупсета | `NOTFOUND` (З4) | симметрично (З4) |
 
@@ -435,8 +442,9 @@ eof-soft парка `E` снимает парк до попытки, при лю
 Внутренний промах значения на **последнем мультиключе** — четвёртый
 за-конечный исход: сырой `outer_next` парковкивает внешний `Xb` при
 внутреннем, оставленном своим промахом за хвостом; пара читается как
-`Xa`, кроме GCK — `SUCCESS` с последним ключом, `GET_CURRENT` отвечает
-`MDBX_NOTFOUND` (через внутренний), `del` — `MDBX_ENODATA` (измерено).
+`Xa` — с [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691)
+гейт eof-зоны отвечает раньше спуска к внутреннему: `GET_CURRENT` и GCK
+отвечают `MDBX_NOTFOUND`, `del` — `MDBX_ENODATA` (измерено).
 
 `SET_UPPERBOUND`: первая пара > заданной; найдена (не последняя) →
 `SUCCESS`, `R`. Совпадение с последней записью → `NOTFOUND` + **`Xb`**:
@@ -519,8 +527,10 @@ past-the-tail: `ki==numkeys`, `z_eof_soft|z_eof_hard` (З6) — измерена
 (сброс inner на DUPSORT внутренний не меняет внешнего слота).
 Исключение: промахи `GREATER_*` на DUPSORT-мультиключе оставляют гибрид
 `Xb.Vx` — внешний за концом последнего ключа, внутренний в past-the-tail
-Vx; GET_CURRENT=`NOTFOUND` (через внутренний), GCK=внешний ключ
-(@код `@anchor:cursor-ops-pair-greater-outer-next`, `@anchor:cursor-ops-nodup-descend-subcur`; измерено, 128 строк лога).
+Vx; GET_CURRENT и GCK=`NOTFOUND` (гейт eof-зоны внешнего; до
+[#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) GCK
+отвечал внешний ключ, а GET_CURRENT — `NOTFOUND` через внутренний)
+(@код `@anchor:cursor-ops-pair-greater-outer-next`, `@anchor:cursor-ops-eof-hard-notfound`; измерено, 128 строк лога).
 
 ### 5.12 `mdbx_cursor_put` — постсостояния и флаги
 
@@ -532,7 +542,7 @@ Vx; GET_CURRENT=`NOTFOUND` (через внутренний), GCK=внешний
 | APPEND с ключом **равным** последнему | `SUCCESS`, **update на месте** (@код `@anchor:cursor-put-append-equal-update-inplace` — `cmp==0 → exact`; измерено); состояние `R` на записанной записи (метки конца данных сняты) |
 | replace того же размера (CURRENT/UPSERT) | `SUCCESS`, позиция сохранена (З5: replace не двигает); eof-метка снята — курсор на записанной записи в `R` |
 | CURRENT с другим размером / DUPSORT-значением | удаление + вставка: как удаление, затем вставка после нового поиска (З9; @код `@anchor:cursor-put-current-replace-values`, `@anchor:cursor-put-current-oversize-node-del`) |
-| CURRENT не на записи | код из GET_CURRENT: `Xb` → при совпадении ключа: те же данные — `SUCCESS` без записи, состояние без изменений (same-data выход, @код `@anchor:cursor-put-same-data-nothing-to-update`; измерено `current_last`), иные данные — на plain-таблице замещение с постсостоянием `R` на замещённой записи (по коду `cursor-mut.c:cursor_put`, не измерено), на dup-мультиключе замещение начинается вложенным `del` — из eof-hard `Xb` отказ, итог `ENODATA` (измерено); при несовпадении ключа — `EKEYMISMATCH` (измерено с `Xub_lastrec`); `Xa` → `NOTFOUND` (измерено); `N`/`P`/`H` → `ENODATA`; `Xv` → `ENODATA` (внутренний hollow, измерено); из `D`/`Vt` вложенный `GET_CURRENT` сначала исполняет шаг поглощения и переводит курсор на следующую запись, и только затем идёт сравнение ключей — `MDBX_EKEYMISMATCH` отвечает уже после перехода (измерено, @код `@anchor:cursor-put-current-get-ekeymismatch`) |
+| CURRENT не на записи | код из GET_CURRENT: `Xa`/`Xb`/`Xv` → `NOTFOUND` — гейт eof-зоны (`@anchor:cursor-ops-eof-hard-notfound`); до [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) `Xb` при совпадении ключа замещал последнюю запись (`SUCCESS`, постсостояние `R`), а при несовпадении отвечал `EKEYMISMATCH`, `Xv` — `ENODATA`; `N`/`P`/`H` → `ENODATA`; из `D`/`Vt` вложенный `GET_CURRENT` сначала исполняет шаг поглощения и переводит курсор на следующую запись, и только затем идёт сравнение ключей — `MDBX_EKEYMISMATCH` отвечает уже после перехода (измерено, @код `@anchor:cursor-put-current-get-ekeymismatch`) |
 | NOOVERWRITE на существующем | `MDBX_KEYEXIST`, позиция на существующей записи, `data` = старое значение (@код `@anchor:cursor-put-nooverwrite-keyexist`; измерено — разногласие контракта «KEYEXIST vs EKEYMISMATCH» не подтверждается) |
 | APPENDDUP со значением меньше существующего одиночного | `EKEYMISMATCH` (@код `@anchor:cursor-put-appenddup-ekeymismatch`); равное значение ничего не пишет и состояние курсора сохраняется — равенство отвечается до проверки порядка (@код `@anchor:cursor-put-samedata-noop`) |
 | RESERVE | `SUCCESS`, `data` получает указатель на зарезервированное место; на таблицах DUPSORT/REVERSEDUP/INTEGERDUP/DUPFIXED → `INCOMPATIBLE` (@код `@anchor:api-cursor-reserve-incompatible`; измерено) |
@@ -549,14 +559,14 @@ Vx; GET_CURRENT=`NOTFOUND` (через внутренний), GCK=внешний
 |---|---|
 | удаление записи с последующей | `SUCCESS`, `D` (З3, З5); позиция физически на следующей записи |
 | удаление последней записи plain-таблицы | `SUCCESS`, `Xb` — за концом, PREV возвращает бывшую последнюю (З6; измерено) |
-| удаление последнего **ключа** DUPSORT-таблицы с мультизначением на новом последнем | `SUCCESS`; состояние **`Xv`** во всех хореографиях удаления — для курсора на самом ключе и для чужих курсоров (стоявшего на ключе и стоявшего за концом; все три измерены, сигнатура одна: GET_CURRENT=`ENODATA`, GCK=новый последний ключ): `cursor_sibling_right` садит внешнюю половину на новую последнюю запись, `inner_gone` сбрасывает внутреннюю; PREV восстанавливает значения (после `cursor_sibling_right`+`inner_gone`, @код `@anchor:cursor-del-inner-past-end`) |
+| удаление последнего **ключа** DUPSORT-таблицы с мультизначением на новом последнем | `SUCCESS`; состояние **`Xv`** во всех хореографиях удаления — для курсора на самом ключе и для чужих курсоров (стоявшего на ключе и стоявшего за концом; все три измерены): `cursor_sibling_right` садит внешнюю половину на новую последнюю запись, `inner_gone` сбрасывает внутреннюю; PREV восстанавливает значения (после `cursor_sibling_right`+`inner_gone`, @код `@anchor:cursor-del-inner-past-end`); чтения из состояния: до [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) GET_CURRENT=`ENODATA`, GCK=новый последний ключ — с [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) оба отвечают `NOTFOUND` (гейт eof-зоны внешнего) |
 | удаление единственной записи страницы → merge/rebalance | как выше после коррекций З7; `D` или `Xb` |
 | удаление, опустошившее таблицу | `SUCCESS`, poor (`D0`-класс); все курсоры таблицы poor+`z_after_delete` (З7) |
 | DUPSORT: удаление значения из мультизначения | `R` на следующем значении; у стоящих правее inner `ki−1` |
 | DUPSORT: удаление последнего значения ключа | `Vt` (`z_inner_tail_deleted`); повторный del — `SUCCESS` no-op; GET_CURRENT уводит к следующему ключу |
-| DUPSORT: чужой курсор стоял на удалённом последнем значении под-страницы | внешний остаётся на ключе, внутренний парковкивается шагом на новом последнем значении с eof-флагами; `GET_CURRENT` отвечает **новое последнее значение** (измерено), `del` — `MDBX_ENODATA` (позиция, достигнутая чужим удалением, CRUD запрещает так же, как поиск, @код `cursor-mut.c:cursor_del`); коррекции — строка «del: усадка под-страницы» в §6 |
+| DUPSORT: чужой курсор стоял на удалённом последнем значении под-страницы | внешний остаётся на ключе, внутренний парковкивается шагом на новом последнем значении с eof-флагами; `GET_CURRENT` отвечает `NOTFOUND` — гейт eof-зоны внутреннего (до [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) отвечал новое последнее значение, измерено), `del` — `MDBX_ENODATA` (позиция, достигнутая чужим удалением, CRUD запрещает так же, как поиск, @код `cursor-mut.c:cursor_del`); коррекции — строка «del: усадка под-страницы» в §6 |
 | DUPSORT: `ALLDUPS` | как удаление всего ключа |
-| не-заполненный курсор | `ENODATA`; попытка шага вперёд с последующим `ENODATA` — только для **внутреннего** с `z_inner|z_eof_hard`: гейт `F_ISSET(z_inner | z_eof_hard)` требует **оба** бита и проходит лишь у внутреннего, внешний eof-hard его не проходит (@код `@anchor:cursor-del-not-filled-enodata`); внешний курсор в eof-hard (`Xa`/`Xb`) отвечает `MDBX_ENODATA` сразу, без шага — и шаг вперёд из eof-состояния внешнего и так был бы no-op, `MDBX_NOTFOUND` без движения (З2), так что наблюдаемый исход одинаков (измерено) |
+| не-заполненный курсор | `ENODATA`; попытка шага вперёд с последующим `ENODATA` — для состояния с битом `z_inner` либо `z_eof_hard` (проверка `F_ISSET(z_inner | z_eof_hard)` — любой из битов, @код `@anchor:cursor-del-not-filled-enodata`); внешний курсор в eof-hard (`Xa`/`Xb`) проходит проверку, но его шаг вперёд из eof-состояния — no-op, `MDBX_NOTFOUND` без движения (З2), так что наблюдаемый исход — `MDBX_ENODATA` (измерено); шаг вперёд исполняется и переходит к следующей записи только у внутреннего с `z_inner`, когда у внешнего есть следующая запись (delete_after_tail) |
 | Vt-состояние | `SUCCESS` no-op |
 
 ### 5.14 Массовые операции и «позиционированность»
@@ -569,8 +579,8 @@ Vx; GET_CURRENT=`NOTFOUND` (через внутренний), GCK=внешний
 |---|---|---|---|---|
 | `get_batch` | `is_eof` → `NOTFOUND`/`ENODATA` | `NOTFOUND` (все eof-варианты) | `ENODATA` | **с текущей записи включительно** (@код `@anchor:api-cursor-get-batch-eof`); `D` — со следующей; конец таблицы → `MDBX_RESULT_TRUE`; только `NEXT`/`FIRST`; только не-DUPSORT |
 | `scroll` | только `is_pointed` (`ENODATA`) | **проходит** — идёт от несвежей `ki` | `ENODATA` | `scroll(amount)` |
-| `delete_range` | оба конца действуют на запись, которую отвечает `MDBX_GET_CURRENT` таблицы (§5.15, `ENODATA`); отклонённый вырез не потребляет ни один | `ENODATA` (`H`, past-tail `Xa` — после любого пути поиска за концом, якорь и дерево одинаково); читаемые состояния (`Xb` на последней записи, `D`, eof-soft) канонизируются на записи `GET_CURRENT` | `ENODATA` | пара курсоров |
-| `bunch_delete` | по записи действия (§5.15): `DELETE_CURRENT_VALUE`/`MULTIVAL_ALL` — простой delete без допуска; `*_CURRENT_MULTIVAL_*` — значение ключа под курсором; `*_BEFORE/AFTER_*` — запись `GET_CURRENT` таблицы; `DELETE_WHOLE` всегда доступна (`[#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)`) | `ENODATA` (`H`, past-tail `Xa`, DUPSORT-хвост: для действий на ключ — всегда, для действий на запись таблицы — без следующей записи); читаемые состояния канонизируются — действия идут от записи `GET_CURRENT` | `ENODATA` | см. 5.15 |
+| `delete_range` | оба конца действуют на запись, которую отвечает `MDBX_GET_CURRENT` таблицы (§5.15, `ENODATA`); отклонённый вырез не потребляет ни один | `ENODATA` (`H`, past-tail `Xa` — после любого пути поиска за концом, якорь и дерево одинаково; eof-зона целиком с [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691) — `Xb` на последней записи тоже отказывает); читаемые состояния (`D`, eof-soft) канонизируются на записи `GET_CURRENT` | `ENODATA` | пара курсоров |
+| `bunch_delete` | по записи действия (§5.15): `DELETE_CURRENT_VALUE`/`MULTIVAL_ALL` — простой delete без допуска; `*_CURRENT_MULTIVAL_*` — значение ключа под курсором; `*_BEFORE/AFTER_*` — запись `GET_CURRENT` таблицы; `DELETE_WHOLE` всегда доступна (`[#503](https://github.com/Mithril-mine/libmdbx-devel/issues/503)`) | `ENODATA` (`H`, past-tail `Xa`, eof-зона целиком с [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691), DUPSORT-хвост: для действий на ключ — всегда, для действий на запись таблицы — без следующей записи); читаемые состояния канонизируются — действия идут от записи `GET_CURRENT` | `ENODATA` | см. 5.15 |
 | `estimate_move/distance` | `is_pointed` | проходит (клон) | `ENODATA` | клон курсора |
 
 ### 5.15 `mdbx_cursor_bunch_delete` — 11 действий
@@ -599,10 +609,12 @@ Vx; GET_CURRENT=`NOTFOUND` (через внутренний), GCK=внешний
   (`cut_position_current()`): состояние без такой записи — poor/fresh (нет
   стека), hollow после неудачного точного поиска, past-tail `Xa`
   (`ki == numkeys` с eof-флагами после промаха за концом — любой путь
-  поиска, якорь и дерево одинаково),
+  поиска, якорь и дерево одинаково), eof-парк на последней записи `Xb`
+  (гейт eof-зоны; до [#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691)
+  допуск шёл через чтение `GET_CURRENT` и канонизировал `Xb` на запись),
   DUPSORT-хвост без следующей записи — **отклоняется `MDBX_ENODATA` до любого
-  удаления**; читаемое состояние (`D`/`z_after_delete`, eof-soft `E`, past-tail
-  `Xb` на последней записи, хвост с следующей записью) **канонизируется**:
+  удаления**; читаемое состояние (`D`/`z_after_delete`, eof-soft `E`,
+  хвост с следующей записью) **канонизируется**:
   курсор приземляется заполненным plain на записи `GET_CURRENT`, и действия
   идут от неё (в частности, `*_EXCLUDING` исключает именно запись
   `GET_CURRENT`);
@@ -670,7 +682,7 @@ delete на подопытном курсоре и на близнеце).
 курсора, приведённого командами `MDBX_LAST` / `MDBX_LAST_DUP`, — с тех пор,
 как допуск стал потреблять эту отметку (@код
 `api-cursor.c:mdbx_cursor_bunch_delete`; `nothing_after_keeps_cursor_usable`
-в `delete-range-contracts`; golden `bunch` 198/26dc6c7efd990079; [#814](https://github.com/Mithril-mine/libmdbx-devel/issues/814)).
+в `delete-range-contracts`; golden `bunch` 198/c4677bb4e1c9df1e; [#814](https://github.com/Mithril-mine/libmdbx-devel/issues/814)).
 
 ### 5.16 `mdbx_cursor_scan`, `mdbx_cursor_scan_from`
 

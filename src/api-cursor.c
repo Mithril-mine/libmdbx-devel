@@ -796,10 +796,13 @@ static MDBX_cursor *get_axe(MDBX_cursor *mc, cursor_couple_t *couple) {
  *
  * Positions the cursor on the record that MDBX_GET_CURRENT answers: consumes
  * the readable deferred states (z_after_delete, the tail-deleted mark of a
- * DUPSORT inner with a following record, the eof flags on the last record)
- * and answers MDBX_ENODATA for every state without such a record (poor/fresh,
- * hollow after a failed exact seek, the past-the-end slot ki == numkeys, the
- * DUPSORT tail without a following record). */
+ * DUPSORT inner with a following record, the eof-soft park on the last
+ * record) and answers MDBX_ENODATA for every state without such a record
+ * (poor/fresh, hollow after a failed exact seek, the hard end-of-data parks -
+ * past the end and on the record the deletions leave behind, the
+ * issue https://github.com/Mithril-mine/libmdbx-devel/issues/691 refused them
+ * like the rest of the eof zone - the DUPSORT tail without a following
+ * record). */
 static int cut_position_current(MDBX_cursor *mc, bool of_a_key) {
   if (has_inner(mc) && unlikely(inner_tail_deleted(&mc->subcur->cursor)) && (of_a_key || cursor_on_last(mc)))
     /* From the tail of the values of a key whose values a delete consumed,

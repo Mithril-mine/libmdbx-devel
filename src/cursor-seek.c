@@ -220,8 +220,8 @@ search_node:
            * flags set (cursor_sibling_right()); the seek miss must hand the
            * same past-the-tail slot the fast path does
            * (`@anchor:cursor-seek-eof-right-edge`), for MDBX_GET_CURRENT
-           * refuses exactly the slot numkeys
-           * (`@anchor:cursor-ops-ki-numkeys-notfound`). The
+           * refuses the whole eof zone
+           * (`@anchor:cursor-ops-eof-hard-notfound`). The
            * normalization stands at this call site, not inside
            * cursor_sibling_right(): its tail serves MDBX_NEXT as well,
            * whose failed step keeps parking in the readable state E of
@@ -370,9 +370,14 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
     if (unlikely(!is_filled(mc))) {
       if (is_hollow(mc))
         return MDBX_ENODATA;
-      /* @anchor: cursor-ops-ki-numkeys-notfound */
-      if (mc->ki[mc->top] >= page_numkeys(mc->pg[mc->top]))
-        return MDBX_NOTFOUND;
+      /* Not filled and not hollow means z_eof_hard: the whole eof zone
+       * refuses, including the park physically on the last record (issue
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/691), whose
+       * readable exception lived here as the ki-vs-numkeys check.
+       * cursor_put(MDBX_CURRENT) follows this answer through its internal
+       * GET_CURRENT (`@anchor:cursor-put-current-get-ekeymismatch`). */
+      /* @anchor: cursor-ops-eof-hard-notfound */
+      return MDBX_NOTFOUND;
     }
     if (mc->flags & z_after_delete)
       return outer_next(mc, key, data, MDBX_NEXT_NODUP);
@@ -398,8 +403,9 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
         if (unlikely(!is_filled(mc))) {
           if (is_hollow(mc))
             return MDBX_ENODATA;
-          if (mc->ki[mc->top] >= page_numkeys(mc->pg[mc->top]))
-            return MDBX_NOTFOUND;
+          /* the inner's eof zone refuses as the outer's does
+           * (@anchor:cursor-ops-eof-hard-notfound) */
+          return MDBX_NOTFOUND;
         }
         mp = mc->pg[mc->top];
         if (is_dupfix_leaf(mp))

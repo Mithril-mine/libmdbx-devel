@@ -696,10 +696,13 @@ TEST(delete_range_contracts, bunch_edge_states_plain) {
   }
 
   /* the last record deleted: the cursor is past the end on the former last
-   * one, which MDBX_GET_CURRENT reads. The plain delete refuses from there,
-   * and CURRENT_VALUE is that delete. Admitted through MDBX_GET_CURRENT, the
-   * action deleted that record, and a loop of it walked back through the
-   * whole table */
+   * one, which MDBX_GET_CURRENT refuses with MDBX_NOTFOUND since the issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/691 (before it, the
+   * park answered the record and the admission went through it). The plain
+   * delete refuses from there, and CURRENT_VALUE is that delete - so the cut
+   * refuses with MDBX_ENODATA and removes nothing, where the admission used
+   * to make the action delete the former last record and a loop of it walked
+   * back through the whole table */
   {
     mdbx::txn_managed txn;
     MDBX_dbi dbi = 0;
@@ -710,10 +713,20 @@ TEST(delete_range_contracts, bunch_edge_states_plain) {
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(mc.handle(), &key, nullptr, MDBX_SET));
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.handle(), MDBX_CURRENT));
     MDBX_val data;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(mc.handle(), &key, &data, MDBX_GET_CURRENT));
+    ASSERT_EQ(MDBX_NOTFOUND, mdbx_cursor_get(mc.handle(), &key, &data, MDBX_GET_CURRENT));
     uint64_t affected = 777;
     EXPECT_EQ(MDBX_ENODATA, mdbx_cursor_bunch_delete(mc.handle(), MDBX_DELETE_CURRENT_VALUE, &affected));
     EXPECT_EQ(0u, affected);
+    /* the cut legs refuse the same way: no record GET_CURRENT answers, so an
+     * admission would cut the last record under the park instead */
+    affected = 777;
+    EXPECT_EQ(MDBX_ENODATA, mdbx_cursor_bunch_delete(mc.handle(), MDBX_DELETE_AFTER_INCLUDING, &affected));
+    EXPECT_EQ(0u, affected);
+    EXPECT_EQ(mdbx_cursor_eof(mc.handle()), MDBX_RESULT_TRUE);
+    affected = 777;
+    EXPECT_EQ(MDBX_ENODATA, mdbx_cursor_bunch_delete(mc.handle(), MDBX_DELETE_BEFORE_EXCLUDING, &affected));
+    EXPECT_EQ(0u, affected);
+    EXPECT_EQ(mdbx_cursor_eof(mc.handle()), MDBX_RESULT_TRUE);
     expect_plain(txn, dbi, {0, 1, 2, 3});
     ASSERT_NO_THROW(txn.commit());
   }
