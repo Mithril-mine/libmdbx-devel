@@ -12,6 +12,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 
 ### Added:
 
+ - Added `mdbx::is_pointer_within()` family with `mdbx::addr_diff()` for well-defined pointer checks ([#1009](https://github.com/Mithril-mine/libmdbx-devel/issues/1009)).
  - Added a bilingual [documentation site](https://libmdbx.dqdkfa.ru) with a ~50-example textbook and a refined API reference.
  - Added the man page for `mdbx_defrag`, updated the other man pages and every `-h` option.
  - Added `mdbx_preopen_snapinfo_ex()` with an explicit mode of processing weak checkpoints ([#182](https://github.com/Mithril-mine/libmdbx-devel/issues/182)).

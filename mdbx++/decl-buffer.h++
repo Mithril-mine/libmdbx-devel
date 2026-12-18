@@ -166,6 +166,133 @@ struct default_capacity_policy {
 /// \brief Type tag for delivered buffer template classes.
 struct buffer_tag {};
 
+/// \brief Checks whether the pointer `p` points inside the half-open range
+/// `[first, last)`, i.e. `first <= p < last`, including `first` itself
+/// but excluding `last`.
+///
+/// \tparam T  The pointee type; all three arguments must be pointers to it.
+/// \param p     The pointer to be checked.
+/// \param first The beginning of the range (inclusive).
+/// \param last  The end of the range (exclusive).
+/// \returns `true` if `p` is within `[first, last)`, `false` otherwise,
+/// including any pointer outside the range on either side.
+///
+/// \note The result is well-defined for any three pointers, including ones
+/// to unrelated objects: at run time the comparison is performed via the
+/// `mdbx::addr_uint_t` converted addresses, so there is no undefined behaviour
+/// of subtracting or ordering unrelated pointers.
+/// \note `constexpr`-qualifier is honoured with a limitation inherited from
+/// the language itself: during constant evaluation the pointers must point
+/// into the same object, since unrelated pointers are not comparable there.
+/// \note A future standard `std::is_pointer_within()` could be delegated to
+/// once a library ships it, but the standard form's preconditions reject
+/// past-the-end pointers, which this one must accept.
+// > dist-cutoff-begin
+/// \note All the range/address arithmetic of the buffer predicates is
+/// computed in the `mdbx::addr_uint_t` domain, see the lemma
+/// cxx-api-address-arithmetic-domain of `docs/engineering/cxx-api.md`.
+// < dist-cutoff-end
+template <typename T>
+MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR bool is_pointer_within(const T *p, const T *first,
+                                                                       const T *last) noexcept {
+  MDBX_IF_CONSTEVAL {
+    if (p == nullptr)
+      /* `first <= nullptr` would be an unspecified relational comparison,
+       * i.e. not a constant expression */
+      return false;
+    /* the only comparison legal during constant evaluation:
+     * both pointers must point into the same object */
+    return first <= p && p < last;
+  }
+  else {
+    /* modular arithmetic over the converted addresses: no pointer
+     * subtraction, so unrelated pointers are compared without UB and
+     * "before the beginning" just wraps to a huge value */
+    const addr_uint_t up = reinterpret_cast<addr_uint_t>(p);
+    const addr_uint_t ub = reinterpret_cast<addr_uint_t>(first);
+    const addr_uint_t ue = reinterpret_cast<addr_uint_t>(last);
+    return up - ub < ue - ub;
+  }
+}
+
+/// \brief Checks whether the pointer `p` points inside the closed range
+/// `[first, last]`, i.e. `first <= p <= last`, including both `first` and
+/// `last` themselves.
+///
+/// \tparam T  The pointee type; all three arguments must be pointers to it.
+/// \param p     The pointer to be checked.
+/// \param first The beginning of the range (inclusive).
+/// \param last  The end of the range (inclusive).
+/// \returns `true` if `p` is within `[first, last]`, `false` otherwise,
+/// including the one-past-the-range pointer.
+///
+/// \note Unlike the strict \ref is_pointer_within this one does not delegate
+/// to `::std::is_pointer_within`: the standard function is half-open and
+/// cannot be used here, since forming `last + 1` may produce an invalid
+/// pointer.
+/// \note The result is well-defined for any three pointers, including ones
+/// to unrelated objects: at run time the comparison is performed via the
+/// `mdbx::addr_uint_t` converted addresses, so there is no undefined behaviour
+/// of subtracting or ordering unrelated pointers.
+/// \note `constexpr`-qualifier is honoured with a limitation inherited from
+/// the language itself: during constant evaluation the pointers must point
+/// into the same object, since unrelated pointers are not comparable there.
+// > dist-cutoff-begin
+/// \note All the range/address arithmetic of the buffer predicates is
+/// computed in the `mdbx::addr_uint_t` domain, see the lemma
+/// cxx-api-address-arithmetic-domain of `docs/engineering/cxx-api.md`.
+// < dist-cutoff-end
+template <typename T>
+MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR bool is_pointer_within_inclusive(const T *p, const T *first,
+                                                                                 const T *last) noexcept {
+  /* no delegation to the standard function, see the note above */
+  MDBX_IF_CONSTEVAL {
+    if (p == nullptr)
+      /* `first <= nullptr` would be an unspecified relational comparison,
+       * i.e. not a constant expression */
+      return false;
+    /* the only comparison legal during constant evaluation:
+     * both pointers must point into the same object */
+    return first <= p && p <= last;
+  }
+  else {
+    /* the strict form's modular arithmetic over the converted addresses,
+     * only the comparison predicate differs: same cost, and a null `p`
+     * (the zero up-end) just wraps to a huge value */
+    const addr_uint_t up = reinterpret_cast<addr_uint_t>(p);
+    const addr_uint_t ub = reinterpret_cast<addr_uint_t>(first);
+    const addr_uint_t ue = reinterpret_cast<addr_uint_t>(last);
+    return up - ub <= ue - ub;
+  }
+}
+
+/// \brief The difference of two pointers into the same array as a byte
+/// offset: during constant evaluation it is the legal same-array pointer
+/// difference, at run time it is computed on the `mdbx::addr_uint_t` converted
+/// addresses.
+/// \tparam T  The pointee type; both arguments must be pointers to it.
+/// \param a  The pointer to subtract from (the farther one for a positive result).
+/// \param b  The pointer to subtract.
+/// \returns The number of bytes from `b` to `a`.
+/// \note The integer run-time form is what the optimizer can range-track
+/// when the same-array constraint is supplied by the branchless
+/// \ref is_pointer_within_inclusive predicate: the raw pointer-difference
+/// form leaves the value-range propagator with a poisoned range (the
+/// possible null is in it once the null-anchor branch is gone) and bred
+/// bogus out-of-bounds diagnostics downstream.
+// > dist-cutoff-begin
+/// \note All the range/address arithmetic of the buffer predicates is
+/// computed in the `mdbx::addr_uint_t` domain, see the lemma
+/// cxx-api-address-arithmetic-domain of `docs/engineering/cxx-api.md`.
+// < dist-cutoff-end
+template <typename T>
+MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR addr_uint_t addr_diff(const T *a, const T *b) noexcept {
+  MDBX_IF_CONSTEVAL { return static_cast<addr_uint_t>(a - b) * sizeof(T); }
+  else {
+    return addr_uint_t(reinterpret_cast<std::uintptr_t>(a)) - reinterpret_cast<std::uintptr_t>(b);
+  }
+}
+
 /// \brief The chunk of data stored inside the buffer or located outside it.
 ///
 /// \note Unlike the base `slice`, a buffer by default owns its content: the
@@ -347,9 +474,10 @@ private:
         return ::std::min(size_t(max_capacity), ::std::max(inplace_capacity(), advised));
       }
 
-      constexpr bool is_inplace(const void *ptr) const noexcept {
-        /* `<=`: an empty payload may sit at the very end of the inplace storage */
-        return ptr != nullptr && size_t(static_cast<const byte *>(ptr) - inplace_.buffer_) <= inplace_capacity();
+      MDBX_CXX20_CONSTEXPR bool is_inplace(const void *ptr) const noexcept {
+        /* the closed range includes the `lastbyte_` member itself: an empty
+         * payload may sit at the very end of the inplace storage */
+        return is_pointer_within_inclusive(static_cast<const byte *>(ptr), inplace_.buffer_, &inplace_.lastbyte_);
       }
 
       constexpr const byte *address() const noexcept {
@@ -365,7 +493,7 @@ private:
 #pragma warning(pop)
 #endif /* _MSC_VER */
 
-    constexpr bool is_inplace(const void *ptr) const noexcept { return bin_.is_inplace(ptr); }
+    MDBX_CXX20_CONSTEXPR bool is_inplace(const void *ptr) const noexcept { return bin_.is_inplace(ptr); }
 
     MDBX_CXX20_CONSTEXPR void release() noexcept {
       if (bin_.is_allocated()) {
@@ -633,10 +761,18 @@ public:
   /// \returns `true` if the buffer owns its data.
   MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR bool is_freestanding() const noexcept {
     static_assert(size_t(-intptr_t(max_length)) > max_length, "WTF?");
-    const auto begin_ptr = inherited::byte_ptr();
-    if (MDBX_UNLIKELY(begin_ptr == nullptr))
-      return false;
-    return size_t(begin_ptr - silo_begin()) <= silo_.capacity();
+    /* For a referencing buffer the former form `size_t(begin_ptr - silo_begin())`
+     * subtracted pointers to unrelated objects (UB), but the predicate must
+     * evaluate the check for both outcomes. The helper computes the difference
+     * on the converted addresses at run time and compares honestly at the
+     * compile time; the closed range includes the endpoint, so a referencing
+     * buffer parked immediately after the storage is accepted, as by the old
+     * inclusive `<=` form. A null `begin_ptr` needs no guard: the zero up-end
+     * wraps the modular difference to a huge value and yields false, exactly
+     * what the dropped early-return did
+     * (https://github.com/Mithril-mine/libmdbx-devel/issues/1009). */
+    const byte *const begin_ptr = inherited::byte_ptr();
+    return is_pointer_within_inclusive(begin_ptr, silo_begin(), silo_end());
   }
 
   /// \brief Checks whether data chunk stored in place within the buffer instance itself,
@@ -644,7 +780,7 @@ public:
   /// which also implies buffer is freestanding.
   /// \returns `true` if the data is stored inplace.
   MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR bool is_inplace() const noexcept {
-    return inherited::data() != nullptr && silo_.is_inplace(inherited::data());
+    return silo_.is_inplace(inherited::data());
   }
 
   /// \brief Checks whether the buffer just refers to data located outside the buffer, rather than stores it.
@@ -666,13 +802,13 @@ public:
   /// \brief Returns the number of bytes available in the currently allocated storage in front of the data.
   /// \returns The headroom in bytes, zero for a referencing buffer.
   MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR size_t headroom() const noexcept {
-    return is_freestanding() ? inherited::byte_ptr() - silo_begin() : 0;
+    return is_freestanding() ? size_t(addr_diff(inherited::byte_ptr(), silo_begin())) : 0;
   }
 
   /// \brief Returns the number of bytes that available in currently allocated storage after the data.
   /// \returns The tailroom in bytes, zero for a referencing buffer.
   MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR size_t tailroom() const noexcept {
-    return is_freestanding() ? silo_end() - inherited::end_byte_ptr() : 0;
+    return is_freestanding() ? size_t(addr_diff(silo_end(), inherited::end_byte_ptr())) : 0;
   }
 
   /// \brief Returns casted to const pointer to byte an address of data.
@@ -890,7 +1026,7 @@ public:
   template <typename INT, typename ::std::enable_if<::std::is_integral<INT>::value && !::std::is_same<INT, bool>::value,
                                                     int>::type = 0>
   MDBX_CXX20_CONSTEXPR buffer(::std::nullptr_t, INT bytes, const allocator_type &alloc = allocator_type())
-      : buffer(static_cast<const void *>(nullptr), check_nullptr_length(size_t(bytes)), alloc) {}
+      : buffer(static_cast<const void *>(nullptr), check_nullptr_length(bytes), alloc) {}
 
   /// \brief Null pointer with an explicit `make_reference` flag.
   /// \note Exists to keep `buffer(nullptr, N, false)` unambiguous on the
@@ -902,7 +1038,7 @@ public:
   template <typename INT, typename ::std::enable_if<::std::is_integral<INT>::value && !::std::is_same<INT, bool>::value,
                                                     int>::type = 0>
   MDBX_CXX20_CONSTEXPR buffer(::std::nullptr_t, INT bytes, bool make_reference)
-      : buffer(static_cast<const void *>(nullptr), check_nullptr_length(size_t(bytes)), make_reference) {}
+      : buffer(static_cast<const void *>(nullptr), check_nullptr_length(bytes), make_reference) {}
 
   /// \brief Creates a buffer that stores a copy of the string's content.
   /// The source string may be a temporary: the bytes are copied immediately,
@@ -1362,7 +1498,7 @@ public:
   template <typename INT, typename ::std::enable_if<::std::is_integral<INT>::value && !::std::is_same<INT, bool>::value,
                                                     int>::type = 0>
   buffer &assign(::std::nullptr_t, INT bytes, bool make_reference = false) {
-    return assign(static_cast<const void *>(nullptr), check_nullptr_length(size_t(bytes)), make_reference);
+    return assign(static_cast<const void *>(nullptr), check_nullptr_length(bytes), make_reference);
   }
 
   /// \brief Assigns the buffer from a slice, either copying or referencing it.
