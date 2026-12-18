@@ -1247,6 +1247,18 @@ public:
   /// \param alloc  The allocator for the new buffer storage.
   /// \returns The cloned buffer.
   static buffer clone(const buffer &src, const allocator_type &alloc = allocator_type()) {
+    /* @anchor: buffer-clone-reference-detached-copy */
+    if (src.is_reference())
+      /* A reference carries no headroom/tailroom (both accessors yield zero
+       * for it): build its clone as a detached copy by the slice constructor,
+       * which leaves the source's accessors unevaluated - their inlined arms
+       * compute pointer differences on unrelated objects, and GCC 16 flags
+       * the clone's payload copy with -Werror=array-bounds= at -O3 in 32-bit
+       * builds when they feed it (issue
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/1009). A prvalue
+       * is elided or moved, and the copy of an empty buffer is freestanding.
+       * Pinned in tests/ut/cxx/buffer-clone-silo.c++. */
+      return buffer(src, false, alloc);
     return buffer(src.headroom(), src, src.tailroom(), alloc);
   }
 

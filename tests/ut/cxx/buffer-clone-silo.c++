@@ -79,15 +79,20 @@ TEST(ut_buffer_clone_silo, clone_and_silo_allocators) {
   EXPECT_EQ(mdbx::slice(b2), mdbx::slice(b1));
   // clone у reference-буфера: отрыв от исходного хранилища
   auto ref = buf::key_from(src, /*make_reference=*/true);
+  ASSERT_TRUE(ref.is_reference());
   auto cloned = buf::clone(ref);
   EXPECT_EQ(mdbx::slice(cloned), mdbx::slice(src));
+  EXPECT_FALSE(cloned.is_reference());
   // silo: буфер с явным кастомным аллокатором (по умолчанию тот же тип)
   buf b3(src, false);
   EXPECT_EQ(b3.size(), src.size());
-  // пустой clone
-  buf empty("");
+  // пустой clone: источник — ссылающийся буфер (нулевой срез живой памяти)
+  char empty_mem[1] = "";
+  buf empty(mdbx::slice(empty_mem, size_t(0)), /*make_reference=*/true);
+  ASSERT_TRUE(empty.is_reference());
   auto ec = buf::clone(empty);
   EXPECT_EQ(ec.size(), 0u);
+  EXPECT_FALSE(ec.is_reference());
 }
 
 TEST(ut_buffer_clone_silo, allocation_aware_move_swap) {
