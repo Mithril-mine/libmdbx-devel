@@ -41,6 +41,16 @@ jobs:
             without_crt: ON
             bitness: 64
             os: windows-latest
+          - build-type: Debug
+            dll: ON
+            without_crt: OFF
+            bitness: 32
+            os: windows-latest
+          - build-type: Release
+            dll: ON
+            without_crt: ON
+            bitness: 32
+            os: windows-latest
     steps:
     - uses: actions/checkout@v7
       with:
@@ -49,14 +59,18 @@ jobs:
         submodules: true
 #    - name: Update mingw64
 #      run: choco upgrade mingw -y --no-progress
+    - name: install the i686 toolchain for the 32-bit legs
+      if: matrix.bitness == '32'
+      shell: bash
+      run: /c/msys64/usr/bin/pacman -Sy --noconfirm --needed mingw-w64-i686-toolchain
     - name: ci-step
       shell: bash
       env:
         CI_MAKE_TARGET: smoke
       run: |
-        if [ "${{ matrix.bitness }}" = '32' ]; then export CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++; fi && \
         echo "initial-PATH=$PATH" && \
         export "PATH=/c/mingw64/bin:/c/programdata/mingw64/mingw64/bin:$PATH" && \
+        if [ "${{ matrix.bitness }}" = '32' ]; then export "PATH=/c/msys64/mingw32/bin:$PATH" CC="C:/msys64/mingw32/bin/gcc.exe" CXX="C:/msys64/mingw32/bin/g++.exe"; fi && \
         export MDBX_BUILD_OPTIONS=$(if [ "${{ matrix.build-type }}" = 'Debug' ]; then echo '-DMDBX_CHECKING=2 -DMDBX_DEBUG=1'; else echo '-DMDBX_CHECKING=0 -DMDBX_DEBUG=0'; fi) && \
         export MDBX_BUILD_CXX=$(if [ "${{ matrix.without_crt }}" = 'OFF' ]; then echo 'YES'; else echo 'NO'; fi) && \
-        . tests/ci/ci.sh "-G|MinGW Makefiles|-DCMAKE_BUILD_TYPE=${{ matrix.build-type }}|-DMDBX_BUILD_SHARED_LIBRARY:BOOL=${{ matrix.dll }}|-DMDBX_WITHOUT_MSVC_CRT:BOOL=${{ matrix.without_crt }}"
+        . tests/ci/ci.sh "-G|MinGW Makefiles|-DCMAKE_BUILD_TYPE=${{ matrix.build-type }}|-DMDBX_BUILD_SHARED_LIBRARY:BOOL=${{ matrix.dll }}|-DMDBX_WITHOUT_MSVC_CRT:BOOL=${{ matrix.without_crt }}$(if [ "${{ matrix.bitness }}" = '32' ]; then echo '|-DCMAKE_C_FLAGS=-m32|-DCMAKE_CXX_FLAGS=-m32'; fi)"
