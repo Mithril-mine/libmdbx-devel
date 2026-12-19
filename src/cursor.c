@@ -1191,7 +1191,15 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
 
         if (likely(mc->stash >= shift)) {
           if (unlikely(mc->top + mc->stash + shift >= CURSOR_STACK_SIZE)) {
+            /* The in-place overwrite above has been applied and the leftmost-path
+             * key propagation (if any) has been done already, so this exit returns
+             * an error after the operation's own change: the transaction must be
+             * marked broken, exactly as cursor_push() does for its stack-limit exit
+             * ("branch-pages loop" per mdbx.h - a corruption indicator needing a
+             * crafted or corrupted tall thin tree).
+             * https://github.com/Mithril-mine/libmdbx-devel/issues/870 */
             be_poor(mc);
+            mc->txn->flags |= MDBX_TXN_ERROR;
             return MDBX_CURSOR_FULL;
           }
           cursor_undo_enroot(mc, shift);

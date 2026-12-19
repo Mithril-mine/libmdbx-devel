@@ -1979,7 +1979,14 @@ typedef enum MDBX_error {
   MDBX_TXN_FULL = -30788,
 
   /** Cursor stack too deep - this usually indicates corruption,
-   * i.e branch-pages loop */
+   * i.e branch-pages loop.
+   * \note The failed operation marks the transaction it runs on as broken
+   * (\ref MDBX_TXN_ERROR), since the error may be returned after
+   * the operation has applied its own change. The compacting copy marks
+   * the transaction it runs on the same way for its corruption indicators
+   * (\ref MDBX_CORRUPTED), except an osal_thread_join() failure after an
+   * indicator was already detected - that failure returns its own code and
+   * the mark does not run. */
   MDBX_CURSOR_FULL = -30787,
 
   /** Page has not enough space - internal error */
@@ -2851,6 +2858,12 @@ LIBMDBX_API int mdbx_env_copy(MDBX_env *env, const char *dest, MDBX_copy_flags_t
  *      copied is restarted instead, and the recent MVCC snapshot is copied.
  *      \see mdbx_txn_park()
  *
+ * \note If the copy fails with a corruption indicator (\ref MDBX_CORRUPTED or
+ * \ref MDBX_CURSOR_FULL), the transaction passed to the copy is marked as
+ * broken (\ref MDBX_TXN_ERROR); \ref MDBX_CP_DISPOSE_TXN merely ends that
+ * same transaction after the copy, and the \ref mdbx_env_copy() family marks
+ * its own internal transaction likewise.
+ *
  * \returns A non-zero error value on failure and 0 on success. */
 LIBMDBX_API int mdbx_txn_copy2pathname(MDBX_txn *txn, const char *dest, MDBX_copy_flags_t flags);
 
@@ -2889,6 +2902,10 @@ LIBMDBX_API int mdbx_txn_copy2pathnameW(MDBX_txn *txn, const wchar_t *dest, MDBX
  * \note Fails if the environment has suffered a page leak and the destination
  *       file descriptor is associated with a pipe, socket, or FIFO.
  *
+ * \note If the copy fails with a corruption indicator (\ref MDBX_CORRUPTED or
+ *       \ref MDBX_CURSOR_FULL), the copy's own internal transaction is marked
+ *       as broken (\ref MDBX_TXN_ERROR).
+ *
  * \param [in] env     An environment handle returned by mdbx_env_create().
  *                     It must have already been opened successfully.
  * \param [in] fd      The file descriptor to write the copy to. It must have
@@ -2913,6 +2930,10 @@ LIBMDBX_API int mdbx_env_copy2fd(MDBX_env *env, mdbx_filehandle_t fd, MDBX_copy_
  *
  * \note Fails if the environment has suffered a page leak and the destination
  *       file descriptor is associated with a pipe, socket, or FIFO.
+ *
+ * \note If the copy fails with a corruption indicator (\ref MDBX_CORRUPTED or
+ *       \ref MDBX_CURSOR_FULL), the transaction passed to the copy is marked
+ *       as broken (\ref MDBX_TXN_ERROR).
  *
  * \param [in] txn     A transaction handle returned by \ref mdbx_txn_begin().
  * \param [in] fd      The file descriptor to write the copy to. It must have
