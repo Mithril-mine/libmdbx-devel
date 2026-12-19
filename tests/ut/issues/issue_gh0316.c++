@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/check.h++"
+#include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
@@ -47,18 +48,19 @@ namespace {
 
 const std::string kDb = "issue316.mdbx", kLck = kDb + "-lck", kCopy = "issue316-copy.mdbx";
 
-void remove_files() {
-  for (const std::string &path : {kDb, kLck, kCopy, kCopy + "-lck"}) {
-    chmod(path.c_str(), 0644);
-    std::remove(path.c_str());
-  }
-}
-
-/* Deletes the files before the test and on every exit path of it. */
-struct files_remover {
-  files_remover() { remove_files(); }
-  ~files_remover() { remove_files(); }
-};
+// The database files are owned by env_files_guard (tests/AGENTS.md,
+// "Test hygiene & cleanup", `@anchor:tests-agents-md-hygiene`), not by a
+// hand-rolled remover: it reports deletion failures (ADD_FAILURE in the
+// destructor), removes directory environments and the wide-suffix lck
+// companions on unicode Windows builds. Neither an RAII guard nor any other
+// in-process cleanup covers a kill by the CTest timeout, whose leftovers went
+// red on hygiene-scan (issue
+// https://github.com/Mithril-mine/libmdbx-devel/issues/983) - the guard's
+// constructor keeps the next run clean in that case. Removing the files the
+// without-lck setup left read-by-mode (chmod 0444) deletes fine only while
+// the unit is registered on the non-Windows leg of
+// tests/ut/issues/CMakeLists.txt: the Windows osal_removefile() is a plain
+// DeleteFileW, which does not clear the read-only attribute.
 
 MDBX_val val_of(const char *s) {
   MDBX_val v{(void *)s, strlen(s)};
@@ -172,8 +174,8 @@ int scan_count(void *context, MDBX_val *, MDBX_val *, void *) noexcept {
 /* The core regression: park and unpark must refuse a read transaction
  * without a reader slot, the transaction must stay usable. */
 TEST(lckless_ro_txn_gh0316, park_unpark_eperm) {
+  const env_files_guard cleanup({kDb.c_str(), kCopy.c_str()});
   MDBX_TST_TIMEOUT_SKIP();
-  const files_remover cleanup;
   mdbx::env_managed env;
   mdbx::txn_managed txn;
   MDBX_dbi main = 0, dups = 0, fixed = 0;
@@ -203,8 +205,8 @@ TEST(lckless_ro_txn_gh0316, park_unpark_eperm) {
  * mode the park is refused and the throttling silently skipped: the copy
  * proceeds and the caller's transaction stays untouched. */
 TEST(lckless_ro_txn_gh0316, copy_throttle_mvcc_unthrottled) {
+  const env_files_guard cleanup({kDb.c_str(), kCopy.c_str()});
   MDBX_TST_TIMEOUT_SKIP();
-  const files_remover cleanup;
   mdbx::env_managed env;
   mdbx::txn_managed txn;
   MDBX_dbi main = 0, dups = 0, fixed = 0;
@@ -232,8 +234,8 @@ TEST(lckless_ro_txn_gh0316, copy_throttle_mvcc_unthrottled) {
 /* The API sweep for a read-only transaction in without-lck mode: transaction
  * operations, env information/operations and the write refusals. */
 TEST(lckless_ro_txn_gh0316, withoutlck_ro_txn_and_env_ops) {
+  const env_files_guard cleanup({kDb.c_str(), kCopy.c_str()});
   MDBX_TST_TIMEOUT_SKIP();
-  const files_remover cleanup;
   mdbx::env_managed env;
   mdbx::txn_managed txn;
   MDBX_dbi main = 0, dups = 0, fixed = 0;
@@ -281,8 +283,8 @@ TEST(lckless_ro_txn_gh0316, withoutlck_ro_txn_and_env_ops) {
 /* The cursor sweep for a read-only transaction in without-lck mode:
  * positioning over the plain and the dupsort/fixed tables. */
 TEST(lckless_ro_txn_gh0316, withoutlck_ro_cursor_ops) {
+  const env_files_guard cleanup({kDb.c_str(), kCopy.c_str()});
   MDBX_TST_TIMEOUT_SKIP();
-  const files_remover cleanup;
   mdbx::env_managed env;
   mdbx::txn_managed txn;
   MDBX_dbi main = 0, dups = 0, fixed = 0;
@@ -372,8 +374,8 @@ TEST(lckless_ro_txn_gh0316, withoutlck_ro_cursor_ops) {
  * (no reader slots, no coordination needed), the cursors may be moved between
  * them. */
 TEST(lckless_ro_txn_gh0316, withoutlck_ro_multi_txn) {
+  const env_files_guard cleanup({kDb.c_str(), kCopy.c_str()});
   MDBX_TST_TIMEOUT_SKIP();
-  const files_remover cleanup;
   mdbx::env_managed env;
   mdbx::txn_managed txn;
   MDBX_dbi main = 0, dups = 0, fixed = 0;
