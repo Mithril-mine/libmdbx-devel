@@ -1415,6 +1415,14 @@ typedef enum MDBX_env_flags {
    * the platform and hardware, with \ref MDBX_NOMETASYNC you may get a doubling
    * of write performance.
    *
+   * \note On Windows this mode switches the commit from write-through to
+   * write-and-flush: the data goes through the usual buffered file descriptor
+   * and is flushed to disk by one FlushFileBuffers() call per commit, with or
+   * without \ref MDBX_WRITEMAP. The durable modes write through and flush on
+   * most commits not at all, so for small transactions a commit in this mode is
+   * several times slower than with \ref MDBX_SYNC_DURABLE, and the benefit
+   * appears only for large transactions, from about two hundred dirty pages.
+   *
    * This trade-off maintains database integrity, but a system crash may
    * undo the last committed transaction. I.e. it preserves the ACI
    * (atomicity, consistency, isolation) but not D (durability) database
