@@ -302,13 +302,19 @@ TEST(dropped_table_cursor_baddbi_gh0976, copy_dest) {
   mdbx_cursor_close(mc);
 }
 
-/* The unbind of the outer transaction's drowned cursor while another nested transaction is
- * active: the drop+commit of the nested transaction releases the env slot (the deferred
- * DBI_SLAIN path of mdbx_drop() for a handle the outer transaction uses) and drowns the
- * outer's cursor; the next nested transaction leaves the cursor unimported (no backup), so
- * mdbx_cursor_unbind() reaches the nested-chain special case that computes cursor_dbi() - on
- * the base engine the Debug assertion fired there, and without assertions the wild slot number
- * was used and the answer was MDBX_EINVAL. */
+/* The unbind of the outer transaction's cursor after a drop committed by a nested transaction.
+ * Before the nested-commit fix of issue 1003 the nested commit released the env slot (the deferred
+ * DBI_SLAIN path of mdbx_drop() for a handle the outer transaction uses), drowning the outer's
+ * cursor; the next nested transaction left the cursor unimported (no backup), so
+ * mdbx_cursor_unbind() reached the nested-chain special case that computes cursor_dbi() - on the
+ * base engine the Debug assertion fired there, and without assertions the wild slot number was
+ * used and the answer was MDBX_EINVAL.
+ * With the nested-commit discharge removed (the drop becomes visible to other transactions only
+ * at the outer commit) the slot stays alive, the cursor is not drowned, and the wild-slot path is
+ * unreachable: the unbind answers the regular MDBX_EINVAL of the unsupported parent-attached
+ * cursor under an active nested transaction (the cursor is not imported in it), computed on a
+ * valid slot; the slain handle keeps answering MDBX_BAD_DBI on use through the dbi-sequence and
+ * state mechanism. */
 TEST(dropped_table_cursor_baddbi_gh0976, unbind_nested) {
   const env_files_guard guard({kPath});
   MDBX_TST_TIMEOUT_SKIP();
@@ -327,10 +333,10 @@ TEST(dropped_table_cursor_baddbi_gh0976, unbind_nested) {
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.handle(), outer, MDBX_TXN_READWRITE, &nested));
   ASSERT_EQ(MDBX_SUCCESS, mdbx_drop(nested, dbi, true));
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(nested));
-  /* the outer's cursor is drowned now (the top slot released behind it); start another nested
-   * transaction without touching the dead handle, so the cursor stays unimported (no backup) */
+  /* the slot survives the nested commit (issue 1003): the cursor is not drowned; start another
+   * nested transaction without touching the handle, so the cursor stays unimported (no backup) */
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.handle(), outer, MDBX_TXN_READWRITE, &nested));
-  EXPECT_EQ(MDBX_BAD_DBI, mdbx_cursor_unbind(mc));
+  EXPECT_EQ(MDBX_EINVAL, mdbx_cursor_unbind(mc));
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_abort(nested));
   ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_close2(mc));
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_abort(outer));
