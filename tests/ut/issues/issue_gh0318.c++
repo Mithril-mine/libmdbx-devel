@@ -16,8 +16,9 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+
 #include <cstdio>
-#include <string>
 
 // Regression test for https://github.com/Mithril-mine/libmdbx-devel/issues/318
 // The env::operate_options conversion from C environment flags kept no_sticky_threads only when
@@ -31,17 +32,15 @@ namespace {
 
 constexpr MDBX_env_flags_t both_flags() { return MDBX_env_flags_t(MDBX_NOSTICKYTHREADS | MDBX_EXCLUSIVE); }
 
-/* Removes both the database and the lock file, on every exit path. */
-void remove_db(const char *path) {
-  std::remove(path);
-  std::remove((std::string(path) + "-lck").c_str());
-}
-
-struct db_remover {
-  const char *path;
-  explicit db_remover(const char *p) : path(p) { remove_db(path); }
-  ~db_remover() { remove_db(path); }
-};
+// The database files are owned by env_files_guard (tests/AGENTS.md,
+// "Test hygiene & cleanup", `@anchor:tests-agents-md-hygiene`), not by a
+// hand-rolled remover: it reports deletion failures (ADD_FAILURE in the
+// destructor), removes directory environments and the wide-suffix lck
+// companions on unicode Windows builds. Neither an RAII guard nor any other
+// in-process cleanup covers a kill by the CTest timeout, whose leftovers went
+// red on hygiene-scan (issue
+// https://github.com/Mithril-mine/libmdbx-devel/issues/983) - the guard's
+// constructor keeps the next run clean in that case.
 
 } // namespace
 
@@ -69,7 +68,7 @@ TEST(options_flags_roundtrip_gh0318, roundtrip_make_flags) {
    transaction on the thread that holds the write transaction. */
 TEST(options_flags_roundtrip_gh0318, read_on_writer_thread) {
   static const char *const path = "issue318.mdbx";
-  db_remover guard(path);
+  const env_files_guard guard({path});
   mdbx::env::operate_parameters params;
   params.mode = mdbx::env::mode::write_file_io;
   params.options = mdbx::env::operate_options(both_flags());
