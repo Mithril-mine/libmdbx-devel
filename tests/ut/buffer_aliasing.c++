@@ -41,6 +41,22 @@ int run() {
   moved.append("XY", 2);
   ck(content_is(moved, "abcdefghijXY", 12), "the moved inplace buffer appends correctly");
 
+  /* the copy of an empty or null buffer is a freestanding empty buffer, not a reference to the
+   * source (issue gh-990): the append to the copy must not write through to the source */
+  buffer_t empty_source{};
+  buffer_t empty_copy{empty_source};
+  ck(empty_copy.is_freestanding(), "the copy of an empty buffer is freestanding");
+  empty_copy.append("added", 5);
+  ck(empty_copy.length() == 5, "the copy of an empty buffer appends");
+  ck(empty_source.length() == 0, "the append to the copy does not write through to the source");
+
+  buffer_t null_source(mdbx::slice(nullptr, size_t(0)));
+  buffer_t null_copy{null_source};
+  ck(null_copy.is_freestanding(), "the copy of a null buffer is freestanding");
+  null_copy.append("added", 5);
+  ck(null_copy.length() == 5, "the copy of a null buffer appends");
+  ck(null_source.length() == 0, "the append to the null copy does not write through to the source");
+
   /* a container's growth moves the buffers: every element keeps its content and stays
    * freestanding (the clone silo's relocation) */
   std::vector<buffer_t> vec;
