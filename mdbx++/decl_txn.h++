@@ -957,8 +957,12 @@ public:
   }
 
   /// \brief Starts a writing transaction to amending data in the MVCC-snapshot used by the read-only transaction.
-  /// \returns The `true` if writing transaction successfully started and `false` if read-only one still continue.
+  /// \returns The `true` if the writing transaction successfully started
+  /// and `false` if the read-only transaction still continues: a newer
+  /// committed snapshot, or \ref MDBX_BUSY with the `dont_wait` flag.
   /// \param dont_wait  Don't wait if the resource is locked by another thread.
+  /// \note Throws \ref MDBX_EACCESS for a read-only environment: an
+  /// amendment requires write access.
   bool amend(bool dont_wait = false);
 };
 
