@@ -2538,7 +2538,10 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
        * normalization of cursor_seek()), hollows the couple. */
       cASSERT0(mc, op == MDBX_SET_RANGE || is_hollow(mc));
       cASSERT0(mc, op == MDBX_SET_RANGE || inner_hollow(mc));
-    } else
+    } else if (rc != MDBX_BAD_VALSIZE)
+      /* A wrong key/data size is rejected by check_key() without touching the cursor, which stays
+       * positioned and possibly filled; every other error leaves it poor (issue
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/690). */
       cASSERT0(mc, is_poor(mc) && !is_filled(mc));
     return rc;
 
