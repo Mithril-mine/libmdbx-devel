@@ -209,6 +209,21 @@
 #define MDBX_IF_CONSTEXPR
 #endif /* MDBX_IF_CONSTEXPR */
 
+/** Workaround for the compilers without support of the C++23 `if consteval`:
+ * expands to the `if` statement that is true during constant evaluation.
+ * In the absence of any constant-evaluation query (C++17 and older, where
+ * the MDBX_CXX20_CONSTEXPR functions are plain `inline`) expands to
+ * `if (false)`, i.e. always takes the else-branch. */
+#if defined(DOXYGEN)
+#define MDBX_IF_CONSTEVAL if consteval
+#elif defined(__cpp_if_consteval) && __cpp_if_consteval >= 202106L
+#define MDBX_IF_CONSTEVAL if consteval
+#elif defined(__cpp_lib_is_constant_evaluated) && __cpp_lib_is_constant_evaluated >= 201811L
+#define MDBX_IF_CONSTEVAL if (::std::is_constant_evaluated())
+#else
+#define MDBX_IF_CONSTEVAL if (false)
+#endif /* MDBX_IF_CONSTEVAL */
+
 #if defined(DOXYGEN) || (__has_cpp_attribute(fallthrough) && (!defined(__clang__) || __clang__ > 4)) ||                \
     __cplusplus >= 201703L
 #define MDBX_CXX17_FALLTHROUGH [[fallthrough]]
@@ -329,6 +344,131 @@ enum class endian { little = __ORDER_LITTLE_ENDIAN__, big = __ORDER_BIG_ENDIAN__
 #else
 #error "Please use a C++ compiler provides byte order information or C++20 support"
 #endif /* Byte Order enum */
+
+/// \brief The unsigned integer type for address arithmetic, guaranteed to
+/// hold both `std::uintptr_t` and `std::size_t` without truncation on any
+/// architecture.
+/// \note Deliberately an integer domain, not a pointer alias: the name
+/// states the integer role and does not clash with the `addr_t` typedef
+/// of some platform headers.
+/* the pre-C++14 `std::conditional<...>::type` spelling: the C++ API layer
+ * targets C++11 as well */
+using addr_uint_t = std::conditional<sizeof(std::uintptr_t) >= sizeof(std::size_t), std::uintptr_t, std::size_t>::type;
+
+/// \brief Checks whether the pointer `p` points inside the half-open range
+/// `[first, last)`, i.e. `first <= p < last`, including `first` itself
+/// but excluding `last`.
+///
+/// \tparam T  The pointee type; all three arguments must be pointers to it.
+/// \param p     The pointer to be checked.
+/// \param first The beginning of the range (inclusive).
+/// \param last  The end of the range (exclusive).
+/// \returns `true` if `p` is within `[first, last)`, `false` otherwise,
+/// including any pointer outside the range on either side.
+///
+/// \note The range must not be inverted (`first` positioned after `last`):
+/// such a call is outside the contract, and its answer is unspecified.
+///
+/// \note The result is well-defined for any three pointers, including ones
+/// to unrelated objects: at run time the comparison is performed via the
+/// `mdbx::addr_uint_t` converted addresses, so there is no undefined behaviour
+/// of subtracting or ordering unrelated pointers.
+/// \note `constexpr`-qualifier is honoured with a limitation inherited from
+/// the language itself: during constant evaluation the pointers must point
+/// into the same object, since unrelated pointers are not comparable there.
+/// \note A future standard `std::is_pointer_within()` could be delegated to
+/// once a library ships it, but the standard form's preconditions reject
+/// past-the-end pointers, which this one must accept.
+template <typename T>
+MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR bool is_pointer_within(const T *p, const T *first,
+                                                                       const T *last) noexcept {
+  MDBX_IF_CONSTEVAL {
+    if (p == nullptr)
+      /* `first <= nullptr` would be an unspecified relational comparison,
+       * i.e. not a constant expression */
+      return false;
+    /* the only comparison legal during constant evaluation:
+     * both pointers must point into the same object */
+    return first <= p && p < last;
+  }
+  else {
+    /* modular arithmetic over the converted addresses: no pointer
+     * subtraction, so unrelated pointers are compared without UB and
+     * "before the beginning" just wraps to a huge value */
+    const addr_uint_t up = reinterpret_cast<addr_uint_t>(p);
+    const addr_uint_t ub = reinterpret_cast<addr_uint_t>(first);
+    const addr_uint_t ue = reinterpret_cast<addr_uint_t>(last);
+    return up - ub < ue - ub;
+  }
+}
+
+/// \brief Checks whether the pointer `p` points inside the closed range
+/// `[first, last]`, i.e. `first <= p <= last`, including both `first` and
+/// `last` themselves.
+///
+/// \tparam T  The pointee type; all three arguments must be pointers to it.
+/// \param p     The pointer to be checked.
+/// \param first The beginning of the range (inclusive).
+/// \param last  The end of the range (inclusive).
+/// \returns `true` if `p` is within `[first, last]`, `false` otherwise,
+/// including the one-past-the-range pointer.
+///
+/// \note Unlike the strict \ref is_pointer_within this one does not delegate
+/// to `::std::is_pointer_within`: the standard function is half-open and
+/// cannot be used here, since forming `last + 1` may produce an invalid
+/// pointer.
+/// \note The result is well-defined for any three pointers, including ones
+/// to unrelated objects: at run time the comparison is performed via the
+/// `mdbx::addr_uint_t` converted addresses, so there is no undefined behaviour
+/// of subtracting or ordering unrelated pointers.
+/// \note `constexpr`-qualifier is honoured with a limitation inherited from
+/// the language itself: during constant evaluation the pointers must point
+/// into the same object, since unrelated pointers are not comparable there.
+template <typename T>
+MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR bool is_pointer_within_inclusive(const T *p, const T *first,
+                                                                                 const T *last) noexcept {
+  /* no delegation to the standard function, see the note above */
+  MDBX_IF_CONSTEVAL {
+    if (p == nullptr)
+      /* `first <= nullptr` would be an unspecified relational comparison,
+       * i.e. not a constant expression */
+      return false;
+    /* the only comparison legal during constant evaluation:
+     * both pointers must point into the same object */
+    return first <= p && p <= last;
+  }
+  else {
+    /* the strict form's modular arithmetic over the converted addresses,
+     * only the comparison predicate differs: same cost, and a null `p`
+     * (the zero up-end) just wraps to a huge value */
+    const addr_uint_t up = reinterpret_cast<addr_uint_t>(p);
+    const addr_uint_t ub = reinterpret_cast<addr_uint_t>(first);
+    const addr_uint_t ue = reinterpret_cast<addr_uint_t>(last);
+    return up - ub <= ue - ub;
+  }
+}
+
+/// \brief The difference of two pointers into the same array as a byte
+/// offset: during constant evaluation it is the legal same-array pointer
+/// difference, at run time it is computed on the `mdbx::addr_uint_t` converted
+/// addresses.
+/// \tparam T  The pointee type; both arguments must be pointers to it.
+/// \param a  The pointer to subtract from (the farther one for a positive result).
+/// \param b  The pointer to subtract.
+/// \returns The number of bytes from `b` to `a`.
+/// \note The integer run-time form is what the optimizer can range-track
+/// when the same-array constraint is supplied by the branchless
+/// \ref is_pointer_within_inclusive predicate: the raw pointer-difference
+/// form leaves the value-range propagator with a poisoned range (the
+/// possible null is in it once the null-anchor branch is gone) and bred
+/// bogus out-of-bounds diagnostics downstream.
+template <typename T>
+MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR addr_uint_t addr_diff(const T *a, const T *b) noexcept {
+  MDBX_IF_CONSTEVAL { return static_cast<addr_uint_t>(a - b) * sizeof(T); }
+  else {
+    return addr_uint_t(reinterpret_cast<std::uintptr_t>(a)) - reinterpret_cast<std::uintptr_t>(b);
+  }
+}
 
 /// \copydoc MDBX_version_info
 using version_info = ::MDBX_version_info;

@@ -342,9 +342,10 @@ private:
         return ::std::min(size_t(max_capacity), ::std::max(inplace_capacity(), advised));
       }
 
-      constexpr bool is_inplace(const void *ptr) const noexcept {
-        /* `<=`: an empty payload may sit at the very end of the inplace storage */
-        return ptr != nullptr && size_t(static_cast<const byte *>(ptr) - inplace_.buffer_) <= inplace_capacity();
+      MDBX_CXX20_CONSTEXPR bool is_inplace(const void *ptr) const noexcept {
+        /* the closed range includes the `lastbyte_` member itself: an empty
+         * payload may sit at the very end of the inplace storage */
+        return is_pointer_within_inclusive(static_cast<const byte *>(ptr), inplace_.buffer_, &inplace_.lastbyte_);
       }
 
       constexpr const byte *address() const noexcept {
@@ -360,7 +361,7 @@ private:
 #pragma warning(pop)
 #endif /* _MSC_VER */
 
-    constexpr bool is_inplace(const void *ptr) const noexcept { return bin_.is_inplace(ptr); }
+    MDBX_CXX20_CONSTEXPR bool is_inplace(const void *ptr) const noexcept { return bin_.is_inplace(ptr); }
 
     MDBX_CXX20_CONSTEXPR void release() noexcept {
       if (bin_.is_allocated()) {
@@ -556,11 +557,19 @@ private:
   };
 
   MDBX_CXX14_CONSTEXPR void fixup_imported_inplace(const typename silo::bin &src) noexcept {
-    auto ptr = inherited::byte_ptr();
+    const auto ptr = inherited::byte_ptr();
     if (src.is_inplace(ptr)) {
       MDBX_CONSTEXPR_ASSERT(silo_.bin_.is_inplace());
-      intptr_t offset = &silo_.bin_.inplace_.buffer_[0] - &src.inplace_.buffer_[0];
-      iov_base = ptr + offset;
+      /* The two bins' inplace storages are unrelated objects, so the offset
+       * is computed via addr_diff() within the source's storage array and
+       * applied to the destination's one.
+       * The boundary offset (an empty payload at the storage end) is the
+       * one-past pointer of the source's storage array, so the difference
+       * stays same-array; no constant evaluation carves a non-zero headroom
+       * (the carving runs through the non-constexpr insulate() and
+       * clear_and_reserve()), and the run-time leg is exact. */
+      const auto offset_within = addr_diff(ptr, src.inplace_.buffer_);
+      iov_base = silo_.bin_.inplace_.buffer_ + offset_within;
       MDBX_CONSTEXPR_ASSERT(is_freestanding());
     }
   }
@@ -628,10 +637,20 @@ public:
   /// \returns `true` if the buffer owns its data.
   MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR bool is_freestanding() const noexcept {
     static_assert(size_t(-intptr_t(max_length)) > max_length, "WTF?");
-    const auto begin_ptr = inherited::byte_ptr();
-    if (MDBX_UNLIKELY(begin_ptr == nullptr))
-      return false;
-    return size_t(begin_ptr - silo_begin()) <= silo_.capacity();
+    /* For a referencing buffer the former form `size_t(begin_ptr - silo_begin())`
+     * subtracted pointers to unrelated objects (UB), but the predicate must
+     * evaluate the check for both outcomes. The helper computes the difference
+     * on the converted addresses at run time and compares honestly at the
+     * compile time; the closed range includes the endpoint, so a referencing
+     * buffer parked immediately after the storage is accepted, as by the old
+     * inclusive `<=` form. A null `begin_ptr` needs no guard: the zero up-end
+     * wraps the modular difference to a huge value and yields false, exactly
+     * what the dropped early-return did. During constant evaluation the
+     * MDBX_IF_CONSTEVAL guard of the helper switches it to the plain pointer
+     * comparison, which is well-formed there for the same object's
+     * pointers. */
+    const byte *const begin_ptr = inherited::byte_ptr();
+    return is_pointer_within_inclusive(begin_ptr, silo_begin(), silo_end());
   }
 
   /// \brief Checks whether data chunk stored in place within the buffer instance itself,
@@ -639,7 +658,7 @@ public:
   /// which also implies buffer is freestanding.
   /// \returns `true` if the data is stored inplace.
   MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR bool is_inplace() const noexcept {
-    return inherited::data() != nullptr && silo_.is_inplace(inherited::data());
+    return silo_.is_inplace(inherited::data());
   }
 
   /// \brief Checks whether the buffer just refers to data located outside the buffer, rather than stores it.
@@ -661,13 +680,13 @@ public:
   /// \brief Returns the number of bytes available in the currently allocated storage in front of the data.
   /// \returns The headroom in bytes, zero for a referencing buffer.
   MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR size_t headroom() const noexcept {
-    return is_freestanding() ? inherited::byte_ptr() - silo_begin() : 0;
+    return is_freestanding() ? size_t(addr_diff(inherited::byte_ptr(), silo_begin())) : 0;
   }
 
   /// \brief Returns the number of bytes that available in currently allocated storage after the data.
   /// \returns The tailroom in bytes, zero for a referencing buffer.
   MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR size_t tailroom() const noexcept {
-    return is_freestanding() ? silo_end() - inherited::end_byte_ptr() : 0;
+    return is_freestanding() ? size_t(addr_diff(silo_end(), inherited::end_byte_ptr())) : 0;
   }
 
   /// \brief Returns casted to const pointer to byte an address of data.
@@ -1292,8 +1311,12 @@ public:
     if (MDBX_LIKELY(this != &src))
       MDBX_CXX20_LIKELY {
         const auto kind = src.content_modality();
+        /* the aliased-check is computed in the address-integer domain: the raw
+         * difference of the possibly-unrelated pointers is UB, and the
+         * capacity of a referencing `*this` does not bound its content, so
+         * the comparison stays a wrapped-integer one */
         if (MDBX_UNLIKELY(kind == modality::reference && src.const_data() &&
-                          size_t(static_cast<const byte *>(src.const_data()) - silo_begin()) < silo_.capacity())) {
+                          addr_diff(static_cast<const byte *>(src.const_data()), silo_begin()) < silo_.capacity())) {
           /* `src` refers into this buffer's own storage, which the move below would release first,
            * so just move the bytes to the start of the storage without any (re)allocation */
           MDBX_INLINE_API_ASSERT(static_cast<const byte *>(src.const_data()) + src.length() <= silo_end());
@@ -1515,13 +1538,15 @@ public:
         const auto begin_ptr = inherited::byte_ptr();
         const auto src_ptr = static_cast<const byte *>(src);
         /* In case `src` refers into the own storage, save its relative offset
-         * since the storage may be relocated by the reserve below. */
-        const bool aliased = src_ptr >= begin_ptr && src_ptr < inherited::end_byte_ptr() &&
-                             bytes <= size_t(inherited::end_byte_ptr() - src_ptr);
-        const size_t src_offset = aliased ? size_t(src_ptr - begin_ptr) : 0;
+         * since the storage may be relocated by the reserve below. The checks
+         * are computed in the address-integer domain: the raw difference and
+         * ordering of the possibly-unrelated pointers is UB. */
+        const bool aliased = is_pointer_within(src_ptr, begin_ptr, inherited::end_byte_ptr()) &&
+                             bytes <= addr_diff(inherited::end_byte_ptr(), src_ptr);
+        const auto src_offset = aliased ? addr_diff(src_ptr, begin_ptr) : 0;
         if (MDBX_UNLIKELY(tailroom() < check_length(bytes)))
           MDBX_CXX20_UNLIKELY {
-            if (MDBX_UNLIKELY(!aliased && size_t(src_ptr - silo_begin()) < silo_.capacity())) {
+            if (MDBX_UNLIKELY(!aliased && addr_diff(src_ptr, silo_begin()) < silo_.capacity())) {
               /* `src` is in the own storage, but not wholly in the content, which alone the reserve preserves */
               const buffer chunk(src, bytes, get_allocator());
               return append(chunk.data(), chunk.size());
@@ -1560,13 +1585,15 @@ public:
         const auto begin_ptr = inherited::byte_ptr();
         const auto src_ptr = static_cast<const byte *>(src);
         /* In case `src` refers into the own storage, save its relative offset
-         * since the storage may be relocated by the reserve below. */
-        const bool aliased = src_ptr >= begin_ptr && src_ptr < inherited::end_byte_ptr() &&
-                             bytes <= size_t(inherited::end_byte_ptr() - src_ptr);
-        const size_t src_offset = aliased ? size_t(src_ptr - begin_ptr) : 0;
+         * since the storage may be relocated by the reserve below. The checks
+         * are computed in the address-integer domain: the raw difference and
+         * ordering of the possibly-unrelated pointers is UB. */
+        const bool aliased = is_pointer_within(src_ptr, begin_ptr, inherited::end_byte_ptr()) &&
+                             bytes <= addr_diff(inherited::end_byte_ptr(), src_ptr);
+        const auto src_offset = aliased ? addr_diff(src_ptr, begin_ptr) : 0;
         if (MDBX_UNLIKELY(headroom() < check_length(bytes)))
           MDBX_CXX20_UNLIKELY {
-            if (MDBX_UNLIKELY(!aliased && size_t(src_ptr - silo_begin()) < silo_.capacity())) {
+            if (MDBX_UNLIKELY(!aliased && addr_diff(src_ptr, silo_begin()) < silo_.capacity())) {
               /* `src` is in the own storage, but not wholly in the content, which alone the reserve preserves */
               const buffer chunk(src, bytes, get_allocator());
               return add_header(chunk.data(), chunk.size());
