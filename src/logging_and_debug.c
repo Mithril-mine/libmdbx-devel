@@ -87,7 +87,18 @@ __cold const char *mdbx_dump_val(const MDBX_val *val, char *const buf, const siz
     return nullptr;
 
   if (!val->iov_base) {
+/* ISO-pure for the mingw format archetypes: unsigned long is 32-bit on
+ * every Windows leg (LLP64), and the lengths the dump sees are the
+ * engine's own, capped by MDBX_MAXDATASIZE (< 4 GiB), so the narrowing
+ * cast loses nothing. The i686 mingw-w64 ms_printf archetype predates %z,
+ * and %Iu is rejected by -Wpedantic, so neither fits here. This bare
+ * snprintf is the only one in the engine outside the logging wrappers with
+ * their own archetypes. */
+#if defined(_WIN32)
+    int len = snprintf(buf, bufsize, "<nullptr.%lu>", (unsigned long)val->iov_len);
+#else
     int len = snprintf(buf, bufsize, "<nullptr.%zu>", val->iov_len);
+#endif
     ASSERT(len > 0 && (size_t)len < bufsize);
     (void)len;
     return buf;
