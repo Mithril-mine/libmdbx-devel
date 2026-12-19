@@ -15,9 +15,10 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+
 #include <cstdio>
 #include <cstring>
-#include <string>
 
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -40,15 +41,15 @@ namespace {
 
 const char *const kDb = "issue388.mdbx";
 
-void remove_db() {
-  std::remove(kDb);
-  std::remove((std::string(kDb) + MDBX_LOCK_SUFFIX).c_str());
-}
-
-struct db_remover {
-  db_remover() { remove_db(); }
-  ~db_remover() { remove_db(); }
-};
+// The database files are owned by env_files_guard (tests/AGENTS.md,
+// "Test hygiene & cleanup", `@anchor:tests-agents-md-hygiene`), not by a
+// hand-rolled remover: it reports deletion failures (ADD_FAILURE in the
+// destructor), removes directory environments and the wide-suffix lck
+// companions on unicode Windows builds. Neither an RAII guard nor any other
+// in-process cleanup covers a kill by the CTest timeout, whose leftovers went
+// red on hygiene-scan (issue
+// https://github.com/Mithril-mine/libmdbx-devel/issues/983) - the guard's
+// constructor keeps the next run clean in that case.
 
 MDBX_val val_of(const char *s) {
   MDBX_val v{(void *)s, strlen(s)};
@@ -84,8 +85,8 @@ size_t dupcount(MDBX_txn *txn, MDBX_dbi dbi, const char *k) {
 }
 
 TEST(dupset_reduce_set_gh0388, reduced_single_value) {
+  const env_files_guard guard({kDb});
   MDBX_TST_TIMEOUT_SKIP();
-  db_remover guard;
   MDBX_env *env = open_env();
   ASSERT_NE(env, nullptr);
   MDBX_txn *txn = nullptr;
@@ -139,8 +140,8 @@ TEST(dupset_reduce_set_gh0388, reduced_single_value) {
  * a fresh cursor must be able to MDBX_SET on the (still existing) key and
  * read its remaining value, incl. MDBX_LAST_DUP. */
 TEST(dupset_reduce_set_gh0388, reduced_to_single_value_set_works) {
+  const env_files_guard guard({kDb});
   MDBX_TST_TIMEOUT_SKIP();
-  db_remover guard;
   MDBX_env *env = open_env();
   ASSERT_NE(env, nullptr);
   MDBX_txn *txn = nullptr;
