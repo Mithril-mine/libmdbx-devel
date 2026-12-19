@@ -45,6 +45,7 @@ A maintenance release of the stable line: backported fixes for data safety, corr
 ### Fixed:
 
  - Data safety and durability:
+    - Fixed a wrong-size `MDBX_SET` key on an `MDBX_INTEGERKEY` table aborting assert-enabled builds when the cursor was positioned ([#690](https://github.com/Mithril-mine/libmdbx-devel/issues/690)) (backport).
     - Fixed `mdbx_txn_amend()` losing changes and holding the write lock as the first write transaction ([#696](https://github.com/Mithril-mine/libmdbx-devel/issues/696)) (backport).
     - Fixed a failed audit validation during a cursor delete or put leaving the transaction committable ([#757](https://github.com/Mithril-mine/libmdbx-devel/issues/757)) (backport).
     - Fixed corruption indicators of a cursor put and a compacting copy leaving the transaction usable ([#870](https://github.com/Mithril-mine/libmdbx-devel/issues/870)) (backport).
