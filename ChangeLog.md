@@ -131,6 +131,7 @@ A maintenance release of the stable line: backported fixes for data safety, corr
     - Fixed cloning a read transaction crashing on cleanup or reading recycled pages; fails cleanly now ([#128](https://github.com/Mithril-mine/libmdbx-devel/issues/128), [#148](https://github.com/Mithril-mine/libmdbx-devel/issues/148)) (backport).
 
  - Wrong results and API behavior:
+    - Fixed `mdbx_cursor_eof()` and `MDBX_PREV` answers after a successful `mdbx_cursor_put()` ([#958](https://github.com/Mithril-mine/libmdbx-devel/issues/958)) (backport).
     - Fixed a missed `MDBX_PREV_*` keeping the eof mark, so the next `MDBX_NEXT` refused ([#967](https://github.com/Mithril-mine/libmdbx-devel/issues/967)) (backport).
     - Fixed `MDBX_PREV`/`MDBX_PREV_DUP` after a missed `MDBX_NEXT` skipping to the previous key (DUPSORT) ([#966](https://github.com/Mithril-mine/libmdbx-devel/issues/966)) (backport).
     - Fixed linking with `MDBX_ENABLE_BUNCHES_REMOVAL=0`: the undefined `tree_diff_level()` at the link ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
