@@ -1153,6 +1153,25 @@ LIBMDBX_API int mdbx_tst_osal_fsync(mdbx_filehandle_t fd, unsigned mode);
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_osal_msync(mdbx_filehandle_t fd, unsigned mode);
 
+/** \brief Sets the environment's periodic full-flush period.
+ *
+ * The durable commit's step#2 pays the full flush (flush_full) instead of
+ * the data-only one when more than the period elapsed since the last
+ * successful full flush (the lck's flush_full_timestamp, the flush model's of
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1015 periodic full). Takes the period in the 16dot16-seconds
+ * form of the mdbx options; zero restores the built-in default (42 seconds). Affects the current process only. Returns
+ * MDBX_SUCCESS or MDBX_EINVAL for a null env.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_flush_full_period_set(MDBX_env *env, uint32_t seconds_16dot16);
+
+/** \brief Reads the lck's monotime of the last successful full flush.
+ *
+ * The periodic-full seam (the flush model of https://github.com/Mithril-mine/libmdbx-devel/issues/1015): zero until the
+ * first flush_full, refreshed by every successful one; the periodic test observes the full flushes through it. Answers
+ * 0 when the environment has no mmapped lck (the lck-less mode).
+ * \ingroup c_testing */
+LIBMDBX_API uint64_t mdbx_tst_lck_flush_full_timestamp(const MDBX_env *env);
+
 /** \brief Reports whether the process runs under Valgrind.
  *
  * The runtime client request, accurate regardless of the build's

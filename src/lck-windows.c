@@ -665,14 +665,52 @@ int lck_tst_fcntl_ops_downgrade(void) { return MDBX_ENOSYS; }
 int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t current_pid) {
   (void)current_pid;
   /* LY: should unmap before releasing the locks to avoid race condition and
-   * STATUS_USER_MAPPED_FILE/ERROR_USER_MAPPED_FILE */
+   * STATUS_USER_MAPPED_FILE/ERROR_USER_MAPPED_FILE. The USER_MAPPED_FILE error
+   * is the truncation's one (SetEndOfFile over a mapped view), so the dxb is
+   * unmapped here unconditionally and the lck before the truncation below,
+   * while the lock rearrangement itself (the upgrade) works over a mapped
+   * view - as the POSIX twin's exclusive takes in lck_destroy() do; the close
+   * flush below needs the lck's counters alive (pgops через env->lck). */
   if (env->dxb_mmap.base)
     osal_munmap(&env->dxb_mmap);
   if (env->lck_mmap.lck) {
-    const bool synced = env->lck_mmap.lck->unsynced_pages.weak == 0;
+    const bool flush_needed =
+        env->lck != nullptr && !(env->flags & MDBX_RDONLY) && !env->incore && env->lazy_fd != INVALID_HANDLE_VALUE;
+    /* Эксклюзив берётся, пока lck ещё отображён (как в POSIX-близнеце), и
+     * только когда он нужен — для close-flush'а или усечения (master брал
+     * его только при synced); munmap выполняется после него, но до усечения
+     * файла. */
+    const bool got_exclusive = !inprocess_neighbor && env->lck_mmap.fd != INVALID_HANDLE_VALUE &&
+                               (flush_needed || env->lck_mmap.lck->unsynced_pages.weak == 0) &&
+                               lck_upgrade(env, true) == MDBX_SUCCESS;
+    bool flushed_fully = false;
+    /* Закрытие последним процессом: полный слив данных (flush_full) — после
+     * нас ни одного коммита не будет, поэтому всё накопленное выталкивается
+     * целиком, во всех режимах записи. Не для RDONLY (дескриптор открыт
+     * только на чтение), не для in-core (файла нет вовсе) и не для
+     * неоперационного окружения (env->lck == nullptr, ветка провала
+     * открытого пути). Слив идёт до munmap'а lck, иначе счётчик pgops в
+     * dxb_fsync() обращался бы к уже отвязанной области через env->lck;
+     * вызов происходит под rthc_lock() (lck_destroy() вызывается из
+     * rthc_remove()) и держит его на время полного слива — сознательно.
+     * По правилу «ошибка flush_data/flush_full от носителя/I/O
+     * приравнивается к ошибке записи» отказ логируется через ERROR — и
+     * только: окружение закрывается, потребителя у него больше нет,
+     * помечать ENV_FATAL_ERROR некому и незачем; состояние носителя то
+     * же, что после сбоя, восстановление возможно при следующем
+     * открытии. */
+    if (got_exclusive && flush_needed) {
+      const int full_rc = dxb_fsync(env, flush_full);
+      flushed_fully = (full_rc == MDBX_SUCCESS);
+      if (unlikely(!flushed_fully))
+        ERROR("flush_full at the close of the last process failed, err %d", full_rc);
+    }
+    /* После успешного close-flush'а данные целиком на носителе, поэтому lck
+     * усекается и при не-нулевом unsynced_pages (счётчик сам слива не
+     * обнуляет, поэтому решает исход слива); чтение — до munmap'а. */
+    const bool synced = flushed_fully || env->lck_mmap.lck->unsynced_pages.weak == 0;
     osal_munmap(&env->lck_mmap);
-    if (synced && !inprocess_neighbor && env->lck_mmap.fd != INVALID_HANDLE_VALUE &&
-        lck_upgrade(env, true) == MDBX_SUCCESS)
+    if (got_exclusive && synced)
       /* this will fail if LCK is used/mmapped by other process(es) */
       osal_fsetsize(env->lck_mmap.fd, 0);
   }

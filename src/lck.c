@@ -10,6 +10,10 @@ __cold static int lck_setup_locked(MDBX_env *env, int lck_seize_rc) {
   if (env->lck_mmap.fd == INVALID_HANDLE_VALUE) {
     env->lck = lckless_stub(env);
     lck_options_init_defaults(env, env->lck);
+    /* Метка последнего flush_full стартует с момента инициализации, иначе
+     * нулевая метка читалась бы как «старше периода» и первый durable-коммит
+     * после каждого open платил бы полный слив. */
+    atomic_store64(&env->lck->flush_full_timestamp, osal_monotime(), mo_Relaxed);
     env->max_readers = UINT_MAX;
     DEBUG("lck-setup:%s%s%s", " lck-less", (env->flags & MDBX_RDONLY) ? " readonly" : "",
           (lck_seize_rc == MDBX_RESULT_TRUE) ? " exclusive" : " cooperative");
@@ -89,6 +93,10 @@ __cold static int lck_setup_locked(MDBX_env *env, int lck_seize_rc) {
     memset(lck, 0, (size_t)size);
     jitter4testing(false);
     lck->magic_and_version = MDBX_LOCK_MAGIC;
+    /* Метка последнего flush_full стартует с момента инициализации региона,
+     * иначе нулевая метка читалась бы как «старше периода» и первый
+     * durable-коммит после каждого open платил бы полный слив. */
+    atomic_store64(&lck->flush_full_timestamp, osal_monotime(), mo_Relaxed);
   } else {
     if (lck->magic_and_version != MDBX_LOCK_MAGIC) {
       const bool invalid = (lck->magic_and_version >> 8) != MDBX_MAGIC;

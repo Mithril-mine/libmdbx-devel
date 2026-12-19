@@ -1438,6 +1438,12 @@ typedef enum MDBX_env_flags {
    *    be written to disk, while the itself B-tree not yet. In that case, the
    *    database will be corrupted!
    *
+   * Note that when a process closes the environment and turns out to be the
+   * last one, its datafile is flushed fully regardless of the sync mode (the
+   * read-only and in-core cases excluded), so nothing accumulated stays
+   * pending. This is a best-effort: on Windows without a lock file, and when
+   * two processes close simultaneously, the close may go without the flush.
+   *
    * \see MDBX_SYNC_DURABLE \see MDBX_NOMETASYNC \see MDBX_SAFE_NOSYNC
    * \see MDBX_UTTERLY_NOSYNC
    *
@@ -1448,6 +1454,10 @@ typedef enum MDBX_env_flags {
    * Metadata is written and flushed to disk after a data is written and
    * flushed, which guarantees the integrity of the database in the event
    * of a crash at any time.
+   *
+   * In addition, once in 42 seconds a durable commit pays the full flush of
+   * the file's metadata and device queues, not only the per-commit data
+   * durability.
    *
    * \attention Please do not use other modes until you have studied all the
    * details and are sure. Otherwise, you may lose your users' data, as happens

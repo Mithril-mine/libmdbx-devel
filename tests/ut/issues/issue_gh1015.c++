@@ -39,10 +39,12 @@
 namespace {
 
 constexpr const char *const kTempPath = "issue1015-flushmode.tmp";
+constexpr const char *const kPeriodicPath = "issue1015-periodic-full.mdbx";
 constexpr const char *const kMsyncPath = "issue1015-msync-wait.tmp";
 constexpr const char *const kNometasyncIoPath = "issue1015-nometasync-io.mdbx";
 constexpr const char *const kNometasyncMmapPath = "issue1015-nometasync-mmap.mdbx";
 constexpr const char *const kNosyncIoPath = "issue1015-nosync-io.mdbx";
+constexpr const char *const kFatalPath = "issue1015-fatal-flush.mdbx";
 
 /* The expected values of the shared flush_mode probe site (the engine's
  * requests, aggregated as count + last value), spelled through the
@@ -90,6 +92,44 @@ TEST(osal_flushmode_gh1015, flushmode_contract_on_temp_file) {
             mdbx_tst_osal_fsync(file.fd, MDBX_TST_FLUSH_BARRIER | MDBX_TST_FLUSH_DATA | MDBX_TST_FLUSH_SIZE));
   EXPECT_EQ(MDBX_SUCCESS, mdbx_tst_osal_fsync(file.fd, MDBX_TST_FLUSH_SIZE));
   EXPECT_EQ(MDBX_SUCCESS, mdbx_tst_osal_fsync(file.fd, MDBX_TST_FLUSH_FULL));
+}
+
+/* The periodic full flush of the flush model of https://github.com/Mithril-mine/libmdbx-devel/issues/1015: a fully
+ * durable commit pays an extra flush_full after the meta update when more than the period elapsed since the last
+ * successful full flush, whose monotime the lck carries (flush_full_timestamp). The test reduces the period through the
+ * testing API's hook and observes the stamps: the reduced-period commit after the wait pays the full and re-stamps, the
+ * immediately following one stays within the period and leaves the stamp alone. */
+TEST(osal_flushmode_gh1015, periodic_full_flush_follows_lck_timestamp) {
+  if (mdbx_tst_running_on_valgrind() != 0)
+    GTEST_SKIP() << "the valgrind-inflated transaction durations outrun the reduced period";
+
+  const env_files_guard guard({kPeriodicPath});
+  mdbx::env_managed env(kPeriodicPath, mdbx::env_managed::create_parameters(), mdbx::operate_parameters(), false);
+  MDBX_dbi dbi = 0;
+  ASSERT_TRUE(flush_scene::open_main_dbi(env, dbi));
+  ASSERT_TRUE(flush_scene::commit_put(env, dbi, "warmup", "w"));
+
+  /* A 1-second period (scaled with the suite's factors, like any in-test
+   * wall-clock budget) and a wait beyond it: the next durable commit's
+   * step#2 must pay the full flush - whatever the warmup's step#2 paid, the
+   * stamp is either fresh or still zero (the machine younger than the
+   * default period), and `now - stamp` exceeds the period either way. */
+  const unsigned period_seconds = mdbx_tst_scaled_wait_seconds(1);
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_flush_full_period_set(env.handle(), period_seconds << 16));
+  const uint64_t stamp_warmup = mdbx_tst_lck_flush_full_timestamp(env.handle());
+  std::this_thread::sleep_for(std::chrono::milliseconds(1500 * period_seconds));
+  ASSERT_TRUE(flush_scene::commit_put(env, dbi, "full-fires", "w"));
+  const uint64_t stamp_full = mdbx_tst_lck_flush_full_timestamp(env.handle());
+  EXPECT_GT(stamp_full, stamp_warmup) << "the commit beyond the period paid the full flush and re-stamped";
+
+  /* The next commit runs within the period: the data-only durability, no
+   * re-stamp. */
+  ASSERT_TRUE(flush_scene::commit_put(env, dbi, "within-period", "w"));
+  EXPECT_EQ(stamp_full, mdbx_tst_lck_flush_full_timestamp(env.handle()))
+      << "the commit within the period must not pay the full flush";
+
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_flush_full_period_set(env.handle(), 0));
+  ASSERT_NO_THROW(env.close());
 }
 
 /* The mapped-file leg of the wait contract (osal_msync(), the flush model of
@@ -171,4 +211,46 @@ TEST(osal_flushmode_gh1015, engine_flush_requests_follow_flushmode) {
     EXPECT_EQ(kFlushKickNowait, st.value) << "the step#1 kicks the writeback without waiting";
     ASSERT_NO_THROW(env.close());
   }
+}
+
+/* The write-error rule of the flush model (the owner's directive): a
+ * flush_data failure at the commit's step#2 that is a real media/I-O error -
+ * injected with EIO(5) by the meta_sync_msync_fault site of the mapped
+ * transport, which mutates the returned code after the real writes and
+ * flush - is a write error: the
+ * commit fails with it and the environment is marked fatal, so the next
+ * operation answers MDBX_PANIC instead of reporting success over the
+ * unsynced pages. The contract is the error plus the fatal state, not the
+ * exact code (the raw injected value surfaces as-is on Windows, gh0322). */
+TEST(osal_flushmode_gh1015, flush_data_write_error_marks_env_fatal) {
+  if (!flush_scene::ready())
+    GTEST_SKIP() << "the probe-bus is not built in (MDBX_PROBES off) or not activated "
+                    "(MDBX_PROBES=1 expected in the environment); the write-error rule of "
+                    "flush_data stays unpinned here";
+
+  const env_files_guard guard({kFatalPath});
+  /* the mapped durable transport: its step#2 flush_data is the msync leg,
+   * served by the meta_sync_msync_fault site (the explicit-write transport's
+   * meta goes through the write-through dsync descriptor, where the step#2
+   * has no flush call to fault at all) */
+  mdbx::env_managed env(kFatalPath, mdbx::env_managed::create_parameters(),
+                        mdbx::operate_parameters().write_mapped_io(), false);
+  MDBX_dbi dbi = 0;
+  ASSERT_TRUE(flush_scene::open_main_dbi(env, dbi));
+  ASSERT_TRUE(flush_scene::commit_put(env, dbi, "warmup", "w"));
+
+  char reply[256];
+  ASSERT_EQ(0, mdbx_tst_probe_ctl("fault meta_sync_msync_fault 5", reply, sizeof reply));
+  MDBX_txn *txn = nullptr;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &txn));
+  MDBX_val key = {const_cast<char *>("faulted"), 8}, data = {const_cast<char *>("v"), 1};
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT));
+  EXPECT_NE(MDBX_SUCCESS, mdbx_txn_commit(txn)) << "the injected flush_data failure must fail the commit";
+  ASSERT_EQ(0, mdbx_tst_probe_ctl("fault meta_sync_msync_fault none", reply, sizeof reply));
+
+  /* the environment must be fatal: the next operation reports MDBX_PANIC and
+   * attempts nothing, instead of reporting success over the unsynced pages */
+  EXPECT_EQ(MDBX_PANIC, mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &txn))
+      << "the env must be fatal after the failed flush_data";
+  EXPECT_NO_THROW(env.close());
 }

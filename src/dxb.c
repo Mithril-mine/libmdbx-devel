@@ -1672,7 +1672,15 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
        * добавляется flush_size. В NOMETASYNC шаг мета-фsync'а отсутствует,
        * поэтому durability данных переезжает на этот шаг — фикс
        * https://github.com/Mithril-mine/libmdbx-devel/issues/1015 (один
-       * flush очереди устройства на коммит). */
+       * flush очереди устройства на коммит).
+       *
+       * Сила барьера платформозависима: POSIX — fdatasync(), Windows —
+       * FILE_DATA_ONLY / NO_SYNC, без синхронизации очереди устройства.
+       * Поэтому в durable-iopath-ноге Windows (данные и мета идут через
+       * write-through дескрипторы, unsynced_pages не растёт) ни шаг 1, ни
+       * шаг 2 не достигают osal_fsync(), и синхронизация очереди устройства
+       * для такого коммита не запрашивается вовсе — сознательно, решение
+       * владельца; исследование Windows write-механики продолжается. */
       mode = flush_barrier;
       if (pending->geometry.first_unallocated > meta_prefer_steady(env, troika).ptr_c->geometry.now)
         mode |= flush_size;
@@ -1814,6 +1822,10 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
          * NOMETASYNC; в NOMETASYNC и SAFE_NOSYNC/UTTERLY_NOSYNC мета
          * остаётся отложенной, никакого flush здесь нет. */
         rc = dxb_msync(env, NUM_METAS, (flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) ? flush_none : flush_data);
+        /* The fault site allows tests to fail the step#2 flush_data of the
+         * mapped transport deterministically (the twin of
+         * meta_sync_fsync_fault at the explicit-write transport). */
+        MPROBE_FAULT(meta_sync_msync_fault, rc);
         if (likely(rc == MDBX_SUCCESS))
           MPROBE_COLLECT(commit_meta_sync_done, 0);
       } else {
@@ -1924,6 +1936,28 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
         }
       }
     }
+  }
+
+  /* Периодический полный слив — одна точка на все durable-ноги, независимо
+   * от того, каким дескриптором писалась мета (write-through dsync_fd,
+   * буферизованный lazy_fd или отображение): раз в период (42 секунды по
+   * умолчанию, метка последнего успешного flush_full — flush_full_timestamp
+   * в lck, проставляется при инициализации региона) полностью durable-коммит
+   * (без ENV_UNSYNC и без NOMETASYNC) платит flush_full, чтобы мета-
+   * информация файла и очереди устройства не копили долг между коммитами.
+   * Точка стоит ПОСЛЕ записи меты и её собственного flush_data: мета уже
+   * закреплена, отката не требуется; отказ — как отказ шага 2: по правилу
+   * «ошибка flush_data/flush_full от носителя/I/O (не ENOSYS/EINVAL-класс
+   * отсутствия примитива) приравнивается к ошибке записи» окружение
+   * помечается ENV_FATAL_ERROR (fail ниже и обработчики вызывающих —
+   * txn-basal.c/env.c), коммит завершается ошибкой, долг остаётся до
+   * следующего открытия. */
+  if ((flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) == 0 && !env->incore &&
+      osal_monotime() - atomic_load64(&env->lck->flush_full_timestamp, mo_Relaxed) >= env->options.flush_full_period) {
+    rc = dxb_fsync(env, flush_full);
+    if (unlikely(rc != MDBX_SUCCESS))
+      goto fail;
+    atomic_store64(&env->lck->flush_full_timestamp, osal_monotime(), mo_Relaxed);
   }
 
   uint64_t timestamp = 0;
