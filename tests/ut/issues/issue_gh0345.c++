@@ -20,6 +20,7 @@
  */
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
 #include "../test-env.h++"
 
 #include <cstdio>
@@ -46,6 +47,25 @@ namespace {
 const char *const kDb = "issue345.mdbx";
 const std::string kLck = std::string(kDb) + MDBX_LOCK_SUFFIX;
 
+// The database files are owned by env_files_guard (tests/AGENTS.md,
+// "Test hygiene & cleanup", `@anchor:tests-agents-md-hygiene`), not by a
+// hand-rolled remover: it reports deletion failures (ADD_FAILURE in the
+// destructor), removes directory environments and the wide-suffix lck
+// companions on unicode Windows builds. Neither an RAII guard nor any other
+// in-process cleanup covers a kill by the CTest timeout, whose leftovers went
+// red on hygiene-scan (issue
+// https://github.com/Mithril-mine/libmdbx-devel/issues/983) - the guard's
+// constructor keeps the next run clean in that case. The unit's subject is
+// mdbx_env_delete() itself: the mid-test removals that shape the scenario
+// (unlinking the data file to make an orphan lock) stay explicit
+// `std::remove()` calls, and the alternative lock file of the two
+// alternative-lck scenarios sits in the guard's list beside the database
+// path: the constructor runs before the plant, the destructor after the
+// scenario's own remove. The `ensure_unused_in_use` fork scenario carries
+// its guard inside the loop, one per iteration: the constructor resets the
+// file state left by the previous iteration before the next child is
+// forked.
+
 bool exists(const char *path) {
   FILE *f = fopen(path, "rb");
   if (f)
@@ -63,11 +83,6 @@ void make_db() {
   ASSERT_EQ(mdbx_env_close(env), MDBX_SUCCESS);
 }
 
-void remove_both() {
-  std::remove(kDb);
-  std::remove(kLck.c_str());
-}
-
 /* An unrelated file named "issue345.lck" (the alternative lock name: the
    extension of the pathname replaced by MDBX_LOCK_SUFFIX) must not be touched
    nor change the answer. */
@@ -76,36 +91,34 @@ std::string alt_lck_path() { return std::string("issue345.lck"); }
 } // namespace
 
 TEST(env_delete_orphan_gh0345, just_delete_both_files) {
-  remove_both();
+  const env_files_guard guard({kDb});
   make_db();
   EXPECT_EQ(mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE), MDBX_SUCCESS);
   EXPECT_FALSE(lck_exists());
-  remove_both();
 }
 
 TEST(env_delete_orphan_gh0345, just_delete_nothing) {
-  remove_both();
+  const env_files_guard guard({kDb});
   EXPECT_EQ(mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE), MDBX_RESULT_TRUE);
   EXPECT_FALSE(lck_exists());
 }
 
 /* The defect itself: the data file is gone, its lock file is not. */
 TEST(env_delete_orphan_gh0345, just_delete_orphan_lock) {
-  remove_both();
+  const env_files_guard guard({kDb});
   make_db();
   ASSERT_EQ(std::remove(kDb), 0);
   ASSERT_TRUE(lck_exists());
   EXPECT_EQ(mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE), MDBX_SUCCESS);
   EXPECT_FALSE(lck_exists());
-  remove_both();
 }
 
 /* An orphan data-file lock next to an alternative lock file: the delete must
    report MDBX_DUPLICATED_LCK and keep both the orphan `-lck` and the
    alternative lock file, not purge the orphan despite the alternative. */
 TEST(env_delete_orphan_gh0345, orphan_lock_with_alternative_lck) {
-  remove_both();
   const std::string alt = alt_lck_path();
+  const env_files_guard guard({kDb, alt.c_str()});
   std::remove(alt.c_str());
   make_db();
   ASSERT_EQ(std::remove(kDb), 0);
@@ -117,12 +130,11 @@ TEST(env_delete_orphan_gh0345, orphan_lock_with_alternative_lck) {
   EXPECT_TRUE(lck_exists()) << "the orphan lock file must be kept when an alternative lock file exists";
   EXPECT_TRUE(exists(alt.c_str()));
   std::remove(alt.c_str());
-  remove_both();
 }
 
 TEST(env_delete_orphan_gh0345, unrelated_lock_file_untouched) {
-  remove_both();
   const std::string alt = alt_lck_path();
+  const env_files_guard guard({kDb, alt.c_str()});
   FILE *f = fopen(alt.c_str(), "wb");
   ASSERT_NE(f, nullptr);
   fputs("unrelated", f);
@@ -130,7 +142,6 @@ TEST(env_delete_orphan_gh0345, unrelated_lock_file_untouched) {
   EXPECT_EQ(mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE), MDBX_RESULT_TRUE);
   EXPECT_TRUE(exists(alt.c_str()));
   std::remove(alt.c_str());
-  remove_both();
 }
 
 /* Missing paths of other shapes are still "nothing found". */
@@ -149,13 +160,12 @@ TEST(env_delete_orphan_gh0345, missing_paths) {
 }
 
 TEST(env_delete_orphan_gh0345, ensure_unused_orphan_lock) {
-  remove_both();
+  const env_files_guard guard({kDb});
   make_db();
   ASSERT_EQ(std::remove(kDb), 0);
   ASSERT_TRUE(lck_exists());
   EXPECT_EQ(mdbx_env_delete(kDb, MDBX_ENV_ENSURE_UNUSED), MDBX_SUCCESS);
   EXPECT_FALSE(lck_exists());
-  remove_both();
 }
 
 #ifndef _WIN32
@@ -175,7 +185,7 @@ static bool wait_byte(int fd, char *out) {
    The fork() handshake below uses timeouts: no failure may hang the test. */
 TEST(env_delete_orphan_gh0345, ensure_unused_in_use) {
   for (int unlink_data = 0; unlink_data < 2; ++unlink_data) {
-    remove_both();
+    const env_files_guard guard({kDb});
     make_db();
     int ready[2], done[2];
     ASSERT_NE(pipe(ready), -1);
@@ -220,7 +230,6 @@ TEST(env_delete_orphan_gh0345, ensure_unused_in_use) {
     EXPECT_NE(rc, MDBX_SUCCESS) << (unlink_data ? "lock only, in use" : "data + lock, in use");
     EXPECT_NE(rc, MDBX_RESULT_TRUE);
     EXPECT_TRUE(lck_left) << (unlink_data ? "lock only, in use" : "data + lock, in use");
-    remove_both();
   }
 }
 #endif /* !_WIN32 */
