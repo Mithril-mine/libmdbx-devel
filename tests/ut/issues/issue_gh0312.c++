@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/check.h++"
+#include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
@@ -54,23 +55,15 @@ const std::string dump_tool = tool_runner::tool_path("mdbx_dump");
 const std::string load_tool = tool_runner::tool_path("mdbx_load");
 const std::string stat_tool = tool_runner::tool_path("mdbx_stat");
 
-void remove_file(const std::string &path) {
-  std::remove(path.c_str());
-  std::remove((path + "-lck").c_str());
-}
-
-/* Deletes the test files (databases with their lock files) before the test and on every exit path of it. */
-struct files_remover {
-  const std::vector<std::string> paths;
-  files_remover(std::initializer_list<std::string> list) : paths(list) {
-    for (const auto &path : paths)
-      remove_file(path);
-  }
-  ~files_remover() {
-    for (const auto &path : paths)
-      remove_file(path);
-  }
-};
+// The test files (the databases and the dump texts) are owned by
+// env_files_guard (tests/AGENTS.md, "Test hygiene & cleanup",
+// `@anchor:tests-agents-md-hygiene`), not by a hand-rolled remover: it reports
+// deletion failures (ADD_FAILURE in the destructor), removes directory
+// environments and the wide-suffix lck companions on unicode Windows builds.
+// Neither an RAII guard nor any other in-process cleanup covers a kill by the
+// CTest timeout, whose leftovers went red on hygiene-scan (issue
+// https://github.com/Mithril-mine/libmdbx-devel/issues/983) - the guard's
+// constructor keeps the next run clean in that case.
 
 bool write_text(const std::string &path, const std::string &text) {
   std::ofstream out(path, std::ios::binary);
@@ -169,10 +162,11 @@ bool create_table(const std::string &db, const char *name, intptr_t pagesize, ui
 } // namespace
 
 TEST(load_flags_restore_gh0312, load_s_with_purge_keeps_other_tables) {
+  const env_files_guard cleanup(
+      {"issue312-s.mdbx", "issue312-s-ab.txt", "issue312-s-plain.txt", "issue312-s-named.txt"});
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-s.mdbx", ab = "issue312-s-ab.txt", plain = "issue312-s-plain.txt",
                     named = "issue312-s-named.txt";
-  const files_remover cleanup{db, ab, plain, named};
   ASSERT_TRUE(write_text(ab, dump_section("A", {"x"}) + dump_section("B", {"y"})));
   ASSERT_TRUE(write_text(plain, dump_section(nullptr, {"k1"})));
   ASSERT_TRUE(write_text(named, dump_section("Other", {"k2", "k3"})));
@@ -197,9 +191,9 @@ TEST(load_flags_restore_gh0312, load_s_with_purge_keeps_other_tables) {
 /* `-T -s T` loads a headerless dump: the forced table is created even without
    a header, and `-p` purges it rather than the main table that holds A and B. */
 TEST(load_flags_restore_gh0312, load_T_mode_forced_table) {
+  const env_files_guard cleanup({"issue312-t.mdbx", "issue312-t-ab.txt", "issue312-t.txt"});
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-t.mdbx", ab = "issue312-t-ab.txt", plain = "issue312-t.txt";
-  const files_remover cleanup{db, ab, plain};
   ASSERT_TRUE(write_text(ab, dump_section("A", {"x"}) + dump_section("B", {"y"})));
   ASSERT_EQ(0, load({}, ab, db));
   ASSERT_TRUE(write_text(plain, "k1\nv-k1\n"));
@@ -210,9 +204,9 @@ TEST(load_flags_restore_gh0312, load_T_mode_forced_table) {
 }
 
 TEST(load_flags_restore_gh0312, load_n_skips_existing_keys_and_goes_on) {
+  const env_files_guard cleanup({"issue312-n.mdbx", "issue312-n-pre.txt", "issue312-n-all.txt"});
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-n.mdbx", pre = "issue312-n-pre.txt", all = "issue312-n-all.txt";
-  const files_remover cleanup{db, pre, all};
   ASSERT_TRUE(write_text(pre, dump_section(nullptr, {"b"})));
   ASSERT_TRUE(write_text(all, dump_section(nullptr, {"a", "b", "c", "d", "e"})));
   ASSERT_EQ(0, load({}, pre, db));
@@ -221,9 +215,9 @@ TEST(load_flags_restore_gh0312, load_n_skips_existing_keys_and_goes_on) {
 }
 
 TEST(load_flags_restore_gh0312, load_r_skips_a_bad_record_and_goes_on) {
+  const env_files_guard cleanup({"issue312-r.mdbx", "issue312-r.txt"});
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-r.mdbx", dump = "issue312-r.txt";
-  const files_remover cleanup{db, dump};
   /* with 4 KiB pages a 3000-byte key is too long, so `-r` skips it with MDBX_BAD_VALSIZE; `-G` sets the page size
    * on every host (`db_pagesize=` alone is applied only together with `geometry=` or `mapsize=`) */
   const std::string long_key(3000, 'k');
@@ -233,9 +227,9 @@ TEST(load_flags_restore_gh0312, load_r_skips_a_bad_record_and_goes_on) {
 }
 
 TEST(load_flags_restore_gh0312, load_p_restores_the_sequence) {
+  const env_files_guard cleanup({"issue312-p.mdbx", "issue312-p-first.txt", "issue312-p-second.txt"});
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-p.mdbx", first = "issue312-p-first.txt", second = "issue312-p-second.txt";
-  const files_remover cleanup{db, first, second};
   ASSERT_TRUE(write_text(first, dump_section("S", {"p", "q"})));
   ASSERT_TRUE(write_text(second, dump_section("S", {"x", "y"}, "sequence=100\n")));
   ASSERT_EQ(0, load({}, first, db));
@@ -245,16 +239,16 @@ TEST(load_flags_restore_gh0312, load_p_restores_the_sequence) {
 
   /* an empty table with a greater sequence: the purge must reset it too */
   const std::string db2 = "issue312-p2.mdbx";
-  const files_remover cleanup2{db2};
+  const env_files_guard cleanup2({db2.c_str()});
   ASSERT_TRUE(create_table(db2, "S", -1, 200, false));
   EXPECT_EQ(0, load({"-p"}, second, db2));
   EXPECT_EQ(100u, sequence_of(db2, "S"));
 }
 
 TEST(load_flags_restore_gh0312, load_b_accepts_an_unchanged_batch) {
+  const env_files_guard cleanup({"issue312-b.mdbx", "issue312-b.txt"});
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-b.mdbx", dump = "issue312-b.txt";
-  const files_remover cleanup{db, dump};
   ASSERT_TRUE(write_text(dump, dump_section(nullptr, {"a", "b"})));
   /* the hand-written dump carries no geometry line, so the tool would create
    * the database with the default ~8 GiB upper: a modest explicit bound keeps
@@ -266,10 +260,11 @@ TEST(load_flags_restore_gh0312, load_b_accepts_an_unchanged_batch) {
 }
 
 TEST(load_flags_restore_gh0312, dump_load_keeps_empty_and_long_table_names) {
+  const env_files_guard cleanup({"issue312-e.mdbx", "issue312-e2.mdbx", "issue312-e.txt", "issue312-l.mdbx",
+                                 "issue312-l2.mdbx", "issue312-l.txt"});
   MDBX_TST_TIMEOUT_SKIP();
   const std::string empty_src = "issue312-e.mdbx", empty_dst = "issue312-e2.mdbx", empty_dump = "issue312-e.txt",
                     long_src = "issue312-l.mdbx", long_dst = "issue312-l2.mdbx", long_dump = "issue312-l.txt";
-  const files_remover cleanup{empty_src, empty_dst, empty_dump, long_src, long_dst, long_dump};
 
   /* item 6: the table whose name is the empty string */
   ASSERT_TRUE(create_table(empty_src, "", -1));
@@ -287,9 +282,9 @@ TEST(load_flags_restore_gh0312, dump_load_keeps_empty_and_long_table_names) {
 }
 
 TEST(load_flags_restore_gh0312, dump_of_a_damaged_table_is_not_complete) {
+  const env_files_guard cleanup({"issue312-d.mdbx", "issue312-d.txt", "issue312-d2.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-d.mdbx", dump = "issue312-d.txt", restored = "issue312-d2.mdbx";
-  const files_remover cleanup{db, dump, restored};
   {
     mdbx::env_managed env = open_env(db, 4096);
     ASSERT_TRUE(env);
@@ -329,28 +324,29 @@ TEST(load_flags_restore_gh0312, dump_of_a_damaged_table_is_not_complete) {
 }
 
 TEST(load_flags_restore_gh0312, load_of_a_dump_truncated_inside_a_header_fails) {
+  const env_files_guard cleanup_db({"issue312-h.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-h.mdbx";
 
   { /* the next section's header cut mid-way: `database=Na` without a newline at EOF */
     const std::string dump = "issue312-h1.txt";
-    const files_remover cleanup{dump, db};
+    const env_files_guard cleanup({dump.c_str(), db.c_str()});
     ASSERT_TRUE(write_text(dump, dump_section(nullptr, {"a"}) + "VERSION=3\nformat=print\ndatabase=Na"));
     EXPECT_NE(0, load({}, dump, db)) << "a dump that ends inside a table header is truncated";
   }
 
   { /* EOF right after `VERSION=` of the next section's header */
     const std::string dump = "issue312-h2.txt";
-    const files_remover cleanup{dump, db};
+    const env_files_guard cleanup({dump.c_str(), db.c_str()});
     ASSERT_TRUE(write_text(dump, dump_section(nullptr, {"a"}) + "VERSION=3\n"));
     EXPECT_NE(0, load({}, dump, db)) << "a dump that ends right after `VERSION=` of a header is truncated";
   }
 }
 
 TEST(load_flags_restore_gh0312, stat_f_accepts_an_empty_gc) {
+  const env_files_guard cleanup({"issue312-f.mdbx", "issue312-f.txt", "issue312-f.out"});
   MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue312-f.mdbx", dump = "issue312-f.txt", out = "issue312-f.out";
-  const files_remover cleanup{db, dump, out};
   ASSERT_TRUE(write_text(dump, dump_section(nullptr, {"a"})));
   ASSERT_EQ(0, load({}, dump, db));
   EXPECT_EQ(0, tool_runner::run({stat_tool, "-n", "-f", db}, nullptr, out.c_str()));
