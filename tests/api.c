@@ -65,6 +65,18 @@ STATIC_ASSERT_MSG(MDBX_TST_Z_HOLLOW == (unsigned)(uint8_t)z_hollow, "cursor zone
 
 STATIC_ASSERT_MSG(MDBX_TST_NUM_METAS == NUM_METAS, "meta pages count");
 
+/* The flush-model mirrors (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1015):
+ * the MDBX_TST_FLUSH_* constants must stay in sync with the live
+ * `enum osal_flushmode` - a drift here is a build break, not a silent test skew. */
+STATIC_ASSERT_MSG(MDBX_TST_FLUSH_NONE == (unsigned)flush_none, "flush mode");
+STATIC_ASSERT_MSG(MDBX_TST_FLUSH_KICK == (unsigned)flush_kick, "flush mode");
+STATIC_ASSERT_MSG(MDBX_TST_FLUSH_DATA == (unsigned)flush_data, "flush mode");
+STATIC_ASSERT_MSG(MDBX_TST_FLUSH_SIZE == (unsigned)flush_size, "flush mode");
+STATIC_ASSERT_MSG(MDBX_TST_FLUSH_FULL == (unsigned)flush_full, "flush mode");
+STATIC_ASSERT_MSG(MDBX_TST_FLUSH_BARRIER == (unsigned)flush_barrier, "flush mode");
+STATIC_ASSERT_MSG(MDBX_TST_FLUSH_WAIT == (unsigned)flush_wait, "flush mode");
+STATIC_ASSERT_MSG(MDBX_TST_FLUSH_NOWAIT == (unsigned)flush_nowait, "flush mode");
+
 /* The pnl/rkl/txl mirrors (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 4): the element types,
  * the opaque instance handles and the by-value result mirrors must stay in sync with the live definitions - a drift
  * here is a build break, not a silent test skew. */
@@ -1086,6 +1098,54 @@ __cold unsigned mdbx_tst_config_word_bits(void) { return (unsigned)MDBX_WORDBITS
 __cold mdbx_pid_t mdbx_tst_osal_getpid(void) { return osal_getpid(); }
 
 __cold bool mdbx_tst_osal_yield(void) { return osal_yield(); }
+
+/* The thin forward of the live osal_fsync(): the flush-model contract is
+ * exercised against the linked engine code, not a copy (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1015). */
+__cold int mdbx_tst_osal_fsync(mdbx_filehandle_t fd, unsigned mode) {
+  return osal_fsync(fd, (enum osal_flushmode)mode);
+}
+
+/* The mapped-file half of the flush-model contract's seam: osal_msync() takes
+ * a mapping, so the wrapper builds one for the call - a fresh read-write
+ * mapping of the descriptor's whole file, no length changes - forwards the
+ * mode to the live osal_msync() and releases the mapping on every exit path
+ * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1015). */
+__cold int mdbx_tst_osal_msync(mdbx_filehandle_t fd, unsigned mode) {
+  osal_mmap_t map;
+  memset(&map, 0, sizeof(map));
+  map.fd = fd;
+  uint64_t bytes = 0;
+  int rc = osal_filesize(fd, &bytes);
+  if (unlikely(rc != MDBX_SUCCESS))
+    return rc;
+  if (unlikely(bytes > (uint64_t)SIZE_MAX))
+    return MDBX_EINVAL;
+  const size_t length = (size_t)bytes;
+  /* the scratch file is a local regular one, so pathname4logging is never
+   * logged (it is only used by the NFS/remote-filesystem refusals) */
+  rc = osal_mmap(MDBX_WRITEMAP, &map, length, length, 0, nullptr);
+  if (unlikely(rc != MDBX_SUCCESS))
+    return rc;
+  rc = osal_msync(&map, length, (enum osal_flushmode)mode);
+  osal_munmap(&map);
+  return rc;
+}
+
+/* The periodic full-flush seam of the flush model of https://github.com/Mithril-mine/libmdbx-devel/issues/1015: the
+ * period lives in the env's options (the future MDBX_opt_* option's place), the timestamp in the lck; the periodic test
+ * reduces the period and observes the stamps. */
+__cold int mdbx_tst_flush_full_period_set(MDBX_env *env, uint32_t seconds_16dot16) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+  env->options.flush_full_period =
+      osal_16dot16_to_monotime(seconds_16dot16 ? seconds_16dot16 : default_flush_full_period_16dot16());
+  return MDBX_SUCCESS;
+}
+
+__cold uint64_t mdbx_tst_lck_flush_full_timestamp(const MDBX_env *env) {
+  return unlikely(!env || !env->lck_mmap.lck) ? 0 : atomic_load64(&env->lck_mmap.lck->flush_full_timestamp, mo_Relaxed);
+}
 
 /* The runtime client request is accurate regardless of the build's
  * MDBX_ENABLE_MEMCHECK - unlike the engine's RUNNING_ON_VALGRIND macro,

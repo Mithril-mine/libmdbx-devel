@@ -30,6 +30,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - Added the `MDBX_opt_shrink_retry_period` option to rate-limit futile datafile-shrink attempts ([#170](https://github.com/Mithril-mine/libmdbx-devel/issues/170)).
  - Added the non-throwing `slice::try_as_pod<T>()`, empty on a size mismatch ([#144](https://github.com/Mithril-mine/libmdbx-devel/issues/144)).
  - Added the `mdbx.lto` and `mdbx.sanitize` options to the Conan recipe.
+ - Added periodic full flushes of the file metadata on durable commits and when the last process closes ([#1015](https://github.com/Mithril-mine/libmdbx-devel/issues/1015)).
 
 ### Changed:
 
@@ -85,6 +86,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed a failed begin of a nested transaction corrupting the parent's geometry with a spurious resize-undo ([#448](https://github.com/Mithril-mine/libmdbx-devel/issues/448)).
     - Fixed `mdbx_env_copy()` destroying a live database when the destination is the database's own file ([#450](https://github.com/Mithril-mine/libmdbx-devel/issues/450)).
     - Fixed `mdbx_dump -a` omitting the main table's records when named tables exist ([#385](https://github.com/Mithril-mine/libmdbx-devel/issues/385)).
+    - Fixed `MDBX_NOMETASYNC`/`MDBX_SAFE_NOSYNC` commits paying a full flush on every commit ([#1015](https://github.com/Mithril-mine/libmdbx-devel/issues/1015)).
     - Fixed a failed flush in the pre-sync and meta-sync paths leaving the environment usable ([#322](https://github.com/Mithril-mine/libmdbx-devel/issues/322)).
     - Fixed a failed range delete leaving a committable half-cut tree ([#311](https://github.com/Mithril-mine/libmdbx-devel/issues/311)).
     - Fixed `mdbx_drop()` for MAIN_DBI with named tables leaking their pages; now refused ([#311](https://github.com/Mithril-mine/libmdbx-devel/issues/311)).

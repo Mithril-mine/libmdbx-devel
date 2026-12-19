@@ -1,43 +1,57 @@
-# Инварианты libmdbx — сводный чек-лист (S1–S14, ABI, модульные риски)
+#Инварианты libmdbx — сводный чек - лист(S1–S14, ABI, модульные риски)
 
-> Сводный справочник критических инвариантов и границ подсистем libmdbx.
-> Источники: [`deep-dive.ru.md`](../ru/deep-dive/internals.md) (механизмы, §2.3/§2.4/§5.2/§6.2),
-> [`structure.md`](structure.md) (карта модулей), [`module-interfaces.md`](module-interfaces.md).
-> Используется как чек-лист при ревью, написании тестов и рефакторинге;
-> детальная матрица конфликтов подсистем — [`module-lock-matrix.md`](module-lock-matrix.md).
+> Сводный справочник критических инвариантов и границ подсистем libmdbx.> Источники
+    : [`deep - dive.ru.md`](../ ru / deep - dive / internals.md)(механизмы, §2.3 /§2.4 /§5.2 /§6.2),
+    > [`structure.md`](structure.md)(карта модулей),
+    [`module - interfaces.md`](module - interfaces.md).> Используется как чек - лист при ревью,
+    написании тестов и рефакторинге;
+> детальная матрица конфликтов подсистем — [`module - lock - matrix.md`](module - lock - matrix.md)
+            .
 
-## 1. Базовые свойства
+        ##1. Базовые свойства
 
-libmdbx — встраиваемая транзакционная key-value БД, потомок LMDB. Ключевые свойства:
+        libmdbx — встраиваемая транзакционная key
+        - value БД,
+    потомок LMDB.Ключевые свойства :
 
-- **B+tree** — сбалансированные страницы-деревья; поиск спуском корень→лист.
-- **MVCC** — страница помечена `txnid` создания; читатели видят снапшот без блокировок.
-- **CoW (copy-on-write)** — запись создаёт новую версию страницы, видимая не меняется.
-- **Memory-mapped файл** — чтение = обращение к mmap; нет буферного кэша.
-- **Без WAL** — атомарность через двухфазное обновление тройки мета-страниц.
-- **Wait-free читатели, один писатель** — чтение без блокировок, запись сериализована.
-- **Встроенный GC** — освобождённые страницы переиспользуются, когда не видны читателям (детент).
+    -**B
+        + tree ** — сбалансированные страницы - деревья;
+поиск спуском корень→лист.- **MVCC ** — страница помечена `txnid` создания;
+читатели видят снапшот без блокировок.- **CoW(copy - on - write) * * — запись создаёт новую версию страницы,
+    видимая не меняется.- **Memory - mapped файл ** — чтение = обращение к mmap;
+нет буферного кэша.- **Без WAL ** — атомарность через двухфазное обновление тройки мета - страниц.- **Wait -
+    free читатели,
+    один писатель ** — чтение без блокировок,
+    запись сериализована.- **Встроенный GC ** — освобождённые страницы переиспользуются,
+    когда не видны читателям(детент).
 
-## 2. Подсистемы и границы
+        ##2. Подсистемы и границы
 
-| ID | Подсистема | Зона ответственности | Риск при рефакторинге |
-|----|-----------|---------------------|----------------------|
-| S1 | API-поверхность (C/C++) | env/txn/dbi/cursor/value | ABI-совместимость, сигнатуры |
-| S2 | B+tree | поиск/вставка/удаление, split/merge, мультизначения | CoW-инвариант, cursor tracking |
-| S3 | CoW / жизненный цикл страниц | frozen/spilled/shadowed/modified, touch, dirty list | все, кто работает с mmap-страницами |
-| S4 | GC | GC-дерево, детент, LIFO/FIFO, bigfoot, rkl, rp_augment_limit, gc_time_limit | минная зона: RLT, детент, писатель |
-| S5 | Meta-тройка / геометрия | двухфазное обновление, 216 состояний, геометрия | критично: crash recovery |
-| S6 | Транзакции / MVCC | снапшот, RLT, commit pipeline (7 шагов), nested, park/unpark | взаимодействие GC/meta/cursor |
-| S7 | Большие значения / overflow | overflow-страницы, контигуальность, churn, bigfoot | S4 + S2 |
-| S8 | Долговечность / синхронизация | DURABLE/NOMETASYNC/SAFE_NOSYNC/UTTERLY_NOSYNC/WRITEMAP | crash recovery, perf |
-| S9 | Параллелизм / координация | RLT, HSR, файл блокировок, TLS, fork, парковка/вытеснение | межпроцессные примитивы |
-| S10 | Рост и переполнение | непереиспользуемые страницы, MAP_FULL, auto-compaction | S4/S5/S8 |
-| S11 | Курсоры / трекинг | signature-based repoint, lazy repositioning, shadow/couple, dangling | CoW-зависимость |
-| S12 | Сервисные механизмы | backup, chk, defrag, статистика | читающие пути, online |
-| S13 | Get-cached (ленивый кэш) | 7 статусов: HIT/CONFIRMED/REFRESHED/DIRTY/BEHIND/UNABLE/RACE | ABA, race |
-| S14 | WAF / оптимизация записи | path-to-root, батчинг, merge/rebalance, prefer_waf_insteadof_balance | баланс vs WAF |
+        | ID | Подсистема | Зона ответственности | Риск при рефакторинге | | -- --| -- -- -- -- -- -|
+        -- -- -- -- -- -- -- -- -- -- -| -- -- -- -- -- -- -- -- -- -- --| | S1
+        | API - поверхность(C / C++) | env / txn / dbi / cursor / value | ABI - совместимость,
+    сигнатуры | | S2 | B + tree | поиск / вставка / удаление, split / merge, мультизначения | CoW - инвариант,
+    cursor tracking | | S3 | CoW / жизненный цикл страниц | frozen / spilled / shadowed / modified, touch,
+    dirty list | все, кто работает с mmap - страницами | | S4 | GC | GC - дерево, детент, LIFO / FIFO, bigfoot, rkl,
+    rp_augment_limit, gc_time_limit | минная зона : RLT, детент,
+    писатель | | S5 | Meta - тройка / геометрия | двухфазное обновление, 216 состояний,
+    геометрия | критично : crash recovery | | S6 | Транзакции / MVCC | снапшот, RLT, commit pipeline(7 шагов), nested,
+    park / unpark | взаимодействие GC / meta / cursor | | S7 | Большие значения / overflow | overflow - страницы,
+    контигуальность, churn,
+    bigfoot | S4 + S2 | | S8 | Долговечность / синхронизация
+        | DURABLE / NOMETASYNC / SAFE_NOSYNC / UTTERLY_NOSYNC / WRITEMAP | crash recovery,
+    perf | | S9 | Параллелизм / координация | RLT, HSR, файл блокировок, TLS, fork,
+    парковка / вытеснение | межпроцессные примитивы | | S10 | Рост и переполнение | непереиспользуемые страницы,
+    MAP_FULL,
+    auto - compaction | S4 / S5 / S8 | | S11 | Курсоры / трекинг | signature - based repoint, lazy repositioning,
+    shadow / couple, dangling | CoW - зависимость | | S12 | Сервисные механизмы | backup, chk, defrag,
+    статистика | читающие пути,
+    online | | S13 | Get - cached(ленивый кэш) |
+        7 статусов : HIT / CONFIRMED / REFRESHED / DIRTY / BEHIND / UNABLE / RACE | ABA,
+    race | | S14 | WAF / оптимизация записи | path - to - root, батчинг, merge / rebalance,
+    prefer_waf_insteadof_balance | баланс vs WAF |
 
-Полная карта подсистем с ключевыми модулями `src/*` и уровнями риска —
+        Полная карта подсистем с ключевыми модулями `src/*` и уровнями риска —
 [`subsystem-map.md`](subsystem-map.md). Полная карта с терминами —
 `deep-dive.ru.md` (разделы).
 
@@ -272,6 +286,7 @@ S2/S3/S4/S6/S7/S11/S14 (B+tree↔CoW↔GC↔Txn↔Cursor↔Overflow↔WAF) —
 | L6 | Протокол `meta_update_begin/end`: `txnid_b←0` → `txnid_a←txnid` → `txnid_b←txnid`; bootid пишется до release-store `txnid_b`. Носитель — общие L6-записи `meta_update_begin_stores`/`meta_update_end_stores` в `src/meta.h`, используемые обеими ногами: основной mapping (WRITEMAP, `meta_update_begin/-end`) и read-write alias (`meta_alias_update_begin/-end`, лемма `meta-rw-alias`); читатель семплирует пару через `meta_snap()` (`src/meta.c`, двойное чтение + acq/rel), пара к release-store'ам обеих ног |
 | meta-validate-branches | Все 14 reject/skip-ветвей `meta_validate()` полны; цепочка коррекций геометрии сохраняет `lower ≤ upper`, `fua ≤ now ≤ upper`; эквивалентности height/root/leaf/branch (issue [#454](https://github.com/Mithril-mine/libmdbx-devel/issues/454)) полны |
 | sync-locked-exit-map | Каждый отказ `dxb_sync_locked()` ставит ENV_FATAL_ERROR **кроме** игнорируемого discard-scan madvise EINVAL (`dxb.c` `@anchor:dxb-sync-locked-madvise-einval-ignore`, задокументированное исключение); обновление `wr.troika` цепочки пишущих txn тем же вызовом — [module-interfaces.md](module-interfaces.md), `@anchor:sync-tap-writer-chain` |
+| datafile-flush-model | Модель слива `enum osal_flushmode` (`src/osal/osal.h`): барьер и durability — самостоятельные операции. Шаг 1 коммита `dxb_sync_locked()` (`src/dxb.c`) запрашивает `flush_barrier` [| `flush_size` при росте файла] — защиту от переупорядочивания после записи данных и до обновления меты; durability данных (`flush_data`) приходит на шаге 2 после меты, причём раз в период (42 с, по умолчанию; метка последнего полного слива — `flush_full_timestamp` в `lck_t`, проставляется при инициализации региона и lck-less заглушки в `src/lck.c`) шаг 2 платит полный слив `flush_full`; в `MDBX_NOMETASYNC` durability данных переезжает на шаг 1 (`barrier\|data[\|size]`), шаг 2 не платит ничего — один flush очереди устройства на коммит; в `MDBX_SAFE_NOSYNC`/`MDBX_UTTERLY_NOSYNC` шаг 1 — `kick\|nowait`, шаг 2 без запроса; presync `env_sync()` (`src/env.c`) — `kick\|wait`; мета-пути `meta_sync()`/`meta_wipe_steady()`/`meta_override()` (`src/meta.c`) — `flush_data`; выталкивания при spill/росте (`src/spill.c`, `src/dxb-resize.c`) — `flush_kick`; инициализация lck (`src/lck.c`) — `flush_size`; copy-путь (`src/api-copy.c`) — `flush_size`, затем `flush_full`; при закрытии последним процессом (`lck_destroy()` в `src/lck-posix.c`/`src/lck-windows.c`, ветка got exclusive, не RDONLY и не in-core) — best-effort `flush_full` (Windows без lck-файла и одновременное закрытие двух процессов могут пройти без слива; после успешного слива lck усекается и при не-нулевом `unsynced_pages`). Модификаторы: `flush_wait`\|`flush_nowait` вместе — EINVAL, `flush_nowait` при не-kick — ENOSYS (`osal_flushmode_waitcheck()`); ожидание — завершение операции, а не синхронизация с носителем (durability дают только data/size/full); kick при runtime-отсутствии sync_file_range (seccomp, старое ядро) проглатывается через `ignore_enosys_and_einval()` с логом; ошибка `flush_data`/`flush_full` от носителя/I/O (не ENOSYS/EINVAL-класс отсутствия примитива) приравнивается к ошибке записи — ENV_FATAL_ERROR, коммит/операция завершается ошибкой (close-flush в `lck_destroy()` — исключение: окружение закрывается, остаётся ERROR-лог); счётчики pgops учитывают durability-работу и `flush_wait`, но не kick/none без ожидания. Наблюдение запросов — общий probe-сайт `flush_mode` в `dxb_msync()`/`dxb_fsync()`; Windows-отображения — `@anchor:windows-msync-fsync-granularity`; юниты — `ntflush-granularity-gh0847` и `osal-flushmode-gh1015` (контракт, шаги, периодический full). Issue [#1015](https://github.com/Mithril-mine/libmdbx-devel/issues/1015) |
 | shrink-two-phase | `dxb_shrink_bottom ≥ largest ≥ fua` — shrink никогда не режет живые данные; нулевой сентинелл коллизионно-свободен |
 | fetch-head-protocol | Цикл coherency [#269](https://github.com/Mithril-mine/libmdbx/issues/269): validate-after-read корректен; bailout 100 мс (6553 × 16.16) |
 | troika-tie-rule | Полный tie тройки ⇒ старший индекс; tie-состояния = clashed (недостижимы при `meta_eq_mask == 0`) |

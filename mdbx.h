@@ -1438,6 +1438,12 @@ typedef enum MDBX_env_flags {
    *    be written to disk, while the itself B-tree not yet. In that case, the
    *    database will be corrupted!
    *
+   * Note that when a process closes the environment and turns out to be the
+   * last one, its datafile is flushed fully regardless of the sync mode (the
+   * read-only and in-core cases excluded), so nothing accumulated stays
+   * pending. This is a best-effort: on Windows without a lock file, and when
+   * two processes close simultaneously, the close may go without the flush.
+   *
    * \see MDBX_SYNC_DURABLE \see MDBX_NOMETASYNC \see MDBX_SAFE_NOSYNC
    * \see MDBX_UTTERLY_NOSYNC
    *
@@ -1448,6 +1454,10 @@ typedef enum MDBX_env_flags {
    * Metadata is written and flushed to disk after a data is written and
    * flushed, which guarantees the integrity of the database in the event
    * of a crash at any time.
+   *
+   * In addition, once in 42 seconds a durable commit pays the full flush of
+   * the file's metadata and device queues, not only the per-commit data
+   * durability.
    *
    * \attention Please do not use other modes until you have studied all the
    * details and are sure. Otherwise, you may lose your users' data, as happens
@@ -1463,13 +1473,14 @@ typedef enum MDBX_env_flags {
    * of write performance.
    *
    * \note On Windows this mode switches the commit from write-through to
-   * write-and-flush: the data goes through the usual buffered file descriptor
-   * and one flush is made per commit, with or without \ref MDBX_WRITEMAP.
-   * While the file size is unchanged that flush skips the file's metadata
-   * writeback (the granular flush of NtFlushBuffersFileEx(), falling back to
-   * the full FlushFileBuffers() where the system does not serve it), so a
-   * small commit is no longer several times slower than with
-   * \ref MDBX_SYNC_DURABLE, which flushes on most commits not at all.
+   * write-and-flush: the data goes through the usual buffered file descriptor,
+   * and the commit's single flush of the device queue is served before the
+   * meta-page update, with or without \ref MDBX_WRITEMAP. While the file size
+   * is unchanged that flush skips the file's metadata writeback (the granular
+   * flush of NtFlushBuffersFileEx(), falling back to the full
+   * FlushFileBuffers() where the system does not serve it), so a small commit
+   * is no longer several times slower than with \ref MDBX_SYNC_DURABLE, which
+   * flushes on most commits not at all.
    *
    * This trade-off maintains database integrity, but a system crash may
    * undo the last committed transaction. I.e. it preserves the ACI

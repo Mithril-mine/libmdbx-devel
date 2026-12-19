@@ -122,7 +122,7 @@ retry:;
           if (unlikely(err != MDBX_SUCCESS))
             return err;
 #endif
-          err = dxb_msync(env, head.ptr_c->geometry.first_unallocated, MDBX_SYNC_DATA);
+          err = dxb_msync(env, head.ptr_c->geometry.first_unallocated, flush_kick | flush_wait);
 #if IS_WINDOWS
           imports.srwl_ReleaseShared(&env->remap_lock);
 #else
@@ -131,7 +131,7 @@ retry:;
             err = unlock_err;
 #endif
         } else
-          err = dxb_fsync(env, MDBX_SYNC_DATA);
+          err = dxb_fsync(env, flush_kick | flush_wait);
 
         MPROBE_FAULT(presync_data_flush_err, err);
         if (unlikely(err != MDBX_SUCCESS)) {
@@ -271,10 +271,15 @@ __cold int env_open(MDBX_env *env, mdbx_mode_t mode) {
    *      Убрать такой сброс полностью нельзя, пока мета остаётся отложенной:
    *      CoW-инвариант требует, чтобы мета предыдущей транзакции была
    *      закреплена на носителе до переиспользования освобождённых ею
-   *      страниц. Но гранулярный сброс osal_fsync()
-   *      (`@anchor:windows-msync-fsync-granularity`) снимает его основную
-   *      боль: при неизменившемся размере файла сброс коммита не платит запись
-   *      метаданных файла, т.е. для мелких транзакций больше не платит полный
+   *      страниц. Модель слива `enum osal_flushmode`
+   *      (https://github.com/Mithril-mine/libmdbx-devel/issues/1015) переносит
+   *      акцент durability в NOMETASYNC на шаг «до меты»: шаг 1 коммита
+   *      запрашивает барьер и durability данных (flush_barrier | flush_data),
+   *      т.е. один flush очереди устройства на коммит, а шаг «после меты» не
+   *      платит вовсе. Гранулярный сброс osal_fsync()
+   *      (`@anchor:windows-msync-fsync-granularity`) снимает оставшуюся боль:
+   *      при неизменившемся размере файла сброс коммита не платит запись
+   *      метаданных файла, т.е. для мелких транзакций не платит полный
    *      FlushFileBuffers() (там, где система не обслуживает гранулярный сброс
    *      - Windows 7 и более ранние, Wine, ReFS и прочие не-NTFS - срабатывает откат
    *      к тому же полному FlushFileBuffers()), см.

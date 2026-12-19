@@ -518,15 +518,72 @@ MDBX_INTERNAL int osal_thread_create(osal_thread_t *thread, THREAD_RESULT(THREAD
                                      void *arg);
 MDBX_INTERNAL int osal_thread_join(osal_thread_t thread);
 
-enum osal_syncmode_bits {
-  MDBX_SYNC_NONE = 0,
-  MDBX_SYNC_KICK = 1,
-  MDBX_SYNC_DATA = 2,
-  MDBX_SYNC_SIZE = 4,
-  MDBX_SYNC_IODQ = 8
+/* Модель слива (flush) файла: барьер и durability — самостоятельные операции,
+ * их биты комбинируются. Идеология: барьер ставится после записи данных и
+ * перед обновлением меты (последующие записи не выполняются раньше
+ * предыдущих); в durable-режиме после меты запрашивается durability; в
+ * NOMETASYNC акцент durability переезжает на шаг «до меты», с одним flush
+ * очереди устройства на коммит.
+ *
+ *   flush_none   — ничего не запрашивается (явное значение в контракте);
+ *                  для osal_fsync() — успех без действия, для osal_msync()
+ *                  на JOLT-платформах — только «встряхивание» отображения
+ *                  (msync(MS_ASYNC)/FlushViewOfFile), и то лишь без
+ *                  flush_wait;
+ *   flush_kick   — начать выталкивание данных, не трогая очередь устройства
+ *                  (в osal_msync() без flush_wait обслуживается так же,
+ *                  как flush_none);
+ *   flush_barrier — защита от переупорядочивания, применим без flush_data;
+ *   flush_data   — durability данных (включает flush очереди устройства),
+ *                  без мета-информации файла;
+ *   flush_size   — durability данных и размера файла;
+ *   flush_full   — durability данных и всей мета-информации файла;
+ *   flush_wait / flush_nowait — модификатор ожидания, строго один из них:
+ *                  не указан — реализация выбирает (pending не возвращается,
+ *                  успех = отказ больше невозможен); flush_nowait там, где
+ *                  операция только блокирующая, даёт MDBX_ENOSYS; вместе
+ *                  flush_wait и flush_nowait дают MDBX_EINVAL. Запрос с
+ *                  flush_wait ждёт завершения операции: в osal_msync() он
+ *                  обслуживается как durability-запрос (msync(MS_SYNC) +
+ *                  osal_fsync()). Само ожидание — не синхронизация с
+ *                  носителем: durability дают только flush_data,
+ *                  flush_size и flush_full.
+ *
+ * Отображения на примитивы платформ и таблица мест запроса — в комментариях
+ * osal_fsync()/osal_msync() (файлы osal-file.c/osal-mmap.c каждой платформы). */
+enum osal_flushmode {
+  flush_none = 0,
+  flush_kick = 1,
+  flush_data = 2,
+  flush_size = 4,
+  flush_full = 8,
+  flush_barrier = 16,
+  flush_wait = 32,
+  flush_nowait = 64
 };
 
-MDBX_INTERNAL int osal_fsync(mdbx_filehandle_t fd, const enum osal_syncmode_bits mode_bits);
+/* Контроль модификаторов ожидания, общий для osal_fsync() и osal_msync():
+ * flush_wait и flush_nowait вместе — MDBX_EINVAL; flush_nowait при не-kick
+ * операции — MDBX_ENOSYS (движок так не подаёт). */
+MDBX_MAYBE_UNUSED static inline int osal_flushmode_waitcheck(const enum osal_flushmode mode) {
+  const unsigned wait_mode = (unsigned)mode & (flush_wait | flush_nowait);
+  if (unlikely(wait_mode == (flush_wait | flush_nowait)))
+    return MDBX_EINVAL;
+  if (unlikely(wait_mode == flush_nowait) && ((unsigned)mode & flush_kick) == 0)
+    return MDBX_ENOSYS;
+  return MDBX_SUCCESS;
+}
+
+/* Запрос-«встряхивание» отображения: kick или flush_none строго без ожидания
+ * — в osal_msync() он обслуживается одним лишь выталкиванием отображения
+ * (msync(MS_ASYNC)/FlushViewOfFile), без osal_fsync(). */
+MDBX_MAYBE_UNUSED static inline bool osal_flushmode_is_jolt_only(const enum osal_flushmode mode) {
+  return !((unsigned)mode & flush_wait) &&
+         (((unsigned)mode & (flush_kick | flush_barrier | flush_data | flush_size | flush_full)) == flush_kick ||
+          mode == flush_none);
+}
+
+MDBX_INTERNAL int osal_fsync(mdbx_filehandle_t fd, const enum osal_flushmode mode);
 MDBX_INTERNAL int osal_fsetsize(mdbx_filehandle_t fd, const uint64_t length);
 MDBX_INTERNAL int osal_fseek(mdbx_filehandle_t fd, uint64_t pos);
 MDBX_INTERNAL int osal_fseek_shut(mdbx_filehandle_t fd, uint64_t *safe_parking_lot_offset);
@@ -642,7 +699,7 @@ MDBX_INTERNAL int osal_suspend_threads_before_remap(MDBX_env *env, mdbx_handle_a
 MDBX_INTERNAL int osal_resume_threads_after_remap(mdbx_handle_array_t *array);
 MDBX_INTERNAL int osal_waitstatus2errcode(DWORD result);
 #endif /* Windows */
-MDBX_INTERNAL int osal_msync(const osal_mmap_t *map, size_t length, enum osal_syncmode_bits mode_bits);
+MDBX_INTERNAL int osal_msync(const osal_mmap_t *map, size_t length, enum osal_flushmode mode);
 MDBX_INTERNAL int osal_check_fs_rdonly(mdbx_filehandle_t handle, const pathchar_t *pathname, int err);
 MDBX_INTERNAL int osal_check_fs_incore(mdbx_filehandle_t handle);
 MDBX_INTERNAL int osal_check_fs_local(mdbx_filehandle_t handle, int flags);

@@ -74,16 +74,29 @@ static inline bool section_write_needed(const int flags) {
   return (flags & MDBX_WRITEMAP) || (MDBX_META_RW_ALIAS && (flags & (MDBX_RDONLY | MDBX_WRITEMAP)) == 0);
 }
 
-int osal_msync(const osal_mmap_t *map, size_t length, enum osal_syncmode_bits mode_bits) {
-  if (!MDBX_MMAP_NEEDS_JOLT && mode_bits == MDBX_SYNC_NONE)
+/* The mapped-file twin of osal_fsync() over the `enum osal_flushmode` model:
+ * kick/none strictly without the wait start the view's writeback only
+ * (FlushViewOfFile, while MDBX_MMAP_NEEDS_JOLT asks the explicit jolt); a
+ * request with flush_wait (kick|wait included) and any durability/bARRIER
+ * request (barrier/data/size/full) add the osal_fsync() with the same mode.
+ * The flush granularity and the FlushFileBuffers() fallback live in the
+ * osal_fsync() (`@anchor:windows-msync-fsync-granularity`), shared with the
+ * explicit-write path instead of a second copy of the same logic. */
+int osal_msync(const osal_mmap_t *map, size_t length, enum osal_flushmode mode) {
+
+  int rc = osal_flushmode_waitcheck(mode);
+  if (unlikely(rc != MDBX_SUCCESS))
+    return rc;
+
+  const bool kick_or_none = osal_flushmode_is_jolt_only(mode);
+  if (!MDBX_MMAP_NEEDS_JOLT && kick_or_none)
     return MDBX_SUCCESS;
 
   if (!FlushViewOfFile(map->base, length))
     return (int)GetLastError();
-  /* The flush granularity and the FlushFileBuffers() fallback live in the
-   * osal_fsync() (`@anchor:windows-msync-fsync-granularity`), shared with
-   * the explicit-write path instead of a second copy of the same logic. */
-  return osal_fsync(map->fd, mode_bits);
+  if (kick_or_none)
+    return MDBX_SUCCESS;
+  return osal_fsync(map->fd, mode);
 }
 
 int osal_mmap(const int flags, osal_mmap_t *map, size_t size, const size_t limit, const unsigned options,

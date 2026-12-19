@@ -83,6 +83,17 @@
   end-of-data park (the state `E` of `docs/engineering/cursor-mechanics.md`):
   the `cursor_probe` namespace with the MDBX_val/string bridges, a checked
   put, the local-env opener and the park's premises helper.
+- [`tests/support/flush-scene.h++`](support/flush-scene.h++) — the shared
+  helpers of the flush-scenario issue units (`flush_scene` namespace): the
+  one-shot open of the unnamed table, the put-commit, the small two-leg
+  scenario geometry and the probe-bus readers (the site's fire count and the
+  last collected value).
+- [`tests/support/scratch-file.h++`](support/scratch-file.h++) — the
+  scratch-file bundle for the units that drive the OSAL file primitives on a
+  plain file (`scratch_file` namespace): the cross-platform
+  open/bad/close/fill trio and the RAII owner of the handle (the file must be
+  closed on every exit path before the unit's `env_files_guard` teardown
+  deletes it).
 - [`tests/test-timeouts.cmake`](test-timeouts.cmake) — the per-test CTest
   `TIMEOUT` registry (see the "Test timeouts" section below).
 - `tests/ut/tools/cleanup-tool.c++` — the `t_cleanup-tool` binary:

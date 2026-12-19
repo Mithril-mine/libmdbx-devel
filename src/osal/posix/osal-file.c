@@ -317,43 +317,90 @@ int osal_dxb_write_stubv(const MDBX_env *env, struct iovec *iov, size_t sgvcnt, 
   return osal_pwritev(env->lazy_fd, iov, sgvcnt, offset);
 }
 
-int osal_fsync(mdbx_filehandle_t fd, enum osal_syncmode_bits mode_bits) {
+/* Слив по модели `enum osal_flushmode` (комментарий в src/osal/osal.h), на
+ * примитивах POSIX:
+ *   - barrier                  => fdatasync() (fsync() без _POSIX_SYNCHRONIZED_IO);
+ *   - data (+/- barrier)       => fdatasync();
+ *   - size (+/- barrier)       => fdatasync(), если ядро Linux >= 3.6 и
+ *                                 _POSIX_SYNCHRONIZED_IO > 0, иначе fsync();
+ *   - full (+/- barrier)       => fsync();
+ *   - kick                     => sync_file_range(WRITE), no-op без него;
+ *   - kick | wait              => sync_file_range(WRITE | WAIT_AFTER).
+ *
+ * С 3.6 ядро Linux fdatasync() сбрасывает и size-метаданные файла, поэтому
+ * запрос flush_size обслуживается fdatasync() именно с этой проверкой.
+ * Сам подход всегда безопасен и без заметной потери производительности,
+ * даже на ядре с багом fdatasync() — см.
+ * http://www.spinics.net/lists/linux-ext4/msg33714.html
+ *
+ * macOS под MDBX_APPLE_SPEED_INSTEADOF_DURABILITY == MDBX_OSX_WANNA_DURABILITY:
+ * запросы durability (data/size/full) дополнительно выполняют
+ * fcntl(F_FULLFSYNC), без которого fdatasync()/fsync() не гарантируют
+ * durability на APFS. */
+int osal_fsync(mdbx_filehandle_t fd, enum osal_flushmode mode) {
+
+  int rc = osal_flushmode_waitcheck(mode);
+  if (unlikely(rc != MDBX_SUCCESS))
+    return rc;
+
+/* glibc и musl объявляют sync_file_range() с _GNU_SOURCE, bionic — нет даже
+ * с ней (см. гейт __ANDROID_API__ в osal-misc.c), поэтому там kick — no-op. */
+#if (defined(__linux__) || defined(__gnu_linux__)) && defined(_GNU_SOURCE) && !defined(__ANDROID_API__) &&             \
+    !defined(__BIONIC__)
+  if (mode & flush_kick) {
+    unsigned sfr_flags = SYNC_FILE_RANGE_WRITE;
+    if (mode & flush_wait)
+      sfr_flags |= SYNC_FILE_RANGE_WAIT_AFTER;
+    while (1) {
+      if (likely(sync_file_range(fd, 0, 0, sfr_flags) == 0))
+        break;
+      rc = errno;
+      if (rc == EINTR)
+        continue /* kick идемпотентен, перезапуск */;
+      if (ignore_enosys_and_einval(rc) == MDBX_RESULT_TRUE)
+        /* нет sync_file_range() в ядре или у libc (seccomp, старое ядро):
+         * kick — подсказка, а не обязательство, его отказ не должен ронять
+         * коммит и ставить ENV_FATAL_ERROR */
+        break;
+      LOG_IFERR(rc);
+      return rc;
+    }
+    rc = MDBX_SUCCESS;
+  }
+#endif /* Linux && _GNU_SOURCE && !bionic */
+
+  if (mode & (flush_barrier | flush_data | flush_size | flush_full)) {
+    while (1) {
+#if defined(_POSIX_SYNCHRONIZED_IO) && _POSIX_SYNCHRONIZED_IO > 0
+      /* fdatasync() обеспечивает durability данных (барьер и/или flush_data);
+       * для flush_size — начиная с ядра Linux 3.6; flush_full (вся
+       * мета-информация файла) обслуживается только fsync(). */
+      if (!(mode & flush_full) && (!(mode & flush_size) || globals.linux_kernel_version >= 0x03060000)) {
+        if (likely(fdatasync(fd) == 0))
+          break;
+      } else
+#endif /* _POSIX_SYNCHRONIZED_IO > 0 */
+      {
+        if (likely(fsync(fd) == 0))
+          break;
+      }
+
+      rc = errno;
+      if (rc != EINTR)
+        return rc;
+    }
+    rc = MDBX_SUCCESS;
+  }
 
 #if defined(__APPLE__) && MDBX_APPLE_SPEED_INSTEADOF_DURABILITY == MDBX_OSX_WANNA_DURABILITY
-  if (mode_bits & MDBX_SYNC_IODQ)
-    return likely(fcntl(fd, F_FULLFSYNC) != -1) ? MDBX_SUCCESS : errno;
+  /* запросы durability дополнительно обслуживаются F_FULLFSYNC (см. выше) */
+  if (mode & (flush_data | flush_size | flush_full)) {
+    if (unlikely(fcntl(fd, F_FULLFSYNC) == -1))
+      return errno;
+  }
 #endif /* MacOS */
 
-  /* LY: This approach is always safe and without appreciable performance
-   * degradation, even on a kernel with fdatasync's bug.
-   *
-   * For more info about of a corresponding fdatasync() bug
-   * see http://www.spinics.net/lists/linux-ext4/msg33714.html */
-  while (1) {
-    switch (mode_bits & (MDBX_SYNC_DATA | MDBX_SYNC_SIZE)) {
-    case MDBX_SYNC_NONE:
-    case MDBX_SYNC_KICK:
-      return MDBX_SUCCESS /* nothing to do */;
-#if defined(_POSIX_SYNCHRONIZED_IO) && _POSIX_SYNCHRONIZED_IO > 0
-    case MDBX_SYNC_DATA:
-      if (likely(fdatasync(fd) == 0))
-        return MDBX_SUCCESS;
-      break /* error */;
-#if defined(__linux__) || defined(__gnu_linux__)
-    case MDBX_SYNC_SIZE:
-      ASSERT(globals.linux_kernel_version >= 0x03060000);
-      return MDBX_SUCCESS;
-#endif /* Linux */
-#endif /* _POSIX_SYNCHRONIZED_IO > 0 */
-    default:
-      if (likely(fsync(fd) == 0))
-        return MDBX_SUCCESS;
-    }
-
-    int rc = errno;
-    if (rc != EINTR)
-      return rc;
-  }
+  return rc;
 }
 
 int osal_filesize(mdbx_filehandle_t fd, uint64_t *length) {

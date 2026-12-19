@@ -33,7 +33,7 @@ namespace {
 // every SAFE_NOSYNC/NOMETASYNC WRITEMAP commit flushed the whole allocated
 // mapping: dxb_sync_locked() step-1 selected the msync path on MDBX_WRITEMAP
 // alone, ignoring MDBX_AVOID_MSYNC, and osal_msync() did not short-circuit the
-// MDBX_SYNC_NONE case because MDBX_MMAP_NEEDS_JOLT is 1 on Windows. The
+// no-action case because MDBX_MMAP_NEEDS_JOLT is 1 on Windows. The
 // expensive whole-mapping FlushViewOfFile is exactly the cost that no-sync
 // modes exist to avoid, and MDBX_AVOID_MSYNC=1 is the Windows design that
 // persists dirty pages by explicit writes instead.
