@@ -1081,6 +1081,8 @@ __cold int mdbx_tst_probe_ipc_active(void) {
 
 __cold int mdbx_tst_config_debug(void) { return MDBX_DEBUG; }
 
+__cold int mdbx_tst_config_checking(void) { return MDBX_CHECKING; }
+
 __cold unsigned mdbx_tst_config_word_bits(void) { return (unsigned)MDBX_WORDBITS; }
 
 __cold mdbx_pid_t mdbx_tst_osal_getpid(void) { return osal_getpid(); }

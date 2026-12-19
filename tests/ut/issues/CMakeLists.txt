@@ -28,9 +28,17 @@ add_gtest_merged(t_issues-txn SOURCES
         "issue_gh0630.c++"
         "issue_gh0696.c++"
         "issue_gh0987.c++"
-        "issue_gh0995.c++")
+        "issue_gh0995.c++"
+        "issue_gh1003.c++")
 add_gtest_unit(t_issues-txn nested-spill-abort-gh0010 SUITE nested_spill_abort_gh0010 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn txn-lifecycle-stress-gh0011 SUITE txn_lifecycle_stress_gh0011 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn dbi-handle-lifetime-gh1003 SUITE dbi_handle_lifetime_gh1003 LABELS "ut;ut.issues")
+# The alloc-fault leg of issue https://github.com/Mithril-mine/libmdbx-devel/issues/1003
+# (recreate_open_enomem_keeps_slot_doomed) drives the probe-bus alloc-fault injection
+# through the testing API seam and self-skips at runtime where the bus is not built in
+# or not activated (tests/AGENTS.md, "Coverage honesty"); the environment below activates
+# the registry in the probes builds, it is inert elsewhere.
+set_property(TEST dbi-handle-lifetime-gh1003 APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
 # t_issues-cursor-tree: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-cursor-tree SOURCES
         "issue_gh0017.c++"

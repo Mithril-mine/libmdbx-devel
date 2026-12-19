@@ -42,7 +42,7 @@ internals.h ◄── каждый модуль src/*.c
 | env.c | `env_open/info/sync/close`, `env_owned_wrtxn`, `env_page_auxbuffer`, `env_setup_pagesize`, `env_is_page_incore`, `env_clear_incore_cache` |
 | env_options (api-opts.c/global) | `env_options_init`, `env_options_adjust_defaults`, `env_options_adjust_dp_limit`, `lck_options_init_defaults`, `default_dp_limit` |
 | tree-*.c | `tree_deepen_edge`, `tree_deepen_lowest`, `tree_diff_level`, `tree_search`, `tree_cutoff_twig`, `tree_cutoff_range`, `tree_drop`, `tree_rebalance`, `tree_propagate_key`, `recalculate_merge_thresholds`, `recalculate_subpage_thresholds` |
-| table.c | `tbl_fetch`, `tbl_create`, `tbl_setup`, `tbl_refresh`, `tbl_purge`, `tbl_stat_summary`, `tbl_root_txnid` |
+| table.c | `tbl_fetch`, `tbl_create`, `tbl_rebind`, `tbl_setup`, `tbl_refresh`, `tbl_purge`, `tbl_stat_summary`, `tbl_root_txnid` |
 | (диагностика страниц) | `bad_page`, `poor_page` — используются всеми модулями для повреждённых страниц; точный владелец определения уточняется по коду (искать `bad_page(` в src/) |
 
 ### 2.2 Экспорт из модульных заголовков (выборка ключевого)
