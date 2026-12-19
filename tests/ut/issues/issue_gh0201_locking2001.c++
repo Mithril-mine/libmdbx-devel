@@ -16,6 +16,7 @@
 
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
 #include "../../support/fd-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -64,11 +65,15 @@ namespace {
 
 const char *const kTestPath = "locking2001_recovery_gh0201.mdbx";
 
-static void cleanup(const char *path) {
-  std::string lck = std::string(path) + MDBX_LOCK_SUFFIX;
-  std::remove(path);
-  std::remove(lck.c_str());
-}
+// The database files are owned by env_files_guard (tests/AGENTS.md,
+// "Test hygiene & cleanup", `@anchor:tests-agents-md-hygiene`), not by a
+// hand-rolled remover: it reports deletion failures (ADD_FAILURE in the
+// destructor), removes directory environments and the wide-suffix lck
+// companions on unicode Windows builds. Neither an RAII guard nor any other
+// in-process cleanup covers a kill by the CTest timeout, whose leftovers went
+// red on hygiene-scan (issue
+// https://github.com/Mithril-mine/libmdbx-devel/issues/983) - the guard's
+// constructor keeps the next run clean in that case.
 
 static MDBX_env *open_env(const char *path) {
   MDBX_env *env = nullptr;
@@ -255,8 +260,8 @@ static owner_probe probe_opaque_owner(const void *bytes, const size_t size, cons
 } // namespace
 
 TEST(locking2001_recovery_gh0201, B1_wrt_serializes_writers) {
+  const env_files_guard guard({kTestPath});
   MDBX_TST_TIMEOUT_SKIP();
-  cleanup(kTestPath);
 
   int held_fd[2], release_fd[2];
   ASSERT_EQ(0, pipe(held_fd));
@@ -298,12 +303,11 @@ TEST(locking2001_recovery_gh0201, B1_wrt_serializes_writers) {
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
   EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_abort(txn));
   mdbx_env_close(env);
-  cleanup(kTestPath);
 }
 
 TEST(locking2001_recovery_gh0201, B2_rdt_does_not_block_readers) {
+  const env_files_guard guard({kTestPath});
   MDBX_TST_TIMEOUT_SKIP();
-  cleanup(kTestPath);
 
   int held_fd[2], release_fd[2];
   ASSERT_EQ(0, pipe(held_fd));
@@ -351,12 +355,11 @@ TEST(locking2001_recovery_gh0201, B2_rdt_does_not_block_readers) {
   ASSERT_EQ(pid, waitpid(pid, &status, 0));
   ASSERT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << "child must exit cleanly";
   mdbx_env_close(env);
-  cleanup(kTestPath);
 }
 
 TEST(locking2001_recovery_gh0201, B3_process_swarm) {
+  const env_files_guard guard({kTestPath});
   MDBX_TST_TIMEOUT_SKIP();
-  cleanup(kTestPath);
   MDBX_env *env = open_env(kTestPath);
   ASSERT_NE(nullptr, env);
   const MDBX_dbi dbi = open_main_dbi(env);
@@ -378,7 +381,6 @@ TEST(locking2001_recovery_gh0201, B3_process_swarm) {
     ASSERT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0)
         << "swarm child #" << i << " must exit cleanly, got status " << status;
   }
-  cleanup(kTestPath);
 }
 
 /* Обна-механика для C1: ребёнок держит WR-txn (или регистрацию читателя),
@@ -489,27 +491,25 @@ static int kill_owner_and_trylock(const char *path, const bool writer) {
 }
 
 TEST(locking2001_recovery_gh0201, C1_kill_owner_wrt_recovered) {
+  const env_files_guard guard({kTestPath});
   MDBX_TST_TIMEOUT_SKIP();
   if (!owner_death_recovery_supported()) {
     GTEST_SKIP() << "SKIPPED: the kill-owner recovery is POSIX2008-specific and unavailable on this scheme/platform";
     return;
   }
-  cleanup(kTestPath);
   const int rc = kill_owner_and_trylock(kTestPath, /* writer */ true);
   EXPECT_EQ(MDBX_SUCCESS, rc) << "a killed writer must not leave the DB permanently write-locked; got " << rc;
-  cleanup(kTestPath);
 }
 
 TEST(locking2001_recovery_gh0201, C1_kill_owner_rdt_recovered) {
+  const env_files_guard guard({kTestPath});
   MDBX_TST_TIMEOUT_SKIP();
   if (!owner_death_recovery_supported()) {
     GTEST_SKIP() << "SKIPPED: the kill-owner recovery is POSIX2008-specific and unavailable on this scheme/platform";
     return;
   }
-  cleanup(kTestPath);
   const int rc = kill_owner_and_trylock(kTestPath, /* reader-registration */ false);
   EXPECT_EQ(MDBX_SUCCESS, rc) << "a killed reader must not leave the reader-table lock permanently busy; got " << rc;
-  cleanup(kTestPath);
 }
 /* On the locking schemes without the dead-owner recovery (the legacy
  * POSIX2001/1988 and SYSV) the C1 tests runtime-skip: the recovery is
