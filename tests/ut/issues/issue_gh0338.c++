@@ -16,6 +16,7 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
 #include "../test-env.h++"
 /* The child-opens waits below scale their budgets through the shared
  * mdbx_tst_scaled_wait_seconds(), in line with the ctest timeouts' scaling. */
@@ -42,15 +43,15 @@ namespace {
 const char *const kPath = "issue338.mdbx";
 const MDBX_env_flags_t kDurable = static_cast<MDBX_env_flags_t>(0);
 
-void remove_db() {
-  std::remove(kPath);
-  std::remove((std::string(kPath) + "-lck").c_str());
-}
-
-struct db_remover {
-  db_remover() { remove_db(); }
-  ~db_remover() { remove_db(); }
-};
+// The database files are owned by env_files_guard (tests/AGENTS.md,
+// "Test hygiene & cleanup", `@anchor:tests-agents-md-hygiene`), not by a
+// hand-rolled remover: it reports deletion failures (ADD_FAILURE in the
+// destructor), removes directory environments and the wide-suffix lck
+// companions on unicode Windows builds. Neither an RAII guard nor any other
+// in-process cleanup covers a kill by the CTest timeout, whose leftovers went
+// red on hygiene-scan (issue
+// https://github.com/Mithril-mine/libmdbx-devel/issues/983) - the guard's
+// constructor keeps the next run clean in that case.
 
 unsigned get_flags(MDBX_env *env) {
   unsigned flags = 0;
@@ -200,7 +201,7 @@ holder_child spawn_holder(const char *tag, MDBX_env_flags_t flags) {
 
 /* mi_mode must equal mdbx_env_get_flags() right after the open. */
 TEST(envinfo_mode_gh0338, mi_mode_matches_get_flags_on_open) {
-  db_remover guard;
+  const env_files_guard guard({kPath});
   MDBX_env *env = open_env(MDBX_WRITEMAP);
   ASSERT_NE(env, nullptr);
   EXPECT_EQ(get_info(env).mi_mode, get_flags(env));
@@ -209,7 +210,7 @@ TEST(envinfo_mode_gh0338, mi_mode_matches_get_flags_on_open) {
 
 /* Changeable flags set at open must be reported as well. */
 TEST(envinfo_mode_gh0338, mi_mode_includes_changeable_flags) {
-  db_remover guard;
+  const env_files_guard guard({kPath});
   MDBX_env *env = open_env(MDBX_NOMEMINIT);
   ASSERT_NE(env, nullptr);
   EXPECT_EQ(get_info(env).mi_mode, get_flags(env));
@@ -218,7 +219,7 @@ TEST(envinfo_mode_gh0338, mi_mode_includes_changeable_flags) {
 
 /* Runtime flag changes via mdbx_env_set_flags() must be reflected. */
 TEST(envinfo_mode_gh0338, mi_mode_tracks_set_flags) {
-  db_remover guard;
+  const env_files_guard guard({kPath});
   MDBX_env *env = open_env(MDBX_WRITEMAP);
   ASSERT_NE(env, nullptr);
   EXPECT_EQ(get_info(env).mi_mode, get_flags(env));
@@ -236,7 +237,7 @@ TEST(envinfo_mode_gh0338, mi_mode_tracks_set_flags) {
  * later process with MDBX_WRITEMAP is refused at open exactly as if the
  * lazy mode was set at open (the original complaint of the issue). */
 TEST(envinfo_mode_gh0338, set_flags_sync_mode_switch_when_alone) {
-  db_remover guard;
+  const env_files_guard guard({kPath});
 #if !defined(_WIN32)
   /* The holder is forked before the parent's environment is opened (the
    * fork hygiene rule): it waits for the arm signal below, so it attaches
@@ -277,7 +278,7 @@ TEST(envinfo_mode_gh0338, set_flags_sync_mode_switch_when_alone) {
  * the rigorous conditions. */
 TEST(envinfo_mode_gh0338, set_flags_refuses_switch_with_other_process) {
 #if !defined(_WIN32)
-  db_remover guard;
+  const env_files_guard guard({kPath});
   /* Both holders are forked before any environment is opened (the fork
    * hygiene rule); each waits for its arm signal below. */
   holder_child holder = spawn_holder("holder", kDurable);
@@ -311,7 +312,7 @@ TEST(envinfo_mode_gh0338, set_flags_refuses_switch_with_other_process) {
 /* MDBX_NOMETASYNC does not participate in the rigorous conditions and must
  * stay runtime-changeable, with the change published to the lock file. */
 TEST(envinfo_mode_gh0338, set_flags_allows_nometasync_toggle) {
-  db_remover guard;
+  const env_files_guard guard({kPath});
   MDBX_env *env = open_env(kDurable);
   ASSERT_NE(env, nullptr);
   ASSERT_EQ(mdbx_env_set_flags(env, MDBX_NOMETASYNC, true), MDBX_SUCCESS);
@@ -329,7 +330,7 @@ TEST(envinfo_mode_gh0338, set_flags_allows_nometasync_toggle) {
 
 /* The sync mode is freely selectable before mdbx_env_open(). */
 TEST(envinfo_mode_gh0338, set_flags_sync_mode_before_open) {
-  db_remover guard;
+  const env_files_guard guard({kPath});
   MDBX_env *env = nullptr;
   ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
   ASSERT_NE(env, nullptr);
