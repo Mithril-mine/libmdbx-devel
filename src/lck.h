@@ -44,6 +44,54 @@ MDBX_INTERNAL int lck_init(MDBX_env *env, MDBX_env *inprocess_neighbor, int glob
 /// \return Error code (MDBX_PANIC) or zero on success.
 MDBX_INTERNAL int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t current_pid);
 
+/// \brief Takes the classic (non-OFD) fcntl-locks of an in-process sibling
+///   environment back after a close of a descriptor of its lck-file: any such
+///   close drops ALL the per-process locks of the process on that file, the
+///   sibling's operational byte (offset 0) and reader-pid byte (offset pid)
+///   included. The reader-pid (liveness) byte is taken back first, by the
+///   non-blocking op_setlk; the operational byte follows. A failed restore
+///   flags the sibling with ENV_FATAL_ERROR, for nothing then stays held for
+///   an environment that can no longer run, and is logged here once for every
+///   caller; the code is returned for the caller's own reporting.
+/// \param sibling is the in-process sibling environment found by
+///   rthc_sibling_find() under the held rthc_lock(), which also pins it
+///   against a concurrent close for the duration of the restore.
+/// \note Under the per-descriptor (OFD) locks a close drops nothing of the
+///   sibling's locks, so the function returns MDBX_SUCCESS restoring nothing.
+/// \note On Windows there are no classic per-process locks: a descriptor close
+///   drops nothing of the sibling's locks, so the function is a no-op there.
+/// \return Error code or zero (MDBX_SUCCESS) on success.
+MDBX_INTERNAL int lck_sibling_restore(MDBX_env *sibling);
+
+/// \brief Closes the given descriptor of a lck-file and takes the classic
+///   locks of an in-process sibling back (lck_sibling_restore()): any such
+///   close drops ALL the per-process locks of the process on that file, the
+///   sibling's bytes included, and from that moment the live sibling reads as
+///   dead for every other process - its reader slots are reclaimable by the
+///   stale-reader cleanup, its lock words are taken over after two liveness
+///   probes. The sibling is looked up by the key_holder's lck-fileid under
+///   the rthc_lock(), which the helper takes and releases itself, and stays
+///   pinned by it for the restore's duration, as rthc_drown() pins its
+///   neighbor for lck_destroy(). The close stands between the lookup and the
+///   restore, for the restore repairs exactly the drop the close makes.
+///   A failed close is logged and the restore follows all the same; a failed
+///   restore is logged and flags the sibling with ENV_FATAL_ERROR. The helper
+///   answers nothing, on purpose: the result of the caller's own operation (an
+///   open failing for its own reason, a removal done or refused) is not the
+///   restore's to change.
+/// \param key_holder is the environment whose lck-fileid identifies the
+///   sibling: it is never matched by the lookup itself, so it may be an
+///   unregistered (dummy) environment; an unset fileid means there is nobody
+///   to look up and only the close is performed.
+/// \note lck_destroy() does not use this helper: on the close path it runs
+///   under the already-held rthc_lock() with the in-process neighbor already
+///   found, and on the after-fork path (rthc_afterfork()) it runs in the
+///   child's only thread, where no concurrent close can take the sibling.
+/// \note On Windows there are no classic per-process locks: a descriptor
+///   close drops nothing of the sibling's locks, so the restore is a no-op
+///   there, as lck_sibling_restore() is.
+MDBX_INTERNAL void lck_closefile_restoring_sibling(MDBX_env *key_holder, mdbx_filehandle_t fd);
+
 /// \brief Connects to shared interprocess locking objects and tries to acquire
 ///   the maximum lock level (shared if exclusive is not available)
 ///   Depending on implementation or/and platform (Windows) this function may
