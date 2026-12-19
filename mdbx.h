@@ -1791,7 +1791,9 @@ typedef enum MDBX_cursor_op {
   /** \ref MDBX_DUPSORT -only: Position at given key and at first data greater
    * than or equal to specified data. The `data` argument is updated with the
    * value found; \ref MDBX_NOTFOUND is returned when the key is absent or
-   * has no such duplicates. */
+   * has no such duplicates. On \ref MDBX_NOTFOUND the cursor is left without
+   * a position, as after any other exact-match miss: \ref MDBX_GET_CURRENT
+   * answers \ref MDBX_ENODATA. */
   MDBX_GET_BOTH_RANGE,
 
   /** Return key/data at current cursor position, without any movement.
