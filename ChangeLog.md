@@ -101,6 +101,7 @@ A maintenance release of the stable line: backported fixes for data safety, corr
     - Fixed `mdbx_gc_info()` looping forever while holding the writer lock ([#88](https://github.com/Mithril-mine/libmdbx-devel/issues/88)) (backport).
 
  - Crashes, hangs and undefined behavior:
+    - Fixed `mdbx_txn_amend()` crashing on a read-only environment; it now returns `MDBX_EACCESS` ([#694](https://github.com/Mithril-mine/libmdbx-devel/issues/694)) (backport).
     - Fixed a cursor aborting after its table was dropped and deleted by another or a nested transaction ([#976](https://github.com/Mithril-mine/libmdbx-devel/issues/976)) (backport).
     - Fixed a use of uninitialized cursor memory reported by MSan/Valgrind for non-dupsort tables (backport).
     - Fixed negating `INT64_MIN` (formal undefined behavior) in the scroll and readahead heuristics ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)) (backport).
