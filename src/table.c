@@ -143,6 +143,36 @@ int tbl_create(MDBX_txn *txn, MDBX_cursor *mc, size_t slot, const MDBX_val *name
   return err;
 }
 
+/* Обновление N_TREE-записи уже пересозданной в этой транзакции таблицы: запись
+ * существует в снимке транзакции с прежними (в рамках этого пересоздания)
+ * флагами, таблица пуста — тело записи заменяется без изменения формы дерева
+ * MAIN_DBI. Используется повторным пересозданием той же таблицы в одной
+ * транзакции, когда слот уже привязан к новой таблице, а реестр окружения ещё
+ * держит прежние флаги. */
+__cold int tbl_rebind(MDBX_txn *txn, size_t slot, unsigned db_flags) {
+  tASSERT0(txn, db_flags & MDBX_CREATE);
+  MDBX_val body;
+  body.iov_base = memset(&txn->dbs[slot], 0, body.iov_len = sizeof(tree_t));
+  txn->dbs[slot].root = P_INVALID;
+  txn->dbs[slot].mod_txnid = txn->txnid;
+  txn->dbs[slot].flags = db_flags & DB_PERSISTENT_FLAGS;
+  cursor_couple_t couple;
+  int err = cursor_init(&couple.outer, txn, MAIN_DBI);
+  if (likely(err == MDBX_SUCCESS)) {
+    /* курсор ставится в список MAIN_DBI на время записи, как в tbl_create():
+     * операции записи отслеживают курсор (cursor_touch()) */
+    couple.outer.next = txn->cursors[MAIN_DBI];
+    txn->cursors[MAIN_DBI] = &couple.outer;
+    err = cursor_put_checklen(&couple.outer, &txn->env->kvs[slot].name, &body, N_TREE);
+    txn->cursors[MAIN_DBI] = couple.outer.next;
+    if (likely(err == MDBX_SUCCESS)) {
+      txn->flags |= MDBX_TXN_DIRTY;
+      tASSERT0(txn, (txn->dbi_state[MAIN_DBI] & DBI_DIRTY) != 0);
+    }
+  }
+  return err;
+}
+
 int tbl_refresh(MDBX_txn *txn, size_t dbi) {
   cursor_couple_t couple;
   kvx_t *const kvx = &txn->env->kvs[dbi];

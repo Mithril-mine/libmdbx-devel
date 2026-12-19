@@ -92,8 +92,13 @@ __cold int mdbx_drop(MDBX_txn *txn, MDBX_dbi dbi, bool del) {
       if (likely(rc == MDBX_SUCCESS)) {
         tASSERT0(txn, txn->dbi_state[MAIN_DBI] & DBI_DIRTY);
         tASSERT0(txn, txn->flags & MDBX_TXN_DIRTY);
-        if ((txn->dbi_state[dbi] & (DBI_CREAT | DBI_FRESH)) == 0) {
-          /* postpone closing until txn commit */
+        if ((txn->dbi_state[dbi] & DBI_CREAT) == 0) {
+          /* Откладываем закрытие слота до завершения транзакции: хэндл,
+           * существовавший (или появившийся клоном) до начала транзакции,
+           * виден другим транзакциям, и удаление таблицы становится для них
+           * видимым лишь коммитом. DBI_FRESH здесь не препятствие: клон-открытие
+           * выделяет слот, но таблица существовала и до транзакции
+           * (https://github.com/Mithril-mine/libmdbx-devel/issues/1003). */
           txn->dbi_state[dbi] = DBI_SLAIN | DBI_LINDO;
           return rc;
         }
@@ -257,8 +262,11 @@ int mdbx_dbi_flags_ex(const MDBX_txn *txn, MDBX_dbi dbi, unsigned *flags, unsign
      * get/put/del/cursor/stat/sequence/rename would serve the snapshot's incarnation under this
      * handle's comparators and limits where they must answer MDBX_INCOMPATIBLE for a table dropped
      * and re-created with other flags, and dbi_bind()'s invariant would fail on a subsequent
-     * mdbx_dbi_open(). DBI_STALE stays set, the handle is not marked gone, and MDBX_DB_ACCEDE
-     * accepts the snapshot's record regardless of the registry's flags.
+     * mdbx_dbi_open(). DBI_STALE stays set and the handle is not marked gone: this function keeps
+     * reporting the snapshot's incarnation even under MDBX_DB_ACCEDE, but the reported flags are
+     * the handle-bind cache's only - an open (mdbx_dbi_open()) of a snapshot whose flags differ
+     * from the registry's is refused with MDBX_INCOMPATIBLE regardless of MDBX_DB_ACCEDE (the
+     * dropped-table-recreate-honest-binding lemma of docs/engineering/libmdbx-invariants.md).
      * Cost: one MAIN_DBI search on every call over a stale handle - DBI_STALE is not cleared
      * here, so repeated calls repeat the search; the first-touch cost class the neighbours
      * (mdbx_dbi_stat()) already pay on the stale path; zero when the handle is not stale. */
