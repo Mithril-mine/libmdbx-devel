@@ -2918,8 +2918,10 @@ int cursor_check(const MDBX_cursor *mc, int txn_bad_bits) {
    * foreign mdbx_drop(dbi, del=true)+commit or a synchronous slot release -
    * the slot label is written by dbi_update() at the commit of a foreign
    * transaction and by dbi_close_locked() from mdbx_dbi_close(), from
-   * mdbx_drop(del=true) for a fresh handle and from the bail-out/gone paths
-   * of dbi_open_locked() (src/dbi.c, see cursor_drowned() in src/cursor.h).
+   * mdbx_drop(del=true) for a fresh handle and from the bail-out branch of
+   * dbi_open_locked(), which closes only the slot claimed by that call (the
+   * gone label does not close a foreign slot) (src/dbi.c, see
+   * cursor_drowned() in src/cursor.h).
    * Recognize it ahead of cursor_is_tracked()/cursor_dbi()/
    * cursor_dbi_changed(), which for such a cursor assert or index by the
    * number of the released slot, and answer MDBX_BAD_DBI - as the other

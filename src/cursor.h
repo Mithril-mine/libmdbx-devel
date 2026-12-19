@@ -421,8 +421,9 @@ MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline size_t cursor_dbi_fro
  * sites (src/dbi.c): dbi_update() at the commit of a foreign transaction after
  * mdbx_drop(dbi, del=true), and dbi_close_locked() - reached from mdbx_dbi_close()
  * and from mdbx_drop(dbi, del=true) for a fresh handle (both through
- * dbi_close_release()), and directly from the gone/bail-out paths of
- * dbi_open_locked(); none of them commits the transaction holding the cursor, all
+ * dbi_close_release()), and directly from the bail-out branch of
+ * dbi_open_locked(), which closes only the slot claimed by this call (the gone
+ * label does not close a foreign slot); none of them commits the transaction holding the cursor, all
  * clear env->dbs_flags[dbi] and bump the sequence, and the release of the top named
  * slot is what effectively shrinks env->n_dbi behind the released slot
  * (dbi_update() skips a handle it finds unchanged and leaves a nameless slot alone,
