@@ -189,6 +189,7 @@ A maintenance release of the stable line: backported fixes for data safety, corr
     - Fixed a spurious opening assertion on the platforms packing local buffers loosely (macOS/arm64) (backport).
     - Fixed C++ API compilation where `<compare>` is not pulled transitively (Android NDK) (backport).
     - Fixed the batched writes on Windows after a mid-batch write failure: the cancelled requests are now drained before the ring's resources are reused ([#449](https://github.com/Mithril-mine/libmdbx-devel/issues/449)).
+    - Fixed the failing writes into database files on 32-bit Windows builds built by MinGW ([#944](https://github.com/Mithril-mine/libmdbx-devel/issues/944)) (backport).
     - Fixed a spurious internal assertion failure during page allocation on Windows ([#52](https://github.com/Mithril-mine/libmdbx-devel/issues/52)) (backport).
     - Fixed Windows crashes when committing large write-mapped durable transactions (backport).
     - Fixed Windows rejecting long environment values, e.g. long build paths (backport).
