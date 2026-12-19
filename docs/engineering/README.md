@@ -83,6 +83,7 @@ Author: Leonid Yuriev \<leo@yuriev.ru\>. Home site: <https://libmdbx.dqdkfa.ru>.
 | [`module-interfaces.md`](module-interfaces.md) | Cross-module interface map: exports per module (proto.h), include backbone, verified call sites, dependency cycles |
 | [`cxx-api.md`](cxx-api.md) | C++ API layer in depth: header topology, class inventory, decl/impl split, C↔C++ bridge, build/amalgamation, compiler matrix |
 | [`build.md`](build.md) | Build systems (CMake, GNU Make, Conan), key options, CI matrix, testing commands |
+| [`io-durability.md`](io-durability.md) | **Cross-platform I/O durability reference**: flush primitives per platform (Linux/Windows/macOS/BSD/Wine) with primary-source quotes, the device-command level (NVMe Flush/FUA/VWC, ATA FLUSH CACHE EXT, SCSI SYNCHRONIZE CACHE), volatile write cache and power loss, monitoring per level (strace/blktrace/ETW/WinDbg), repeatable measurement recipes from [issue 1015](https://github.com/Mithril-mine/libmdbx-devel/issues/1015), flush-mode→primitive mapping tables, syscall/device-command budget per durability mode and I/O leg for end-to-end tests (master vs `osal_flushmode` rework), known gaps |
 | [`../ru/deep-dive/architecture.md`](../ru/deep-dive/architecture.md) | Internal architecture (RU, published): layers, module relationships, data flow, amalgamation; compact cross-mechanism overview for external experts: MVCC, durability/flush path, GC, file growth/geometry, mmap/memory, single-writer |
 | [`debugging-methodology.md`](debugging-methodology.md) | Debugging methodology: tools (`mdbx_chk`, PROFGC, `commit_latency`, sanitizers), step-by-step scenarios (growth, slow commit, MAP_FULL, corruption, long readers, fork, Windows, containers), internal debugging |
 | [`../ru/deep-dive/internals.md`](../ru/deep-dive/internals.md) | Deep dive on LCK layout/versions, RLT slots, HSR protocol, fork(), WRITEMAP/auto-sync and recovery modes |
@@ -131,6 +132,7 @@ Depending on the task, start from:
 - **What the verification proved / what to watch next** → [`verification-state.md`](verification-state.md), campaign [#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)
 - **Subsystem conflict zones for parallel work** → [`module-lock-matrix.md`](module-lock-matrix.md)
 - **Test durability modes / speed-up transports** → [`test-durability-strategy.md`](test-durability-strategy.md)
+- **What each flush primitive guarantees per platform / what reaches the medium** → [`io-durability.md`](io-durability.md)
 - **What to refactor first / known debt** → the `TODO`/`FIXME`/`workaround` markers of `src/`
 - **Refactoring / smells / cleanup workflow** → [`skills/refactor/`](../../skills/refactor/SKILL.md)
 - **Writing or reviewing C++ (API layer)** → [`skills/cpp/modern-cpp-en/`](../../skills/cpp/modern-cpp-en/SKILL.md)
