@@ -187,8 +187,9 @@ public:
   //       в том числе с explicit-конструктором из bool, чтобы защититься от неявной конвертации ключей поиска
   //       и других параметров в bool-throw_notfound.
 
-  /// \brief The result of a cursor move/seek operation: the found key-value
-  /// pair plus the success flag.
+  /// \brief The result of a cursor move/seek operation: the key-value pair plus the success flag; the pair is
+  ///        the found one, except for the operations that leave the key argument unchanged (listed by
+  ///        \ref mdbx_cursor_get()): there the key is the one passed to the operation.
   struct move_result : public pair_result {
     /// \brief Reads the current position of the given cursor.
     /// \param cursor         The cursor to read the position from.
@@ -254,7 +255,7 @@ protected:
   /* fake `const`, but for specific move/get operations */
   /// \brief The low-level positioning primitive.
   /// \param operation      The positioning operation.
-  /// \param key            The key argument (in/out).
+  /// \param key            The key argument (in/out) except for the operations listed by \ref mdbx_cursor_get().
   /// \param value          The value argument (in/out).
   /// \param throw_notfound Throw \ref mdbx::not_found instead of returning `false`.
   /// \returns `true` if the cursor was positioned successfully.
@@ -370,7 +371,7 @@ public:
   /// \brief Performs the given positioning operation.
   /// \param operation      The positioning operation.
   /// \param throw_notfound Throw \ref mdbx::not_found instead of returning an unsuccessful result.
-  /// \returns The \ref move_result with the found pair and the success flag.
+  /// \returns The \ref move_result with the pair and the success flag.
   move_result move(move_operation operation, bool throw_notfound) {
     return move_result(*this, operation, throw_notfound);
   }
@@ -378,7 +379,7 @@ public:
   /// \param operation      The positioning operation.
   /// \param key            The key to position at.
   /// \param throw_notfound Throw \ref mdbx::not_found instead of returning an unsuccessful result.
-  /// \returns The \ref move_result with the found pair and the success flag.
+  /// \returns The \ref move_result with the pair and the success flag.
   move_result move(move_operation operation, const slice &key, bool throw_notfound) {
     return move_result(*this, operation, key, slice::invalid(), throw_notfound);
   }
@@ -387,16 +388,18 @@ public:
   /// \param key            The key to position at.
   /// \param value          The value to position at (for dupsort tables).
   /// \param throw_notfound Throw \ref mdbx::not_found instead of returning an unsuccessful result.
-  /// \returns The \ref move_result with the found pair and the success flag.
+  /// \returns The \ref move_result with the pair and the success flag.
   move_result move(move_operation operation, const slice &key, const slice &value, bool throw_notfound) {
     return move_result(*this, operation, key, value, throw_notfound);
   }
   /// \brief Deleted: `throw_notfound` must be specified explicitly to avoid
   /// accidental boolean conversions.
   move_result move(move_operation operation, const slice &key, const slice &value) = delete;
-  /// \brief Performs the given positioning operation updating the key and value slices.
+  /// \brief Performs the given positioning operation, updating the value slice and, except for the operations
+  ///        listed by \ref mdbx_cursor_get(), the key slice.
   /// \param operation      The positioning operation.
-  /// \param key            The key slice to be updated with the found key.
+  /// \param key            The key slice to be updated with the found key, except for the operations listed
+  ///                       by \ref mdbx_cursor_get().
   /// \param value          The value slice to be updated with the found value.
   /// \param throw_notfound Throw \ref mdbx::not_found instead of returning `false`.
   /// \returns `true` if the cursor was positioned successfully.
