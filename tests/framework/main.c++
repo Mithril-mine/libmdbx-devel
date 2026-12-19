@@ -671,7 +671,12 @@ int main(int argc, char *const argv[]) {
         timeout_seconds_left = left_monotonic.seconds();
       }
 
-      mdbx_pid_t pid;
+      /* Zero-initialized for -Werror: osal_actor_poll() lives in another
+       * translation unit, so the compiler must assume it can return without
+       * assigning pid - the Windows error-return path really does - and
+       * -Wmaybe-uninitialized flags the first read. Zero is the established
+       * no-actor value the wait helpers compare against. */
+      mdbx_pid_t pid = 0;
       int rc = osal_actor_poll(pid, timeout_seconds_left);
       if (rc)
         failure("Poll error: %s (%d)\n", test_strerror(rc), rc);
