@@ -2156,8 +2156,20 @@ search_node:
     if (node == nullptr) {
       DEBUG("%s", "===> inexact leaf not found, goto sibling");
       ret.err = cursor_sibling_right(mc);
-      if (unlikely(ret.err != MDBX_SUCCESS))
+      if (unlikely(ret.err != MDBX_SUCCESS)) {
+        if (likely(ret.err == MDBX_NOTFOUND)) {
+          /* The exhausted sibling tail parks ki == numkeys - 1 with the eof
+           * flags set (cursor_sibling_right()); the seek miss must hand the
+           * same past-the-tail slot the fast path does, for MDBX_GET_CURRENT
+           * refuses exactly the slot numkeys. The normalization stands at
+           * this call site, not inside cursor_sibling_right(): its tail
+           * serves MDBX_NEXT as well, whose failed step keeps parking in
+           * the readable state. */
+          cASSERT0(mc, mc->ki[mc->top] == (indx_t)page_numkeys(mc->pg[mc->top]) - 1);
+          mc->ki[mc->top] += 1;
+        }
         return ret; /* no entries matched */
+      }
       mp = mc->pg[mc->top];
       cASSERT0(mc, is_leaf(mp));
       if (!is_dupfix_leaf(mp))
