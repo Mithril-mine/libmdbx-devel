@@ -542,8 +542,15 @@ static int dbi_open_locked(MDBX_txn *txn, cursor_couple_t *maindb_cx, unsigned u
         rc = dbi_open_locked_fetch_main(txn, maindb_cx, slot, &name, user_flags);
       }
 
-      if (likely(rc == MDBX_SUCCESS))
+      if (likely(rc == MDBX_SUCCESS)) {
+        /* The fetch above has refreshed the handle's cache from this transaction's snapshot:
+         * discharge the lazy import's stale mark, as the MDBX_ENABLE_DBI_LOCKFREE fastpath
+         * of dbi_open() does on the same outcome - an option changes the cost, not the
+         * semantics (a leftover DBI_STALE would send mdbx_dbi_flags_ex() of a just opened
+         * handle to the snapshot lookup, which refuses a parked transaction). */
+        txn->dbi_state[slot] -= DBI_STALE;
         goto done;
+      }
 
       if (rc == MDBX_NOTFOUND && (user_flags & MDBX_CREATE)) {
         name = env->kvs[scan].name;
