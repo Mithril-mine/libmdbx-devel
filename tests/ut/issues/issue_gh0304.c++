@@ -16,9 +16,10 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+
 #include <cstdio>
 #include <cstring>
-#include <string>
 
 // Regression tests for https://github.com/Mithril-mine/libmdbx-devel/issues/304
 // A put into an existing multi-value key through one cursor (or mdbx_put())
@@ -28,19 +29,20 @@
 // values were lost and pages ended up referenced twice, while
 // mdbx_txn_commit() returned success.
 
+// The database files are owned by env_files_guard (tests/AGENTS.md,
+// "Test hygiene & cleanup", `@anchor:tests-agents-md-hygiene`), not by a
+// hand-rolled remover: it reports deletion failures, removes directory
+// environments and the wide-suffix lck companions on unicode Windows builds.
+// Neither an RAII guard nor any other in-process cleanup covers a kill by the
+// CTest timeout (the gh0983 incident: the killed unit left `issue304.mdbx`
+// and `issue304.mdbx-lck` in the build tree and hygiene-scan went red) - the
+// guard's constructor keeps the next run clean in that case, and the unit
+// fits its manifest timeout with a wide margin (sub-second against the 30s
+// floor of the reference calibration).
+
 namespace {
 
 const char *const kDb = "issue304.mdbx";
-
-void remove_db() {
-  std::remove(kDb);
-  std::remove((std::string(kDb) + MDBX_LOCK_SUFFIX).c_str());
-}
-
-struct db_remover {
-  db_remover() { remove_db(); }
-  ~db_remover() { remove_db(); }
-};
 
 MDBX_val val_of(const char *s) {
   MDBX_val v = {(void *)s, strlen(s)};
@@ -99,7 +101,6 @@ void fill_and_commit(MDBX_env *env, MDBX_dbi &dbi) {
    the put and the delete run in a nested one (txn_shadow_cursors() moves it
    into the nested transaction, where it is a bystander like any other). */
 void tree_case(bool nested) {
-  db_remover guard;
   MDBX_env *env = open_env();
   ASSERT_NE(env, nullptr);
   MDBX_dbi dbi = 0;
@@ -141,15 +142,21 @@ void tree_case(bool nested) {
 
 // The tests reproduce the defect on the unmodified devel; enabled here
 // since the fix lands together with them.
-TEST(stale_subtree_record_gh0304, tree_case_same_transaction) { tree_case(false); }
+TEST(stale_subtree_record_gh0304, tree_case_same_transaction) {
+  const env_files_guard guard({kDb});
+  tree_case(false);
+}
 
-TEST(stale_subtree_record_gh0304, tree_case_nested_writer) { tree_case(true); }
+TEST(stale_subtree_record_gh0304, tree_case_nested_writer) {
+  const env_files_guard guard({kDb});
+  tree_case(true);
+}
 
 /* Sub-page: a cursor positioned on A, then a plain mdbx_put() adds a value to
    A, then the cursor deletes twice — the stale item count must not drop the
    just-put value. */
 TEST(stale_subtree_record_gh0304, subpage_case) {
-  db_remover guard;
+  const env_files_guard guard({kDb});
   MDBX_env *env = open_env();
   ASSERT_NE(env, nullptr);
   MDBX_txn *txn = nullptr;
