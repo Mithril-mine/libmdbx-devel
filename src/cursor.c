@@ -612,6 +612,24 @@ intptr_t cursor_cmp(const MDBX_cursor *left, const MDBX_cursor *right) {
 
 /*----------------------------------------------------------------------------*/
 
+/* The poor-normalization of the couple-setup error exits of cursor_bring()
+ * (the same cause as the seek's N_DUP-leg exits, see dup_err_pair_normalize()
+ * below): an error exit after the couple's setup must not leave it
+ * half-positioned - every error other than the NOTFOUND miss makes the whole
+ * couple poor, while the miss (an empty, i.e. crafted, nested tree) keeps the
+ * outer pointed for the callers' NOTFOUND postconditions.
+ *
+ * The helper returns nothing on purpose: a cold callee is not inlined by GCC,
+ * and an error code returned across that boundary is opaque to the
+ * interprocedural analysis - the compiler would then see a "success without
+ * the key written" path, which the LTO link of the amalgamated build (`make
+ * dist`) reports as an error. The caller returns its own err, keeping the
+ * knowledge that the exit is not a success. */
+__cold static __noinline void cursor_bring_normalize_poor(MDBX_cursor *mc, const int err) {
+  if (err != MDBX_NOTFOUND)
+    be_poor(mc);
+}
+
 /* Функция-шаблон: Приземляет курсор на данные в текущей позиции.
  * В том числе, загружает данные во вложенный курсор при его наличии. */
 static __always_inline int cursor_bring(const bool inner, const bool tend2first, MDBX_cursor *__restrict mc,
@@ -646,13 +664,21 @@ static __always_inline int cursor_bring(const bool inner, const bool tend2first,
   const node_t *__restrict node = page_node(mp, ki);
   if (!inner && (node_flags(node) & N_DUP)) {
     int err = cursor_dupsort_setup(mc, node, mp);
-    if (unlikely(err != MDBX_SUCCESS))
+    if (unlikely(err != MDBX_SUCCESS)) {
+      /* The setup never returns a miss, so the normalization makes the
+       * couple poor here unconditionally (see the helper above). */
+      cursor_bring_normalize_poor(mc, err);
       return err;
+    }
     MDBX_ANALYSIS_ASSUME(mc->subcur != nullptr);
     if (node_flags(node) & N_TREE) {
       err = tend2first ? inner_first(&mc->subcur->cursor, data) : inner_last(&mc->subcur->cursor, data);
-      if (unlikely(err != MDBX_SUCCESS))
+      if (unlikely(err != MDBX_SUCCESS)) {
+        /* The nested navigation's failure: the miss keeps the outer pointed,
+         * every other error leaves the couple poor - the helper above. */
+        cursor_bring_normalize_poor(mc, err);
         return err;
+      }
     } else {
       if (!tend2first) {
         mc->subcur->cursor.ki[0] = (indx_t)mc->subcur->nested_tree.items - 1;
@@ -2070,6 +2096,58 @@ fail:
 
 /*----------------------------------------------------------------------------*/
 
+__cold static csr_t dup_err_pair_normalize(MDBX_cursor *mc, csr_t ret) {
+  /* The error exits of the N_DUP leg: cursor_dupsort_setup() has already
+   * materialized the couple's inner cursor (on a sub-page dupset the setup
+   * itself positions it; on a nested-tree dupset, N_DUP|N_TREE, the setup
+   * leaves it fresh and the position is taken by the inner navigation - the
+   * inner seek / inner_first()). Of that navigation's failures other than
+   * NOTFOUND, the tree_search() failures be_poor() the inner themselves (a
+   * check_leaf_type() rejection inside tree_search() included); the inner
+   * stays positioned on a raw return after the descent has positioned the
+   * stack, such as the check_leaf_type() rejection on the leaf of the seek's
+   * own descent (got_node) or of cursor_bring()). With a fresh pre-state the
+   * outer still carries its untouched z_fresh_mark - which byte-classifies as
+   * hollow (flags < 0) - so an un-normalized exit leaves a hollow outer with
+   * a positioned inner, which violates the is_hollow() precondition of
+   * src/cursor.h and makes the next MDBX_GET_CURRENT abort a checking build.
+   * The exit postcondition, by the result:
+   *  - MDBX_BAD_VALSIZE keeps the wrong-size refusal contract (issue
+   *    https://github.com/Mithril-mine/libmdbx-devel/issues/690): the outer
+   *    stays at the sought key - the value position is not preserved (the
+   *    setup repositions a sub-page dupset's inner to the dupset's first
+   *    value, a nested-tree one stays fresh) - and only a hollow outer drops
+   *    its inner position - by the raw `mc->flags < 0` test, since is_hollow()
+   *    asserts the very precondition being repaired before answering;
+   *  - MDBX_NOTFOUND is the miss and keeps the target_not_found shape (the
+   *    hollow-normalization) for a hollow pre-state - which leaves the outer
+   *    pointed as cursor_ops() requires for a miss on a non-empty table; for
+   *    a filled pre-state (reachable only by craft, the inner_first() miss on
+   *    an empty nested subtree) the helper changes nothing and the cursor
+   *    stays filled at the sought key's node with the fresh inner - the exact
+   *    flag stays as the descent left it, since clearing it would send
+   *    cursor_put() down the insert path over the positioned pair;
+   *  - every other error (the corruption class and the rest) leaves the whole
+   *    couple poor by be_poor() - an error exit after the couple's setup must
+   *    not leave it half-positioned (the cursor_bring() contour is normalized
+   *    the same way, see cursor_bring_normalize_poor() above). The exact flag
+   *    is cleared with the poor reset, keeping the exact-implies-success
+   *    invariant for the readers of `csr.exact` together with an error
+   *    result - cursor_put() (a stale exact flag would walk its insert path
+   *    on the poor couple, i.e. the pg[-1]/ki[-1] reads behind the top == -1
+   *    stack) and the doubtless legs of cursor_ops() - as the
+   *    cursor_dupsort_setup() failure exit of this leg already does.
+   * The same two exits serve a nested-tree dupset (N_DUP|N_TREE) as well.
+   * See <https://github.com/Mithril-mine/libmdbx-devel/issues/917>. */
+  if (ret.err != MDBX_BAD_VALSIZE && ret.err != MDBX_NOTFOUND) {
+    ret.exact = false;
+    be_poor(mc);
+  } else if (mc->flags < 0) {
+    inner_gone(mc);
+  }
+  return ret;
+}
+
 __hot csr_t cursor_seek(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, MDBX_cursor_op op) {
   DKBUF_DEBUG;
 
@@ -2270,7 +2348,7 @@ got_node:
       if (node_flags(node) & N_TREE) {
         ret.err = inner_first(&mc->subcur->cursor, data);
         if (unlikely(ret.err != MDBX_SUCCESS))
-          return ret;
+          return dup_err_pair_normalize(mc, ret);
       } else if (data) {
         const page_t *inner_mp = mc->subcur->cursor.pg[0];
         cASSERT0(mc, is_subpage(inner_mp) && is_leaf(inner_mp));
@@ -2286,7 +2364,7 @@ got_node:
       if (unlikely(ret.err != MDBX_SUCCESS)) {
         if (ret.err == MDBX_NOTFOUND && op < MDBX_SET_RANGE)
           goto target_not_found;
-        return ret;
+        return dup_err_pair_normalize(mc, ret);
       }
       if (op == MDBX_GET_BOTH && !ret.exact)
         goto target_not_found;
