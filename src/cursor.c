@@ -778,6 +778,17 @@ static __always_inline int cursor_step(const bool inner, const bool forward, MDB
       return MDBX_ENODATA;
     }
 
+    /* Any backward move from the readable eof-soft park cancels the park up
+     * front, before the move is attempted - the rule is the same for
+     * PREV/PREV_DUP/PREV_NODUP: on a success be_filled() would clear the same
+     * bits on the bring anyway, on a miss (PREV_DUP answers it at once, with
+     * or without a move attempt) the position is kept readable on the same
+     * record. Otherwise the surviving z_eof_soft would send the next NEXT
+     * into the end-of-data early-return below although the next data item
+     * exists (issue https://github.com/Mithril-mine/libmdbx-devel/issues/967). */
+    if (!inner && !forward && is_eof_soft_park(mc))
+      eof_soft_park_cancel(mc);
+
     /* The readable park of a missed forward step: the outer stays on its key and the inner stays
      * on the value the couple was delivered at (eof_hard_clear() leaves z_eof_soft only on the
      * downgrade of the missed forward step's park), so the previous data item is the inner's
@@ -797,8 +808,12 @@ static __always_inline int cursor_step(const bool inner, const bool forward, MDB
         cASSERT0(mc, !inner_pointed(mc));
         return err;
       }
-      if (op == MDBX_PREV_DUP)
+      if (op == MDBX_PREV_DUP) {
+        /* The inner's turn was tried and missed at its first value: a plain
+         * miss keeps the couple readable on the same record. The park has
+         * been cancelled up front above, so the answer carries no mark. */
         return err;
+      }
     }
 
     if (!inner && op == (forward ? MDBX_NEXT_DUP : MDBX_PREV_DUP))
@@ -2446,6 +2461,18 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
       return MDBX_EINVAL;
     if (unlikely(mc->subcur == nullptr || (mc->tree->flags & MDBX_DUPFIXED) == 0))
       return MDBX_INCOMPATIBLE;
+    /* From the readable eof-soft park the same law holds as in cursor_step(): any backward move
+     * cancels the park up front, whatever the answer - both exits of cursor_sibling_left()
+     * (SUCCESS and MDBX_NOTFOUND) must leave the couple without the mark, otherwise the following
+     * MDBX_NEXT_MULTIPLE falls into the end-of-data early-return of cursor_step() although values
+     * remain (issue https://github.com/Mithril-mine/libmdbx-devel/issues/967). The gate therefore
+     * stands before the ENODATA entry rejection below, so a backward move from the park answers the
+     * rejection already without the mark (the unpointed-inner entry, e.g. after the degenerate
+     * NEXT_MULTIPLE of issue https://github.com/Mithril-mine/libmdbx-devel/issues/687), while the
+     * unfilled entries the gate does not match (hollow, the eof-hard parks) keep their state as any
+     * refusal without a move attempt. */
+    if (is_eof_soft_park(mc))
+      eof_soft_park_cancel(mc);
     if (unlikely(!is_filled(mc) || !inner_filled(mc)))
       return MDBX_ENODATA;
     rc = cursor_sibling_left(&mc->subcur->cursor);
