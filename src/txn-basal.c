@@ -286,8 +286,14 @@ int txn_basal_update_tbl_roots(MDBX_txn *txn) {
       cx.outer.next = txn->cursors[MAIN_DBI];
       txn->cursors[MAIN_DBI] = &cx.outer;
       TXN_FOREACH_DBI_USER(txn, i) {
-        if ((txn->dbi_state[i] & DBI_DIRTY) == 0) {
-          tASSERT0(txn, !(txn->dbi_state[i] & DBI_CREAT));
+        /* Слоенный слот (таблица удалена) пропускается целиком, независимо от
+         * прочих меток: запись о ней не восстанавливается в дереве именованных
+         * таблиц, иначе коммит «воскрешал» бы её пустой записью. Метка DBI_DIRTY
+         * родителя переживает слэйн, принесённый коммитом вложенной (цикл
+         * распространения состояния в txn_nested_join()), и без этого пропуска
+         * доходит до записи. */
+        if ((txn->dbi_state[i] & (DBI_DIRTY | DBI_SLAIN)) != DBI_DIRTY) {
+          tASSERT0(txn, (txn->dbi_state[i] & (DBI_SLAIN | DBI_CREAT)) != DBI_CREAT);
           continue;
         }
         tASSERT0(txn, !(txn->dbi_state[i] & DBI_SLAIN));
