@@ -2397,14 +2397,15 @@ got_node:
         return ret;
       const int cmp = mc->clc->v.cmp(&aligned_data, &actual_data);
       if (cmp) {
-        if (op != MDBX_GET_BOTH_RANGE) {
-          cASSERT0(mc, op == MDBX_GET_BOTH);
+        /* The key stores a single value and the sought one does not match it. For GET_BOTH no such pair
+         * exists: the miss takes the hollow normalization of the misses above (target_not_found). For
+         * GET_BOTH_RANGE a greater sought value means no value of the key is at or after it, and takes
+         * that normalization too; a lesser sought value is not a miss and goes on below, for the single
+         * value is exactly the first one at or after it. NOTFOUND must not leave the previous position
+         * readable (https://github.com/Mithril-mine/libmdbx-devel/issues/674). */
+        cASSERT0(mc, op == MDBX_GET_BOTH || op == MDBX_GET_BOTH_RANGE);
+        if (op != MDBX_GET_BOTH_RANGE || cmp > 0)
           goto target_not_found;
-        }
-        if (cmp > 0) {
-          ret.err = MDBX_NOTFOUND;
-          return ret;
-        }
       }
       *data = actual_data;
     } else {
@@ -2500,8 +2501,11 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
       cASSERT0(mc, is_filled(mc));
     else if (rc == MDBX_NOTFOUND && mc->tree->items) {
       cASSERT0(mc, is_pointed(mc));
-      cASSERT0(mc, op == MDBX_SET_RANGE || op == MDBX_GET_BOTH_RANGE || is_hollow(mc));
-      cASSERT0(mc, op == MDBX_GET_BOTH_RANGE || inner_hollow(mc));
+      /* SET_RANGE parks the past-the-end slot (Xa); every exact-seek op,
+       * GET_BOTH_RANGE included (the single-value miss joins the hollow
+       * normalization of cursor_seek()), hollows the couple. */
+      cASSERT0(mc, op == MDBX_SET_RANGE || is_hollow(mc));
+      cASSERT0(mc, op == MDBX_SET_RANGE || inner_hollow(mc));
     } else
       cASSERT0(mc, is_poor(mc) && !is_filled(mc));
     return rc;
