@@ -463,6 +463,40 @@ int lck_upgrade(MDBX_env *env, bool dont_wait) {
   return rc;
 }
 
+/* Takes the classic locks of an in-process sibling back after a close of a
+ * descriptor of its lck-file (see lck.h for the contract). Under the
+ * per-descriptor (OFD) locks a close drops nothing of the sibling's locks and
+ * there is nothing to restore. */
+__cold int lck_sibling_restore(MDBX_env *const sibling) {
+  if (op_setlk != MDBX_F_SETLK)
+    return MDBX_SUCCESS;
+  /* The sibling's liveness (reader-pid) byte of the lck-file is taken back
+   * first, by the non-blocking op_setlk; the operational byte follows, by
+   * the blocking op_setlkw. The order is the contract: a concurrent
+   * lck_seize() of another process may hold the operational byte, and
+   * taking it first would block this restore unboundedly - while the
+   * liveness byte is absent every other process reads the live sibling as
+   * dead (lck_rpid_check()'s GETLK probe), so the stale-reader cleanup may
+   * reclaim its reader slots all that while. When the restore fails, the
+   * sibling is flagged as failed, and nothing then stays held for an
+   * environment that can no longer run. The failure is logged here, once
+   * for every caller (lck_destroy() and the closes through
+   * lck_closefile_restoring_sibling()): the result of the caller's own
+   * operation is not the restore's to change, so a caller that drops the
+   * code still leaves the failure in the log and the sibling visibly
+   * failed. */
+  int rc = MDBX_SUCCESS;
+  if (sibling->registered_reader_pid)
+    rc = lck_rpid_set(sibling);
+  if (rc == MDBX_SUCCESS)
+    rc = lck_op(sibling->lck_mmap.fd, op_setlkw, F_RDLCK, 0, 1);
+  if (unlikely(rc != MDBX_SUCCESS)) {
+    sibling->flags |= ENV_FATAL_ERROR;
+    ERROR("%s, err %u", "the file locks of an in-process sibling are not restored after a lck-descriptor close", rc);
+  }
+  return rc;
+}
+
 __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t current_pid) {
   eASSERT0(env, osal_getpid() == current_pid);
   int rc = MDBX_SUCCESS;
@@ -508,7 +542,7 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
     inprocess_neighbor = nullptr;
   }
 
-  /* 1) POSIX's fcntl() locks (i.e. when op_setlk == F_SETLK) should be restored
+  /* 1) POSIX's fcntl() locks (i.e. when op_setlk == MDBX_F_SETLK) should be restored
    * after file was closed.
    *
    * 2) File locks would be released (by kernel) while the file-descriptors will
@@ -525,7 +559,7 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
     if (unlikely(close(env->lazy_fd) != 0) && rc == MDBX_SUCCESS)
       rc = errno;
     env->lazy_fd = INVALID_HANDLE_VALUE;
-    if (op_setlk == F_SETLK && inprocess_neighbor && rc == MDBX_SUCCESS) {
+    if (op_setlk == MDBX_F_SETLK && inprocess_neighbor && rc == MDBX_SUCCESS) {
       /* restore file-lock */
       rc = lck_op(inprocess_neighbor->lazy_fd, F_SETLKW, (inprocess_neighbor->flags & MDBX_RDONLY) ? F_RDLCK : F_WRLCK,
                   (inprocess_neighbor->flags & MDBX_EXCLUSIVE) ? 0 : inprocess_neighbor->pid,
@@ -538,11 +572,12 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
     if (unlikely(close(env->lck_mmap.fd) != 0) && rc == MDBX_SUCCESS)
       rc = errno;
     env->lck_mmap.fd = INVALID_HANDLE_VALUE;
-    if (op_setlk == F_SETLK && inprocess_neighbor && rc == MDBX_SUCCESS) {
-      /* restore file-locks */
-      rc = lck_op(inprocess_neighbor->lck_mmap.fd, F_SETLKW, F_RDLCK, 0, 1);
-      if (rc == MDBX_SUCCESS && inprocess_neighbor->registered_reader_pid)
-        rc = lck_rpid_set(inprocess_neighbor);
+    if (inprocess_neighbor && rc == MDBX_SUCCESS) {
+      /* The close has dropped all the classic locks of the process on this
+       * file, the sibling's among them (the per-process lock rule): they are
+       * taken back by the shared restore, the way lck_destroy() itself did
+       * before the restore was extracted. */
+      rc = lck_sibling_restore(inprocess_neighbor);
     }
   }
 
