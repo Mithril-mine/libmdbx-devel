@@ -68,6 +68,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 ### Fixed:
 
  - Data safety and durability:
+    - Fixed dropped-table handles: other-flags open creates a new table, closes at commit, survives abort ([#1003](https://github.com/Mithril-mine/libmdbx-devel/issues/1003)).
     - Fixed a fresh cursor reading and overwriting the last record after `MDBX_SET_RANGE` past the end. The fresh cursor's `mdbx_estimate_range`/`mdbx_estimate_distance`/`mdbx_cursor_distance`/`mdbx_cursor_distribute` answers moved to the positioned ones' ([#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689)).
     - Fixed current-position get/put and bulk deletes acting on the last record past the end of data ([#691](https://github.com/Mithril-mine/libmdbx-devel/issues/691)).
     - Fixed `MDBX_GET_BOTH_RANGE` value miss on a single-value key keeping the prior record writable ([#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674)).

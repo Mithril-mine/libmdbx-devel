@@ -120,12 +120,16 @@ __noinline int dbi_import(MDBX_txn *txn, const size_t dbi) {
   eASSERT0(env,
            (txn->dbi_state[dbi] & (DBI_LINDO | DBI_SLAIN | DBI_OLDEN | DBI_VALID)) == DBI_LINDO && !txn->cursors[dbi]);
 
+  /* биты «новой таблицы» семьи сохраняются (см. сброс ветки скана dbi_open_locked()) */
+  const uint8_t preserved_new_table = txn->dbi_state[dbi] & (DBI_CREAT | DBI_FRESH | DBI_DIRTY);
+
   /* читаем актуальные флаги и sequence */
   struct dbi_snap_result snap = dbi_snap(env, dbi);
   txn->dbi_seqs[dbi] = snap.sequence;
   if (snap.flags & DB_VALID) {
     txn->dbs[dbi].flags = snap.flags & DB_PERSISTENT_FLAGS;
-    txn->dbi_state[dbi] = (dbi >= CORE_DBS) ? DBI_LINDO | DBI_VALID | DBI_STALE : DBI_LINDO | DBI_VALID;
+    txn->dbi_state[dbi] =
+        ((dbi >= CORE_DBS) ? DBI_LINDO | DBI_VALID | DBI_STALE : DBI_LINDO | DBI_VALID) | preserved_new_table;
     return MDBX_SUCCESS;
   }
 
@@ -408,9 +412,17 @@ static __cold int dbi_rebind(MDBX_txn *txn, const size_t dbi, unsigned user_flag
   txn->dbs[dbi].dupfix_size = 0;
   /* Отказ tbl_setup() здесь невозможен: единственная причина - отказ
    * check_table_flags() для флагов, а они проверены тем же вызовом на входе
-   * в mdbx_dbi_open(), до каких-либо записей. Реестр в этой точке ещё не
+   * в mdbx_dbi_open(), до каких-либо записей. Вызов выполняется во всех
+   * сборках (аргумент eASSERT в release не вычисляется - производить
+   * привязку реестра внутри assert'а нельзя), реестр в этой точке ещё не
    * тронут после «отравления», поэтому никакой откат не требуется. */
-  eASSERT0(env, tbl_setup(env, &env->kvs[dbi], &txn->dbs[dbi]) == MDBX_SUCCESS);
+  const int tbl_setup_rc = tbl_setup(env, &env->kvs[dbi], &txn->dbs[dbi]);
+  eASSERT0(env, tbl_setup_rc == MDBX_SUCCESS);
+  if (unlikely(tbl_setup_rc != MDBX_SUCCESS)) {
+    txn->dbi_state[dbi] = DBI_LINDO;
+    txn->flags |= MDBX_TXN_ERROR;
+    return MDBX_PROBLEM;
+  }
 
   env->dbs_flags[dbi] = (uint8_t)db_flags | DB_VALID;
   atomic_store32(&env->dbi_seqs[dbi], seq, mo_AcquireRelease);
@@ -436,40 +448,50 @@ int dbi_update(MDBX_txn *txn, bool commit) {
   MDBX_env *const env = txn->env;
   bool locked = false;
   defer_free_item_t *defer_chain = nullptr;
-  TXN_FOREACH_DBI_USER(txn, dbi) {
-    if (likely((txn->dbi_state[dbi] & (commit ? DBI_SLAIN : DBI_CREAT)) == 0))
-      continue;
-    if (!locked) {
-      int err = osal_fastmutex_acquire(&env->dbi_lock);
-      if (unlikely(err != MDBX_SUCCESS))
-        return err;
-      locked = true;
-      if (unlikely(dbi >= env->n_dbi))
-        /* хендл был закрыт из другого потока пока захватывали блокировку */
+  /* Commit вложенной транзакции ничего не разряжает: удаление становится
+   * видимым другим транзакциям лишь на коммите базовой, и родитель ещё может
+   * откатиться, восстановив таблицу. Метки DBI_SLAIN, перенесённые в родителя
+   * вместе с изменениями вложенной, закроют слоты на его завершении — форма
+   * «обязательство переходит к родителю», как у undo переименований выше. */
+  if (!commit || !txn->parent)
+    TXN_FOREACH_DBI_USER(txn, dbi) {
+      if (likely((txn->dbi_state[dbi] & (commit ? DBI_SLAIN : DBI_CREAT)) == 0))
         continue;
-    }
-    tASSERT0(txn, dbi < env->n_dbi);
-    if (dbi_changed(txn, dbi))
-      continue;
-    if (commit && !(txn->dbi_state[dbi] & DBI_SLAIN)) {
-      env->dbs_flags[dbi] = (uint8_t)txn->dbs[dbi].flags | DB_VALID;
-    } else {
-      uint32_t seq = dbi_seq_next(env, dbi);
-      defer_free_item_t *item = env->kvs[dbi].name.iov_base;
-      if (item) {
-        env->dbs_flags[dbi] = 0;
-        env->kvs[dbi].name.iov_len = 0;
-        env->kvs[dbi].name.iov_base = nullptr;
-        atomic_store32(&env->dbi_seqs[dbi], seq, mo_AcquireRelease);
-        osal_fence_producer();
-        item->next = defer_chain;
-        defer_chain = item;
-      } else {
-        eASSERT0(env, env->kvs[dbi].name.iov_len == 0);
-        eASSERT0(env, env->dbs_flags[dbi] == 0);
+      if (!locked) {
+        int err = osal_fastmutex_acquire(&env->dbi_lock);
+        if (unlikely(err != MDBX_SUCCESS))
+          return err;
+        locked = true;
+        if (unlikely(dbi >= env->n_dbi))
+          /* хендл был закрыт из другого потока пока захватывали блокировку */
+          continue;
+      }
+      tASSERT0(txn, dbi < env->n_dbi);
+      if (dbi_changed(txn, dbi))
+        continue;
+      /* Синхронизация env->dbs_flags из txn->dbs на коммите (ветка без
+       * DBI_SLAIN в прежнем фильтре здесь) никогда не была достижима:
+       * фильтр пропускает на коммите лишь DBI_SLAIN-слоты, а переключение
+       * реестра при пересоздании выполняется при open, поскольку компараторы
+       * слота разделяются курсорами всех транзакций (лемма
+       * dropped-table-recreate-honest-binding). */
+      {
+        uint32_t seq = dbi_seq_next(env, dbi);
+        defer_free_item_t *item = env->kvs[dbi].name.iov_base;
+        if (item) {
+          env->dbs_flags[dbi] = 0;
+          env->kvs[dbi].name.iov_len = 0;
+          env->kvs[dbi].name.iov_base = nullptr;
+          atomic_store32(&env->dbi_seqs[dbi], seq, mo_AcquireRelease);
+          osal_fence_producer();
+          item->next = defer_chain;
+          defer_chain = item;
+        } else {
+          eASSERT0(env, env->kvs[dbi].name.iov_len == 0);
+          eASSERT0(env, env->dbs_flags[dbi] == 0);
+        }
       }
     }
-  }
 
   if (locked) {
     size_t i = env->n_dbi;
@@ -815,27 +837,23 @@ static int dbi_open_locked(MDBX_txn *txn, cursor_couple_t *maindb_cx, unsigned u
       if (unlikely(rc != MDBX_SUCCESS)) {
         if (rc != MDBX_BAD_DBI)
           goto gone;
-        switch (txn->dbi_state[slot]) {
-        default:
-          goto gone;
-        case DBI_SLAIN | DBI_LINDO:
-        case DBI_SLAIN | DBI_OLDEN | DBI_LINDO:
-          /* таблица была удалена в этой или в зафиксированной дочерней транзакции */
+        if (txn->dbi_state[slot] & DBI_SLAIN) {
+          /* таблица была удалена в этой или в зафиксированной дочерней транзакции;
+           * метка может быть в композиции с CREAT|FRESH|DIRTY родителя - таблица,
+           * созданная в этой семье, удалена в зафиксированной вложенной */
           if ((user_flags & MDBX_CREATE) == 0) {
             rc = MDBX_NOTFOUND;
             goto gone;
           }
-          break;
-        case DBI_OLDEN | DBI_LINDO:
-          /* хендл использовался, стал невалидным, но теперь явно пере-открывается */
-          break;
-        case DBI_LINDO:
-          /* хендл был инициализирован в дочерней транзакции, но она была прервана */
-          break;
+        } else if (txn->dbi_state[slot] != (DBI_OLDEN | DBI_LINDO) && txn->dbi_state[slot] != DBI_LINDO) {
+          goto gone;
         }
         const bool slain_origin = (txn->dbi_state[slot] & DBI_SLAIN) != 0;
         eASSERT0(env, !txn->cursors[slot]);
-        txn->dbi_state[slot] = DBI_LINDO;
+        /* биты «новой таблицы» семьи сохраняются: пересоздание в этой же
+         * транзакции не должно терять сведения о созданной здесь таблице,
+         * иначе её abort оставит слот незакрытым */
+        txn->dbi_state[slot] = DBI_LINDO | (txn->dbi_state[slot] & (DBI_CREAT | DBI_FRESH | DBI_DIRTY));
         txn->dbi_seqs[slot] = 0;
         rc = dbi_import(txn, slot);
         if (unlikely(rc != MDBX_SUCCESS)) {
@@ -984,9 +1002,12 @@ create:
   else
     eASSERT0(env, env->dbs_flags[slot] == (DB_VALID | (user_flags & DB_PERSISTENT_FLAGS)) &&
                       env->dbs_flags[slot] == (DB_VALID | txn->dbs[slot].flags) &&
-                      txn->dbi_state[slot] == (DBI_LINDO | DBI_VALID | DBI_STALE));
+                      (txn->dbi_state[slot] & ~(DBI_CREAT | DBI_FRESH | DBI_DIRTY)) ==
+                          (uint8_t)(DBI_LINDO | DBI_VALID | DBI_STALE));
   eASSERT0(env, !txn->cursors[slot]);
-  txn->dbi_state[slot] = dbi_state;
+  /* для клонов слот заявлен этим вызовом и битов «новой таблицы» семьи не
+   * несёт; для повторного создания на слоте из ветки скана сохраняем их */
+  txn->dbi_state[slot] = dbi_state | (clone ? 0 : (txn->dbi_state[slot] & (DBI_CREAT | DBI_FRESH | DBI_DIRTY)));
   if (clone) {
     env->dbs_flags[slot] = (uint8_t)txn->dbs[slot].flags;
     rc = dbi_bind(txn, slot, user_flags, keycmp, datacmp);
@@ -1118,22 +1139,18 @@ int dbi_open(MDBX_txn *txn, const MDBX_val *const name, unsigned user_flags, MDB
     if (unlikely(rc != MDBX_SUCCESS)) {
       if (rc != MDBX_BAD_DBI)
         return rc;
-      switch (txn->dbi_state[slot]) {
-      default:
-        return rc;
-      case DBI_SLAIN | DBI_LINDO:
-      case DBI_SLAIN | DBI_OLDEN | DBI_LINDO:
-        /* таблица была удалена в этой или в зафиксированной дочерней транзакции */
+      if (txn->dbi_state[slot] & DBI_SLAIN) {
+        /* таблица была удалена в этой или в зафиксированной дочерней транзакции,
+         * метка может быть в композиции с битами «новой таблицы» семьи */
         if ((user_flags & MDBX_CREATE) == 0)
           return MDBX_NOTFOUND;
         goto slowpath_locking;
-      case DBI_OLDEN | DBI_LINDO:
-        /* хендл использовался, стал невалидным, но теперь явно пере-открывается */
-        goto slowpath_locking;
-      case DBI_LINDO:
-        /* хендл был инициализирован в дочерней транзакции, но она была прервана */
-        goto slowpath_locking;
       }
+      if (txn->dbi_state[slot] != (DBI_OLDEN | DBI_LINDO) && txn->dbi_state[slot] != DBI_LINDO)
+        return rc;
+      /* хендл использовался, стал невалидным, но теперь явно пере-открывается,
+       * либо был инициализирован в дочерней транзакции, но она была прервана */
+      goto slowpath_locking;
     }
 
     if (unlikely(snap.sequence != atomic_load32(&env->dbi_seqs[slot], mo_AcquireRelease) ||

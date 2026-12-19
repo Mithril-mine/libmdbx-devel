@@ -16,9 +16,9 @@
 
 // The unit of https://github.com/Mithril-mine/libmdbx-devel/issues/1003 "dbi: открытие таблицы
 // с MDBX_CREATE и иными флагами после mdbx_drop() в той же транзакции портит слот/отвечает SUCCESS без создания".
-// Every EXPECT that deviates from the current code's answer carries a `// RED:` comment; a TEST whose pending
-// legs are not landed yet begins with a GTEST_SKIP() naming the pending change, so that every commit of the
-// fix series stays green while the distance-to-target is visible in the file.
+// The engine side is landed by the three-commit fix series; the intermediate commits kept the not-yet-landed
+// legs' expectations marked `// RED:` behind an explained GTEST_SKIP() (see the commits' messages), all of
+// them are green since the series' completion.
 //
 // The desired behaviour (the owner's word, 19.12):
 //   (A) a handle of a table CREATED in the transaction is not visible outside until its commit, so dropping such a
@@ -158,6 +158,7 @@ TEST(dbi_handle_lifetime_gh1003, recreate_other_flags_same_txn) {
 
     /* The honest re-creation: the MAIN_DBI record exists at the open with the new flags. */
     EXPECT_NO_FATAL_FAILURE(expect_main_has_t(w.handle(), MDBX_REVERSEKEY));
+
     /* The re-created incarnation of a pre-existing table is no longer reported as
      * "created in this transaction" (the conscious change against master, where the
      * broken leg kept DBI_CREAT): the slot survives an abort through the rebind
@@ -166,7 +167,6 @@ TEST(dbi_handle_lifetime_gh1003, recreate_other_flags_same_txn) {
     EXPECT_EQ(mdbx_dbi_flags_ex(w.handle(), h2, &recreated_flags, &recreated_state), MDBX_SUCCESS);
     EXPECT_EQ(recreated_flags, (unsigned)MDBX_REVERSEKEY);
     EXPECT_EQ(recreated_state, (unsigned)MDBX_DBI_DIRTY);
-
 
     /* The old data is not visible through the new handle; the new one is writable. */
     EXPECT_EQ(get_rc(w.handle(), h2, kKeyOld, &value), MDBX_NOTFOUND);
@@ -327,14 +327,10 @@ TEST(dbi_handle_lifetime_gh1003, drop_preexisting_handle_commit_and_abort) {
     expect_value(value, kValCtrl);
 }
 
-/* The desired case B over nested transactions (control, green today): the drop in a nested txn touches nothing
- * until its commit; the committed drop slays the parent's own view and closes the env slot at the parent's commit;
- * the other holders are served until that commit. */
+/* The desired case B over nested transactions: the drop in a nested txn touches nothing
+ * until its commit; the committed drop slays the parent's own view but the env slot stays served to the other
+ * holders until the parent's own commit closes it. */
 TEST(dbi_handle_lifetime_gh1003, drop_preexisting_handle_nested) {
-  /* The close-after-a-committed-nested-drop leg (the handle must stay served until the outer commit) is landed by
-   * the follow-up "dbi: a nested transaction's commit no longer closes the handles..." commit of
-   * https://github.com/Mithril-mine/libmdbx-devel/issues/1003; its expectation is marked `// RED:` below. */
-  GTEST_SKIP() << "pending: the nested-commit SLAIN discharge of issue 1003 is not landed in this commit yet";
   const env_files_guard guard({kDb});
   mdbx::env_managed env = open_env();
   ASSERT_NO_THROW(setup_two_tables(env));
@@ -819,10 +815,6 @@ TEST(dbi_handle_lifetime_gh1003, clone_drop_nested_commit_outer) {
 /* An existing table dropped by a committed nested txn: the outer abort restores the table, the
  * foreign holder keeps being served through both (F6). */
 TEST(dbi_handle_lifetime_gh1003, drop_existing_nested_commit_outer_abort) {
-  /* The nested-commit non-discharge (the outer commit closes, the abort restores) is landed by the
-   * follow-up "dbi: a nested transaction's commit no longer closes the handles..." commit of
-   * https://github.com/Mithril-mine/libmdbx-devel/issues/1003. */
-  GTEST_SKIP() << "pending: the nested-commit SLAIN discharge of issue 1003 is not landed in this commit yet";
   const env_files_guard guard({kDb});
   mdbx::env_managed env = open_env();
   ASSERT_NO_THROW(setup_two_tables(env));
@@ -1155,6 +1147,43 @@ TEST(dbi_handle_lifetime_gh1003, recreate_open_enomem_keeps_slot_doomed) {
   MDBX_dbi hz = 0;
   ASSERT_EQ(mdbx_dbi_open(w2.handle(), "z", MDBX_CREATE, &hz), MDBX_SUCCESS);
   EXPECT_EQ(hz, h1) << "the doomed slot must be freed by the commit and reused";
+  ASSERT_NO_THROW(w2.commit());
+}
+
+/* The same-flags re-open of a family-created table dropped by a committed nested
+ * txn takes the create: leg of dbi_open_locked() - its DBI_CREAT preservation
+ * makes the outer abort close the slot, so "t" is NOTFOUND and a new table takes
+ * the same slot. */
+TEST(dbi_handle_lifetime_gh1003, recreate_family_created_same_flags_then_abort) {
+  const env_files_guard guard({kDb});
+  mdbx::env_managed env = open_env();
+
+  mdbx::txn_managed w = env.start_write();
+  MDBX_dbi h1 = 0;
+  ASSERT_EQ(mdbx_dbi_open(w.handle(), "t", MDBX_CREATE, &h1), MDBX_SUCCESS);
+  MDBX_val key = val_of(kKeyOld), value = val_of(kValOld);
+  ASSERT_EQ(mdbx_put(w.handle(), h1, &key, &value, MDBX_UPSERT), MDBX_SUCCESS);
+
+  mdbx::txn_managed n = w.start_nested();
+  ASSERT_EQ(mdbx_drop(n.handle(), h1, true), MDBX_SUCCESS);
+  ASSERT_NO_THROW(n.commit());
+
+  /* The same-flags re-open: MDBX_CREATE carries no persistent bits, so dbi_bind()
+   * binds in-sync and the create: leg re-creates the absent record on the slot. */
+  MDBX_dbi h2 = 0;
+  ASSERT_EQ(mdbx_dbi_open(w.handle(), "t", MDBX_CREATE, &h2), MDBX_SUCCESS);
+  EXPECT_EQ(h2, h1);
+  key = val_of(kKeyNew);
+  value = val_of(kValNew);
+  ASSERT_EQ(mdbx_put(w.handle(), h2, &key, &value, MDBX_UPSERT), MDBX_SUCCESS);
+  ASSERT_NO_THROW(w.abort());
+
+  mdbx::txn_managed w2 = env.start_write();
+  MDBX_dbi h3 = 0;
+  EXPECT_EQ(mdbx_dbi_open(w2.handle(), "t", MDBX_DB_DEFAULTS, &h3), MDBX_NOTFOUND);
+  MDBX_dbi hz = 0;
+  ASSERT_EQ(mdbx_dbi_open(w2.handle(), "z", MDBX_CREATE, &hz), MDBX_SUCCESS);
+  EXPECT_EQ(hz, h1) << "the freed slot of the aborted family-created table must be reused";
   ASSERT_NO_THROW(w2.commit());
 }
 
