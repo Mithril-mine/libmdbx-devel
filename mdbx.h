@@ -6513,6 +6513,11 @@ LIBMDBX_API int mdbx_cursor_get_batch(MDBX_cursor *cursor, size_t *count, MDBX_v
  *
  * This function stores key/data pairs into the table. The cursor is
  * positioned at the new item, or on failure usually near it.
+ * A put that stores nothing new does not position the cursor on a new
+ * item: with the same data under \ref MDBX_CURRENT the cursor keeps its
+ * state, and an empty \ref MDBX_MULTIPLE batch leaves the cursor's
+ * position unchanged, or - with \ref MDBX_CURRENT - where the deletion of the
+ * current values left it.
  *
  * \param [in] cursor    A cursor handle returned by \ref mdbx_cursor_open().
  * \param [in] key       The key operated on.
