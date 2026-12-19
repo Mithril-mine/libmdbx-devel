@@ -17,11 +17,11 @@
 #include <gtest/gtest.h>
 
 #include "../../support/engine-log-file.h++"
+#include "../../support/env-guard.h++"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <string>
 #include <vector>
 #ifndef _WIN32
 #include <poll.h>
@@ -37,16 +37,15 @@ namespace {
 const char *const kDb = "issue319.mdbx";
 const int kMainDbi = 1;
 
-void remove_db() {
-  std::remove(kDb);
-  std::remove((std::string(kDb) + MDBX_LOCK_SUFFIX).c_str());
-}
-
-struct db_remover {
-  const char *path;
-  explicit db_remover(const char *p) : path(p) { remove_db(); }
-  ~db_remover() { remove_db(); }
-};
+// The database files are owned by env_files_guard (tests/AGENTS.md,
+// "Test hygiene & cleanup", `@anchor:tests-agents-md-hygiene`), not by a
+// hand-rolled remover: it reports deletion failures (ADD_FAILURE in the
+// destructor), removes directory environments and the wide-suffix lck
+// companions on unicode Windows builds. Neither an RAII guard nor any other
+// in-process cleanup covers a kill by the CTest timeout, whose leftovers went
+// red on hygiene-scan (issue
+// https://github.com/Mithril-mine/libmdbx-devel/issues/983) - the guard's
+// constructor keeps the next run clean in that case.
 
 MDBX_env *open_env(const char *path, MDBX_env_flags_t extra_flags) {
   MDBX_env *env = nullptr;
@@ -86,7 +85,7 @@ void must_put(MDBX_txn *txn, MDBX_dbi dbi, const char *k, const char *v) {
 /* Item 1: mdbx_cursor_renew(NULL, mc) must not dereference the null txn. */
 TEST(api_contract_gh0319, pp1_renew_with_null_txn) {
   unit_engine_logger engine_record;
-  db_remover guard(kDb);
+  const env_files_guard guard({kDb});
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
   MDBX_cursor *cursor = mdbx_cursor_create(nullptr);
@@ -116,7 +115,7 @@ TEST(api_contract_gh0319, pp2_info_of_unopened_env) {
 /* Item 3: MDBX_NEXT_MULTIPLE/PREV_MULTIPLE require MDBX_DUPFIXED. */
 TEST(api_contract_gh0319, pp3_multiple_requires_dupfixed) {
   unit_engine_logger engine_record;
-  db_remover guard(kDb);
+  const env_files_guard guard({kDb});
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
   MDBX_txn *txn = nullptr;
@@ -145,7 +144,7 @@ TEST(api_contract_gh0319, pp3_multiple_requires_dupfixed) {
    mdbx_estimate_move() must treat MDBX_RESULT_TRUE as success. */
 TEST(api_contract_gh0319, pp4_estimate_honors_data_bounds) {
   unit_engine_logger engine_record;
-  db_remover guard(kDb);
+  const env_files_guard guard({kDb});
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
   MDBX_txn *txn = nullptr;
@@ -186,7 +185,7 @@ static int scan_predicate_never_matches(void *, MDBX_val *, MDBX_val *, void *) 
 
 TEST(api_contract_gh0319, pp5_scan_next_dup_single_values) {
   unit_engine_logger engine_record;
-  db_remover guard(kDb);
+  const env_files_guard guard({kDb});
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
   MDBX_txn *txn = nullptr;
@@ -233,7 +232,7 @@ static bool wait_byte(int fd, char *out) {
 
 TEST(api_contract_gh0319, pp7_readers_full_after_dead_cleanup) {
   unit_engine_logger engine_record;
-  db_remover guard(kDb);
+  const env_files_guard guard({kDb});
   MDBX_env *parent = nullptr;
   ASSERT_EQ(mdbx_env_create(&parent), MDBX_SUCCESS);
   ASSERT_EQ(mdbx_env_set_maxreaders(parent, 2), MDBX_SUCCESS);
@@ -329,7 +328,6 @@ TEST(api_contract_gh0319, pp7_readers_full_after_dead_cleanup) {
   if (txn)
     mdbx_txn_abort(txn);
   mdbx_env_close(env);
-  remove_db();
 }
 #endif /* !_WIN32 */
 
@@ -337,7 +335,7 @@ TEST(api_contract_gh0319, pp7_readers_full_after_dead_cleanup) {
    by mdbx_cursor_put()/mdbx_cursor_del(). */
 TEST(api_contract_gh0319, pp8_internal_node_flags_rejected) {
   unit_engine_logger engine_record;
-  db_remover guard(kDb);
+  const env_files_guard guard({kDb});
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
   MDBX_txn *txn = nullptr;
@@ -363,7 +361,7 @@ TEST(api_contract_gh0319, pp8_internal_node_flags_rejected) {
    MDBX_TXN_FULL once the dirty-page limit is reached mid-batch. */
 TEST(api_contract_gh0319, pp10_multiple_batch_spills) {
   unit_engine_logger engine_record;
-  db_remover guard(kDb);
+  const env_files_guard guard({kDb});
   MDBX_env *env = nullptr;
   ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
   ASSERT_EQ(mdbx_env_set_maxdbs(env, 4), MDBX_SUCCESS);
@@ -450,7 +448,7 @@ TEST(api_contract_gh0319, pp10_multiple_batch_spills) {
    MDBX_NOOVERWRITE with the value filled in old_data) keeps working. */
 TEST(api_contract_gh0319, pp11_replace_flags_validation) {
   unit_engine_logger engine_record;
-  db_remover guard(kDb);
+  const env_files_guard guard({kDb});
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
   MDBX_txn *txn = nullptr;
@@ -536,7 +534,7 @@ TEST(api_contract_gh0319, pp11_replace_flags_validation) {
    (in accord with LMDB), and prepares the cursor for MDBX_NEXT_MULTIPLE. */
 TEST(api_contract_gh0319, pp12_get_multiple_positioning) {
   unit_engine_logger engine_record;
-  db_remover guard(kDb);
+  const env_files_guard guard({kDb});
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
   MDBX_txn *txn = nullptr;
@@ -589,7 +587,7 @@ TEST(api_contract_gh0319, pp12_get_multiple_positioning) {
    MDBX_RESULT_TRUE for the last chunk. */
 TEST(api_contract_gh0319, pp13_get_batch_end_of_data) {
   unit_engine_logger engine_record;
-  db_remover guard(kDb);
+  const env_files_guard guard({kDb});
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
   MDBX_txn *txn = nullptr;
@@ -647,7 +645,7 @@ TEST(api_contract_gh0319, pp13_get_batch_end_of_data) {
    moving in the corresponding direction makes sense. */
 TEST(api_contract_gh0319, pp14_on_first_last_unpositioned) {
   unit_engine_logger engine_record;
-  db_remover guard(kDb);
+  const env_files_guard guard({kDb});
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
   MDBX_txn *txn = nullptr;
@@ -726,7 +724,7 @@ TEST(api_contract_gh0319, pp14_on_first_last_unpositioned) {
    fails with MDBX_KEYEXIST. */
 TEST(api_contract_gh0319, pp15_dbi_rename_same_name) {
   unit_engine_logger engine_record;
-  db_remover guard(kDb);
+  const env_files_guard guard({kDb});
   MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
   ASSERT_NE(env, nullptr);
   MDBX_txn *txn = nullptr;
