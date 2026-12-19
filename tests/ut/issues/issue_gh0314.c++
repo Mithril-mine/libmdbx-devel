@@ -16,13 +16,13 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
-#include <string>
 
 // Regression test for https://github.com/Mithril-mine/libmdbx-devel/issues/314
 // When an mdbx_env_chk() callback returned an error from `scope_push` (as
@@ -42,16 +42,15 @@ namespace {
 
 const char *const kDb = "issue314.mdbx";
 
-void remove_db() {
-  std::remove(kDb);
-  std::remove((std::string(kDb) + "-lck").c_str());
-}
-
-/* Deletes the database before the test and on every exit path of it. */
-struct db_remover {
-  db_remover() { remove_db(); }
-  ~db_remover() { remove_db(); }
-};
+// The database files are owned by env_files_guard (tests/AGENTS.md,
+// "Test hygiene & cleanup", `@anchor:tests-agents-md-hygiene`), not by a
+// hand-rolled remover: it reports deletion failures (ADD_FAILURE in the
+// destructor), removes directory environments and the wide-suffix lck
+// companions on unicode Windows builds. Neither an RAII guard nor any other
+// in-process cleanup covers a kill by the CTest timeout, whose leftovers went
+// red on hygiene-scan (issue
+// https://github.com/Mithril-mine/libmdbx-devel/issues/983) - the guard's
+// constructor keeps the next run clean in that case.
 
 /* The failing callback counts its calls and fails the `fail_at`-th one (1-based; 0 never fails). */
 int calls, fail_at, entered, left;
@@ -137,8 +136,8 @@ int run_chk(MDBX_env *env, MDBX_chk_severity_t verbosity, int at) {
 } // namespace
 
 TEST(chk_callback_error_gh0314, chk_survives_a_failing_callback) {
+  const env_files_guard cleanup({kDb});
   MDBX_TST_TIMEOUT_SKIP();
-  const db_remover cleanup;
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
   {
@@ -179,8 +178,8 @@ TEST(chk_callback_error_gh0314, chk_survives_a_failing_callback) {
  * mdbx_env_chk() must report MDBX_PROBLEM, account the refusal as a problem,
  * keep the entered/left scopes balanced and produce no phantom issues. */
 TEST(chk_callback_error_gh0314, chk_accounts_a_declined_scope) {
+  const env_files_guard cleanup({kDb});
   MDBX_TST_TIMEOUT_SKIP();
-  const db_remover cleanup;
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
   {
@@ -214,8 +213,8 @@ TEST(chk_callback_error_gh0314, chk_accounts_a_declined_scope) {
 /* Declining the GC-scope: without the GC data the used/GC pages mismatch
  * checks must be skipped (no phantom issues), the refusal must be accounted. */
 TEST(chk_callback_error_gh0314, chk_declined_gc_scope_has_no_phantom_problems) {
+  const env_files_guard cleanup({kDb});
   MDBX_TST_TIMEOUT_SKIP();
-  const db_remover cleanup;
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
   {
@@ -244,8 +243,8 @@ TEST(chk_callback_error_gh0314, chk_declined_gc_scope_has_no_phantom_problems) {
 /* Declining the B-Trees traversal scope: the GC and KV stages must be skipped
  * (the tree_problems seeding), with the refusal accounted. */
 TEST(chk_callback_error_gh0314, chk_declined_tree_scope_skips_gc_and_kv) {
+  const env_files_guard cleanup({kDb});
   MDBX_TST_TIMEOUT_SKIP();
-  const db_remover cleanup;
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
 
@@ -262,8 +261,8 @@ TEST(chk_callback_error_gh0314, chk_declined_tree_scope_skips_gc_and_kv) {
  * performed, so the check must stop with MDBX_PROBLEM (no cascade of issues
  * from the sections operating on absent data). */
 TEST(chk_callback_error_gh0314, chk_declined_meta_scope_stops_the_check) {
+  const env_files_guard cleanup({kDb});
   MDBX_TST_TIMEOUT_SKIP();
-  const db_remover cleanup;
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
 
