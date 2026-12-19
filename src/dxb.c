@@ -1694,10 +1694,20 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
                                                                                         : MDBX_NOMETASYNC_LAZY_WRITEMAP;
   env->lck->meta_sync_txnid.weak = pending->txnid_a[__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__].weak - sync_txnid_dist;
 
-  *troika = meta_tap(env);
+  /* The deliberate whole-troika_t store through the pointer argument, followed by the refresh of
+   * the writing-txn chain's troika below. A false positive: every caller passes a full-size
+   * troika_t - &env->basal_txn->wr.troika (env_sync(), mdbx_env_set_geometry()), &txn->wr.troika
+   * (txn_basal_commit(), gc_alloc_ex(), defrag_load_gc()) or a local (dxb_setup()). GCC 15,
+   * having inlined mdbx_env_close_ex() => env_sync() => dxb_sync_locked(), models the destination
+   * as its first member `fsm` (1 byte) and reports the whole-struct store as
+   * -Wstringop-overflow. The intermediate local gives the return value a full-size object that
+   * the analysis sizes correctly.
+   * Workaround for https://github.com/Mithril-mine/libmdbx-devel/issues/937 */
+  const troika_t tap = meta_tap(env);
+  *troika = tap;
   for (MDBX_txn *txn = env->basal_txn; txn; txn = txn->nested)
     if (troika != &txn->wr.troika)
-      txn->wr.troika = *troika;
+      txn->wr.troika = tap;
 
   /* LY: shrink datafile if needed */
   if (unlikely(shrink)) {
