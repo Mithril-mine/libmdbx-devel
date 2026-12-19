@@ -364,16 +364,10 @@ TEST(dbi_handle_lifetime_gh1003, drop_preexisting_handle_nested) {
   EXPECT_EQ(get_rc(r.handle(), hr, kKeyOld, &value), MDBX_BAD_DBI); /* closed at the parent's commit */
 }
 
-/* The desired case C, the commit leg (RED): a table not created but opened in the txn - the handle appeared in it
+/* The desired case C, the commit leg: a table not created but opened in the txn - the handle appeared in it
  * through the clone path (a fresh env instance, the slot allocated by this txn), so the handle is immediately
- * visible to other transactions and the drop must close it only on the commit. Today mdbx_drop() takes the
- * immediate-close branch on DBI_FRESH and the other holders die at the drop. */
+ * visible to other transactions and the drop closes it only on the commit. */
 TEST(dbi_handle_lifetime_gh1003, drop_opened_in_txn_handle_commit) {
-  /* The desired case C close-timing (the drop of a table opened, not created, in the txn must defer the handle
-   * close to the commit) is landed by the follow-up "dbi: a table opened (not created) in a transaction keeps
-   * its handle until the transaction ends when dropped..." commit of
-   * https://github.com/Mithril-mine/libmdbx-devel/issues/1003; the deviating expectation is marked `// RED:` below. */
-  GTEST_SKIP() << "pending: the mdbx_drop DBI_FRESH close-timing of issue 1003 is not landed in this commit yet";
   const env_files_guard guard({kDb});
   {
     /* The tables are committed by a previous env instance, so this instance's registry starts empty and the writer's
@@ -394,10 +388,7 @@ TEST(dbi_handle_lifetime_gh1003, drop_opened_in_txn_handle_commit) {
   ASSERT_EQ(mdbx_drop(w.handle(), h1, true), MDBX_SUCCESS);
   MDBX_val value;
   EXPECT_EQ(get_rc(w.handle(), h1, kKeyOld, &value), MDBX_BAD_DBI); /* the dropping txn's own view is slain */
-  EXPECT_EQ(get_rc(r.handle(), hr, kKeyOld, &value), MDBX_SUCCESS); // RED: today the slot is closed immediately
-                                                                    // (DBI_FRESH takes the immediate-close branch
-                                                                    // of mdbx_drop()), so the reader answers
-                                                                    // MDBX_BAD_DBI; desired - served until commit.
+  EXPECT_EQ(get_rc(r.handle(), hr, kKeyOld, &value), MDBX_SUCCESS); /* the other holders are served until commit */
   if (value.iov_base)
     expect_value(value, kValOld);
   ASSERT_NO_THROW(w.commit());
@@ -407,12 +398,9 @@ TEST(dbi_handle_lifetime_gh1003, drop_opened_in_txn_handle_commit) {
   EXPECT_EQ(mdbx_dbi_open(r2.handle(), "t", MDBX_DB_DEFAULTS, &hr2), MDBX_NOTFOUND);
 }
 
-/* The desired case C, the abort leg (RED): the dropped handle of a clone-opened table stays untouched on the abort
- * (the drop itself is undone, the table is restored). Today the slot was already released at the drop. */
+/* The desired case C, the abort leg: the dropped handle of a clone-opened table stays untouched on the abort
+ * (the drop itself is undone, the table is restored, the slot stays). */
 TEST(dbi_handle_lifetime_gh1003, drop_opened_in_txn_handle_abort) {
-  /* The desired case C close-timing is landed by the follow-up mdbx_drop commit of
-   * https://github.com/Mithril-mine/libmdbx-devel/issues/1003; the deviating expectation is marked `// RED:` below. */
-  GTEST_SKIP() << "pending: the mdbx_drop DBI_FRESH close-timing of issue 1003 is not landed in this commit yet";
   const env_files_guard guard({kDb});
   {
     mdbx::env_managed env1 = open_env();
@@ -432,8 +420,7 @@ TEST(dbi_handle_lifetime_gh1003, drop_opened_in_txn_handle_abort) {
 
   /* The reader's handle survives the abort: the table is restored and serves. */
   MDBX_val value;
-  EXPECT_EQ(get_rc(r.handle(), hr, kKeyOld, &value), MDBX_SUCCESS); // RED: today the slot was released at the drop,
-                                                                    // so the reader answers MDBX_BAD_DBI.
+  EXPECT_EQ(get_rc(r.handle(), hr, kKeyOld, &value), MDBX_SUCCESS);
   if (value.iov_base)
     expect_value(value, kValOld);
 
@@ -446,14 +433,10 @@ TEST(dbi_handle_lifetime_gh1003, drop_opened_in_txn_handle_abort) {
     expect_value(value, kValOld);
 }
 
-/* The desired case C over a nested txn, the abort leg (RED): the clone path inside a nested txn, the drop in it,
+/* The desired case C over a nested txn, the abort leg: the clone path inside a nested txn, the drop in it,
  * the nested txn aborted - the reader's handle stays served (the drop is undone, the table is restored, the slot
- * stays). Today DBI_FRESH takes the immediate-close branch of mdbx_drop() and the slot is released at the drop. */
+ * stays). */
 TEST(dbi_handle_lifetime_gh1003, drop_opened_in_nested_handle_abort) {
-  /* The desired case C close-timing over a nested txn is landed by the follow-up mdbx_drop commit of
-   * https://github.com/Mithril-mine/libmdbx-devel/issues/1003; the deviating expectations are marked `// RED:` below.
-   */
-  GTEST_SKIP() << "pending: the mdbx_drop DBI_FRESH close-timing of issue 1003 is not landed in this commit yet";
   const env_files_guard guard({kDb});
   {
     mdbx::env_managed env1 = open_env();
@@ -472,13 +455,11 @@ TEST(dbi_handle_lifetime_gh1003, drop_opened_in_nested_handle_abort) {
 
   ASSERT_EQ(mdbx_drop(n.handle(), h1, true), MDBX_SUCCESS);
   MDBX_val value;
-  EXPECT_EQ(get_rc(r.handle(), hr, kKeyOld, &value), MDBX_SUCCESS); // RED: today the slot is released at the drop,
-                                                                    // so the reader answers MDBX_BAD_DBI.
+  EXPECT_EQ(get_rc(r.handle(), hr, kKeyOld, &value), MDBX_SUCCESS); /* served between the drop and the nested abort */
   if (value.iov_base)
     expect_value(value, kValOld);
   ASSERT_NO_THROW(n.abort());
-  EXPECT_EQ(get_rc(r.handle(), hr, kKeyOld, &value), MDBX_SUCCESS); // RED: desired - the handle stays untouched by
-                                                                    // the nested abort; today it is already gone.
+  EXPECT_EQ(get_rc(r.handle(), hr, kKeyOld, &value), MDBX_SUCCESS); /* the nested abort touches nothing */
   if (value.iov_base)
     expect_value(value, kValOld);
 }
