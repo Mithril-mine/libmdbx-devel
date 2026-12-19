@@ -476,6 +476,10 @@ static int dbi_open_locked(MDBX_txn *txn, cursor_couple_t *maindb_cx, unsigned u
 
   tASSERT0(txn, env->kvs[MAIN_DBI].clc.k.cmp);
   defer_free_item_t *clone = nullptr;
+  /* The slot found by the name scan is a foreign, live one: the failures of the scan-found leg must not
+   * touch its registry state (see the gone label). The claim is set when this call allocates a fresh or
+   * a released slot, whose poison/name/sequence writes the bailout must roll back. */
+  bool slot_claimed = false;
 
   size_t slot = env->n_dbi;
   /* Is the DB already open? */
@@ -547,7 +551,26 @@ static int dbi_open_locked(MDBX_txn *txn, cursor_couple_t *maindb_cx, unsigned u
       }
 
     gone:
-      *defer_chain = dbi_close_locked(env, (MDBX_dbi)slot);
+      /* Every arrival here is from the scan above, i.e. the slot was found by its name with the DB_VALID
+       * registry state: a foreign, live slot that this call does not own. A failed open must leave the
+       * environment's handle state untouched: whatever this attempt wrote, it wrote to the transaction's
+       * own copy only - dbi_import() and the scan-branch resets wrote txn->dbi_state/txn->dbi_seqs/
+       * txn->dbs[slot].flags, tbl_fetch() wrote txn->dbs[slot] before its own validation - and
+       * dbi_close_locked() rolls none of that back (it only clears the registry's slot). Closing the slot
+       * here would break every other holder of the handle: their next touch answers MDBX_BAD_DBI, and the
+       * slot is free for a re-allocation under the same number. This covers every failure code that
+       * reaches this label with the registry state intact: the MDBX_INCOMPATIBLE/EINVAL answers of
+       * dbi_bind() (other flags or comparators), the absent-table MDBX_NOTFOUND (the record is absent from
+       * this transaction's snapshot, the codes of
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/630), the snapshot-refusal codes of
+       * tbl_fetch(), the dangling-cursor and the slain-handle answers - the drop of THIS transaction
+       * postpones the slot release to its commit (mdbx_drop()), so the slot is alive here regardless of
+       * the DBI_SLAIN mark (the released-slot damage of
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/987). A known limit: on a scan-found slot the
+       * re-create leg of dbi_bind() (a drop in the same transaction + an open with MDBX_CREATE and other
+       * flags) writes the registry's slot before its own tbl_setup() - the poison and the sequence - so a
+       * failure of that leg is not covered by this change:
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/1003, an open issue on the master line. */
       return rc;
     }
   }
@@ -559,6 +582,11 @@ static int dbi_open_locked(MDBX_txn *txn, cursor_couple_t *maindb_cx, unsigned u
   if (env->n_dbi == slot)
     eASSERT0(env, !env->dbs_flags[slot] && !env->kvs[slot].name.iov_len && !env->kvs[slot].name.iov_base);
 
+  /* From here the slot is claimed by this call: the poison, the sequence bump, the name reset and the
+   * possible n_dbi growth below are this call's own writes to the registry, which the bailout must roll
+   * back. The scan-found slots above are foreign and live - their registry state belongs to their
+   * holders and is never touched on a failure (see the gone label). */
+  slot_claimed = true;
   env->dbs_flags[slot] = DB_POISON;
   atomic_store32(&env->dbi_seqs[slot], dbi_seq_next(env, slot), mo_AcquireRelease);
   memset(&env->kvs[slot], 0, sizeof(env->kvs[slot]));
@@ -633,13 +661,27 @@ done:
   return MDBX_SUCCESS;
 
 bailout:
-  txn->dbi_state[slot] &= DBI_LINDO | DBI_OLDEN;
-  env->dbs_flags[slot] = 0;
-  if (clone) {
-    eASSERT0(env, !txn->cursors[slot] && !env->kvs[slot].name.iov_len && !env->kvs[slot].name.iov_base);
-    env->kvs[slot].name = name;
+  /* The txn-side marks of the failed attempt: a slot this call claimed (a fresh or a released one) is
+   * reset to its pre-open shape; a slot this call did not claim - the re-create via the scan's
+   * SLAIN+CREATE leg - keeps the DBI_SLAIN mark: the scan-branch reset and dbi_import() overwrite the
+   * state on the way to tbl_create(), so the bailout sets the bit back, and the next mdbx_dbi_open() by
+   * the same name in this transaction answers the slain-handle codes (MDBX_NOTFOUND without MDBX_CREATE,
+   * a fresh re-create attempt with it). */
+  txn->dbi_state[slot] = (txn->dbi_state[slot] & (DBI_LINDO | DBI_OLDEN)) | (slot_claimed ? 0 : DBI_SLAIN);
+  if (slot_claimed) {
+    /* The claimed (fresh/free) slot: roll this call's own registry writes back - the poison is cleared
+     * and the name is restored for dbi_close_locked() to release the slot via the defer chain. With
+     * clone == nullptr the name was never stored (it is assigned only under the clone), so
+     * dbi_close_locked() finds no name and does nothing: the sequence bump and the possible n_dbi growth
+     * remain - harmless for an unnamed free slot. A foreign slot found by the name scan keeps its
+     * registry state: its holders must keep the handle (see the gone label). */
+    env->dbs_flags[slot] = 0;
+    if (clone) {
+      eASSERT0(env, !txn->cursors[slot] && !env->kvs[slot].name.iov_len && !env->kvs[slot].name.iov_base);
+      env->kvs[slot].name = name;
+    }
+    *defer_chain = dbi_close_locked(env, (MDBX_dbi)slot);
   }
-  *defer_chain = dbi_close_locked(env, (MDBX_dbi)slot);
   return rc;
 }
 
@@ -761,8 +803,9 @@ int dbi_open(MDBX_txn *txn, const MDBX_val *const name, unsigned user_flags, MDB
       rc = tbl_fetch(txn, &cx.outer, slot, name, user_flags);
       if (unlikely(rc != MDBX_SUCCESS)) {
         /* таблица отсутствует, её нужно создавать (если запрос с MDBX_CREATE),
-         * либо освобождать слот; при этом fastpath_slot остаётся сброшенным,
-         * чтобы медленный путь повторил поиск и вернул реальную ошибку */
+         * либо отвечать ошибкой, не освобождая слот; при этом fastpath_slot
+         * остаётся сброшенным, чтобы медленный путь повторил поиск и вернул
+         * реальную ошибку */
         if (rc == MDBX_NOTFOUND && (user_flags & MDBX_CREATE))
           fastpath_slot = slot;
         goto slowpath_locking;
