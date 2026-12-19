@@ -1797,8 +1797,9 @@ typedef enum MDBX_cursor_op {
   /** Return key/data at current cursor position, without any movement.
    * Returns \ref MDBX_ENODATA when the cursor has no position at all
    * (fresh or reset), and \ref MDBX_NOTFOUND when it points past the last
-   * item. Usable as the start operation of \ref mdbx_cursor_scan()
-   * to scan from the current position. */
+   * item, including the end-of-data park left by a deletion of the records
+   * after the position. Usable as the start operation of
+   * \ref mdbx_cursor_scan() to scan from the current position. */
   MDBX_GET_CURRENT,
 
   /** \ref MDBX_DUPFIXED -only: Return a batch of up to a page of duplicate
@@ -6524,6 +6525,10 @@ LIBMDBX_API int mdbx_cursor_get_batch(MDBX_cursor *cursor, size_t *count, MDBX_v
  *      must still be provided, and must match it, otherwise the function
  *      return \ref MDBX_EKEYMISMATCH. With combination the
  *      \ref MDBX_ALLDUPS will replace all multi-values.
+ *      When the cursor points past the last item - the end-of-data park
+ *      left, for instance, by a deletion of the records after the position -
+ *      there is nothing to replace and the function returns
+ *      \ref MDBX_NOTFOUND, as \ref MDBX_GET_CURRENT does.
  *
  *      \note MDBX allows (unlike LMDB) you to change the size of the data and
  *      automatically handles reordering for sorted duplicates
@@ -6581,6 +6586,9 @@ LIBMDBX_API int mdbx_cursor_get_batch(MDBX_cursor *cursor, size_t *count, MDBX_v
  *                               by current thread.
  * \retval MDBX_EKEYMISMATCH  The given key value is mismatched to the current
  *                            cursor position
+ * \retval MDBX_NOTFOUND      With \ref MDBX_CURRENT, the cursor points past
+ *                            the last item, so there is nothing to replace
+ *                            (see \ref MDBX_GET_CURRENT).
  * \retval MDBX_MAP_FULL      The database is full,
  *                             see \ref mdbx_env_set_mapsize().
  * \retval MDBX_TXN_FULL      The transaction has too many dirty pages.
@@ -6622,6 +6630,9 @@ LIBMDBX_API int mdbx_cursor_put(MDBX_cursor *cursor, const MDBX_val *key, MDBX_v
  *          some possible errors are:
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
+ * \retval MDBX_ENODATA        The cursor refers to no record to delete: it
+ *                            has never been positioned, was reset, or points
+ *                            past the last item (see \ref mdbx_cursor_eof()).
  * \retval MDBX_MAP_FULL      The database is full,
  *                            see \ref mdbx_env_set_mapsize().
  * \retval MDBX_TXN_FULL      The transaction has too many dirty pages.
