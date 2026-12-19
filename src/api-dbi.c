@@ -92,8 +92,13 @@ __cold int mdbx_drop(MDBX_txn *txn, MDBX_dbi dbi, bool del) {
       if (likely(rc == MDBX_SUCCESS)) {
         tASSERT0(txn, txn->dbi_state[MAIN_DBI] & DBI_DIRTY);
         tASSERT0(txn, txn->flags & MDBX_TXN_DIRTY);
-        if ((txn->dbi_state[dbi] & (DBI_CREAT | DBI_FRESH)) == 0) {
-          /* postpone closing until txn commit */
+        if ((txn->dbi_state[dbi] & DBI_CREAT) == 0) {
+          /* Откладываем закрытие слота до завершения транзакции: хэндл,
+           * существовавший (или появившийся клоном) до начала транзакции,
+           * виден другим транзакциям, и удаление таблицы становится для них
+           * видимым лишь коммитом. DBI_FRESH здесь не препятствие: клон-открытие
+           * выделяет слот, но таблица существовала и до транзакции
+           * (https://github.com/Mithril-mine/libmdbx-devel/issues/1003). */
           txn->dbi_state[dbi] = DBI_SLAIN | DBI_LINDO;
           return rc;
         }

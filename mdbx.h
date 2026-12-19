@@ -5856,6 +5856,19 @@ LIBMDBX_API int mdbx_dbi_close(MDBX_env *env, MDBX_dbi dbi);
  *
  * \see mdbx_dbi_close() \see mdbx_dbi_open()
  *
+ * When `del` is `true`, the table's handle is closed either immediately or at
+ * the end of the transaction: a table that was created in the same transaction
+ * (invisible to other transactions until the commit) loses its handle at once,
+ * whereas for a table that existed before the transaction's start (including
+ * one opened, not created, by this transaction) the deletion becomes visible
+ * to other transactions only at the commit, so the handle stays served until
+ * then and is closed by it. A drop committed by a nested transaction closes
+ * the handles only at the commit of the outermost transaction carrying it.
+ * If the transaction is aborted, the deletion is discarded and no handle is
+ * touched, with one exception: handles killed by a re-open of the dropped
+ * table with other flags (see \ref mdbx_dbi_open()) stay dead, for their
+ * sequence number is not rolled back.
+ *
  * \param [in] txn  A transaction handle returned by \ref mdbx_txn_begin().
  * \param [in] dbi  A table handle returned by \ref mdbx_dbi_open().
  * \param [in] del  `false` to empty the DB, `true` to delete it
