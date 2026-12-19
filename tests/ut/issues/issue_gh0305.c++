@@ -16,9 +16,10 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
+
 #include <cstdio>
 #include <cstring>
-#include <string>
 
 // Regression tests for https://github.com/Mithril-mine/libmdbx-devel/issues/305
 // (and the sibling https://github.com/Mithril-mine/libmdbx-devel/issues/301): a failed MDBX_TO_PAIR_EQUAL /
@@ -34,15 +35,15 @@ namespace {
 
 const char *const kDb = "issue305.mdbx";
 
-void remove_db() {
-  std::remove(kDb);
-  std::remove((std::string(kDb) + MDBX_LOCK_SUFFIX).c_str());
-}
-
-struct db_remover {
-  db_remover() { remove_db(); }
-  ~db_remover() { remove_db(); }
-};
+// The database files are owned by env_files_guard (tests/AGENTS.md,
+// "Test hygiene & cleanup", `@anchor:tests-agents-md-hygiene`), not by a
+// hand-rolled remover: it reports deletion failures (ADD_FAILURE in the
+// destructor), removes directory environments and the wide-suffix lck
+// companions on unicode Windows builds. Neither an RAII guard nor any other
+// in-process cleanup covers a kill by the CTest timeout, whose leftovers went
+// red on hygiene-scan (issue
+// https://github.com/Mithril-mine/libmdbx-devel/issues/983) - the guard's
+// constructor keeps the next run clean in that case.
 
 MDBX_val val_of(const char *s) {
   MDBX_val v = {(void *)s, strlen(s)};
@@ -109,7 +110,6 @@ void verify_table(MDBX_txn *txn, MDBX_dbi dbi, size_t k_values) {
  * "k", then MDBX_NEXT_DUP — the cursor must not read as positioned past the
  * tail, and the subsequent delete must not corrupt anything. */
 void pair_scenario(MDBX_cursor_op miss_op, bool nested_values) {
-  db_remover guard;
   MDBX_env *env = open_env();
   ASSERT_NE(env, nullptr);
   MDBX_txn *txn = nullptr;
@@ -162,17 +162,26 @@ void pair_scenario(MDBX_cursor_op miss_op, bool nested_values) {
 
 } // namespace
 
-TEST(pair_equal_miss_gh0305, pair_equal_miss_then_next_dup) { pair_scenario(MDBX_TO_PAIR_EQUAL, false); }
+TEST(pair_equal_miss_gh0305, pair_equal_miss_then_next_dup) {
+  const env_files_guard guard({kDb});
+  pair_scenario(MDBX_TO_PAIR_EQUAL, false);
+}
 
-TEST(pair_equal_miss_gh0305, exact_equal_miss_then_next_dup) { pair_scenario(MDBX_TO_EXACT_KEY_VALUE_EQUAL, false); }
+TEST(pair_equal_miss_gh0305, exact_equal_miss_then_next_dup) {
+  const env_files_guard guard({kDb});
+  pair_scenario(MDBX_TO_EXACT_KEY_VALUE_EQUAL, false);
+}
 
-TEST(pair_equal_miss_gh0305, pair_equal_miss_nested_values) { pair_scenario(MDBX_TO_PAIR_EQUAL, true); }
+TEST(pair_equal_miss_gh0305, pair_equal_miss_nested_values) {
+  const env_files_guard guard({kDb});
+  pair_scenario(MDBX_TO_PAIR_EQUAL, true);
+}
 
 /* The sibling https://github.com/Mithril-mine/libmdbx-devel/issues/301: after deleting a key's last multi-value the
  * repeated delete is a no-op MDBX_SUCCESS and GET_CURRENT returns the next record, without any corruption of the table.
  */
 TEST(pair_equal_miss_gh0305, second_del_after_last_multivalue) {
-  db_remover guard;
+  const env_files_guard guard({kDb});
   MDBX_env *env = open_env();
   ASSERT_NE(env, nullptr);
   MDBX_txn *txn = nullptr;
@@ -234,7 +243,7 @@ TEST(pair_equal_miss_gh0305, second_del_after_last_multivalue) {
  * C=3): two consecutive deletes of the last multi-values of A, then commit —
  * the committed table must keep exactly the surviving values. */
 TEST(pair_equal_miss_gh0305, second_del_entry_counts) {
-  db_remover guard;
+  const env_files_guard guard({kDb});
   MDBX_env *env = open_env();
   ASSERT_NE(env, nullptr);
   MDBX_txn *txn = nullptr;
