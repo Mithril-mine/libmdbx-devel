@@ -5423,6 +5423,23 @@ typedef int (*MDBX_cmp_func)(const MDBX_val *a, const MDBX_val *b) MDBX_CXX17_NO
  * automatically. After a successful commit the such handle will reside in the
  * shared environment, and may be used by other transactions.
  *
+ * When a table is dropped and then re-opened with \ref MDBX_CREATE and other
+ * flags within the same write transaction, the open honestly re-creates it:
+ * a new empty table with the new flags is created and its table record
+ * becomes visible in this transaction at once, whereas the dropped table's
+ * data is not visible through the new handle. The change is committed or
+ * discarded together with the transaction. Since the comparators of the
+ * table are switched to the new flags, other handles of the table cannot
+ * survive the re-open: holders in other transactions get \ref MDBX_BAD_DBI
+ * on their next use, and while the transaction is running an open of this
+ * table with the old flags is refused with \ref MDBX_INCOMPATIBLE (without
+ * \ref MDBX_CREATE and \ref MDBX_DB_ACCEDE); an open with \ref MDBX_DB_ACCEDE
+ * is refused as well when the opening transaction's snapshot predates the
+ * re-creation.
+ * In contrast, opening a non-empty restored table with other flags
+ * (i.e. one restored after an aborted removal) is refused with
+ * \ref MDBX_INCOMPATIBLE.
+ *
  * In contrast to LMDB, the MDBX allow this function to be called from multiple
  * concurrent transactions or threads in the same process.
  *

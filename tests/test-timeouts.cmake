@@ -86,6 +86,7 @@ set(MDBX_TEST_TIMEOUTS
   "cyclic-branch-drop-gh0074=30"
   "dbi=30"
   "dbi-defer=30"
+  "dbi-handle-lifetime-gh1003=30"
   "dbi-nested-txn=30"
   "dbi-rename-stale-gh0106=30"
   "dead-owner=60"

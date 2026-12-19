@@ -261,6 +261,145 @@ static defer_free_item_t *dbi_rename_undo_attach(MDBX_txn *txn, MDBX_dbi dbi, de
   return name_item;
 }
 
+/* Отложенный undo переключения реестра окружения при пересоздании таблицы
+ * (см. dbi_bind()): узлы хранят прежние флаги и компараторы слота и
+ * восстанавливаются при abort транзакции, в которой выполнено пересоздание,
+ * либо переносятся в родителя при commit вложенной; при commit базовой
+ * транзакции переключение становится видимым и откат не требуется. */
+typedef struct dbi_rebind_tracking {
+  struct dbi_rebind_tracking *next;
+  MDBX_cmp_func kcmp; /* прежние компараторы слота */
+  MDBX_cmp_func vcmp;
+  uint16_t old_flags; /* прежние пользовательские флаги таблицы в реестре */
+  unsigned dbi;       /* номер слота целиком, слоты ограничены лишь MDBX_MAX_DBI */
+  uint32_t post_seq;  /* счётчик слота после переключения, страж целости при разрядке */
+  bool restore;       /* вердикт стража разрядки, вычисляется для свежайшего узла слота */
+} dbi_rebind_tracking_t;
+
+/* Есть ли у семьи транзакций незакрытое обязательство отката переключения
+ * реестра для слота (пересоздание этой семьи): различает собственную
+ * пересозданную запись от унаследованной из снимка, которые из данных
+ * транзакции неотличимы (и там и там запись пуста и отвечает флагам
+ * реестра). Обязательство вложенной при её commit переходит к родителю,
+ * поэтому список ищется и у родителей. */
+MDBX_NOTHROW_PURE_FUNCTION static bool dbi_rebind_tracking_pending(const MDBX_txn *txn, const size_t dbi) {
+  for (const MDBX_txn *t = txn; t; t = t->parent)
+    for (const dbi_rebind_tracking_t *undo = (const dbi_rebind_tracking_t *)t->dbi_rebind_tracking; undo;
+         undo = undo->next)
+      if (undo->dbi == dbi)
+        return true;
+  return false;
+}
+
+/* Восстановление слота реестра после abort пересоздавшей транзакции: прежние
+ * флаги и компараторы, пределы и методы поиска пересчитываются по флагам.
+ * Счётчик последовательности не откатывается: он был увеличен при
+ * переключении, и все, кто мог видеть переключение, обязаны завершиться.
+ * Вызывается под env->dbi_lock. */
+static __cold void dbi_rebind_rollback(MDBX_env *const env, const size_t dbi, const unsigned old_flags,
+                                       MDBX_cmp_func kcmp, MDBX_cmp_func vcmp) {
+  tree_t restored;
+  memset(&restored, 0, sizeof(restored));
+  restored.flags = (uint16_t)old_flags;
+  env->kvs[dbi].clc.k.cmp = kcmp;
+  env->kvs[dbi].clc.v.cmp = vcmp;
+  env->dbs_flags[dbi] = (uint8_t)old_flags | DB_VALID;
+  /* Отказ tbl_setup() здесь невозможен: единственная причина отказа - отказ
+   * check_table_flags(), а флаги прежние и были приняты тем же вызовом при
+   * предыдущем связывании/пересоздании. Вызов выполняется во всех сборках
+   * (аргумент eASSERT в release не вычисляется, а пересчёт пределов и методов
+   * поиска по восстановленным флагам обязателен - иначе слот остается с
+   * пределами последнего пересоздания, ср. dbi_rebind()). */
+  const int tbl_setup_rc = tbl_setup(env, &env->kvs[dbi], &restored);
+  eASSERT0(env, tbl_setup_rc == MDBX_SUCCESS);
+}
+
+static __cold void dbi_rebind_tracking_discharge(MDBX_env *const env, MDBX_txn *const txn, const bool commit) {
+  dbi_rebind_tracking_t *undo = (dbi_rebind_tracking_t *)txn->dbi_rebind_tracking;
+  txn->dbi_rebind_tracking = nullptr;
+  if (unlikely(!commit)) {
+    /* abort: реестр окружения восстанавливается, таблица остаётся с прежними
+     * флагами и данными. Целость слота стражуется счётчиком, а не буфером
+     * имени: имя могло смениться переименованием (не меняет счётчик и не
+     * портит восстанавливаемые флаги/компараторы), а закрытие/перевыпуск
+     * слота счётчик двигает всегда. Вердикт вычисляется по свежайшему узлу
+     * слота - его post_seq, - а старшие узлы слота наследуют его: собственные
+     * восстановления счётчик не двигают. */
+    ENSURE_OBJ(env, osal_fastmutex_acquire(&env->dbi_lock) == MDBX_SUCCESS);
+    for (dbi_rebind_tracking_t *it = undo; it; it = it->next) {
+      /* вердикт по счётчику для каждого узла: закрытие или перевыпуск слота
+       * увеличил бы счётчик за post_seq переключения */
+      it->restore = it->dbi < env->n_dbi && atomic_load32(&env->dbi_seqs[it->dbi], mo_AcquireRelease) == it->post_seq;
+    }
+    /* Вердикт слота выносит его свежайший узел - первый в списке (список
+     * склеен от свежайших к старым): счётчик сдвигают закрытие/перевыпуск
+     * слота, но не собственные восстановления, поэтому старшие узлы слота
+     * наследуют вердикт свежайшего. Все проходы - до освобождения узлов. */
+    for (dbi_rebind_tracking_t *it = undo; it; it = it->next)
+      for (dbi_rebind_tracking_t *newer = undo; newer != it; newer = newer->next)
+        if (newer->dbi == it->dbi) {
+          it->restore = newer->restore;
+          break;
+        }
+    while (undo) {
+      dbi_rebind_tracking_t *next = undo->next;
+      if (undo->restore)
+        dbi_rebind_rollback(env, undo->dbi, undo->old_flags, undo->kcmp, undo->vcmp);
+      osal_free(undo);
+      undo = next;
+    }
+    ENSURE_OBJ(env, osal_fastmutex_release(&env->dbi_lock) == MDBX_SUCCESS);
+  } else if (txn->parent) {
+    /* commit вложенной транзакции: обязательство отката переходит к родителю
+     * вместе с изменениями вложенной. Узлы вложенной моложе ожидающих узлов
+     * родителя и в слитом списке восстанавливаются раньше них; возникшие
+     * позже обязательства родителя прикрепляются к голове списка, поэтому
+     * разрядка всегда идёт от самых молодых узлов к самым старым. */
+    dbi_rebind_tracking_t *last = undo;
+    while (last->next)
+      last = last->next;
+    last->next = (dbi_rebind_tracking_t *)txn->parent->dbi_rebind_tracking;
+    txn->parent->dbi_rebind_tracking = undo;
+  } else {
+    /* commit базовой транзакции: переключение реестра стало видимым */
+    while (undo) {
+      dbi_rebind_tracking_t *next = undo->next;
+      osal_free(undo);
+      undo = next;
+    }
+  }
+}
+
+/* Переключение реестра окружения на пересозданную таблицу: «отравление»
+ * слота, новые компараторы, флаги и пределы, новый sequence. Не может
+ * отказать: check_table_flags() пользовательских флагов выполнен при входе
+ * в mdbx_dbi_open(). Выполняется только после успешного пересоздания
+ * таблицы, чтобы отказ не трогал реестр (лемма
+ * failed-open-keeps-env-handle-state из docs/engineering/libmdbx-invariants.md). */
+static __cold int dbi_rebind(MDBX_txn *txn, const size_t dbi, unsigned user_flags, MDBX_cmp_func keycmp,
+                             MDBX_cmp_func datacmp) {
+  MDBX_env *const env = txn->env;
+  env->dbs_flags[dbi] = DB_POISON;
+  atomic_store32(&env->dbi_seqs[dbi], dbi_seq_next(env, dbi), mo_AcquireRelease);
+
+  const uint32_t seq = dbi_seq_next(env, dbi);
+  const uint16_t db_flags = user_flags & DB_PERSISTENT_FLAGS;
+  env->kvs[dbi].clc.k.cmp = keycmp;
+  env->kvs[dbi].clc.v.cmp = datacmp;
+  txn->dbs[dbi].flags = db_flags;
+  txn->dbs[dbi].dupfix_size = 0;
+  /* Отказ tbl_setup() здесь невозможен: единственная причина - отказ
+   * check_table_flags() для флагов, а они проверены тем же вызовом на входе
+   * в mdbx_dbi_open(), до каких-либо записей. Реестр в этой точке ещё не
+   * тронут после «отравления», поэтому никакой откат не требуется. */
+  eASSERT0(env, tbl_setup(env, &env->kvs[dbi], &txn->dbs[dbi]) == MDBX_SUCCESS);
+
+  env->dbs_flags[dbi] = (uint8_t)db_flags | DB_VALID;
+  atomic_store32(&env->dbi_seqs[dbi], seq, mo_AcquireRelease);
+  txn->dbi_seqs[dbi] = seq;
+  return MDBX_SUCCESS;
+}
+
 /* Export or close DBI handles opened in this txn. */
 int dbi_update(MDBX_txn *txn, bool commit) {
   MDBX_env *const env = txn->env;
@@ -318,6 +457,11 @@ int dbi_update(MDBX_txn *txn, bool commit) {
    * в deferred-free, при commit вложенной — долг отката переходит к родителю. */
   if (unlikely(txn->dbi_rename_undo != nullptr))
     dbi_rename_undo_discharge(env, txn, commit);
+  /* Отложенный undo переключения реестра при пересоздании таблицы: при abort
+   * прежние флаги и компараторы восстанавливаются, при commit вложенной —
+   * долг переходит к родителю, при commit базовой — переключение видимо. */
+  if (unlikely(txn->dbi_rebind_tracking != nullptr))
+    dbi_rebind_tracking_discharge(env, txn, commit);
   return MDBX_SUCCESS;
 }
 
@@ -351,46 +495,137 @@ int dbi_bind(MDBX_txn *txn, const size_t dbi, unsigned user_flags, MDBX_cmp_func
     /* flags are differs, check other conditions */
     if (((!keycmp || keycmp == env->kvs[dbi].clc.k.cmp) && (!datacmp || datacmp == env->kvs[dbi].clc.v.cmp)) &&
         (user_flags & MDBX_DB_ACCEDE) != 0) {
+      /* ACCEDE связывает хэндл с флагами реестра. Если снимок транзакции
+       * несёт иные флаги (пересоздание таблицы ещё не стало видимым), хэндл
+       * оказался бы привязан к прежнему дереву новыми компараторами
+       * реестра - отвечаем отказом вместо молчаливой порчи. */
+      if (unlikely((txn->dbs[dbi].flags & DB_PERSISTENT_FLAGS) != (env->dbs_flags[dbi] & DB_PERSISTENT_FLAGS)))
+        return /* FIXME: return extended info */ MDBX_INCOMPATIBLE;
       user_flags = env->dbs_flags[dbi] & DB_PERSISTENT_FLAGS;
     } else if ((user_flags & MDBX_CREATE) == 0)
       return /* FIXME: return extended info */ MDBX_INCOMPATIBLE;
     else {
-      if (txn->dbi_state[dbi] & DBI_STALE) {
+      /* flags are differs, and MDBX_CREATE is set: the re-create leg. */
+      const bool family_recreated = dbi_rebind_tracking_pending(txn, dbi);
+      bool record_absent = false;
+      if ((txn->dbi_state[dbi] & DBI_STALE) || family_recreated) {
         eASSERT0(env, env->dbs_flags[dbi] & DB_VALID);
-        int err = tbl_refresh(txn, dbi);
+        /* Присутствие записи проверяется tbl_fetch() напрямую, без
+         * dbi_gone(): отсутствие записи в снимке ещё не делает хэндл
+         * «погибшим» для всей семьи транзакций - хэндлы родителей остаются
+         * при своих снимках, а нечестного состояния (OLDEN) быть не должно
+         * ни у кого, пересоздание привязывает слот целиком. */
+        cursor_couple_t refresh_cx;
+        int err = tbl_fetch(txn, &refresh_cx.outer, dbi, &env->kvs[dbi].name, txn->dbs[dbi].flags);
         if (unlikely(err != MDBX_SUCCESS && err != MDBX_NOTFOUND))
           return err;
-      }
-      eASSERT0(env, ((env->dbs_flags[dbi] ^ txn->dbs[dbi].flags) & DB_PERSISTENT_FLAGS) == 0);
-      eASSERT0(env, (txn->dbi_state[dbi] & (DBI_LINDO | DBI_VALID | DBI_STALE)) == (DBI_LINDO | DBI_VALID));
-      if (unlikely(txn->dbs[dbi].leaf_pages))
-        return /* FIXME: return extended info */ MDBX_INCOMPATIBLE;
-
-      /* Пересоздаём table если там пусто */
-      if (unlikely(txn->cursors[dbi]))
-        return MDBX_DANGLING_DBI;
-      env->dbs_flags[dbi] = DB_POISON;
-      atomic_store32(&env->dbi_seqs[dbi], dbi_seq_next(env, dbi), mo_AcquireRelease);
-
-      const uint32_t seq = dbi_seq_next(env, dbi);
-      const uint16_t db_flags = user_flags & DB_PERSISTENT_FLAGS;
-      eASSERT0(env, txn->dbs[dbi].height == 0 && txn->dbs[dbi].items == 0 && txn->dbs[dbi].root == P_INVALID);
-      env->kvs[dbi].clc.k.cmp = keycmp;
-      env->kvs[dbi].clc.v.cmp = datacmp;
-      txn->dbs[dbi].flags = db_flags;
-      txn->dbs[dbi].dupfix_size = 0;
-      if (unlikely(tbl_setup(env, &env->kvs[dbi], &txn->dbs[dbi]))) {
-        txn->dbi_state[dbi] = DBI_LINDO;
-        txn->flags |= MDBX_TXN_ERROR;
-        return MDBX_PROBLEM;
+        /* В пишущей транзакции отсутствие записи означает «таблица удалена в
+         * этой или в зафиксированной вложенной транзакции», serialization
+         * пишущих транзакций исключает остальные причины. */
+        record_absent = err == MDBX_NOTFOUND;
+        if (!record_absent) {
+          err = tbl_setup_ifneed(txn->env, &env->kvs[dbi], &txn->dbs[dbi]);
+          if (unlikely(err != MDBX_SUCCESS))
+            return err;
+          if (unlikely(dbi_changed(txn, dbi)))
+            return MDBX_BAD_DBI;
+          txn->dbi_state[dbi] &= (uint8_t)~DBI_STALE;
+        }
       }
 
-      env->dbs_flags[dbi] = (uint8_t)db_flags | DB_VALID;
-      atomic_store32(&env->dbi_seqs[dbi], seq, mo_AcquireRelease);
-      txn->dbi_seqs[dbi] = seq;
-      txn->dbi_state[dbi] = DBI_LINDO | DBI_VALID | DBI_CREAT | DBI_DIRTY;
-      txn->flags |= MDBX_TXN_DIRTY;
-      return MDBX_SUCCESS;
+      /* Запись существует в снимке транзакции с флагами реестра, и это не
+       * пересоздание этой семьи: таблица действительно существовала до
+       * обращения и пуста - пересоздание прежним образом, с немедленным
+       * переключением реестра и DBI_CREAT (abort такой транзакции закрывает
+       * слот). Для пересозданной семьёй записи этот путь недоступен: она
+       * обязана идти через tbl_rebind()/tbl_create() с undo-узлом, иначе
+       * abort оставил бы реестр с чужими флагами. */
+      if (!record_absent && !family_recreated &&
+          (txn->dbs[dbi].flags & DB_PERSISTENT_FLAGS) == (env->dbs_flags[dbi] & DB_PERSISTENT_FLAGS)) {
+        /* Пересоздание существующей пустой таблицы. */
+        eASSERT0(env, ((env->dbs_flags[dbi] ^ txn->dbs[dbi].flags) & DB_PERSISTENT_FLAGS) == 0);
+        eASSERT0(env, (txn->dbi_state[dbi] & (DBI_LINDO | DBI_VALID | DBI_STALE)) == (DBI_LINDO | DBI_VALID));
+        if (unlikely(txn->dbs[dbi].leaf_pages))
+          return /* FIXME: return extended info */ MDBX_INCOMPATIBLE;
+
+        /* Пересоздаём table если там пусто */
+        if (unlikely(txn->cursors[dbi]))
+          return MDBX_DANGLING_DBI;
+        eASSERT0(env, txn->dbs[dbi].height == 0 && txn->dbs[dbi].items == 0 && txn->dbs[dbi].root == P_INVALID);
+        int err = dbi_rebind(txn, dbi, user_flags, keycmp, datacmp);
+        if (unlikely(err != MDBX_SUCCESS)) {
+          txn->dbi_state[dbi] = DBI_LINDO;
+          txn->flags |= MDBX_TXN_ERROR;
+          return err;
+        }
+        txn->dbi_state[dbi] = DBI_LINDO | DBI_VALID | DBI_CREAT | DBI_DIRTY;
+        txn->flags |= MDBX_TXN_DIRTY;
+        return MDBX_SUCCESS;
+      }
+
+      /* Запись уже несёт запрашиваемые флаги (пересоздана этой семьёй, и не
+       * удалена после): обычное связывание без пересоздания - хвост ниже.
+       * Иначе - честное пересоздание таблицы, отсутствующей в снимке
+       * транзакции (удалённой в этой или в зафиксированной вложенной
+       * транзакции), либо пересозданной этой семьёй с иными флагами. */
+      if (!record_absent && ((txn->dbs[dbi].flags ^ user_flags) & DB_PERSISTENT_FLAGS) == 0) {
+        eASSERT0(env, (txn->dbi_state[dbi] & (DBI_LINDO | DBI_VALID)) == (DBI_LINDO | DBI_VALID));
+      } else {
+        /* N_TREE-запись пишется сразу (tbl_create/tbl_rebind), а
+         * переключение реестра выполняется лишь после успеха: отказ не трогает
+         * реестр (лемма failed-open-keeps-env-handle-state). Переключение
+         * (новые компараторы и sequence) немедленно завершает чужие хэндлы
+         * прежней таблицы: курсоры всех транзакций разделяют компараторы слота
+         * и не могут читать прежний снимок новыми компараторами. Отложенный
+         * undo (dbi_rebind_tracking_t) восстанавливает прежний реестр при abort. */
+        if (unlikely(txn->cursors[dbi]))
+          return MDBX_DANGLING_DBI;
+        if (unlikely(txn->dbs[dbi].leaf_pages))
+          return /* FIXME: return extended info */ MDBX_INCOMPATIBLE;
+
+        dbi_rebind_tracking_t *undo = osal_malloc(sizeof(dbi_rebind_tracking_t));
+        if (unlikely(!undo))
+          return MDBX_ENOMEM;
+        undo->next = (dbi_rebind_tracking_t *)txn->dbi_rebind_tracking;
+        undo->dbi = (unsigned)dbi;
+        undo->old_flags = (uint16_t)(env->dbs_flags[dbi] & DB_PERSISTENT_FLAGS);
+        undo->kcmp = env->kvs[dbi].clc.k.cmp;
+        undo->vcmp = env->kvs[dbi].clc.v.cmp;
+
+        int err;
+        if (record_absent) {
+          cursor_couple_t maind_cx;
+          err = cursor_init(&maind_cx.outer, txn, MAIN_DBI);
+          if (likely(err == MDBX_SUCCESS))
+            err = tbl_create(txn, &maind_cx.outer, dbi, &env->kvs[dbi].name, user_flags);
+        } else {
+          /* запись уже есть в этой транзакции с флагами предыдущего
+           * пересоздания: тело записи заменяется без изменения формы MAIN_DBI */
+          err = tbl_rebind(txn, dbi, user_flags);
+        }
+        if (unlikely(err != MDBX_SUCCESS)) {
+          osal_free(undo);
+          return err;
+        }
+
+        err = dbi_rebind(txn, dbi, user_flags, keycmp, datacmp);
+        if (unlikely(err != MDBX_SUCCESS)) {
+          osal_free(undo);
+          txn->dbi_state[dbi] = DBI_LINDO;
+          txn->flags |= MDBX_TXN_ERROR;
+          return err;
+        }
+
+        undo->post_seq = atomic_load32(&env->dbi_seqs[dbi], mo_AcquireRelease);
+        txn->dbi_rebind_tracking = undo;
+        /* биты «новой таблицы» семьи сохраняются: созданная здесь таблица
+         * обязана закрыть слот на abort (DBI_CREAT), как и любой другой
+         * след этой транзакции, иначе abort оставил бы в реестре слот
+         * несуществующей таблицы. */
+        txn->dbi_state[dbi] = DBI_LINDO | DBI_VALID | DBI_DIRTY | (txn->dbi_state[dbi] & (DBI_CREAT | DBI_FRESH));
+        txn->flags |= MDBX_TXN_DIRTY;
+        return MDBX_SUCCESS;
+      }
     }
   }
 
@@ -543,6 +778,13 @@ static int dbi_open_locked(MDBX_txn *txn, cursor_couple_t *maindb_cx, unsigned u
       }
 
       if (likely(rc == MDBX_SUCCESS)) {
+        if (unlikely((user_flags & MDBX_DB_ACCEDE) != 0 &&
+                     (txn->dbs[slot].flags & DB_PERSISTENT_FLAGS) != (env->dbs_flags[slot] & DB_PERSISTENT_FLAGS)))
+          /* ACCEDE + запись снимка с иными флагами, чем в реестре: см. dbi_bind().
+           * tbl_fetch() загрузил тело записи в кэш хэндла - помечаем хэндл
+           * «погибшим» для этой транзакции, чтобы не оставлять кэш,
+           * разошедшийся с реестром. */
+          return dbi_gone(txn, slot, MDBX_INCOMPATIBLE);
         /* The fetch above has refreshed the handle's cache from this transaction's snapshot:
          * discharge the lazy import's stale mark, as the MDBX_ENABLE_DBI_LOCKFREE fastpath
          * of dbi_open() does on the same outcome - an option changes the cost, not the
@@ -574,11 +816,12 @@ static int dbi_open_locked(MDBX_txn *txn, cursor_couple_t *maindb_cx, unsigned u
        * tbl_fetch(), the dangling-cursor and the slain-handle answers - the drop of THIS transaction
        * postpones the slot release to its commit (mdbx_drop()), so the slot is alive here regardless of
        * the DBI_SLAIN mark (the released-slot damage of
-       * https://github.com/Mithril-mine/libmdbx-devel/issues/987). A known limit: on a scan-found slot the
-       * re-create leg of dbi_bind() (a drop in the same transaction + an open with MDBX_CREATE and other
-       * flags) writes the registry's slot before its own tbl_setup() - the poison and the sequence - so a
-       * failure of that leg is not covered by this change:
-       * https://github.com/Mithril-mine/libmdbx-devel/issues/1003, fixed separately after this change. */
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/987). The same holds for the re-create leg of
+       * dbi_bind() (a drop in the same transaction + an open with MDBX_CREATE and other flags, the defect of
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/1003): the honest re-creation writes the N_TREE
+       * record (tbl_create/tbl_rebind) before any registry write, so its failures - the record-write refusals
+       * and the out-of-memory of the rebind-undo node - arrive here with the registry state intact, and only
+       * the successful re-creation switches the registry (dbi_rebind()). */
       return rc;
     }
   }
@@ -817,6 +1060,13 @@ int dbi_open(MDBX_txn *txn, const MDBX_val *const name, unsigned user_flags, MDB
           fastpath_slot = slot;
         goto slowpath_locking;
       }
+      if (unlikely((user_flags & MDBX_DB_ACCEDE) != 0 &&
+                   ((txn->dbs[slot].flags ^ snap.flags) & DB_PERSISTENT_FLAGS) != 0))
+        /* ACCEDE + запись снимка с иными флагами, чем в реестре: см. dbi_bind().
+         * tbl_fetch() загрузил тело записи в кэш хэндла - помечаем хэндл
+         * «погибшим» для этой транзакции (конвенция отсутствующей в снимке
+         * таблицы), чтобы не оставлять кэш, разошедшийся с реестром. */
+        return dbi_gone(txn, slot, MDBX_INCOMPATIBLE);
       txn->dbi_state[slot] -= DBI_STALE;
     }
     *dbi = (MDBX_dbi)slot;
