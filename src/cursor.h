@@ -234,6 +234,25 @@ MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline uint8_t couple_state_
   return cursor_state_byte(&couple->outer) | cursor_state_byte(&couple->inner.cursor);
 }
 
+/* The exact gate of the readable eof-soft park: the state byte holds z_eof_soft
+ * alone, i.e. the cursor is positioned and readable. The single point of truth
+ * for the park-cancel sites (cursor_step() and the MDBX_PREV_MULTIPLE branch of
+ * cursor_ops()); the compare runs over the truncated state byte, the same width
+ * the cursor_step() capture uses - the capture stays ahead of the cancel and
+ * unchanged, so the slow turn legs classify the state the move began from. */
+MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline bool is_eof_soft_park(const MDBX_cursor *mc) {
+  return ((uint8_t)mc->flags & (uint8_t)(z_after_delete | z_hollow | z_eof_hard | z_eof_soft)) == (uint8_t)z_eof_soft;
+}
+
+/* The cursor stands on a plain positioned position within its page: carries no
+ * marker of the deleted values' tail (clearing it would break the legal no-op
+ * of a repeated delete) and stands not past the tail. The shared guard of
+ * eof_hard_clear() and eof_soft_park_cancel() - one point of truth instead of
+ * a verbatim duplicate of the condition. */
+MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline bool inner_plain_positioned(const MDBX_cursor *mi) {
+  return !(mi->flags & z_inner_tail_deleted) && is_pointed(mi) && mi->ki[mi->top] < page_numkeys(mi->pg[mi->top]);
+}
+
 /* Сбрасывает z_eof_hard только когда курсор стоит на элементе; z_eof_soft
  * сохраняется — он документирует «логически в конце, но читаемо в текущей
  * позиции». Позиция за хвостом (ki == page_numkeys) обязана сохранить
@@ -243,7 +262,7 @@ MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline uint8_t couple_state_
  * повторное удаление перестало бы быть no-op и удалило бы реальное значение
  * (issue #301). */
 MDBX_MAYBE_UNUSED static inline void eof_hard_clear(MDBX_cursor *mc) {
-  if (!(mc->flags & z_inner_tail_deleted) && is_pointed(mc) && mc->ki[mc->top] < page_numkeys(mc->pg[mc->top]))
+  if (inner_plain_positioned(mc))
     mc->flags &= ~z_eof_hard;
 }
 
@@ -315,6 +334,42 @@ MDBX_MAYBE_UNUSED static inline void be_filled(MDBX_cursor *mc) {
   mc->flags &= z_clear_mask;
   cASSERT0(mc, is_filled(mc));
   cASSERT0(mc, inner == is_inner(mc));
+}
+
+/* Cancels the readable eof-soft park: the cursor stays readable on the same
+ * record it stood on, but without the end-of-data mark. Called before any
+ * backward move is attempted from the park (cursor_step(), including the
+ * PREV_DUP case without a move attempt) and before the inner cursor's step in
+ * the MDBX_PREV_MULTIPLE branch of cursor_ops() - whatever the expected answer:
+ * on a success the be_filled() at the new place would clear the same bits
+ * anyway, on a miss mdbx_cursor_eof()'s promise ("a data is available") must
+ * restore - otherwise the surviving z_eof_soft would send the following NEXT
+ * into the end-of-data early-return of cursor_step() although the next item
+ * exists (issue https://github.com/Mithril-mine/libmdbx-devel/issues/967).
+ * The contour mirrors eof_hard_clear(): the inner cursor is not touched
+ * outside a plain positioned position (inner_plain_positioned()) and not
+ * touched at all when there is none: has_inner(mc) cuts off the cursors
+ * without a subcur - such a couple's inner is not linked (couple_init() links
+ * it only for a table with a nested tree), and a service stack clone of such
+ * a couple (e.g. the end-clone with a null argument of mdbx_cursor_delete_range())
+ * leaves the inner part uninitialized entirely, touching it is UB (an assertion
+ * in a checking build, a wild access in a release one). be_filled(outer) is
+ * safe without a guard: in the park the outer is positioned and within the
+ * page whatever the byte's origin, and the eof-hard/hollow parks are cut off
+ * by the exact is_eof_soft_park() compare. The byte's origins are not only the
+ * guarded downgrade after a missed forward move: the eof leg of cursor_bring()
+ * leaves the same byte directly on the last record - MDBX_LAST on a plain node
+ * and put(APPEND) with a key equal to the last one - and the byte-level gate
+ * cancels the park of all these origins. */
+MDBX_MAYBE_UNUSED static inline void eof_soft_park_cancel(MDBX_cursor *mc) {
+  cASSERT0(mc, !is_inner(mc));
+  be_filled(mc);
+  if (has_inner(mc)) {
+    MDBX_cursor *const mi = &container_of(mc, cursor_couple_t, outer)->inner.cursor;
+    cASSERT0(mc, is_inner(mi));
+    if (inner_plain_positioned(mi))
+      be_filled(mi);
+  }
 }
 
 MDBX_MAYBE_UNUSED static inline bool is_related_include(const MDBX_cursor *base, const MDBX_cursor *scan) {
