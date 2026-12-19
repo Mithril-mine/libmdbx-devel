@@ -1890,12 +1890,20 @@ typedef enum MDBX_cursor_op {
 
   /** Doubtless cursor positioning at a specified key: the cursor lands at
    * the nearest key satisfying the requested bound (the `key`/`data`
-   * arguments receive the found pair), and these operations never fail
+   * arguments receive the found pair), and for their strict directions
+   * (lesser/greater, without the equality) these operations never fail
    * on a missing key. \ref MDBX_NOTFOUND is returned only when no key
-   * satisfies the bound at all. */
+   * satisfies the bound at all; the MDBX_TO_KEY_EQUAL exception is
+   * described at its own entry below. */
   MDBX_TO_KEY_LESSER_THAN,
   MDBX_TO_KEY_LESSER_OR_EQUAL /** \copydoc MDBX_TO_KEY_LESSER_THAN */,
-  MDBX_TO_KEY_EQUAL /** \copydoc MDBX_TO_KEY_LESSER_THAN */,
+  /** \copydoc MDBX_TO_KEY_LESSER_THAN
+   *
+   * When \ref MDBX_TO_KEY_EQUAL misses but a greater key exists,
+   * \ref MDBX_NOTFOUND is returned while the cursor stays positioned at
+   * the nearest greater key; that record remains readable (and removable)
+   * at this position. */
+  MDBX_TO_KEY_EQUAL,
   MDBX_TO_KEY_GREATER_OR_EQUAL /** \copydoc MDBX_TO_KEY_LESSER_THAN */,
   MDBX_TO_KEY_GREATER_THAN /** \copydoc MDBX_TO_KEY_LESSER_THAN */,
 
