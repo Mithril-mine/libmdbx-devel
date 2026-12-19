@@ -141,13 +141,19 @@ enum cursor_state {
      а GET_CURRENT/NEXT обязаны вернуть следующую запись. */
   z_inner_tail_deleted = 0x10,
 
-  /* Курсор логически в конце данных, но физически на последней строке,
-     ki[top] == page_numkeys(pg[top]) - 1 и может читать данные в текущей позиции. */
+  /* The cursor is logically at the end of the data, but physically on the
+     last record, ki[top] == page_numkeys(pg[top]) - 1, and may read the data
+     at the current position - until z_eof_hard is set as well (the park a
+     deletion of the record/key behind the position leaves: their combination
+     forbids reading). */
   z_eof_soft = 0x20,
 
-  /* Курсор логически за концом данных, поэтому следующий переход "назад"
-     должен игнорироваться и/или приводить к установке на последнюю строку.
-     В текущем же состоянии нельзя делать CRUD операции. */
+  /* The cursor is logically past the end of the data, so the following backward
+     step must be ignored and/or lead to positioning on the last record.
+     CRUD operations are forbidden in this state - including the parks physically
+     standing on the last record (issue
+     https://github.com/Mithril-mine/libmdbx-devel/issues/691): GET_CURRENT
+     and put(MDBX_CURRENT) answer MDBX_NOTFOUND, del answers MDBX_ENODATA. */
   z_eof_hard = 0x40,
 
   /* За курсором нет данных, логически его позиция не определена,
