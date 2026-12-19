@@ -405,6 +405,43 @@ MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline size_t cursor_dbi(con
   return dbi;
 }
 
+/* The dbi number from the clc pointer: the only way available for a drowned
+ * cursor (cursor_drowned()), whose dbi_state points beyond mc->txn->dbi_state +
+ * env->n_dbi and for which cursor_dbi() asserts - as mdbx_cursor_renew() counts
+ * it, and the same way mdbx_cursor_unbind()/mdbx_cursor_close2() unbind. The env
+ * is taken from the transaction passed: for mdbx_cursor_renew() it is its
+ * argument, since the cursor may be without a transaction. */
+MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline size_t cursor_dbi_from_clc(const MDBX_cursor *mc,
+                                                                                      const MDBX_txn *txn) {
+  return (size_t)((kvx_t *)mc->clc - txn->env->kvs);
+}
+
+/* A drowned cursor: its dbi-slot has been released at the env level, so dbi_state
+ * points beyond mc->txn->dbi_state + env->n_dbi. The slot label is written by these
+ * sites (src/dbi.c): dbi_update() at the commit of a foreign transaction after
+ * mdbx_drop(dbi, del=true), and dbi_close_locked() - reached from mdbx_dbi_close()
+ * and from mdbx_drop(dbi, del=true) for a fresh handle (both through
+ * dbi_close_release()), and directly from the gone/bail-out paths of
+ * dbi_open_locked(); none of them commits the transaction holding the cursor, all
+ * clear env->dbs_flags[dbi] and bump the sequence, and the release of the top named
+ * slot is what effectively shrinks env->n_dbi behind the released slot
+ * (dbi_update() skips a handle it finds unchanged and leaves a nameless slot alone,
+ * dbi_close_locked() does nothing for a nameless slot). The predicate answers about
+ * the real env->n_dbi: while the handle lies beyond the env's current handle space -
+ * the cursor is drowned, a slot taken back returns the handle inside and the
+ * recognition ends. It is computed only behind the live-signature gate
+ * (cursor_check() and mdbx_cursor_dbi(), plus the active-nested-transaction gate of
+ * mdbx_cursor_unbind()), and a live cursor always receives dbi_state at
+ * couple_init() and loses it only together with the signature and mc->txn change.
+ * For a drowned cursor cursor_dbi() asserts, so it is recognized by this predicate:
+ * cursor_check() and mdbx_cursor_unbind() answer MDBX_BAD_DBI, mdbx_cursor_dbi() -
+ * UINT_MAX, a rebind to a valid handle is allowed - ahead of any access by the dbi
+ * number - see cursor_check().
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/976 */
+MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline bool cursor_drowned(const MDBX_cursor *mc) {
+  return mc->dbi_state >= mc->txn->dbi_state + mc->txn->env->n_dbi;
+}
+
 MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline bool cursor_dbi_changed(const MDBX_cursor *mc) {
   return dbi_changed(mc->txn, cursor_dbi(mc));
 }

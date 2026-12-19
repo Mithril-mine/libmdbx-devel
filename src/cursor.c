@@ -2888,6 +2888,46 @@ int cursor_check(const MDBX_cursor *mc, int txn_bad_bits) {
     return (txn_bad_bits > MDBX_TXN_FINISHED) ? MDBX_EINVAL : MDBX_SUCCESS;
   }
 
+  /* The transaction gate stands ahead of the drowned-cursor recognition:
+   * check_txn() depends only on the transaction (signature, flags, thread
+   * owner), but not on the cursor's dbi number. Therefore a write over a
+   * read-only transaction answers MDBX_EACCES from here regardless of
+   * whether the cursor is drowned and of its slot position (the release of
+   * the top named slot is what effectively shrinks env->n_dbi behind the
+   * released slot - the trailing-holes walk - so for a middle/reused slot
+   * the cursor_drowned() predicate is false). Everything below depends on
+   * the dbi number and stays behind the drowned gate: the ENSURE of the
+   * trackability through cursor_is_tracked() (the txn->cursors[] list is
+   * walked by cursor_dbi()), the cursor_dbi_changed() fast path of the
+   * txn_bad_bits branch and its MDBX_TXN_HAS_CHILD leg with dbi_check().
+   * Hoisting check_txn() ahead puts the ENSURE behind the same gate: for a
+   * live but untracked cursor in a bad transaction the check_txn() code
+   * answers instead of the ENSURE. */
+  if (txn_bad_bits) {
+    int rc = check_txn(mc->txn, txn_bad_bits & ~MDBX_TXN_HAS_CHILD);
+    if (unlikely(rc != MDBX_SUCCESS)) {
+      cASSERT0(mc, rc != MDBX_RESULT_TRUE);
+      return rc;
+    }
+  }
+
+  /* A drowned cursor: the table has vanished from the snapshot after a
+   * foreign mdbx_drop(dbi, del=true)+commit or a synchronous slot release -
+   * the slot label is written by dbi_update() at the commit of a foreign
+   * transaction and by dbi_close_locked() from mdbx_dbi_close(), from
+   * mdbx_drop(del=true) for a fresh handle and from the bail-out/gone paths
+   * of dbi_open_locked() (src/dbi.c, see cursor_drowned() in src/cursor.h).
+   * Recognize it ahead of cursor_is_tracked()/cursor_dbi()/
+   * cursor_dbi_changed(), which for such a cursor assert or index by the
+   * number of the released slot, and answer MDBX_BAD_DBI - as the other
+   * operations of the same reader do through dbi_check()->dbi_import().
+   * The cost: one predictable branch and one env->n_dbi load per cursor
+   * API call; no cheaper way - without this branch the checks below work
+   * by the wild dbi number.
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/976 */
+  if (unlikely(cursor_drowned(mc)))
+    return MDBX_BAD_DBI;
+
 #if !defined(__SANITIZE_ADDRESS__)
   /* Проверяем что курсор в связанном списке для отслеживания.
    * Исключение допускается только для read-only операций для служебных/временных курсоров на стеке.
@@ -2900,12 +2940,7 @@ int cursor_check(const MDBX_cursor *mc, int txn_bad_bits) {
 #endif /* __SANITIZE_ADDRESS__ */
 
   if (txn_bad_bits) {
-    int rc = check_txn(mc->txn, txn_bad_bits & ~MDBX_TXN_HAS_CHILD);
-    if (unlikely(rc != MDBX_SUCCESS)) {
-      cASSERT0(mc, rc != MDBX_RESULT_TRUE);
-      return rc;
-    }
-
+    int rc;
     if (likely((mc->txn->flags & MDBX_TXN_HAS_CHILD) == 0))
       /* связанная с курсором транзакций не имеет дочерних, курсор не требует затенения (возможно уже затенён) */
       return likely(!cursor_dbi_changed(mc)) ? MDBX_SUCCESS : MDBX_BAD_DBI;
