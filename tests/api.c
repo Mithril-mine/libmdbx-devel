@@ -1071,6 +1071,14 @@ __cold int mdbx_tst_probe_ctl(const char *request, char *reply, size_t capacity)
 #endif /* MDBX_PROBES */
 }
 
+__cold int mdbx_tst_probe_ipc_active(void) {
+#if defined(MDBX_PROBES) /* the introspected state lives in the probes-gated block */
+  return mprobe_ipc_active();
+#else
+  return MDBX_ENOSYS;
+#endif /* MDBX_PROBES */
+}
+
 __cold int mdbx_tst_config_debug(void) { return MDBX_DEBUG; }
 
 __cold unsigned mdbx_tst_config_word_bits(void) { return (unsigned)MDBX_WORDBITS; }

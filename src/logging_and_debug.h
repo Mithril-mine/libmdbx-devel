@@ -365,6 +365,11 @@ enum mprobe_action_mode {
  * Tag patterns support a trailing '*', e.g. "rkl_resize:*". */
 LIBMDBX_API int mdbx_probe_ctl(const char *request, char *reply, size_t reply_size);
 
+/* The testing-API introspection of the activation (called from tests/api.c
+ * only): non-zero once the lazy init consumed a non-empty MDBX_PROBE_CTL,
+ * i.e. the file-IPC leg is on. */
+MDBX_INTERNAL int mprobe_ipc_active(void);
+
 /* Core evaluators called from the macros below (exported for white-box tests
  * that compile engine sources into themselves and link against libmdbx). */
 LIBMDBX_API void mdbx_probe_fire(struct mprobe_site *site, intptr_t value);

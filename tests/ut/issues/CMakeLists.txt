@@ -286,6 +286,26 @@ add_gtest_unit(t_issues-env-io meta-undo-fault-injection-gh0882 SUITE meta_undo_
 add_gtest_unit(t_issues-cursor-tree dupset-miss-inner-cursor-gh0917 SUITE dupset_miss_inner_cursor_gh0917 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree cursor-get-key-untouched-gh0940 SUITE cursor_get_key_untouched_gh0940 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree cursor-put-current-at-eof-gh0958 SUITE cursor_put_current_at_eof_gh0958 LABELS "ut;ut.issues")
+# The probe-bus self-deadlock at the process's first allocation with a non-empty
+# MDBX_PROBE_CTL of issue https://github.com/Mithril-mine/libmdbx-devel/issues/960: on the
+# Windows CRT-free leg the ctl-directory osal_strdup() re-entered the lazy activation under
+# the held mprobe_reg_lock. Plain-C standalone on purpose: the CRT-free cells cannot build
+# C++ at all, and they are exactly the legs where the deadlock lived - on the unfixed code
+# the unit hangs there and the ctest TIMEOUT kills it (tests/AGENTS.md, "Coverage honesty";
+# the red leg lives in the win-gate CRT-free cells). Registered unconditionally: the unit
+# self-skips with the reason printed in the builds without the probe-bus, the probes cells
+# carry the coverage.
+add_executable(t_probe-ctl-self-deadlock-gh0960 issue_gh0960.c)
+target_link_libraries(t_probe-ctl-self-deadlock-gh0960 PRIVATE mdbx-static)
+add_test(NAME probe-ctl-self-deadlock-gh0960 COMMAND $<TARGET_FILE:t_probe-ctl-self-deadlock-gh0960>)
+mdbx_test_timeout(probe-ctl-self-deadlock-gh0960 gh0960_timeout)
+set_tests_properties(probe-ctl-self-deadlock-gh0960 PROPERTIES LABELS "ut;ut.issues" TIMEOUT ${gh0960_timeout})
+# APPEND, never a replacement: any ENVIRONMENT setter must APPEND rather than
+# replace (the source contract of cmake/testing.cmake, enforced by
+# check_unit_name_export of tests/ci/check-testing-api.py)
+set_property(TEST probe-ctl-self-deadlock-gh0960 APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
+set_property(TEST probe-ctl-self-deadlock-gh0960 APPEND PROPERTY ENVIRONMENT
+  "MDBX_PROBE_CTL=${CMAKE_CURRENT_BINARY_DIR}")
 add_gtest_unit(t_issues-cursor-tree z2-crud-refuse-gh0691 SUITE z2_crud_refuse_gh0691 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree prev-after-next-miss-gh0966 SUITE prev_after_next_miss_gh0966 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree missed-backward-keeps-eof-gh0967 SUITE missed_backward_keeps_eof_gh0967 LABELS "ut;ut.issues")
