@@ -86,10 +86,27 @@ __cold static void choice_fcntl(void) {
   op_setlkw = MDBX_F_SETLKW;
   op_getlk = MDBX_F_GETLK;
 }
+
+/* The command's classification by value, for the decisions of lck_op(): the
+ * call is decided by the code it was passed - the caller's single observation
+ * - and lck_op() does not re-read the op_* globals, for a concurrent
+ * downgrade (the ENOSYS/EINVAL fallback inside lck_op(), which rewrites them
+ * non-atomically) could flip them between the call and the check and turn a
+ * decision false (a successful GETLK taken for a SETLK's success, an EINTR of
+ * a blocking SETLKW taken for a non-blocking one's). Both kinds' codes are
+ * accepted: a code captured before the downgrade keeps its command's meaning,
+ * the downgrade changes the kind alone. */
+#define cmd_getlk_p(cmd) ((cmd) == MDBX_F_OFD_GETLK || (cmd) == MDBX_F_GETLK)
+#define cmd_setlkw_p(cmd) ((cmd) == MDBX_F_OFD_SETLKW || (cmd) == MDBX_F_SETLKW)
 #else
 #define op_setlk MDBX_F_SETLK
 #define op_setlkw MDBX_F_SETLKW
 #define op_getlk MDBX_F_GETLK
+/* The classification by value of lck_op(): only the classic codes are ever
+ * passed here, so it is the plain literal comparison (the op_* globals do
+ * not exist on this leg, see the OFD leg above). */
+#define cmd_getlk_p(cmd) ((cmd) == MDBX_F_GETLK)
+#define cmd_setlkw_p(cmd) ((cmd) == MDBX_F_SETLKW)
 #endif /* MDBX_USE_OFDLOCKS */
 
 int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offset, off_t len) {
@@ -119,7 +136,7 @@ int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offse
     int rc = MDBX_FCNTL(fd, cmd, &lock_op);
     jitter4testing(true);
     if (rc != -1) {
-      if (cmd == op_getlk) {
+      if (cmd_getlk_p(cmd)) {
         /* Checks reader by pid. Returns:
          *   MDBX_RESULT_TRUE   - if pid is live (reader holds a lock).
          *   MDBX_RESULT_FALSE  - if pid is dead (a lock could be placed). */
@@ -144,7 +161,7 @@ int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offse
       continue;
     }
 #endif /* MDBX_USE_OFDLOCKS */
-    if (rc != EINTR || cmd == op_setlkw) {
+    if (rc != EINTR || cmd_setlkw_p(cmd)) {
       ASSERT(MDBX_IS_ERROR(rc));
       /* EACCES from fcntl() means a lock contention, not a permission problem. */
       return (rc == EACCES) ? EBUSY : rc;

@@ -65,6 +65,7 @@ A maintenance release of the stable line: backported fixes for data safety, corr
     - Fixed auxiliary page-write errors silently ignored, masking a failing disk ([#203](https://github.com/Mithril-mine/libmdbx-devel/issues/203)) (backport).
     - Fixed a failed second in-process open releasing the first handle's file locks ([#59](https://github.com/Mithril-mine/libmdbx-devel/issues/59)) (backport).
     - Fixed a failed open and `mdbx_env_delete()` stripping a live environment's lck-file locks ([#692](https://github.com/Mithril-mine/libmdbx-devel/issues/692)) (backport).
+    - Fixed a working process reported dead by the liveness check while its lock type was being switched ([#891](https://github.com/Mithril-mine/libmdbx-devel/issues/891)) (backport).
     - Fixed `mdbx_env_copy()` possibly deleting a pre-existing destination it could not lock ([#58](https://github.com/Mithril-mine/libmdbx-devel/issues/58)) (backport).
     - Fixed copy destination handling: lock conflicts, orphan files and kept old tails ([#112](https://github.com/Mithril-mine/libmdbx-devel/issues/112)) (backport).
     - Fixed `MDBX_CP_OVERWRITE` emptying the destination before the flags were validated ([#119](https://github.com/Mithril-mine/libmdbx-devel/issues/119)) (backport).
