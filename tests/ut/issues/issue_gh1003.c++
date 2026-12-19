@@ -16,9 +16,9 @@
 
 // The unit of https://github.com/Mithril-mine/libmdbx-devel/issues/1003 "dbi: открытие таблицы
 // с MDBX_CREATE и иными флагами после mdbx_drop() в той же транзакции портит слот/отвечает SUCCESS без создания".
-// Every EXPECT that deviates from the current code's answer carries a `// RED:` comment; a TEST whose pending
-// legs are not landed yet begins with a GTEST_SKIP() naming the pending change, so that every commit of the
-// fix series stays green while the distance-to-target is visible in the file.
+// The engine side is landed by the three-commit fix series; the intermediate commits kept the not-yet-landed
+// legs' expectations marked `// RED:` behind an explained GTEST_SKIP() (see the commits' messages), all of
+// them are green since the series' completion.
 //
 // The desired behaviour (the owner's word, 19.12):
 //   (A) a handle of a table CREATED in the transaction is not visible outside until its commit, so dropping such a
@@ -318,14 +318,10 @@ TEST(dbi_handle_lifetime_gh1003, drop_preexisting_handle_commit_and_abort) {
     expect_value(value, kValCtrl);
 }
 
-/* The desired case B over nested transactions (control, green today): the drop in a nested txn touches nothing
- * until its commit; the committed drop slays the parent's own view and closes the env slot at the parent's commit;
- * the other holders are served until that commit. */
+/* The desired case B over nested transactions: the drop in a nested txn touches nothing
+ * until its commit; the committed drop slays the parent's own view but the env slot stays served to the other
+ * holders until the parent's own commit closes it. */
 TEST(dbi_handle_lifetime_gh1003, drop_preexisting_handle_nested) {
-  /* The close-after-a-committed-nested-drop leg (the handle must stay served until the outer commit) is landed by
-   * the follow-up "dbi: a nested transaction's commit no longer closes the handles..." commit of
-   * https://github.com/Mithril-mine/libmdbx-devel/issues/1003; its expectation is marked `// RED:` below. */
-  GTEST_SKIP() << "pending: the nested-commit SLAIN discharge of issue 1003 is not landed in this commit yet";
   const env_files_guard guard({kDb});
   mdbx::env_managed env = open_env();
   ASSERT_NO_THROW(setup_two_tables(env));
@@ -810,10 +806,6 @@ TEST(dbi_handle_lifetime_gh1003, clone_drop_nested_commit_outer) {
 /* An existing table dropped by a committed nested txn: the outer abort restores the table, the
  * foreign holder keeps being served through both (F6). */
 TEST(dbi_handle_lifetime_gh1003, drop_existing_nested_commit_outer_abort) {
-  /* The nested-commit non-discharge (the outer commit closes, the abort restores) is landed by the
-   * follow-up "dbi: a nested transaction's commit no longer closes the handles..." commit of
-   * https://github.com/Mithril-mine/libmdbx-devel/issues/1003. */
-  GTEST_SKIP() << "pending: the nested-commit SLAIN discharge of issue 1003 is not landed in this commit yet";
   const env_files_guard guard({kDb});
   mdbx::env_managed env = open_env();
   ASSERT_NO_THROW(setup_two_tables(env));
