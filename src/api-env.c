@@ -433,7 +433,6 @@ __cold int mdbx_env_deleteW(const wchar_t *pathname, MDBX_env_delete_mode_t mode
   }
   if (likely(err == MDBX_SUCCESS)) {
     mdbx_filehandle_t lck_handle = INVALID_HANDLE_VALUE, dxb_handle = INVALID_HANDLE_VALUE;
-    bool dxb_absent = false, lck_absent = false;
     if (mode > MDBX_ENV_JUST_DELETE) {
       /* @anchor: env-delete-classic-sibling-refusal */
       if (lck_classic_locks()) {
@@ -565,7 +564,13 @@ __cold int mdbx_env_deleteW(const wchar_t *pathname, MDBX_env_delete_mode_t mode
         err = osal_lockfile(dxb_handle, mode == MDBX_ENV_WAIT_FOR_UNUSED);
     }
 
-    if (err == MDBX_SUCCESS && !dxb_absent) {
+    /* No presence pre-check for either file: each removal answers its own
+     * absence right here (the swallowed pathname-absent error below), so a
+     * pre-check would carry no behaviour - the never-set dxb_absent/lck_absent
+     * flags of https://github.com/Mithril-mine/libmdbx-devel/issues/981 had
+     * none, and the removal of an absent file created in the window is the
+     * safer leg. */
+    if (err == MDBX_SUCCESS) {
       err = env_delete_file(dummy_env->pathname.dxb, mode == MDBX_ENV_WAIT_FOR_UNUSED);
       if (err == MDBX_SUCCESS)
         rc = MDBX_SUCCESS;
@@ -573,7 +578,7 @@ __cold int mdbx_env_deleteW(const wchar_t *pathname, MDBX_env_delete_mode_t mode
         err = osal_is_pathname_absent_error(err) ? MDBX_SUCCESS : err;
     }
 
-    if (err == MDBX_SUCCESS && !lck_absent) {
+    if (err == MDBX_SUCCESS) {
       err = env_delete_file(dummy_env->pathname.lck, mode == MDBX_ENV_WAIT_FOR_UNUSED);
       if (err == MDBX_SUCCESS)
         rc = MDBX_SUCCESS;

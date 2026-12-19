@@ -121,6 +121,7 @@ set(MDBX_TEST_TIMEOUTS
   "early-close-dbi=30"
   "empty-commit-noop-gh0064=30"
   "enumerate-tables-race-gh0341=30"
+  "env-delete-absent-files-gh0981=30"
   "env-delete-orphan-gh0345=30"
   "env-delete-unused-gh0336=30"
   "env-maintenance=30"
