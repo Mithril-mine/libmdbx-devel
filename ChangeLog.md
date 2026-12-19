@@ -243,7 +243,7 @@ A maintenance release of the stable line: backported fixes for data safety, corr
 
  - C++ API:
     - Fixed the C++ dumps API treating an empty source as a valid dump: the dump predicates now uniformly reject it ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)) (backport).
-    - Fixed the C++ `slice::is_printable(true)` treating UTF-8 lead bytes as printable extended-ASCII ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)) (backport).
+    - Fixed the ASCII mode of `slice::is_printable()` treating UTF-8 lead bytes 0xC0..0xF4 as printable ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)) (backport).
     - Fixed the C++ `slice::assign()` leaving a partially updated slice on a rejected length; the raw
       pointer/length variant is no longer public ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)) (backport).
     - Fixed the C++ `map_handle::info` mode accessors producing undeclared `key_mode`/`value_mode` values ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)) (backport).

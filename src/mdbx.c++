@@ -470,6 +470,14 @@ bool slice::is_printable(bool disable_utf8) const noexcept {
   static const byte range_from[] = {0x80, 0xA0, 0x80, 0x90, 0x80};
   static const byte range_to[] = {0xBF, 0xBF, 0x9F, 0xBF, 0x8F};
 
+  /* C0/C1 are N_, not X_: the documented ASCII-mode contract (the Doxygen
+   * of slice::is_printable in mdbx++/decl_slice.h++) keeps the whole lead
+   * range C0..F4 out of the printable extended codes; of these leads C0
+   * and C1 never begin a valid UTF8 sequence - the always-invalid overlong
+   * two-byte encodings - and are the only leads this map would otherwise
+   * tag X_. F5..FF are not lead bytes and stay X_. The UTF8 mode rejects
+   * C0/C1 via the default case all along, so the ASCII-mode mask test is
+   * what these entries actually change. */
   static const byte map[256] = {
       //  1   2   3   4   5   6   7   8   9   a   b   c   d   e   f
       N_, N_, N_, N_, N_, N_, N_, N_, N_, N_, N_, N_, N_, N_, N_, N_, // 00
@@ -484,8 +492,8 @@ bool slice::is_printable(bool disable_utf8) const noexcept {
       N_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, N_, X_, X_, // 90
       X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, // a0
       X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, // b0
-      X_, X_, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, // c0
-      C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, // df
+      N_, N_, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, // c0
+      C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, C2, // d0
       E0, E1, E1, E1, E1, E1, E1, E1, E1, E1, E1, E1, E1, ED, EE, EE, // e0
       F0, F1, F1, F1, F4, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_, X_  // f0
   };
