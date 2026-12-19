@@ -364,7 +364,9 @@ struct LIBMDBX_API_TYPE slice : public ::MDBX_val {
   /// checks that content bytes are printable ASCII-7 characters or a valid UTF8
   /// sequences. Otherwise, if `disable_utf8` is `true` function checks that
   /// content bytes are printable extended 8-bit ASCII codes, but never the
-  /// UTF8 lead bytes (C2..DF, E0..EF and F0..F4).
+  /// UTF8 lead bytes: their lead-byte ranges are C0..DF, E0..EF and F0..F4,
+  /// and of these leads C0 and C1 never begin a valid UTF8 sequence, so
+  /// they are never printable in either mode.
   /// \returns `true` if the content is printable.
   MDBX_NOTHROW_PURE_FUNCTION bool is_printable(bool disable_utf8 = false) const noexcept;
 

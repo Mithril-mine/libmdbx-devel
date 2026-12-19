@@ -93,8 +93,32 @@ static bool basic() {
   return ok;
 }
 
+static bool printable() {
+  /* the always-invalid UTF8 lead bytes 0xC0/0xC1 (the overlong two-byte
+   * encodings) must be rejected in either mode, see slice::is_printable() */
+  bool ok = true;
+  for (unsigned c : {0xC0u, 0xC1u}) {
+    const char single[1] = {static_cast<char>(c)};
+    if (mdbx::slice(single, 1).is_printable(true) || mdbx::slice(single, 1).is_printable(false)) {
+      std::cerr << "is_printable() unexpectedly accepts the always-invalid UTF8 lead byte 0x" << std::hex << c
+                << std::dec << "\n";
+      ok = false;
+    }
+  }
+  if (mdbx::slice("\xC0\x80").is_printable(true) || mdbx::slice("\xC1\xBF").is_printable(true)) {
+    std::cerr << "is_printable(true) unexpectedly accepts the overlong encodings\n";
+    ok = false;
+  }
+  if (!mdbx::slice("Hello, World!").is_printable(true) || !mdbx::slice("Hello, World!").is_printable()) {
+    std::cerr << "is_printable() failed\n";
+    ok = false;
+  }
+  return ok;
+}
+
 int doit() {
   auto ok = basic();
+  ok = printable() && ok;
   for (size_t n = 0; n < 1000; ++n) {
     for (size_t length = 0; ok && length < 111; ++length) {
       const auto pattern = random(length);
