@@ -11,6 +11,7 @@ A maintenance release of the stable line: backported fixes for data safety, corr
 
 ### Added:
 
+ - Added `mdbx::is_pointer_within()`/`is_pointer_within_inclusive()`/`addr_diff()`: every C++ buffer pointer check is well-defined ([#1005](https://github.com/Mithril-mine/libmdbx-devel/issues/1005)) (backport).
  - Added the `MDBX_opt_shrink_retry_period` option to rate-limit futile datafile-shrink attempts ([#170](https://github.com/Mithril-mine/libmdbx-devel/issues/170)) (backport).
  - Added the man page for the `mdbx_defrag` utility (backport).
  - Added the `MDBX_PATHNAME_T()` macro expanding a path literal to a wide string on Windows ([#200](https://github.com/Mithril-mine/libmdbx-devel/issues/200)) (backport).
