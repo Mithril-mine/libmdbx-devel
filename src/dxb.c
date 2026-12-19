@@ -12,16 +12,30 @@ __cold static int meta_rw_alias_setup(MDBX_env *env, void *preheld_span);
 __cold static size_t meta_rw_prehold_bytes(const MDBX_env *env);
 __cold static uintptr_t meta_rw_secret_mint(const MDBX_env *env);
 
-int dxb_msync(const MDBX_env *env, size_t length_pages, enum osal_syncmode_bits mode_bits) {
+/* Счётчики pgops.* учитывают durability/bARRIER-работу (flush_data/size/
+ * full/barrier) и запросы с flush_wait — те блокируют (msync(MS_SYNC) и/или
+ * WAIT_AFTER sync_file_range, гранулярный flush с ожиданием), как и считались
+ * до модели. kick и flush_none без ожидания — дешёвые или пустые операции,
+ * их учёт исказил бы границы юнитов вида gh0065, наблюдающих отсутствие
+ * слива на no-sync путях. */
+#define FLUSH_COUNTING_BITS(mode) ((mode) & (flush_barrier | flush_data | flush_size | flush_full | flush_wait))
+
+int dxb_msync(const MDBX_env *env, size_t length_pages, enum osal_flushmode mode) {
+  /* Общий для dxb_msync()/dxb_fsync() сайт запросов слива: value = режим,
+   * агрегируются счётчик и последнее значение (один реестровый рекорд на
+   * тег). no-op без MDBX_PROBES. */
+  MPROBE_COLLECT(flush_mode, (unsigned)mode);
   if (MDBX_ENABLE_PGOP_STAT)
-    env->lck->pgops.msync.weak += (MDBX_MMAP_NEEDS_JOLT || mode_bits > MDBX_SYNC_NONE);
-  return osal_msync(&env->dxb_mmap, pgno_ceil2sp_bytes(env, length_pages), mode_bits);
+    env->lck->pgops.msync.weak += (MDBX_MMAP_NEEDS_JOLT || FLUSH_COUNTING_BITS(mode) != 0);
+  return osal_msync(&env->dxb_mmap, pgno_ceil2sp_bytes(env, length_pages), mode);
 }
 
-int dxb_fsync(const MDBX_env *env, enum osal_syncmode_bits mode_bits) {
+int dxb_fsync(const MDBX_env *env, enum osal_flushmode mode) {
+  /* Общий с dxb_msync() сайт запросов слива, см. комментарий выше. */
+  MPROBE_COLLECT(flush_mode, (unsigned)mode);
   if (MDBX_ENABLE_PGOP_STAT)
-    env->lck->pgops.fsync.weak += (mode_bits > MDBX_SYNC_NONE);
-  return osal_fsync(env->lazy_fd, mode_bits);
+    env->lck->pgops.fsync.weak += (FLUSH_COUNTING_BITS(mode) != 0);
+  return osal_fsync(env->lazy_fd, mode);
 }
 
 __cold int dxb_pwrite(MDBX_env *env, const void *buf, uint64_t offset) {
@@ -1650,24 +1664,35 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
       goto skip_lastmeta_sync;
 
     eASSERT0(env, ((flags ^ env->flags) & MDBX_WRITEMAP) == 0);
-    enum osal_syncmode_bits mode_bits = MDBX_SYNC_NONE;
+    enum osal_flushmode mode = flush_none;
     if ((flags & ENV_UNSYNC) == 0) {
-      mode_bits = MDBX_SYNC_DATA;
+      /* Шаг 1 ставит барьер после записи данных и перед обновлением меты
+       * (последующие записи не выполняются раньше предыдущих); durability
+       * данных (flush_data) приходит на шаге 2, после меты. При росте файла
+       * добавляется flush_size. В NOMETASYNC шаг мета-фsync'а отсутствует,
+       * поэтому durability данных переезжает на этот шаг — фикс
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/1015 (один
+       * flush очереди устройства на коммит). */
+      mode = flush_barrier;
       if (pending->geometry.first_unallocated > meta_prefer_steady(env, troika).ptr_c->geometry.now)
-        mode_bits |= MDBX_SYNC_SIZE;
-      if ((flags & MDBX_NOMETASYNC) == 0)
-        mode_bits |= MDBX_SYNC_IODQ;
+        mode |= flush_size;
+      if (flags & MDBX_NOMETASYNC)
+        mode |= flush_data;
     } else if (unlikely(env->incore))
       goto skip_incore_sync;
+    else
+      /* SAFE_NOSYNC/UTTERLY_NOSYNC: только начать выталкивание, без ожидания
+       * и без flush очереди устройства. */
+      mode = flush_kick | flush_nowait;
 
     /* MDBX_AVOID_MSYNC (1 on Windows) routes persistence through explicit
      * writes + fsync instead of flushing the mapping, because the mapping
      * flush is expensive; honoring it here also avoids a whole-mapping
      * FlushViewOfFile on every SAFE_NOSYNC/NOMETASYNC commit. */
     if ((flags & MDBX_WRITEMAP) && !MDBX_AVOID_MSYNC)
-      rc = dxb_msync(env, pending->geometry.first_unallocated, mode_bits);
+      rc = dxb_msync(env, pending->geometry.first_unallocated, mode);
     else
-      rc = dxb_fsync(env, mode_bits);
+      rc = dxb_fsync(env, mode);
     if (unlikely(rc != MDBX_SUCCESS))
       goto fail;
     rc = (flags & ENV_UNSYNC) ? MDBX_RESULT_TRUE /* carry non-steady */
@@ -1785,7 +1810,10 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
       if (!MDBX_AVOID_MSYNC) {
         /* sync meta-pages */
         MPROBE_COLLECT(commit_meta_sync_begin, 0);
-        rc = dxb_msync(env, NUM_METAS, (flags & MDBX_NOMETASYNC) ? MDBX_SYNC_NONE : MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+        /* Шаг 2: durability после меты — только в durable-режиме без
+         * NOMETASYNC; в NOMETASYNC и SAFE_NOSYNC/UTTERLY_NOSYNC мета
+         * остаётся отложенной, никакого flush здесь нет. */
+        rc = dxb_msync(env, NUM_METAS, (flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) ? flush_none : flush_data);
         if (likely(rc == MDBX_SUCCESS))
           MPROBE_COLLECT(commit_meta_sync_done, 0);
       } else {
@@ -1796,8 +1824,10 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
         rc = osal_pwrite(env->fd4meta, page, env->ps, ptr_dist(page, env->dxb_mmap.base));
         if (likely(rc == MDBX_SUCCESS)) {
           osal_flush_incoherent_mmap(target, sizeof(meta_t), globals.sys_pagesize);
-          if ((flags & MDBX_NOMETASYNC) == 0 && env->fd4meta == env->lazy_fd)
-            rc = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+          /* Шаг 2: durability после меты — только в durable-режиме (см.
+           * комментарий в ветке msync выше). */
+          if ((flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) == 0 && env->fd4meta == env->lazy_fd)
+            rc = dxb_fsync(env, flush_data);
           if (likely(rc == MDBX_SUCCESS))
             MPROBE_COLLECT(commit_meta_sync_done, 0);
         }
@@ -1864,13 +1894,16 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
     MPROBE_COLLECT(commit_meta_update_done, 0);
     /* sync meta-pages */
     if (env->fd4meta == env->lazy_fd && !env->incore) {
-      if (flags & MDBX_NOMETASYNC)
+      if (flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) {
+        /* Шаг 2 без flush: в NOMETASYNC и SAFE_NOSYNC/UTTERLY_NOSYNC мета
+         * остаётся отложенной (учёт страницы — как для NOMETASYNC), а
+         * durability данных уже обслужена шагом 1 (flush_data или kick). */
         env->lck->unsynced_pages.weak += 1;
-      else {
+      } else {
         MPROBE_COLLECT(commit_meta_sync_begin, 0);
         /* the fault site mutates the returned code after the flush, so the undo sees the meta
          * write complete - the same starting state as the write-failure case above */
-        rc = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+        rc = dxb_fsync(env, flush_data);
         MPROBE_FAULT(meta_sync_fsync_fault, rc);
         if (likely(rc == MDBX_SUCCESS))
           MPROBE_COLLECT(commit_meta_sync_done, 0);

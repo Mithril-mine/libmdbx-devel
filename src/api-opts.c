@@ -83,6 +83,8 @@ static uint16_t default_subpage_reserve_limit(const MDBX_env *env) {
  * 1/65536-of-second units. */
 static uint32_t default_shrink_retry_period_16dot16(void) { return /* 5 seconds */ 5 << 16; }
 
+MDBX_INTERNAL uint32_t default_flush_full_period_16dot16(void) { return /* 42 seconds */ 42 << 16; }
+
 static uint16_t default_merge_threshold_dot16(const MDBX_env *env) {
   (void)env;
   return 65536 / 3 /* 33% */;
@@ -140,6 +142,7 @@ void env_options_init(MDBX_env *env) {
   env->options.dp_loose_limit = default_dp_loose_limit(env);
   env->options.merge_threshold_dot16 = default_merge_threshold_dot16(env);
   env->options.shrink_retry_period = osal_16dot16_to_monotime(default_shrink_retry_period_16dot16());
+  env->options.flush_full_period = osal_16dot16_to_monotime(default_flush_full_period_16dot16());
   if (default_prefer_waf_insteadof_balance(env))
     env->options.prefer_waf_insteadof_balance = true;
 

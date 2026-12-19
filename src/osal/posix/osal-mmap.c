@@ -12,26 +12,33 @@
 #include "../details.h"
 #include "../posix/private.h"
 
-int osal_msync(const osal_mmap_t *map, size_t length, enum osal_syncmode_bits mode_bits) {
-  if (!MDBX_MMAP_NEEDS_JOLT && mode_bits == MDBX_SYNC_NONE)
-    return MDBX_SUCCESS;
+/* Слив отображения по модели `enum osal_flushmode` (комментарий в
+ * src/osal/osal.h): kick/none строго без ожидания — msync(MS_ASYNC)
+ * (начать выталкивание), а без MDBX_MMAP_NEEDS_JOLT — no-op вовсе; запрос
+ * с flush_wait (в т.ч. kick|wait) и любой durability-запрос
+ * (barrier/data/size/full) — msync(MS_SYNC) + osal_fsync() с теми же
+ * битами. Модификаторы ожидания проверяются как в osal_fsync().
+ *
+ * Since Linux 2.6.19, MS_ASYNC is in fact a no-op. The kernel properly
+ * tracks dirty pages and flushes ones as necessary.
+ *
+ * However, this behavior may be changed in custom kernels,
+ * so just leave such optimization to the libc discretion.
+ * NOTE: The MDBX_MMAP_NEEDS_JOLT must be defined to 1 for such cases. */
+int osal_msync(const osal_mmap_t *map, size_t length, enum osal_flushmode mode) {
 
-#if defined(__linux__) || defined(__gnu_linux__)
-  /* Since Linux 2.6.19, MS_ASYNC is in fact a no-op. The kernel properly
-   * tracks dirty pages and flushes ones as necessary. */
-  //
-  // However, this behavior may be changed in custom kernels,
-  // so just leave such optimization to the libc discretion.
-  // NOTE: The MDBX_MMAP_NEEDS_JOLT must be defined to 1 for such cases.
-  //
-  // ASSERT(mdbx.linux_kernel_version > 0x02061300);
-  // if (mode_bits <= MDBX_SYNC_KICK)
-  //   return MDBX_SUCCESS;
-#endif /* Linux */
-  if (msync(map->base, length, (mode_bits & MDBX_SYNC_DATA) ? MS_SYNC : MS_ASYNC))
+  int rc = osal_flushmode_waitcheck(mode);
+  if (unlikely(rc != MDBX_SUCCESS))
+    return rc;
+
+  const bool kick_or_none = osal_flushmode_is_jolt_only(mode);
+  if (!MDBX_MMAP_NEEDS_JOLT && kick_or_none)
+    return MDBX_SUCCESS /* MS_ASYNC здесь no-op, кэш ядро обслуживает само */;
+
+  if (msync(map->base, length, kick_or_none ? MS_ASYNC : MS_SYNC))
     return errno;
-  if ((mode_bits & MDBX_SYNC_SIZE) && fsync(map->fd))
-    return errno;
+  if (!kick_or_none)
+    return osal_fsync(map->fd, mode);
   return MDBX_SUCCESS;
 }
 

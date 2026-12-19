@@ -205,6 +205,7 @@ set(MDBX_TEST_TIMEOUTS
   "open-names-flags-gh0107=30"
   "open-stderr-quiet-gh0535=30"
   "options-flags-roundtrip-gh0318=30"
+  "osal-flushmode-gh1015=30"
   "overload-resolution-gh0101=30"
   "overwrite-live-dest-gh0058=30"
   "pagesize-probe-meta0-gh0485=30"

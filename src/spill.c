@@ -209,7 +209,7 @@ __cold int spill_slowpath(MDBX_txn *const txn, MDBX_cursor *const m0, const intp
     NOTICE("%s-spilling %zu dirty-entries, %zu dirty-npages", "msync", dirty_entries, dirty_npages);
     const MDBX_env *env = txn->env;
     tASSERT0(txn, txn->wr.spilled.list == nullptr);
-    rc = dxb_msync(txn->env, txn->geo.first_unallocated, MDBX_SYNC_KICK);
+    rc = dxb_msync(txn->env, txn->geo.first_unallocated, flush_kick);
     if (unlikely(rc != MDBX_SUCCESS))
       goto bailout;
 #if MDBX_AVOID_MSYNC

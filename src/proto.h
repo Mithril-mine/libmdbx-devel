@@ -50,8 +50,8 @@ MDBX_INTERNAL int __must_check_result dxb_read_header(MDBX_env *env, meta_t *met
 MDBX_INTERNAL int __must_check_result dxb_resize(MDBX_env *const env, const pgno_t used_pgno, const pgno_t size_pgno,
                                                  pgno_t limit_pgno, unsigned mresize_flags);
 MDBX_INTERNAL int dxb_set_readahead(const MDBX_env *env, const pgno_t edge, const bool enable, const bool force_whole);
-MDBX_INTERNAL int dxb_msync(const MDBX_env *env, size_t length_pages, enum osal_syncmode_bits mode_bits);
-MDBX_INTERNAL int dxb_fsync(const MDBX_env *env, enum osal_syncmode_bits mode_bits);
+MDBX_INTERNAL int dxb_msync(const MDBX_env *env, size_t length_pages, enum osal_flushmode mode);
+MDBX_INTERNAL int dxb_fsync(const MDBX_env *env, enum osal_flushmode mode);
 /* Whether the datafile is worth shrinking: the same predicate the commit uses before it truncates the tail, but taken
  * from the geometry of a transaction that has not committed yet. It is a "maybe": the truncation may still be deferred
  * by the platform (Windows unmaps the file, so a reader or another process can postpone it). */
@@ -154,6 +154,10 @@ MDBX_INTERNAL void env_clear_incore_cache(const MDBX_env *const env);
 
 MDBX_INTERNAL void env_options_init(MDBX_env *env);
 MDBX_INTERNAL void lck_options_init_defaults(MDBX_env *env, lck_t *lck);
+/* The built-in default of the periodic full flush (16dot16 seconds), see
+ * the flush_full_period option's comment in internals.h and the step#2 of
+ * dxb_sync_locked(). */
+MDBX_INTERNAL uint32_t default_flush_full_period_16dot16(void);
 MDBX_INTERNAL void env_options_adjust_defaults(MDBX_env *env);
 MDBX_INTERNAL void env_options_adjust_dp_limit(MDBX_env *env);
 MDBX_INTERNAL pgno_t default_dp_limit(const MDBX_env *env);

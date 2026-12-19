@@ -237,9 +237,9 @@ __cold int meta_wipe_steady(MDBX_env *env, txnid_t inclusive_upto) {
   if (!MDBX_IS_ERROR(err) && (err == MDBX_RESULT_TRUE || wiped)) {
     err = MDBX_SUCCESS;
     if (!MDBX_AVOID_MSYNC && (env->flags & MDBX_WRITEMAP))
-      err = dxb_msync(env, NUM_METAS, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+      err = dxb_msync(env, NUM_METAS, flush_data);
     else if (env->fd4meta == env->lazy_fd)
-      err = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+      err = dxb_fsync(env, flush_data);
   }
 
   osal_flush_incoherent_mmap(env->dxb_mmap.base, pgno2bytes(env, NUM_METAS), globals.sys_pagesize);
@@ -266,17 +266,17 @@ int meta_sync(const MDBX_env *env, const meta_ptr_t head) {
   int rc = MDBX_RESULT_TRUE;
   if (env->flags & MDBX_WRITEMAP) {
     if (!MDBX_AVOID_MSYNC)
-      rc = dxb_msync(env, NUM_METAS, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+      rc = dxb_msync(env, NUM_METAS, flush_data);
     else {
       if (MDBX_ENABLE_PGOP_STAT)
         env->lck->pgops.wops.weak += 1;
       const page_t *page = payload2page(head.ptr_c);
       rc = osal_pwrite(env->fd4meta, page, env->ps, ptr_dist(page, env->dxb_mmap.base));
       if (likely(rc == MDBX_SUCCESS) && env->fd4meta == env->lazy_fd)
-        rc = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+        rc = dxb_fsync(env, flush_data);
     }
   } else
-    rc = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+    rc = dxb_fsync(env, flush_data);
 
   if (likely(rc == MDBX_SUCCESS))
     env->lck->meta_sync_txnid.weak = (uint32_t)head.txnid;
@@ -390,7 +390,7 @@ __cold int __must_check_result meta_override(MDBX_env *env, size_t target, txnid
   if (env->flags & MDBX_WRITEMAP) {
     if (MDBX_ENABLE_PGOP_STAT)
       env->lck->pgops.msync.weak += 1;
-    rc = dxb_msync(env, model->geometry.first_unallocated, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+    rc = dxb_msync(env, model->geometry.first_unallocated, flush_data);
     if (unlikely(rc != MDBX_SUCCESS))
       return rc;
     /* meta_override() called only while current process have exclusive
@@ -398,7 +398,7 @@ __cold int __must_check_result meta_override(MDBX_env *env, size_t target, txnid
      * clearing consistency flag by mdbx_meta_update_begin() */
     memcpy(pgno2page(env, target), page, env->ps);
     osal_fence_producer();
-    rc = dxb_msync(env, target + 1, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+    rc = dxb_msync(env, target + 1, flush_data);
   } else {
     /* The master's one-shot shape, both transports: no L6 walk, no alias leg - the two-phase
      * update is NOT required here. The proof:
@@ -426,7 +426,7 @@ __cold int __must_check_result meta_override(MDBX_env *env, size_t target, txnid
       env->lck->pgops.wops.weak += 1;
     rc = osal_pwrite(env->fd4meta, page, env->ps, pgno2bytes(env, target));
     if (rc == MDBX_SUCCESS && env->fd4meta == env->lazy_fd)
-      rc = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+      rc = dxb_fsync(env, flush_data);
     osal_flush_incoherent_mmap(env->dxb_mmap.base, pgno2bytes(env, NUM_METAS), globals.sys_pagesize);
   }
   eASSERT0(env,

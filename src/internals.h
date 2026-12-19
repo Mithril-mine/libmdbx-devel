@@ -578,6 +578,12 @@ struct MDBX_env {
      * units (see osal_monotime()); zero means no throttling. Affects the
      * current process only. */
     uint64_t shrink_retry_period;
+    /* Period of the periodic full flush: the durable commit's step#2 pays
+     * flush_full instead of flush_data when more than this elapsed since the
+     * last successful flush_full (the lck's flush_full_timestamp), see
+     * dxb_sync_locked(). In monotonic units (see osal_monotime()); affects
+     * the current process only. */
+    uint64_t flush_full_period;
 #if !IS_WINDOWS
     unsigned writethrough_threshold;
 #endif /* Windows */
