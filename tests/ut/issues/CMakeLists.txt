@@ -290,6 +290,11 @@ add_gtest_unit(t_issues-cursor-tree z2-crud-refuse-gh0691 SUITE z2_crud_refuse_g
 add_gtest_unit(t_issues-cursor-tree prev-after-next-miss-gh0966 SUITE prev_after_next_miss_gh0966 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree missed-backward-keeps-eof-gh0967 SUITE missed_backward_keeps_eof_gh0967 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree dropped-table-cursor-baddbi-gh0976 SUITE dropped_table_cursor_baddbi_gh0976 LABELS "ut;ut.issues")
+# The file-presence matrix of mdbx_env_delete() over the dead dxb_absent/lck_absent
+# state of https://github.com/Mithril-mine/libmdbx-devel/issues/981: the deletion
+# goes through the public C++ wrapper mdbx::env::remove(), the absence legs fill
+# the states issue_gh0345.c++/issue_gh0336.c++ do not carry.
+add_ut(env-delete-absent-files-gh0981 SOURCE "issue_gh0981.c++" LABELS "ut;ut.issues")
 
 add_gtest_unit(t_issues-txn absent-open-anomaly-gh0987 SUITE absent_open_anomaly_gh0987 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn open-by-name-not-stale-gh0995 SUITE open_by_name_not_stale_gh0995 LABELS "ut;ut.issues")
