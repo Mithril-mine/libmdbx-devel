@@ -65,14 +65,15 @@ struct LIBMDBX_API to_hex {
 
   /// \brief Returns the buffer size in bytes needed for hexadecimal
   /// dump of a passed slice.
-  /// \returns The required buffer size in bytes.
+  /// \returns The required buffer size in bytes, or `SIZE_MAX` when the estimate does not fit into `size_t`.
   MDBX_CXX11_CONSTEXPR size_t envisage_result_length() const noexcept {
     /* The math is done in 64 bits to avoid a 32-bit size_t overflow: the
      * source length is limited by MDBX_MAXDATASIZE, so on 64-bit targets the
-     * result always fits in size_t, while on 32-bit ones only a small
-     * wrap_width could make it exceed size_t. Such demand is unsatisfiable
-     * in practice (it would require an absurd wrap_width for a 2 Gb source),
-     * so the maximal size_t value is returned instead of a wrapped estimate. */
+     * result always fits in size_t, while on 32-bit ones the plain estimate
+     * of the largest source (4 294 836 224) is just 131 071 below UINT32_MAX
+     * and wrap widths up to 32767 already push the demand past it. A wrapped
+     * estimate would be silently undersized, so the maximal size_t value is
+     * returned instead. */
     const uint64_t bytes = uint64_t(source.length()) << 1;
     const uint64_t whole = wrap_width ? bytes + bytes / wrap_width : bytes;
     return whole < SIZE_MAX ? size_t(whole) : SIZE_MAX;
@@ -132,7 +133,7 @@ struct LIBMDBX_API to_base58 {
 
   /// \brief Returns the buffer size in bytes needed for
   /// [Base58](https://en.wikipedia.org/wiki/Base58) dump of passed slice.
-  /// \returns The required buffer size in bytes.
+  /// \returns The required buffer size in bytes, or `SIZE_MAX` when the estimate does not fit into `size_t`.
   MDBX_CXX11_CONSTEXPR size_t envisage_result_length() const noexcept {
     /* The math is done in 64 bits to avoid a 32-bit size_t overflow, see
      * the same-named method of to_hex for the details. */
@@ -194,10 +195,13 @@ struct LIBMDBX_API to_base64 {
 
   /// \brief Returns the buffer size in bytes needed for
   /// [Base64](https://en.wikipedia.org/wiki/Base64) dump of passed slice.
-  /// \returns The required buffer size in bytes.
+  /// \returns The required buffer size in bytes, or `SIZE_MAX` when the estimate does not fit into `size_t`.
   MDBX_CXX11_CONSTEXPR size_t envisage_result_length() const noexcept {
-    const size_t bytes = (source.length() + 2) / 3 * 4;
-    return wrap_width ? bytes + bytes / wrap_width : bytes;
+    /* The math is done in 64 bits to avoid a 32-bit size_t overflow, see
+     * the same-named method of to_hex for the details. */
+    const uint64_t bytes = (uint64_t(source.length()) + 2) / 3 * 4;
+    const uint64_t whole = wrap_width ? bytes + bytes / wrap_width : bytes;
+    return whole < SIZE_MAX ? size_t(whole) : SIZE_MAX;
   }
 
   /// \brief Fills the buffer by [Base64](https://en.wikipedia.org/wiki/Base64)
