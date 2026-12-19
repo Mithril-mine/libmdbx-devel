@@ -6102,7 +6102,15 @@ LIBMDBX_API int mdbx_cursor_bind(MDBX_txn *txn, MDBX_cursor *cursor, MDBX_dbi db
  *
  * \param [in] cursor   A cursor handle returned by \ref mdbx_cursor_open().
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success.
+ * \retval MDBX_BAD_TXN  A nested transaction of the cursor's own transaction
+ *                      is active; for a cursor whose table handle is no longer
+ *                      valid for the transaction within the limit stated by
+ *                      \ref mdbx_cursor_get() it is answered as
+ *                      \ref MDBX_BAD_DBI instead, and as \ref MDBX_EINVAL when
+ *                      the cursor's dbi handle has not been used by the nested
+ *                      transaction. Without an active nested transaction the
+ *                      unbind of such a cursor succeeds. */
 LIBMDBX_API int mdbx_cursor_unbind(MDBX_cursor *cursor);
 
 /** \brief Resets the cursor state.
@@ -6288,7 +6296,15 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API MDBX_txn *mdbx_cursor_txn(const MDBX_curs
 /** \brief Return the cursor's table handle.
  * \ingroup c_cursors
  *
- * \param [in] cursor  A cursor handle returned by \ref mdbx_cursor_open(). */
+ * \param [in] cursor  A cursor handle returned by \ref mdbx_cursor_open().
+ *
+ * \returns The table handle the given cursor is associated with, or `UINT_MAX`
+ *          for a non-live cursor or a cursor whose table handle is no longer
+ *          valid for the transaction, recognized within the limit stated by
+ *          \ref mdbx_cursor_get() - the handle must lie beyond the
+ *          environment's current handle space; a released slot that stays
+ *          inside that space answers its number, and once a later table takes
+ *          the freed slot back, the former answer is kept. */
 LIBMDBX_API MDBX_dbi mdbx_cursor_dbi(const MDBX_cursor *cursor);
 
 /** \brief Copy cursor position and state.
@@ -6366,6 +6382,13 @@ LIBMDBX_API int mdbx_cursor_compare(const MDBX_cursor *left, const MDBX_cursor *
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
  * \retval MDBX_NOTFOUND  No matching key found.
+ * \retval MDBX_BAD_DBI  The cursor's table handle is no longer valid for the
+ *                      transaction: it was dropped and deleted by another
+ *                      committed transaction (or by the commit of a nested one).
+ *                      The recognition holds only while the handle lies beyond
+ *                      the environment's current handle space, what the release
+ *                      of the table's top DBI-slot brings about; otherwise the
+ *                      recognition does not fire and the former answers stand.
  * \retval MDBX_EINVAL    An invalid parameter was specified. */
 LIBMDBX_API int mdbx_cursor_get(MDBX_cursor *cursor, MDBX_val *key, MDBX_val *data, MDBX_cursor_op op);
 
@@ -6687,6 +6710,9 @@ LIBMDBX_API int mdbx_cursor_get_batch(MDBX_cursor *cursor, size_t *count, MDBX_v
  * \retval MDBX_TXN_FULL      The transaction has too many dirty pages.
  * \retval MDBX_EACCES        An attempt was made to write in a read-only
  *                            transaction.
+ * \retval MDBX_BAD_DBI      The cursor's table is not in the transaction's snapshot
+ *                          (see \ref mdbx_cursor_get()); for a read-only transaction
+ *                          the MDBX_EACCES above is answered first.
  * \retval MDBX_EINVAL        An invalid parameter was specified. */
 LIBMDBX_API int mdbx_cursor_put(MDBX_cursor *cursor, const MDBX_val *key, MDBX_val *data, MDBX_put_flags_t flags);
 
@@ -6731,6 +6757,9 @@ LIBMDBX_API int mdbx_cursor_put(MDBX_cursor *cursor, const MDBX_val *key, MDBX_v
  * \retval MDBX_TXN_FULL      The transaction has too many dirty pages.
  * \retval MDBX_EACCES        An attempt was made to write in a read-only
  *                            transaction.
+ * \retval MDBX_BAD_DBI      The cursor's table is not in the transaction's snapshot
+ *                          (see \ref mdbx_cursor_get()); for a read-only transaction
+ *                          the MDBX_EACCES above is answered first.
  * \retval MDBX_EINVAL        An invalid parameter was specified. */
 LIBMDBX_API int mdbx_cursor_del(MDBX_cursor *cursor, MDBX_put_flags_t flags);
 
