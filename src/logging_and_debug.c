@@ -528,7 +528,7 @@ enum mprobe_record_flags { MPROBE_FLAG_ARMED = 1u << 0, MPROBE_FLAG_FAULT_ONCE =
 static struct mprobe_record *mprobe_registry;
 static mdbx_atomic_uint32_t mprobe_reg_lock;
 static mdbx_atomic_uint32_t mprobe_nsites;
-static mdbx_atomic_uint32_t mprobe_state;       /* bit0: ACTIVE, bit1: IPC */
+static mdbx_atomic_uint32_t mprobe_state;       /* enum mprobe_state_bits */
 static mdbx_atomic_uint32_t mprobe_action_mode; /* mprobe_action_mode */
 static mdbx_atomic_size_t mprobe_alloc_fault;   /* remaining forced alloc failures */
 static char *mprobe_ipc_dir;
@@ -560,9 +560,20 @@ static unsigned mprobe_lazy_init(void) {
       if (flag_set)
         state |= MPROBE_STATE_ACTIVE;
       if (dir && dir[0]) {
-        mprobe_ipc_dir = osal_strdup(dir);
-        if (mprobe_ipc_dir)
+        /* NB: under MDBX_PROBES osal_strdup() resolves to osal_malloc() ->
+         * mprobe_alloc() -> mprobe_is_active() -> mprobe_lazy_init(), which
+         * spins on the mprobe_reg_lock held by this very call (the CRT-free
+         * Windows leg has no osal_strdup macro, its fallback calls
+         * osal_malloc) - the issue https://github.com/Mithril-mine/libmdbx-devel/issues/960
+         * self-deadlock. The raw alias bypasses the redirect, as the
+         * osal_calloc_raw() of the registry above does (see osal.h
+         * "probe-bus allocation interception"). */
+        const size_t bytes = strlen(dir) + 1;
+        mprobe_ipc_dir = (char *)osal_malloc_raw(bytes);
+        if (mprobe_ipc_dir) {
+          memcpy(mprobe_ipc_dir, dir, bytes);
           state |= MPROBE_STATE_ACTIVE | MPROBE_STATE_IPC;
+        }
       }
       atomic_store32(&mprobe_state, state, mo_AcquireRelease);
       MDBX_DTRACE2(mprobe_active, flag ? flag : "noenv", dir ? dir : "noctl");
@@ -1099,6 +1110,16 @@ int mdbx_probe_ctl(const char *request, char *reply, size_t reply_size) {
     return -1;
   }
   return 0;
+}
+
+/* The testing-API introspection (tests/api.{h,c}, mdbx_tst_probe_ipc_active()):
+ * non-zero once the lazy activation above consumed a non-empty MDBX_PROBE_CTL,
+ * i.e. the file-IPC leg is on. A unit that requires the ctl directory tells
+ * "the variable was seen and consumed" from "the variable never reached the
+ * process" only through it. */
+MDBX_INTERNAL __cold int mprobe_ipc_active(void) {
+  return (atomic_load32(&mprobe_state, mo_Relaxed) & (MPROBE_STATE_INIT_DONE | MPROBE_STATE_IPC)) ==
+         (MPROBE_STATE_INIT_DONE | MPROBE_STATE_IPC);
 }
 
 #endif /* MDBX_PROBES */

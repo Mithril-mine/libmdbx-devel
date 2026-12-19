@@ -213,6 +213,7 @@ set(MDBX_TEST_TIMEOUTS
   "parameters=30"
   "pnl=30"
   "prev-after-next-miss-gh0966=30"
+  "probe-ctl-self-deadlock-gh0960=30"
   "probes=30"
   "probes-ipc=120"
   "put-current-dangling-gh0485=30"

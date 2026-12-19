@@ -1009,6 +1009,19 @@ LIBMDBX_API int mdbx_tst_probes_active(void);
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_probe_ctl(const char *request, char *reply, size_t capacity);
 
+/** \brief Reports whether the probe-bus file-IPC leg is active.
+ *
+ * Non-zero once the probe-bus lazy activation consumed a non-empty
+ * `MDBX_PROBE_CTL` (the IPC state bit is on), zero while the bus runs
+ * in-process only. The read-only introspection of the probe-bus
+ * self-deadlock pin (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/960): only it
+ * tells "the ctl directory was seen and consumed" from "the variable
+ * never reached the process", the ctl surface itself cannot. Returns
+ * MDBX_ENOSYS when the probe-bus is not compiled into this build.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_probe_ipc_active(void);
+
 /* ------------------------------------------------------------------------ */
 /* The resolved locking-scheme constants (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 7).
  *
