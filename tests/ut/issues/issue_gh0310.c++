@@ -16,6 +16,7 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
@@ -42,16 +43,15 @@ const char *const kSource = "issue310-src.mdbx";
 const char *const kDest = "issue310-dest.mdbx";
 const std::string kPrecious = "PRECIOUS";
 
-void remove_db(const char *path) {
-  std::remove(path);
-  std::remove((std::string(path) + "-lck").c_str());
-}
-
-/* Deletes both files before the test and on every exit path of it. */
-struct db_remover {
-  db_remover() { remove_db(kSource), remove_db(kDest); }
-  ~db_remover() { remove_db(kSource), remove_db(kDest); }
-};
+// The database files are owned by env_files_guard (tests/AGENTS.md,
+// "Test hygiene & cleanup", `@anchor:tests-agents-md-hygiene`), not by a
+// hand-rolled remover: it reports deletion failures (ADD_FAILURE in the
+// destructor), removes directory environments and the wide-suffix lck
+// companions on unicode Windows builds. Neither an RAII guard nor any other
+// in-process cleanup covers a kill by the CTest timeout, whose leftovers went
+// red on hygiene-scan (issue
+// https://github.com/Mithril-mine/libmdbx-devel/issues/983) - the guard's
+// constructor keeps the next run clean in that case.
 
 /* Fills the descriptor table, as in a server that reached its `ulimit -n`; restores everything on destruction. */
 struct fd_table_filler {
@@ -98,8 +98,8 @@ std::string read_file(const char *path) {
 } // namespace
 
 TEST(copy_fd_limit_gh0310, copy_at_fd_limit_keeps_existing_destination) {
+  const env_files_guard cleanup({kSource, kDest});
   MDBX_TST_TIMEOUT_SKIP();
-  const db_remover cleanup;
 
   mdbx::env_managed env(kSource, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().write_file_io(), false);
