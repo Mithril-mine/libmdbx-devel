@@ -29,10 +29,12 @@ add_gtest_merged(t_issues-txn SOURCES
         "issue_gh0696.c++"
         "issue_gh0987.c++"
         "issue_gh0995.c++"
-        "issue_gh1003.c++")
+        "issue_gh1003.c++"
+        "issue_gh1023.c++")
 add_gtest_unit(t_issues-txn nested-spill-abort-gh0010 SUITE nested_spill_abort_gh0010 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn txn-lifecycle-stress-gh0011 SUITE txn_lifecycle_stress_gh0011 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn dbi-handle-lifetime-gh1003 SUITE dbi_handle_lifetime_gh1003 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn slain-dirty-basal-commit-gh1023 SUITE slain_dirty_basal_commit_gh1023 LABELS "ut;ut.issues")
 # t_issues-cursor-tree: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-cursor-tree SOURCES
         "issue_gh0017.c++"
