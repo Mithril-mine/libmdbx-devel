@@ -744,6 +744,22 @@ __cold static int copy2fd(MDBX_txn *txn, mdbx_filehandle_t fd, MDBX_copy_flags_t
     if (likely(mask_err == MDBX_SUCCESS))
       copy_sigpipe_done(&saved_mask);
 #endif /* EPIPE */
+    /* Every corruption-indicator exit of the compacting copy - its walk's
+     * deep-descent stack limit (MDBX_CURSOR_FULL) and its own corruption
+     * checks (MDBX_CORRUPTED) - funnels to this one store: the codes indicate
+     * corruption (per mdbx.h, "branch-pages loop") and must leave the
+     * transaction the copy runs on marked broken, for a caller that ignores
+     * the error must not keep the operation working. copy_asis() returns
+     * neither code, so the check is inert on the non-compacting leg. The one
+     * exception to the unchanged return: an osal_thread_join() failure after
+     * an indicator was already detected returns its own code instead, and
+     * this store does not run - practically unreachable (EINVAL/ESRCH/EDEADLK
+     * from pthread_join; on Windows WAIT_FAILED maps to the GetLastError()
+     * code); whether the indicator should win there is the owner's open
+     * question.
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/870 */
+    if (unlikely(rc == MDBX_CORRUPTED || rc == MDBX_CURSOR_FULL))
+      txn->flags |= MDBX_TXN_ERROR;
 
     if (likely(rc == MDBX_SUCCESS))
       rc = mdbx_txn_unpark(txn, false);

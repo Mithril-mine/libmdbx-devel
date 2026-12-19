@@ -649,6 +649,19 @@ bailout:
 #define ior_WriteFile_flag 1
 #define OSAL_IOV_MAX (4096 / sizeof(ior_sgv_element))
 
+/* FILE_SEGMENT_ELEMENT is an 8-byte union, but its Buffer member is PVOID64:
+ * a plain 4-byte void* under mingw-32. WriteFileGather() reads the whole
+ * element, so an assignment to Buffer leaves the upper half carrying stale
+ * bytes (e.g. single.iov_len shares this storage in ior_item_t) and the API
+ * rejects such segments with ERROR_NOACCESS (998); a half-zeroed terminator
+ * lets it scan beyond the segments. On MSVC PVOID64 is an 8-byte __ptr64 and
+ * the same bytes are stored either way. Fill through the full-width
+ * Alignment member on every leg, the segments and the null terminator alike
+ * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/944). */
+STATIC_ASSERT(sizeof(ior_sgv_element) == 8);
+STATIC_ASSERT(offsetof(ior_sgv_element, Alignment) == 0);
+static inline void ior_sgv_fill(ior_sgv_element *seg, const void *data) { seg->Alignment = (uintptr_t)data; }
+
 void ior_put_event(osal_ioring_t *ior, HANDLE event) {
   ASSERT(event && event != INVALID_HANDLE_VALUE && event != ior);
   ASSERT(ior->event_stack < ior->allocated);
@@ -747,8 +760,15 @@ int osal_ioring_add(osal_ioring_t *ior, const size_t offset, void *data, const s
     if (unlikely(ior_offset(item) + ior_last_bytes(ior, item) == offset) &&
         likely(ior_last_bytes(ior, item) + bytes <= MAX_IO_BYTES)) {
 #if IS_WINDOWS
+      /* The gather-alignment check ORs the low bits of data, the last
+       * item's tail and both segment buffers. sgv[0] holds a host pointer
+       * (filled full-width by ior_sgv_fill()), so the low bits of the SDK's
+       * canonical Ptr64ToPtr() down-cast equal those of the original
+       * pointer; the former (uint64_t) hop widened a 32-bit pointer and
+       * tripped -Werror on mingw-32 - the first true i686 compile exposed
+       * it (issue https://github.com/Mithril-mine/libmdbx-devel/issues/923). */
       if (use_gather &&
-          ((bytes | (uintptr_t)data | ior->last_bytes | (uintptr_t)(uint64_t)item->sgv[0].Buffer) &
+          ((bytes | (uintptr_t)data | ior->last_bytes | (uintptr_t)Ptr64ToPtr(item->sgv[0].Buffer)) &
            ior_alignment_mask) == 0 &&
           (item->single.iov_len & ior_WriteFile_flag) == 0 && ior->last_sgvcnt + (size_t)segments < OSAL_IOV_MAX) {
         ASSERT(ior->overlapped_fd);
@@ -757,11 +777,11 @@ int osal_ioring_add(osal_ioring_t *ior, const size_t offset, void *data, const s
         ior->last_bytes += bytes;
         size_t i = 0;
         do {
-          item->sgv[ior->last_sgvcnt + i].Buffer = PtrToPtr64(data);
+          ior_sgv_fill(&item->sgv[ior->last_sgvcnt + i], data);
           data = ptr_disp(data, ior->pagesize);
         } while (++i < segments);
         ior->slots_left -= segments;
-        item->sgv[ior->last_sgvcnt += segments].Buffer = 0;
+        ior_sgv_fill(&item->sgv[ior->last_sgvcnt += segments], nullptr);
         ASSERT((item->single.iov_len & ior_WriteFile_flag) == 0);
         return MDBX_SUCCESS;
       }
@@ -820,16 +840,22 @@ int osal_ioring_add(osal_ioring_t *ior, const size_t offset, void *data, const s
     ASSERT((item->single.iov_len & ior_WriteFile_flag) != 0);
   } else {
     /* WriteFileGather()
-     * Deliberately leave single.iov_len == 0 (item is zero-initialized).
-     * Decoders subtract ior_WriteFile_flag from iov_len and test the low bit:
-     *   0 - 1 => SIZE_MAX, low bit set, therefore recognized as gather item. */
+     * The ior_sgv_fill() writes below keep the overlapped single.iov_len
+     * even, i.e. decoded as a gather item: on 32-bit iov_len shares storage
+     * with the upper half of sgv[0].Alignment and the zero-extended fill
+     * zeroes it deterministically, a reused item included; on 64-bit iov_len
+     * overlays sgv[1] - an aligned pointer or the terminator's zero - and
+     * only its low bit matters. Decoders subtract ior_WriteFile_flag from
+     * iov_len and test the low bit:
+     *   0 - 1 => SIZE_MAX, low bit set, therefore recognized as gather item.
+     * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/944) */
     ASSERT(ior->overlapped_fd);
-    item->sgv[0].Buffer = PtrToPtr64(data);
+    ior_sgv_fill(&item->sgv[0], data);
     for (size_t i = 1; i < segments; ++i) {
       data = ptr_disp(data, ior->pagesize);
-      item->sgv[i].Buffer = PtrToPtr64(data);
+      ior_sgv_fill(&item->sgv[i], data);
     }
-    item->sgv[slots_used = segments].Buffer = 0;
+    ior_sgv_fill(&item->sgv[slots_used = segments], nullptr);
     ASSERT((item->single.iov_len & ior_WriteFile_flag) == 0);
   }
   ior->last_bytes = bytes;

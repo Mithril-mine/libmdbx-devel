@@ -23,10 +23,14 @@ extern const IMAGE_TLS_DIRECTORY _tls_used;
  * automatically call DllMain() from our mdbx.dll */
 #pragma comment(linker, "/ENTRY:DllMain")
 
-#if defined(_M_IX86) || defined(_X86_)
+#if (defined(_M_IX86) || defined(_X86_)) && defined(_MSC_VER)
 /*
- * The following two names are automatically created by the linker for any
- * image that has the safe exception table present.
+ * The following two names are automatically created by the MSVC linker for
+ * any image that has the safe exception table present; GNU ld creates them
+ * never, and _DEBUG is never defined under mingw gcc, so without the
+ * _MSC_VER guard the block activated on the mingw-32 shared CRT-free legs
+ * of both build types and their DLL link failed with the unresolved
+ * references (issue https://github.com/Mithril-mine/libmdbx-devel/issues/923).
  */
 extern PVOID __safe_se_handler_table[]; /* base of safe handler entry table */
 extern BYTE __safe_se_handler_count;    /* absolute symbol whose address is the count of table entries */
@@ -498,7 +502,7 @@ __dll_export
     " _GNU_SOURCE=NO"
 #endif /* _GNU_SOURCE */
 #ifdef __APPLE__
-    " MDBX_APPLE_SPEED_INSTEADOF_DURABILITY=" MDBX_STRINGIFY(MDBX_APPLE_SPEED_INSTEADOF_DURABILITY)
+    " APPLE_SPEED_INSTEADOF_DURABILITY=" MDBX_STRINGIFY(MDBX_APPLE_SPEED_INSTEADOF_DURABILITY)
 #endif /* MacOS */
 #if IS_WINDOWS
     " WITHOUT_MSVC_CRT=" MDBX_STRINGIFY(MDBX_WITHOUT_MSVC_CRT)

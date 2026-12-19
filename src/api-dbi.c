@@ -239,6 +239,41 @@ int mdbx_dbi_flags_ex(const MDBX_txn *txn, MDBX_dbi dbi, unsigned *flags, unsign
     return LOG_IFERR(rc);
   }
 
+  if (unlikely(txn->dbi_state[dbi] & DBI_STALE)) {
+    /* A stale handle's cached record is not from this transaction's snapshot, so the answer depends
+     * on whether the snapshot has the table's record at all. When it has not (the table was created
+     * after the snapshot began, or is gone from it), the flags of a table that this snapshot does
+     * not have must not be reported - MDBX_NOTFOUND, the same answer as mdbx_dbi_stat() gives
+     * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/630). When the record is present
+     * (the table was dropped and re-created, the snapshot keeps the old incarnation), the
+     * MDBX_SUCCESS + DBI_STALE answer is kept exactly as this function answered before the lookup
+     * existed: the state bit is the sanctioned way to learn that the handle is stale, and the flags
+     * reported are the handle-bind cache's. The lookup writes no cached record, no handle state and
+     * no handle slot: txn->dbs[dbi] is saved before tbl_fetch() and restored after it on every
+     * outcome (the fetch stores the fetched record into the cache before its own height validation,
+     * hence the unconditional restore); like any page read it bumps the page-get counter
+     * (txn->ops_pget) and, on a corrupt page, marks the transaction failed (MDBX_TXN_ERROR). Writing
+     * the snapshot's incarnation into the cache would discharge the guards of the later operations:
+     * get/put/del/cursor/stat/sequence/rename would serve the snapshot's incarnation under this
+     * handle's comparators and limits where they must answer MDBX_INCOMPATIBLE for a table dropped
+     * and re-created with other flags, and dbi_bind()'s invariant would fail on a subsequent
+     * mdbx_dbi_open(). DBI_STALE stays set, the handle is not marked gone, and MDBX_DB_ACCEDE
+     * accepts the snapshot's record regardless of the registry's flags.
+     * Cost: one MAIN_DBI search on every call over a stale handle - DBI_STALE is not cleared
+     * here, so repeated calls repeat the search; the first-touch cost class the neighbours
+     * (mdbx_dbi_stat()) already pay on the stale path; zero when the handle is not stale. */
+    /* @anchor: dbi-flags-ex-absent-notfound */
+    const tree_t bind_cache = txn->dbs[dbi];
+    cursor_couple_t couple;
+    rc = tbl_fetch((MDBX_txn *)txn, &couple.outer, dbi, &txn->env->kvs[dbi].name, txn->dbs[dbi].flags | MDBX_DB_ACCEDE);
+    txn->dbs[dbi] = bind_cache;
+    if (unlikely(rc != MDBX_SUCCESS)) {
+      *flags = 0;
+      *state = 0;
+      return LOG_IFERR(rc);
+    }
+  }
+
   *flags = txn->dbs[dbi].flags & DB_PERSISTENT_FLAGS;
   *state = txn->dbi_state[dbi] & (DBI_FRESH | DBI_CREAT | DBI_DIRTY | DBI_STALE);
   return MDBX_SUCCESS;

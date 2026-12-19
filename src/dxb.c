@@ -630,19 +630,31 @@ void dxb_sanitize_tail(MDBX_env *env, MDBX_txn *txn) {
     if (env->pid != osal_getpid()) {
       /* resurrect after fork */
       return;
-    } else if ((env->flags & MDBX_RDONLY) != 0 || !env->basal_txn) {
+    } else if ((env->flags & MDBX_RDONLY) != 0) {
       /* read-only mode, no write-txn, no wlock mutex */
       last = NUM_METAS;
-    } else if ((env->flags & MDBX_NOSTICKYTHREADS) ? (env->basal_txn->owner != 0)
-                                                   : (env->basal_txn->owner == osal_thread_self())) {
-      /* inside write-txn */
-      last = meta_recent(env, &env->basal_txn->wr.troika).ptr_v->geometry.first_unallocated;
+    } else if (env->basal_txn && env->basal_txn->owner == osal_thread_self()) {
+      /* this thread owns the write lock (its own write txn or a manual
+       * mdbx_txn_lock()), so no writer can be mid-commit concurrently: a
+       * fresh tap is race-free here and current even when no txn is live and
+       * the stored troika is stale (mdbx_txn_lock() pins the write lock
+       * outside any txn, so basal_txn->wr.troika may date the last begin) */
+      const troika_t tap = meta_tap(env);
+      last = meta_recent(env, &tap).ptr_v->geometry.first_unallocated;
     } else if (lck_txn_lock(env, true) == MDBX_SUCCESS) {
-      /* no write-txn */
+      /* the write lock is free, so no write txn is live: the readers' edges
+       * bound every live snapshot and NUM_METAS is the safe poison bound */
       last = NUM_METAS;
       should_unlock = true;
     } else {
-      /* write txn is running, therefore shouldn't poison any memory range */
+      /* a write txn is live on another thread: its snapshot pages above the
+       * readers' edges are already unpoisoned by its begin and will be
+       * re-poisoned at its own end (same-thread), so there is nothing to do.
+       * The liveness could not be decided here without the lock: both
+       * env->basal_txn and the troika are mutated by the writer concurrently,
+       * and poisoning by a stale foreign-thread view covers the writer's
+       * snapshot pages (the bogus "unknown-crash" wild-pointer reads, see
+       * https://github.com/Mithril-mine/libmdbx/issues/380) */
       return;
     }
 
@@ -1694,10 +1706,20 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
                                                                                         : MDBX_NOMETASYNC_LAZY_WRITEMAP;
   env->lck->meta_sync_txnid.weak = pending->txnid_a[__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__].weak - sync_txnid_dist;
 
-  *troika = meta_tap(env);
+  /* The deliberate whole-troika_t store through the pointer argument, followed by the refresh of
+   * the writing-txn chain's troika below. A false positive: every caller passes a full-size
+   * troika_t - &env->basal_txn->wr.troika (env_sync(), mdbx_env_set_geometry()), &txn->wr.troika
+   * (txn_basal_commit(), gc_alloc_ex(), defrag_load_gc()) or a local (dxb_setup()). GCC 15,
+   * having inlined mdbx_env_close_ex() => env_sync() => dxb_sync_locked(), models the destination
+   * as its first member `fsm` (1 byte) and reports the whole-struct store as
+   * -Wstringop-overflow. The intermediate local gives the return value a full-size object that
+   * the analysis sizes correctly.
+   * Workaround for https://github.com/Mithril-mine/libmdbx-devel/issues/937 */
+  const troika_t tap = meta_tap(env);
+  *troika = tap;
   for (MDBX_txn *txn = env->basal_txn; txn; txn = txn->nested)
     if (troika != &txn->wr.troika)
-      txn->wr.troika = *troika;
+      txn->wr.troika = tap;
 
   /* LY: shrink datafile if needed */
   if (unlikely(shrink)) {

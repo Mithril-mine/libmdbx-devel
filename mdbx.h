@@ -1415,6 +1415,14 @@ typedef enum MDBX_env_flags {
    * the platform and hardware, with \ref MDBX_NOMETASYNC you may get a doubling
    * of write performance.
    *
+   * \note On Windows this mode switches the commit from write-through to
+   * write-and-flush: the data goes through the usual buffered file descriptor
+   * and is flushed to disk by one FlushFileBuffers() call per commit, with or
+   * without \ref MDBX_WRITEMAP. The durable modes write through and flush on
+   * most commits not at all, so for small transactions a commit in this mode is
+   * several times slower than with \ref MDBX_SYNC_DURABLE, and the benefit
+   * appears only for large transactions, from about two hundred dirty pages.
+   *
    * This trade-off maintains database integrity, but a system crash may
    * undo the last committed transaction. I.e. it preserves the ACI
    * (atomicity, consistency, isolation) but not D (durability) database
@@ -1791,14 +1799,17 @@ typedef enum MDBX_cursor_op {
   /** \ref MDBX_DUPSORT -only: Position at given key and at first data greater
    * than or equal to specified data. The `data` argument is updated with the
    * value found; \ref MDBX_NOTFOUND is returned when the key is absent or
-   * has no such duplicates. */
+   * has no such duplicates. On \ref MDBX_NOTFOUND the cursor is left without
+   * a position, as after any other exact-match miss: \ref MDBX_GET_CURRENT
+   * answers \ref MDBX_ENODATA. */
   MDBX_GET_BOTH_RANGE,
 
   /** Return key/data at current cursor position, without any movement.
    * Returns \ref MDBX_ENODATA when the cursor has no position at all
    * (fresh or reset), and \ref MDBX_NOTFOUND when it points past the last
-   * item. Usable as the start operation of \ref mdbx_cursor_scan()
-   * to scan from the current position. */
+   * item, including the end-of-data park left by a deletion of the records
+   * after the position. Usable as the start operation of
+   * \ref mdbx_cursor_scan() to scan from the current position. */
   MDBX_GET_CURRENT,
 
   /** \ref MDBX_DUPFIXED -only: Return a batch of up to a page of duplicate
@@ -1836,9 +1847,11 @@ typedef enum MDBX_cursor_op {
   /** Position at last data item of previous key */
   MDBX_PREV_NODUP,
 
-  /** Position at specified key. On success the `key`/`data` arguments
-   * receive the found pair; \ref MDBX_NOTFOUND is returned when the key
-   * is absent. */
+  /** Position at specified key. On success the `data` argument receives
+   * the found data item unless `data` is NULL, while the `key` argument
+   * is left unchanged as the caller passed it (the options that leave
+   * it so are listed by \ref mdbx_cursor_get()); \ref MDBX_NOTFOUND is
+   * returned when the key is absent. */
   MDBX_SET,
 
   /** Position at specified key, return both key and data.
@@ -1885,12 +1898,20 @@ typedef enum MDBX_cursor_op {
 
   /** Doubtless cursor positioning at a specified key: the cursor lands at
    * the nearest key satisfying the requested bound (the `key`/`data`
-   * arguments receive the found pair), and these operations never fail
+   * arguments receive the found pair), and for their strict directions
+   * (lesser/greater, without the equality) these operations never fail
    * on a missing key. \ref MDBX_NOTFOUND is returned only when no key
-   * satisfies the bound at all. */
+   * satisfies the bound at all; the MDBX_TO_KEY_EQUAL exception is
+   * described at its own entry below. */
   MDBX_TO_KEY_LESSER_THAN,
   MDBX_TO_KEY_LESSER_OR_EQUAL /** \copydoc MDBX_TO_KEY_LESSER_THAN */,
-  MDBX_TO_KEY_EQUAL /** \copydoc MDBX_TO_KEY_LESSER_THAN */,
+  /** \copydoc MDBX_TO_KEY_LESSER_THAN
+   *
+   * When \ref MDBX_TO_KEY_EQUAL misses but a greater key exists,
+   * \ref MDBX_NOTFOUND is returned while the cursor stays positioned at
+   * the nearest greater key; that record remains readable (and removable)
+   * at this position. */
+  MDBX_TO_KEY_EQUAL,
   MDBX_TO_KEY_GREATER_OR_EQUAL /** \copydoc MDBX_TO_KEY_LESSER_THAN */,
   MDBX_TO_KEY_GREATER_THAN /** \copydoc MDBX_TO_KEY_LESSER_THAN */,
 
@@ -1976,7 +1997,14 @@ typedef enum MDBX_error {
   MDBX_TXN_FULL = -30788,
 
   /** Cursor stack too deep - this usually indicates corruption,
-   * i.e branch-pages loop */
+   * i.e branch-pages loop.
+   * \note The failed operation marks the transaction it runs on as broken
+   * (\ref MDBX_TXN_ERROR), since the error may be returned after
+   * the operation has applied its own change. The compacting copy marks
+   * the transaction it runs on the same way for its corruption indicators
+   * (\ref MDBX_CORRUPTED), except an osal_thread_join() failure after an
+   * indicator was already detected - that failure returns its own code and
+   * the mark does not run. */
   MDBX_CURSOR_FULL = -30787,
 
   /** Page has not enough space - internal error */
@@ -2848,6 +2876,12 @@ LIBMDBX_API int mdbx_env_copy(MDBX_env *env, const char *dest, MDBX_copy_flags_t
  *      copied is restarted instead, and the recent MVCC snapshot is copied.
  *      \see mdbx_txn_park()
  *
+ * \note If the copy fails with a corruption indicator (\ref MDBX_CORRUPTED or
+ * \ref MDBX_CURSOR_FULL), the transaction passed to the copy is marked as
+ * broken (\ref MDBX_TXN_ERROR); \ref MDBX_CP_DISPOSE_TXN merely ends that
+ * same transaction after the copy, and the \ref mdbx_env_copy() family marks
+ * its own internal transaction likewise.
+ *
  * \returns A non-zero error value on failure and 0 on success. */
 LIBMDBX_API int mdbx_txn_copy2pathname(MDBX_txn *txn, const char *dest, MDBX_copy_flags_t flags);
 
@@ -2886,6 +2920,10 @@ LIBMDBX_API int mdbx_txn_copy2pathnameW(MDBX_txn *txn, const wchar_t *dest, MDBX
  * \note Fails if the environment has suffered a page leak and the destination
  *       file descriptor is associated with a pipe, socket, or FIFO.
  *
+ * \note If the copy fails with a corruption indicator (\ref MDBX_CORRUPTED or
+ *       \ref MDBX_CURSOR_FULL), the copy's own internal transaction is marked
+ *       as broken (\ref MDBX_TXN_ERROR).
+ *
  * \param [in] env     An environment handle returned by mdbx_env_create().
  *                     It must have already been opened successfully.
  * \param [in] fd      The file descriptor to write the copy to. It must have
@@ -2910,6 +2948,10 @@ LIBMDBX_API int mdbx_env_copy2fd(MDBX_env *env, mdbx_filehandle_t fd, MDBX_copy_
  *
  * \note Fails if the environment has suffered a page leak and the destination
  *       file descriptor is associated with a pipe, socket, or FIFO.
+ *
+ * \note If the copy fails with a corruption indicator (\ref MDBX_CORRUPTED or
+ *       \ref MDBX_CURSOR_FULL), the transaction passed to the copy is marked
+ *       as broken (\ref MDBX_TXN_ERROR).
  *
  * \param [in] txn     A transaction handle returned by \ref mdbx_txn_begin().
  * \param [in] fd      The file descriptor to write the copy to. It must have
@@ -4641,6 +4683,8 @@ LIBMDBX_API int mdbx_txn_commit_embark_read(MDBX_txn **ptxn, MDBX_commit_latency
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
  * \retval MDBX_EINVAL           Transaction handle is NULL.
+ * \retval MDBX_EACCESS          The environment is open in read-only mode,
+ *                               an amendment requires write access.
  *
  * \warning This function may be changed in future releases. */
 LIBMDBX_API int mdbx_txn_amend(MDBX_txn *read_txn, MDBX_txn **ptr_write_txn, MDBX_txn_flags_t flags, void *context);
@@ -4924,9 +4968,11 @@ LIBMDBX_API int mdbx_txn_unpark(MDBX_txn *txn, bool restart_if_ousted);
 /** \brief Renew a read-only transaction.
  * \ingroup c_transactions
  *
- * This acquires a new reader lock for a transaction handle that had been
- * released by \ref mdbx_txn_reset(). It must be called before a reset
- * transaction may be used again.
+ * The transaction handle keeps its slot of the reader table (without a lock
+ * region it has none), and the renew re-reads the current snapshot through
+ * it: no new reader lock is acquired, and a slot is taken only for a handle
+ * that has none. It must be called before a reset transaction may be used
+ * again.
  *
  * \see mdbx_txn_refresh()
  * \see mdbx_txn_amend()
@@ -5128,7 +5174,8 @@ typedef int (*MDBX_cmp_func)(const MDBX_val *a, const MDBX_val *b) MDBX_CXX17_NO
  * \returns A non-zero error value on failure and 0 on success,
  *          some possible errors are:
  * \retval MDBX_NOTFOUND   The specified table doesn't exist in the
- *                         environment and \ref MDBX_CREATE was not specified.
+ *                         environment or is absent from the snapshot of the
+ *                         transaction, and \ref MDBX_CREATE was not specified.
  * \retval MDBX_DBS_FULL   Too many tables have been opened.
  *                         \see mdbx_env_set_maxdbs()
  * \retval MDBX_INCOMPATIBLE  Table is incompatible with given flags,
@@ -5180,7 +5227,10 @@ MDBX_DEPRECATED LIBMDBX_API int mdbx_dbi_open_ex2(MDBX_txn *txn, const MDBX_val 
  *
  * \param [in]     name  A new name to rename.
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success,
+ *          some possible errors are:
+ * \retval MDBX_BAD_DBI    The table is absent from the snapshot of the
+ *                         transaction, \see mdbx_dbi_stat(). */
 LIBMDBX_API int mdbx_dbi_rename(MDBX_txn *txn, MDBX_dbi dbi, const char *name);
 /** \copydoc mdbx_dbi_rename()
  * \ingroup c_dbi */
@@ -5319,6 +5369,10 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API int64_t mdbx_int64_from_key(const MDBX_va
  *          some possible errors are:
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
+ * \retval MDBX_NOTFOUND  The table is absent from the snapshot of the
+ *                         transaction: it was created after the snapshot
+ *                         began, or was deleted by a committed transaction
+ *                         of another process.
  * \retval MDBX_EINVAL   An invalid parameter was specified. */
 LIBMDBX_API int mdbx_dbi_stat(const MDBX_txn *txn, MDBX_dbi dbi, MDBX_stat *stat, size_t bytes);
 
@@ -5362,9 +5416,30 @@ MDBX_DEFINE_ENUM_FLAG_OPERATORS(MDBX_dbi_state)
  * \param [in] txn     A transaction handle returned by \ref mdbx_txn_begin().
  * \param [in] dbi     A table handle returned by \ref mdbx_dbi_open().
  * \param [out] flags  Address where the flags will be returned.
- * \param [out] state  Address where the state will be returned.
+ * \param [out] state  Address where the state will be returned, with the
+ *                     \ref MDBX_DBI_STALE bit set when the handle's cache
+ *                     is not refreshed in this transaction - e.g. the table
+ *                     was re-created or changed by another committed
+ *                     transaction. In such a case the returned \p flags are
+ *                     the ones of the handle's cache in this transaction -
+ *                     sampled when the handle was bound or imported into
+ *                     it, not those of the snapshot's incarnation.
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success,
+ *          some possible errors are:
+ * \retval MDBX_NOTFOUND  The table is absent from the snapshot of the
+ *                         transaction, as \ref mdbx_dbi_stat() answers.
+ * \retval MDBX_BAD_TXN   The transaction is parked or has failed
+ *                         (\ref MDBX_TXN_ERROR), and the handle is stale -
+ *                         the lookup over the transaction's snapshot
+ *                         cannot proceed.
+ * \retval MDBX_CORRUPTED  On the stale-handle leg, the malformed record
+ *                         of the snapshot, as \ref mdbx_dbi_stat()
+ *                         answers for it.
+ * \retval MDBX_BAD_DBI    On the stale-handle leg, a malformed record of
+ *                         the snapshot, as \ref mdbx_dbi_stat() answers
+ *                         for it; also when the given table handle is not
+ *                         valid for the transaction. */
 LIBMDBX_API int mdbx_dbi_flags_ex(const MDBX_txn *txn, MDBX_dbi dbi, unsigned *flags, unsigned *state);
 /** \brief The shortcut to calling \ref mdbx_dbi_flags_ex() with `state=NULL`
  * for discarding it result.
@@ -5450,6 +5525,8 @@ LIBMDBX_API int mdbx_drop(MDBX_txn *txn, MDBX_dbi dbi, bool del);
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
  * \retval MDBX_NOTFOUND  The key was not in the table.
+ * \retval MDBX_BAD_DBI    The table is absent from the snapshot of the
+ *                         transaction, \see mdbx_dbi_stat().
  * \retval MDBX_EINVAL    An invalid parameter was specified. */
 LIBMDBX_API int mdbx_get(const MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val *key, MDBX_val *data);
 
@@ -5768,6 +5845,8 @@ LIBMDBX_API MDBX_cache_result_t mdbx_cache_get_SingleThreaded(const MDBX_txn *tx
  * \retval MDBX_TXN_FULL  The transaction has too many dirty pages.
  * \retval MDBX_EACCES    An attempt was made to write
  *                        in a read-only transaction.
+ * \retval MDBX_BAD_DBI    The table is absent from the snapshot of the
+ *                         transaction, \see mdbx_dbi_stat().
  * \retval MDBX_EINVAL    An invalid parameter was specified. */
 LIBMDBX_API int mdbx_put(MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val *key, MDBX_val *data, MDBX_put_flags_t flags);
 
@@ -5915,6 +5994,8 @@ LIBMDBX_API int mdbx_replace_ex(MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val *key
  *          some possible errors are:
  * \retval MDBX_EACCES   An attempt was made to write
  *                       in a read-only transaction.
+ * \retval MDBX_BAD_DBI   The table is absent from the snapshot of the
+ *                       transaction, \see mdbx_dbi_stat().
  * \retval MDBX_EINVAL   An invalid parameter was specified. */
 LIBMDBX_API int mdbx_del(MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val *key, const MDBX_val *data);
 
@@ -5992,6 +6073,8 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API void *mdbx_cursor_get_userctx(const MDBX_
  *          some possible errors are:
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
+ * \retval MDBX_BAD_DBI    The table is absent from the snapshot of the
+ *                         transaction, \see mdbx_dbi_stat().
  * \retval MDBX_EINVAL  An invalid parameter was specified. */
 LIBMDBX_API int mdbx_cursor_bind(MDBX_txn *txn, MDBX_cursor *cursor, MDBX_dbi dbi);
 
@@ -6019,7 +6102,15 @@ LIBMDBX_API int mdbx_cursor_bind(MDBX_txn *txn, MDBX_cursor *cursor, MDBX_dbi db
  *
  * \param [in] cursor   A cursor handle returned by \ref mdbx_cursor_open().
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success.
+ * \retval MDBX_BAD_TXN  A nested transaction of the cursor's own transaction
+ *                      is active; for a cursor whose table handle is no longer
+ *                      valid for the transaction within the limit stated by
+ *                      \ref mdbx_cursor_get() it is answered as
+ *                      \ref MDBX_BAD_DBI instead, and as \ref MDBX_EINVAL when
+ *                      the cursor's dbi handle has not been used by the nested
+ *                      transaction. Without an active nested transaction the
+ *                      unbind of such a cursor succeeds. */
 LIBMDBX_API int mdbx_cursor_unbind(MDBX_cursor *cursor);
 
 /** \brief Resets the cursor state.
@@ -6063,6 +6154,8 @@ LIBMDBX_API int mdbx_cursor_reset(MDBX_cursor *cursor);
  *          some possible errors are:
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
+ * \retval MDBX_BAD_DBI    The table is absent from the snapshot of the
+ *                         transaction, \see mdbx_dbi_stat().
  * \retval MDBX_EINVAL  An invalid parameter was specified. */
 LIBMDBX_API int mdbx_cursor_open(MDBX_txn *txn, MDBX_dbi dbi, MDBX_cursor **cursor);
 
@@ -6188,8 +6281,10 @@ LIBMDBX_INLINE_API(int, mdbx_txn_release_all_cursors, (const MDBX_txn *txn, bool
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
  * \retval MDBX_EINVAL  An invalid parameter was specified.
- * \retval MDBX_BAD_DBI The cursor was not bound to a DBI-handle
- *                      or such a handle became invalid. */
+ * \retval MDBX_BAD_DBI The cursor was not bound to a DBI-handle,
+ *                      such a handle became invalid, or the table is
+ *                      absent from the snapshot of the transaction,
+ *                      \see mdbx_dbi_stat(). */
 LIBMDBX_API int mdbx_cursor_renew(MDBX_txn *txn, MDBX_cursor *cursor);
 
 /** \brief Return the cursor's transaction handle.
@@ -6201,7 +6296,15 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API MDBX_txn *mdbx_cursor_txn(const MDBX_curs
 /** \brief Return the cursor's table handle.
  * \ingroup c_cursors
  *
- * \param [in] cursor  A cursor handle returned by \ref mdbx_cursor_open(). */
+ * \param [in] cursor  A cursor handle returned by \ref mdbx_cursor_open().
+ *
+ * \returns The table handle the given cursor is associated with, or `UINT_MAX`
+ *          for a non-live cursor or a cursor whose table handle is no longer
+ *          valid for the transaction, recognized within the limit stated by
+ *          \ref mdbx_cursor_get() - the handle must lie beyond the
+ *          environment's current handle space; a released slot that stays
+ *          inside that space answers its number, and once a later table takes
+ *          the freed slot back, the former answer is kept. */
 LIBMDBX_API MDBX_dbi mdbx_cursor_dbi(const MDBX_cursor *cursor);
 
 /** \brief Copy cursor position and state.
@@ -6240,10 +6343,12 @@ LIBMDBX_API int mdbx_cursor_compare(const MDBX_cursor *left, const MDBX_cursor *
  * \ingroup c_crud
  *
  * This function retrieves key/data pairs from the table. The address and
- * length of the key are returned in the object to which key refers (except
- * for the case of the \ref MDBX_SET option, in which the key object is
- * unchanged), and the address and length of the data are returned in the object
- * to which data refers.
+ * length of the key are returned in the object to which key refers, except
+ * for the \ref MDBX_SET, \ref MDBX_GET_BOTH, \ref MDBX_GET_BOTH_RANGE and
+ * \ref MDBX_PREV_MULTIPLE options, in which the key object is left unchanged
+ * as the caller passed it (for the other options the returned key points
+ * into the database). The address and length of the data are returned
+ * in the object to which data refers.
  * \see mdbx_get()
  *
  * \note The memory pointed to by the returned values is owned by the
@@ -6277,6 +6382,13 @@ LIBMDBX_API int mdbx_cursor_compare(const MDBX_cursor *left, const MDBX_cursor *
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
  * \retval MDBX_NOTFOUND  No matching key found.
+ * \retval MDBX_BAD_DBI  The cursor's table handle is no longer valid for the
+ *                      transaction: it was dropped and deleted by another
+ *                      committed transaction (or by the commit of a nested one).
+ *                      The recognition holds only while the handle lies beyond
+ *                      the environment's current handle space, what the release
+ *                      of the table's top DBI-slot brings about; otherwise the
+ *                      recognition does not fire and the former answers stand.
  * \retval MDBX_EINVAL    An invalid parameter was specified. */
 LIBMDBX_API int mdbx_cursor_get(MDBX_cursor *cursor, MDBX_val *key, MDBX_val *data, MDBX_cursor_op op);
 
@@ -6512,6 +6624,11 @@ LIBMDBX_API int mdbx_cursor_get_batch(MDBX_cursor *cursor, size_t *count, MDBX_v
  *
  * This function stores key/data pairs into the table. The cursor is
  * positioned at the new item, or on failure usually near it.
+ * A put that stores nothing new does not position the cursor on a new
+ * item: with the same data under \ref MDBX_CURRENT the cursor keeps its
+ * state, and an empty \ref MDBX_MULTIPLE batch leaves the cursor's
+ * position unchanged, or - with \ref MDBX_CURRENT - where the deletion of the
+ * current values left it.
  *
  * \param [in] cursor    A cursor handle returned by \ref mdbx_cursor_open().
  * \param [in] key       The key operated on.
@@ -6524,6 +6641,10 @@ LIBMDBX_API int mdbx_cursor_get_batch(MDBX_cursor *cursor, size_t *count, MDBX_v
  *      must still be provided, and must match it, otherwise the function
  *      return \ref MDBX_EKEYMISMATCH. With combination the
  *      \ref MDBX_ALLDUPS will replace all multi-values.
+ *      When the cursor points past the last item - the end-of-data park
+ *      left, for instance, by a deletion of the records after the position -
+ *      there is nothing to replace and the function returns
+ *      \ref MDBX_NOTFOUND, as \ref MDBX_GET_CURRENT does.
  *
  *      \note MDBX allows (unlike LMDB) you to change the size of the data and
  *      automatically handles reordering for sorted duplicates
@@ -6581,11 +6702,17 @@ LIBMDBX_API int mdbx_cursor_get_batch(MDBX_cursor *cursor, size_t *count, MDBX_v
  *                               by current thread.
  * \retval MDBX_EKEYMISMATCH  The given key value is mismatched to the current
  *                            cursor position
+ * \retval MDBX_NOTFOUND      With \ref MDBX_CURRENT, the cursor points past
+ *                            the last item, so there is nothing to replace
+ *                            (see \ref MDBX_GET_CURRENT).
  * \retval MDBX_MAP_FULL      The database is full,
  *                             see \ref mdbx_env_set_mapsize().
  * \retval MDBX_TXN_FULL      The transaction has too many dirty pages.
  * \retval MDBX_EACCES        An attempt was made to write in a read-only
  *                            transaction.
+ * \retval MDBX_BAD_DBI      The cursor's table is not in the transaction's snapshot
+ *                          (see \ref mdbx_cursor_get()); for a read-only transaction
+ *                          the MDBX_EACCES above is answered first.
  * \retval MDBX_EINVAL        An invalid parameter was specified. */
 LIBMDBX_API int mdbx_cursor_put(MDBX_cursor *cursor, const MDBX_val *key, MDBX_val *data, MDBX_put_flags_t flags);
 
@@ -6622,11 +6749,17 @@ LIBMDBX_API int mdbx_cursor_put(MDBX_cursor *cursor, const MDBX_val *key, MDBX_v
  *          some possible errors are:
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
+ * \retval MDBX_ENODATA        The cursor refers to no record to delete: it
+ *                            has never been positioned, was reset, or points
+ *                            past the last item (see \ref mdbx_cursor_eof()).
  * \retval MDBX_MAP_FULL      The database is full,
  *                            see \ref mdbx_env_set_mapsize().
  * \retval MDBX_TXN_FULL      The transaction has too many dirty pages.
  * \retval MDBX_EACCES        An attempt was made to write in a read-only
  *                            transaction.
+ * \retval MDBX_BAD_DBI      The cursor's table is not in the transaction's snapshot
+ *                          (see \ref mdbx_cursor_get()); for a read-only transaction
+ *                          the MDBX_EACCES above is answered first.
  * \retval MDBX_EINVAL        An invalid parameter was specified. */
 LIBMDBX_API int mdbx_cursor_del(MDBX_cursor *cursor, MDBX_put_flags_t flags);
 
@@ -6856,6 +6989,18 @@ LIBMDBX_API int mdbx_cursor_count_ex(const MDBX_cursor *cursor, size_t *count, M
 /** \brief Determines whether the cursor is pointed to a key-value pair or not,
  * i.e. was not positioned or points to the end of data.
  * \ingroup c_cursors
+ *
+ * A backward move (\ref MDBX_PREV, \ref MDBX_PREV_DUP, \ref MDBX_PREV_NODUP
+ * or \ref MDBX_PREV_MULTIPLE) that misses from the readable mark on the last
+ * record — the mark left by a missed forward move, by \ref MDBX_LAST or by
+ * an \ref MDBX_APPEND put with a key equal to the last one — cancels it: the
+ * cursor stays on the current record, so this function
+ * answers \ref MDBX_RESULT_FALSE and the following \ref MDBX_NEXT retrieves
+ * the next item when one remains. The positions beyond the end of data keep
+ * their answers. Over the deleted tail of the last record's values the mark
+ * is cancelled the same way, while \ref MDBX_GET_CURRENT keeps answering
+ * \ref MDBX_NOTFOUND (the deleted-tail marker is preserved) and a full
+ * \ref MDBX_PREV delivers the last remaining value.
  *
  * \param [in] cursor    A cursor handle returned by \ref mdbx_cursor_open().
  *
@@ -7114,6 +7259,8 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API int mdbx_is_dirty(const MDBX_txn *txn, co
  *
  * \returns A non-zero error value on failure and 0 on success,
  *          some possible errors are:
+ * \retval MDBX_BAD_DBI    The table is absent from the snapshot of the
+ *                         transaction, \see mdbx_dbi_stat().
  * \retval MDBX_RESULT_TRUE   Increasing the sequence has resulted in an
  *                            overflow and therefore cannot be performed. */
 LIBMDBX_API int mdbx_dbi_sequence(MDBX_txn *txn, MDBX_dbi dbi, uint64_t *result, uint64_t increment);
@@ -7295,11 +7442,12 @@ LIBMDBX_API int mdbx_thread_unregister(const MDBX_env *env);
  * environment (in particular, must not start or end a write transaction),
  * otherwise:
  *  - on POSIX.1-2001/2008 systems the recursive acquisition of the write
- *    transaction lock fails safely with \ref MDBX_EDEADLK error;
+ *    transaction lock fails with \ref MDBX_EDEADLK error where the
+ *    error-checking mutex type is available, and deadlocks where it is not;
  *  - on POSIX.1-1988/SysV systems with semaphore-based locking such a call
  *    hangs waiting for itself;
- *  - on Windows the recursive acquisition likely succeeds and results in
- *    a re-entrant entry into libmdbx.
+ *  - on Windows a build with assertions stops, and a build without them
+ *    re-enters the library.
  *
  * \param [in] env     An environment handle returned by \ref mdbx_env_create().
  * \param [in] txn     The current write transaction which internally at

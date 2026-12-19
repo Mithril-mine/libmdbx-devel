@@ -612,6 +612,24 @@ intptr_t cursor_cmp(const MDBX_cursor *left, const MDBX_cursor *right) {
 
 /*----------------------------------------------------------------------------*/
 
+/* The poor-normalization of the couple-setup error exits of cursor_bring()
+ * (the same cause as the seek's N_DUP-leg exits, see dup_err_pair_normalize()
+ * below): an error exit after the couple's setup must not leave it
+ * half-positioned - every error other than the NOTFOUND miss makes the whole
+ * couple poor, while the miss (an empty, i.e. crafted, nested tree) keeps the
+ * outer pointed for the callers' NOTFOUND postconditions.
+ *
+ * The helper returns nothing on purpose: a cold callee is not inlined by GCC,
+ * and an error code returned across that boundary is opaque to the
+ * interprocedural analysis - the compiler would then see a "success without
+ * the key written" path, which the LTO link of the amalgamated build (`make
+ * dist`) reports as an error. The caller returns its own err, keeping the
+ * knowledge that the exit is not a success. */
+__cold static __noinline void cursor_bring_normalize_poor(MDBX_cursor *mc, const int err) {
+  if (err != MDBX_NOTFOUND)
+    be_poor(mc);
+}
+
 /* Функция-шаблон: Приземляет курсор на данные в текущей позиции.
  * В том числе, загружает данные во вложенный курсор при его наличии. */
 static __always_inline int cursor_bring(const bool inner, const bool tend2first, MDBX_cursor *__restrict mc,
@@ -646,13 +664,21 @@ static __always_inline int cursor_bring(const bool inner, const bool tend2first,
   const node_t *__restrict node = page_node(mp, ki);
   if (!inner && (node_flags(node) & N_DUP)) {
     int err = cursor_dupsort_setup(mc, node, mp);
-    if (unlikely(err != MDBX_SUCCESS))
+    if (unlikely(err != MDBX_SUCCESS)) {
+      /* The setup never returns a miss, so the normalization makes the
+       * couple poor here unconditionally (see the helper above). */
+      cursor_bring_normalize_poor(mc, err);
       return err;
+    }
     MDBX_ANALYSIS_ASSUME(mc->subcur != nullptr);
     if (node_flags(node) & N_TREE) {
       err = tend2first ? inner_first(&mc->subcur->cursor, data) : inner_last(&mc->subcur->cursor, data);
-      if (unlikely(err != MDBX_SUCCESS))
+      if (unlikely(err != MDBX_SUCCESS)) {
+        /* The nested navigation's failure: the miss keeps the outer pointed,
+         * every other error leaves the couple poor - the helper above. */
+        cursor_bring_normalize_poor(mc, err);
         return err;
+      }
     } else {
       if (!tend2first) {
         mc->subcur->cursor.ki[0] = (indx_t)mc->subcur->nested_tree.items - 1;
@@ -778,6 +804,44 @@ static __always_inline int cursor_step(const bool inner, const bool forward, MDB
       return MDBX_ENODATA;
     }
 
+    /* Any backward move from the readable eof-soft park cancels the park up
+     * front, before the move is attempted - the rule is the same for
+     * PREV/PREV_DUP/PREV_NODUP: on a success be_filled() would clear the same
+     * bits on the bring anyway, on a miss (PREV_DUP answers it at once, with
+     * or without a move attempt) the position is kept readable on the same
+     * record. Otherwise the surviving z_eof_soft would send the next NEXT
+     * into the end-of-data early-return below although the next data item
+     * exists (issue https://github.com/Mithril-mine/libmdbx-devel/issues/967). */
+    if (!inner && !forward && is_eof_soft_park(mc))
+      eof_soft_park_cancel(mc);
+
+    /* The readable park of a missed forward step: the outer stays on its key and the inner stays
+     * on the value the couple was delivered at (eof_hard_clear() leaves z_eof_soft only on the
+     * downgrade of the missed forward step's park), so the previous data item is the inner's
+     * previous value - exactly what the fast path above tries from a clean position. The inner's
+     * miss (its first value) falls through to the previous-key turn below; PREV_DUP reports that
+     * miss as a miss. PREV_NODUP is a key-level turn and skips the inner, as every nodup op does.
+     * The z_eof_hard and z_after_delete parks are not part of the class and keep their behavior:
+     * the legs below handle them as before. */
+    if (!inner && !forward && state == z_eof_soft && inner_pointed(mc) && op != MDBX_PREV_NODUP) {
+      int err = inner_prev(&mc->subcur->cursor, data);
+      if (likely(err == MDBX_SUCCESS)) {
+        be_filled(mc);
+        get_key_optional(page_node(mp, ki), key);
+        return MDBX_SUCCESS;
+      }
+      if (unlikely(err != MDBX_NOTFOUND && err != MDBX_ENODATA)) {
+        cASSERT0(mc, !inner_pointed(mc));
+        return err;
+      }
+      if (op == MDBX_PREV_DUP) {
+        /* The inner's turn was tried and missed at its first value: a plain
+         * miss keeps the couple readable on the same record. The park has
+         * been cancelled up front above, so the answer carries no mark. */
+        return err;
+      }
+    }
+
     if (!inner && op == (forward ? MDBX_NEXT_DUP : MDBX_PREV_DUP))
       return MDBX_NOTFOUND;
 
@@ -841,6 +905,19 @@ __hot int outer_prev(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, MDBX_cursor
 
 /*----------------------------------------------------------------------------*/
 
+/* A failed audit validation of a mutating cursor operation marks the transaction as failed,
+ * whether the operation's change was already applied or not: the internal inconsistency the
+ * validation detected is itself the reason to refuse the transaction, and a caller that ignores
+ * the returned error must not keep the change (or the partially done one) committable. The exits
+ * that return without marking found nothing and changed nothing, or deliberately pass a failure
+ * through from a call that marks its own; the fix_parent stack-limit exit below is the
+ * non-validation exit that marks after its own change.
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/757 */
+__cold static int cursor_validate_failed(MDBX_cursor *mc, int rc) {
+  mc->txn->flags |= MDBX_TXN_ERROR;
+  return rc;
+}
+
 __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsigned flags) {
   int err;
   DKBUF_DEBUG;
@@ -871,6 +948,12 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
       err = cursor_del(mc, flags & MDBX_ALLDUPS);
       if (unlikely(err != MDBX_SUCCESS))
         return err;
+      /* An empty batch is a deletion by effect: the current value has been
+       * deleted above and there is no new item to position on, so this
+       * exit keeps the state that cursor_del() left. be_filled() is not
+       * applied - it would move the logical position onto the record
+       * under ki[top] and change what the next relative step answers for
+       * a put with nothing to write. */
       if (unlikely(data[1].iov_len == 0))
         return MDBX_SUCCESS;
       flags -= MDBX_CURRENT;
@@ -903,6 +986,11 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
         goto skip_check_samedata;
       }
     }
+    /* Nothing is written here and the put has no new item to position on:
+     * the cursor stays in the state the MDBX_GET_CURRENT above has left.
+     * be_filled() is not applied - it would move the logical position
+     * onto the record under ki[top] and change what the next relative
+     * step answers, after a put that changed nothing. */
     if (!(flags & MDBX_RESERVE) && unlikely(eq_fast(&current_data, data)))
       return MDBX_SUCCESS /* the same data, nothing to update */;
   skip_check_samedata:;
@@ -925,7 +1013,6 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
        * stack, so the last key is read from that leaf directly instead of
        * re-descending from the root via outer_last()/inner_last(). The extra
        * descent was pure overhead: one full tree_search per appended key. */
-      bool fast_end = false;
       if (unlikely(is_pointed(mc) && !(mc->flags & (z_inner | z_hollow)))) {
         intptr_t i;
         for (i = 0; i < mc->top; i++)
@@ -944,14 +1031,11 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
             goto append_done;
           }
           /* exact or smaller: the generic path must see the true last value */
-          fast_end = false;
           old_data.iov_base = nullptr;
           old_data.iov_len = 0;
         }
       }
-      if (!fast_end) {
-        rc = (mc->flags & z_inner) ? inner_last(mc, &last_key) : outer_last(mc, &last_key, &old_data);
-      }
+      rc = (mc->flags & z_inner) ? inner_last(mc, &last_key) : outer_last(mc, &last_key, &old_data);
       if (likely(rc == MDBX_SUCCESS)) {
         const int cmp = mc->clc->k.cmp(key, &last_key);
         if (likely(cmp > 0)) {
@@ -1116,19 +1200,29 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
 
         if (likely(mc->stash >= shift)) {
           if (unlikely(mc->top + mc->stash + shift >= CURSOR_STACK_SIZE)) {
+            /* The in-place overwrite above has been applied and the leftmost-path
+             * key propagation (if any) has been done already, so this exit returns
+             * an error after the operation's own change: the transaction must be
+             * marked broken, exactly as cursor_push() does for its stack-limit exit
+             * ("branch-pages loop" per mdbx.h - a corruption indicator needing a
+             * crafted or corrupted tall thin tree).
+             * https://github.com/Mithril-mine/libmdbx-devel/issues/870 */
             be_poor(mc);
+            mc->txn->flags |= MDBX_TXN_ERROR;
             return MDBX_CURSOR_FULL;
           }
           cursor_undo_enroot(mc, shift);
         }
       }
 
-      cASSERT0(mc, mc->stash == 0);
+      /* The in-place key/slot overwrite above is a write at the cursor's
+       * own position. */
+      be_filled(mc);
       PROBE_AGAINST_DANGLING_DBI(mc);
       if (CHECKS2_ENABLED()) {
         err = cursor_validate(mc);
         if (unlikely(err != MDBX_SUCCESS))
-          return err;
+          return cursor_validate_failed(mc, err);
       }
       return MDBX_SUCCESS;
     }
@@ -1139,7 +1233,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
     if (CHECKS2_ENABLED()) {
       err = cursor_validate(mc);
       if (unlikely(err != MDBX_SUCCESS))
-        return err;
+        return cursor_validate_failed(mc, err);
     }
     node_t *const node = page_node(mc->pg[mc->top], mc->ki[mc->top]);
 
@@ -1193,13 +1287,14 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
           data->iov_base = page2payload(lp.page);
         else
           memcpy(page2payload(lp.page), data->iov_base, data->iov_len);
-
-        cASSERT0(mc, mc->stash == 0);
+        /* The large value is rewritten within the existing overflow
+         * pages: a write at the cursor's own position. */
+        be_filled(mc);
         PROBE_AGAINST_DANGLING_DBI(mc);
         if (CHECKS2_ENABLED()) {
           err = cursor_validate(mc);
           if (unlikely(err != MDBX_SUCCESS))
-            return err;
+            return cursor_validate_failed(mc, err);
         }
         return MDBX_SUCCESS;
       }
@@ -1482,11 +1577,15 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
           goto fix_parent;
         }
 
-        cASSERT0(mc, mc->stash == 0);
+        /* The same-size value is overwritten in place - a write at the
+         * cursor's own position; with MDBX_RESERVE nothing is copied and
+         * the caller's MDBX_val receives the record's data pointer, the
+         * record still counts as written. */
+        be_filled(mc);
         if (CHECKS2_ENABLED()) {
           err = cursor_validate(mc);
           if (unlikely(err != MDBX_SUCCESS))
-            return err;
+            return cursor_validate_failed(mc, err);
         }
         PROBE_AGAINST_DANGLING_DBI(mc);
         return MDBX_SUCCESS;
@@ -1502,8 +1601,11 @@ insert_node:;
   size_t nsize = is_dupfix_leaf(mc->pg[mc->top]) ? key->iov_len : leaf_size(env, key, ref_data);
   if (page_room(mc->pg[mc->top]) < nsize) {
     rc = page_split(mc, key, ref_data, P_INVALID, insert_key ? naf : naf | MDBX_SPLIT_REPLACE);
-    if (rc == MDBX_SUCCESS && CHECKS2_ENABLED())
+    if (rc == MDBX_SUCCESS && CHECKS2_ENABLED()) {
       rc = insert_key ? cursor_validate(mc) : cursor_validate_updating(mc);
+      if (unlikely(rc != MDBX_SUCCESS))
+        return cursor_validate_failed(mc, rc);
+    }
     cASSERT0(mc, rc || mc->stash == 0);
   } else {
     /* There is room already in this leaf page. */
@@ -1634,17 +1736,18 @@ insert_node:;
     /* Increment count unless we just replaced an existing item. */
     if (insert_data)
       mc->tree->items++;
-    if (insert_key) {
-      if (unlikely(rc != MDBX_SUCCESS))
-        goto dupsort_error;
-      /* If we succeeded and the key didn't exist before,
-       * make sure the cursor is marked valid. */
-      be_filled(mc);
-    }
+    if (insert_key && unlikely(rc != MDBX_SUCCESS))
+      goto dupsort_error;
     if (likely(rc == MDBX_SUCCESS)) {
-      cASSERT0(mc, mc->stash == 0);
+      /* Every put that writes leaves the cursor on the written record
+       * without the eof marks, as mdbx_cursor_put() promises in mdbx.h;
+       * the no-seek MDBX_CURRENT leg and the append-equal leg arrive here
+       * with those flags set and only be_filled() clears them. The
+       * writing in-place exits carry their own refills above, the
+       * nothing-writing exits keep the cursor (the comments sit at their
+       * sites). */
+      be_filled(mc);
       PROBE_AGAINST_DANGLING_DBI(mc);
-      cASSERT0(mc, is_filled(mc));
       if (unlikely(batch_dupfix_done)) {
       batch_dupfix_continue:
         /* let caller know how many succeeded, if any */
@@ -1665,6 +1768,10 @@ insert_node:;
       }
       if (CHECKS2_ENABLED())
         rc = cursor_validate(mc);
+      /* The failing result, the validation's own, marks
+       * the transaction like any other error exit of the operation. */
+      if (unlikely(rc != MDBX_SUCCESS))
+        return cursor_validate_failed(mc, rc);
     }
     return rc;
 
@@ -2004,6 +2111,10 @@ del_key:
   cASSERT0(mc, rc == MDBX_SUCCESS);
   if (CHECKS2_ENABLED())
     rc = cursor_validate(mc);
+  /* The failing result, the validation's own, marks
+   * the transaction like any other error exit of the operation. */
+  if (unlikely(rc != MDBX_SUCCESS))
+    return cursor_validate_failed(mc, rc);
   return rc;
 
 fail:
@@ -2012,6 +2123,58 @@ fail:
 }
 
 /*----------------------------------------------------------------------------*/
+
+__cold static csr_t dup_err_pair_normalize(MDBX_cursor *mc, csr_t ret) {
+  /* The error exits of the N_DUP leg: cursor_dupsort_setup() has already
+   * materialized the couple's inner cursor (on a sub-page dupset the setup
+   * itself positions it; on a nested-tree dupset, N_DUP|N_TREE, the setup
+   * leaves it fresh and the position is taken by the inner navigation - the
+   * inner seek / inner_first()). Of that navigation's failures other than
+   * NOTFOUND, the tree_search() failures be_poor() the inner themselves (a
+   * check_leaf_type() rejection inside tree_search() included); the inner
+   * stays positioned on a raw return after the descent has positioned the
+   * stack, such as the check_leaf_type() rejection on the leaf of the seek's
+   * own descent (got_node) or of cursor_bring()). With a fresh pre-state the
+   * outer still carries its untouched z_fresh_mark - which byte-classifies as
+   * hollow (flags < 0) - so an un-normalized exit leaves a hollow outer with
+   * a positioned inner, which violates the is_hollow() precondition of
+   * src/cursor.h and makes the next MDBX_GET_CURRENT abort a checking build.
+   * The exit postcondition, by the result:
+   *  - MDBX_BAD_VALSIZE keeps the wrong-size refusal contract (issue
+   *    https://github.com/Mithril-mine/libmdbx-devel/issues/690): the outer
+   *    stays at the sought key - the value position is not preserved (the
+   *    setup repositions a sub-page dupset's inner to the dupset's first
+   *    value, a nested-tree one stays fresh) - and only a hollow outer drops
+   *    its inner position - by the raw `mc->flags < 0` test, since is_hollow()
+   *    asserts the very precondition being repaired before answering;
+   *  - MDBX_NOTFOUND is the miss and keeps the target_not_found shape (the
+   *    hollow-normalization) for a hollow pre-state - which leaves the outer
+   *    pointed as cursor_ops() requires for a miss on a non-empty table; for
+   *    a filled pre-state (reachable only by craft, the inner_first() miss on
+   *    an empty nested subtree) the helper changes nothing and the cursor
+   *    stays filled at the sought key's node with the fresh inner - the exact
+   *    flag stays as the descent left it, since clearing it would send
+   *    cursor_put() down the insert path over the positioned pair;
+   *  - every other error (the corruption class and the rest) leaves the whole
+   *    couple poor by be_poor() - an error exit after the couple's setup must
+   *    not leave it half-positioned (the cursor_bring() contour is normalized
+   *    the same way, see cursor_bring_normalize_poor() above). The exact flag
+   *    is cleared with the poor reset, keeping the exact-implies-success
+   *    invariant for the readers of `csr.exact` together with an error
+   *    result - cursor_put() (a stale exact flag would walk its insert path
+   *    on the poor couple, i.e. the pg[-1]/ki[-1] reads behind the top == -1
+   *    stack) and the doubtless legs of cursor_ops() - as the
+   *    cursor_dupsort_setup() failure exit of this leg already does.
+   * The same two exits serve a nested-tree dupset (N_DUP|N_TREE) as well.
+   * See <https://github.com/Mithril-mine/libmdbx-devel/issues/917>. */
+  if (ret.err != MDBX_BAD_VALSIZE && ret.err != MDBX_NOTFOUND) {
+    ret.exact = false;
+    be_poor(mc);
+  } else if (mc->flags < 0) {
+    inner_gone(mc);
+  }
+  return ret;
+}
 
 __hot csr_t cursor_seek(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, MDBX_cursor_op op) {
   DKBUF_DEBUG;
@@ -2156,8 +2319,20 @@ search_node:
     if (node == nullptr) {
       DEBUG("%s", "===> inexact leaf not found, goto sibling");
       ret.err = cursor_sibling_right(mc);
-      if (unlikely(ret.err != MDBX_SUCCESS))
+      if (unlikely(ret.err != MDBX_SUCCESS)) {
+        if (likely(ret.err == MDBX_NOTFOUND)) {
+          /* The exhausted sibling tail parks ki == numkeys - 1 with the eof
+           * flags set (cursor_sibling_right()); the seek miss must hand the
+           * same past-the-tail slot the fast path does, for MDBX_GET_CURRENT
+           * refuses the whole eof zone. The normalization stands at
+           * this call site, not inside cursor_sibling_right(): its tail
+           * serves MDBX_NEXT as well, whose failed step keeps parking in
+           * the readable state. */
+          cASSERT0(mc, mc->ki[mc->top] == (indx_t)page_numkeys(mc->pg[mc->top]) - 1);
+          mc->ki[mc->top] += 1;
+        }
         return ret; /* no entries matched */
+      }
       mp = mc->pg[mc->top];
       cASSERT0(mc, is_leaf(mp));
       if (!is_dupfix_leaf(mp))
@@ -2201,7 +2376,7 @@ got_node:
       if (node_flags(node) & N_TREE) {
         ret.err = inner_first(&mc->subcur->cursor, data);
         if (unlikely(ret.err != MDBX_SUCCESS))
-          return ret;
+          return dup_err_pair_normalize(mc, ret);
       } else if (data) {
         const page_t *inner_mp = mc->subcur->cursor.pg[0];
         cASSERT0(mc, is_subpage(inner_mp) && is_leaf(inner_mp));
@@ -2217,7 +2392,7 @@ got_node:
       if (unlikely(ret.err != MDBX_SUCCESS)) {
         if (ret.err == MDBX_NOTFOUND && op < MDBX_SET_RANGE)
           goto target_not_found;
-        return ret;
+        return dup_err_pair_normalize(mc, ret);
       }
       if (op == MDBX_GET_BOTH && !ret.exact)
         goto target_not_found;
@@ -2250,14 +2425,15 @@ got_node:
         return ret;
       const int cmp = mc->clc->v.cmp(&aligned_data, &actual_data);
       if (cmp) {
-        if (op != MDBX_GET_BOTH_RANGE) {
-          cASSERT0(mc, op == MDBX_GET_BOTH);
+        /* The key stores a single value and the sought one does not match it. For GET_BOTH no such pair
+         * exists: the miss takes the hollow normalization of the misses above (target_not_found). For
+         * GET_BOTH_RANGE a greater sought value means no value of the key is at or after it, and takes
+         * that normalization too; a lesser sought value is not a miss and goes on below, for the single
+         * value is exactly the first one at or after it. NOTFOUND must not leave the previous position
+         * readable (https://github.com/Mithril-mine/libmdbx-devel/issues/674). */
+        cASSERT0(mc, op == MDBX_GET_BOTH || op == MDBX_GET_BOTH_RANGE);
+        if (op != MDBX_GET_BOTH_RANGE || cmp > 0)
           goto target_not_found;
-        }
-        if (cmp > 0) {
-          ret.err = MDBX_NOTFOUND;
-          return ret;
-        }
       }
       *data = actual_data;
     } else {
@@ -2290,8 +2466,13 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
     if (unlikely(!is_filled(mc))) {
       if (is_hollow(mc))
         return MDBX_ENODATA;
-      if (mc->ki[mc->top] >= page_numkeys(mc->pg[mc->top]))
-        return MDBX_NOTFOUND;
+      /* Not filled and not hollow means z_eof_hard: the whole eof zone
+       * refuses, including the park physically on the last record
+       * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/691),
+       * whose readable exception lived here as the ki-vs-numkeys check.
+       * cursor_put(MDBX_CURRENT) follows this answer through its internal
+       * GET_CURRENT. */
+      return MDBX_NOTFOUND;
     }
     if (mc->flags & z_after_delete)
       return outer_next(mc, key, data, MDBX_NEXT_NODUP);
@@ -2315,8 +2496,8 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
         if (unlikely(!is_filled(mc))) {
           if (is_hollow(mc))
             return MDBX_ENODATA;
-          if (mc->ki[mc->top] >= page_numkeys(mc->pg[mc->top]))
-            return MDBX_NOTFOUND;
+          /* the inner's eof zone refuses as the outer's does */
+          return MDBX_NOTFOUND;
         }
         mp = mc->pg[mc->top];
         if (is_dupfix_leaf(mp))
@@ -2348,9 +2529,15 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
       cASSERT0(mc, is_filled(mc));
     else if (rc == MDBX_NOTFOUND && mc->tree->items) {
       cASSERT0(mc, is_pointed(mc));
-      cASSERT0(mc, op == MDBX_SET_RANGE || op == MDBX_GET_BOTH_RANGE || is_hollow(mc));
-      cASSERT0(mc, op == MDBX_GET_BOTH_RANGE || inner_hollow(mc));
-    } else
+      /* SET_RANGE parks the past-the-end slot (Xa); every exact-seek op,
+       * GET_BOTH_RANGE included (the single-value miss joins the hollow
+       * normalization of cursor_seek()), hollows the couple. */
+      cASSERT0(mc, op == MDBX_SET_RANGE || is_hollow(mc));
+      cASSERT0(mc, op == MDBX_SET_RANGE || inner_hollow(mc));
+    } else if (rc != MDBX_BAD_VALSIZE)
+      /* A wrong key/data size is rejected by check_key() without touching the cursor, which stays
+       * positioned and possibly filled; every other error leaves it poor (issue
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/690). */
       cASSERT0(mc, is_poor(mc) && !is_filled(mc));
     return rc;
 
@@ -2406,6 +2593,18 @@ __hot int cursor_ops(MDBX_cursor *mc, MDBX_val *key, MDBX_val *data, const MDBX_
       return MDBX_EINVAL;
     if (unlikely(mc->subcur == nullptr || (mc->tree->flags & MDBX_DUPFIXED) == 0))
       return MDBX_INCOMPATIBLE;
+    /* From the readable eof-soft park the same law holds as in cursor_step(): any backward move
+     * cancels the park up front, whatever the answer - both exits of cursor_sibling_left()
+     * (SUCCESS and MDBX_NOTFOUND) must leave the couple without the mark, otherwise the following
+     * MDBX_NEXT_MULTIPLE falls into the end-of-data early-return of cursor_step() although values
+     * remain (issue https://github.com/Mithril-mine/libmdbx-devel/issues/967). The gate therefore
+     * stands before the ENODATA entry rejection below, so a backward move from the park answers the
+     * rejection already without the mark (the unpointed-inner entry, e.g. after the degenerate
+     * NEXT_MULTIPLE of issue https://github.com/Mithril-mine/libmdbx-devel/issues/687), while the
+     * unfilled entries the gate does not match (hollow, the eof-hard parks) keep their state as any
+     * refusal without a move attempt. */
+    if (is_eof_soft_park(mc))
+      eof_soft_park_cancel(mc);
     if (unlikely(!is_filled(mc) || !inner_filled(mc)))
       return MDBX_ENODATA;
     rc = cursor_sibling_left(&mc->subcur->cursor);
@@ -2688,6 +2887,48 @@ int cursor_check(const MDBX_cursor *mc, int txn_bad_bits) {
     return (txn_bad_bits > MDBX_TXN_FINISHED) ? MDBX_EINVAL : MDBX_SUCCESS;
   }
 
+  /* The transaction gate stands ahead of the drowned-cursor recognition:
+   * check_txn() depends only on the transaction (signature, flags, thread
+   * owner), but not on the cursor's dbi number. Therefore a write over a
+   * read-only transaction answers MDBX_EACCES from here regardless of
+   * whether the cursor is drowned and of its slot position (the release of
+   * the top named slot is what effectively shrinks env->n_dbi behind the
+   * released slot - the trailing-holes walk - so for a middle/reused slot
+   * the cursor_drowned() predicate is false). Everything below depends on
+   * the dbi number and stays behind the drowned gate: the ENSURE of the
+   * trackability through cursor_is_tracked() (the txn->cursors[] list is
+   * walked by cursor_dbi()), the cursor_dbi_changed() fast path of the
+   * txn_bad_bits branch and its MDBX_TXN_HAS_CHILD leg with dbi_check().
+   * Hoisting check_txn() ahead puts the ENSURE behind the same gate: for a
+   * live but untracked cursor in a bad transaction the check_txn() code
+   * answers instead of the ENSURE. */
+  if (txn_bad_bits) {
+    int rc = check_txn(mc->txn, txn_bad_bits & ~MDBX_TXN_HAS_CHILD);
+    if (unlikely(rc != MDBX_SUCCESS)) {
+      cASSERT0(mc, rc != MDBX_RESULT_TRUE);
+      return rc;
+    }
+  }
+
+  /* A drowned cursor: the table has vanished from the snapshot after a
+   * foreign mdbx_drop(dbi, del=true)+commit or a synchronous slot release -
+   * the slot label is written by dbi_update() at the commit of a foreign
+   * transaction and by dbi_close_locked() from mdbx_dbi_close(), from
+   * mdbx_drop(del=true) for a fresh handle and from the bail-out branch of
+   * dbi_open_locked(), which closes only the slot claimed by that call (the
+   * gone label does not close a foreign slot) (src/dbi.c, see
+   * cursor_drowned() in src/cursor.h).
+   * Recognize it ahead of cursor_is_tracked()/cursor_dbi()/
+   * cursor_dbi_changed(), which for such a cursor assert or index by the
+   * number of the released slot, and answer MDBX_BAD_DBI - as the other
+   * operations of the same reader do through dbi_check()->dbi_import().
+   * The cost: one predictable branch and one env->n_dbi load per cursor
+   * API call; no cheaper way - without this branch the checks below work
+   * by the wild dbi number.
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/976 */
+  if (unlikely(cursor_drowned(mc)))
+    return MDBX_BAD_DBI;
+
 #if !defined(__SANITIZE_ADDRESS__)
   /* Проверяем что курсор в связанном списке для отслеживания.
    * Исключение допускается только для read-only операций для служебных/временных курсоров на стеке.
@@ -2700,12 +2941,7 @@ int cursor_check(const MDBX_cursor *mc, int txn_bad_bits) {
 #endif /* __SANITIZE_ADDRESS__ */
 
   if (txn_bad_bits) {
-    int rc = check_txn(mc->txn, txn_bad_bits & ~MDBX_TXN_HAS_CHILD);
-    if (unlikely(rc != MDBX_SUCCESS)) {
-      cASSERT0(mc, rc != MDBX_RESULT_TRUE);
-      return rc;
-    }
-
+    int rc;
     if (likely((mc->txn->flags & MDBX_TXN_HAS_CHILD) == 0))
       /* связанная с курсором транзакций не имеет дочерних, курсор не требует затенения (возможно уже затенён) */
       return likely(!cursor_dbi_changed(mc)) ? MDBX_SUCCESS : MDBX_BAD_DBI;

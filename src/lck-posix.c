@@ -86,10 +86,27 @@ __cold static void choice_fcntl(void) {
   op_setlkw = MDBX_F_SETLKW;
   op_getlk = MDBX_F_GETLK;
 }
+
+/* The command's classification by value, for the decisions of lck_op(): the
+ * call is decided by the code it was passed - the caller's single observation
+ * - and lck_op() does not re-read the op_* globals, for a concurrent
+ * downgrade (the ENOSYS/EINVAL fallback inside lck_op(), which rewrites them
+ * non-atomically) could flip them between the call and the check and turn a
+ * decision false (a successful GETLK taken for a SETLK's success, an EINTR of
+ * a blocking SETLKW taken for a non-blocking one's). Both kinds' codes are
+ * accepted: a code captured before the downgrade keeps its command's meaning,
+ * the downgrade changes the kind alone. */
+#define cmd_getlk_p(cmd) ((cmd) == MDBX_F_OFD_GETLK || (cmd) == MDBX_F_GETLK)
+#define cmd_setlkw_p(cmd) ((cmd) == MDBX_F_OFD_SETLKW || (cmd) == MDBX_F_SETLKW)
 #else
 #define op_setlk MDBX_F_SETLK
 #define op_setlkw MDBX_F_SETLKW
 #define op_getlk MDBX_F_GETLK
+/* The classification by value of lck_op(): only the classic codes are ever
+ * passed here, so it is the plain literal comparison (the op_* globals do
+ * not exist on this leg, see the OFD leg above). */
+#define cmd_getlk_p(cmd) ((cmd) == MDBX_F_GETLK)
+#define cmd_setlkw_p(cmd) ((cmd) == MDBX_F_SETLKW)
 #endif /* MDBX_USE_OFDLOCKS */
 
 int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offset, off_t len) {
@@ -119,7 +136,7 @@ int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offse
     int rc = MDBX_FCNTL(fd, cmd, &lock_op);
     jitter4testing(true);
     if (rc != -1) {
-      if (cmd == op_getlk) {
+      if (cmd_getlk_p(cmd)) {
         /* Checks reader by pid. Returns:
          *   MDBX_RESULT_TRUE   - if pid is live (reader holds a lock).
          *   MDBX_RESULT_FALSE  - if pid is dead (a lock could be placed). */
@@ -144,7 +161,7 @@ int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offse
       continue;
     }
 #endif /* MDBX_USE_OFDLOCKS */
-    if (rc != EINTR || cmd == op_setlkw) {
+    if (rc != EINTR || cmd_setlkw_p(cmd)) {
       ASSERT(MDBX_IS_ERROR(rc));
       /* EACCES from fcntl() means a lock contention, not a permission problem. */
       return (rc == EACCES) ? EBUSY : rc;
@@ -463,6 +480,40 @@ int lck_upgrade(MDBX_env *env, bool dont_wait) {
   return rc;
 }
 
+/* Takes the classic locks of an in-process sibling back after a close of a
+ * descriptor of its lck-file (see lck.h for the contract). Under the
+ * per-descriptor (OFD) locks a close drops nothing of the sibling's locks and
+ * there is nothing to restore. */
+__cold int lck_sibling_restore(MDBX_env *const sibling) {
+  if (op_setlk != MDBX_F_SETLK)
+    return MDBX_SUCCESS;
+  /* The sibling's liveness (reader-pid) byte of the lck-file is taken back
+   * first, by the non-blocking op_setlk; the operational byte follows, by
+   * the blocking op_setlkw. The order is the contract: a concurrent
+   * lck_seize() of another process may hold the operational byte, and
+   * taking it first would block this restore unboundedly - while the
+   * liveness byte is absent every other process reads the live sibling as
+   * dead (lck_rpid_check()'s GETLK probe), so the stale-reader cleanup may
+   * reclaim its reader slots all that while. When the restore fails, the
+   * sibling is flagged as failed, and nothing then stays held for an
+   * environment that can no longer run. The failure is logged here, once
+   * for every caller (lck_destroy() and the closes through
+   * lck_closefile_restoring_sibling()): the result of the caller's own
+   * operation is not the restore's to change, so a caller that drops the
+   * code still leaves the failure in the log and the sibling visibly
+   * failed. */
+  int rc = MDBX_SUCCESS;
+  if (sibling->registered_reader_pid)
+    rc = lck_rpid_set(sibling);
+  if (rc == MDBX_SUCCESS)
+    rc = lck_op(sibling->lck_mmap.fd, op_setlkw, F_RDLCK, 0, 1);
+  if (unlikely(rc != MDBX_SUCCESS)) {
+    sibling->flags |= ENV_FATAL_ERROR;
+    ERROR("%s, err %u", "the file locks of an in-process sibling are not restored after a lck-descriptor close", rc);
+  }
+  return rc;
+}
+
 __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t current_pid) {
   eASSERT0(env, osal_getpid() == current_pid);
   int rc = MDBX_SUCCESS;
@@ -508,7 +559,7 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
     inprocess_neighbor = nullptr;
   }
 
-  /* 1) POSIX's fcntl() locks (i.e. when op_setlk == F_SETLK) should be restored
+  /* 1) POSIX's fcntl() locks (i.e. when op_setlk == MDBX_F_SETLK) should be restored
    * after file was closed.
    *
    * 2) File locks would be released (by kernel) while the file-descriptors will
@@ -525,7 +576,7 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
     if (unlikely(close(env->lazy_fd) != 0) && rc == MDBX_SUCCESS)
       rc = errno;
     env->lazy_fd = INVALID_HANDLE_VALUE;
-    if (op_setlk == F_SETLK && inprocess_neighbor && rc == MDBX_SUCCESS) {
+    if (op_setlk == MDBX_F_SETLK && inprocess_neighbor && rc == MDBX_SUCCESS) {
       /* restore file-lock */
       rc = lck_op(inprocess_neighbor->lazy_fd, F_SETLKW, (inprocess_neighbor->flags & MDBX_RDONLY) ? F_RDLCK : F_WRLCK,
                   (inprocess_neighbor->flags & MDBX_EXCLUSIVE) ? 0 : inprocess_neighbor->pid,
@@ -538,11 +589,12 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
     if (unlikely(close(env->lck_mmap.fd) != 0) && rc == MDBX_SUCCESS)
       rc = errno;
     env->lck_mmap.fd = INVALID_HANDLE_VALUE;
-    if (op_setlk == F_SETLK && inprocess_neighbor && rc == MDBX_SUCCESS) {
-      /* restore file-locks */
-      rc = lck_op(inprocess_neighbor->lck_mmap.fd, F_SETLKW, F_RDLCK, 0, 1);
-      if (rc == MDBX_SUCCESS && inprocess_neighbor->registered_reader_pid)
-        rc = lck_rpid_set(inprocess_neighbor);
+    if (inprocess_neighbor && rc == MDBX_SUCCESS) {
+      /* The close has dropped all the classic locks of the process on this
+       * file, the sibling's among them (the per-process lock rule): they are
+       * taken back by the shared restore, the way lck_destroy() itself did
+       * before the restore was extracted. */
+      rc = lck_sibling_restore(inprocess_neighbor);
     }
   }
 

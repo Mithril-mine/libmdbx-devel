@@ -320,27 +320,35 @@ MDBX_DECLARE_EXCEPTION(laggard_reader);
 [[noreturn]] LIBMDBX_API void throw_bad_value_size();
 [[noreturn]] LIBMDBX_API void throw_incomparable_cursors();
 
-static MDBX_CXX14_CONSTEXPR size_t check_length(size_t bytes) {
-  if (MDBX_UNLIKELY(bytes > size_t(MDBX_MAXDATASIZE)))
+/// \brief Checks the given length/size and throws `std::length_error`
+/// if it exceeds \ref MDBX_MAXDATASIZE.
+/// \param bytes  The value to be checked, in the `mdbx::addr_uint_t` wide
+/// domain: the sums of several checked values are formed without truncation
+/// on the memory models where pointers are wider than `size_t`.
+/// \returns The checked value as `size_t`: it is bounded by
+/// \ref MDBX_MAXDATASIZE and thus fits losslessly in every `size_t`.
+static MDBX_CXX14_CONSTEXPR size_t check_length(addr_uint_t bytes) {
+  if (MDBX_UNLIKELY(bytes > addr_uint_t(MDBX_MAXDATASIZE)))
     MDBX_CXX20_UNLIKELY throw_max_length_exceeded();
-  return bytes;
+  return static_cast<size_t>(bytes);
 }
 
-static MDBX_CXX14_CONSTEXPR size_t check_length(size_t headroom, size_t payload) {
-  return check_length(check_length(headroom) + check_length(payload));
+static MDBX_CXX14_CONSTEXPR size_t check_length(addr_uint_t headroom, addr_uint_t payload) {
+  return check_length(addr_uint_t(check_length(headroom)) + check_length(payload));
 }
 
-MDBX_MAYBE_UNUSED static MDBX_CXX14_CONSTEXPR size_t check_length(size_t headroom, size_t payload, size_t tailroom) {
-  return check_length(check_length(headroom, payload) + check_length(tailroom));
+MDBX_MAYBE_UNUSED static MDBX_CXX14_CONSTEXPR size_t check_length(addr_uint_t headroom, addr_uint_t payload,
+                                                                  addr_uint_t tailroom) {
+  return check_length(addr_uint_t(check_length(headroom, payload)) + check_length(tailroom));
 }
 
 /// \brief The only length allowed for a null pointer: zero.
 /// A null pointer with a non-zero length would dereference address zero;
 /// it is rejected with \ref bad_value_size.
-MDBX_MAYBE_UNUSED static MDBX_CXX14_CONSTEXPR size_t check_nullptr_length(size_t bytes) {
+MDBX_MAYBE_UNUSED static MDBX_CXX14_CONSTEXPR size_t check_nullptr_length(addr_uint_t bytes) {
   if (MDBX_UNLIKELY(bytes != 0))
     MDBX_CXX20_UNLIKELY throw_bad_value_size();
-  return bytes;
+  return static_cast<size_t>(bytes);
 }
 
 /// end of cxx_exceptions @}

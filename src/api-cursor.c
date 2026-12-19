@@ -35,7 +35,14 @@ static int cursor_rebind(MDBX_txn *txn, MDBX_cursor *mc, MDBX_dbi dbi) {
     return LOG_IFERR(rc);
 
   if (mc->signature == cur_signature_live) {
-    if (mc->txn == txn && cursor_dbi(mc) == dbi)
+    /* The dbi_state comparison instead of cursor_dbi(): equivalent, but runs no
+     * assert on the dbi-slot number. Therefore rebinding a drowned cursor
+     * (cursor_drowned(), recognized in cursor_check()) to a valid handle answers
+     * SUCCESS - as the documented mdbx_cursor_bind() contract allows: for such a
+     * cursor the comparison is always false, the unbind/cursor_init() below
+     * rebind it, and the cursor is usable again. The handle's own validity is
+     * checked by dbi_check() above. */
+    if (mc->txn == txn && likely(mc->dbi_state == txn->dbi_state + dbi))
       return MDBX_SUCCESS;
     if (unlikely(mc->backup)) /* Cursor from parent transaction */
       return LOG_IFERR(MDBX_EINVAL);
@@ -68,7 +75,7 @@ int mdbx_cursor_renew(MDBX_txn *txn, MDBX_cursor *mc) {
   if (unlikely(rc != MDBX_SUCCESS))
     return LOG_IFERR(rc);
 
-  return cursor_rebind(txn, mc, (MDBX_dbi)((kvx_t *)mc->clc - txn->env->kvs));
+  return cursor_rebind(txn, mc, (MDBX_dbi)cursor_dbi_from_clc(mc, txn));
 }
 
 int mdbx_cursor_reset(MDBX_cursor *mc) {
@@ -109,6 +116,14 @@ int mdbx_cursor_unbind(MDBX_cursor *mc) {
 
   int rc = check_txn(mc->txn, MDBX_TXN_FINISHED | MDBX_TXN_HAS_CHILD);
   if (unlikely(rc != MDBX_SUCCESS)) {
+    if (rc == MDBX_BAD_TXN && unlikely(cursor_drowned(mc)) && check_txn(mc->txn, MDBX_TXN_FINISHED) == MDBX_SUCCESS)
+      /* The transaction is alive, but a nested one is active and the cursor's
+       * dbi-slot has been released: the "special case" loop below calls
+       * cursor_dbi(), which for a drowned cursor asserts on the number of the
+       * released slot (and reads the wild number without asserts). Answer
+       * MDBX_BAD_DBI, as the other operations of such a cursor do
+       * (cursor_check()). */
+      return LOG_IFERR(MDBX_BAD_DBI);
     for (const MDBX_txn *txn = mc->txn; rc == MDBX_BAD_TXN && check_txn(txn, MDBX_TXN_FINISHED) == MDBX_SUCCESS;
          txn = txn->nested)
       if (dbi_state(txn, cursor_dbi(mc)) == 0)
@@ -125,7 +140,10 @@ int mdbx_cursor_unbind(MDBX_cursor *mc) {
   }
 
   if (mc->next != mc) {
-    const size_t dbi = cursor_dbi(mc);
+    /* The dbi number from clc: for a plain cursor it is its slot as well, and
+     * for a drowned one the only way, since cursor_dbi() asserts (see
+     * cursor_drowned() in src/cursor.h) - as mdbx_cursor_renew() does. */
+    const size_t dbi = cursor_dbi_from_clc(mc, mc->txn);
     cASSERT0(mc, dbi < mc->txn->n_dbi);
     cASSERT0(mc, &mc->txn->env->kvs[dbi].clc == mc->clc);
     if (dbi < mc->txn->n_dbi) {
@@ -200,7 +218,10 @@ int mdbx_cursor_close2(MDBX_cursor *mc) {
   }
 
   if (mc->next != mc) {
-    const size_t dbi = cursor_dbi(mc);
+    /* The dbi number from clc: for a plain cursor it is its slot as well, and
+     * for a drowned one the only way, since cursor_dbi() asserts (see
+     * cursor_drowned() in src/cursor.h) - as mdbx_cursor_renew() does. */
+    const size_t dbi = cursor_dbi_from_clc(mc, mc->txn);
     cASSERT0(mc, dbi < mc->txn->n_dbi);
     cASSERT0(mc, &mc->txn->env->kvs[dbi].clc == mc->clc);
     if (likely(dbi < txn->n_dbi)) {
@@ -686,7 +707,10 @@ MDBX_txn *mdbx_cursor_txn(const MDBX_cursor *mc) {
 }
 
 MDBX_dbi mdbx_cursor_dbi(const MDBX_cursor *mc) {
-  if (unlikely(!mc || mc->signature != cur_signature_live))
+  if (unlikely(!mc || mc->signature != cur_signature_live) || unlikely(cursor_drowned(mc)))
+    /* For a drowned cursor cursor_dbi() asserts on the number of the released
+     * slot, so answer UINT_MAX - as for a non-live cursor (see cursor_drowned()
+     * in src/cursor.h). */
     return UINT_MAX;
   return (MDBX_dbi)cursor_dbi(mc);
 }
@@ -754,6 +778,29 @@ static MDBX_cursor *get_axe(MDBX_cursor *mc, cursor_couple_t *couple) {
 }
 #endif /* MDBX_ENABLE_BUNCHES_REMOVAL */
 
+/* The cut admission: refuses every state without a record to act on with
+ * MDBX_ENODATA - the unpositioned cursors and the whole eof-hard zone (issue
+ * #691), whose parks physically stand on the last record the cut would act
+ * on - and consumes the readable eof-soft park: GET_CURRENT answers the
+ * record the cursor physically stands on and the eof flags drop, so the
+ * cutoff walk sees a plain positioned cursor instead of the parked state its
+ * asserts do not tolerate. The refusals precede any consumption: a refused
+ * cut changes no position or state. */
+static int cut_admission(MDBX_cursor *mc) {
+  if (unlikely(!is_filled(mc)))
+    return MDBX_ENODATA;
+  if (mc->flags & (z_eof_soft | z_eof_hard)) {
+    MDBX_val park_key = {nullptr, 0}, park_data = {nullptr, 0};
+    const int rc = cursor_ops(mc, &park_key, &park_data, MDBX_GET_CURRENT);
+    if (unlikely(rc != MDBX_SUCCESS))
+      return rc;
+    mc->flags &= ~(z_eof_soft | z_eof_hard);
+    if (has_inner(mc) && is_pointed(&mc->subcur->cursor))
+      mc->subcur->cursor.flags &= ~(z_eof_soft | z_eof_hard);
+  }
+  return MDBX_SUCCESS;
+}
+
 int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64_t *number_of_affected) {
   int rc = cursor_check_rw(mc);
   if (unlikely(rc != MDBX_SUCCESS))
@@ -762,13 +809,19 @@ int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64
   if (unlikely((unsigned)action > MDBX_DELETE_WHOLE))
     return LOG_IFERR(MDBX_EINVAL);
 
-  if (unlikely(!is_pointed(mc) && action != MDBX_DELETE_WHOLE))
+  if (action != MDBX_DELETE_WHOLE) {
     /* Refuse up front, before any clone/registration work: the axe-family
      * paths would otherwise enter tree_cutoff_range() with the cloned
      * stack of the unpositioned cursor against the repositioned original,
      * tripping the invariant assert on assert-enabled builds (issue #503).
-     * MDBX_DELETE_WHOLE (tbl_purge) is position-independent and legal. */
-    return LOG_IFERR(MDBX_ENODATA);
+     * Every state without a record to act on is refused, as master's
+     * admission does. MDBX_DELETE_WHOLE (tbl_purge) is position-independent
+     * and legal: the admission and the park consumption do not apply to it
+     * at all. */
+    rc = cut_admission(mc);
+    if (unlikely(rc != MDBX_SUCCESS))
+      return LOG_IFERR(rc);
+  }
 
 #if MDBX_ENABLE_BUNCHES_REMOVAL
   cursor_couple_t couple;
@@ -939,7 +992,10 @@ int mdbx_cursor_delete_range(MDBX_cursor *begin, MDBX_cursor *end, bool end_incl
     rc = cursor_check_rw(begin);
     if (unlikely(rc != MDBX_SUCCESS))
       return LOG_IFERR(rc);
-    if (unlikely(!is_pointed(begin)))
+    if (unlikely(!is_filled(begin)))
+      /* The eof-hard parks refuse as well (issue #691): from the park a
+       * deletion leaves behind, the cut would act on the last record the
+       * cursor physically stands on. */
       return LOG_IFERR(MDBX_ENODATA);
   }
 
@@ -947,12 +1003,37 @@ int mdbx_cursor_delete_range(MDBX_cursor *begin, MDBX_cursor *end, bool end_incl
     rc = cursor_check_rw(end);
     if (unlikely(rc != MDBX_SUCCESS))
       return LOG_IFERR(rc);
-    if (unlikely(!is_pointed(end)))
+    if (unlikely(!is_filled(end)))
       return LOG_IFERR(MDBX_ENODATA);
   }
 
   if (begin && end && unlikely(!cursor_check_samedbi(begin, end)))
     return LOG_IFERR(MDBX_EINVAL);
+
+  /* Both endpoints are admitted before either one is consumed: the
+   * admission consumes the readable eof-soft park (drops its eof flags) and
+   * a refused cut must change no position or state of the caller's cursors,
+   * so each one is tried on a clone, and the caller's cursors are consumed
+   * only when both are admitted. */
+  if (begin && end) {
+    cursor_couple_t probe;
+    rc = cut_admission(cursor_clone_complete(begin, &probe));
+    if (unlikely(rc != MDBX_SUCCESS))
+      return LOG_IFERR(rc);
+    rc = cut_admission(cursor_clone_complete(end, &probe));
+    if (unlikely(rc != MDBX_SUCCESS))
+      return LOG_IFERR(rc);
+  }
+  if (begin) {
+    rc = cut_admission(begin);
+    if (unlikely(rc != MDBX_SUCCESS))
+      return LOG_IFERR(rc);
+  }
+  if (end) {
+    rc = cut_admission(end);
+    if (unlikely(rc != MDBX_SUCCESS))
+      return LOG_IFERR(rc);
+  }
 
   cursor_couple_t couple;
   if (!begin) {

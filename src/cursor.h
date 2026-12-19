@@ -141,13 +141,19 @@ enum cursor_state {
      а GET_CURRENT/NEXT обязаны вернуть следующую запись. */
   z_inner_tail_deleted = 0x10,
 
-  /* Курсор логически в конце данных, но физически на последней строке,
-     ki[top] == page_numkeys(pg[top]) - 1 и может читать данные в текущей позиции. */
+  /* The cursor is logically at the end of the data, but physically on the
+     last record, ki[top] == page_numkeys(pg[top]) - 1, and may read the data
+     at the current position - until z_eof_hard is set as well (the park a
+     deletion of the record/key behind the position leaves: their combination
+     forbids reading). */
   z_eof_soft = 0x20,
 
-  /* Курсор логически за концом данных, поэтому следующий переход "назад"
-     должен игнорироваться и/или приводить к установке на последнюю строку.
-     В текущем же состоянии нельзя делать CRUD операции. */
+  /* The cursor is logically past the end of the data, so the following backward
+     step must be ignored and/or lead to positioning on the last record.
+     CRUD operations are forbidden in this state - including the parks physically
+     standing on the last record (issue
+     https://github.com/Mithril-mine/libmdbx-devel/issues/691): GET_CURRENT
+     and put(MDBX_CURRENT) answer MDBX_NOTFOUND, del answers MDBX_ENODATA. */
   z_eof_hard = 0x40,
 
   /* За курсором нет данных, логически его позиция не определена,
@@ -228,6 +234,25 @@ MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline uint8_t couple_state_
   return cursor_state_byte(&couple->outer) | cursor_state_byte(&couple->inner.cursor);
 }
 
+/* The exact gate of the readable eof-soft park: the state byte holds z_eof_soft
+ * alone, i.e. the cursor is positioned and readable. The single point of truth
+ * for the park-cancel sites (cursor_step() and the MDBX_PREV_MULTIPLE branch of
+ * cursor_ops()); the compare runs over the truncated state byte, the same width
+ * the cursor_step() capture uses - the capture stays ahead of the cancel and
+ * unchanged, so the slow turn legs classify the state the move began from. */
+MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline bool is_eof_soft_park(const MDBX_cursor *mc) {
+  return ((uint8_t)mc->flags & (uint8_t)(z_after_delete | z_hollow | z_eof_hard | z_eof_soft)) == (uint8_t)z_eof_soft;
+}
+
+/* The cursor stands on a plain positioned position within its page: carries no
+ * marker of the deleted values' tail (clearing it would break the legal no-op
+ * of a repeated delete) and stands not past the tail. The shared guard of
+ * eof_hard_clear() and eof_soft_park_cancel() - one point of truth instead of
+ * a verbatim duplicate of the condition. */
+MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline bool inner_plain_positioned(const MDBX_cursor *mi) {
+  return !(mi->flags & z_inner_tail_deleted) && is_pointed(mi) && mi->ki[mi->top] < page_numkeys(mi->pg[mi->top]);
+}
+
 /* Сбрасывает z_eof_hard только когда курсор стоит на элементе; z_eof_soft
  * сохраняется — он документирует «логически в конце, но читаемо в текущей
  * позиции». Позиция за хвостом (ki == page_numkeys) обязана сохранить
@@ -237,7 +262,7 @@ MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline uint8_t couple_state_
  * повторное удаление перестало бы быть no-op и удалило бы реальное значение
  * (issue #301). */
 MDBX_MAYBE_UNUSED static inline void eof_hard_clear(MDBX_cursor *mc) {
-  if (!(mc->flags & z_inner_tail_deleted) && is_pointed(mc) && mc->ki[mc->top] < page_numkeys(mc->pg[mc->top]))
+  if (inner_plain_positioned(mc))
     mc->flags &= ~z_eof_hard;
 }
 
@@ -311,6 +336,42 @@ MDBX_MAYBE_UNUSED static inline void be_filled(MDBX_cursor *mc) {
   cASSERT0(mc, inner == is_inner(mc));
 }
 
+/* Cancels the readable eof-soft park: the cursor stays readable on the same
+ * record it stood on, but without the end-of-data mark. Called before any
+ * backward move is attempted from the park (cursor_step(), including the
+ * PREV_DUP case without a move attempt) and before the inner cursor's step in
+ * the MDBX_PREV_MULTIPLE branch of cursor_ops() - whatever the expected answer:
+ * on a success the be_filled() at the new place would clear the same bits
+ * anyway, on a miss mdbx_cursor_eof()'s promise ("a data is available") must
+ * restore - otherwise the surviving z_eof_soft would send the following NEXT
+ * into the end-of-data early-return of cursor_step() although the next item
+ * exists (issue https://github.com/Mithril-mine/libmdbx-devel/issues/967).
+ * The contour mirrors eof_hard_clear(): the inner cursor is not touched
+ * outside a plain positioned position (inner_plain_positioned()) and not
+ * touched at all when there is none: has_inner(mc) cuts off the cursors
+ * without a subcur - such a couple's inner is not linked (couple_init() links
+ * it only for a table with a nested tree), and a service stack clone of such
+ * a couple (e.g. the end-clone with a null argument of mdbx_cursor_delete_range())
+ * leaves the inner part uninitialized entirely, touching it is UB (an assertion
+ * in a checking build, a wild access in a release one). be_filled(outer) is
+ * safe without a guard: in the park the outer is positioned and within the
+ * page whatever the byte's origin, and the eof-hard/hollow parks are cut off
+ * by the exact is_eof_soft_park() compare. The byte's origins are not only the
+ * guarded downgrade after a missed forward move: the eof leg of cursor_bring()
+ * leaves the same byte directly on the last record - MDBX_LAST on a plain node
+ * and put(APPEND) with a key equal to the last one - and the byte-level gate
+ * cancels the park of all these origins. */
+MDBX_MAYBE_UNUSED static inline void eof_soft_park_cancel(MDBX_cursor *mc) {
+  cASSERT0(mc, !is_inner(mc));
+  be_filled(mc);
+  if (has_inner(mc)) {
+    MDBX_cursor *const mi = &container_of(mc, cursor_couple_t, outer)->inner.cursor;
+    cASSERT0(mc, is_inner(mi));
+    if (inner_plain_positioned(mi))
+      be_filled(mi);
+  }
+}
+
 MDBX_MAYBE_UNUSED static inline bool is_related_include(const MDBX_cursor *base, const MDBX_cursor *scan) {
   cASSERT0(base, base->top >= 0);
   return base->top <= scan->top;
@@ -342,6 +403,44 @@ MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline size_t cursor_dbi(con
   size_t dbi = mc->dbi_state - mc->txn->dbi_state;
   cASSERT0(mc, dbi < mc->txn->env->n_dbi);
   return dbi;
+}
+
+/* The dbi number from the clc pointer: the only way available for a drowned
+ * cursor (cursor_drowned()), whose dbi_state points beyond mc->txn->dbi_state +
+ * env->n_dbi and for which cursor_dbi() asserts - as mdbx_cursor_renew() counts
+ * it, and the same way mdbx_cursor_unbind()/mdbx_cursor_close2() unbind. The env
+ * is taken from the transaction passed: for mdbx_cursor_renew() it is its
+ * argument, since the cursor may be without a transaction. */
+MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline size_t cursor_dbi_from_clc(const MDBX_cursor *mc,
+                                                                                      const MDBX_txn *txn) {
+  return (size_t)((kvx_t *)mc->clc - txn->env->kvs);
+}
+
+/* A drowned cursor: its dbi-slot has been released at the env level, so dbi_state
+ * points beyond mc->txn->dbi_state + env->n_dbi. The slot label is written by these
+ * sites (src/dbi.c): dbi_update() at the commit of a foreign transaction after
+ * mdbx_drop(dbi, del=true), and dbi_close_locked() - reached from mdbx_dbi_close()
+ * and from mdbx_drop(dbi, del=true) for a fresh handle (both through
+ * dbi_close_release()), and directly from the bail-out branch of
+ * dbi_open_locked(), which closes only the slot claimed by this call (the gone
+ * label does not close a foreign slot); none of them commits the transaction holding the cursor, all
+ * clear env->dbs_flags[dbi] and bump the sequence, and the release of the top named
+ * slot is what effectively shrinks env->n_dbi behind the released slot
+ * (dbi_update() skips a handle it finds unchanged and leaves a nameless slot alone,
+ * dbi_close_locked() does nothing for a nameless slot). The predicate answers about
+ * the real env->n_dbi: while the handle lies beyond the env's current handle space -
+ * the cursor is drowned, a slot taken back returns the handle inside and the
+ * recognition ends. It is computed only behind the live-signature gate
+ * (cursor_check() and mdbx_cursor_dbi(), plus the active-nested-transaction gate of
+ * mdbx_cursor_unbind()), and a live cursor always receives dbi_state at
+ * couple_init() and loses it only together with the signature and mc->txn change.
+ * For a drowned cursor cursor_dbi() asserts, so it is recognized by this predicate:
+ * cursor_check() and mdbx_cursor_unbind() answer MDBX_BAD_DBI, mdbx_cursor_dbi() -
+ * UINT_MAX, a rebind to a valid handle is allowed - ahead of any access by the dbi
+ * number - see cursor_check().
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/976 */
+MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline bool cursor_drowned(const MDBX_cursor *mc) {
+  return mc->dbi_state >= mc->txn->dbi_state + mc->txn->env->n_dbi;
 }
 
 MDBX_MAYBE_UNUSED MDBX_NOTHROW_PURE_FUNCTION static inline bool cursor_dbi_changed(const MDBX_cursor *mc) {
@@ -468,6 +567,10 @@ MDBX_INTERNAL int __must_check_result cursor_sibling_right(MDBX_cursor *mc);
 
 typedef struct cursor_set_result {
   int err;
+  /* The exact-match flag of the underlying search. For MDBX_GET_BOTH_RANGE on a single-value key it
+   * stays true even when a lesser sought value is answered by that single value; on a multi-value key
+   * it carries the inner seek's exact-value answer. For the both-family operations no caller reads
+   * .exact, only .err. */
   bool exact;
 } csr_t;
 

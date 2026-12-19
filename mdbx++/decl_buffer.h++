@@ -170,11 +170,16 @@ struct buffer_tag {};
 ///
 /// \note Unlike the base `slice`, a buffer by default owns its content: the
 /// constructors from strings/views copy the bytes (freestanding modality), so
-/// there are no lifetime requirements on the source. The `make_reference=true`
-/// overloads switch to slice-like behavior: the buffer just refers to external
-/// data, which must outlive the buffer (the same temporary-lifetime rules as
-/// for `slice` apply). The rvalue-string constructor steals the string's
-/// storage and leaves the source empty.
+/// there are no lifetime requirements on the source. A copy of a buffer — the
+/// copy constructor, the buffer/range/string-source constructors and
+/// `buffer_pair_spec` — always detaches from the source's storage: an empty or
+/// null source yields a freestanding empty copy. Only the copy constructor and
+/// the `buffer_pair_spec` constructors let the deliberately invalid state
+/// (`slice::invalid()`) flow by reference; the range/string-source constructors
+/// reject it. The `make_reference=true` overloads switch to slice-like behavior:
+/// the buffer just refers to external data, which must outlive the buffer (the
+/// same temporary-lifetime rules as for `slice` apply). The rvalue-string
+/// constructor steals the string's storage and leaves the source empty.
 template <class ALLOCATOR, typename CAPACITY_POLICY>
 class MDBX_MSVC_DECLSPEC_EMPTY_BASES buffer : public slice, public buffer_tag {
 public:
@@ -342,9 +347,10 @@ private:
         return ::std::min(size_t(max_capacity), ::std::max(inplace_capacity(), advised));
       }
 
-      constexpr bool is_inplace(const void *ptr) const noexcept {
-        /* `<=`: an empty payload may sit at the very end of the inplace storage */
-        return ptr != nullptr && size_t(static_cast<const byte *>(ptr) - inplace_.buffer_) <= inplace_capacity();
+      MDBX_CXX20_CONSTEXPR bool is_inplace(const void *ptr) const noexcept {
+        /* the closed range includes the `lastbyte_` member itself: an empty
+         * payload may sit at the very end of the inplace storage */
+        return is_pointer_within_inclusive(static_cast<const byte *>(ptr), inplace_.buffer_, &inplace_.lastbyte_);
       }
 
       constexpr const byte *address() const noexcept {
@@ -360,7 +366,7 @@ private:
 #pragma warning(pop)
 #endif /* _MSC_VER */
 
-    constexpr bool is_inplace(const void *ptr) const noexcept { return bin_.is_inplace(ptr); }
+    MDBX_CXX20_CONSTEXPR bool is_inplace(const void *ptr) const noexcept { return bin_.is_inplace(ptr); }
 
     MDBX_CXX20_CONSTEXPR void release() noexcept {
       if (bin_.is_allocated()) {
@@ -556,11 +562,19 @@ private:
   };
 
   MDBX_CXX14_CONSTEXPR void fixup_imported_inplace(const typename silo::bin &src) noexcept {
-    auto ptr = inherited::byte_ptr();
+    const auto ptr = inherited::byte_ptr();
     if (src.is_inplace(ptr)) {
       MDBX_CONSTEXPR_ASSERT(silo_.bin_.is_inplace());
-      intptr_t offset = &silo_.bin_.inplace_.buffer_[0] - &src.inplace_.buffer_[0];
-      iov_base = ptr + offset;
+      /* The two bins' inplace storages are unrelated objects, so the offset
+       * is computed via addr_diff() within the source's storage array and
+       * applied to the destination's one.
+       * The boundary offset (an empty payload at the storage end) is the
+       * one-past pointer of the source's storage array, so the difference
+       * stays same-array; no constant evaluation carves a non-zero headroom
+       * (the carving runs through the non-constexpr insulate() and
+       * clear_and_reserve()), and the run-time leg is exact. */
+      const auto offset_within = addr_diff(ptr, src.inplace_.buffer_);
+      iov_base = silo_.bin_.inplace_.buffer_ + offset_within;
       MDBX_CONSTEXPR_ASSERT(is_freestanding());
     }
   }
@@ -628,10 +642,20 @@ public:
   /// \returns `true` if the buffer owns its data.
   MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR bool is_freestanding() const noexcept {
     static_assert(size_t(-intptr_t(max_length)) > max_length, "WTF?");
-    const auto begin_ptr = inherited::byte_ptr();
-    if (MDBX_UNLIKELY(begin_ptr == nullptr))
-      return false;
-    return size_t(begin_ptr - silo_begin()) <= silo_.capacity();
+    /* For a referencing buffer the former form `size_t(begin_ptr - silo_begin())`
+     * subtracted pointers to unrelated objects (UB), but the predicate must
+     * evaluate the check for both outcomes. The helper computes the difference
+     * on the converted addresses at run time and compares honestly at the
+     * compile time; the closed range includes the endpoint, so a referencing
+     * buffer parked immediately after the storage is accepted, as by the old
+     * inclusive `<=` form. A null `begin_ptr` needs no guard: the zero up-end
+     * wraps the modular difference to a huge value and yields false, exactly
+     * what the dropped early-return did. During constant evaluation the
+     * MDBX_IF_CONSTEVAL guard of the helper switches it to the plain pointer
+     * comparison, which is well-formed there for the same object's
+     * pointers. */
+    const byte *const begin_ptr = inherited::byte_ptr();
+    return is_pointer_within_inclusive(begin_ptr, silo_begin(), silo_end());
   }
 
   /// \brief Checks whether data chunk stored in place within the buffer instance itself,
@@ -639,7 +663,7 @@ public:
   /// which also implies buffer is freestanding.
   /// \returns `true` if the data is stored inplace.
   MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR bool is_inplace() const noexcept {
-    return inherited::data() != nullptr && silo_.is_inplace(inherited::data());
+    return silo_.is_inplace(inherited::data());
   }
 
   /// \brief Checks whether the buffer just refers to data located outside the buffer, rather than stores it.
@@ -661,13 +685,13 @@ public:
   /// \brief Returns the number of bytes available in the currently allocated storage in front of the data.
   /// \returns The headroom in bytes, zero for a referencing buffer.
   MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR size_t headroom() const noexcept {
-    return is_freestanding() ? inherited::byte_ptr() - silo_begin() : 0;
+    return is_freestanding() ? size_t(addr_diff(inherited::byte_ptr(), silo_begin())) : 0;
   }
 
   /// \brief Returns the number of bytes that available in currently allocated storage after the data.
   /// \returns The tailroom in bytes, zero for a referencing buffer.
   MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR size_t tailroom() const noexcept {
-    return is_freestanding() ? silo_end() - inherited::end_byte_ptr() : 0;
+    return is_freestanding() ? size_t(addr_diff(silo_end(), inherited::end_byte_ptr())) : 0;
   }
 
   /// \brief Returns casted to const pointer to byte an address of data.
@@ -839,6 +863,9 @@ public:
 
   /// \brief Constructs a buffer storing a copy of the given slice; empty or null
   /// slices are referenced instead of copied.
+  /// \note The empty-or-null rule applies to slice sources only: the copy
+  /// constructor and the buffer/range/string-source constructors always store
+  /// their content, even for an empty or null source.
   /// \param src    The source slice.
   /// \param alloc  The allocator for the buffer storage.
   MDBX_CXX20_CONSTEXPR
@@ -846,10 +873,16 @@ public:
       : buffer(src, src.empty() || src.is_null(), alloc) {}
 
   /// \brief Copy constructor.
+  /// \details The copy always detaches from the source's storage: an empty or
+  /// null source yields a freestanding empty buffer, never a reference into
+  /// the source's storage. The one exception is the deliberately invalid
+  /// state (\ref slice::invalid()), which keeps flowing by reference, without
+  /// copying or checks.
   /// \param src  The source buffer.
   MDBX_CXX20_CONSTEXPR
   explicit buffer(const buffer &src)
-      : buffer(src, allocator_traits::select_on_container_copy_construction(src.get_allocator())) {}
+      : buffer(src, /* the invalid marker must keep flowing by reference, see slice::invalid() */
+               !src.is_valid(), allocator_traits::select_on_container_copy_construction(src.get_allocator())) {}
 
   /// \brief Constructs a buffer storing a copy of the given memory range.
   /// \param ptr    The address of the source data.
@@ -857,7 +890,7 @@ public:
   /// \param alloc  The allocator for the buffer storage.
   MDBX_CXX20_CONSTEXPR
   buffer(const void *ptr, size_t bytes, const allocator_type &alloc = allocator_type())
-      : buffer(inherited(ptr, bytes), alloc) {}
+      : buffer(inherited(ptr, bytes), false, alloc) {}
 
   /// \brief Copies `bytes` from `ptr`; keeps an integer length away from `buffer(const char *, bool)`.
   /// \param ptr  The address of the source data.
@@ -916,7 +949,8 @@ public:
   /// \param c_str  The source null-terminated string.
   /// \param alloc  The allocator for the buffer storage.
   MDBX_CXX20_CONSTEXPR
-  buffer(const char *c_str, const allocator_type &alloc = allocator_type()) : buffer(inherited(c_str), alloc) {}
+  buffer(const char *c_str, const allocator_type &alloc = allocator_type())
+      : buffer(inherited(c_str), false, alloc) {}
 
 #if defined(DOXYGEN) || (defined(__cpp_lib_string_view) && __cpp_lib_string_view >= 201606L)
   /// \brief Constructs a buffer storing a copy of a string view.
@@ -925,7 +959,7 @@ public:
   template <class CHAR, class T>
   MDBX_CXX20_CONSTEXPR buffer(const ::std::basic_string_view<CHAR, T> &view,
                               const allocator_type &alloc = allocator_type())
-      : buffer(inherited(view), alloc) {}
+      : buffer(inherited(view), false, alloc) {}
 #endif /* __cpp_lib_string_view >= 201606L */
 
   /// \brief Constructs an empty buffer with the given headroom and tailroom.
@@ -1292,8 +1326,12 @@ public:
     if (MDBX_LIKELY(this != &src))
       MDBX_CXX20_LIKELY {
         const auto kind = src.content_modality();
+        /* the aliased-check is computed in the address-integer domain: the raw
+         * difference of the possibly-unrelated pointers is UB, and the
+         * capacity of a referencing `*this` does not bound its content, so
+         * the comparison stays a wrapped-integer one */
         if (MDBX_UNLIKELY(kind == modality::reference && src.const_data() &&
-                          size_t(static_cast<const byte *>(src.const_data()) - silo_begin()) < silo_.capacity())) {
+                          addr_diff(static_cast<const byte *>(src.const_data()), silo_begin()) < silo_.capacity())) {
           /* `src` refers into this buffer's own storage, which the move below would release first,
            * so just move the bytes to the start of the storage without any (re)allocation */
           MDBX_INLINE_API_ASSERT(static_cast<const byte *>(src.const_data()) + src.length() <= silo_end());
@@ -1506,22 +1544,31 @@ public:
   }
 
   /// \brief Appends a memory range to the end of the buffer.
+  /// \note A null `src` with a non-zero `bytes` is rejected with \ref bad_value_size.
   /// \param src    The address of the data to append.
   /// \param bytes  The number of bytes to append.
   /// \returns A reference to this instance.
   buffer &append(const void *src, size_t bytes) {
     if (MDBX_LIKELY(bytes))
       MDBX_CXX20_LIKELY {
+        /* memmove() below would read from address zero, so a null source is
+         * rejected up front: the length is non-zero here, the check always
+         * throws, the same contract as the nullptr-source constructors
+         * and assign(). */
+        if (MDBX_UNLIKELY(src == nullptr))
+          MDBX_CXX20_UNLIKELY check_nullptr_length(bytes);
         const auto begin_ptr = inherited::byte_ptr();
         const auto src_ptr = static_cast<const byte *>(src);
         /* In case `src` refers into the own storage, save its relative offset
-         * since the storage may be relocated by the reserve below. */
-        const bool aliased = src_ptr >= begin_ptr && src_ptr < inherited::end_byte_ptr() &&
-                             bytes <= size_t(inherited::end_byte_ptr() - src_ptr);
-        const size_t src_offset = aliased ? size_t(src_ptr - begin_ptr) : 0;
+         * since the storage may be relocated by the reserve below. The checks
+         * are computed in the address-integer domain: the raw difference and
+         * ordering of the possibly-unrelated pointers is UB. */
+        const bool aliased = is_pointer_within(src_ptr, begin_ptr, inherited::end_byte_ptr()) &&
+                             bytes <= addr_diff(inherited::end_byte_ptr(), src_ptr);
+        const auto src_offset = aliased ? addr_diff(src_ptr, begin_ptr) : 0;
         if (MDBX_UNLIKELY(tailroom() < check_length(bytes)))
           MDBX_CXX20_UNLIKELY {
-            if (MDBX_UNLIKELY(!aliased && size_t(src_ptr - silo_begin()) < silo_.capacity())) {
+            if (MDBX_UNLIKELY(!aliased && addr_diff(src_ptr, silo_begin()) < silo_.capacity())) {
               /* `src` is in the own storage, but not wholly in the content, which alone the reserve preserves */
               const buffer chunk(src, bytes, get_allocator());
               return append(chunk.data(), chunk.size());
@@ -1551,22 +1598,31 @@ public:
   buffer &append(const struct slice &chunk) { return append(chunk.data(), chunk.size()); }
 
   /// \brief Prepends a memory range to the beginning of the buffer (into the headroom).
+  /// \note A null `src` with a non-zero `bytes` is rejected with \ref bad_value_size.
   /// \param src    The address of the data to prepend.
   /// \param bytes  The number of bytes to prepend.
   /// \returns A reference to this instance.
   buffer &add_header(const void *src, size_t bytes) {
     if (MDBX_LIKELY(bytes))
       MDBX_CXX20_LIKELY {
+        /* memmove() below would read from address zero, so a null source is
+         * rejected up front: the length is non-zero here, the check always
+         * throws, the same contract as the nullptr-source constructors
+         * and assign(). */
+        if (MDBX_UNLIKELY(src == nullptr))
+          MDBX_CXX20_UNLIKELY check_nullptr_length(bytes);
         const auto begin_ptr = inherited::byte_ptr();
         const auto src_ptr = static_cast<const byte *>(src);
         /* In case `src` refers into the own storage, save its relative offset
-         * since the storage may be relocated by the reserve below. */
-        const bool aliased = src_ptr >= begin_ptr && src_ptr < inherited::end_byte_ptr() &&
-                             bytes <= size_t(inherited::end_byte_ptr() - src_ptr);
-        const size_t src_offset = aliased ? size_t(src_ptr - begin_ptr) : 0;
+         * since the storage may be relocated by the reserve below. The checks
+         * are computed in the address-integer domain: the raw difference and
+         * ordering of the possibly-unrelated pointers is UB. */
+        const bool aliased = is_pointer_within(src_ptr, begin_ptr, inherited::end_byte_ptr()) &&
+                             bytes <= addr_diff(inherited::end_byte_ptr(), src_ptr);
+        const auto src_offset = aliased ? addr_diff(src_ptr, begin_ptr) : 0;
         if (MDBX_UNLIKELY(headroom() < check_length(bytes)))
           MDBX_CXX20_UNLIKELY {
-            if (MDBX_UNLIKELY(!aliased && size_t(src_ptr - silo_begin()) < silo_.capacity())) {
+            if (MDBX_UNLIKELY(!aliased && addr_diff(src_ptr, silo_begin()) < silo_.capacity())) {
               /* `src` is in the own storage, but not wholly in the content, which alone the reserve preserves */
               const buffer chunk(src, bytes, get_allocator());
               return add_header(chunk.data(), chunk.size());
@@ -1950,11 +2006,17 @@ template <typename ALLOCATOR, typename CAPACITY_POLICY> struct buffer_pair_spec 
       : key(alloc), value(alloc) {}
 
   /// \brief Constructs the pair from the given key and value buffers.
+  /// \details The buffers are copied: the members never refer to the sources'
+  /// storage, even for empty or null sources. The deliberately invalid state
+  /// (\ref slice::invalid()) is the one exception: it keeps flowing by
+  /// reference, without copying or checks.
   /// \param key    The key buffer.
   /// \param value  The value buffer.
   /// \param alloc  The allocator for both buffers.
   buffer_pair_spec(const buffer_type &key, const buffer_type &value, const allocator_type &alloc = allocator_type())
-      : key(key, alloc), value(value, alloc) {}
+      : key(key, /* the invalid marker must keep flowing by reference, see slice::invalid() */
+            !key.is_valid(), alloc),
+        value(value, !value.is_valid(), alloc) {}
   /// \brief Constructs the pair from the given key and value buffers.
   /// \param key             The key buffer.
   /// \param value           The value buffer.
@@ -1977,11 +2039,17 @@ template <typename ALLOCATOR, typename CAPACITY_POLICY> struct buffer_pair_spec 
       : buffer_pair_spec(pair.first, pair.second, make_reference, alloc) {}
 
   /// \brief Constructs the pair from the given key and value slices.
+  /// \details The content is copied into the members: they never refer to the
+  /// sources' storage, even for empty or null slices. The deliberately
+  /// invalid state (\ref slice::invalid()) is the one exception: it keeps
+  /// flowing by reference, without copying or checks.
   /// \param key    The key slice.
   /// \param value  The value slice.
   /// \param alloc  The allocator for both buffers.
   buffer_pair_spec(const slice &key, const slice &value, const allocator_type &alloc = allocator_type())
-      : key(key, alloc), value(value, alloc) {}
+      : key(key, /* the invalid marker must keep flowing by reference, see slice::invalid() */
+            !key.is_valid(), alloc),
+        value(value, !value.is_valid(), alloc) {}
   /// \brief Constructs the pair from the given key and value slices.
   /// \param key             The key slice.
   /// \param value           The value slice.
