@@ -289,6 +289,7 @@ else()
       add_extra_test(buffer_empty_copy TIMEOUT 180)
       add_extra_test(buffer_null_source TIMEOUT 180)
       add_extra_test(buffer_aliasing TIMEOUT 180)
+      add_extra_test(base64_envisage TIMEOUT 180)
     endif()
   endif()
 
