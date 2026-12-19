@@ -4968,9 +4968,11 @@ LIBMDBX_API int mdbx_txn_unpark(MDBX_txn *txn, bool restart_if_ousted);
 /** \brief Renew a read-only transaction.
  * \ingroup c_transactions
  *
- * This acquires a new reader lock for a transaction handle that had been
- * released by \ref mdbx_txn_reset(). It must be called before a reset
- * transaction may be used again.
+ * The transaction handle keeps its slot of the reader table (without a lock
+ * region it has none), and the renew re-reads the current snapshot through
+ * it: no new reader lock is acquired, and a slot is taken only for a handle
+ * that has none. It must be called before a reset transaction may be used
+ * again.
  *
  * \see mdbx_txn_refresh()
  * \see mdbx_txn_amend()
@@ -7411,11 +7413,12 @@ LIBMDBX_API int mdbx_thread_unregister(const MDBX_env *env);
  * environment (in particular, must not start or end a write transaction),
  * otherwise:
  *  - on POSIX.1-2001/2008 systems the recursive acquisition of the write
- *    transaction lock fails safely with \ref MDBX_EDEADLK error;
+ *    transaction lock fails with \ref MDBX_EDEADLK error where the
+ *    error-checking mutex type is available, and deadlocks where it is not;
  *  - on POSIX.1-1988/SysV systems with semaphore-based locking such a call
  *    hangs waiting for itself;
- *  - on Windows the recursive acquisition likely succeeds and results in
- *    a re-entrant entry into libmdbx.
+ *  - on Windows a build with assertions stops, and a build without them
+ *    re-enters the library.
  *
  * \param [in] env     An environment handle returned by \ref mdbx_env_create().
  * \param [in] txn     The current write transaction which internally at
