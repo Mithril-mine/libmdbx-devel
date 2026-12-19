@@ -308,13 +308,13 @@ TEST(absent_snapshot_table_codes_gh0630, dropped_and_recreated_other_flags) {
     EXPECT_EQ(mdbx_dbi_open(reader.handle(), kTable, MDBX_DUPSORT, &reopened), MDBX_INCOMPATIBLE);
   }
 
-  /* The re-bind by name with the bare MDBX_DB_ACCEDE succeeds (the acceded flags are accepted
-   * only alone - a combination with other db-flags answers MDBX_EINVAL): the table is present
-   * in the snapshot, the acceded open accepts the environment's flags - the documented
-   * "open an existing table" idiom - and no assertion fires on the checking builds. */
+  /* The re-bind by name with the bare MDBX_DB_ACCEDE is refused (issue 1003): the acceded open
+   * binds the environment's flags, and the reader's snapshot still holds the table with the
+   * pre-re-creation flags - the old tree would be served with the new comparators. An error
+   * instead of a silently wrong handle; no assertion fires on the checking builds. */
   {
     MDBX_dbi acceded = 0;
-    EXPECT_EQ(mdbx_dbi_open(reader.handle(), kTable, MDBX_DB_ACCEDE, &acceded), MDBX_SUCCESS);
+    EXPECT_EQ(mdbx_dbi_open(reader.handle(), kTable, MDBX_DB_ACCEDE, &acceded), MDBX_INCOMPATIBLE);
   }
 
   ASSERT_NO_THROW(reader.abort());

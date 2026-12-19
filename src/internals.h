@@ -212,6 +212,7 @@ enum txn_flags {
 };
 
 struct dbi_rename_undo;
+struct dbi_rebind_tracking;
 
 /* A database transaction.
  * Every operation requires a transaction handle. */
@@ -253,6 +254,11 @@ struct MDBX_txn {
   /* Отложенный undo переименований таблиц, выполненных в этой транзакции
      (см. dbi_rename_undo_t в dbi.c). */
   struct dbi_rename_undo *dbi_rename_undo;
+
+  /* Отложенный undo переключения реестра окружения при пересоздании таблицы
+     в этой транзакции (см. dbi_rebind_tracking_t в dbi.c), при commit вложенной
+     обязательство переходит к родителю. */
+  struct dbi_rebind_tracking *dbi_rebind_tracking;
 
   /* "Канареечные" маркеры/счетчики */
   MDBX_canary canary;

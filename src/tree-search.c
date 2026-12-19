@@ -292,6 +292,15 @@ SEARCH_FOLIAGE(ordinal_usual, cmp_uint_align4, null_comparator, false, false)
 SEARCH_FOLIAGE(ordinal_usual, cmp_uint_align4, cmp_uint_unaligned, true, false)
 #endif
 
+/* Специализации uint32/64 сравнивают без проверки длин - без ветки в горячем
+ * сравнении. Защита от чтения за пределами ключа при гонке переключения
+ * компараторов слота (пересоздание таблицы в другой транзакции,
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1003) находится в
+ * назначении методов поиска, а не в компараторах: при конфигурировании
+ * cursor_to_search_foliage()/cursor_to_search_branch() длина ключа страницы
+ * сверяется с пределами слота (lmin/lmax) и при несовпадении выбирается
+ * проверяющая длины реализация (ordinal/custom), а tbl_setup() при
+ * переключении сбрасывает кэш методов (clc_reset_methods()). */
 #if defined(cmp_uint32_align4_unchecked)
 SEARCH_FOLIAGE(uint32_usual, cmp_uint32_align4_unchecked, null_comparator, false, false)
 #else

@@ -1116,6 +1116,15 @@ LIBMDBX_API bool mdbx_tst_running_on_valgrind(void);
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_config_debug(void);
 
+/** \brief Reports the build's MDBX_CHECKING level (the compile-time knob).
+ *
+ * The deviant-usage legs of the units pick their runtime skip from it (the
+ * engine's eASSERT0() ladders are gated on this level, so a leg that a
+ * checking build reaches through a deviant state must skip there), instead of
+ * a compile-time cut against the engine headers.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_config_checking(void);
+
 /** \brief Reports the build's MDBX_WORDBITS (32 or 64).
  *
  * The runtime check of the build's word width: per the engine rules a width
