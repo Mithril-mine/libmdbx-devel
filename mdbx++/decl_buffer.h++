@@ -1529,12 +1529,19 @@ public:
   }
 
   /// \brief Appends a memory range to the end of the buffer.
+  /// \note A null `src` with a non-zero `bytes` is rejected with \ref bad_value_size.
   /// \param src    The address of the data to append.
   /// \param bytes  The number of bytes to append.
   /// \returns A reference to this instance.
   buffer &append(const void *src, size_t bytes) {
     if (MDBX_LIKELY(bytes))
       MDBX_CXX20_LIKELY {
+        /* memmove() below would read from address zero, so a null source is
+         * rejected up front: the length is non-zero here, the check always
+         * throws, the same contract as the nullptr-source constructors
+         * and assign(). */
+        if (MDBX_UNLIKELY(src == nullptr))
+          MDBX_CXX20_UNLIKELY check_nullptr_length(bytes);
         const auto begin_ptr = inherited::byte_ptr();
         const auto src_ptr = static_cast<const byte *>(src);
         /* In case `src` refers into the own storage, save its relative offset
@@ -1576,12 +1583,19 @@ public:
   buffer &append(const struct slice &chunk) { return append(chunk.data(), chunk.size()); }
 
   /// \brief Prepends a memory range to the beginning of the buffer (into the headroom).
+  /// \note A null `src` with a non-zero `bytes` is rejected with \ref bad_value_size.
   /// \param src    The address of the data to prepend.
   /// \param bytes  The number of bytes to prepend.
   /// \returns A reference to this instance.
   buffer &add_header(const void *src, size_t bytes) {
     if (MDBX_LIKELY(bytes))
       MDBX_CXX20_LIKELY {
+        /* memmove() below would read from address zero, so a null source is
+         * rejected up front: the length is non-zero here, the check always
+         * throws, the same contract as the nullptr-source constructors
+         * and assign(). */
+        if (MDBX_UNLIKELY(src == nullptr))
+          MDBX_CXX20_UNLIKELY check_nullptr_length(bytes);
         const auto begin_ptr = inherited::byte_ptr();
         const auto src_ptr = static_cast<const byte *>(src);
         /* In case `src` refers into the own storage, save its relative offset
