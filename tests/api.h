@@ -692,25 +692,33 @@ LIBMDBX_API int mdbx_tst_lck_heal_raced_by_waiter(const MDBX_env *env);
 /** \brief Opaque storage for an instance of the internal `rkl_t` record.
  *
  * The payload is pinned to the internal type's `sizeof` by a STATIC_ASSERT
- * in tests/api.c, so a layout drift is a build break; the layout knowledge
- * itself stays inside the testing API (see tests/AGENTS.md,
- * `@anchor:tests-agents-md-testing-api`). Instances
- * are created and initialized by \ref mdbx_tst_rkl_init and released by
+ * in tests/api.c, so a layout drift is a build break. The record holds one
+ * pointer, so its size follows the address width: the handle repeats the
+ * record's shape, fifteen 64-bit units and one pointer-width word, and the
+ * exact pin holds on every target. The layout knowledge itself stays
+ * inside the testing API (see tests/AGENTS.md,
+ * `@anchor:tests-agents-md-testing-api`). Instances are created and
+ * initialized by \ref mdbx_tst_rkl_init and released by
  * \ref mdbx_tst_rkl_destroy - no engine state is allocated by the handle
  * itself.
  * \ingroup c_testing */
 typedef struct MDBX_tst_rkl {
-  uint64_t aligned_opaque[16];
+  uint64_t aligned_opaque[15];
+  uintptr_t pointer_sized_opaque;
 } MDBX_tst_rkl_t;
 
 /** \brief Opaque storage for an instance of the internal `rkl_iter_t`.
  *
  * The payload is pinned to the internal type's `sizeof` by a STATIC_ASSERT
- * in tests/api.c. Iterators are produced by \ref mdbx_tst_rkl_iterator and
- * \ref mdbx_tst_rkl_find.
+ * in tests/api.c, so a layout drift is a build break. The record holds one
+ * pointer and two `unsigned` counters, so its size follows the address
+ * width: the handle repeats the record's shape, one pointer-width word and
+ * two unsigned words, and the exact pin holds on every target. Iterators
+ * are produced by \ref mdbx_tst_rkl_iterator and \ref mdbx_tst_rkl_find.
  * \ingroup c_testing */
 typedef struct MDBX_tst_rkl_iter {
-  uint64_t aligned_opaque[2];
+  uintptr_t pointer_sized_opaque;
+  unsigned unsigned_opaque[2];
 } MDBX_tst_rkl_iter_t;
 
 /** \brief The mirror of the internal `rkl_hole_t` result.

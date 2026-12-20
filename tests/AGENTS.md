@@ -631,9 +631,10 @@ with fault injection (the probe-bus/MPROBE family).
   (an opaque instance handle, a mirrored struct, a value-mirror enum, a
   forwarded function-type typedef) must be referenced by a
   `STATIC_ASSERT`/`STATIC_ASSERT_MSG` in `tests/api.c` that checks it
-  against the live internal definition - the `sizeof` (equality, or
-  "at least as large" for the storage handles where the internal record
-  may be smaller on some targets), and for the mirrored structs also the
+  against the live internal definition - the `sizeof`, exact - a storage
+  handle whose internal record is address-width-sensitive repeats the
+  record's member widths (see `MDBX_tst_rkl_t` and `MDBX_tst_rkl_iter_t`),
+  and for the mirrored structs also the
   `offsetof` of every field the tests read (e.g. `MDBX_tst_rkl_t` against
   `sizeof(rkl_t)`, `MDBX_tst_rkl_hole_t` against `sizeof(rkl_hole_t)` and
   the `begin`/`end` offsets). The layout knowledge stays inside the
