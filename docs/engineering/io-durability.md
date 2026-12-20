@@ -1169,7 +1169,12 @@ Noise control — the sources of extra traffic and how to bracket them:
 ### Test recipe
 
 Per scenario (mode × transport × platform leg), one capture window over a
-fresh environment:
+fresh environment. The Linux fd/WRITEMAP columns of the budget tables are
+pinned by `tests/ut/durability/io-budget.c++` (the in-process probe-bus and
+pgop channels) and by the strace totals driver
+`tests/ut/tools/io_budget_strace.py`; their rows that deviate from this
+section's tables on the current master tree are catalogued in the unit's
+header.
 
 1. **prepare**: create the env with fixed geometry; optionally disable the
    drive's volatile write cache (`hdparm -W0` / the NVMe Feature 06h) for
