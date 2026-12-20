@@ -47,6 +47,14 @@ namespace {
 const char *const kDb = "table-lifecycle-matrix.mdbx";
 const char kKey[] = "k";
 const char kValue[] = "v";
+/* The carrier-put leg's pairs: the pre-switch record, the fresh incarnation's record and the carrier's
+ * own record written after the switch. */
+const char kKey1[] = "k1";
+const char kValue1[] = "v1";
+const char kKey2[] = "k2";
+const char kValue2[] = "v2";
+const char kKeyNew[] = "kNew";
+const char kValueNew[] = "vNew";
 
 mdbx::env_managed open_env(unsigned max_maps = 40) {
   return mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
@@ -245,7 +253,7 @@ TEST(table_lifecycle_matrix, accede_combinations) {
   ASSERT_NO_THROW(r.abort());
 }
 
-/* G1 (the completeness proof's gap): the CREATE flag in a read transaction is refused. The MDBX_CREATE
+/* The completeness proof's gap: the CREATE flag in a read transaction is refused. The MDBX_CREATE
  * bullet of the mdbx_dbi_open() doc forbids it in a read-only transaction or a read-only environment, and
  * dbi_open() answers the refusal before the name scan. */
 TEST(table_lifecycle_matrix, open_create_read_only_refused) {
@@ -608,6 +616,114 @@ TEST(table_lifecycle_matrix, family_created_enomem_commit_gone) {
   MDBX_dbi hz = 0;
   ASSERT_EQ(mdbx_dbi_open(w2.handle(), "z", MDBX_CREATE, &hz), MDBX_SUCCESS) << "the slot is reusable";
   ASSERT_NO_THROW(w2.commit());
+}
+
+/* The completeness proof's gap (the stale handle in a writing transaction): the only shape constructible in
+ * one environment is the nested family - the writer binds "t", the nested txn drops it and re-creates with
+ * other flags, and the carrying writer's cached handle follows the registry switch (the
+ * dropped-table-recreate-honest-binding lemma), so its put serves the fresh incarnation: MDBX_SUCCESS, the
+ * flags already switched (REVERSEKEY, no MDBX_DBI_STALE - the probe's flags_ex cell), the fresh
+ * incarnation's record committed, and the pre-switch record is invisible to a fresh reader of the
+ * REVERSEKEY table. */
+TEST(table_lifecycle_matrix, carrier_put_follows_recreate_switch) {
+  MDBX_TST_TIMEOUT_SKIP();
+  const env_files_guard guard({kDb});
+  mdbx::env_managed env = open_env();
+
+  { /* the pre-switch incarnation: defaults, k1 = v1, committed. */
+    mdbx::txn_managed w2 = env.start_write();
+    MDBX_dbi dw2 = 0;
+    ASSERT_EQ(mdbx_dbi_open(w2.handle(), "t", MDBX_CREATE, &dw2), MDBX_SUCCESS);
+    MDBX_val key1 = {const_cast<char *>(kKey1), sizeof(kKey1) - 1};
+    MDBX_val value1 = {const_cast<char *>(kValue1), sizeof(kValue1) - 1};
+    ASSERT_EQ(mdbx_put(w2.handle(), dw2, &key1, &value1, MDBX_UPSERT), MDBX_SUCCESS);
+    ASSERT_NO_THROW(w2.commit());
+  }
+
+  mdbx::txn_managed w3 = env.start_write();
+  MDBX_dbi dw3 = 0;
+  ASSERT_EQ(mdbx_dbi_open(w3.handle(), "t", MDBX_DB_DEFAULTS, &dw3), MDBX_SUCCESS);
+  {
+    MDBX_val key1 = {const_cast<char *>(kKey1), sizeof(kKey1) - 1};
+    MDBX_val value1 = {const_cast<char *>(kValue1), sizeof(kValue1) - 1};
+    ASSERT_EQ(mdbx_put(w3.handle(), dw3, &key1, &value1, MDBX_UPSERT), MDBX_SUCCESS);
+  }
+
+  { /* the nested drop + re-create with other flags + the fresh incarnation's record, committed. */
+    mdbx::txn_managed n = w3.start_nested();
+    MDBX_dbi dn = 0;
+    ASSERT_EQ(mdbx_dbi_open(n.handle(), "t", MDBX_DB_DEFAULTS, &dn), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_drop(n.handle(), dn, true), MDBX_SUCCESS);
+    MDBX_dbi dn2 = 0;
+    ASSERT_EQ(mdbx_dbi_open(n.handle(), "t", MDBX_CREATE | MDBX_REVERSEKEY, &dn2), MDBX_SUCCESS);
+    MDBX_val keyNew = {const_cast<char *>(kKeyNew), sizeof(kKeyNew) - 1};
+    MDBX_val valueNew = {const_cast<char *>(kValueNew), sizeof(kValueNew) - 1};
+    ASSERT_EQ(mdbx_put(n.handle(), dn2, &keyNew, &valueNew, MDBX_UPSERT), MDBX_SUCCESS);
+    ASSERT_NO_THROW(n.commit());
+  }
+
+  { /* the carrier's put by the cached handle follows the switch: MDBX_SUCCESS. */
+    unsigned flags = 0, state = 0;
+    ASSERT_EQ(mdbx_dbi_flags_ex(w3.handle(), dw3, &flags, &state), MDBX_SUCCESS);
+    EXPECT_EQ(flags, MDBX_REVERSEKEY) << "the carrier's cache follows the re-create switch";
+    EXPECT_EQ(state & MDBX_DBI_STALE, 0u) << "no stale mark for the carrier";
+    MDBX_val key2 = {const_cast<char *>(kKey2), sizeof(kKey2) - 1};
+    MDBX_val value2 = {const_cast<char *>(kValue2), sizeof(kValue2) - 1};
+    EXPECT_EQ(mdbx_put(w3.handle(), dw3, &key2, &value2, MDBX_UPSERT), MDBX_SUCCESS)
+        << "the carrier's put serves the fresh incarnation";
+  }
+  ASSERT_NO_THROW(w3.commit());
+
+  { /* a fresh reader of the REVERSEKEY table: the fresh incarnation's record, the pre-switch one gone. */
+    mdbx::txn_managed r = env.start_read();
+    MDBX_dbi dr = 0;
+    ASSERT_EQ(mdbx_dbi_open(r.handle(), "t", MDBX_REVERSEKEY, &dr), MDBX_SUCCESS);
+    MDBX_val keyNew = {const_cast<char *>(kKeyNew), sizeof(kKeyNew) - 1}, valueNew;
+    ASSERT_EQ(mdbx_get(r.handle(), dr, &keyNew, &valueNew), MDBX_SUCCESS);
+    ASSERT_EQ(valueNew.iov_len, sizeof(kValueNew) - 1);
+    ASSERT_EQ(memcmp(valueNew.iov_base, kValueNew, sizeof(kValueNew) - 1), 0);
+    MDBX_val key1 = {const_cast<char *>(kKey1), sizeof(kKey1) - 1}, value1;
+    EXPECT_EQ(mdbx_get(r.handle(), dr, &key1, &value1), MDBX_NOTFOUND) << "the pre-switch record is invisible";
+    ASSERT_NO_THROW(r.abort());
+  }
+}
+
+/* The completeness proof's gap (the unpark restore): a parked reader holding a bound handle keeps its
+ * pre-park snapshot across mdbx_txn_unpark() when no ousting occurred (the fresh test environment carries
+ * no recycler pressure, so the MDBX_OUSTED branch is unreachable here): the writer's table committed
+ * during the park stays invisible (the absent-from-snapshot NOTFOUND, the mdbx_dbi_open() retval), and
+ * the reader's own data is served. */
+TEST(table_lifecycle_matrix, unpark_preserves_pre_park_snapshot) {
+  MDBX_TST_TIMEOUT_SKIP();
+  const env_files_guard guard({kDb});
+  mdbx::env_managed env = open_env();
+  make_t(env);
+
+  mdbx::txn_managed r = env.start_read();
+  MDBX_dbi dr = 0;
+  ASSERT_EQ(mdbx_dbi_open(r.handle(), "t", MDBX_DB_DEFAULTS, &dr), MDBX_SUCCESS);
+  EXPECT_EQ(get_rc(r.handle(), dr), MDBX_SUCCESS);
+
+  ASSERT_EQ(mdbx_txn_park(r.handle(), false), MDBX_SUCCESS);
+
+  { /* the writer commits a new table while the reader is parked. */
+    mdbx::txn_managed w = env.start_write();
+    MDBX_dbi du = 0;
+    ASSERT_EQ(mdbx_dbi_open(w.handle(), "u", MDBX_CREATE, &du), MDBX_SUCCESS);
+    MDBX_val key = {const_cast<char *>(kKey), sizeof(kKey) - 1};
+    MDBX_val value = {const_cast<char *>(kValue), sizeof(kValue) - 1};
+    ASSERT_EQ(mdbx_put(w.handle(), du, &key, &value, MDBX_UPSERT), MDBX_SUCCESS);
+    ASSERT_NO_THROW(w.commit());
+  }
+
+  EXPECT_EQ(mdbx_txn_unpark(r.handle(), false), MDBX_SUCCESS)
+      << "restored without the ousting: the mdbx_txn_unpark() doc";
+
+  EXPECT_EQ(get_rc(r.handle(), dr), MDBX_SUCCESS) << "the reader's own data is served";
+  MDBX_dbi dnew = 0;
+  EXPECT_EQ(mdbx_dbi_open(r.handle(), "u", MDBX_DB_DEFAULTS, &dnew), MDBX_NOTFOUND)
+      << "the absent-from-snapshot answer: the pre-park snapshot is kept";
+  ASSERT_NO_THROW(r.abort());
 }
 
 } // namespace
