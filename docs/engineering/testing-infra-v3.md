@@ -13,15 +13,18 @@
 - **Registry** — `tests/ci/config.json`, single source of truth: 171 build/test cells
   (`id`, `runs-on`, `cmake` args incl. the `flag|value` pair form, `ctest`
   regex/exclude/runtime, `env`, optional `coverage`/`build_only`/`ndk`/`emulator`/
-  `install` (argv lists run before the configure)/`expected_sec`/`build_parallel`),
+  `install` (argv lists run before the configure)/`expected_sec`/`build_parallel`/
+  `checking_exception`),
   profiles, and `common_prefixes` (12 entries).
   All MDBX build options are explicit `cmake` args — an `MDBX_*` env key is
   forbidden by the structure check (CMake never reads env; the runner is cmake-based).
   Every test-running cell carries an explicit `MDBX_CHECKING > 0` (the checked tier:
-  `RelWithDebInfo` + `CHECKING=2` + `DEBUG=1`); the only exceptions are the designated
-  Release cells with the debug fully off (the all-warnings gate, the old-image compat
-  cell, the arm pair, `macos-latest-release`, `macos-lock-futex-release`, the ci-windows
-  amalgamated job). The `Debug` build type differs from the rest only on Windows with
+  `RelWithDebInfo` + `CHECKING=2` + `DEBUG=1`); the designated Release exceptions with
+  the debug fully off are exactly the cells carrying the `checking_exception` field
+  (enforced by the structure check, which also rejects a field that lies — next to the
+  option or on a build-only cell); outside the registry, the ci-windows amalgamated
+  job is the designated Windows check with the debug fully off. The `Debug` build type
+  differs from the rest only on Windows with
   `MDBX_WITHOUT_MSVC_CRT=OFF` (the CRT runtime choice) — elsewhere the checked tier
   trades optimization for speed and sets `CHECKING`/`DEBUG` explicitly. Runner policy:
   prefer the latest images (ubuntu-latest; a single ubuntu-24.04 compat cell, the
@@ -165,7 +168,10 @@ even when a run happens to select a coverage cell.
 - `tests/ci/validate-config.py check-structure` — unique ids, required fields,
   runners from `KNOWN_RUNNERS`, profile references resolve, common prefixes exist
   on disk, `build_only` cells carry no ctest, the `install` field is a non-empty
-  list of non-empty argv lists of non-empty strings.
+  list of non-empty argv lists of non-empty strings; the checking-first policy of
+  the Registry bullet above (the explicit `MDBX_CHECKING > 0`, the
+  `checking_exception` field with its shape — a non-empty reason on a Release
+  cell with the debug off — and `-DMDBX_CHECKING` values CMake accepts).
 - `check-coverage` — the change-addressed gate covers every OS/toolchain/arch/build
   axis derived from cell ids (`parse_axes`); additions to the id scheme must be
   mirrored there. The gate is `change_addressed_cells()` of `tests/ci/select-cells.py`,

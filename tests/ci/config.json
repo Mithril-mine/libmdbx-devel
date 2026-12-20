@@ -50,6 +50,7 @@
         "-DMDBX_TEST_TIMEOUT_SCALE=4"
       ],
       "ctest": null,
+      "checking_exception": "the designated arm Release exception, the cxx-on leg of the pair: Release with the debug fully off",
       "note": "the designated arm Release exception (debug fully off: builds warning-free and works), one of the pair with the cxx-off variant; TEST_TIMEOUT_SCALE=4: the arm runners exceed the auto x2 budgets under the full-scope load (the 2026-11-23 nightly overruns: open 66.7s vs 60, chk-exit 123.4s vs 120)"
     },
     {
@@ -67,6 +68,7 @@
         "-DMDBX_TEST_TIMEOUT_SCALE=4"
       ],
       "ctest": null,
+      "checking_exception": "the designated arm Release exception, the cxx-off leg of the pair: Release with the debug fully off",
       "note": "the designated arm Release exception (debug fully off), one of the pair with the cxx-on variant; TEST_TIMEOUT_SCALE=4: the arm runners exceed the auto x2 budgets under the full-scope load (the 2026-11-23 nightly overruns: open 66.7s vs 60, chk-exit 123.4s vs 120)"
     },
     {
@@ -169,6 +171,7 @@
         "-DMDBX_DEBUG=0"
       ],
       "ctest": null,
+      "checking_exception": "the old-image compatibility cell: minimal Release coverage on the old ubuntu-24.04 image, the debug fully off",
       "note": "the old-image compatibility cell (minimal coverage on ubuntu-24.04 per the runner policy) and one of the designated x64 Release exceptions (debug fully off)"
     },
     {
@@ -182,6 +185,7 @@
         "-DMDBX_TEST_TIMEOUT_SCALE=10"
       ],
       "ctest": null,
+      "checking_exception": "one of the two designated mac Release exceptions: Release with the debug fully off",
       "note": "one of the two designated mac Release exceptions - the other is macos-lock-futex-release, in the nightly - (debug fully off: builds warning-free and works); crash-safety covered by the crash-safety test (ut.txn scope); TEST_TIMEOUT_SCALE=6: the mac runners exceed the auto x4 (arm64 x2 * darwin x2) budgets (the 2026-11-23 nightly overruns: transforms 123.6s vs 120, put-flags 163.5s vs 120); bumped 6 -> 10: the 2026-11-24 run - env-open-contention-gh0317 two-threads at 3000/2389 of the x6 budget (thread-b needs ~455s at its 6.6 it/s starvation rate on the 3-core hosted arm64)",
       "expected_sec": 331
     },
@@ -244,6 +248,7 @@
         "-DMDBX_TEST_EXPECT_LOCKING=6"
       ],
       "ctest": null,
+      "checking_exception": "the LOCKING futex flavor in the configuration of a shipped binary: Release with the debug fully off, without the checked-tier assertions",
       "note": "MDBX_LOCKING matrix: the futex (wait-on-address) flavor via AUTO with the deployment target 14.4, in a Release build with the debug fully off - the configuration of a shipped binary, in the default alloy build (the mode the amalgamated `make dist` sources use); without the assertions of the checked tier the units see the flavor as a user would; TEST_TIMEOUT_SCALE=10 as the other mac cells; EXPECT_LOCKING=6 turns a flavor skip into a failure; in the nightly only"
     },
     {
@@ -2661,6 +2666,7 @@
         "-DCMAKE_CXX_FLAGS=-Wpedantic"
       ],
       "ctest": null,
+      "checking_exception": "the all-warnings gate: Release with the debug fully off to build warning-free (-Werror + -Wpedantic)",
       "note": "the legacy `make all` warning gate: Release, CXX on, -Wall -Wextra -Werror (the CI env enables -Werror in compiler.cmake) + -Wpedantic; a designated Release exception (debug fully off)"
     },
     {
@@ -2862,7 +2868,7 @@
     ]
   },
   "notes": [
-    "Build/testing policy: every test-running cell carries an explicit -DMDBX_CHECKING>0 (the checked tier is RelWithDebInfo + CHECKING=2 + DEBUG=1 — RelWithDebInfo keeps the tests fast where the Debug build type carries no platform meaning); the only exceptions are the designated Release cells with the debug fully off (the all-warnings gate, the old-image compat cell, the arm pair, macos-latest-release, macos-lock-futex-release, and the ci-windows amalgamated job), which verify that everything builds warning-free and works without debugging.",
+    "Build/testing policy: every test-running cell carries an explicit -DMDBX_CHECKING>0 (the checked tier is RelWithDebInfo + CHECKING=2 + DEBUG=1 — RelWithDebInfo keeps the tests fast where the Debug build type carries no platform meaning); the designated Release exceptions with the debug fully off are exactly the cells carrying the checking_exception field (enforced by validate-config check-structure), and they verify that everything builds warning-free and works without debugging; outside the registry, the ci-windows amalgamated job is the designated Windows check with the debug fully off.",
     "The Debug build type matters over Release only on Windows with MDBX_WITHOUT_MSVC_CRT=OFF (it selects the CRT runtime); elsewhere it just trades optimization for the implicit CHECKING/DEBUG defaults, so the non-Windows tiers set them explicitly.",
     "Sanitizer cells (ASan/UBSan) build RelWithDebInfo with CHECKING=2 (mirrors make test-asan/test-ubsan); the profgc cell keeps Release + CHECKING=1 for a representative profile.",
     "cell counts: linux=23 (14 domain incl. the sanitizer/warnings/coverage cells + 8 MDBX_LOCKING flavors + the warnings gate), macos=5 (incl. the three macos-lock-futex cells), win-msvc=32, win-cxx=74, win-mscl=14, win-mingw=7, android=15 build-only + 1 emulator; total=171.",
