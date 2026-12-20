@@ -585,7 +585,7 @@ TEST(table_lifecycle_matrix, family_created_enomem_commit_gone) {
   EXPECT_EQ(rc, MDBX_ENOMEM) << "the injected out-of-memory must fail the re-create";
 
   ASSERT_NO_THROW(w.commit()) << "the failed-open-keeps-env-handle-state and dropped-table-handle-close-timing "
-                               << "lemmas: the commit closes the family's slain slot";
+                              << "lemmas: the commit closes the family's slain slot";
   mdbx::txn_managed w2 = env.start_write();
   MDBX_dbi h3 = 0;
   EXPECT_EQ(mdbx_dbi_open(w2.handle(), "t", MDBX_DB_DEFAULTS, &h3), MDBX_NOTFOUND)
