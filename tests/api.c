@@ -81,10 +81,15 @@ STATIC_ASSERT_MSG(sizeof(enum MDBX_tst_page_type) == sizeof(page_type_t), "page 
  * `1u << variant` position); the engine's implementations map one-to-one
  * through the wrapper's switch, a missing case is caught at runtime. */
 STATIC_ASSERT_MSG(sizeof(enum MDBX_tst_scan4seq_variant) == sizeof(unsigned), "scan4seq variant index type");
+/* the handle repeats the record's shape - fifteen 64-bit units and one
+ * pointer-width word (tests/api.h) - so the pin stays exact where the
+ * record is 4 bytes shorter: the 32-bit System V ABI aligns uint64_t to 4
+ * and the pointer is followed directly by the inplace array (Linux i386). */
 STATIC_ASSERT_MSG(sizeof(MDBX_tst_rkl_t) == sizeof(rkl_t), "rkl handle size");
-/* the iterator's record holds a pointer, so it is smaller on the 32-bit
- * targets; the handle must be at least as large, its tail stays unused */
-STATIC_ASSERT_MSG(sizeof(MDBX_tst_rkl_iter_t) >= sizeof(rkl_iter_t), "rkl iter handle size");
+/* the handle repeats the record's shape - one pointer-width word and two
+ * unsigned words (tests/api.h) - so the pin stays exact on every address
+ * width */
+STATIC_ASSERT_MSG(sizeof(MDBX_tst_rkl_iter_t) == sizeof(rkl_iter_t), "rkl iter handle size");
 STATIC_ASSERT_MSG(sizeof(MDBX_tst_rkl_hole_t) == sizeof(rkl_hole_t), "rkl hole mirror size");
 STATIC_ASSERT_MSG(offsetof(MDBX_tst_rkl_hole_t, begin) == offsetof(rkl_hole_t, begin), "rkl hole mirror begin");
 STATIC_ASSERT_MSG(offsetof(MDBX_tst_rkl_hole_t, end) == offsetof(rkl_hole_t, end), "rkl hole mirror end");
