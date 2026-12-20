@@ -149,7 +149,12 @@ __hot orsi_rw_t mvcc_snapshot_oldest_rw(const MDBX_txn *const txn, const bool ma
       jitter4testing(true);
 
       const uint64_t reader_retired = atomic_load64(&lck->rdt[i].snapshot_pages_retired, mo_Relaxed);
-      const txnid_t reader_txnid = atomic_load64(&lck->rdt[i].txnid, mo_Relaxed);
+      /* the acquire txnid read anchors the pair: the writer publishes used/retired (relaxed)
+       * before txnid (release), so a publication this read observes is projected onto the
+       * validation re-reads below, on weakly-ordered CPUs too; the lemma
+       * `@anchor:reader-slot-double-read-validation-fence`
+       * (docs/engineering/libmdbx-invariants.md) states the rule */
+      const txnid_t reader_txnid = atomic_load64(&lck->rdt[i].txnid, mo_AcquireRelease);
       if (unlikely(reader_retired != atomic_load64(&lck->rdt[i].snapshot_pages_retired, mo_AcquireRelease) ||
                    reader_txnid != atomic_load64(&lck->rdt[i].txnid, mo_AcquireRelease))) {
         atomic_yield();
