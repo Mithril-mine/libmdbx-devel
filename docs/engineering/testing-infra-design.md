@@ -19,7 +19,7 @@ Build a **new test infrastructure in parallel** with the current ad-hoc one, tha
   group of cells ("profile"), against any ref (branch or SHA) — from both the GitHub UI and
   programmatically (agents via `repository_dispatch`).
 - **Push-minimum**: every push/merge to `devel`/`master` runs only a small representative
-  set (~5 cells), not the full ~130–160-cell matrix.
+  set of cells, not the full matrix.
 - **Nightly full**: the complete matrix runs on schedule against `master` HEAD.
 - **Honest platform coverage**: Android cells are build-only except the emulator pilot
   (`android-r30-x86-64-emu`, B5) which replays the quick-smoke scenarios on an API-30 x86_64
@@ -106,13 +106,13 @@ in a workflow matrix row: `runs-on`, toolchain env, cmake args, ctest args.
 ### 4.2 Orchestrator — `ci-dispatch.yml`
 
 - Triggers (CI v3.5 model, no hand-maintained `path_zones`):
-  - `push` on **any branch** → compact `push-quick` gate (12 surface cells, fast
+  - `push` on **any branch** → compact `push-quick` gate (the surface cells, fast
     scope; Windows = v142 on win2022 + v145 on winlatest + mingw). A breakage
     in common code is caught on feature branches too, not only after merge.
   - `pull_request` → **change-addressed** selection: diff against the merge base;
     any change touching a `common_prefix` (`src/`, `cmake/`, `CMakeLists.txt`,
     `mdbx.h`, `.github/workflows/`, ...) runs the gate
-    `union(push-quick, win-gate)` (21 cells) — the full Windows axis matrix
+    `union(push-quick, win-gate)` — the full Windows axis matrix
     (v142/v143/v145, mscl, mingw, x64/win32/arm64, mscrt on/off, shared on/off,
     debug/release) plus Linux/macOS. Docs-only changes run `push-quick`.
   - `workflow_dispatch` → inputs: `profile` (choice) or `cell` (choice/free) — there is no
@@ -150,10 +150,10 @@ in a workflow matrix row: `runs-on`, toolchain env, cmake args, ctest args.
 
 | Request | Resolved to |
 | --- | --- |
-| `push` on any branch | `push-quick` profile (12 cells) |
-| `pull_request` (common change vs merge-base) | `change-addressed` = union(`push-quick`, `win-gate`) (21 cells) |
+| `push` on any branch | `push-quick` profile |
+| `pull_request` (common change vs merge-base) | `change-addressed` = union(`push-quick`, `win-gate`) |
 | `pull_request` (docs/skynet only) | `push-quick` profile |
-| `schedule` daily | `full` profile on `master` HEAD (24 cells, nightly depth) |
+| `schedule` daily | `full` profile on `master` HEAD (nightly depth) |
 | `workflow_dispatch` with `cell=win-msvc-v145-arm64-...` | that single cell |
 | `workflow_dispatch` with `profile=mac-full` | all mac cells |
 | `repository_dispatch` `{profile, ref}` / `{cell, ref}` | resolved per the two-ref dispatch contract ([workflows.md](workflows.md), `@anchor:ci-two-ref-dispatch-contract`) |

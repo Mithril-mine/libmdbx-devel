@@ -144,21 +144,23 @@ remains only as the SourceCraft cube runner.
   `build_only`), artifacts on failure. Emulator cells (`emulator` field) run the whole build +
   test replay after the emulator boot step (`tests/ci/android-emulator-boot.sh`: two bounded
   boot attempts, the emulator log tail on failure) instead of the plain build step.
-- **Profile table** (from `tests/ci/config.json`; keep in sync with the registry):
+- **Profile table** (the roles; the sizes are the registry's own —
+  `tests/ci/select-cells.py --profile <name>` answers one, and a stated count that
+  the registry does not have fails the `validate-config` structure check):
 
-  | Profile | Cells | Use |
-  |---|---|---|
-  | `push-quick` | 12 | every push (master) / PR gate baseline |
-  | `win-gate` | 9 | added on common-code changes (Windows axis matrix, full scope nightly) |
-  | `full` | 24 | with the change-addressed gate, the fail-safe of the orchestrator; on-demand dispatch |
-  | `coverage` | 3 | coverage-export cells |
-  | `linux-locking` | 8 | MDBX_LOCKING flavors (SYSV/1988/2001/2008 x gcc/clang, Linux-only — fixed on Windows) |
-  | `win-arm64` | 24 | ARM64-Windows cells |
-  | `android-emulator` | 1 | android emulator pilot |
-  | `linux-nightly` | 14 | `ci-linux` schedule (+ the classic `make check` gate) |
-  | `mac-nightly` | 5 | `ci-macos` schedule (incl. the three `macos-lock-futex*` cells) |
-  | `android-nightly` | 9 | `ci-android` schedule (the r26d/r27d build-only matrix + the r29 arm64 gate + the emulator pilot) |
-  | `win-nightly` | 31 | `ci-windows` schedule (the settled option-deviation cells + the static/CRT/toolset/target legs) |
+  | Profile | Use |
+  |---|---|
+  | `push-quick` | every push (master) / PR gate baseline |
+  | `win-gate` | added on common-code changes (Windows axis matrix, full scope nightly) |
+  | `full` | with the change-addressed gate, the fail-safe of the orchestrator; on-demand dispatch |
+  | `coverage` | coverage-export cells |
+  | `linux-locking` | MDBX_LOCKING flavors (SYSV/1988/2001/2008 x gcc/clang, Linux-only — fixed on Windows) |
+  | `win-arm64` | ARM64-Windows cells |
+  | `android-emulator` | android emulator pilot |
+  | `linux-nightly` | `ci-linux` schedule (+ the classic `make check` gate) |
+  | `mac-nightly` | `ci-macos` schedule (incl. the three `macos-lock-futex*` cells) |
+  | `android-nightly` | `ci-android` schedule (the r26d/r27d build-only matrix + the r29 arm64 gate + the emulator pilot) |
+  | `win-nightly` | `ci-windows` schedule (the settled option-deviation cells + the static/CRT/toolset/target legs) |
 
 - **master-config rule**: GitHub `repository_dispatch`/`schedule` fire only if the workflow file
   exists on the default branch and run against its HEAD; SourceCraft reads CI config from

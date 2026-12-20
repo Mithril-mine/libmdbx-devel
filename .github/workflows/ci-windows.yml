@@ -2,7 +2,7 @@ name: ci-windows
 
 # Infra v3 platform nightly gate for Windows (compact matrix, see
 # tests/ci/config.json zones_notes). Runs the win-nightly-gate composition —
-# the win-gate profile (9 registry cells: the cxx-v142/v143/v145 diagonals,
+# the win-gate profile (the cxx-v142/v143/v145 diagonals,
 # an msvc-v145 static run cell, clang-cl (mscl) and mingw run cells,
 # including the non-default option deviations nodbisp/nativeseh-off)
 # plus the win-nightly profile (the settled option-deviation cells) — at the
