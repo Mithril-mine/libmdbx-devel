@@ -120,6 +120,10 @@ STATIC_ASSERT_MSG(MDBX_TST_LOCKING_POSIX2008 == MDBX_LOCKING_POSIX2008, "locking
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_SYSV == MDBX_LOCKING_SYSV, "locking sysv");
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_FUTEX == MDBX_LOCKING_FUTEX, "locking futex");
 STATIC_ASSERT_MSG(MDBX_TST_LOCKING_WIN32FILES == MDBX_LOCKING_WIN32FILES, "locking win32files");
+/* The waiters-flag mirror must stay in sync with the FUTEX flavor's lock-word
+ * format (src/layout-lck.h defines the flavor's constant on every flavor for
+ * this pin): a drift here is a build break, not a silent test skew. */
+STATIC_ASSERT_MSG(MDBX_TST_LCK_WAITERS_FLAG == LCK_FUTEX_WAITERS_FLAG, "lck waiters flag");
 
 /* The framework-seam mirrors (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519, the framework's tails):
  * the classification must stay in sync with the live definition - a drift here is a build break, not a silent test
@@ -702,89 +706,26 @@ __cold int mdbx_tst_lck_inject_wait_err(const MDBX_env *env, const int err, cons
   return MDBX_SUCCESS;
 }
 
-#if MDBX_LOCKING == MDBX_LOCKING_FUTEX
-/* The holder's liveness word planted into a lock object: the given pid with
- * the stamp zero, which no live process carries (the stamp is a non-zero
- * nonce), with the waiters flag optional - a waiter leaves it on the word
- * when it stops waiting without a wake, and a takeover must not depend on
- * the flag's absence. Shared by the write-txn and the reader-table pokes;
- * the word exists on the FUTEX flavor alone, the gate keeps the helper
- * with its callers on that flavor. The flag constant is the testing API's
- * pinned mirror: its equality to the flavor's own is pinned by the
- * STATIC_ASSERT of the FUTEX-gated poke below, which is where the
- * flavor's layouts exist. */
-static inline void tst_lck_poke_owner(mdbx_atomic_uint64_t *word, const uint32_t pid, const bool waiters) {
-  atomic_store64(word, (uint64_t)pid | (waiters ? MDBX_TST_LCK_WAITERS_FLAG : 0), mo_Relaxed);
-}
+/* The hooks of the FUTEX flavor's words are thin forwards (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/734): the flavor
+ * files select the definition at compile time (their existing
+ * `#if MDBX_LOCKING` arms), and no cut is left here - see the entry
+ * points' contract in src/lck.h. */
 
 __cold int mdbx_tst_lck_poke_wrt_owner(const MDBX_env *env, uint32_t pid, const bool waiters) {
-  if (unlikely(!env))
-    return MDBX_EINVAL;
-  STATIC_ASSERT_MSG(MDBX_TST_LCK_WAITERS_FLAG == LCK_FUTEX_WAITERS_FLAG, "lck waiters flag");
-  if (unlikely(!env->lck_mmap.lck))
-    return MDBX_EINVAL;
-  tst_lck_poke_owner(&env->lck_mmap.lck->wrt_lock.owner, pid, waiters);
-  return MDBX_SUCCESS;
+  /* A thin forward, see lck_poke_wrt_owner() in src/lck.h. */
+  return lck_poke_wrt_owner((MDBX_env *)env, pid, waiters);
 }
 
 __cold int mdbx_tst_lck_poke_rdt_owner(const MDBX_env *env, uint32_t pid) {
-  if (unlikely(!env))
-    return MDBX_EINVAL;
-  /* The other locking schemes are refused at compile time by the #else
-   * below: they carry no owner word to plant - their lock objects are the
-   * OS's mutexes, not the 64-bit word. The units plant on the FUTEX flavor
-   * alone and skip on the others (MDBX_TST_FLAVOR_SKIP). */
-  if (unlikely(!env->lck_mmap.lck))
-    return MDBX_EINVAL;
-  /* The reader-table lock word, replaced with the same holder's word the
-   * write-txn mutex gets: the acquisition it drives is the busy-ladders' one
-   * of the same cold path. On the FUTEX flavor the lock object IS the 64-bit
-   * owner word - its size and the owner's offset at zero are pinned by the
-   * STATIC_ASSERTs of src/lck-futex.c - so the word is written through the
-   * object's storage. */
-  tst_lck_poke_owner((mdbx_atomic_uint64_t *)&env->lck_mmap.lck->rdt_lock, pid, false);
-  return MDBX_SUCCESS;
-}
-
-/* The probe that plays the first waiter of another process on the leftover:
- * it arrives between the heal's read of the words and the release of them,
- * raises the waiters flag on the write-lock word by a CAS of the value just
- * read - the way an acquisition does before its first wait - and answers
- * "dead", as the real probe answers while the opener holds no liveness byte
- * of its own yet. */
-__cold static int tst_lck_probe_of_racing_waiter(MDBX_env *env, uint32_t pid) {
-  (void)pid;
-  mdbx_atomic_uint64_t *const word = &env->lck_mmap.lck->wrt_lock.owner;
-  const uint64_t owner = atomic_load64(word, mo_Relaxed);
-  (void)atomic_cas64(word, owner, owner | LCK_FUTEX_WAITERS_FLAG);
-  return MDBX_RESULT_FALSE;
+  /* A thin forward, see lck_poke_rdt_owner() in src/lck.h. */
+  return lck_poke_rdt_owner((MDBX_env *)env, pid);
 }
 
 __cold int mdbx_tst_lck_heal_raced_by_waiter(const MDBX_env *env) {
-  if (unlikely(!env || !env->lck_mmap.lck))
-    return MDBX_EINVAL;
-  STATIC_ASSERT_MSG(MDBX_TST_LCK_WAITERS_FLAG == LCK_FUTEX_WAITERS_FLAG, "lck waiters flag");
-  lck_futex_heal_leftovers((MDBX_env *)env, tst_lck_probe_of_racing_waiter);
-  return MDBX_SUCCESS;
+  /* A thin forward, see lck_heal_raced_by_waiter() in src/lck.h. */
+  return lck_heal_raced_by_waiter((MDBX_env *)env);
 }
-#else
-__cold int mdbx_tst_lck_poke_wrt_owner(const MDBX_env *env, uint32_t pid, const bool waiters) {
-  if (unlikely(!env))
-    return MDBX_EINVAL;
-  (void)pid;
-  (void)waiters;
-  return MDBX_ENOSYS;
-}
-
-__cold int mdbx_tst_lck_poke_rdt_owner(const MDBX_env *env, uint32_t pid) {
-  if (unlikely(!env))
-    return MDBX_EINVAL;
-  (void)pid;
-  return MDBX_ENOSYS;
-}
-
-__cold int mdbx_tst_lck_heal_raced_by_waiter(const MDBX_env *env) { return unlikely(!env) ? MDBX_EINVAL : MDBX_ENOSYS; }
-#endif /* MDBX_LOCKING == MDBX_LOCKING_FUTEX */
 
 __cold int mdbx_tst_env_mapping(const MDBX_env *env, void **base, size_t *limit, size_t *current) {
   if (unlikely(!env))

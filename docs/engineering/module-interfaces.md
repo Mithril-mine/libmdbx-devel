@@ -63,7 +63,7 @@ internals.h ◄── каждый модуль src/*.c
 | `dpl.h` | `txn_dpl_alloc/free/reserve/sort/search/intersect` |
 | `dml.h` | `dml_alloc/sort/search/append/free` (defrag arcs) |
 | `rthc.h` | `rthc_ctor/dtor/register/remove/lock/unlock/thread_dtor`, `workaround_glibc_bug21031` |
-| `lck.h` | `lck_setup/init/destroy/seize/downgrade/upgrade/rdt_lock/unlock/txn_lock/unlock/livepid_set/clear/check`, `lck_init_flavor`, `lck_ipclock_lock_finish/unlock_finish` (inline-воронки исходов), `lck_ipclock_ownerdead_hosed/recover`, `osal_ipclock_lock/unlock/failed` (flavor-интерфейс), `lck_futex_afterfork` (только `MDBX_LOCKING_FUTEX`, в остальных flavor'ах — no-op макрос) |
+| `lck.h` | `lck_setup/init/destroy/seize/downgrade/upgrade/rdt_lock/unlock/txn_lock/unlock/livepid_set/clear/check`, `lck_init_flavor`, `lck_ipclock_lock_finish/unlock_finish` (inline-воронки исходов), `lck_ipclock_ownerdead_hosed/recover`, `osal_ipclock_lock/unlock/failed` (flavor-интерфейс), `lck_futex_afterfork` (только `MDBX_LOCKING_FUTEX`, в остальных flavor'ах — no-op макрос), `lck_poke_wrt_owner/poke_rdt_owner/heal_raced_by_waiter` (dev-only, dist-cutoff: FUTEX-тело в `lck-futex.c`, остальные flavor'ы отвечают MDBX_ENOSYS заглушками в `lck-posix.c`/`lck-windows.c`; служат хукам testing API) |
 | `osal.h` | `osal_*` (память, mmap, файлы, потоки, barrier), `osal_futex_usable/wait/wake_all` (привязка FUTEX-flavor, `osal/posix/osal-futex.c` — macOS 14.4+ `os_sync_wait_on_address`) |
 | `comparators.h` | `cmp_uint32/64`, `cmp_uint`, align2/unaligned варианты |
 | `cogs.h` | `pv2pages`, `pages2pv`, лимиты `BRANCH_NODE_MAX/LEAF_NODE_MAX` |
@@ -78,7 +78,7 @@ internals.h ◄── каждый модуль src/*.c
 | txn.c (commit) | `gc_update`, `txn_refund`, `txn_spill`, `txn_dpl_*`, `meta_update_begin/end`, `dxb_sync_locked`, `mvcc_*`, `audit_ex` | конвейер коммита (см. architecture.md §4.2) |
 | txn-basal.c | `coherency_fetch_head` (loop [#269](https://github.com/Mithril-mine/libmdbx/issues/269)), `dxb_*` | базовая транзакция |
 | env.c | `meta_tap/meta_ptr/meta_sync`, `dxb_*`, `lck_*`, `osal_*` | open/close/sync |
-| lck-futex.c | `osal_ipclock_lock/unlock/failed`, `lck_init_flavor`, `lck_ipclock_stubinit/destroy`, `lck_futex_afterfork` (из `rthc_afterfork`), `lck_futex_heal_leftovers` (из `lck_init_flavor` и testing API; проба живости — параметр) (только `MDBX_LOCKING_FUTEX`) | механика futex-мьютекса: слово = поколение держателя (штамп процесса + pid; ребёнок после fork минтует свой штамп), классификация при захвате, лечение остатков при открытии |
+| lck-futex.c | `osal_ipclock_lock/unlock/failed`, `lck_init_flavor`, `lck_ipclock_stubinit/destroy`, `lck_futex_afterfork` (из `rthc_afterfork`), `lck_futex_heal_leftovers` (file-local static: из `lck_init_flavor` и `lck_heal_raced_by_waiter`; проба живости — параметр), `lck_poke_wrt_owner/poke_rdt_owner/heal_raced_by_waiter` (из testing API; dist-cutoff) (только `MDBX_LOCKING_FUTEX`) | механика futex-мьютекса: слово = поколение держателя (штамп процесса + pid; ребёнок после fork минтует свой штамп), классификация при захвате, лечение остатков при открытии |
 | cursor.c | `page_get_*`, `node_*`, `tree_search`, `page_touch`, `txn_dpl_*`, `page_unspill` | навигация/мутации |
 | page-get.c | `gc_alloc_*`, `pnl_*`, `txn_dpl_*` | аллокация страниц |
 | gc-get.c | `rkl_*`, `pnl_*`, `mvcc_kick_laggards` (obstacle) | переработка free-страниц |

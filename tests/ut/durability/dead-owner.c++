@@ -51,6 +51,13 @@
 /// at its open, while it keeps the DB opened. Red when the word survives that
 /// open.
 ///
+/// `hooks_answer_on_every_flavor`: the testing API's flavor hooks answer
+/// MDBX_SUCCESS on the FUTEX flavor and MDBX_ENOSYS on every other one - the
+/// flavor files select the definition at compile time, the pin lives
+/// here so every POSIX cell proves its own leg; the WIN32FILES leg of the
+/// unit is compile-only, its stubs are executed by no cell
+/// (issue https://github.com/Mithril-mine/libmdbx-devel/issues/734).
+///
 /// `heal_survives_the_waiter_racing_it`: the heal frees the leftover even
 /// when the first waiter of another process raises its flag on it between
 /// the heal's read of the words and their release - the waiter is played by
@@ -659,6 +666,62 @@ TEST(dead_owner, stale_word_of_reused_pid_is_healed_at_open) {
   const char close_command = 1;
   EXPECT_EQ(xwrite(to_child[1], &close_command, 1), 1);
   EXPECT_EQ(waited_exit_code(child), 0) << "the successor must close its environment cleanly";
+}
+
+/* `hooks_answer_on_every_flavor`: the testing API's flavor hooks
+ * (mdbx_tst_lck_poke_wrt_owner()/mdbx_tst_lck_poke_rdt_owner()/
+ * mdbx_tst_lck_heal_raced_by_waiter()) answer MDBX_SUCCESS where the FUTEX
+ * words exist and MDBX_ENOSYS on every other flavor - the entry points of
+ * the engine implement the hooks for every flavor, and the flavor files
+ * select the definition at compile time (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/734).
+ * The contract is pinned here by the build's own constant of the test, not
+ * by a cut: the FUTEX cells prove the plant and the heal, the POSIX cells of the
+ * other flavors prove the refusal. The WIN32FILES leg is compile-only - the
+ * unit registers on POSIX alone, so the Windows cells compile the stubs and
+ * execute none of them.
+ */
+TEST(dead_owner, hooks_answer_on_every_flavor) {
+  const env_files_guard files({kDb});
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
+
+  /* The runtime accessor of the resolved flavor keeps the source free of
+   * cuts: the compiler folds it into the build's constant, and the mirror
+   * value is pinned to the internal one by tests/api.c. */
+  const bool futex = mdbx_tst_config_locking_scheme() == MDBX_TST_LOCKING_FUTEX;
+  const auto own = static_cast<uint32_t>(getpid());
+  if (futex) {
+    /* The words exist here: the plant succeeds, and the heal of the planted
+     * leftovers - a zero stamp names no live holder - answers success too.
+     * A null environment reaches the engine body's check and answers
+     * MDBX_EINVAL on this leg (the Doxygen of tests/api.h states the
+     * by-flavor answer). */
+    EXPECT_EQ(mdbx_tst_lck_poke_wrt_owner(env.handle(), own, false), MDBX_SUCCESS);
+    EXPECT_EQ(mdbx_tst_lck_poke_rdt_owner(env.handle(), own), MDBX_SUCCESS);
+    EXPECT_EQ(mdbx_tst_lck_heal_raced_by_waiter(env.handle()), MDBX_SUCCESS);
+    EXPECT_EQ(mdbx_tst_lck_poke_wrt_owner(nullptr, own, false), MDBX_EINVAL);
+    EXPECT_EQ(mdbx_tst_lck_poke_rdt_owner(nullptr, own), MDBX_EINVAL);
+    EXPECT_EQ(mdbx_tst_lck_heal_raced_by_waiter(nullptr), MDBX_EINVAL);
+  } else {
+    /* No words on this flavor: the hooks refuse, the environment argument
+     * included - the stubs answer MDBX_ENOSYS unconditionally (a null env
+     * does not reach the engine's EINVAL check on this leg), so the same
+     * expectations pin the NULL-env contract of the stubs here. Note the
+     * WIN32FILES leg of this unit is compile-only: the unit registers on
+     * POSIX alone, the Windows cells compile the stubs (three unconditional
+     * returns) and execute none of them. */
+    EXPECT_EQ(mdbx_tst_lck_poke_wrt_owner(env.handle(), own, false), MDBX_ENOSYS);
+    EXPECT_EQ(mdbx_tst_lck_poke_rdt_owner(env.handle(), own), MDBX_ENOSYS);
+    EXPECT_EQ(mdbx_tst_lck_heal_raced_by_waiter(env.handle()), MDBX_ENOSYS);
+    EXPECT_EQ(mdbx_tst_lck_poke_wrt_owner(nullptr, own, false), MDBX_ENOSYS);
+    EXPECT_EQ(mdbx_tst_lck_poke_rdt_owner(nullptr, own), MDBX_ENOSYS);
+    EXPECT_EQ(mdbx_tst_lck_heal_raced_by_waiter(nullptr), MDBX_ENOSYS);
+  }
 }
 
 TEST(dead_owner, heal_survives_the_waiter_racing_it) {

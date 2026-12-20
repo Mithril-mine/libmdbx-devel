@@ -707,7 +707,21 @@ __cold static void lck_futex_heal_word(mdbx_atomic_uint64_t *word, uint64_t obse
   }
 }
 
-__cold void lck_futex_heal_leftovers(MDBX_env *env, lck_futex_liveness_probe probe) {
+/* The liveness probe of the heal: answers whether the process of the pid has
+ * the database open, as lck_livepid_check() does. The heal takes it for an
+ * argument, so that the testing API's entry point (lck_heal_raced_by_waiter()
+ * below) can act between the heal's read of the lock words and their
+ * release. */
+typedef int (*lck_futex_liveness_probe)(MDBX_env *env, uint32_t pid);
+
+/* Heals the leftovers of a crash that name this process' pid: frees the lock
+ * words a dead predecessor left, as lck_init_flavor() does at the open. A
+ * leftover is freed while it still names the pid with another stamp, whatever
+ * a waiter raised on it meanwhile. File-local: its testing-API round after a
+ * failed CAS is forced through lck_heal_raced_by_waiter() below, in no other
+ * way - a waiter must raise its flag on the leftover between the heal's read
+ * and its release. */
+__cold static void lck_futex_heal_leftovers(MDBX_env *env, lck_futex_liveness_probe probe) {
   lck_t *const lck = env->lck_mmap.lck;
   const uint64_t my = lck_futex_generation(env);
   /* Both words are read before anything is probed or written. */
@@ -742,6 +756,66 @@ __cold void lck_futex_heal_leftovers(MDBX_env *env, lck_futex_liveness_probe pro
   if (rdt_leftover)
     lck_futex_heal_word(&lck->rdt_lock.owner, rdt, my, "rlock");
 }
+
+/*> dist-cutoff-begin */
+/* The FUTEX bodies of the testing API's flavor hooks' entry points
+ * (lck_poke_wrt_owner(), lck_poke_rdt_owner() and lck_heal_raced_by_waiter(),
+ * declared in src/lck.h). Dev-only: the only callers are the testing API
+ * hooks, cut from the amalgamated sources. */
+
+/* Plants a holder's liveness word into a lock object: the given pid with the
+ * stamp zero, which no live process carries (the stamp is a non-zero nonce),
+ * with the waiters flag optional - a waiter leaves it on the word when it
+ * stops waiting without a wake, and a takeover must not depend on the flag's
+ * absence. Shared by the write-txn and the reader-table pokes. The mirror of
+ * the flag (MDBX_TST_LCK_WAITERS_FLAG of tests/api.h) is pinned to the
+ * flavor's own by the STATIC_ASSERT of tests/api.c, which names it on every
+ * flavor. */
+static void lck_futex_tst_poke_word(mdbx_atomic_uint64_t *word, const uint32_t pid, const bool waiters) {
+  atomic_store64(word, (uint64_t)pid | (waiters ? LCK_FUTEX_WAITERS_FLAG : 0), mo_Relaxed);
+}
+
+__cold int lck_poke_wrt_owner(MDBX_env *env, uint32_t pid, const bool waiters) {
+  if (unlikely(!env) || unlikely(!env->lck_mmap.lck))
+    return MDBX_EINVAL;
+  lck_futex_tst_poke_word(&env->lck_mmap.lck->wrt_lock.owner, pid, waiters);
+  return MDBX_SUCCESS;
+}
+
+__cold int lck_poke_rdt_owner(MDBX_env *env, uint32_t pid) {
+  if (unlikely(!env) || unlikely(!env->lck_mmap.lck))
+    return MDBX_EINVAL;
+  /* The reader-table lock word, replaced with the same holder's word the
+   * write-txn mutex gets: the acquisition it drives is the busy-ladders' one
+   * of the same cold path. On this flavor the lock object IS the 64-bit owner
+   * word - its size and the owner's offset at zero are pinned by the
+   * STATIC_ASSERTs of this file - so the word is written through the object's
+   * storage. */
+  lck_futex_tst_poke_word((mdbx_atomic_uint64_t *)&env->lck_mmap.lck->rdt_lock, pid, false);
+  return MDBX_SUCCESS;
+}
+
+/* The probe that plays the first waiter of another process on the leftover:
+ * it arrives between the heal's read of the words and the release of them,
+ * raises the waiters flag on the write-lock word by a CAS of the value just
+ * read - the way an acquisition does before its first wait - and answers
+ * "dead", as the real probe answers while the opener holds no liveness byte
+ * of its own yet. */
+__cold static int lck_futex_tst_racing_waiter_probe(MDBX_env *env, uint32_t pid) {
+  (void)pid;
+  mdbx_atomic_uint64_t *const word = &env->lck_mmap.lck->wrt_lock.owner;
+  const uint64_t owner = atomic_load64(word, mo_Relaxed);
+  (void)atomic_cas64(word, owner, owner | LCK_FUTEX_WAITERS_FLAG);
+  return MDBX_RESULT_FALSE;
+}
+
+__cold int lck_heal_raced_by_waiter(MDBX_env *env) {
+  if (unlikely(!env) || unlikely(!env->lck_mmap.lck))
+    return MDBX_EINVAL;
+  lck_futex_heal_leftovers(env, lck_futex_tst_racing_waiter_probe);
+  return MDBX_SUCCESS;
+}
+/*< dist-cutoff-end */
 
 __cold int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_flag) {
   (void)inprocess_neighbor;

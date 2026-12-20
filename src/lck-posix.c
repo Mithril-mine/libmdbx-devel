@@ -1401,6 +1401,30 @@ bailout:
 #error "FIXME"
 #endif /* MDBX_LOCKING > 0 */
 }
+
+/*> dist-cutoff-begin */
+/* The stubs of the testing API's flavor hooks: this flavor carries no 64-bit
+ * lock words, so the entry points refuse - see their contract in src/lck.h
+ * and the FUTEX bodies in src/lck-futex.c. Dev-only: the caller is
+ * tests/api.c, cut from the amalgamated sources. */
+__cold int lck_poke_wrt_owner(MDBX_env *env, uint32_t pid, const bool waiters) {
+  (void)env;
+  (void)pid;
+  (void)waiters;
+  return MDBX_ENOSYS;
+}
+
+__cold int lck_poke_rdt_owner(MDBX_env *env, uint32_t pid) {
+  (void)env;
+  (void)pid;
+  return MDBX_ENOSYS;
+}
+
+__cold int lck_heal_raced_by_waiter(MDBX_env *env) {
+  (void)env;
+  return MDBX_ENOSYS;
+}
+/*< dist-cutoff-end */
 #endif /* MDBX_LOCKING != MDBX_LOCKING_FUTEX */
 
 /* The liveness byte is taken here at DB open, for every opener regardless
