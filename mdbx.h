@@ -5446,6 +5446,12 @@ typedef int (*MDBX_cmp_func)(const MDBX_val *a, const MDBX_val *b) MDBX_CXX17_NO
  * (i.e. one restored after an aborted removal) is refused with
  * \ref MDBX_INCOMPATIBLE.
  *
+ * A failed open call has no effect beyond its returned code: the handles
+ * of the table that are already open in other transactions remain valid
+ * and working, whether the refusal is \ref MDBX_NOTFOUND for a name
+ * absent from the transaction's snapshot, or \ref MDBX_INCOMPATIBLE
+ * for a flags mismatch.
+ *
  * In contrast to LMDB, the MDBX allow this function to be called from multiple
  * concurrent transactions or threads in the same process.
  *
