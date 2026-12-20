@@ -91,7 +91,10 @@
   successful base run (temporary `ci-ok-<run_number>` tags, searched within the
   last 30 days; shas rewritten away by history rewrites are skipped quietly);
   linear-history runs are superseded, force-pushed (history-rewritten) runs
-  cancelled, same-SHA push/PR duplicates deduplicated (PR wins); a follow-up diff
+  cancelled, same-SHA push/PR duplicates deduplicated (PR wins); explicit
+  dispatch runs (`repository_dispatch`/`workflow_dispatch`) are proofs of a
+  chosen ref and take part in neither role
+  ([#979](https://github.com/Mithril-mine/libmdbx-devel/issues/979)); a follow-up diff
   that touches no common prefix preserves the superseded run in flight and spawns
   only the complement
   ([#224](https://github.com/Mithril-mine/libmdbx-devel/issues/224)). Branch names are
