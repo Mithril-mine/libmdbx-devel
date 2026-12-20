@@ -83,6 +83,9 @@
   end-of-data park (the state `E` of `docs/engineering/cursor-mechanics.md`):
   the `cursor_probe` namespace with the MDBX_val/string bridges, a checked
   put, the local-env opener and the park's premises helper.
+- [`tests/support/stats.h++`](support/stats.h++) — the
+  `mdbx_tst::samples` header-only accumulator (count/avg/rms/min/max over
+  `uint64` samples) of the units that print per-scenario cost tables.
 - [`tests/test-timeouts.cmake`](test-timeouts.cmake) — the per-test CTest
   `TIMEOUT` registry (see the "Test timeouts" section below).
 - `tests/ut/tools/cleanup-tool.c++` — the `t_cleanup-tool` binary:

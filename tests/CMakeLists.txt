@@ -1104,6 +1104,31 @@ else()
             set_property(TEST lock-events APPEND PROPERTY
               ENVIRONMENT "MDBX_PROBES=1")
           endif()
+          # The I/O-budget characterization (the issue 1015 methodology, the
+          # budgets of docs/engineering/io-durability.md and its test recipe):
+          # per durability mode, the sync-class syscall counts of the osal
+          # probe sites and the pgop deltas against the reference workload R.
+          # The strict table pins the DEFAULT Linux build (AVOID_MSYNC=0,
+          # jolt=0, PGOP_STAT=1); non-default Linux builds skip or
+          # unregister per the gates (below and in the unit). Linux-only:
+          # the BSD legs carry jolt=1 and move the WRITEMAP counts; the
+          # Apple leg of the doc's tables is stage 2, its report-only rows
+          # stay in the unit's source for a local Apple build.
+          # Option-gated (the coverage-honesty shape):
+          # MDBX_ENABLE_PGOP_STAT=OFF builds carry half of the strict rows
+          # against a dead counter channel (the lck preset writes wops=1
+          # even there), so the PGOP=OFF cells do not register the unit at
+          # all - its coverage is the PGOP=ON cells, which the nightly
+          # option matrix names; the probe channel additionally needs the
+          # bus built in and activated, read at runtime
+          # (mdbx_tst_probes_active(), like lock-events above), skipping
+          # with a reason otherwise (coverage honesty).
+          if(CMAKE_SYSTEM_NAME MATCHES "Linux" AND MDBX_ENABLE_PGOP_STAT)
+            add_ut(io-budget SOURCE ut/durability/io-budget.c++ LABELS "ut;ut.durability")
+            if(MDBX_PROBES)
+              set_property(TEST io-budget APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
+            endif()
+          endif()
         endif()
       endif()
       add_gtest_unit(t_api-surface hex-base64-base58 SUITE hex_base64_base58 LABELS "ut;ut.api")
@@ -1128,6 +1153,38 @@ else()
     add_test(NAME golden-matcher
              COMMAND python3 ${UT_TOOLS_RUNNER} --selftest)
     set_tests_properties(golden-matcher PROPERTIES LABELS "ut;ut.tools" TIMEOUT 30)
+    # The level-1 external observer of the io-budget unit (the strace totals
+    # tier of the io-durability.md counting tools): runs the
+    # io-budget unit's binary under strace -c and compares the process-total
+    # sync-class syscall counts against the driver's own table (the
+    # reconciled engine budget). Gated on strace's presence; the traced run
+    # disables the unit's cost/perf scenes (strace distorts timing) through
+    # the driver.
+    find_program(STRACE_EXECUTABLE strace)
+    if(NOT WIN32 AND MDBX_BUILD_CXX AND STRACE_EXECUTABLE AND TARGET t_io-budget)
+      # the traced unit gets its own working directory: a parallel ctest
+      # runs the plain io-budget next to it, and the two copies must not
+      # share the database files of one directory (the env_files_guard
+      # removes the files per exit path, but the scenarios run
+      # concurrently, not one after another)
+      file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/io-budget-strace-scratch")
+      add_test(NAME io-budget-strace
+               COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/ut/tools/io_budget_strace.py"
+                       $<TARGET_FILE:t_io-budget>)
+      # SKIP_RETURN_CODE 77: portable to the project's CMake minimum (the
+      # SKIP_REGULAR_EXPRESSION shape needs CMake >= 3.16); the driver's
+      # skip() exits 77, real failures exit 1
+      set_tests_properties(io-budget-strace PROPERTIES LABELS "ut;ut.durability" TIMEOUT 120
+                                                       WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/io-budget-strace-scratch"
+                                                       SKIP_RETURN_CODE 77)
+      set_property(TEST io-budget-strace APPEND PROPERTY ENVIRONMENT "MDBX_TST_UNIT_NAME=io-budget-strace")
+      if(MDBX_PROBES)
+        # the traced unit must verify its probe-class rows under strace too:
+        # without the activation the summaries print "(probes-skip)" and the
+        # driver fails on the coverage-honesty violation
+        set_property(TEST io-budget-strace APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
+      endif()
+    endif()
     # The SIGINT-exit-code contract of mdbx_chk (the chk-interrupt-exit-code
     # suite test, see the URL in tests/ut/tools/chk-exit.c++): a SIGINT
     # delivered while mdbx_env_chk() traverses must exit 5 (EXIT_INTERRUPTED),

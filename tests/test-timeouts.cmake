@@ -163,6 +163,7 @@ set(MDBX_TEST_TIMEOUTS
   "get-ex=30"
   "global-init=30"
   "hex-base64-base58=30"
+  "io-budget=60"
   "json-int-zero-gh0087=30"
   "key-comparators=30"
   "key-from=30"
