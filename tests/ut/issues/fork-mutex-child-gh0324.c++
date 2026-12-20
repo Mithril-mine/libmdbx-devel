@@ -13,6 +13,7 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
+#include "../../support/env-guard.h++"
 #include "../../support/exit-code.h++"
 #include "mdbx.h"
 #include <gtest/gtest.h>
@@ -75,7 +76,9 @@ int open_close(const char *path, volatile int *where) {
   return rc;
 }
 
-/* Stops the churn thread and deletes the files on every exit path. */
+/* Stops the churn thread on every exit path. The database files are the
+ * env_files_guard's job: the guard is declared before this owner, so the
+ * thread is joined before the files are deleted. */
 struct churn_guard {
   std::atomic<bool> stop{false};
   std::atomic<int> rc{MDBX_SUCCESS};
@@ -83,7 +86,6 @@ struct churn_guard {
   volatile int *where = nullptr;
 
   churn_guard() {
-    mdbx_env_delete(kParentDb, MDBX_ENV_JUST_DELETE);
     void *const shared = mmap(nullptr, sizeof(int), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     where = (shared == MAP_FAILED) ? nullptr : static_cast<volatile int *>(shared);
     thread = std::thread([this] {
@@ -108,7 +110,6 @@ struct churn_guard {
     finish();
     if (where)
       munmap(const_cast<int *>(where), sizeof(int));
-    mdbx_env_delete(kParentDb, MDBX_ENV_JUST_DELETE);
   }
 };
 
@@ -127,6 +128,7 @@ bool child_exits(pid_t pid, int &status) {
 } // namespace
 
 TEST(fork_mutex_child_gh0324, fork_while_another_thread_opens_and_closes) {
+  const env_files_guard guard({kParentDb});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
@@ -204,13 +206,6 @@ namespace {
 
 const char *const kJoinDb = "issue324-join.mdbx";
 const char *const kJoinNewDb = "issue324-join-new.mdbx";
-
-/* Deletes a database before the test and on every exit path. */
-struct files_guard {
-  const char *const path;
-  explicit files_guard(const char *path) : path(path) { mdbx_env_delete(path, MDBX_ENV_JUST_DELETE); }
-  ~files_guard() { mdbx_env_delete(path, MDBX_ENV_JUST_DELETE); }
-};
 
 /* State of the scenario in the child process, shared with the logger and the atfork handler. */
 std::atomic<bool> logger_armed{false}, fork_now{false}, fork_started{false}, reader_may_exit{false};
@@ -314,10 +309,10 @@ int join_scenario() {
  * debug_lock) joins a thread that used libmdbx, whose exit needs rthc_mutex, while a third thread forks. Run in a
  * child process, which counts as deadlocked after 15 seconds. */
 TEST(fork_mutex_child_gh0324, fork_while_a_logger_joins_a_thread) {
+  const env_files_guard guard({kJoinDb, kJoinNewDb});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
-  files_guard files(kJoinDb), new_files(kJoinNewDb);
   fflush(nullptr);
   const pid_t pid = fork();
   ASSERT_GE(pid, 0) << "fork() failed";

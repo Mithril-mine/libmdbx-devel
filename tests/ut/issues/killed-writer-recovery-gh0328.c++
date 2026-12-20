@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/check.h++"
+#include "../../support/env-guard.h++"
 #include "../../support/exit-code.h++"
 #include "../../support/fd-guard.h++"
 #include "../test-env.h++"
@@ -70,12 +71,6 @@ bool posix1988_by_design() {
   return uname(&name) == 0 && (strcmp(name.sysname, "SunOS") == 0 || strcmp(name.sysname, "Haiku") == 0);
 }
 
-/* Deletes the database files before the test and on every exit path. */
-struct db_guard {
-  db_guard() { mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE); }
-  ~db_guard() { mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE); }
-};
-
 int open_env(mdbx::env_managed &env) {
   const auto open = [&] {
     /* MDBX_ACCEDE lets the library pick MDBX_WRITEMAP where it requires it (OpenBSD) */
@@ -104,6 +99,7 @@ int open_env(mdbx::env_managed &env) {
 } // namespace
 
 TEST(killed_writer_recovery_gh0328, killed_writer_does_not_block_other_processes) {
+  const env_files_guard guard({kDb});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
@@ -117,7 +113,6 @@ TEST(killed_writer_recovery_gh0328, killed_writer_does_not_block_other_processes
     GTEST_SKIP() << "LOCKING=" << locking << " cannot recover a dead lock owner by design";
   }
 
-  db_guard files;
   mdbx::env_managed env; /* closed before the files are deleted */
   /* The lock holder in a forked child: it reports over the pipe when the
    * write lock is taken, and dies by our SIGKILL for the recovery part. The

@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/check.h++"
+#include "../../support/env-guard.h++"
 #include "../test-env.h++"
 
 #include <atomic>
@@ -48,20 +49,6 @@ const char *const kCopy = "issue337-copy.mdbx";
 constexpr int kRecords = 500;
 constexpr size_t kValueLen = 2000;
 constexpr intptr_t kSize = intptr_t(4) << 20;
-
-/* Deletes both databases before the test and on every exit path. */
-struct files_guard {
-  files_guard() { remove_all(); }
-  ~files_guard() {
-    char reply[256];
-    mdbx_probe_ctl("fault copy_parked_stall_ms none", reply, sizeof reply);
-    remove_all();
-  }
-  static void remove_all() {
-    mdbx_env_delete(kSrc, MDBX_ENV_JUST_DELETE);
-    mdbx_env_delete(kCopy, MDBX_ENV_JUST_DELETE);
-  }
-};
 
 /* Rewrites every record in each transaction; returns the first error other than MDBX_MAP_FULL. */
 int rewrite_all(MDBX_env *env, MDBX_dbi dbi, unsigned round) {
@@ -143,6 +130,7 @@ std::string check_copy(const char *path) {
 } // namespace
 
 TEST(copy_renew_ousted_gh0337, renew_txn_restarts_an_ousted_parked_copy) {
+  const env_files_guard guard({kSrc, kCopy});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
@@ -155,7 +143,6 @@ TEST(copy_renew_ousted_gh0337, renew_txn_restarts_an_ousted_parked_copy) {
   const auto elapsed_ms = [started_at] {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started_at).count();
   };
-  files_guard files;
   mdbx::env_managed src(kSrc,
                         mdbx::env_managed::create_parameters()
                             .set_geometry(mdbx::geometry(kSize, kSize, kSize, -1, -1, 4096))

@@ -16,6 +16,7 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
 #include "../test-env.h++"
 
 #if !defined(_WIN32)
@@ -109,13 +110,13 @@ DWORD WINAPI reader(LPVOID arg) {
 } // namespace
 
 TEST(remap_suspend_failure_gh0333, failed_suspension_resumes_each_thread_once) {
+  const env_files_guard guard({kDb});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
   char reply[256];
   if (mdbx_probe_ctl("sync", reply, sizeof reply) != 0)
     GTEST_SKIP() << "the probe bus is not active: " << reply;
-  mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE);
 
   char exe[MAX_PATH];
   const DWORD n = GetModuleFileNameA(nullptr, exe, MAX_PATH);
@@ -141,7 +142,6 @@ TEST(remap_suspend_failure_gh0333, failed_suspension_resumes_each_thread_once) {
   GetExitCodeProcess(pi.hProcess, &code);
   CloseHandle(pi.hThread);
   CloseHandle(pi.hProcess);
-  mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE);
 
   if (hung)
     ADD_FAILURE() << "the child did not finish within " << kChildTimeoutMs / 1000 << " s";

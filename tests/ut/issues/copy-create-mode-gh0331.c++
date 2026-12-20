@@ -16,6 +16,7 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
 #include "../test-env.h++"
 
 #include <sys/stat.h>
@@ -36,19 +37,14 @@ const char *const kSrc = "issue331-src.mdbx";
 const char *const kCopy = "issue331-copy.mdbx";
 const char *const kCopyCompact = "issue331-copy-compact.mdbx";
 
-/* Deletes the databases and restores the umask before the test and on every exit path. */
-struct files_guard {
-  const mode_t old_umask = umask(022);
-  files_guard() { remove_all(); }
-  ~files_guard() {
-    remove_all();
-    umask(old_umask);
-  }
-  static void remove_all() {
-    mdbx_env_delete(kSrc, MDBX_ENV_JUST_DELETE);
-    mdbx_env_delete(kCopy, MDBX_ENV_JUST_DELETE);
-    mdbx_env_delete(kCopyCompact, MDBX_ENV_JUST_DELETE);
-  }
+/* Restores the process umask on every exit path: the mode expectations below
+ * are made under 022, and a failed ASSERT_* must not leak the changed umask
+ * into the next unit of the merged binary (tests/AGENTS.md, "Merged clusters
+ * run each unit in its own process"). The database files themselves are the
+ * env_files_guard's job. */
+struct umask_scope {
+  const mode_t saved = umask(022);
+  ~umask_scope() { umask(saved); }
 };
 
 unsigned mode_of(const char *path) {
@@ -59,7 +55,8 @@ unsigned mode_of(const char *path) {
 /* Creates the source with `source_mode` (then changes it to `chmod_to`, if given), copies it both ways and checks
  * the modes of the copies. */
 void check_copy_modes(unsigned source_mode, unsigned expected, unsigned chmod_to = 0) {
-  files_guard files;
+  const umask_scope umask_022;
+  const env_files_guard guard({kSrc, kCopy, kCopyCompact});
   mdbx::env_managed src(kSrc, mdbx::env_managed::create_parameters().set_file_mode_bits(source_mode),
                         mdbx::operate_parameters().write_file_io(), false);
   ASSERT_EQ(mode_of(kSrc), source_mode & ~022u);

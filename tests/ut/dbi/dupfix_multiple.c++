@@ -87,26 +87,29 @@ static intptr_t stress_upper_size() {
 namespace {
 class dupfix_multiple : public ::testing::TestWithParam<intptr_t> {
 protected:
-  std::string dbname;
+  /* The database file's name, from the page-size parameter. */
+  static std::string make_dbname() {
+    std::string name = "test-dupfix-multiple";
+    if (GetParam())
+      name += "-ps" + std::to_string(GetParam());
+    return name;
+  }
+
+  const std::string dbname = make_dbname();
+  /* Declared before the env member, so the env is closed before the files are
+   * deleted on every exit path (tests/AGENTS.md, `@anchor:tests-agents-md-hygiene`):
+   * the constructor also clears the leftovers of an earlier crashed run, which
+   * the former SetUp-side remove() covered only for the runs that reached it. */
+  const env_files_guard guard{dbname.c_str()};
   mdbx::env_managed env;
 
   void SetUp() override {
     seed_prng();
-    dbname = "test-dupfix-multiple";
-    if (GetParam())
-      dbname += "-ps" + std::to_string(GetParam());
-    mdbx::env_managed::remove(mdbx::path(dbname));
     mdbx::env_managed::create_parameters createParameters;
     createParameters.geometry.make_dynamic(16 * mdbx::env::geometry::MiB, stress_upper_size());
     if (GetParam())
       createParameters.geometry.set_pagesize(GetParam());
     env = mdbx::env_managed(dbname, createParameters, mdbx::env::operate_parameters(4));
-  }
-
-  void TearDown() override {
-    env.close();
-    const int rc = mdbx_env_delete(dbname.c_str(), MDBX_ENV_JUST_DELETE);
-    EXPECT_TRUE(rc == MDBX_SUCCESS || rc == MDBX_RESULT_TRUE);
   }
 
   /// Conservative estimate of dupfix items per sub-page, used to size datasets

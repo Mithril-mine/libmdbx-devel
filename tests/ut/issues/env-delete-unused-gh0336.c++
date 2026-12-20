@@ -16,6 +16,7 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
 #include "../test-env.h++"
 
 #include <cstdio>
@@ -44,16 +45,6 @@ const char *const kDb = "issue336.mdbx";
 const std::string kLck = std::string(kDb) + MDBX_LOCK_SUFFIX;
 const char *const kDir = "issue336-dir";
 const char *const kHolderVar = "MDBX_ISSUE336_HOLDER";
-
-/* Deletes the databases before the test and on every exit path. */
-struct files_guard {
-  files_guard() { remove_all(); }
-  ~files_guard() { remove_all(); }
-  static void remove_all() {
-    mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE);
-    mdbx_env_delete(kDir, MDBX_ENV_JUST_DELETE);
-  }
-};
 
 bool exists(const char *path) { return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES; }
 
@@ -140,10 +131,10 @@ struct holder {
 } // namespace
 
 TEST(env_delete_unused_gh0336, delete_modes_for_unused_databases) {
+  const env_files_guard guard({kDb, kDir});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
-  files_guard files;
 
   /* 1, 2: nobody uses the database */
   for (const MDBX_env_delete_mode_t mode : {MDBX_ENV_ENSURE_UNUSED, MDBX_ENV_WAIT_FOR_UNUSED}) {
