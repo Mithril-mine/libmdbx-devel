@@ -28,10 +28,20 @@ int osal_msync(const osal_mmap_t *map, size_t length, enum osal_syncmode_bits mo
   // if (mode_bits <= MDBX_SYNC_KICK)
   //   return MDBX_SUCCESS;
 #endif /* Linux */
+  /* testing: the mapped-transport legs of the syscall budget, see
+   * docs/engineering/io-durability.md (@anchor:io-budget-posix-writemap);
+   * the size leg's fsync() is otherwise invisible to any sync-class counter */
+  if (mode_bits & MDBX_SYNC_DATA)
+    MPROBE_COLLECT(osal_msync_ms_sync, mode_bits);
+  else
+    MPROBE_COLLECT(osal_msync_ms_async, mode_bits);
   if (msync(map->base, length, (mode_bits & MDBX_SYNC_DATA) ? MS_SYNC : MS_ASYNC))
     return errno;
-  if ((mode_bits & MDBX_SYNC_SIZE) && fsync(map->fd))
-    return errno;
+  if (mode_bits & MDBX_SYNC_SIZE) {
+    MPROBE_COLLECT(osal_msync_size_fsync, mode_bits);
+    if (fsync(map->fd))
+      return errno;
+  }
   return MDBX_SUCCESS;
 }
 
