@@ -50,6 +50,27 @@ test_raising_selector_gate_is_an_error_entry,
 test_none_answering_selector_gate_is_an_error_entry.
 The `install` registry-field shape (check_structure) is pinned separately
 by test_install_field_shape_is_enforced at the bottom of this file.
+And the checking-first policy pins (check_structure): every test-running
+cell carries an explicit -DMDBX_CHECKING>0, and the designated Release
+exceptions carry the `checking_exception` field instead — the field is the
+one source of truth and a field that lies is an error
+(https://github.com/Mithril-mine/libmdbx-devel/issues/752):
+test_unchecked_test_cell_names_the_cure,
+test_explicit_zero_without_the_field_is_flagged,
+test_checking_exception_field_passes,
+test_explicit_checking_option_passes,
+test_field_with_the_option_is_flagged,
+test_field_on_a_build_only_cell_is_flagged,
+test_emulator_cell_is_test_running,
+test_duplicated_checking_spelling_is_last_wins,
+test_build_only_with_emulator_is_flagged,
+test_empty_exception_field_is_flagged,
+test_false_exception_field_is_flagged,
+test_exception_field_on_a_debug_cell_is_flagged,
+test_exception_field_with_the_debug_on_is_flagged,
+test_boolean_checking_spellings_are_invalid,
+test_cmake_valid_checking_values_are_not_invalid,
+test_real_registry_satisfies_the_checking_policy.
 """
 
 import importlib.util
@@ -485,8 +506,8 @@ def test_install_field_shape_is_enforced():
     passes and the cells without the field are unconstrained."""
     def cell_with(install):
         cell = {"id": "cell-x", "runs-on": "windows-latest",
-                "cmake": ["-DCMAKE_BUILD_TYPE=Debug"], "ctest": None,
-                "note": "t"}
+                "cmake": ["-DCMAKE_BUILD_TYPE=Debug", "-DMDBX_CHECKING=2"],
+                "ctest": None, "note": "t"}
         if install is not None:
             cell["install"] = install
         return cell
@@ -506,3 +527,239 @@ def test_install_field_shape_is_enforced():
     errors = []
     vc.check_structure({"cells": [cell_with(None)], "profiles": {}}, errors)
     assert errors == []
+
+
+# --- the checking-first policy (check_structure): every test-running cell
+# (= not build_only; run-cell.py runs ctest or the emulator smoke on it)
+# carries an explicit -DMDBX_CHECKING>0, and the designated Release
+# exceptions carry the reason in the `checking_exception` field instead —
+# the field is the one source of truth, so a field that lies (next to the
+# option it contradicts, or on a build_only cell the policy does not reach)
+# is an error.
+
+def checking_cell(checking=None, exception=None, build_only=False):
+    """A Release test-running cell with the given -DMDBX_CHECKING spelling
+    and the given `checking_exception` field."""
+    cell = {"id": "linux-gcc-x64-release", "runs-on": "ubuntu-latest",
+            "cmake": ["-DCMAKE_BUILD_TYPE=Release"], "ctest": None,
+            "note": "t"}
+    if checking is not None:
+        cell["cmake"].append(checking)
+    if exception is not None:
+        cell["checking_exception"] = exception
+    if build_only:
+        cell["build_only"] = True
+    return cell
+
+
+def test_unchecked_test_cell_names_the_cure():
+    """A test-running cell with no explicit MDBX_CHECKING and no field: one
+    error naming the cell id and the cure (the option or the field)."""
+    errors = []
+    vc.check_structure({"cells": [checking_cell()], "profiles": {}}, errors)
+    assert len(errors) == 1
+    assert "linux-gcc-x64-release" in errors[0]
+    assert "checking_exception" in errors[0]
+
+
+def test_explicit_zero_without_the_field_is_flagged():
+    """An explicit -DMDBX_CHECKING=0 without the field is the same breach as
+    no spelling at all: the policy wants the option >0 or the designated
+    exception."""
+    errors = []
+    vc.check_structure({"cells": [checking_cell(checking="-DMDBX_CHECKING=0")],
+                        "profiles": {}}, errors)
+    assert len(errors) == 1
+    assert "linux-gcc-x64-release" in errors[0]
+
+
+def test_checking_exception_field_passes():
+    """The designated exception: Release, explicit CHECKING=0, the field
+    with the reason — green."""
+    errors = []
+    vc.check_structure({"cells": [checking_cell(
+        checking="-DMDBX_CHECKING=0",
+        exception="the designated Release exception: debug fully off")],
+        "profiles": {}}, errors)
+    assert errors == []
+
+
+def test_explicit_checking_option_passes():
+    """The policy's normal leg: an explicit -DMDBX_CHECKING>0, no field."""
+    errors = []
+    vc.check_structure({"cells": [checking_cell(checking="-DMDBX_CHECKING=2")],
+                        "profiles": {}}, errors)
+    assert errors == []
+
+
+def test_field_with_the_option_is_flagged():
+    """The field next to an explicit -DMDBX_CHECKING>0 contradicts the
+    option: one of the two must go."""
+    errors = []
+    vc.check_structure({"cells": [checking_cell(
+        checking="-DMDBX_CHECKING=2", exception="a stale reason")],
+        "profiles": {}}, errors)
+    assert len(errors) == 1
+    assert "contradicts" in errors[0]
+
+
+def test_field_on_a_build_only_cell_is_flagged():
+    """The field on a build_only cell lies — build-only cells run no tests,
+    the policy does not reach them, so the field names a constraint that
+    does not exist."""
+    errors = []
+    vc.check_structure({"cells": [checking_cell(build_only=True,
+                                                exception="no tests run")],
+                        "profiles": {}}, errors)
+    assert len(errors) == 1
+    assert "build_only" in errors[0]
+
+
+def test_emulator_cell_is_test_running():
+    """The emulator cells run their smoke via the `emulator` field (no
+    build_only, no ctest), so the policy reaches them: without the option or
+    the field the cell is flagged, with the option (the android emulator
+    pilot as committed) it is green."""
+    cell = checking_cell()
+    cell["emulator"] = {"api-level": 30, "arch": "x86_64"}
+    errors = []
+    vc.check_structure({"cells": [cell], "profiles": {}}, errors)
+    assert len(errors) == 1
+    assert "linux-gcc-x64-release" in errors[0]
+
+    cell["cmake"].append("-DMDBX_CHECKING=1")
+    errors = []
+    vc.check_structure({"cells": [cell], "profiles": {}}, errors)
+    assert errors == []
+
+
+def test_duplicated_checking_spelling_is_last_wins():
+    """A repeated -DMDBX_CHECKING spelling takes its last value, like the
+    cmake command line and the census parser: 2 then 0 builds unchecked and
+    is flagged, 0 then 2 builds checked and passes."""
+    cell = checking_cell()
+    cell["cmake"] += ["-DMDBX_CHECKING=2", "-DMDBX_CHECKING=0"]
+    errors = []
+    vc.check_structure({"cells": [cell], "profiles": {}}, errors)
+    assert len(errors) == 1
+    assert "linux-gcc-x64-release" in errors[0]
+
+    cell["cmake"] = ["-DCMAKE_BUILD_TYPE=Release",
+                     "-DMDBX_CHECKING=0", "-DMDBX_CHECKING=2"]
+    errors = []
+    vc.check_structure({"cells": [cell], "profiles": {}}, errors)
+    assert errors == []
+
+
+def test_build_only_with_emulator_is_flagged():
+    """build_only with the emulator field: run-cell.py runs the emulator
+    smoke before the build_only check, so the cell runs tests — the shape
+    is a structural error, symmetric to build_only with non-null ctest."""
+    cell = checking_cell()
+    cell["build_only"] = True
+    cell["emulator"] = {"api-level": 30, "arch": "x86_64"}
+    errors = []
+    vc.check_structure({"cells": [cell], "profiles": {}}, errors)
+    assert len(errors) == 1
+    assert "build_only with the emulator field" in errors[0]
+
+
+def test_real_registry_satisfies_the_checking_policy():
+    """The repository as committed: every test-running cell carries the
+    explicit option or the field, and every field names a real exception."""
+    cfg = json.loads(vc.REGISTRY.read_text(encoding="utf-8"))
+    errors = []
+    vc.check_structure(cfg, errors)
+    assert errors == []
+
+
+# --- the round-2 pins of the two rules the first review left loose: the
+# shape of an exception cell (a non-empty reason on the Release build with
+# the debug off) and a spelled -DMDBX_CHECKING being a value CMake accepts.
+
+def test_empty_exception_field_is_flagged():
+    """An empty or whitespace-only `checking_exception`: the field must be
+    a non-empty string with the reason."""
+    for field in ("", "   "):
+        errors = []
+        vc.check_structure({"cells": [checking_cell(
+            checking="-DMDBX_CHECKING=0", exception=field)],
+            "profiles": {}}, errors)
+        assert len(errors) == 1
+        assert "non-empty string" in errors[0]
+
+
+def test_false_exception_field_is_flagged():
+    """A non-string `checking_exception` (false): the same shape error,
+    naming the value."""
+    errors = []
+    vc.check_structure({"cells": [checking_cell(
+        checking="-DMDBX_CHECKING=0", exception=False)],
+        "profiles": {}}, errors)
+    assert len(errors) == 1
+    assert "non-empty string" in errors[0]
+    assert "False" in errors[0]
+
+
+def test_exception_field_on_a_debug_cell_is_flagged():
+    """The field names a Release exception: a cell of any other build type
+    carrying it is an error naming the build type the cell actually gets
+    (Debug, and RelWithDebInfo — the checked tier's own type)."""
+    for build_type in ("Debug", "RelWithDebInfo"):
+        cell = checking_cell(checking="-DMDBX_CHECKING=0",
+                             exception="a reason")
+        cell["cmake"][0] = f"-DCMAKE_BUILD_TYPE={build_type}"
+        errors = []
+        vc.check_structure({"cells": [cell], "profiles": {}}, errors)
+        assert len(errors) == 1, build_type
+        assert f"the cell builds '{build_type}'" in errors[0], build_type
+
+
+def test_exception_field_with_the_debug_on_is_flagged():
+    """The field names the debug fully off: an explicit -DMDBX_DEBUG above
+    0 on the exception cell is an error - the integer 1 and the ON
+    spelling (which CMakeLists.txt resolves to 2) alike."""
+    for arg, spelled in (("-DMDBX_DEBUG=1", "-DMDBX_DEBUG=1"),
+                         ("-DMDBX_DEBUG=ON", "-DMDBX_DEBUG=2")):
+        cell = checking_cell(checking="-DMDBX_CHECKING=0",
+                             exception="a reason")
+        cell["cmake"].append(arg)
+        errors = []
+        vc.check_structure({"cells": [cell], "profiles": {}}, errors)
+        assert len(errors) == 1, arg
+        assert spelled in errors[0], arg
+
+
+def test_boolean_checking_spellings_are_invalid():
+    """=TRUE, =YES and a quoted "2" are values CMake rejects (the configure
+    FATAL_ERRORs): one invalid-value error per cell, no policy error."""
+    for arg in ("-DMDBX_CHECKING=TRUE", "-DMDBX_CHECKING=YES",
+                '-DMDBX_CHECKING="2"'):
+        errors = []
+        vc.check_structure({"cells": [checking_cell(checking=arg)],
+                            "profiles": {}}, errors)
+        assert len(errors) == 1, arg
+        assert "a value CMake rejects" in errors[0], arg
+        assert arg.split("=", 1)[1] in errors[0], arg
+        assert "checking_exception" not in errors[0], arg
+
+
+def test_cmake_valid_checking_values_are_not_invalid():
+    """The values CMake accepts spell as the policy reads them: ON and the
+    :BOOL=ON form and 2 are checked (green), while OFF, 0 and -1 are valid
+    but unchecked - only the policy error, never an invalid-value one."""
+    for arg in ("-DMDBX_CHECKING=ON", "-DMDBX_CHECKING:BOOL=ON",
+                "-DMDBX_CHECKING=1", "-DMDBX_CHECKING=2",
+                "-DMDBX_CHECKING=3"):
+        errors = []
+        vc.check_structure({"cells": [checking_cell(checking=arg)],
+                            "profiles": {}}, errors)
+        assert errors == [], arg
+    for arg in ("-DMDBX_CHECKING=OFF", "-DMDBX_CHECKING=0",
+                "-DMDBX_CHECKING=-1"):
+        errors = []
+        vc.check_structure({"cells": [checking_cell(checking=arg)],
+                            "profiles": {}}, errors)
+        assert len(errors) == 1, arg
+        assert "checking_exception" in errors[0], arg
+        assert "CMake rejects" not in errors[0], arg

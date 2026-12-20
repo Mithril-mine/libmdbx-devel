@@ -132,8 +132,10 @@ jobs:
   # problems (e.g. the POSIX errno/E*-macros poison that once leaked into
   # the flattened mdbx.c++/mdbx-internals.h and broke the public header and
   # the STL there). It is also the designated Windows check with the debug
-  # fully off (Release, no explicit options): the registry cells run their
-  # tests with MDBX_CHECKING > 0, only this job builds CHECKING=0.
+  # fully off (Release, no explicit options): the registry's test-running
+  # cells carry an explicit MDBX_CHECKING > 0 or the `checking_exception`
+  # field (tests/ci/config.json, enforced by validate-config), and only
+  # this job builds CHECKING=0 with no options at all.
   amalgamated:
     needs: [resolve, dist]
     runs-on: windows-latest

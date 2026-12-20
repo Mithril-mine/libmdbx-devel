@@ -15,7 +15,15 @@
 #   * the change-selection default base is one constant per language: the
 #     selector defaults --base to its DEFAULT_BASE and the orchestrator
 #     falls back to the same constant (pinned by import), and the shell and
-#     workflow spellings equal it (pinned by text where no import exists).
+#     workflow spellings equal it (pinned by text where no import exists);
+#   * the checking-first policy: every test-running cell carries an explicit
+#     -DMDBX_CHECKING>0, and the designated Release exceptions carry the
+#     `checking_exception` field instead — the field is the one source of
+#     truth: it must be a non-empty reason on the Release cell with the
+#     debug off it names, and a field that lies (next to the option, on a
+#     build_only cell that runs no tests, or on a cell of another build
+#     type or with the debug on) is an error; a spelled -DMDBX_CHECKING
+#     must be a value CMake accepts (OFF, ON, an integer -1..3).
 #
 # Exit codes: 0 = ok, 1 = validation errors/gaps, 2 = usage error.
 
@@ -91,6 +99,58 @@ def find_cell(cells, cid):
     return None
 
 
+def _last_option(cell, name):
+    """The last -D<name> value spelled in the cell's cmake args, or None
+    when the option is not spelled. Last-wins like the cmake command line
+    and the census parser: a repeated spelling takes its last value."""
+    value = None
+    for arg in cell.get("cmake") or []:
+        m = re.match(rf"-D{name}(?::\w+)?=(.*)", arg)
+        if m:
+            value = m.group(1)
+    return value
+
+
+def _build_type(cell):
+    """The build type the cell gets: the spelled -DCMAKE_BUILD_TYPE, else
+    'Release' — the CMakeLists.txt default ('Set default build type to
+    Release')."""
+    return _last_option(cell, "CMAKE_BUILD_TYPE") or "Release"
+
+
+def _checking_state(cell):
+    """'checked' / 'unchecked' / 'invalid' for the cell's -DMDBX_CHECKING,
+    classified exactly the way CMakeLists.txt resolves and validates it:
+    'OFF' resolves to 0, 'ON' to 2, otherwise the value must match
+    ^(-1|0|1|2|3)$ and anything else FATAL_ERRORs the configure. None when
+    the option is not spelled (the build type's implicit default)."""
+    v = _last_option(cell, "MDBX_CHECKING")
+    if v is None:
+        return None
+    if v == "ON":
+        return "checked"
+    if v == "OFF":
+        return "unchecked"
+    if re.fullmatch(r"-1|0|1|2|3", v):
+        return "unchecked" if v in ("0", "-1") else "checked"
+    return "invalid"
+
+
+def _explicit_debug_above_zero(cell):
+    """The spelled -DMDBX_DEBUG when it resolves above 0 — 'ON' resolves to
+    2 by CMakeLists.txt and an integer 1..3 stays, while 'OFF' resolves to
+    0 — else None. The option's absence is the build type's default (1 on
+    a Debug build, 0 elsewhere)."""
+    v = _last_option(cell, "MDBX_DEBUG")
+    if v is None or v == "OFF":
+        return None
+    if v == "ON":
+        return "2"
+    if re.fullmatch(r"1|2|3", v):
+        return v
+    return None
+
+
 def gated_cells(cfg, errors):
     """The cells of the change-addressed gate: change_addressed_cells() of
     tests/ci/select-cells.py, the one implementation of the union the
@@ -141,6 +201,11 @@ def check_structure(cfg, errors):
                           f"'{c.get('runs-on')}'")
         if c.get("build_only") and c.get("ctest"):
             errors.append(f"cell {c['id']}: build_only with non-null ctest")
+        if c.get("build_only") and c.get("emulator"):
+            errors.append(f"cell {c['id']}: build_only with the emulator "
+                          f"field - run-cell.py runs the emulator smoke "
+                          f"before the build_only check, the cell runs "
+                          f"tests")
         install = c.get("install")
         if install is not None and (
             not isinstance(install, list)
@@ -159,6 +224,50 @@ def check_structure(cfg, errors):
             if env_key.startswith("MDBX_"):
                 errors.append(f"cell {c['id']}: env '{env_key}' — MDBX_* build "
                               f"options must be explicit cmake[] args")
+        # The checking-first policy (testing-infra-v3.md, "Registry"): a
+        # test-running cell (= not build_only; run-cell.py runs ctest or the
+        # emulator smoke on it) carries an explicit -DMDBX_CHECKING>0, and
+        # the designated Release exceptions carry the reason in the
+        # `checking_exception` field instead. The field is the one source of
+        # truth, so a field that lies is an error either way: next to the
+        # option it contradicts, on a cell the policy does not reach, or on
+        # a cell that is not the Release build with the debug fully off the
+        # policy names.
+        checking = _checking_state(c)
+        if checking == "invalid":
+            errors.append(f"cell {c['id']}: '-DMDBX_CHECKING="
+                          f"{_last_option(c, 'MDBX_CHECKING')}' is a value "
+                          f"CMake rejects (OFF, ON, or an integer -1..3) - "
+                          f"the configure fails")
+        exception = c.get("checking_exception")
+        if c.get("build_only"):
+            if exception is not None:
+                errors.append(f"cell {c['id']}: 'checking_exception' on a "
+                              f"build_only cell - it runs no tests")
+        elif exception is not None:
+            if not isinstance(exception, str) or not exception.strip():
+                errors.append(f"cell {c['id']}: 'checking_exception' must be "
+                              f"a non-empty string with the reason, got "
+                              f"{exception!r}")
+            build_type = _build_type(c)
+            if build_type != "Release":
+                errors.append(f"cell {c['id']}: 'checking_exception' names a "
+                              f"Release exception, the cell builds "
+                              f"'{build_type}'")
+            debug = _explicit_debug_above_zero(c)
+            if debug is not None:
+                errors.append(f"cell {c['id']}: 'checking_exception' names a "
+                              f"Release exception with the debug fully off, "
+                              f"the cell carries -DMDBX_DEBUG={debug}")
+            if checking == "checked":
+                errors.append(f"cell {c['id']}: 'checking_exception' with an "
+                              f"explicit -DMDBX_CHECKING>0 - the field "
+                              f"contradicts the option, keep one of the two")
+        elif checking != "checked" and checking != "invalid":
+            errors.append(f"cell {c['id']}: a test-running cell without an "
+                          f"explicit -DMDBX_CHECKING>0 - spell the option or "
+                          f"add the 'checking_exception' field with the "
+                          f"reason")
 
     # profile references valid
     for pname, ids in cfg.get("profiles", {}).items():
