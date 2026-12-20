@@ -248,6 +248,22 @@ typedef struct shared_lck {
    * to avoid latency spikes during mdbx_env_sync_ex() in an asynchronous out-of-transaction execution case. */
   atomic_pgno_t presync_threshold;
 
+  /* Monotime of the last full flush (flush_full) of the datafile, in the same
+   * system-dependent form as eoos_timestamp below. A fully durable commit
+   * pays an extra full flush after the meta update when more than its period
+   * elapsed since it (see dxb_sync_locked()); read without a lock - a stale
+   * read costs one extra full flush, no more. Stamped with the current
+   * osal_monotime() when a new region is seized (src/lck.c, the wipe and
+   * the lck-less stub), so the first durable commit pays the data-only
+   * grade; a process joining an existing region (incl. one created by an
+   * older build) inherits the stamp's value - a stale one costs at most one
+   * extra full flush. The field occupies the first cacheline's gap right after
+   * presync_threshold, so the offsets of cached_oldest_txnid, rdt_length and
+   * rdt - i.e. the MDBX_LOCK_FORMAT signature - stay unchanged, and a fresh
+   * region is zeroed by the wipe at `@anchor:lck-setup-locked-memset-wipe`
+   * (src/lck.c). */
+  mdbx_atomic_uint64_t flush_full_timestamp;
+
   MDBX_ALIGNAS(MDBX_CACHELINE_SIZE) /* cacheline ----------------------------*/
 
   /* Statistics of costly ops of all (running, completed and aborted)

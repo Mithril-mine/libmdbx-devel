@@ -910,6 +910,26 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
          /* acquire DXB exclusive */ lck_op(env->lazy_fd, op_setlk(), (env->flags & MDBX_RDONLY) ? F_RDLCK : F_WRLCK, 0,
                                             OFF_T_MAX) == 0)) {
       VERBOSE("%p got exclusive, drown ipc-locks", __Wpedantic_format_voidptr(env));
+      /* Закрытие последним процессом: полный слив данных (flush_full) —
+       * после нас ни одного коммита не будет, поэтому всё накопленное
+       * выталкивается целиком, во всех режимах записи. Не для RDONLY
+       * (дескриптор открыт только на чтение), не для in-core (файла нет
+       * вовсе) и не для неоперационного окружения (env->lck == nullptr,
+       * ветка провала открытого пути). Вызов происходит под rthc_lock()
+       * (lck_destroy() вызывается из rthc_remove()) и держит его на время
+       * полного слива — сознательно. По правилу «ошибка flush_data/flush_full
+       * от носителя/I/O приравнивается к ошибке записи» отказ логируется
+       * через ERROR — и только: окружение закрывается, потребителя у него
+       * больше нет, помечать ENV_FATAL_ERROR некому и незачем; состояние
+       * носителя то же, что после сбоя, восстановление возможно при
+       * следующем открытии. */
+      bool flushed_fully = false;
+      if (env->lck != nullptr && !(env->flags & MDBX_RDONLY) && !env->incore && env->lazy_fd != INVALID_HANDLE_VALUE) {
+        const int full_rc = dxb_fsync(env, flush_full);
+        flushed_fully = (full_rc == MDBX_SUCCESS);
+        if (unlikely(!flushed_fully))
+          ERROR("flush_full at the close of the last process failed, err %d", full_rc);
+      }
 #if MDBX_LOCKING == MDBX_LOCKING_SYSV
       if (env->me_sysv_ipc.semid != -1) {
         VERBOSE("sysv-ipc: drown  semid %d, %s ftok-key 0x%08X", env->me_sysv_ipc.semid,
@@ -936,7 +956,10 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
       const bool lck_not_removed =
           env->lck_mmap.fd != INVALID_HANDLE_VALUE && fstat(env->lck_mmap.fd, &lck_info) == 0 && lck_info.st_nlink > 0;
       if (rc == MDBX_SUCCESS && lck_not_removed && env->lck_mmap.lck) {
-        const bool synced = env->lck_mmap.lck->unsynced_pages.weak == 0;
+        /* После успешного close-flush'а данные целиком на носителе, поэтому
+         * lck усекается и при не-нулевом unsynced_pages (счётчик сам слива не
+         * обнуляет, поэтому решает исход слива). */
+        const bool synced = flushed_fully || env->lck_mmap.lck->unsynced_pages.weak == 0;
         osal_munmap(&env->lck_mmap);
         if (synced && env->lck_mmap.fd != INVALID_HANDLE_VALUE)
           rc = ftruncate(env->lck_mmap.fd, 0) ? errno : 0;

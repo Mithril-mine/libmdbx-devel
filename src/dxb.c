@@ -1735,6 +1735,9 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
     if (!head.is_steady && meta_is_steady(pending))
       target = (meta_t *)head.ptr_c;
     else {
+      /* Уже-steady выход: периодический полный слив здесь не срабатывает
+       * (точка стоит после блока записи меты), каждый явный mdbx_env_sync()
+       * и так платит flush_data своей меты через meta_sync()/шаг 2. */
       NOTICE("skip update meta%" PRIaPGNO " for txn#%" PRIaTXN ", since it is already steady",
              payload2page(head.ptr_c)->pgno, head.txnid);
       return MDBX_SUCCESS;
@@ -1938,6 +1941,33 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
         }
       }
     }
+  }
+
+  /* Периодический полный слив — одна точка на все durable-ноги, независимо
+   * от того, каким дескриптором писалась мета (write-through dsync_fd,
+   * буферизованный lazy_fd или отображение): раз в период (42 секунды по
+   * умолчанию, метка последнего успешного flush_full — flush_full_timestamp
+   * в lck, проставляется при инициализации региона) полностью durable-коммит
+   * (без ENV_UNSYNC и без NOMETASYNC) платит flush_full, чтобы мета-
+   * информация файла и очереди устройства не копили долг между коммитами.
+   * Точка стоит ПОСЛЕ записи меты и её собственного flush_data: мета уже
+   * закреплена, отката не требуется; отказ — как отказ шага 2: по правилу
+   * «ошибка flush_data/flush_full от носителя/I/O (не ENOSYS/EINVAL-класс
+   * отсутствия примитива) приравнивается к ошибке записи» окружение
+   * помечается ENV_FATAL_ERROR (fail ниже и обработчики вызывающих —
+   * txn-basal.c/env.c), коммит завершается ошибкой, долг остаётся до
+   * следующего открытия. */
+  const uint64_t now = osal_monotime();
+  if ((flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) == 0 && !env->incore &&
+      now - atomic_load64(&env->lck->flush_full_timestamp, mo_Relaxed) >= env->options.flush_full_period) {
+    rc = dxb_fsync(env, flush_full);
+    /* The fault site allows tests to fail the periodic full flush
+     * deterministically (it runs on every durable leg, regardless of the
+     * descriptor the meta was written by). */
+    MPROBE_FAULT(periodic_flush_full_fault, rc);
+    if (unlikely(rc != MDBX_SUCCESS))
+      goto fail;
+    atomic_store64(&env->lck->flush_full_timestamp, now, mo_Relaxed);
   }
 
   uint64_t timestamp = 0;

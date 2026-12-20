@@ -1111,7 +1111,7 @@ __cold int mdbx_tst_osal_msync(mdbx_filehandle_t fd, unsigned mode) {
   int rc = osal_filesize(fd, &bytes);
   if (unlikely(rc != MDBX_SUCCESS))
     return rc;
-  if (unlikely(bytes > (uint64_t)SIZE_MAX))
+  if (unlikely(bytes == 0 || bytes > (uint64_t)SIZE_MAX))
     return MDBX_EINVAL;
   const size_t length = (size_t)bytes;
   /* the scratch file is a local regular one, so pathname4logging is never
@@ -1122,6 +1122,21 @@ __cold int mdbx_tst_osal_msync(mdbx_filehandle_t fd, unsigned mode) {
   rc = osal_msync(&map, length, (enum osal_flushmode)mode);
   osal_munmap(&map);
   return rc;
+}
+
+/* The periodic full-flush seam of the flush model of https://github.com/Mithril-mine/libmdbx-devel/issues/1015: the
+ * period lives in the env's options (the future MDBX_opt_* option's place), the timestamp in the lck; the periodic test
+ * reduces the period and observes the stamps. */
+__cold int mdbx_tst_flush_full_period_set(MDBX_env *env, uint32_t seconds_16dot16) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+  env->options.flush_full_period =
+      osal_16dot16_to_monotime(seconds_16dot16 ? seconds_16dot16 : default_flush_full_period_16dot16());
+  return MDBX_SUCCESS;
+}
+
+__cold uint64_t mdbx_tst_lck_flush_full_timestamp(const MDBX_env *env) {
+  return unlikely(!env || !env->lck_mmap.lck) ? 0 : atomic_load64(&env->lck_mmap.lck->flush_full_timestamp, mo_Relaxed);
 }
 
 /* The runtime client request is accurate regardless of the build's
