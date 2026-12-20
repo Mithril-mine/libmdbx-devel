@@ -24,8 +24,8 @@
 // Coverage for the MDBX_opt_shrink_retry_period option added for issue
 // https://github.com/Mithril-mine/libmdbx-devel/issues/170 (rate-limiting of datafile-shrink attempts). The option
 // itself is cross-platform (it is stored in the per-process env->options), while the throttling it controls only
-// matters on Windows, where a shrink requires un-mapping the file — see shrink_retry_throttle_gh0170.c++ for the
-// Windows-only behavior test and deferred_shrink_converge_gh0173.c++ for the deferred-shrink scenarios.
+// matters on Windows, where a shrink requires un-mapping the file — see shrink-retry-throttle-gh0170.c++ for the
+// Windows-only behavior test and deferred-shrink-converge-gh0173.c++ for the deferred-shrink scenarios.
 
 namespace {
 

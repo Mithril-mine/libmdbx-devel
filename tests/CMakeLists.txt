@@ -807,7 +807,7 @@ else()
             ut/gc/defrag-gc-binding.c++ ut/gc/defrag-steady.c++)
         add_gtest_unit(t_gc-defrag defrag-gc-binding SUITE ut_defrag_gc_binding LABELS "ut;ut.gc")
         add_gtest_unit(t_gc-defrag defrag-steady SUITE ut_defrag_steady LABELS "ut;ut.gc")
-        # POSIX-only: fork()/waitpid()/sys/wait.h (см. issue_gh0059 и пр.)
+        # POSIX-only: fork()/waitpid()/sys/wait.h (см. second-open-locks-gh0059 и пр.)
         if(NOT WIN32)
           add_ut(lck-contention SOURCE ut/env/lck-contention.c++)
           set_tests_properties(lck-contention PROPERTIES LABELS "ut;ut.env")
@@ -1079,7 +1079,7 @@ else()
           add_gtest_unit(t_durability-recovery dead-owner SUITE dead_owner LABELS "ut;ut.durability")
           # The path of the binary for the release-wake case, which starts a
           # second copy of it as the holder of the write lock (the way
-          # issue_gh0315 re-executes itself): executable_dir() has no
+          # geometry-mapping-gh0315 re-executes itself): executable_dir() has no
           # fallback where the own path is unknown.
           set_property(TEST dead-owner APPEND PROPERTY
             ENVIRONMENT "MDBX_TEST_DEAD_OWNER_SELF=$<TARGET_FILE:t_durability-recovery>")

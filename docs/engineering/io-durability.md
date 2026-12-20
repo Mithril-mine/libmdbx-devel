@@ -1013,7 +1013,7 @@ handles.
 | small commit: flush calls | 0 | 0 | 2 × `NtFlushBuffersFileEx(DATA_SYNC_ONLY)` | 2 (`DATA_ONLY` barrier + `DATA_SYNC_ONLY`) | 1 × `NtFlushBuffersFileEx` — master `DATA_ONLY`, flushmode `DATA_SYNC_ONLY` | 0 |
 | small commit: writes | `1..dirty_pages` × `WriteFile` via `overlapped_fd` (write-through) | same | `1..dirty_pages` × `WriteFile` via `lazy_fd` (buffered) | same | via `lazy_fd` | via `lazy_fd` |
 | meta writes per commit | 1–2 × `pwrite` via `dsync_fd` (write-through) | same | 2 × `pwrite` via `lazy_fd` | same | via `lazy_fd` | via `lazy_fd` |
-| growing commit | + 1 resize (remap; `SetFileInformationByHandle(FileEndOfFileInfo)` or `SetFilePointerEx`+`SetEndOfFile`, `src/osal/windows/osal-file.c` `osal_fsetsize`), 0 extra flushes | same | step 1 becomes `FlushFileBuffers()` (the `SIZE\|IODQ` full-set gate, `@anchor:windows-msync-fsync-granularity`) + step 2 `DATA_SYNC_ONLY` | step 1 `NO_SYNC` + step 2 `DATA_SYNC_ONLY` | master: still 1 `DATA_ONLY`; flushmode: still exactly 1 `DATA_SYNC_ONLY` (pinned by the re-pinned `issue_gh0847.c++`: growing → 1, no `data_only`, no full); both + 1 resize | + resize, 0 flushes |
+| growing commit | + 1 resize (remap; `SetFileInformationByHandle(FileEndOfFileInfo)` or `SetFilePointerEx`+`SetEndOfFile`, `src/osal/windows/osal-file.c` `osal_fsetsize`), 0 extra flushes | same | step 1 becomes `FlushFileBuffers()` (the `SIZE\|IODQ` full-set gate, `@anchor:windows-msync-fsync-granularity`) + step 2 `DATA_SYNC_ONLY` | step 1 `NO_SYNC` + step 2 `DATA_SYNC_ONLY` | master: still 1 `DATA_ONLY`; flushmode: still exactly 1 `DATA_SYNC_ONLY` (pinned by the re-pinned `ntflush-granularity-gh0847.c++`: growing → 1, no `data_only`, no full); both + 1 resize | + resize, 0 flushes |
 | forced sync | 0 (nothing unsynced → `env_sync()` bails out) | 0 | 2 × `NtFlushBuffersFileEx(DATA_SYNC_ONLY)` | `DATA_ONLY` (barrier) + `DATA_SYNC_ONLY` | master: 2 × `DATA_SYNC_ONLY`; flushmode: `DATA_ONLY` + `DATA_SYNC_ONLY` | master: 2 × `DATA_SYNC_ONLY`; flushmode: `DATA_ONLY` + `DATA_SYNC_ONLY` (cleared durable shape) |
 | close (last process) | 1 × `FlushFileBuffers()` (`flush_full`) | 1 × `FlushFileBuffers()` | 1 × `FlushFileBuffers()` | 1 × `FlushFileBuffers()` | 1 × `FlushFileBuffers()` | 1 × `FlushFileBuffers()` |
 | periodic full flush | 1 × `FlushFileBuffers()` per 42-s window | same | same | same | none | none |
@@ -1084,7 +1084,7 @@ Three counting levels, one per budget column:
   `dxb_fsync()`/`dxb_msync()` (flushmode tree, `src/dxb.c`), read through
   `mdbx_tst_probe_ctl()`; the helpers live in
   `tests/support/flush-scene.h++` (flushmode tree) and the pinned
-  expectations in `tests/ut/issues/issue_gh0847.c++` (three small
+  expectations in `tests/ut/issues/ntflush-granularity-gh0847.c++` (three small
   NOMETASYNC commits → exactly 3 `data_sync_only`, growing → 1) and
   `tests/ut/issues/issue_gh1015.c++` (per NOMETASYNC commit exactly one
   step-1 request `barrier|data`; the mapped transport sees two requests
@@ -1136,7 +1136,7 @@ fresh environment:
 3. **assert, in order of strictness**:
    - *exact equality* — the in-process flush-request sequence per commit
      (mode → primitive request, per the request-site map: this is what
-     `issue_gh0847.c++`/`issue_gh1015.c++` already pin, and what the
+     `ntflush-granularity-gh0847.c++`/`issue_gh1015.c++` already pin, and what the
      budget tables' "flush calls" rows state);
    - *exact equality* — sync-class syscall counts in the strace totals
      (`fdatasync`/`fsync`/`sync_file_range`/`msync` counts per the

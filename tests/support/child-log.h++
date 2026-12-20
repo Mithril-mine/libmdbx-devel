@@ -121,7 +121,7 @@ inline std::string child_log_path() {
 }
 
 /* Removes one captured-output file - or another auxiliary file of the same
- * handshake kind (issue_gh0217.c++'s release-file marker) - when the scope
+ * handshake kind (shrink-throttle-scope-gh0217.c++'s release-file marker) - when the scope
  * that owns it is destroyed, the fatal assertions included; a timeout kill
  * runs no destructors and leaves the file for the cell-failure artifact on
  * purpose. This is not env_files_guard's contract (mdbx_env_delete, teardown

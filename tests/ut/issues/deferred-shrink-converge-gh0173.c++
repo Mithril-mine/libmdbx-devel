@@ -56,7 +56,7 @@
 // readability during the gap, the gap's durability across a close/reopen, and
 // its convergence on a later commit. The explicit-resize size invariants
 // (scenario C of https://github.com/Mithril-mine/libmdbx-devel/issues/173) are hardened directly in
-// resize_with_reader_gh0154.c++.
+// resize-with-reader-gh0154.c++.
 //
 // Portability: on POSIX read transactions never take `remap_lock` and resizes
 // go through a blocking fastmutex, so there is nothing to defer and no

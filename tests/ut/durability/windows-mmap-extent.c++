@@ -36,7 +36,7 @@
 /// the co-opened reader nor the reader-opened-first reorder) can reach the
 /// defect point. The reader is this test binary re-invoked for the
 /// DISABLED_reader_role test with a marker environment variable, the
-/// CreateProcessA + named-events pattern of env_delete_unused_gh0336.c++: the parent
+/// CreateProcessA + named-events pattern of env-delete-unused-gh0336.c++: the parent
 /// commits the known initial data, spawns the reader (which opens its RDONLY
 /// environment over the small file and signals ready), commits the growth,
 /// signals go, and verifies the child's exit code.
@@ -109,7 +109,7 @@ std::string event_name(const char *what, unsigned long pid) {
   return std::string("Local\\mdbx-windows-mmap-extent-") + what + "-" + std::to_string(pid);
 }
 
-/* The spawned reader role (the env_delete_unused_gh0336.c++ pattern). start() creates the
+/* The spawned reader role (the env-delete-unused-gh0336.c++ pattern). start() creates the
  * named events, spawns this binary for the DISABLED_reader_role test and
  * waits for the child's RDONLY environment open. finish() signals `go` (the
  * parent's growth commit is done), reaps the child and returns its exit code.

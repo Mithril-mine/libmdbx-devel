@@ -25,7 +25,7 @@
 /* Shared helpers of the issue units that drive a cursor through the readable end-of-data park (the
  * state `E` of docs/engineering/cursor-mechanics.md): the MDBX_val/string bridges, a checked put,
  * the local-env opener and the park's premises helper. Extracted from the verbatim duplicates of
- * issue_gh0966/issue_gh0967. */
+ * prev-after-next-miss-gh0966/missed-backward-keeps-eof-gh0967. */
 
 namespace cursor_probe {
 

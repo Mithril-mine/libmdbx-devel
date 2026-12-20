@@ -4,8 +4,11 @@ name: ci-probes
 # (COLLECT/WATCH/FAULT + deterministic fault injection). Cross-platform check
 # that MDBX_PROBES builds cleanly and the probe-gated regression tests pass on
 # Linux, Windows and macOS. Lightweight: a single cell, the probe self-tests
-# plus the MDBX_PROBES-gated issue regressions (gh0103_restart, gh0104_clone,
-# gh0327, gh0332, gh0333, gh0337, gh0331_direct, gh0334_remap,
+# plus the MDBX_PROBES-gated issue regressions (nested-rollback-restart-gh0103,
+# txn-park-clone-gh0104, copy-range-fallback-gh0327,
+# reader-lock-failure-gh0332, remap-suspend-failure-gh0333,
+# copy-renew-ousted-gh0337,
+# copy-create-direct-gh0331, mapsize-fail-remap-gh0334,
 # sibling-dxb-locks-gh0869 (POSIX-only) — the
 # inapplicable ones skip themselves: the Windows-only regressions skip
 # elsewhere, the POSIX-side ones skip on Windows).

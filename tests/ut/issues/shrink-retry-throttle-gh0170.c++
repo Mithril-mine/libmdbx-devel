@@ -36,7 +36,7 @@ extern "C" int mdbx_probe_ctl(const char *request, char *reply, size_t reply_siz
 //
 // Scenario: a long-lived reader holds the remap-lock shared, so every implicit
 // shrink is deferred (issue https://github.com/Mithril-mine/libmdbx-devel/issues/154, covered by
-// deferred_shrink_converge_gh0173.c++). Without the throttling, EVERY commit that meets the shrink predicate would pay
+// deferred-shrink-converge-gh0173.c++). Without the throttling, EVERY commit that meets the shrink predicate would pay
 // the expensive dxb_resize() path (suspending local threads and try-acquiring the exclusive remap-lock) just to defer
 // again. With MDBX_opt_shrink_retry_period set, a repeated attempt inside the period is skipped cheaply.
 //

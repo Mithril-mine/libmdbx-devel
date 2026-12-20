@@ -426,7 +426,7 @@ on the last element of the batch; a non-filled cursor → `ENODATA`.
 to FIRST (L-3) and returns the first batch** (@code
 `cursor-seek.c:cursor_ops`; measured on the harness's `dupfix_small`
 table; the exhaustion of a first key with a single value
-is pinned by the `issue_gh0687` unit). `PREV_MULTIPLE` —
+is pinned by the `next-multiple-fresh-gh0687` unit). `PREV_MULTIPLE` —
 a step to the previous dupfix page; from the readable eof-soft park `E` it
 cancels the park up front, whatever the answer
 (`@anchor:cursor-get-prev-multiple-eof-soft-cancel`; L-2): the `EINVAL`/

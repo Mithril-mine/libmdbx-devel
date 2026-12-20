@@ -36,7 +36,7 @@
 // The legs are the file-presence matrix of a MDBX_NOSUBDIR environment: both
 // files absent ("nothing found"), only the data file absent, only the lock
 // file absent, both present - over the deletion modes the neighbours
-// (issue_gh0345.c++, issue_gh0336.c++) do not carry these absence states for.
+// (env-delete-orphan-gh0345.c++, env-delete-unused-gh0336.c++) do not carry these absence states for.
 // The calls go through the public C++ wrapper mdbx::env::remove(), whose
 // answer follows the mdbx.h contract of mdbx_env_delete(): true when something
 // was deleted (MDBX_SUCCESS), false when nothing was found
@@ -85,7 +85,7 @@ bool must_remove(const char *what, mdbx::env::remove_mode mode, bool expected) {
 
 /* The orphan data file: only the lock file is gone. The delete removes the
  * data file and answers success - a non-zero answer or a surviving file is
- * the defect. issue_gh0345.c++ carries the twin with the roles swapped
+ * the defect. env-delete-orphan-gh0345.c++ carries the twin with the roles swapped
  * (the data file gone, the lock file left). */
 TEST(env_delete_absent_files_gh0981, just_delete_without_lck) {
   const env_files_guard guard({kDb});
@@ -133,7 +133,7 @@ TEST(env_delete_absent_files_gh0981, wait_for_unused_without_dxb) {
 /* Nothing at all: the contract's "No corresponding files or directories were
  * found" answer - MDBX_RESULT_TRUE, which the wrapper maps to false - and no
  * file created as a side effect. The JUST_DELETE twin is
- * issue_gh0345.c++/just_delete_nothing. */
+ * env-delete-orphan-gh0345.c++/just_delete_nothing. */
 TEST(env_delete_absent_files_gh0981, ensure_unused_nothing) {
   const env_files_guard guard({kDb});
   remove_both();
@@ -146,7 +146,7 @@ TEST(env_delete_absent_files_gh0981, ensure_unused_nothing) {
 }
 
 /* The control: both files present, the whole open-lock-delete machinery
- * answers success and leaves nothing. issue_gh0345.c++ carries the
+ * answers success and leaves nothing. env-delete-orphan-gh0345.c++ carries the
  * JUST_DELETE control; this is the ENSURE_UNUSED one, both files deleted
  * through their descriptors. */
 TEST(env_delete_absent_files_gh0981, ensure_unused_both_present) {
