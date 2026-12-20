@@ -342,6 +342,82 @@ S2/S3/S4/S6/S7/S11/S14 (B+tree↔CoW↔GC↔Txn↔Cursor↔Overflow↔WAF) —
 | PAIR-N10 | cached_oldest distrust-дисциплина + терминация kick-цикла |
 | PAIR-N11 | tail-refund не может обрезать живой снапшот (writer-local, без cached-oldest) |
 
+<!-- @anchor: reader-slot-double-read-validation-fence -->
+### Лемма `reader-slot-double-read-validation-fence`: acquire-якорь на txnid в валидациях слота читателя
+
+Единое правило семьи валидаций слота читателя: якорь — начальное чтение txnid
+по acquire. Писатель публикует слот как used/retired (`mo_Relaxed`) → txnid
+(release), поэтому acquire-чтение release-публикации проецирует её на
+последующие перевычитывания (happens-before) — разорванная пара «устаревшие
+данные (used/retired) + свежий txnid» обнаруживается перевычитыванием. Явный
+fence в горячем цикле не применяется — нужный край даёт acquire-загрузка;
+классы явных fence, их цена и правило допустимости — лемма
+`@anchor:explicit-fence-last-resort`. Места (все без ограды):
+`mvcc_snapshot_oldest_rw()` (src/mvcc-readers.c) — retired relaxed, txnid
+acquire-якорь, композиция как у largest/this; `mdbx_reader_list()`
+(src/api-extra.c) — `safe64_read()` txnid первым: якорь присутствовал
+изначально, изменений не требует; скан следующего читателя в
+`mdbx_txn_info()` (src/api-txn.c) — все начальные чтения acquire;
+`mvcc_snapshot_largest()` и `mvcc_largest_this()` (src/mvcc-readers.c) —
+pages relaxed, txnid acquire. Доказательство закрываемого направления —
+herd7-литмус из [#382](https://github.com/Mithril-mine/libmdbx/issues/382):
+он воспроизводил дыру прежней композиции (начальные relaxed-чтения данных и
+acquire-перевычитывания без края: AArch64: Sometimes → Never с `dmb ishld`;
+RISC-V RVWMO: Sometimes → Never с `fence r,rw`); якорная композиция здесь —
+та же, что у существующих в дереве задолго до этого PR
+`mvcc_snapshot_largest()`/`mvcc_largest_this()` (src/mvcc-readers.c).
+
+Отдельно `ro_seize()` (src/txn-ro.c): его чтения — volatile-подглядывания
+meta-страницы (не атомарные), acquire-якорь невыразим, поэтому явный fence
+там — единственный инструмент и защита identity-перевычитывания (bdee260b4);
+миграция volatile→atomics —
+[#1050](https://github.com/Mithril-mine/libmdbx-devel/issues/1050).
+
+Граница правила: направление «свежие данные + устаревший txnid»
+consumer-стороной не закрывается: писатель публикует слот как
+`safe64_reset()` (release-запись маркера ≥ SAFE64_INVALID_THRESHOLD —
+UINT64_MAX на 64-битной atomic-ветви, src/atomics-ops.h) →
+used/retired (`mo_Relaxed`) → txnid (release), а C11-release не упорядочивает
+последующие relaxed-записи после себя — producer/seqlock-барьера в протоколе
+нет, поэтому направление остаётся возможным при якоре во всех местах. По
+трассе потребителей (кредитованный txnid всегда текущий-или-старый ⇒ оценка
+oldest только занижается ⇒ GC-detent консервативен; retired идёт в
+учёт/profiling; `mvcc_kick_laggards()` завершается по `!stucked`) пути к
+порче не найдено — класс искажения: учёт/liveness; формальная доказанность не
+утверждается, трекинг —
+[#1048](https://github.com/Mithril-mine/libmdbx-devel/issues/1048).
+
+<!-- @anchor: explicit-fence-last-resort -->
+### Лемма `explicit-fence-last-resort`: явный fence — последнее средство
+
+Классы: (а) C11 acquire-load fence — `osal_memory_fence(mo_AcquireRelease,
+false)` опускается в `atomic_thread_fence(memory_order_acquire)`
+(src/atomics-ops.h), то есть `dmb ishld` на AArch64 и `fence r,rw` на
+RISC-V; (б) producer-нога `osal_memory_fence(mo_AcquireRelease, true)` →
+`atomic_thread_fence(memory_order_release)` → на AArch64 `dmb ish` — это
+уже класс полного барьера, не только fallback; (в) прямые вызовы
+`osal_fence_full()` встречаются и на C11-сборках (src/dbi.c, src/rthc.c —
+seq_cst → `dmb ish`); (г) на fallback-ногах `atomic_load64` сам вызывает
+`osal_memory_fence` (src/atomics-ops.h), поэтому «нет fence в горячем
+пути» — утверждение C11-ноги. Механизм цены: инструкция класса барьера
+останавливает конвейер и синхронизирует локальный кеш с отложенными
+операциями со стороны других ядер — до трёх порядков (×1000) дороже одного
+acquire-чтения, и это верно и для load-ноги `dmb ishld`. Правило:
+упорядочивание на слабо-упорядоченных CPU по умолчанию выражается якорями
+acquire/release — чтения с `mo_AcquireRelease` (acquire) и записи с
+`mo_AcquireRelease` (release) (лемма
+`@anchor:reader-slot-double-read-validation-fence`); явный fence допустим,
+только когда атомарные доступа требование не выражают: группы неатомарных
+volatile-подглядываний (meta-страница в `ro_seize()`, защита
+identity-перевычитывания bdee260b4) или producer-сторона seqlock-протокола.
+Предостережение от тиражирования: fence, скопированный туда, где достаточно
+якоря — чистый проигрыш горячего пути; история: ограды
+[#382](https://github.com/Mithril-mine/libmdbx/issues/382) в
+`mvcc_snapshot_oldest_rw()` и `mdbx_reader_list()` заменены acquire-якорем
+txnid-чтения; миграция volatile→atomics и зачистка легаси-fence вне семьи
+валидаций (например, `mvcc_kick_laggards()`) —
+[#1050](https://github.com/Mithril-mine/libmdbx-devel/issues/1050).
+
 ### 7.7 API / C++
 
 | ID | Инвариант |
@@ -374,19 +450,18 @@ loads), mdbx.h inline layer, C++-обёртки zero-overhead (асс-прове
 
 Что этим документом ещё не описано — ведётся по [AGENTS.md](../../AGENTS.md), `@anchor:agents-md-doc-map`:
 отсутствие леммы здесь — не свидетельство отсутствия требования. По состоянию
-на 2026-12-17 документ не называет — в тексте до заголовка этого раздела, —
+на 2026-12-20 документ не называет — в тексте до заголовка этого раздела, —
 ни именем файла без расширения (регистр не важен, дефис и подчёркивание
 опускаются, достаточно подстрочного вхождения), ни именем функции,
-определённой в этом файле (достаточно вхождения имени с границами слова), — 19 модулей `src/`: `alloy.c`,
-`api-extra.c`, `api-gc.c`, `api-get-cached.c`,
-`api-key-transform.c`, `api-opts.c`, `api-range-estimate.c`,
-`chk-report.c`, `chk-walk.c`, `dml.c`,
-`histogram.c`, `logging_and_debug.c`, `mvcc-readers.c`,
-`page-get.c`, `page-iov.c`, `page-ops.c`,
-`txl.c`, `txn-ro.c`, `utils.c`.
+определённой в этом файле (достаточно вхождения имени с границами слова), — 16 модулей `src/`: `alloy.c`,
+`api-gc.c`, `api-get-cached.c`, `api-key-transform.c`,
+`api-opts.c`, `api-range-estimate.c`, `chk-report.c`,
+`chk-walk.c`, `dml.c`, `histogram.c`,
+`logging_and_debug.c`, `page-get.c`, `page-iov.c`,
+`page-ops.c`, `txl.c`, `utils.c`.
 
-Часть из них покрыта предметными леммами без имени модуля (`txn-ro` — только
-словами «park/unpark», `page-iov` — как «iov-запись»), у остальных инварианты
+Часть из них покрыта предметными леммами без имени модуля (`page-iov` —
+как «iov-запись»), у остальных инварианты
 не сформулированы; какая из двух вещей верна, список не различает. Очередной
 фоновый раунд ([skynet/AGENTS-swarm.md](../../skynet/AGENTS-swarm.md),
 «The background round») берёт из списка один срез:

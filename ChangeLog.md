@@ -71,6 +71,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 ### Fixed:
 
  - Data safety and durability:
+    - Fixed torn reader-slot reads passing validation on weakly-ordered CPUs (AArch64/RISC-V) ([Mithril-mine/libmdbx#382](https://github.com/Mithril-mine/libmdbx/issues/382)).
     - Fixed dropped-table handles: other-flags open creates a new table, closes at commit, survives abort ([#1003](https://github.com/Mithril-mine/libmdbx-devel/issues/1003)).
     - Fixed the outer transaction commit after a nested transaction dropped a table the outer wrote to ([#1023](https://github.com/Mithril-mine/libmdbx-devel/issues/1023)).
     - Fixed a fresh cursor reading and overwriting the last record after `MDBX_SET_RANGE` past the end. The fresh cursor's `mdbx_estimate_range`/`mdbx_estimate_distance`/`mdbx_cursor_distance`/`mdbx_cursor_distribute` answers moved to the positioned ones' ([#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689)).
@@ -317,6 +318,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - [azhmur](https://github.com/azhmur) for reporting the `mdbx_cursor_get()` defect with the `MDBX_TO_*_GREATER_*` operations on DUPSORT tables, with a reproducer and the fix suggestion.
  - [Zabrane](https://github.com/Zabrane) for reporting the readers' spurious `MDBX_CORRUPTED` during non-WRITEMAP commits, with a reproducer and the two-step meta-page write fix.
  - [pragmaxim](https://github.com/pragmaxim) for reporting the readers' `MDBX_CORRUPTED` failures on the ERMS CPUs, with a reproducer and the follow-up root-cause analysis of the fast-string store reordering ([Mithril-mine/libmdbx#380](https://github.com/Mithril-mine/libmdbx/issues/380)).
+ - [carlosqwqqwq](https://github.com/carlosqwqqwq) for reporting the missing acquire fence before the reader-slot validation re-reads, with the compiler-level and litmus-model analysis ([Mithril-mine/libmdbx#382](https://github.com/Mithril-mine/libmdbx/issues/382)).
  - [Andrea Lanfranchi](https://github.com/AndreaLanfranchi) for extensive bug reporting and assistance with fixing most of the issues below.
  - [Omar Gylyjov](https://github.com/dahiAbi) for reporting and fixing the Android database-open failure.
  - [wangkaiyi](https://github.com/wangkaiyi) for reporting the compacting-copy hang.
