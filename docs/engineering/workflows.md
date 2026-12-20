@@ -123,7 +123,11 @@ remains only as the SourceCraft cube runner.
   cancel on every event); the full requirement list lives in
   [ci-orchestrator-requirements.md](ci-orchestrator-requirements.md). A new run on a branch cancels in-progress runs superseded by
   linear history and runs invalidated by a force-push, and deduplicates same-SHA push/PR
-  runs (PR wins). A follow-up commit that touches no common-prefix file keeps the superseded
+  runs (PR wins; explicit dispatch runs excepted). Explicit dispatch runs
+  (`repository_dispatch`/`workflow_dispatch`) are exempt from both roles: never cancelled
+  as superseded or as rewritten history, never a same-SHA dedup twin. A dispatch is a
+  deliberate proof of a chosen ref, not branch lineage
+  ([#979](https://github.com/Mithril-mine/libmdbx-devel/issues/979)). A follow-up commit that touches no common-prefix file keeps the superseded
   run alive — its in-flight cells are provably unaffected — and spawns only the complement
   of the preserved selection; any common-code change still cancels-and-reruns. Branch names
   are normalized (`refs/heads/` stripped) before the Actions API call, so supersede works

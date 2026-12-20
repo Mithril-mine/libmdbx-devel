@@ -463,6 +463,95 @@ def test_branch_tip_lookup_failure_keeps_old_behavior(monkeypatch, capsys):
 
 
 # ---------------------------------------------------------------------------
+# Explicit dispatches: proofs of a chosen ref, not branch lineage (ORCH-28).
+# ---------------------------------------------------------------------------
+
+def test_repository_dispatch_run_not_superseded_by_master_push(monkeypatch, capsys):
+    """ORCH-28: a repository_dispatch run is created on the default branch
+    (head_branch = master, head_sha = master's tip at the trigger), so a new
+    master push would see it as an old lineage run — it must not be cancelled
+    as superseded."""
+    head, old = head_shas()
+    fake = FakeApi(head_runs=[staged_run(301, old, event="repository_dispatch")],
+                   tip=head, head_branch="master")
+    said = []
+    out = run_main(monkeypatch, capsys, fake, "master", head, said=said)
+    assert "orchestrate: fatal" not in said[0]  # not the INV-3 fail-safe talking
+    assert out["cancel_ids"] == []
+    assert fake.cancelled == []
+    assert out["skip"] is False
+    assert out["cells"] == "cell-a\ncell-b"
+
+
+def test_workflow_dispatch_run_not_superseded_by_master_push(monkeypatch, capsys):
+    """ORCH-28: the workflow_dispatch twin of the same hazard — a live run on
+    master at an ancestor SHA survives a new master push."""
+    head, old = head_shas()
+    fake = FakeApi(head_runs=[staged_run(311, old, event="workflow_dispatch")],
+                   tip=head, head_branch="master")
+    said = []
+    out = run_main(monkeypatch, capsys, fake, "master", head, said=said)
+    assert "orchestrate: fatal" not in said[0]  # not the INV-3 fail-safe talking
+    assert out["cancel_ids"] == []
+    assert fake.cancelled == []
+    assert out["skip"] is False
+    assert out["cells"] == "cell-a\ncell-b"
+
+
+def test_pr_gate_runs_despite_same_sha_dispatch_twin(monkeypatch, capsys):
+    """ORCH-28: a workflow_dispatch run on the PR branch carries the PR's head
+    SHA; the PR gate must not defer to it as a same-SHA duplicate (and must
+    not cancel it either)."""
+    head, _ = head_shas()
+    fake = FakeApi(head_runs=[staged_run(321, head, event="workflow_dispatch")], tip=head)
+    said = []
+    out = run_main(monkeypatch, capsys, fake, "feature/x", head, event="pull_request",
+                   said=said)
+    assert "orchestrate: fatal" not in said[0]  # not the INV-3 fail-safe talking
+    assert out["skip"] is False
+    assert out["cancel_ids"] == []
+    assert fake.cancelled == []
+    assert out["cells"] == "cell-a\ncell-b"
+
+
+def test_dispatch_runs_exempt_from_both_roles_in_plan():
+    """ORCH-28: one plan() pass, both roles — a dispatch run at an ancestor
+    SHA is not a supersede target and a dispatch run at the same SHA is not a
+    dedup twin (pure pin of the exemption where both roles are decided)."""
+    head = "c" * 40
+    d = orchestrate.plan(event="push", head_sha=head, run_id="1",
+                         runs=[runinfo(331, "d" * 40, event="repository_dispatch"),
+                               runinfo(332, head, event="workflow_dispatch")],
+                         skip_self=False, base_sha=None,
+                         is_ancestor=lambda s: True,
+                         followup_touches_common=lambda s: True,
+                         estimate_cells=lambda s: [], select_gate=lambda: "cell-a")
+    assert d.cancel_ids == []
+    assert d.skip is False
+    assert d.cells == "cell-a"
+
+
+def test_dispatch_run_is_not_preserved():
+    """ORCH-28: the supersede role includes ORCH-18 preservation — a dispatch
+    run alive at an ancestor SHA is neither kept in flight nor given cell
+    credit: the estimate is derived from the diff, which has no relation to
+    the cells the dispatch proves (the exemption guard sits before the
+    preserve branch, so the spawn is the full selection)."""
+    head = "c" * 40
+    d = orchestrate.plan(event="push", head_sha=head, run_id="1",
+                         runs=[runinfo(341, "d" * 40, event="workflow_dispatch")],
+                         skip_self=False, base_sha="e" * 40,
+                         is_ancestor=lambda s: True,
+                         followup_touches_common=lambda s: False,
+                         estimate_cells=lambda s: ["cell-b", "cell-c"],
+                         select_gate=lambda: "cell-a\ncell-b\ncell-c")
+    assert d.preserved == []
+    assert d.preserved_cells == []
+    assert d.cancel_ids == []
+    assert set(d.cells.splitlines()) == {"cell-a", "cell-b", "cell-c"}
+
+
+# ---------------------------------------------------------------------------
 # Preserve-unaffected supersede (issue https://github.com/Mithril-mine/libmdbx-devel/issues/224; ORCH-18, INV-4).
 # ---------------------------------------------------------------------------
 

@@ -152,6 +152,19 @@ ORCH-20. Only unfinished runs (`in_progress`, `queued`, `pending`, `waiting`) ar
 cancellable. This run's own entry is never a cancel candidate. Cancellation failures are
 logged and non-fatal; `cancel_ids` records **confirmed** cancellations only.
 
+ORCH-28. **Explicit dispatches are proofs of a chosen ref, not branch lineage.** The
+orchestrator is never invoked for the dispatch events themselves: the dispatch legs of
+ci-dispatch.yml select their cells directly and do not call it, so the exemption
+concerns the runs listed for a push or a pull_request gate. A run whose event is
+`repository_dispatch` or `workflow_dispatch` takes part in neither role: it is never
+cancelled as superseded or rewritten history, and it is never a same-SHA dedup twin.
+A `repository_dispatch` run is created on the default branch (`head_branch` is master,
+`head_sha` is master's tip at the trigger whatever `client_payload.ref` names), so a
+push gate would otherwise read it as an old lineage run and cancel it mid-build; a
+`workflow_dispatch` run on a pull request branch carries the PR's head SHA and would
+otherwise make the PR's own gate defer to it as a duplicate (the observed runs and the
+mechanism: [#979](https://github.com/Mithril-mine/libmdbx-devel/issues/979)).
+
 ## 7. Staleness
 
 ORCH-21. Before touching anything, the orchestrator reads the branch tip
@@ -209,8 +222,8 @@ whatever its current base is; a stacked base gets gated the same way.
 4. Run-level self-skip gates: staleness (ORCH-21..22) and the push leg's
    open-PR deferral (ORCH-25) → `skip=true`, no listing, no cancellations.
 5. Head-branch run listing (paginated; no event/status filter): classify every run —
-   same-SHA dedup (ORCH-13), finished runs are not cancellable, own entry exempt,
-   supersede/rewritten/preserve per §6.
+   same-SHA dedup (ORCH-13), finished runs are not cancellable, own entry exempt, dispatch
+   runs exempt from both roles (ORCH-28), supersede/rewritten/preserve per §6.
 6. Cell selection: skip → `""`; preserved → spawn complement (or literal `[]`);
    anchor → `--base`; no anchor → `--profile fail-safe`.
 7. Fail-safe wrap (INV-3); `finally` cleanup of `ci-ok-*` tags; one JSON line on

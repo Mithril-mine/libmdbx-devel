@@ -10,7 +10,8 @@
 # cell selection; superseded/rewritten runs on the current branch are
 # cancelled; same-SHA duplicates keep exactly one gate (pull_request outranks
 # push); a follow-up diff touching no common-prefix file preserves the
-# superseded run in flight (issue https://github.com/Mithril-mine/libmdbx-devel/issues/224).
+# superseded run in flight (issue https://github.com/Mithril-mine/libmdbx-devel/issues/224);
+# explicit dispatch runs prove a chosen ref and take part in neither role.
 #
 # Architecture: a pure planning core (`RunInfo`, `same_sha_verdict`, `plan`)
 # decides everything from injected inputs; `main()` is the effects layer
@@ -43,6 +44,10 @@ REGISTRY = REPO_ROOT / "tests" / "ci" / "config.json"
 ANCHOR_MAX_AGE_DAYS = 30
 # Run states that can/need to be cancelled (ORCH-20).
 ALIVE_STATES = ("in_progress", "queued", "pending", "waiting")
+# Explicit dispatches (ORCH-28) are deliberate proofs of a chosen ref, not a
+# branch's lineage: their runs take part in neither role — never cancelled as
+# superseded/rewritten, never a same-SHA dedup twin.
+DISPATCH_EVENTS = ("repository_dispatch", "workflow_dispatch")
 
 
 def _load_select_cells():
@@ -241,8 +246,8 @@ def select_cells(base_sha=None, profile=None):
 
 # ----------------------------------------------------------------------------
 # Planning core (pure: no I/O — inputs and probes are injected, decisions
-# are data; ORCH-13..ORCH-22 and the invariants INV-1..INV-4 are normative
-# here)
+# are data; ORCH-13..ORCH-22, ORCH-25, ORCH-28 and the invariants
+# INV-1..INV-4 are normative here)
 # ----------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -338,6 +343,8 @@ def plan(event: str, head_sha: str, run_id: str, runs: List[RunInfo],
     for run in runs:
         if run.id == run_id:
             continue  # own-run exemption (ORCH-6)
+        if run.event in DISPATCH_EVENTS:
+            continue  # a chosen-ref proof, not lineage: exempt from both roles (ORCH-28)
         if run.head_sha == head_sha:
             verdict = same_sha_verdict(event, run)
             if verdict == SUPERSEDE:
