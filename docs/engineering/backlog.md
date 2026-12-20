@@ -191,7 +191,7 @@ be fixed properly in v0.15.2. Not a v0.15.1 item by that decision; listed so tha
   2026-12-07: to be fixed. Mechanical, ten units. **In progress** — [#879](https://github.com/Mithril-mine/libmdbx-devel/pull/879), a draft.
 - [#733](https://github.com/Mithril-mine/libmdbx-devel/issues/733), [#734](https://github.com/Mithril-mine/libmdbx-devel/issues/734) — the testing API cannot make a liveness probe or a wait fail, and two of its hooks exist for one locking flavor
   only. [#733](https://github.com/Mithril-mine/libmdbx-devel/issues/733) — **Done** — [#873](https://github.com/Mithril-mine/libmdbx-devel/pull/873), merged 2026-12-14 (`e0a54f8cd7`); [#734](https://github.com/Mithril-mine/libmdbx-devel/issues/734) — **Awaits design.**
-- [#722](https://github.com/Mithril-mine/libmdbx-devel/issues/722) — without an anchor, or on an error inside the orchestrator, the gate is a fixed list of 25 cells that leaves out the two
+- [#722](https://github.com/Mithril-mine/libmdbx-devel/issues/722) — without an anchor, or on an error inside the orchestrator, the gate is a fixed list of cells that leaves out the two
   sanitizer cells and five Windows configurations. **Done** — [#807](https://github.com/Mithril-mine/libmdbx-devel/pull/807), merged 2026-12-08 (`90a191aa8`): the gate is the
   change-addressed gate plus `full`, the union of the profiles.
 - [#750](https://github.com/Mithril-mine/libmdbx-devel/issues/750) — the 41 unit tests of the orchestrator are executed by no CI job and by no make target: a change of the orchestrator is checked

@@ -385,7 +385,7 @@ jobs:
     strategy:
       fail-fast: false
       # Throttle the number of concurrently-spawned cells: launching a whole
-      # large matrix at once (the legacy win-full profile peaked at ~150 cells)
+      # large matrix at once (the legacy win-full profile peaked at a matrix over a hundred cells wide)
       # overwhelmed the runner queue and silently dropped jobs (empty steps,
       # no metrics) as infra failures.
       max-parallel: 40

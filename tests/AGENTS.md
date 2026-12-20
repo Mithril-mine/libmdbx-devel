@@ -446,7 +446,7 @@ cell's.
 - A test's runtime must not grow with the page size: size bulk-data
   scenarios in pages and let the element size (not the element count)
   absorb the page-size difference (see `api-contract-gh0319.c++`), so a
-  16 KiB-page CI cell runs as fast as a 4 KiB one.
+  16-KiB-page CI cell runs as fast as a 4-KiB one.
 - A pipe is accounted full by whole kernel page buffers, not bytes
   (observed on Linux): draining only the written bytes leaves the tail
   page occupied and the pipe full, so a small blocking `write()` into it
@@ -699,11 +699,11 @@ skipped the unit is not evidence. Registered does not mean executed.
   INSTALL_MANPAGES=OFF, LINK_TOOLS_NONSTATIC) — a registry census accounts
   for every option state by this list. The push/PR set
   (`push-quick` ∪ `win-gate`) is rationally minimal; the registry still
-  carries 66 cells outside every profile — the win-cxx standard-matrix mass
-  (59) and the android build-only compile checks (7) — unscheduled by
+  carries cells outside every profile — the win-cxx standard-matrix mass
+  and the android build-only compile checks — unscheduled by
   design: the nightly covers the meaningful legs, the standard-matrix mass
-  stays for dispatch (the linux cxx-off twin joined linux-nightly). Four
-  push-quick cells never get a nightly full-scope run —
+  stays for dispatch (the linux cxx-off twin joined linux-nightly). The
+  push-quick cells that never get a nightly full-scope run —
   `win-cxx-v142-win2022-win32-release-std20` (all-default),
   `win-msvc-v145-x64-debug-shared-on-mscrt-off-avoid-msync-off`,
   `linux-gcc-ubuntu-latest-relwithdebinfo-cxx-on-alt-options` and
@@ -719,7 +719,7 @@ skipped the unit is not evidence. Registered does not mean executed.
   in shared builds — the `LIBMDBX_API` guard of `mdbx.h` defines the exports
   under `LIBMDBX_EXPORTS`); the android-nightly selection is the Release
   build across the r26d/r27d ABI legs, one Debug gate (r27d arm64) and the
-  emulator pilot. The eleven CRT-cut cells of the Windows nightly force
+  emulator pilot. The CRT-cut cells of the Windows nightly force
   `MDBX_BUILD_CXX=FALSE` and compile C only — the C++-API coverage does not
   extend to them. An engine-testing cell
   carries `MDBX_CHECKING≥1` (an explicit `=1` or a Debug build type

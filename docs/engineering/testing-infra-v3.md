@@ -10,12 +10,12 @@
 
 ## 1. Components
 
-- **Registry** — `tests/ci/config.json`, single source of truth: 171 build/test cells
+- **Registry** — `tests/ci/config.json`, single source of truth: the build/test cells
   (`id`, `runs-on`, `cmake` args incl. the `flag|value` pair form, `ctest`
   regex/exclude/runtime, `env`, optional `coverage`/`build_only`/`ndk`/`emulator`/
   `install` (argv lists run before the configure)/`expected_sec`/`build_parallel`/
   `checking_exception`),
-  profiles, and `common_prefixes` (12 entries).
+  profiles, and `common_prefixes`.
   All MDBX build options are explicit `cmake` args — an `MDBX_*` env key is
   forbidden by the structure check (CMake never reads env; the runner is cmake-based).
   Every test-running cell carries an explicit `MDBX_CHECKING > 0` (the checked tier:
@@ -23,8 +23,11 @@
   the debug fully off are exactly the cells carrying the `checking_exception` field
   (enforced by the structure check, which also rejects a field that lies — next to the
   option or on a build-only cell); outside the registry, the ci-windows amalgamated
-  job is the designated Windows check with the debug fully off. The `Debug` build type
-  differs from the rest only on Windows with
+  job is the designated Windows check with the debug fully off. Counts are stated
+  nowhere: the registry's length is the total, `tests/ci/select-cells.py --profile
+  <name>` answers a profile, and a count stated in the prose or the registry notes
+  fails the structure check unless the registry actually has that size. The `Debug`
+  build type differs from the rest only on Windows with
   `MDBX_WITHOUT_MSVC_CRT=OFF` (the CRT runtime choice) — elsewhere the checked tier
   trades optimization for speed and sets `CHECKING`/`DEBUG` explicitly. Runner policy:
   prefer the latest images (ubuntu-latest; a single ubuntu-24.04 compat cell, the
@@ -121,19 +124,23 @@
 
 ## 2. Profiles and nightly ownership
 
-| Profile | Cells | Consumed by |
-|---|---|---|
-| `push-quick` | 12 | every push (master) / PR gate baseline |
-| `win-gate` | 9 | added on common-code changes (Windows axis matrix, full scope nightly) |
-| `full` | 24 | with the change-addressed gate, the fail-safe of the orchestrator; on-demand dispatch |
-| `coverage` | 3 | weekly `ci-dispatch` schedule (Sunday, the codecov export) + on-demand dispatch |
-| `linux-locking` | 8 | `MDBX_LOCKING` flavors |
-| `win-arm64` | 24 | ARM64-Windows cells |
-| `android-emulator` | 1 | emulator pilot |
-| `linux-nightly` | 14 | `ci-linux` schedule (+ the classic `make check` gate) |
-| `mac-nightly` | 5 | `ci-macos` schedule (incl. the three `macos-lock-futex*` cells) |
-| `android-nightly` | 9 | `ci-android` schedule (the r26d/r27d build-only matrix + the r29 arm64 gate + the emulator pilot) |
-| `win-nightly` | 31 | `ci-windows` schedule (the settled option-deviation cells + the static/CRT/toolset/target legs) |
+The profile sizes are the registry's own (`tests/ci/select-cells.py --profile <name>`
+answers one); no counts are stated here — the structure check fails a stated count
+that the registry does not have.
+
+| Profile | Consumed by |
+|---|---|
+| `push-quick` | every push (master) / PR gate baseline |
+| `win-gate` | added on common-code changes (Windows axis matrix, full scope nightly) |
+| `full` | with the change-addressed gate, the fail-safe of the orchestrator; on-demand dispatch |
+| `coverage` | weekly `ci-dispatch` schedule (Sunday, the codecov export) + on-demand dispatch |
+| `linux-locking` | `MDBX_LOCKING` flavors |
+| `win-arm64` | ARM64-Windows cells |
+| `android-emulator` | emulator pilot |
+| `linux-nightly` | `ci-linux` schedule (+ the classic `make check` gate) |
+| `mac-nightly` | `ci-macos` schedule (incl. the three `macos-lock-futex*` cells) |
+| `android-nightly` | `ci-android` schedule (the r26d/r27d build-only matrix + the r29 arm64 gate + the emulator pilot) |
+| `win-nightly` | `ci-windows` schedule (the settled option-deviation cells + the static/CRT/toolset/target legs) |
 
 `ci-windows` nightly runs the `win-nightly-gate` composition (the `win-gate` and `win-nightly` profiles); the platform workflows also
 consume `repository_dispatch {dispatch-event}` (payload `ref`) — the shared agent
@@ -171,7 +178,12 @@ even when a run happens to select a coverage cell.
   list of non-empty argv lists of non-empty strings; the checking-first policy of
   the Registry bullet above (the explicit `MDBX_CHECKING > 0`, the
   `checking_exception` field with its shape — a non-empty reason on a Release
-  cell with the debug off — and `-DMDBX_CHECKING` values CMake accepts).
+  cell with the debug off — and `-DMDBX_CHECKING` values CMake accepts); the
+  count statements of the prose (`check_count_statements`: every stated number is
+  verified against the one registry quantity its words name — the total, a named
+  profile's size, or the computed noun count — over the registry's notes, this
+  document, workflows.md, tests/AGENTS.md and the workflow headers; `list-counts`
+  lists the same shapes over the whole prose scope).
 - `check-coverage` — the change-addressed gate covers every OS/toolchain/arch/build
   axis derived from cell ids (`parse_axes`); additions to the id scheme must be
   mirrored there. The gate is `change_addressed_cells()` of `tests/ci/select-cells.py`,
@@ -196,7 +208,10 @@ even when a run happens to select a coverage cell.
 
 - **New cell**: unique id, required fields, known runner; add to profiles
   deliberately — `check-coverage` fails on gate-axis gaps. New id schemes extend
-  `parse_axes`.
+  `parse_axes`. State no counts anywhere (the Registry bullet, "Profiles and
+  nightly ownership"): the registry length and
+  `tests/ci/select-cells.py --profile <name>` answer them, and `check-structure`
+  fails a stated count the registry does not have.
 - **Orchestrator semantics** changes land together with tests
   (`tests/ci/test_orchestrate.py` — fake Actions-API harness over real git
   objects) and with an update of this document / workflows.md §4a.

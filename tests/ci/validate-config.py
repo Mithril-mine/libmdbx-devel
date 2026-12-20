@@ -23,7 +23,14 @@
 #     debug off it names, and a field that lies (next to the option, on a
 #     build_only cell that runs no tests, or on a cell of another build
 #     type or with the debug on) is an error; a spelled -DMDBX_CHECKING
-#     must be a value CMake accepts (OFF, ON, an integer -1..3).
+#     must be a value CMake accepts (OFF, ON, an integer -1..3);
+#   * the counts of the cells and the profiles are stated nowhere: a count
+#     statement in the prose is verified per statement against the one
+#     quantity its words name (the total, a named profile's size, the
+#     computed noun count) over the registry's notes, the canonical docs,
+#     tests/AGENTS.md and the workflow headers — a stale stated count is
+#     an error naming the place and the actual size, and `list-counts`
+#     lists the statements over the whole prose scope with their accounts.
 #
 # Exit codes: 0 = ok, 1 = validation errors/gaps, 2 = usage error.
 
@@ -101,13 +108,15 @@ def find_cell(cells, cid):
 
 def _last_option(cell, name):
     """The last -D<name> value spelled in the cell's cmake args, or None
-    when the option is not spelled. Last-wins like the cmake command line
-    and the census parser: a repeated spelling takes its last value."""
+    when the option is not spelled - both -D<name>=… and -D <name>=… (the
+    argv spelling with the space), the value trimmed. Last-wins like the
+    cmake command line and the census parser: a repeated spelling takes
+    its last value."""
     value = None
     for arg in cell.get("cmake") or []:
-        m = re.match(rf"-D{name}(?::\w+)?=(.*)", arg)
+        m = re.match(rf"-D\s*{name}(?::\w+)?=(.*)", arg)
         if m:
-            value = m.group(1)
+            value = m.group(1).strip()
     return value
 
 
@@ -280,6 +289,404 @@ def check_structure(cfg, errors):
         p = REPO_ROOT / prefix
         if not p.exists():
             errors.append(f"common_prefix '{prefix}' does not exist in tree")
+
+    # the counts of the cells and the profiles are stated nowhere: the
+    # registry is the count (a hand-written copy went stale the day its
+    # shape moved - the nightly workflow header, the registry notes), so a
+    # stated count must at least be a size the registry actually has
+    check_count_statements(cfg, errors)
+
+
+# --- the count statements: the registry is the one source of the counts
+# (AGENTS.md, `@anchor:agents-md-code-style` — no duplicated constant) - its
+# length is the total, tests/ci/select-cells.py --profile <name> answers a
+# profile, the change-addressed gate is the selector's answer. A count
+# statement that reappears in the prose is verified per statement against
+# the one quantity its own words name - never against the union of the
+# registry's sizes (a number answering any size would pass beside the
+# profile it names and beside a zero registry). The places are the
+# registry's notes and zones_notes, the canonical engineering docs,
+# tests/AGENTS.md and the workflow headers; the `list-counts` command
+# lists every statement of the same shapes over the whole prose scope
+# (docs/engineering/, .github/workflows/, the registry's notes,
+# tests/AGENTS.md - the test files of tests/ci/ are the pins' own
+# fixtures, not prose) and marks each statement's account.
+COUNT_DOC_PLACES = ("docs/engineering/testing-infra-v3.md",
+                    "docs/engineering/workflows.md",
+                    "tests/AGENTS.md")
+COUNT_WORKFLOW_DIR = ".github/workflows"
+
+_NOT_A_COUNT = r"(?![ \t]*(?:%|-?bits?|-?tier))"
+# "<N> cells", with a short word run allowed before the noun ("171
+# build/test cells"); the digits of dotted and hyphenated tokens
+# (ubuntu-24.04, mingw-32, android-21, x86_64) are not counts
+_FREE_COUNT = re.compile(r"(?<![\w.\-])(\d+)" + _NOT_A_COUNT +
+                         r"(?:[ \t]+[\w/-]+){0,2}[ \t]+"
+                         r"(cells?|build-only|emulators?|profiles?|entries)\b",
+                         re.I)
+# "<name> N", "<name>: N", "<name>=N", "<name>(N)", "`name` N" - one line,
+# horizontal whitespace only
+_NAME_COLON_N = re.compile(r"\b`?([a-z][\w-]*)`?[ \t]*[:=(][ \t]*`?[ \t]*"
+                           r"(\d+)" + _NOT_A_COUNT + r"\b", re.I)
+_NAME_TICK_N = re.compile(r"`([a-z][\w-]*)`[ \t]+(\d+)" + _NOT_A_COUNT +
+                          r"\b", re.I)
+_NAME_SPACE_N = re.compile(r"\b([a-z][\w-]*)[ \t]+(\d+)" + _NOT_A_COUNT +
+                           r"\b", re.I)
+# a "cell counts" line spells the statements as name=value pairs
+_CELL_COUNTS_LINE = re.compile(r"cell counts", re.I)
+# "cells=N" / "total: N" - the total, wherever the words name it
+_TOTAL_CELLS_ASSIGN = re.compile(r"\b`?(cells?|total)`?[ \t]*[:=][ \t]*`?[ \t]*"
+                                 r"(\d+)" + _NOT_A_COUNT + r"\b", re.I)
+_NAME_N_PAIR = re.compile(r"\b([a-z][\w-]*)[ \t]*[:=][ \t]*(\d+)\b", re.I)
+# the table row "| `name` | N |"
+_CLAUSE_BOUNDARY = re.compile(r"(?:^|[^\w-])(?:totals?|union|gate|registry)"
+                              r"(?![\w-])", re.I)
+
+
+def _boundary_before(line, pos):
+    """A clause boundary before pos on the line - total(s), union, gate,
+    registry named as words: the number after the boundary is a free count
+    of a computed set (the total, the change-addressed gate, the
+    fail-safe), never a profile attachment."""
+    return _CLAUSE_BOUNDARY.search(line, 0, pos) is not None
+
+
+def _count_noun(word):
+    """The registry quantity a count noun names: 'total'/'cells'/'cell' the
+    total, 'build-only' the build-only cells, 'emulators' the cells with
+    the emulator field, 'profiles' the profiles, 'entries' the common
+    prefixes; None for a word that names no registry quantity."""
+    word = word.lower()
+    for key in ("total", "cell", "cells", "build-only", "emulator",
+                "profile", "entries", "entry"):
+        if word.startswith(key):
+            if key in ("total", "cell", "cells"):
+                return "cell"
+            return "entry" if key.startswith("entr") else key
+    return None
+
+
+def _registry_prose(cfg, errors, report=True):
+    """The registry's notes and zones_notes under their shape guards: not a
+    list, a non-string element (one error per element, naming the index and
+    the type) and not a string are error entries - the well-formed part is
+    returned, the rest skipped, so both commands report and neither
+    crashes. The entries are appended only when `report` - the caller that
+    owns prose reporting (check_structure's count check); the other caller
+    (the option census) reads the guards silently and keeps its own errors
+    flowing to the live list."""
+    notes = cfg.get("notes", [])
+    zones = cfg.get("zones_notes", "")
+    if not report:
+        errors = []
+    if not isinstance(notes, list):
+        errors.append(f"registry notes: a list is expected, got "
+                      f"{type(notes).__name__} - the count check cannot "
+                      f"read it")
+        notes = []
+    else:
+        for i, note in enumerate(notes):
+            if not isinstance(note, str):
+                errors.append(f"registry notes[{i}]: a string is expected, "
+                              f"got {type(note).__name__} - the note is "
+                              f"skipped")
+        notes = [n for n in notes if isinstance(n, str)]
+    if not isinstance(zones, str):
+        errors.append(f"registry zones_notes: a string is expected, got "
+                      f"{type(zones).__name__} - the count check cannot "
+                      f"read it")
+        zones = ""
+    return notes, zones
+
+
+def _workflow_header(path):
+    """The leading comment block of a workflow file - the prose of the
+    header; the code below it (shell, YAML) is not prose and is not
+    scanned (a redirection like the "2>" of resolve-cells.py is not a
+    count statement)."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    i = 0
+    while i < len(lines) and not lines[i].lstrip().startswith("#"):
+        i += 1
+    header = []
+    while i < len(lines) and (lines[i].lstrip().startswith("#")
+                              or not lines[i].strip()):
+        header.append(lines[i])
+        i += 1
+    while header and not header[-1].strip():
+        header.pop()
+    return "\n".join(header)
+
+
+def _count_places(cfg, errors):
+    """The prose places with their texts: the guarded registry notes and
+    zones_notes, the canonical docs, tests/AGENTS.md and every workflow
+    header of .github/workflows."""
+    notes, zones = _registry_prose(cfg, errors)
+    places = [(f"registry note[{i}]", note) for i, note in enumerate(notes)]
+    if zones:
+        places.append(("registry zones_notes", zones))
+    for rel in COUNT_DOC_PLACES:
+        text = _read_rel(rel, errors)
+        if text is not None:
+            places.append((rel, text))
+    workflows = REPO_ROOT / COUNT_WORKFLOW_DIR
+    if workflows.is_dir():
+        for path in sorted(workflows.glob("*.yml")):
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            text = _workflow_header(path)
+            if text:
+                places.append((rel, text))
+    return places
+
+
+def _iter_count_statements(line, profile_names):
+    """The count statements of one line, the one spelling of the shapes for
+    the check and the `list-counts` finder: ('profile', name, number) for a
+    number attached to a profile name (name whitespace/backtick/colon/
+    equal/parenthesis separated, one line, never across a newline),
+    ('total', word, number) for a free '<N> cells' / 'cells: N' /
+    'total: N' whose line names no profile, ('noun', word, number) for the
+    other noun counts, ('cellcounts', name, number) for a name=value pair
+    on a 'cell counts' line, ('unknown', name, number) for such a pair
+    naming no profile and no total."""
+    cellcounts = _CELL_COUNTS_LINE.search(line) is not None
+    seen = set()
+    for pattern in (_NAME_COLON_N, _NAME_TICK_N, _NAME_SPACE_N):
+        for m in pattern.finditer(line):
+            name = m.group(1)
+            canonical = profile_names.get(name.lower())
+            if canonical is None or _boundary_before(line, m.start()):
+                # after a clause boundary the number is a free count of a
+                # computed set - the free scan verifies it
+                continue
+            seen.add((m.start(), m.end()))
+            yield "profile", canonical, m.group(2), m
+    for m in _NAME_N_PAIR.finditer(line):
+        if (m.start(), m.end()) in seen:
+            continue
+        if not cellcounts and _boundary_before(line, m.start()):
+            # after a clause boundary the number is a free count - the
+            # free scan verifies it against the computed sums
+            continue
+        seen.add((m.start(), m.end()))
+        name = m.group(1)
+        canonical = profile_names.get(name.lower())
+        if canonical is not None:
+            yield "profile", canonical, m.group(2), m
+        elif name.lower() in ("total", "cells"):
+            yield "total", name.lower(), m.group(2), m
+        elif _CELL_COUNTS_LINE.search(line):
+            yield "unknown", name, m.group(2), m
+    for m in _TOTAL_CELLS_ASSIGN.finditer(line):
+        if (m.start(), m.end()) in seen:
+            continue
+        seen.add((m.start(), m.end()))
+        yield "total", m.group(1).lower(), m.group(2), m
+    for m in _FREE_COUNT.finditer(line):
+        if (m.start(), m.end()) in seen:
+            continue
+        noun = _count_noun(m.group(2))
+        if noun is None:
+            continue
+        if noun == "cell":
+            yield "free", "cells", m.group(1), m
+        else:
+            yield "noun", noun, m.group(1), m
+
+
+def _profile_sizes(cfg):
+    """The profile sizes of the registry: name -> the length of the id
+    list."""
+    return {p: len(ids) for p, ids in cfg.get("profiles", {}).items()}
+
+
+def _row_patterns(profile_sizes):
+    """The table-row patterns "| `name` | N |", one per profile - shared by
+    the check and the `list-counts` finder."""
+    return {pname: re.compile(r"^[ \t]*\|\s*`?" + re.escape(pname) +
+                              r"`?\s*\|\s*(\d+)\s*\|", re.M)
+            for pname in profile_sizes}
+
+
+def check_count_statements(cfg, errors):
+    """The count statements of the prose are verified per statement against
+    the one quantity the statement's own words name - the registry total,
+    a named profile's size, or the computed count of the noun (build-only
+    cells, cells with the emulator field, profiles, common prefixes) -
+    never against a union of the registry's sizes (a number answering any
+    size would pass beside the profile it names and beside a zero
+    registry). The shapes: '<N> cells' (a short word run allowed: '171
+    build/test cells'), 'cells: N'/'total: N', '<N> build-only',
+    '<N> emulators', '<N> profiles', '<N> entries', a number attached to a
+    profile name on the same line (whitespace, backticks around the name,
+    ':', '=', an opening parenthesis; horizontal whitespace only), the
+    table row '| `name` | N |', and on a 'cell counts' line every
+    name=value pair (a name that is neither the total nor a profile is an
+    error - the registry's own earlier 'linux=23' shape). A number before
+    '%', 'bit', '-bit', '-tier' is not a count; the digits of dotted and
+    hyphenated tokens (ubuntu-24.04, mingw-32, android-21, x86_64) are not
+    counts; the cell notes are not scanned. A malformed field is an error
+    entry, never a silent skip. The places: the registry's notes and
+    zones_notes, the canonical docs (testing-infra-v3.md, workflows.md),
+    tests/AGENTS.md and the workflow headers; `list-counts` lists the same
+    shapes over the whole prose scope."""
+    total = len(cfg.get("cells", []))
+    cells = cfg.get("cells", [])
+    profile_sizes = _profile_sizes(cfg)
+    noun_count = {"cell": total,
+                  "build-only": sum(1 for c in cells if c.get("build_only")),
+                  "emulator": sum(1 for c in cells if c.get("emulator")),
+                  "profile": len(cfg.get("profiles", {})),
+                  "entry": len(cfg.get("common_prefixes", []))}
+    profile_names = {p.lower(): p for p in profile_sizes}
+    row_patterns = _row_patterns(profile_sizes)
+    # the computed set sums a free '<N> cells' can answer: the total, each
+    # profile, the change-addressed gate, the fail-safe (the gate plus
+    # full) - never a number beside a profile name (that is the attached
+    # shape's own strict verification)
+    gate = gated_cells(cfg, [])
+    full = set(cfg.get("profiles", {}).get("full", []))
+    sums = {total} | set(profile_sizes.values())
+    if gate is not None:
+        sums.add(len(gate))
+        sums.add(len(set(gate) | full))
+
+    def flag(place, statement, message):
+        errors.append(f"{place}: the stated count '{statement}' - {message}")
+
+    for place, text in _count_places(cfg, errors):
+        for pname, row in row_patterns.items():
+            for m in row.finditer(text):
+                if int(m.group(1)) != profile_sizes[pname]:
+                    errors.append(
+                        f"{place}: the table row of '{pname}' states "
+                        f"{m.group(1)}, the registry profile holds "
+                        f"{profile_sizes[pname]}")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            # one defect, one entry: the same wrong number spelled twice on
+            # a line (beside the name and free-standing) is flagged once
+            flagged_here = set()
+            for kind, name, number, m in _iter_count_statements(
+                    line, profile_names):
+                statement = m.group(0)
+                if kind == "unknown":
+                    message = None
+                    errors.append(
+                        f"{place}: '{name}={number}' is not a verifiable "
+                        f"count statement: name the profile or the total")
+                elif kind == "profile":
+                    size = profile_sizes[name]
+                    message = None if int(number) == size else \
+                        f"the registry's profile '{name}' holds {size}"
+                elif kind == "free":
+                    message = None if int(number) in sums else (
+                        f"no computed set of the registry holds "
+                        f"{number} cells (the total {total}"
+                        + (f", the change-addressed gate {len(gate)}"
+                           if gate is not None else "")
+                        + (f", the fail-safe {len(set(gate) | full)}"
+                           if gate is not None else "")
+                        + f", the profiles {profile_sizes})")
+                else:
+                    expected = total if kind == "total" else noun_count[name]
+                    if kind == "total" or name == "cell":
+                        message = None if int(number) == expected else \
+                            f"the registry holds {expected} cells"
+                    else:
+                        word = {"build-only": "build-only cells",
+                                "emulator": "emulator cells",
+                                "profile": "profiles",
+                                "entry": "common prefixes"}[name]
+                        message = None if int(number) == expected else \
+                            f"the registry counts {expected} {word}"
+                if message and message not in flagged_here:
+                    flagged_here.add(message)
+                    flag(place, statement, message)
+
+
+def list_count_statements(cfg):
+    """The finder of the count statements over the whole prose scope - the
+    registry's notes and zones_notes, docs/engineering/*.md,
+    .github/workflows/*.yml (their leading comment blocks, the headers -
+    the workflow bodies are code, not prose, and are out of the scope)
+    and tests/AGENTS.md; the test files of tests/ci/ are the pins' own
+    fixtures, not prose. Every statement of the check's shapes - the
+    inline counts and the table rows alike - is printed with its account:
+    accounted when the place is one of check-structure's (the statement is
+    verified there), UNACCOUNTED otherwise, so a hand-written count cannot
+    hide outside the checked places. The check-structure entries of the
+    registry are reported after the statement listing, and the return is 1
+    when anything is UNACCOUNTED or the structure is broken, else 0 -
+    report-only for the statements, a gate for both - main() propagates it. A shape false positive (a
+    numeral that is no registry count - the "2>" redirection of a shell
+    line, a histogram's "31 entries") is reported and reworded in the doc,
+    never silenced by a special case in the shapes."""
+    errors = []
+    profile_names = {p.lower(): p for p in cfg.get("profiles", {})}
+    row_patterns = _row_patterns(_profile_sizes(cfg))
+    entries = []
+    for rel in COUNT_DOC_PLACES:
+        path = REPO_ROOT / rel
+        try:
+            entries.append((rel, path.read_text(encoding="utf-8"), "accounted"))
+        except OSError as e:
+            print(f"{rel}: not readable ({e.strerror})")
+    workflows = REPO_ROOT / COUNT_WORKFLOW_DIR
+    if workflows.is_dir():
+        for p in sorted(workflows.glob("*.yml")):
+            rel = p.relative_to(REPO_ROOT).as_posix()
+            header = _workflow_header(p)
+            if header:
+                entries.append((rel, header, "accounted"))
+    docs = REPO_ROOT / "docs" / "engineering"
+    for p in sorted(docs.glob("*.md")):
+        rel = p.relative_to(REPO_ROOT).as_posix()
+        if rel in COUNT_DOC_PLACES:
+            continue
+        try:
+            entries.append((rel, p.read_text(encoding="utf-8"), "UNACCOUNTED"))
+        except OSError as e:
+            print(f"{rel}: not readable ({e.strerror})")
+    notes, zones = _registry_prose(cfg, errors)
+    entries.append(("tests/ci/config.json (notes, zones_notes)",
+                    "\n".join(notes + ([zones] if zones else [])),
+                    "accounted"))
+    for message in errors:
+        print(f"registry: {message}")
+    structural = []
+    check_structure(cfg, structural)
+    found = accounted = unaccounted = 0
+
+    def report(place, lineno, statement, account):
+        nonlocal found, accounted, unaccounted
+        found += 1
+        if account == "accounted":
+            accounted += 1
+            verdict = "accounted (check-structure verifies it)"
+        else:
+            unaccounted += 1
+            verdict = account
+        print(f"{place}:{lineno}: {statement!r} [{verdict}]")
+
+    for rel, text, account in entries:
+        for pname, row in row_patterns.items():
+            for m in row.finditer(text):
+                lineno = text.count("\n", 0, m.start()) + 1
+                report(rel, lineno,
+                       f"the table row of '{pname}' states {m.group(1)}",
+                       account)
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for kind, name, number, m in _iter_count_statements(
+                    line, profile_names):
+                report(rel, lineno, m.group(0), account)
+    print(f"list-counts: {found} statement(s) ({accounted} accounted, "
+          f"{unaccounted} UNACCOUNTED) - the prose scope: "
+          f"docs/engineering/*.md, {COUNT_WORKFLOW_DIR}/*.yml headers, "
+          f"tests/AGENTS.md, the registry's notes")
+    for message in structural:
+        print(f"check-structure: {message}")
+    return 1 if (unaccounted or structural) else 0
 
 
 def check_coverage(cfg, errors):
@@ -554,7 +961,8 @@ def check_option_census(cfg, errors):
         errors.append("option census: CMakeLists.txt holds no MDBX add_option "
                       "calls (or the file is missing) - nothing to account")
         return
-    accounting = cfg.get("zones_notes", "") + " " + " ".join(cfg.get("notes", []))
+    notes, zones = _registry_prose(cfg, errors)
+    accounting = zones + " " + " ".join(notes)
     carried = set()
     for cell in cfg.get("cells", []):
         cid = cell["id"]
@@ -590,7 +998,8 @@ def check_option_census(cfg, errors):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("cmd", choices=("check-coverage", "check-structure"))
+    ap.add_argument("cmd", choices=("check-coverage", "check-structure",
+                                    "list-counts"))
     ap.add_argument("--registry", default=str(REGISTRY))
     args = ap.parse_args()
 
@@ -601,6 +1010,8 @@ def main():
     if args.cmd == "check-coverage":
         check_coverage(cfg, errors)
         check_option_census(cfg, errors)
+    if args.cmd == "list-counts":
+        return list_count_statements(cfg)
 
     if errors:
         print(f"validate-config[{args.cmd}]: {len(errors)} issue(s):",

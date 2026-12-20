@@ -1,7 +1,7 @@
 name: ci-linux
 
 # Infra v3 platform gate for Linux (see docs/engineering/testing-infra-v3.md).
-# The nightly resolve runs the linux-nightly profile (14 registry cells) with
+# The nightly resolve runs the linux-nightly profile with
 # the full ctest scope: the RelWithDebInfo checked tier (CHECKING=2, DEBUG=1 —
 # RelWithDebInfo keeps the tests fast where the Debug build type carries no
 # platform meaning), the clang surface + profgc, the AddressSanitizer/UBSan

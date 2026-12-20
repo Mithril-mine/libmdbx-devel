@@ -71,6 +71,31 @@ test_exception_field_with_the_debug_on_is_flagged,
 test_boolean_checking_spellings_are_invalid,
 test_cmake_valid_checking_values_are_not_invalid,
 test_real_registry_satisfies_the_checking_policy.
+And the count-statement pins (check_count_statements, run by
+check_structure): the counts of the cells and the profiles are stated
+nowhere — the registry is the count (its length, a profile's id list, the
+change-addressed gate; tests/ci/select-cells.py --profile <name> answers a
+profile), so a count stated in the registry notes or the canonical docs
+must be a size the registry actually has,
+https://github.com/Mithril-mine/libmdbx-devel/issues/751:
+test_stale_free_count_is_flagged,
+test_true_counts_pass,
+test_total_and_cells_assignment_shapes,
+test_collision_with_another_profile_is_flagged,
+test_zero_and_prefix_only_counts_are_flagged,
+test_cell_counts_line_pairs,
+test_computed_noun_counts,
+test_workflow_header_count_is_flagged,
+test_stale_attached_count_is_flagged,
+test_stale_table_row_is_flagged,
+test_version_tokens_are_not_counts,
+test_real_registry_states_no_false_counts,
+test_stale_count_fails_the_check_structure_command,
+test_malformed_notes_field_is_an_error_entry,
+test_non_string_note_element_is_an_error_entry,
+test_malformed_zones_notes_field_is_an_error_entry.
+And the `list-counts` finder pins (round 4): test_finder_clean_tree_rc0,
+test_finder_unaccounted_doc_rc1, test_finder_table_row_printed_rc1.
 """
 
 import importlib.util
@@ -763,3 +788,459 @@ def test_cmake_valid_checking_values_are_not_invalid():
         assert len(errors) == 1, arg
         assert "checking_exception" in errors[0], arg
         assert "CMake rejects" not in errors[0], arg
+# --- the count statements (check_structure -> check_count_statements): the
+# counts of the cells and the profiles are stated nowhere - the registry is
+# the count - and a count statement that reappears in the prose is verified
+# per statement against the one quantity its own words name (the total, a
+# named profile's size, the computed noun count), never against a union of
+# the registry's sizes: a number answering any size would pass beside the
+# profile it names and beside a zero registry.
+
+
+def count_cfg(notes=(), zones=None):
+    """A small registry: 5 cells, push-quick of 3, win-gate of 2 (the
+    change-addressed gate is their union of 5), 4 common prefixes."""
+    return {"cells": [{"id": f"c{i}"} for i in range(5)],
+            "profiles": {"push-quick": ["c0", "c1", "c2"],
+                         "win-gate": ["c3", "c4"]},
+            "common_prefixes": ["src/", "cmake/", "tests/", "docs/"],
+            "notes": list(notes),
+            "zones_notes": zones or ""}
+
+
+def test_stale_free_count_is_flagged():
+    """A stated cell count off the registry total: one error naming the
+    place and the actual total."""
+    errors = []
+    vc.check_count_statements(
+        count_cfg(notes=("nightly runs the gate: 99 cells on every push",)),
+        errors)
+    assert len(errors) == 1
+    assert errors[0].startswith("registry note[0]:")
+    assert "99" in errors[0]
+
+
+def test_true_counts_pass():
+    """The counts the registry really has - the total on a line of its own,
+    a profile's size attached to its name - are green."""
+    errors = []
+    vc.check_count_statements(count_cfg(notes=(
+        "the fail-safe runs 5 cells\npush-quick profile: 3 cells, "
+        "fast scope")), errors)
+    assert errors == []
+    errors = []
+    vc.check_count_statements(count_cfg(
+        zones="the nightly set: push-quick 3 and win-gate 2\n"
+              "the fail-safe runs 5 cells"), errors)
+    assert errors == []
+
+
+def test_total_and_cells_assignment_shapes():
+    """'total=N' and 'cells=N' (and the colon form) are statements about
+    the registry total - the true value green, a stale one flagged."""
+    errors = []
+    vc.check_count_statements(count_cfg(
+        notes=("total=5 everywhere; cells: 5 in the registry; "
+               "cells=5 after the rework",)), errors)
+    assert errors == []
+    errors = []
+    vc.check_count_statements(count_cfg(notes=("total=175",)), errors)
+    assert len(errors) == 1
+    assert errors[0].startswith("registry note[0]:")
+    assert "total=175" in errors[0]
+    assert "holds 5 cells" in errors[0]
+
+
+def test_collision_with_another_profile_is_flagged():
+    """A number beside a profile name answers that profile alone: 5 is the
+    total here, yet beside 'push-quick' it states push-quick's size - the
+    collision with another profile's size (win-gate holds 2, the union
+    would have accepted 5) is flagged."""
+    errors = []
+    vc.check_count_statements(count_cfg(
+        zones="push-quick: 5 cells, fast scope"), errors)
+    assert len(errors) == 1
+    assert errors[0].startswith("registry zones_notes:")
+    assert "holds 3" in errors[0]
+
+
+def test_zero_and_prefix_only_counts_are_flagged():
+    """A count is not accepted for answering some other registry quantity:
+    '0 cells' on a non-empty registry and '4 cells' where 4 is only the
+    common-prefix count are both flagged."""
+    for note, stale in (("the sweep found 0 cells", "0 cells"),
+                        ("the set holds 4 cells", "4 cells")):
+        errors = []
+        vc.check_count_statements(count_cfg(notes=(note,)), errors)
+        assert len(errors) == 1, note
+        assert f"no computed set of the registry holds {stale}" in \
+            errors[0], note
+
+
+def test_cell_counts_line_pairs():
+    """On a 'cell counts' line every name=value pair is a statement: the
+    total and the profile names verify, any other name is an error - the
+    registry's own earlier 'linux=23' shape cannot pass silently."""
+    errors = []
+    vc.check_count_statements(count_cfg(notes=(
+        "cell counts: total=5, push-quick=3, win-gate=2 - all stated",)), errors)
+    assert errors == []
+    errors = []
+    vc.check_count_statements(count_cfg(notes=(
+        "cell counts: linux=29, total=5",)), errors)
+    assert len(errors) == 1
+    assert "not a verifiable count statement" in errors[0]
+    assert "linux=29" in errors[0]
+
+
+def test_computed_noun_counts():
+    """'<N> build-only', '<N> emulators', '<N> profiles' and '<N> entries'
+    are verified against the computed count of the noun, not the union:
+    with one build-only cell and one emulator cell in the registry the
+    true 1s are green, and the stale 2/0/3/5 are each flagged once with
+    the noun's word in the message."""
+    cfg = count_cfg()
+    cfg["cells"][0]["build_only"] = True
+    cfg["cells"][1]["emulator"] = {"api-level": 30}
+    errors = []
+    vc.check_count_statements(cfg, errors)
+    assert errors == []
+    for note in ("the matrix drives 1 build-only",
+                 "the fleet runs 1 emulators",
+                 "2 profiles registered",
+                 "4 entries listed"):
+        scoped = dict(cfg)
+        scoped["notes"] = [note]
+        errors = []
+        vc.check_count_statements(scoped, errors)
+        assert errors == [], (note, errors)
+    for stale, word in (("2 build-only", "counts 1 build-only cells"),
+                        ("0 emulators", "counts 1 emulator cells"),
+                        ("3 profiles", "counts 2 profiles"),
+                        ("5 entries", "counts 4 common prefixes")):
+        scoped = dict(cfg)
+        scoped["notes"] = [f"the records say {stale}"]
+        errors = []
+        vc.check_count_statements(scoped, errors)
+        assert len(errors) == 1, (stale, errors)
+        assert word in errors[0], (stale, errors)
+
+
+def test_workflow_header_count_is_flagged(tmp_path, monkeypatch):
+    """The workflow headers are scanned: a stale count planted in one is
+    an error naming the workflow file (the incident's own location)."""
+    root = write_tree(tmp_path, monkeypatch, sc=SELECT_CELLS_GATE_OK)
+    docs = root / "docs" / "engineering"
+    docs.mkdir(parents=True, exist_ok=True)
+    (docs / "testing-infra-v3.md").write_text("", encoding="utf-8")
+    (docs / "workflows.md").write_text("", encoding="utf-8")
+    (root / "tests" / "AGENTS.md").write_text("", encoding="utf-8")
+    workflows = root / ".github" / "workflows"
+    workflows.mkdir(parents=True, exist_ok=True)
+    (workflows / "ci-linux.yml").write_text(
+        "name: ci-linux\n\n"
+        "# The nightly resolve runs the linux-nightly profile (14 registry "
+        "cells) with the full ctest scope.\n", encoding="utf-8")
+    errors = []
+    vc.check_count_statements(count_cfg(), errors)
+    assert len(errors) == 1
+    assert errors[0].startswith(".github/workflows/ci-linux.yml:")
+    assert "no computed set of the registry holds 14 cells" in errors[0]
+
+
+def test_stale_attached_count_is_flagged():
+    """A number attached to a profile name must be that profile's size: the
+    error names the place, the stated number and the actual one."""
+    errors = []
+    vc.check_count_statements(count_cfg(
+        zones="the nightly set: push-quick 7 and win-gate 2"), errors)
+    assert len(errors) == 1
+    assert errors[0].startswith("registry zones_notes:")
+    assert "push-quick 7" in errors[0]
+    assert "holds 3" in errors[0]
+
+
+def test_stale_table_row_is_flagged(tmp_path, monkeypatch):
+    """The profile table's count column is checked row by row — in the
+    flush-left table of testing-infra-v3.md and in the indented copy of
+    workflows.md alike: a stale row names the doc and the actual profile
+    size."""
+    root = write_tree(tmp_path, monkeypatch, sc=SELECT_CELLS_GATE_OK)
+    docs = root / "docs" / "engineering"
+    docs.mkdir(parents=True, exist_ok=True)
+    (root / "tests" / "AGENTS.md").write_text("", encoding="utf-8")
+    (docs / "testing-infra-v3.md").write_text(
+        "| Profile | Cells | Use |\n|---|---|---|\n"
+        "| `push-quick` | 13 | every push |\n", encoding="utf-8")
+    (docs / "workflows.md").write_text(
+        "- **Profile table**:\n\n  | Profile | Cells | Use |\n"
+        "  |---|---|---|\n  | `win-gate` | 99 | the Windows axis |\n",
+        encoding="utf-8")
+    errors = []
+    vc.check_count_statements(count_cfg(), errors)
+    assert len(errors) == 2
+    assert errors[0].startswith("docs/engineering/testing-infra-v3.md:")
+    assert "states 13" in errors[0]
+    assert "holds 3" in errors[0]
+    assert errors[1].startswith("docs/engineering/workflows.md:")
+    assert "states 99" in errors[1]
+    assert "holds 2" in errors[1]
+
+
+def test_version_tokens_are_not_counts():
+    """The digits of dotted and hyphenated tokens, the spelled-out counts
+    and the size/percent qualifiers are not count statements: ubuntu-24.04
+    cell, mingw-32 cells, API-30 x86_64 AVD, "three cells", 64-bit cells,
+    100% of the cells — all green."""
+    errors = []
+    vc.check_count_statements(count_cfg(notes=(
+        "exactly one ubuntu-24.04 cell (the old-image compat); the mingw-32 "
+        "cells; boots an API-30 x86_64 AVD; macos carries three cells of "
+        "the flavor; runs on 64-bit cells; covers 100% of the cells",)),
+        errors)
+    assert errors == []
+
+
+def test_real_registry_states_no_false_counts():
+    """The repository as committed states no counts in the notes or the
+    canonical docs — the check is green without an error entry."""
+    cfg = json.loads(vc.REGISTRY.read_text(encoding="utf-8"))
+    errors = []
+    vc.check_count_statements(cfg, errors)
+    assert errors == []
+
+
+def test_stale_count_fails_the_check_structure_command(tmp_path, monkeypatch,
+                                                       capsys):
+    """check-structure runs the count check: a stale stated count fails the
+    command (the validate-config job)."""
+    root = write_tree(tmp_path, monkeypatch, sc=SELECT_CELLS_GATE_OK)
+    registry = root / "config.json"
+    registry.write_text(json.dumps(count_cfg(
+        notes=("the nightly set: push-quick 7 and win-gate 2",))),
+        encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["validate-config.py",
+                                      "check-structure",
+                                      "--registry", str(registry)])
+    assert vc.main() == 1
+    assert "push-quick 7" in capsys.readouterr().err
+
+
+def test_malformed_notes_field_is_an_error_entry():
+    """A string where the notes list is expected: one error entry naming
+    the field and the expected type — not a silent skip (a string scans as
+    one-character "notes", and every stated count in it stays invisible)."""
+    cfg = count_cfg()
+    cfg["notes"] = "the registry holds 999 cells"
+    errors = []
+    vc.check_count_statements(cfg, errors)
+    assert len(errors) == 1
+    assert errors[0].startswith("registry notes:")
+    assert "a list is expected" in errors[0]
+
+
+def test_non_string_note_element_is_an_error_entry():
+    """A non-string element in the notes: one error per element naming its
+    index and type, the string notes around it are still scanned."""
+    cfg = count_cfg()
+    cfg["notes"] = ["nightly runs 99 cells", 42, None]
+    errors = []
+    vc.check_count_statements(cfg, errors)
+    assert len(errors) == 3
+    assert errors[0].startswith("registry notes[1]:")
+    assert "got int" in errors[0]
+    assert errors[1].startswith("registry notes[2]:")
+    assert "got NoneType" in errors[1]
+    assert "registry note[0]" in errors[2]
+    assert "99" in errors[2]
+
+
+def test_malformed_zones_notes_field_is_an_error_entry():
+    """A list where the zones_notes string is expected: one error entry
+    naming the field and the expected type — the scan is skipped, not a
+    TypeError."""
+    cfg = count_cfg()
+    cfg["zones_notes"] = ["push-quick 7 and win-gate 2"]
+    errors = []
+    vc.check_count_statements(cfg, errors)
+    assert len(errors) == 1
+    assert errors[0].startswith("registry zones_notes:")
+    assert "a string is expected" in errors[0]
+
+
+# --- the `list-counts` finder pins (round 4): the finder shares the
+# check's shapes and table-row patterns, reports the prose-guard errors,
+# returns 1 when anything is UNACCOUNTED (main() propagates it) - a
+# hand-written count cannot hide outside the checked places.
+
+def finder_cfg():
+    """A well-formed registry whose counts are internally consistent: 14
+    cells, push-quick of 12, win-gate of 2 (one build-only, one the
+    emulator pilot)."""
+    return {"cells": [
+        {"id": f"p{i}", "runs-on": "ubuntu-latest",
+         "cmake": ["-DCMAKE_BUILD_TYPE=RelWithDebInfo", "-DMDBX_CHECKING=2"],
+         "ctest": None, "note": "t"} for i in range(12)] + [
+        {"id": "w0", "runs-on": "ubuntu-latest",
+         "cmake": ["-DCMAKE_BUILD_TYPE=Release", "-DMDBX_CHECKING=2"],
+         "ctest": None, "note": "t", "build_only": True},
+        {"id": "w1", "runs-on": "ubuntu-latest",
+         "cmake": ["-DCMAKE_BUILD_TYPE=Release", "-DMDBX_CHECKING=2"],
+         "ctest": None, "note": "t",
+         "emulator": {"api-level": 30, "arch": "x86_64"}}],
+        "profiles": {"push-quick": [f"p{i}" for i in range(12)],
+                     "win-gate": ["w0", "w1"]},
+        "common_prefixes": [],
+        "notes": [], "zones_notes": ""}
+
+
+def finder_tree(tmp_path, monkeypatch, docs=None, rows=None):
+    """A synthetic repo with the scanned docs; `docs` and `rows` are
+    {filename: text} extras planted into docs/engineering (an unaccounted
+    count) and into testing-infra-v3.md (a table row)."""
+    root = write_tree(tmp_path, monkeypatch, sc=SELECT_CELLS_GATE_OK)
+    (root / "CMakeLists.txt").write_text(
+        'add_option(MDBX BUILD_CXX "Build the C++ API" AUTO)\n',
+        encoding="utf-8")
+    docs_dir = root / "docs" / "engineering"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    (docs_dir / "testing-infra-v3.md").write_text(
+        (rows or "") or "\n", encoding="utf-8")
+    (docs_dir / "workflows.md").write_text("\n", encoding="utf-8")
+    (root / "tests" / "AGENTS.md").write_text("\n", encoding="utf-8")
+    for filename, text in (docs or {}).items():
+        (docs_dir / filename).write_text(text, encoding="utf-8")
+    registry = root / "config.json"
+    registry.write_text(json.dumps(finder_cfg()), encoding="utf-8")
+    return root, registry
+
+
+def finder_main(tmp_path, monkeypatch, capsys, registry):
+    monkeypatch.setattr(sys, "argv", ["validate-config.py", "list-counts",
+                                      "--registry", str(registry)])
+    rc = vc.main()
+    return rc, capsys.readouterr().out
+
+
+def test_finder_clean_tree_rc0(tmp_path, monkeypatch, capsys):
+    """A clean tree: the finder exits 0 and prints no statement."""
+    root, registry = finder_tree(tmp_path, monkeypatch)
+    monkeypatch.setattr(vc, "REPO_ROOT", root)
+    rc, out = finder_main(tmp_path, monkeypatch, capsys, registry)
+    assert rc == 0
+    assert "0 statement(s) (0 accounted, 0 UNACCOUNTED)" in out
+
+
+def test_finder_unaccounted_doc_rc1(tmp_path, monkeypatch, capsys):
+    """A count statement in a doc outside the checked places: printed as
+    UNACCOUNTED and the finder exits 1."""
+    root, registry = finder_tree(tmp_path, monkeypatch, docs={
+        "history.md": "the old gate was a fixed list of 25 cells\n"})
+    monkeypatch.setattr(vc, "REPO_ROOT", root)
+    rc, out = finder_main(tmp_path, monkeypatch, capsys, registry)
+    assert rc == 1
+    assert "docs/engineering/history.md" in out
+    assert "UNACCOUNTED" in out
+    assert "25 cells" in out
+
+
+def test_finder_table_row_printed_rc1(tmp_path, monkeypatch, capsys):
+    """A table row is one of the shapes: a planted row in a doc outside
+    the checked places is printed with its line number, marked UNACCOUNTED,
+    and the finder exits 1 (a stale row in a checked place is
+    check-structure's own failure)."""
+    root, registry = finder_tree(tmp_path, monkeypatch, docs={
+        "history.md": "| Profile | Cells | Use |\n|---|---|---|\n"
+                      "| `push-quick` | 13 | every push |\n"})
+    monkeypatch.setattr(vc, "REPO_ROOT", root)
+    rc, out = finder_main(tmp_path, monkeypatch, capsys, registry)
+    assert rc == 1
+    assert "docs/engineering/history.md:3:" in out
+    assert "the table row of 'push-quick' states 13" in out
+    assert "UNACCOUNTED" in out
+
+
+def test_census_errors_flow_under_check_coverage(tmp_path, monkeypatch,
+                                                 capsys):
+    """A cell carrying an unknown -DMDBX_* arg: the census's error flows to
+    the live list and check-coverage fails (rc=1) - the round-3 throwaway
+    list at the census call site discarded every census error."""
+    root, registry = finder_tree(tmp_path, monkeypatch)
+    cfg = json.loads(registry.read_text(encoding="utf-8"))
+    cfg["cells"].append({"id": "odd", "runs-on": "ubuntu-latest",
+                         "cmake": ["-DCMAKE_BUILD_TYPE=Release",
+                                   "-DMDBX_CHECKING=2", "-DMDBX_FOO=1"],
+                         "ctest": None, "note": "t"})
+    registry.write_text(json.dumps(cfg), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["validate-config.py", "check-coverage",
+                                      "--registry", str(registry)])
+    assert vc.main() == 1
+    assert "MDBX_FOO is not an add_option option" in capsys.readouterr().err
+
+
+def test_finder_malformed_registry_rc1(tmp_path, monkeypatch, capsys):
+    """A malformed cell shape: list-counts reports the check-structure
+    entries after the statement listing and exits non-zero."""
+    root, registry = finder_tree(tmp_path, monkeypatch)
+    cfg = json.loads(registry.read_text(encoding="utf-8"))
+    cfg["cells"].append({"id": "broken"})
+    registry.write_text(json.dumps(cfg), encoding="utf-8")
+    monkeypatch.setattr(vc, "REPO_ROOT", root)
+    monkeypatch.setattr(sys, "argv", ["validate-config.py", "list-counts",
+                                      "--registry", str(registry)])
+    assert vc.main() != 0
+    assert "broken: missing 'runs-on'" in capsys.readouterr().out
+
+
+def test_free_counts_against_computed_sums(tmp_path, monkeypatch):
+    """The round-5 sentences: a free '<N> cells' is verified against the
+    computed set sums (the total, the change-addressed gate, the
+    fail-safe, the profile sizes) and never attached to a profile name
+    after a clause boundary; the stale variants fail naming the
+    quantities."""
+    pq = [f"p{i}" for i in range(12)]
+    wg = [f"w{i}" for i in range(9)]
+    full = pq[:6] + wg[:5] + [f"f{i}" for i in range(13)]
+    cells = [{"id": i} for i in set(pq) | set(wg) | set(full) |
+             {f"x{i}" for i in range(6)}]
+    cfg = {"cells": cells,
+           "profiles": {"push-quick": pq, "win-gate": wg, "full": full},
+           "common_prefixes": [], "notes": [], "zones_notes": ""}
+    import types
+    sc = types.ModuleType("sc")
+    sc.change_addressed_cells = lambda c: list(dict.fromkeys(pq + wg))
+    monkeypatch.setattr(vc, "_import_rel",
+                        lambda rel, mod, errors:
+                        sc if "select-cells" in rel else None)
+    for sentence in ("The push-quick profile picks 12 cells; the union "
+                     "totals 21 cells.",
+                     "the change-addressed gate has 21 cells "
+                     "(push-quick 12 + win-gate 9)",
+                     "the fail-safe covers the gate plus full = 34 cells"):
+        scoped = dict(cfg)
+        scoped["zones_notes"] = sentence
+        errors = []
+        vc.check_count_statements(scoped, errors)
+        assert errors == [], (sentence, errors)
+    for sentence, stale in (("The push-quick profile picks 12 cells; the "
+                             "union totals 22 cells.", "22 cells"),
+                            ("the change-addressed gate has 22 cells "
+                             "(push-quick 12 + win-gate 9)", "22 cells")):
+        scoped = dict(cfg)
+        scoped["zones_notes"] = sentence
+        errors = []
+        vc.check_count_statements(scoped, errors)
+        assert len(errors) == 1, (sentence, errors)
+        assert stale in errors[0], (sentence, errors)
+        assert "no computed set of the registry holds" in errors[0], \
+            (sentence, errors)
+
+
+def test_d_space_form_and_trimmed_value():
+    """-D MDBX_CHECKING=2 (the argv spelling with the space) and a
+    trailing-space value are classified like the plain form: checked."""
+    for arg in ("-D MDBX_CHECKING=2", "-DMDBX_CHECKING=2 "):
+        errors = []
+        vc.check_structure({"cells": [checking_cell(checking=arg)],
+                            "profiles": {}}, errors)
+        assert errors == [], arg
