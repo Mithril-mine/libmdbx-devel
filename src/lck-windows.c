@@ -660,6 +660,28 @@ int lck_tst_lck_op_hold_arm(void) { return MDBX_ENOSYS; }
 int lck_tst_lck_op_hold_hit(void) { return MDBX_ENOSYS; }
 int lck_tst_lck_op_hold_release(void) { return MDBX_ENOSYS; }
 int lck_tst_fcntl_ops_downgrade(void) { return MDBX_ENOSYS; }
+
+/* The stubs of the testing API's flavor hooks: the WIN32FILES flavor carries
+ * no lock region's opaque mutex at all, so the entry points refuse - see
+ * their contract in src/lck.h. Dev-only: the caller is tests/api.c, cut from
+ * the amalgamated sources. */
+__cold int lck_poke_wrt_owner(MDBX_env *env, uint32_t pid, const bool waiters) {
+  (void)env;
+  (void)pid;
+  (void)waiters;
+  return MDBX_ENOSYS;
+}
+
+__cold int lck_poke_rdt_owner(MDBX_env *env, uint32_t pid) {
+  (void)env;
+  (void)pid;
+  return MDBX_ENOSYS;
+}
+
+__cold int lck_heal_raced_by_waiter(MDBX_env *env) {
+  (void)env;
+  return MDBX_ENOSYS;
+}
 /*< dist-cutoff-end */
 
 int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t current_pid) {

@@ -514,8 +514,10 @@ LIBMDBX_API int mdbx_tst_lck_livepid_check(const MDBX_env *env, uint32_t pid);
  * \param env  The environment whose lock file's word to replace.
  * \param pid  The process id the planted word names.
  * \param waiters  Whether the planted word carries the waiters flag.
- * \return MDBX_SUCCESS, MDBX_EINVAL without a lock file, or MDBX_ENOSYS in
- *   a build without the FUTEX flavor (the body is compiled out).
+ * \return MDBX_SUCCESS on the FUTEX flavor, MDBX_EINVAL for a null
+ *   environment or without a lock file there, MDBX_ENOSYS on every other
+ *   locking flavor - the stubs refuse unconditionally, a null environment
+ *   included (see `lck_poke_wrt_owner()` in src/lck.h).
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_lck_poke_wrt_owner(const MDBX_env *env, uint32_t pid, bool waiters);
 
@@ -533,8 +535,10 @@ LIBMDBX_API int mdbx_tst_lck_poke_wrt_owner(const MDBX_env *env, uint32_t pid, b
  * (https://github.com/Mithril-mine/libmdbx-devel/issues/733).
  * \param env  The environment whose lock file's word to replace.
  * \param pid  The process id the planted word names.
- * \return MDBX_SUCCESS, MDBX_EINVAL without a lock file, or MDBX_ENOSYS in
- *   a build without the FUTEX flavor (the body is compiled out).
+ * \return MDBX_SUCCESS on the FUTEX flavor, MDBX_EINVAL for a null
+ *   environment or without a lock file there, MDBX_ENOSYS on every other
+ *   locking flavor - the stubs refuse unconditionally, a null environment
+ *   included (see `lck_poke_rdt_owner()` in src/lck.h).
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_lck_poke_rdt_owner(const MDBX_env *env, uint32_t pid);
 
@@ -658,8 +662,10 @@ LIBMDBX_API int mdbx_tst_lck_fcntl_ops_downgrade(void);
  * process' pid with another stamp - and the environment is expected to be
  * idle (no write transaction anywhere).
  * \param env  The environment whose lock file's words to heal.
- * \return MDBX_SUCCESS, MDBX_EINVAL without a lock file, or MDBX_ENOSYS in
- *   a build without the FUTEX flavor (the body is compiled out).
+ * \return MDBX_SUCCESS on the FUTEX flavor, MDBX_EINVAL for a null
+ *   environment or without a lock file there, MDBX_ENOSYS on every other
+ *   locking flavor - the stubs refuse unconditionally, a null environment
+ *   included (see `lck_heal_raced_by_waiter()` in src/lck.h).
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_lck_heal_raced_by_waiter(const MDBX_env *env);
 
@@ -1074,7 +1080,8 @@ LIBMDBX_API int mdbx_tst_probe_ipc_active(void);
  * top bit of the word that mdbx_tst_lck_wrt_lock_bytes() copies. The word is
  * `{flag | stamp << 32 | pid}`: the stamp is read after the flag is masked
  * out. The value is a constant of that flavor's lock-file format; pinned to
- * the internal one by a STATIC_ASSERT in tests/api.c where the flavor is built.
+ * the internal one by a STATIC_ASSERT in tests/api.c, whose counterpart is
+ * defined on every flavor for the pin's sake (src/layout-lck.h).
  * \ingroup c_testing */
 #define MDBX_TST_LCK_WAITERS_FLAG (UINT64_C(1) << 63)
 

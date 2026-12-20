@@ -572,38 +572,38 @@ with fault injection (the probe-bus/MPROBE family).
 - an implementation must be **inert unless explicitly called** and must
   not be gated by `#if` conditionals (see AGENTS.md of the root,
   `@anchor:agents-md-code-style`): the no-op-when-unused rule replaces
-  compile-time cuts. The exception named: the `osal_ipclock_t` object
-  carries the 64-bit
-  `owner` word only on the FUTEX flavor (`src/layout-lck.h`; the lock
-  objects of the other flavors are an OS mutex, a semaphore, or a bare
-  pid - none carries the 64-bit `owner` word) - a hook over it cannot be
-  written at all without a compile gate. The poke hooks
-  (`mdbx_tst_lck_poke_wrt_owner()`/`mdbx_tst_lck_poke_rdt_owner()`, the
-  wrt one carried the pre-existing form) and the heal hook paired with
-  them (`mdbx_tst_lck_heal_raced_by_waiter()`) share the
-  `#if MDBX_LOCKING == MDBX_LOCKING_FUTEX` /
-  `#else return MDBX_ENOSYS` pair (the `tst_lck_poke_owner()` helper is
-  defined inside the same gated leg, before its callers), which is
-  ENOSYS-by-construction, not a drift of the no-op-when-unused rule. The
-  expected effect: the flavor-only members stay reachable to the tests
-  with no widening of the runtime surface - a runtime form is impossible
-  for such members, the flavor is the compile-time choice. What it may
-  worsen: the exception extended to future flavor-only members weakens
-  the no-op-when-unused rule - keep the list of the gated hooks
-  exhaustive. The way to see both: every `#if` on `MDBX_LOCKING` in
-  tests/api.c is enumerated here (today: the two `== MDBX_LOCKING_FUTEX`
-  pairs - the hooks' one and the errno-comparison one of
-  `mdbx_tst_lck_inject_wait_err()`, the flavor-knowledge of the FUTEX
-  flavor inside a flavor-agnostic hook: the counter's sole consumer is
-  the wait of src/lck-futex.c, and on Windows EINTR is poisoned
-  (src/osal/windows/push-posix-macros.h) - and one `MDBX_LOCKING > 0`);
-  a mismatch is a subject of the review. The
-  incident behind it:
+  compile-time cuts. A flavor-only subject needs no gate either: the hook
+  forwards to an engine entry point declared for every flavor; the flavor
+  files select the definition at compile time (their existing
+  `#if MDBX_LOCKING` arms), the entry points themselves carry no cut. The
+  hooks over the FUTEX
+  flavor's 64-bit lock words (`mdbx_tst_lck_poke_wrt_owner()`/
+  `mdbx_tst_lck_poke_rdt_owner()`/`mdbx_tst_lck_heal_raced_by_waiter()`)
+  forward to `lck_poke_wrt_owner()`/`lck_poke_rdt_owner()`/
+  `lck_heal_raced_by_waiter()` (src/lck.h): the FUTEX arm of
+  src/lck-futex.c plants the words and runs the heal, the other flavors
+  answer `MDBX_ENOSYS` from their stubs (src/lck-posix.c,
+  src/lck-windows.c). The word exists on the FUTEX flavor alone
+  (`src/layout-lck.h`; the lock objects of the other flavors are an OS
+  mutex, a semaphore, or a bare pid - none carries the 64-bit `owner`
+  word), and the entry points carry `MDBX_MAYBE_UNUSED MDBX_INTERNAL`, so
+  a build without the tests loses nothing. The expected effect: the
+  flavor-only members stay reachable to the tests with no `#if` of their
+  own. The way to see it: every `#if` on `MDBX_LOCKING` in
+  tests/api.c is enumerated here (today: one `== MDBX_LOCKING_FUTEX` pair
+  - the errno-comparison of `mdbx_tst_lck_inject_wait_err()`, the
+  flavor-knowledge of the FUTEX flavor inside a flavor-agnostic hook: the
+  counter's sole consumer is the wait of src/lck-futex.c, and on Windows
+  EINTR is poisoned (src/osal/windows/push-posix-macros.h) - and one
+  `MDBX_LOCKING > 0`, the `mdbx_tst_lck_wrt_lock_bytes()` report, whose
+  `wrt_lock` field exists only where the lock region has one); a mismatch
+  is a subject of the review. The incidents behind it:
   https://github.com/Mithril-mine/libmdbx-devel/issues/733 - the
   busy-ladders' hooks of
   https://github.com/Mithril-mine/libmdbx-devel/pull/873 needed the
-  reader-table word, beside the wrt variant that carried the gate
-  already;
+  reader-table word, beside the wrt variant that carried the gate already;
+  https://github.com/Mithril-mine/libmdbx-devel/issues/734 - way A moved
+  the gates into the engine's entry points, the hooks' cut is gone;
 - when mirroring internal constants (zone flags, walk options, page
   types), define the public `MDBX_TST_*` value in the header and pin the
   correspondence with a `STATIC_ASSERT_MSG` in `tests/api.c` (a drift is

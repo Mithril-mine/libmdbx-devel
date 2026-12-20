@@ -12,6 +12,16 @@
  * one. */
 #define MDBX_LOCK_VERSION 8
 
+/* The waiters flag of the FUTEX flavor's 64-bit lock word (the flavor's arm
+ * below): the top bit, raised by a waiter that stops waiting without a wake
+ * and cleared by every write that frees the word or takes it over. The
+ * constant is defined for every flavor - it is a part of that flavor's
+ * lock-file format, no other flavor's layout builds on it - so the testing
+ * API's mirror (MDBX_TST_LCK_WAITERS_FLAG of tests/api.h) is pinned against
+ * it on every flavor, without a flavor cut; the flavor's own stamp mask
+ * below keeps deriving from it. */
+#define LCK_FUTEX_WAITERS_FLAG (UINT64_C(1) << 63)
+
 #if MDBX_LOCKING == MDBX_LOCKING_WIN32FILES
 
 #define MDBX_LCK_SIGN UINT32_C(0xF10C)
@@ -43,9 +53,8 @@ typedef sem_t osal_ipclock_t;
  * another generation's stamp is provably a leftover of a dead predecessor.
  * The generic mechanics live in src/lck-futex.c. */
 #define MDBX_LCK_SIGN UINT32_C(0xF7EE)
-/* The layout of the word: the waiters flag in the top bit, the stamp of
- * the holder's generation in the 31 bits under it, the pid in the low 32. */
-#define LCK_FUTEX_WAITERS_FLAG (UINT64_C(1) << 63)
+/* The layout of the word: the waiters flag (above) in the top bit, the stamp
+ * of the holder's generation in the 31 bits under it, the pid in the low 32. */
 /* The stamp takes every bit between the flag and the pid. */
 #define LCK_FUTEX_STAMP_MASK (uint32_t)((LCK_FUTEX_WAITERS_FLAG >> 32) - 1)
 typedef struct osal_ipclock {

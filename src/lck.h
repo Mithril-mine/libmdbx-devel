@@ -45,19 +45,6 @@ MDBX_INTERNAL int lck_ipclock_ownerdead_recover(MDBX_env *env, osal_ipclock_t *i
 ///   next environment creation or open, so that a word left by an ancestor
 ///   never reads as the child's own generation.
 MDBX_INTERNAL void lck_futex_afterfork(void);
-/// \brief The liveness probe of the heal at the open: answers whether the
-///   process of the pid has the database open, as lck_livepid_check() does.
-///   The heal takes it for an argument, so that a test can act between the
-///   heal's read of the lock words and their release (tests/api.c).
-typedef int (*lck_futex_liveness_probe)(MDBX_env *env, uint32_t pid);
-/// \brief Heals the leftovers of a crash that name this process' pid: frees
-///   the lock words a dead predecessor left, as lck_init_flavor() does at
-///   the open. A leftover is freed while it still names the pid with another
-///   stamp, whatever a waiter raised on it meanwhile. Un-hidden for the
-///   testing API alone: its round after a failed CAS is forced in no other
-///   way, for a waiter must raise its flag on the leftover between the
-///   heal's read and its release.
-MDBX_INTERNAL void lck_futex_heal_leftovers(MDBX_env *env, lck_futex_liveness_probe probe);
 #else
 #define lck_futex_afterfork() ((void)0)
 #endif /* MDBX_LOCKING == MDBX_LOCKING_FUTEX */
@@ -280,6 +267,41 @@ MDBX_MAYBE_UNUSED MDBX_INTERNAL int lck_tst_lck_op_hold_release(void);
 ///   made yet - the word is still zero), or MDBX_ENOSYS on the legs without
 ///   the choice (no OFD locks, Windows).
 MDBX_MAYBE_UNUSED MDBX_INTERNAL int lck_tst_fcntl_ops_downgrade(void);
+
+/// \brief Plants a dead holder's liveness word into the FUTEX flavor's
+///   write-txn lock: the given pid with the stamp zero, which no live process
+///   carries - the leftover a crashed holder leaves behind - with the waiters
+///   flag optional. Serves the testing API's mdbx_tst_lck_poke_wrt_owner()
+///   (tests/api.{h,c}). The word exists on the FUTEX flavor alone: the FUTEX
+///   arm (src/lck-futex.c) plants it, every other flavor answers MDBX_ENOSYS
+///   from its stub (src/lck-posix.c, src/lck-windows.c).
+/// \return MDBX_SUCCESS on the FUTEX flavor, MDBX_EINVAL without an
+///   environment or its lock region there, otherwise MDBX_ENOSYS.
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int lck_poke_wrt_owner(MDBX_env *env, uint32_t pid, bool waiters);
+
+/// \brief Plants a holder's liveness word into the FUTEX flavor's reader-table
+///   lock, the 64-bit word a read-only transaction takes as well: the same
+///   leftover-shaped word the write-txn lock gets. Serves the testing API's
+///   mdbx_tst_lck_poke_rdt_owner() (tests/api.{h,c}). The word exists on the
+///   FUTEX flavor alone: the FUTEX arm (src/lck-futex.c) plants it, every
+///   other flavor answers MDBX_ENOSYS from its stub (src/lck-posix.c,
+///   src/lck-windows.c).
+/// \return MDBX_SUCCESS on the FUTEX flavor, MDBX_EINVAL without an
+///   environment or its lock region there, otherwise MDBX_ENOSYS.
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int lck_poke_rdt_owner(MDBX_env *env, uint32_t pid);
+
+/// \brief Runs the FUTEX flavor's heal of the crash leftovers that name this
+///   process' pid (lck_futex_heal_leftovers()) with the racing-waiter
+///   liveness probe of its own - the entry point lets the testing API play a
+///   waiter between the heal's read of the lock words and their release.
+///   Serves the testing
+///   API's mdbx_tst_lck_heal_raced_by_waiter() (tests/api.{h,c}). The words
+///   exist on the FUTEX flavor alone: the FUTEX arm (src/lck-futex.c) runs
+///   the heal, every other flavor answers MDBX_ENOSYS from its stub
+///   (src/lck-posix.c, src/lck-windows.c).
+/// \return MDBX_SUCCESS on the FUTEX flavor, MDBX_EINVAL without an
+///   environment or its lock region there, otherwise MDBX_ENOSYS.
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int lck_heal_raced_by_waiter(MDBX_env *env);
 /*< dist-cutoff-end */
 
 /// \brief Whether an environment of this process is open on the lck-file whose
