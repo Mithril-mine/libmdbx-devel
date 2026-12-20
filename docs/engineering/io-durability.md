@@ -846,7 +846,11 @@ Counting conventions:
   the sign-only re-commit of the head meta, 0 with the
   `MDBX_META_RW_ALIAS`-enabled build (the alias stores go to the mapping)
   — `src/dxb.c`, `dxb_pwrite_meta_draft_then_commit()` and the sign-only
-  branch of `dxb_sync_locked()`.
+  branch of `dxb_sync_locked()`;
+- the close-time `ftruncate(lck, 0)` of `src/lck-posix.c` (`lck_destroy()` of
+  the last process, once the lck pages are synced) is a size syscall, not a
+  sync request: it appears in `ftruncate` traces and in the strace tier's
+  `ftruncate` class, not in the sync-class budget.
 
 Assumptions behind every table: Linux kernel ≥ 3.6 with a working
 `fdatasync()`; `MDBX_MMAP_NEEDS_JOLT` = 0; `MDBX_AVOID_MSYNC` = 0 on POSIX
@@ -877,6 +881,8 @@ budget.
 | forced sync (`env_sync(force=true)`) | mode bits cleared to the durable shape (`flags &= MDBX_WRITEMAP`) | same clearing, durable shape |
 | periodic full flush (flushmode only, `src/dxb.c` after step 2) | — | `flush_full` once per `flush_full_period` (42 s default, `src/api-opts.c`) in durable modes |
 | close of the last process (flushmode only, `src/lck-posix.c` / `src/lck-windows.c`) | — | `flush_full`, every writing mode except RDONLY/in-core |
+| steady checkpoint at the allocation growth edge, no autosync (`src/gc-get.c`, the gc-make-steady branch of `gc_alloc_ex()`) | durable-shaped checkpoint — `dxb_sync_locked(env, env->flags & (MDBX_WRITEMAP \| MDBX_NOMETASYNC))` masks `SAFE_NOSYNC` out — i.e. the mode's durable sync pair; clears `unsynced_pages` | same durable shape: `flush_barrier` \| `flush_size` if growing \| `flush_data` if NOMETASYNC, then step 2's `flush_data` (`flush_none` for NOMETASYNC) |
+| first allocation under `MDBX_UTTERLY_NOSYNC`, the steady-point wipe (`src/gc-get.c`, the gc-wipe-steady branch of `gc_alloc_ex()`, via `meta_wipe_steady()`) | `SYNC_DATA` \| `SYNC_IODQ` | `flush_data` |
 | `meta_sync()`, `meta_wipe_steady()`, `meta_override()` (`src/meta.c`) | `SYNC_DATA \| SYNC_IODQ` | `flush_data` |
 | spill (`src/spill.c`) and resize (`src/dxb-resize.c`) kicks | `SYNC_KICK` | `flush_kick` |
 | lck-region init, once per open (`src/lck.c`) | `SYNC_DATA \| SYNC_SIZE` | `flush_size` |
@@ -897,46 +903,80 @@ with size), kick|wait → `FILE_DATA_ONLY`, full or unavailable →
 <!-- @anchor: io-budget-posix-fd -->
 ### Budgets: POSIX, explicit-write leg (no MDBX_WRITEMAP)
 
-On POSIX the write-through `dsync_fd` of the durable iopath does not exist
-(the whole `durable_iopath` block is Windows-only in `src/env.c`; `dsync_fd`
-stays `INVALID_HANDLE_VALUE`, set at `src/api-env.c`), so all data and meta
-writes go through the buffered `lazy_fd`, `unsynced_pages` grows at every
-commit write (`src/txn-basal.c`, the `ctx->fd == env->lazy_fd` guard), and
-step 1 fires on every commit. Sync-call counts per event of workload R:
+On POSIX a write-through `dsync_fd` (`O_DSYNC`) is opened alongside the
+buffered `lazy_fd` for every non-RDONLY, non-`SAFE_NOSYNC` open
+(`src/env.c`, the dsync-handle setup of `env_open()`; the
+`MDBX_OPEN_DXB_DSYNC` case of `osal_openfile()`), and `fd4meta = dsync_fd`
+unless NOMETASYNC. A commit whose data batch fits
+`MDBX_opt_writethrough_threshold` (default 2 dirty pages,
+`MDBX_WRITETHROUGH_THRESHOLD_DEFAULT` of `src/page-iov.h`) and finds no
+unsynced pages writes through the `dsync_fd` (`src/txn-basal.c`, the fd
+choice of `txn_basal_commit()`) — no `unsynced_pages` growth, no step-1
+sync — and the durable modes commit their meta through it too, skipping
+step 2's meta sync (the `fd4meta == lazy_fd` gate of `dxb_sync_locked()`).
+The step-1 sync fires only for commits that wrote through the buffered
+`lazy_fd` (batches above the threshold or preceded by unsynced pages).
+Sync-call counts per event of workload R:
 
 | Event | DURABLE master | DURABLE flushmode | NOMETASYNC master | NOMETASYNC flushmode | SAFE_NOSYNC / UTTERLY_NOSYNC master | flushmode |
 |---|---|---|---|---|---|---|
-| small commit: sync calls | 2 × `fdatasync` (steps 1+2: `DATA\|IODQ` — the POSIX switch masks `IODQ` out and hits the `DATA` case) | 2 × `fdatasync` (steps 1+2) | 1 × `fdatasync` (step 1) | 1 × `fdatasync` (step 1) | 0 | 1 × `sync_file_range(WRITE)` |
-| growing commit: sync calls | 1 × `fsync` (step 1, `DATA\|SIZE\|IODQ` — `SIZE` selects the `fsync` leg) + 1 × `fdatasync` (step 2, `DATA\|IODQ` → `DATA` case) | 2 × `fdatasync` | 1 × `fsync` (`DATA\|SIZE`) | 1 × `fdatasync` (`barrier\|data\|size`) | 0 | 1 × `sync_file_range(WRITE)` |
+| small commit: sync calls | 0 for a batch under the writethrough threshold (data and meta go through the `dsync_fd`); 1 × `fdatasync` (step 1) for a batch that outgrew it — workload R's 50 small commits pay 2 in total | 2 × `fdatasync` (steps 1+2) | 1 × `fdatasync` (step 1) | 1 × `fdatasync` (step 1) | 0 | 1 × `sync_file_range(WRITE)` |
+| growing commit: sync calls | 1 × `fsync` (step 1, `DATA\|SIZE\|IODQ` — `SIZE` selects the `fsync` leg) + 0 × `fdatasync` (step 2 skipped — the meta goes through the `dsync_fd`) | 2 × `fdatasync` | 1 × `fsync` (`DATA\|SIZE`) | 1 × `fdatasync` (`barrier\|data\|size`) | 0 | 1 × `sync_file_range(WRITE)` |
 | growing commit: file size | 1 × `fallocate`/`ftruncate` (`osal_fsetsize`) | same | 1 × `fallocate`/`ftruncate` | same | 1 × `fallocate`/`ftruncate` | same |
-| growing commit: resize kick | 1 × `msync(MS_ASYNC)` | 0 (jolt-only request) | 1 × `msync(MS_ASYNC)` | 0 | 1 × `msync(MS_ASYNC)` | 0 |
 | meta writes per commit | 2 × `pwrite` | 2 × `pwrite` | 2 × `pwrite` | 2 × `pwrite` | 2 × `pwrite` | 2 × `pwrite` |
 | data writes per commit | `1..dirty_pages` × `pwritev` | same | same | same | same | same |
-| forced `mdbx_env_sync_ex(true)` after the commits | 0 — nothing to sync (`env_sync()` bails out when `unsynced_pages==0` and the head meta is steady) | 0 | 2 × `fdatasync` (cleared `DATA\|IODQ` hits the `DATA` case at both steps) | 2 × `fdatasync` | 2 × `fdatasync` (same cleared shape) | 2 × `fdatasync` |
+| forced `mdbx_env_sync_ex(true)` after the commits | 0 — nothing to sync (`env_sync()` bails out when `unsynced_pages==0` and the head meta is steady) | 0 | 2 × `fdatasync` (cleared `DATA\|IODQ` hits the `DATA` case at both steps) | 2 × `fdatasync` | SAFE: 1 × `fsync` + 1 × `fdatasync` (the gc-make-steady checkpoint kept the old `geometry.now`, so the cleared durable shape carries the `SIZE` bit — step 1 takes the `fsync` leg); UTTERLY: 2 × `fdatasync` (its checkpoint was wiped — no `SIZE` bit) | 2 × `fdatasync` |
 | close (last process) | 0 | 1 × `fsync` (`flush_full`) | 0 | 1 × `fsync` | 0 | 1 × `fsync` |
 | periodic full flush | — | ≤ 1 × `fsync` per 42-s window | — | none | — | none |
 | open (once): lck init | 1 × `msync(MS_SYNC)` + 1 × `fsync` (on the lck fd) | 1 × `msync(MS_SYNC)` + 1 × `fdatasync` (lck fd) | same as durable | same | same | same |
 
 Workload R totals, sync calls on the data fd, both trees counted over the
 same events (50 small + 1 growing + forced + close): DURABLE master
-101 × `fdatasync` (50×2 small + step 2 of the growing one) + 1 × `fsync`
-(step 1 of the growing one), no close/periodic flush; DURABLE flushmode
+2 × `fdatasync` (only the small commits whose batches outgrew the
+writethrough threshold pay step 1; the rest write through the `dsync_fd`,
+and every durable step 2 is skipped) + 1 × `fsync` (step 1 of the growing
+one), no close/periodic flush; DURABLE flushmode
 102 × `fdatasync` (50×2 small + 2 of the growing one) + 1 × `fsync` (close)
-+ ≤ 1 × `fsync` per 42-s window (periodic); NOMETASYNC master 52 ×
-`fdatasync` (50 small + 2 forced) + 1 × `fsync` (growing); NOMETASYNC
++ ≤ 1 × `fsync` per 42-s window (periodic); NOMETASYNC master 51 ×
+`fdatasync` (49 small + 2 forced — the first small commit rides the
+write-through `dsync_fd`, `snap == 0` at step 1; commits 2..50 pay through
+`lazy_fd`) + 1 × `fsync` (growing); NOMETASYNC
 flushmode 53 × `fdatasync` (50 small + 1 growing + 2 forced) + 1 × `fsync`
-(close); SAFE_NOSYNC master 2 × `fdatasync` (forced only), flushmode
+(close); SAFE_NOSYNC master 2 × `fdatasync` (the growing commit's
+gc-make-steady checkpoint + forced step 2) + 1 × `fsync` (the forced
+sync's `SIZE` leg), flushmode
 51 × `sync_file_range(WRITE)` (commits) + 2 × `fdatasync` (forced) +
-1 × `fsync` (close).
+1 × `fsync` (close). These totals were re-pinned to the engine against the
+measurement evidence of
+[PR #1051](https://github.com/Mithril-mine/libmdbx-devel/pull/1051) (its
+characterization unit carries the regression net).
 
 The Apple leg of the same table (`src/osal/posix/osal-file.c`, the
 `__APPLE__` branch, active with the default build option — unless
 `MDBX_APPLE_SPEED_INSTEADOF_DURABILITY` opts into speed): **master
 replaces** the whole switch with a single `fcntl(F_FULLFSYNC)` for any
-request carrying `SYNC_IODQ` — a DURABLE commit pays 2 × `F_FULLFSYNC`
-(steps 1+2), a forced sync 2 × `F_FULLFSYNC`, a growing DURABLE commit
-2 × `F_FULLFSYNC`; NOMETASYNC carries no `IODQ`, so it pays the plain
-switch (`fdatasync`), 1 per commit. **flushmode adds** `F_FULLFSYNC` after
+request carrying `SYNC_IODQ`; requests without `IODQ` pay the plain switch,
+whose `fdatasync` case is compiled out on darwin
+(`_POSIX_SYNCHRONIZED_IO` is not defined there), so its DATA grades fall to
+the default `fsync` leg. The darwin open carries the same write-through
+`dsync_fd` (`O_DSYNC` is defined there — the `MDBX_OPEN_DXB_DSYNC` case of
+`osal_openfile()`), so a DURABLE small commit pays 0 sync-class calls (a
+batch above the writethrough threshold pays the step-1 request; workload
+R's 50 small commits pay 2 × `F_FULLFSYNC` in total — the step-1 `IODQ`
+replaces the switch), a growing DURABLE commit pays 1 × `F_FULLFSYNC`
+(step 1; step 2 is skipped, the meta goes through the `dsync_fd`), a
+forced sync 0 (`env_sync()` bails out). NOMETASYNC carries no `IODQ`; its
+sync class on darwin is `fsync`, not `fdatasync`. Its first small commit is
+free: `need_flush_for_nometasync` is false and the batch rides the
+write-through `dsync_fd`, so step 1 sees `snap == 0` and the whole step-1
+block is skipped by `if (snap_unsynced_pages)` — `skip_lastmeta_sync`
+(`snap == 1 && NOMETASYNC`) never fires on the fd leg. Commits 2..50 ride
+the lazy chain: the `fd4meta = lazy_fd` +1 residue keeps
+`need_flush_for_nometasync` true and the data goes through the buffered
+`lazy_fd`, `snap >= 2` at step 1 — 1 × `fsync` per paying commit, 49 over
+workload R's 50 smalls. The growing commit's `DATA|SIZE` step 1 pays
+1 × `fsync`, a forced sync 2 × `F_FULLFSYNC` (the cleared durable shape
+carries `IODQ` at both steps). **flushmode adds** `F_FULLFSYNC` after
 the `fdatasync`/`fsync` of every request carrying data/size/full — a
 DURABLE commit pays 2 × `fdatasync` + 1 × `F_FULLFSYNC` (the step-1
 barrier has no add-on, the step-2 `flush_data` does), a growing one
@@ -973,10 +1013,10 @@ of the same mode). Sync-call counts per event:
 | Event | DURABLE master | DURABLE flushmode | NOMETASYNC master | NOMETASYNC flushmode | SAFE_NOSYNC / UTTERLY_NOSYNC master | flushmode |
 |---|---|---|---|---|---|---|
 | small commit: sync calls | 2 × `msync(MS_SYNC)` (steps 1+2) | 2 × `msync(MS_SYNC)` + 2 × `fdatasync` | 1 × `msync(MS_SYNC)` (step 1) | 1 × `msync(MS_SYNC)` + 1 × `fdatasync` | 0 (step 1 request is `SYNC_NONE`) | 0 (kick-only request, `MS_ASYNC` is a documented no-op) |
-| growing commit | + 1 × `fallocate`/`ftruncate`, + 1 × `fsync` (the `SIZE` leg of step 1's `osal_msync`) + 1 × `msync(MS_ASYNC)` (resize kick) | + 1 × `fallocate`/`ftruncate` (sync calls stay as in the row above; the resize kick is a jolt-only request → 0) | + 1 × `fallocate`/`ftruncate` + 1 × `fsync` + 1 × `msync(MS_ASYNC)` | + 1 × `fallocate`/`ftruncate` (kick → 0) | + 1 × `fallocate`/`ftruncate` + 1 × `msync(MS_ASYNC)` (no step-1 sync) | + 1 × `fallocate`/`ftruncate` (kick → 0) |
+| growing commit | + 1 × `fallocate`/`ftruncate`, + 1 × `fsync` (the `SIZE` leg of step 1's `osal_msync`); resize kick 0 — for allocation-time growth the request carries no MAY_UNMAP/MAY_MOVE permissions and `unsynced_pages` is commit-time-accounted, 0 mid-txn (a resize carrying those permissions, `mdbx_env_set_geometry()`, with unsynced pages pays 1 × `msync(MS_ASYNC)`) | + 1 × `fallocate`/`ftruncate` (sync calls stay as in the row above; the resize kick is a jolt-only request → 0) | + 1 × `fallocate`/`ftruncate` + 1 × `fsync`; resize kick 0 (as the durable cell) | + 1 × `fallocate`/`ftruncate` (kick → 0) | + 1 × `fallocate`/`ftruncate` (no step-1 sync); resize kick 0 (no MAY_UNMAP/MAY_MOVE on the request, and the steady checkpoint has cleared `unsynced_pages`) | + 1 × `fallocate`/`ftruncate` (kick → 0) |
 | meta writes per commit | 0 (in-mapping update) | 0 | 0 | 0 | 0 | 0 |
 | data writes per commit | 0 | 0 | 0 | 0 | 0 | 0 |
-| forced sync | 2 × `msync(MS_SYNC)` | 2 × `msync(MS_SYNC)` + 2 × `fdatasync` | 2 × `msync(MS_SYNC)` (cleared durable shape) | 2 × `msync(MS_SYNC)` + 2 × `fdatasync` | 2 × `msync(MS_SYNC)` | 2 × `msync(MS_SYNC)` + 2 × `fdatasync` |
+| forced sync | 0 — nothing to sync (the durable commits left `unsynced_pages` == 0, `env_sync()` bails out) | 2 × `msync(MS_SYNC)` + 2 × `fdatasync` | 1 × `msync(MS_SYNC)` (`meta_sync()`; the head is steady in-mapping, nothing unsynced) | 2 × `msync(MS_SYNC)` + 2 × `fdatasync` | SAFE: 2 × `msync(MS_SYNC)` + 1 × `fsync` (the `SIZE` leg of step 1's `osal_msync` — the gc-make-steady checkpoint kept the old `geometry.now`); UTTERLY: 2 × `msync(MS_SYNC)` (its checkpoint was wiped — no `SIZE` bit) | 2 × `msync(MS_SYNC)` + 2 × `fdatasync` |
 | close (last process) | 0 | 1 × `fsync` (`flush_full` via `osal_fsync`, no msync) | 0 | 1 × `fsync` | 0 | 1 × `fsync` |
 | periodic full flush | — | 1 × `fsync` per 42-s window | — | none | — | none |
 | open (once): lck init | 1 × `msync(MS_SYNC)` + 1 × `fsync` (lck fd) | 1 × `msync(MS_SYNC)` + 1 × `fdatasync` (lck fd) | same | same | same | same |
@@ -984,7 +1024,10 @@ of the same mode). Sync-call counts per event:
 Derivation paths: as the POSIX fd leg, with `src/osal/posix/osal-mmap.c`
 `osal_msync()` of each tree; `MDBX_AVOID_MSYNC`=0 keeps the mapped transport
 on POSIX (`src/options.h`); the WRITEMAP step-2 accounting branch of
-`src/txn-basal.c` (`unsynced_pages += dirty_npages`).
+`src/txn-basal.c` (`unsynced_pages += dirty_npages`). The leg's counts were
+re-pinned to the engine against the measurement evidence of
+[PR #1051](https://github.com/Mithril-mine/libmdbx-devel/pull/1051) (its
+characterization unit carries the regression net).
 
 <!-- @anchor: io-budget-windows -->
 ### Budgets: Windows — the write-through iopath and the buffered legs
@@ -1013,11 +1056,13 @@ handles.
 | small commit: flush calls | 0 | 0 | 2 × `NtFlushBuffersFileEx(DATA_SYNC_ONLY)` | 2 (`DATA_ONLY` barrier + `DATA_SYNC_ONLY`) | 1 × `NtFlushBuffersFileEx` — master `DATA_ONLY`, flushmode `DATA_SYNC_ONLY` | 0 |
 | small commit: writes | `1..dirty_pages` × `WriteFile` via `overlapped_fd` (write-through) | same | `1..dirty_pages` × `WriteFile` via `lazy_fd` (buffered) | same | via `lazy_fd` | via `lazy_fd` |
 | meta writes per commit | 1–2 × `pwrite` via `dsync_fd` (write-through) | same | 2 × `pwrite` via `lazy_fd` | same | via `lazy_fd` | via `lazy_fd` |
-| growing commit | + 1 resize (remap; `SetFileInformationByHandle(FileEndOfFileInfo)` or `SetFilePointerEx`+`SetEndOfFile`, `src/osal/windows/osal-file.c` `osal_fsetsize`), 0 extra flushes | same | step 1 becomes `FlushFileBuffers()` (the `SIZE\|IODQ` full-set gate, `@anchor:windows-msync-fsync-granularity`) + step 2 `DATA_SYNC_ONLY` | step 1 `NO_SYNC` + step 2 `DATA_SYNC_ONLY` | master: still 1 `DATA_ONLY`; flushmode: still exactly 1 `DATA_SYNC_ONLY` (pinned by the re-pinned `ntflush-granularity-gh0847.c++`: growing → 1, no `data_only`, no full); both + 1 resize | + resize, 0 flushes |
+| growing commit | + 1 resize (remap; `SetFileInformationByHandle(FileEndOfFileInfo)` or `SetFilePointerEx`+`SetEndOfFile`, `src/osal/windows/osal-file.c` `osal_fsetsize`), 0 extra flushes | same | step 1 becomes `FlushFileBuffers()` (the `SIZE\|IODQ` full-set gate, `@anchor:windows-msync-fsync-granularity`) + step 2 `DATA_SYNC_ONLY` | step 1 `NO_SYNC` + step 2 `DATA_SYNC_ONLY` | master: 1 × `NtFlushBuffersFileEx(NO_SYNC)` — step 1's `SYNC_DATA \| SYNC_SIZE` takes the no-sync grade of the switch (the `SIZE` bit selects it, `@anchor:windows-msync-fsync-granularity`; the doc's `DATA_ONLY` here was the granularity misread class — `DATA\|SIZE` grades `no_sync`, not `data_only`); flushmode: still exactly 1 `DATA_SYNC_ONLY` (pinned by the re-pinned `ntflush-granularity-gh0847.c++`: growing → 1, no `data_only`, no full); both + 1 resize | + resize, 0 flushes |
 | forced sync | 0 (nothing unsynced → `env_sync()` bails out) | 0 | 2 × `NtFlushBuffersFileEx(DATA_SYNC_ONLY)` | `DATA_ONLY` (barrier) + `DATA_SYNC_ONLY` | master: 2 × `DATA_SYNC_ONLY`; flushmode: `DATA_ONLY` + `DATA_SYNC_ONLY` | master: 2 × `DATA_SYNC_ONLY`; flushmode: `DATA_ONLY` + `DATA_SYNC_ONLY` (cleared durable shape) |
-| close (last process) | 1 × `FlushFileBuffers()` (`flush_full`) | 1 × `FlushFileBuffers()` | 1 × `FlushFileBuffers()` | 1 × `FlushFileBuffers()` | 1 × `FlushFileBuffers()` | 1 × `FlushFileBuffers()` |
+| close (last process) | 0 — the close-time `env_sync(force=true)` bails out (nothing unsynced after the workload's forced sync) | 1 × `FlushFileBuffers()` (`flush_full`) | 0 — the close-time `env_sync(force=true)` bails out (nothing unsynced after the workload's forced sync) | 1 × `FlushFileBuffers()` | master: 0 — the close-time `env_sync(force=true)` bails out (nothing unsynced after the workload's forced sync); flushmode: 1 × `FlushFileBuffers()` (`flush_full`) | master: 0 — the close-time `env_sync(force=true)` bails out (nothing unsynced after the workload's forced sync); flushmode: 1 × `FlushFileBuffers()` (`flush_full`) |
 | periodic full flush | 1 × `FlushFileBuffers()` per 42-s window | same | same | same | none | none |
 | open (once): lck init | 1 × `FlushViewOfFile` + 1 × `NtFlushBuffersFileEx(NO_SYNC)` (master) / (`DATA_SYNC_ONLY`, flushmode `flush_size`) on the lck mapping's fd | | | | same | same |
+
+The master close pays the durable shape only for whatever is unsynced at close — the close-time `env_sync(force=true)` of `mdbx_env_close_ex()` syncs what is unsynced or bails out — and workload R ends with nothing unsynced after its forced sync, hence the 0s.
 
 Derivation paths: the handles and their flags at `src/osal/windows/osal-file.c`
 (`osal_openfile()` cases) and `src/env.c` (`durable_iopath`, `fd4meta =
@@ -1085,11 +1130,11 @@ Three counting levels, one per budget column:
   `mdbx_tst_probe_ctl()`; the helpers live in
   `tests/support/flush-scene.h++` (flushmode tree) and the pinned
   expectations in `tests/ut/issues/ntflush-granularity-gh0847.c++` (three small
-  NOMETASYNC commits → exactly 3 `data_sync_only`, growing → 1) and
-  `tests/ut/issues/issue_gh1015.c++` (per NOMETASYNC commit exactly one
-  step-1 request `barrier|data`; the mapped transport sees two requests
-  with `flush_none` last). This is syscall-grade counting without external
-  tools, and it is what the regression tests assert.
+  NOMETASYNC commits → exactly 3 `data_sync_only`, growing → 1) and, on the
+  flushmode branch, `tests/ut/issues/issue_gh1015.c++` (per NOMETASYNC commit
+  exactly one step-1 request `barrier|data`; the mapped transport sees two
+  requests with `flush_none` last). This is syscall-grade counting without
+  external tools, and it is what the regression tests assert.
 - **syscall level** — `strace -f -c -e trace=write,pwrite,pwritev,fsync,fdatasync,sync_file_range,msync,ftruncate,fallocate -p <PID>`
   for totals, or per-call with `-T`; `bpftrace` over the syscall tracepoints
   for per-thread/per-fd attribution (see
@@ -1136,7 +1181,8 @@ fresh environment:
 3. **assert, in order of strictness**:
    - *exact equality* — the in-process flush-request sequence per commit
      (mode → primitive request, per the request-site map: this is what
-     `ntflush-granularity-gh0847.c++`/`issue_gh1015.c++` already pin, and what the
+     `ntflush-granularity-gh0847.c++` pins on master — the flushmode branch
+     pins it by its `issue_gh1015.c++`, not yet on master — and what the
      budget tables' "flush calls" rows state);
    - *exact equality* — sync-class syscall counts in the strace totals
      (`fdatasync`/`fsync`/`sync_file_range`/`msync` counts per the
