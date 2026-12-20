@@ -16,6 +16,7 @@
 #include "mdbx.h"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
 #include "../../support/exit-code.h++"
 #include "../test-env.h++"
 
@@ -50,14 +51,13 @@ const char *const kMountDir = "issue330-ramfs";
 const int kRecords = 1000;
 const int kSkip = 77;
 
-/* Deletes the source database and the mount point before the test and on every exit path. */
-struct files_guard {
-  files_guard() { cleanup(); }
-  ~files_guard() { cleanup(); }
-  static void cleanup() {
-    mdbx_env_delete(kSourceDb, MDBX_ENV_JUST_DELETE);
-    rmdir(kMountDir);
-  }
+/* Removes the mount point before the test and on every exit path. The
+ * directory is a plain mkdir()ed mount point (the ramfs itself lives only in
+ * the child's mount namespace), not a database file: mdbx_env_delete() of the
+ * env_files_guard would answer ENOFILE for it, so it goes through this scope. */
+struct mount_dir_scope {
+  mount_dir_scope() { rmdir(kMountDir); }
+  ~mount_dir_scope() { rmdir(kMountDir); }
 };
 
 int create_source() {
@@ -181,10 +181,11 @@ int copy_to_ramfs() {
 } // namespace
 
 TEST(copy_no_fallocate_gh0330, copy_to_a_filesystem_without_fallocate) {
+  const env_files_guard guard({kSourceDb});
+  const mount_dir_scope mount_dir;
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
-  files_guard files;
   ASSERT_EQ(create_source(), MDBX_SUCCESS);
   ASSERT_EQ(mkdir(kMountDir, 0755), 0) << strerror(errno);
 

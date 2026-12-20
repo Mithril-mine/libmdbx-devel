@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/check.h++"
+#include "../../support/env-guard.h++"
 #include "../test-env.h++"
 
 #include <atomic>
@@ -49,12 +50,6 @@
 namespace {
 
 const char *const kDb = "issue341.mdbx";
-
-/* Deletes the database before the test and on every exit path. */
-struct files_guard {
-  files_guard() { mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE); }
-  ~files_guard() { mdbx_env_delete(kDb, MDBX_ENV_JUST_DELETE); }
-};
 
 struct seen_ctx {
   MDBX_dbi kept;
@@ -97,10 +92,10 @@ int build_checking() {
 } // namespace
 
 TEST(enumerate_tables_race_gh0341, enumerate_tables_while_handles_change) {
+  const env_files_guard guard({kDb});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
-  files_guard files;
   mdbx::env_managed db(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                        mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
 
@@ -178,12 +173,12 @@ TEST(enumerate_tables_race_gh0341, enumerate_tables_while_handles_change) {
 }
 
 TEST(enumerate_tables_race_gh0341, audit_with_named_table) {
+  const env_files_guard guard({kDb});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
   if (build_checking() < 3)
     GTEST_SKIP() << "the audit needs a MDBX_CHECKING=3 build (" << mdbx_build.options << ")";
-  files_guard files;
   mdbx::env_managed db(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                        mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
 

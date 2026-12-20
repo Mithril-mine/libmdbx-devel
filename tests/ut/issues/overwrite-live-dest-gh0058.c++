@@ -73,50 +73,53 @@ static int exists(const char *path) {
   return stat(path, &st) == 0;
 }
 
-TEST(overwrite_live_dest_gh0058, copy_overwrite_must_not_delete_live_destination) {
-  /* the directory itself is removed at the end of the test; nothing to guard:
-     the files live inside and the test already cleans them up */
-  MDBX_TST_TIMEOUT_SKIP();
-  const char *dir = "issue_gh58";
-  char src_db[512], dst_db[512], lck[600];
-  snprintf(src_db, sizeof(src_db), "%s/src.db", dir);
-  snprintf(dst_db, sizeof(dst_db), "%s/dst.db", dir);
-  snprintf(lck, sizeof(lck), "%s-lck", dst_db);
+/* The two databases are NOSUBDIR files inside the directory: their names and
+ * the names of their -lck companions are what the env_files_guard takes. The
+ * container directory itself is a plain mkdir()ed directory, not a database
+ * file - mdbx_env_delete() has no shape for an empty plain directory and would
+ * answer ENOFILE for it - so it goes through this scope, which also clears the
+ * leftover of an earlier crashed run before the test's mkdir(). */
+const std::string kDir = "issue_gh58";
+const std::string kSrcDb = kDir + "/src.db";
+const std::string kDstDb = kDir + "/dst.db";
 
-  /* fresh state */
-  unlink(src_db);
-  unlink(dst_db);
-  snprintf(lck, sizeof(lck), "%s-lck", dst_db);
-  unlink(lck);
-  snprintf(lck, sizeof(lck), "%s-lck", src_db);
-  unlink(lck);
-  rmdir(dir);
-  if (mkdir(dir, 0755) && access(dir, F_OK)) {
+struct dir_scope {
+  dir_scope() { rmdir(kDir.c_str()); }
+  ~dir_scope() { rmdir(kDir.c_str()); }
+};
+
+TEST(overwrite_live_dest_gh0058, copy_overwrite_must_not_delete_live_destination) {
+  /* the directory scope is declared before the guard, so it is destroyed
+   * after it: the files are deleted first, then the emptied directory */
+  const dir_scope dir;
+  const env_files_guard guard({kSrcDb.c_str(), kDstDb.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
+  if (mkdir(kDir.c_str(), 0755) && access(kDir.c_str(), F_OK)) {
     perror("mkdir");
     FAIL();
     return;
   }
-  ASSERT_TRUE(mkdb(src_db, "source")) << "mkdb(src_db)";
-  ASSERT_TRUE(mkdb(dst_db, "PRECIOUS-DESTINATION")) << "mkdb(dst_db)";
+  ASSERT_TRUE(mkdb(kSrcDb.c_str(), "source")) << "mkdb(src_db)";
+  ASSERT_TRUE(mkdb(kDstDb.c_str(), "PRECIOUS-DESTINATION")) << "mkdb(dst_db)";
 
   /* another live holder of the destination */
   MDBX_env *live = NULL;
   MDBX_TST_CHECK(mdbx_env_create(&live), "mdbx_env_create(live)");
-  MDBX_TST_CHECK(mdbx_env_open(live, dst_db, MDBX_NOSUBDIR, 0644), "mdbx_env_open(live)");
+  MDBX_TST_CHECK(mdbx_env_open(live, kDstDb.c_str(), MDBX_NOSUBDIR, 0644), "mdbx_env_open(live)");
 
   /* the copy source, opened read-only */
   MDBX_env *src = NULL;
   MDBX_TST_CHECK(mdbx_env_create(&src), "mdbx_env_create(src)");
-  MDBX_TST_CHECK(mdbx_env_open(src, src_db, MDBX_NOSUBDIR | MDBX_RDONLY, 0644), "mdbx_env_open(src)");
+  MDBX_TST_CHECK(mdbx_env_open(src, kSrcDb.c_str(), MDBX_NOSUBDIR | MDBX_RDONLY, 0644), "mdbx_env_open(src)");
 
-  int rc = mdbx_env_copy(src, dst_db, MDBX_CP_OVERWRITE);
+  int rc = mdbx_env_copy(src, kDstDb.c_str(), MDBX_CP_OVERWRITE);
   printf("mdbx_env_copy(MDBX_CP_OVERWRITE): %s (%d)\n", mdbx_strerror(rc), rc);
   /* The invariant this test guards is that the destination is never deleted,
    * whatever the outcome of the copy. On classic-fcntl builds an in-process
    * lock does not conflict (fcntl locks are per-process), so the copy may
    * legitimately succeed and overwrite the file; with OFD locks it fails with
    * a lock conflict, and then the live holder must still read its data. */
-  EXPECT_TRUE(exists(dst_db)) << "the live destination must survive a failed copy";
+  EXPECT_TRUE(exists(kDstDb.c_str())) << "the live destination must survive a failed copy";
 
   if (rc != MDBX_SUCCESS) {
     /* the live holder must still be able to read its value */
@@ -136,13 +139,6 @@ TEST(overwrite_live_dest_gh0058, copy_overwrite_must_not_delete_live_destination
   mdbx_env_close(src);
   mdbx_env_close(live);
 
-  unlink(src_db);
-  unlink(dst_db);
-  snprintf(lck, sizeof(lck), "%s-lck", dst_db);
-  unlink(lck);
-  snprintf(lck, sizeof(lck), "%s-lck", src_db);
-  unlink(lck);
-  rmdir(dir);
   printf("RESULT: destination survived, holder still readable\n");
 }
 

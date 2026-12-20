@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/check.h++"
+#include "../../support/env-guard.h++"
 #include "../test-env.h++"
 
 #include <cerrno>
@@ -46,20 +47,6 @@ namespace {
 
 const char *const kSrc = "issue331d-src.mdbx";
 const char *const kCopy = "issue331d-copy.mdbx";
-
-/* Deletes both databases before the test and on every exit path. */
-struct files_guard {
-  files_guard() { remove_all(); }
-  ~files_guard() {
-    char reply[256];
-    mdbx_probe_ctl("fault fs_without_direct_io none", reply, sizeof reply);
-    remove_all();
-  }
-  static void remove_all() {
-    mdbx_env_delete(kSrc, MDBX_ENV_JUST_DELETE);
-    mdbx_env_delete(kCopy, MDBX_ENV_JUST_DELETE);
-  }
-};
 
 /* Returns the hits of the FAULT site, or 0 when it was never reached. A local
  * copy of the probe-bus hits reader: mdbx_tst::site_hits() (tests/ut/probe-ctl.h++)
@@ -122,10 +109,10 @@ void copy_and_verify(MDBX_env *src, MDBX_copy_flags_t flags, const char *what) {
 } // namespace
 
 TEST(copy_create_direct_gh0331, copy_to_new_path_without_direct_io) {
+  const env_files_guard guard({kSrc, kCopy});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
-  files_guard files;
   mdbx::env_managed src(kSrc, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().write_file_io(), false);
   mdbx::txn_managed txn = src.start_write();

@@ -16,6 +16,7 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/env-guard.h++"
 #include "../test-env.h++"
 
 #include <cerrno>
@@ -48,16 +49,6 @@ void value_of(int i, char *v) {
   for (size_t j = 0; j < kValueLen; ++j)
     v[j] = static_cast<char>('a' + (i + j) % 26);
 }
-
-/* Deletes both databases before the test and on every exit path. */
-struct files_guard {
-  files_guard() { remove_all(); }
-  ~files_guard() { remove_all(); }
-  static void remove_all() {
-    mdbx_env_delete(kSrc, MDBX_ENV_JUST_DELETE);
-    mdbx_env_delete(kCopy, MDBX_ENV_JUST_DELETE);
-  }
-};
 
 /* Returns the hits of the FAULT site, or 0 when it was never reached. */
 size_t site_hits() {
@@ -121,10 +112,10 @@ void copy_and_verify(MDBX_env *src, int err, const char *what) {
 } // namespace
 
 TEST(copy_range_fallback_gh0327, copy_survives_a_failure_after_a_partial_copy_file_range) {
+  const env_files_guard guard({kSrc, kCopy});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
-  files_guard files;
   mdbx::env_managed src(kSrc, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().write_file_io(), false);
   mdbx::txn_managed txn = src.start_write();

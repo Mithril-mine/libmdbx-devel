@@ -18,6 +18,7 @@
 /* The watchdogs below scale their budgets under Valgrind through the shared
  * mdbx_tst_scaled_wait_seconds() and mdbx_tst_running_on_valgrind() (test-env.h++). */
 #include "../../support/check.h++"
+#include "../../support/env-guard.h++"
 #include "../../support/exit-code.h++"
 #include "../../support/thread-guard.h++"
 #include "../test-env.h++"
@@ -111,13 +112,6 @@ std::string status_string(int status) {
   return out;
 }
 
-/* Deletes the database before the test and on every exit path. */
-struct files_guard {
-  const std::string path;
-  explicit files_guard(const std::string &path) : path(path) { mdbx_env_delete(path.c_str(), MDBX_ENV_JUST_DELETE); }
-  ~files_guard() { mdbx_env_delete(path.c_str(), MDBX_ENV_JUST_DELETE); }
-};
-
 /* Reached from the churn thread and the forked child: the C calls stay, nothing may throw here. */
 int dbi_open_close(MDBX_env *env) {
   MDBX_txn *txn = nullptr;
@@ -175,7 +169,7 @@ bool child_exits(pid_t pid, int &status) {
 
 void run_mode(mode m) {
   const std::string path = db_name(m);
-  files_guard files(path);
+  const env_files_guard guard({path.c_str()});
   mdbx::env_managed db(path,
                        mdbx::env_managed::create_parameters()
                            .set_geometry(mdbx::geometry(-1, 4 << 20, 64 << 20, -1, -1, -1))
@@ -387,10 +381,10 @@ int join_scenario() {
 } // namespace
 
 TEST(fork_env_locks_gh0329, fork_while_a_logger_under_remap_lock_joins_a_thread) {
+  const env_files_guard guard({kJoinDb});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
-  files_guard files(kJoinDb);
   fflush(nullptr);
   const pid_t pid = fork();
   ASSERT_GE(pid, 0) << "fork() failed";
