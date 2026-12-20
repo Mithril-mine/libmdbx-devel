@@ -12,25 +12,25 @@
 # The primary corpus: unconditional tests in the strict issue-number order.
 # t_issues-txn: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-txn SOURCES
-        "issue_gh0010.c++"
-        "issue_gh0011.c++"
-        "issue_gh0064.c++"
-        "issue_gh0092.c++"
-        "issue_gh0103.c++"
-        "issue_gh0104.c++"
-        "issue_gh0104_clone2.c++"
-        "issue_gh0106.c++"
-        "issue_gh0307.c++"
-        "issue_gh0311.c++"
-        "issue_gh0341.c++"
-        "issue_gh0342.c++"
-        "issue_gh0444.c++"
-        "issue_gh0630.c++"
-        "issue_gh0696.c++"
-        "issue_gh0987.c++"
-        "issue_gh0995.c++"
-        "issue_gh1003.c++"
-        "issue_gh1023.c++")
+        "nested-spill-abort-gh0010.c++"
+        "txn-lifecycle-stress-gh0011.c++"
+        "empty-commit-noop-gh0064.c++"
+        "nested-child-refusal-gh0092.c++"
+        "nested-rollback-gh0103.c++"
+        "txn-park-gh0104.c++"
+        "txn-park-clone2-gh0104.c++"
+        "dbi-rename-stale-gh0106.c++"
+        "rename-abort-restore-gh0307.c++"
+        "range-delete-semantics-gh0311.c++"
+        "enumerate-tables-race-gh0341.c++"
+        "nested-spill-lookup-gh0342.c++"
+        "zero-length-replace-gh0444.c++"
+        "absent-snapshot-table-codes-gh0630.c++"
+        "txn-amend-first-write-gh0696.c++"
+        "absent-open-anomaly-gh0987.c++"
+        "open-by-name-not-stale-gh0995.c++"
+        "dbi-handle-lifetime-gh1003.c++"
+        "slain-dirty-basal-commit-gh1023.c++")
 add_gtest_unit(t_issues-txn nested-spill-abort-gh0010 SUITE nested_spill_abort_gh0010 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn txn-lifecycle-stress-gh0011 SUITE txn_lifecycle_stress_gh0011 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn dbi-handle-lifetime-gh1003 SUITE dbi_handle_lifetime_gh1003 LABELS "ut;ut.issues")
@@ -43,63 +43,63 @@ add_gtest_unit(t_issues-txn slain-dirty-basal-commit-gh1023 SUITE slain_dirty_ba
 set_property(TEST dbi-handle-lifetime-gh1003 APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
 # t_issues-cursor-tree: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-cursor-tree SOURCES
-        "issue_gh0017.c++"
-        "issue_gh0056.c++"
-        "issue_gh0057.c++"
-        "issue_gh0063.c++"
-        "issue_gh0066.c++"
-        "issue_gh0073.c++"
-        "issue_gh0074.c++"
-        "issue_gh0075.c++"
-        "issue_gh0084.c++"
-        "issue_gh0085.c++"
-        "issue_gh0086.c++"
-        "issue_gh0176.c++"
-        "issue_gh0301.c++"
-        "issue_gh0304.c++"
-        "issue_gh0305.c++"
-        "issue_gh0378.c++"
-        "issue_gh0388.c++"
-        "issue_gh0453.c++"
-        "issue_gh0454.c++"
-        "issue_gh0485_put_dangling_cursor.c++"
-        "issue_gh0485_depthmask_height.c++"
-        "issue_gh0674.c++"
-        "issue_gh0687.c++"
-        "issue_gh0688.c++"
-        "issue_gh0689.c++"
-        "issue_gh0691.c++"
-        "issue_gh0870.c++"
-        "issue_gh0917.c++"
-        "issue_gh0940.c++"
-        "issue_gh0958.c++"
-        "issue_gh0966.c++"
-        "issue_gh0967.c++"
-        "issue_gh0976.c++")
+        "subtree-root-corrupt-gh0017.c++"
+        "replace-alias-cursor-gh0056.c++"
+        "node-offset-upper-gh0057.c++"
+        "tree-height-bounds-gh0063.c++"
+        "append-positioning-gh0066.c++"
+        "zero-element-size-gh0073.c++"
+        "cyclic-branch-drop-gh0074.c++"
+        "estimate-zero-pages-gh0075.c++"
+        "dup-cursor-fulldepth-gh0084.c++"
+        "deepness-clamp-gh0085.c++"
+        "estimate-distance-sign-gh0086.c++"
+        "subpage-offset-upper-gh0176.c++"
+        "repeated-delete-tail-gh0301.c++"
+        "stale-subtree-record-gh0304.c++"
+        "pair-equal-miss-gh0305.c++"
+        "dupsort-seek-value-gh0378.c++"
+        "dupset-reduce-set-gh0388.c++"
+        "distance-fulldepth-dupset-gh0453.c++"
+        "dupset-height-seek-gh0454.c++"
+        "put-current-dangling-gh0485.c++"
+        "depthmask-height-gh0485.c++"
+        "both-range-single-miss-hollow-gh0674.c++"
+        "next-multiple-fresh-gh0687.c++"
+        "alldups-single-value-gh0688.c++"
+        "set-range-past-end-gh689.c++"
+        "z2-crud-refuse-gh0691.c++"
+        "cursor-full-txn-error-gh0870.c++"
+        "dupset-miss-inner-cursor-gh0917.c++"
+        "cursor-get-key-untouched-gh0940.c++"
+        "cursor-put-current-at-eof-gh0958.c++"
+        "prev-after-next-miss-gh0966.c++"
+        "missed-backward-keeps-eof-gh0967.c++"
+        "dropped-table-cursor-baddbi-gh0976.c++")
 add_gtest_unit(t_issues-cursor-tree subtree-root-corrupt-gh0017 SUITE subtree_root_corrupt_gh0017 LABELS "ut;ut.issues")
 # t_issues-cxx-api: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-cxx-api SOURCES
-        "issue_gh0023.c++"
-        "issue_gh0024.c++"
-        "issue_gh0025.c++"
-        "issue_gh0026.c++"
-        "issue_gh0028.c++"
-        "issue_gh0030.c++"
-        "issue_gh0033.c++"
-        "issue_gh0060.c++"
-        "issue_gh0077.c++"
-        "issue_gh0078.c++"
-        "issue_gh0089.c++"
-        "issue_gh0090.c++"
-        "issue_gh0093.c++"
-        "issue_gh0094.c++"
-        "issue_gh0097.c++"
-        "issue_gh0098.c++"
-        "issue_gh0099.c++"
-        "issue_gh0100.c++"
-        "issue_gh0101.c++"
-        "issue_gh0102.c++"
-        "issue_gh0318.c++")
+        "try-insert-bool-gh0023.c++"
+        "buffer-move-assign-gh0024.c++"
+        "buffer-empty-append-gh0025.c++"
+        "u16string-length-gh0026.c++"
+        "safe-middle-overflow-gh0028.c++"
+        "validation-flag-roundtrip-gh0030.c++"
+        "distribute-invalid-args-gh0033.c++"
+        "managed-dtor-lifetime-gh0060.c++"
+        "txn-slicing-gh0077.c++"
+        "buffer-assign-noexcept-gh0078.c++"
+        "checkpoint-keeps-handle-gh0089.c++"
+        "erase-literal-overload-gh0090.c++"
+        "chk-tables-reset-gh0093.c++"
+        "buffer-self-storage-gh0094.c++"
+        "txn-read-contract-gh0097.c++"
+        "lookup-scan-results-gh0098.c++"
+        "buffer-alloc-contract-gh0099.c++"
+        "templates-compile-gh0100.c++"
+        "overload-resolution-gh0101.c++"
+        "non-error-results-gh0102.c++"
+        "options-flags-roundtrip-gh0318.c++")
 add_gtest_unit(t_issues-cxx-api try-insert-bool-gh0023 SUITE try_insert_bool_gh0023 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cxx-api buffer-move-assign-gh0024 SUITE buffer_move_assign_gh0024 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cxx-api buffer-empty-append-gh0025 SUITE buffer_empty_append_gh0025 LABELS "ut;ut.issues")
@@ -114,45 +114,45 @@ add_gtest_unit(t_issues-cursor-tree tree-height-bounds-gh0063 SUITE tree_height_
 add_gtest_unit(t_issues-txn empty-commit-noop-gh0064 SUITE empty_commit_noop_gh0064 LABELS "ut;ut.issues")
 # t_issues-env-io: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-env-io SOURCES
-        "issue_gh0065.c++"
-        "issue_gh0079.c++"
-        "issue_gh0087.c++"
-        "issue_gh0096.c++"
-        "issue_gh0112.c++"
-        "issue_gh0116.c++"
-        "issue_gh0117.c++"
-        "issue_gh0154.c++"
-        "issue_gh0170.c++"
-        "issue_gh0173.c++"
-        "issue_gh0179.c++"
-        "issue_gh0182.c++"
-        "issue_gh0380.c++"
-        "issue_gh0380_alias.c++"
-        "issue_gh0450.c++"
-        "issue_gh0485_sync_bytes_range.c++"
-        "issue_gh0485_open_damaged_meta0.c++"
-        "issue_gh0592.c++"
-        "issue_gh0694.c++"
-        "issue_gh0710.c++"
-        "issue_gh0847.c++"
-        "issue_gh0882.c++")
+        "writemap-nosync-flush-gh0065.c++"
+        "rdt-length-clamp-gh0079.c++"
+        "json-int-zero-gh0087.c++"
+        "backlog-error-message-gh0096.c++"
+        "copy-dest-safety-gh0112.c++"
+        "nofmt-log-truncation-gh0116.c++"
+        "writemap-dirty-counters-gh0117.c++"
+        "resize-with-reader-gh0154.c++"
+        "shrink-retry-option-gh0170.c++"
+        "deferred-shrink-converge-gh0173.c++"
+        "exclusive-durable-iopath-gh0179.c++"
+        "weak-checkpoint-open-gh0182.c++"
+        "ro-txn-corrupted-under-commit-gh0380.c++"
+        "meta-alias-exclusive-commit-gh0380.c++"
+        "copy-onto-self-gh0450.c++"
+        "sync-bytes-threshold-gh0485.c++"
+        "pagesize-probe-meta0-gh0485.c++"
+        "stale-grow-request-gh0592.c++"
+        "txn-amend-ro-env-gh0694.c++"
+        "nonwritemap-meta-torn-read-gh0710.c++"
+        "ntflush-granularity-gh0847.c++"
+        "meta-undo-fault-injection-gh0882.c++")
 add_gtest_unit(t_issues-env-io writemap-nosync-flush-gh0065 SUITE writemap_nosync_flush_gh0065 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree append-positioning-gh0066 SUITE append_positioning_gh0066 LABELS "ut;ut.issues")
 # t_issues-gc-defrag: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-gc-defrag SOURCES
-        "issue_gh0068.c++"
-        "issue_gh0069.c++"
-        "issue_gh0082.c++"
-        "issue_gh0083.c++"
-        "issue_gh0088.c++"
-        "issue_gh0108.c++"
-        "issue_gh0114.c++"
-        "issue_gh0306.c++"
-        "issue_gh0314.c++"
-        "issue_gh0600.c++"
-        "issue_gh0605.c++"
-        "issue_gh0614.c++"
-        "issue_gh0619.c++")
+        "count-legacy-size-gh0068.c++"
+        "gc-handle-guard-gh0069.c++"
+        "defrag-shared-page-gh0082.c++"
+        "gc-duplicate-page-gh0083.c++"
+        "gc-info-visitor-gh0088.c++"
+        "stat-summary-scan-gh0108.c++"
+        "warmup-gc-limit-gh0114.c++"
+        "defrag-dirty-txn-gh0306.c++"
+        "chk-callback-error-gh0314.c++"
+        "defrag-goal-edge-gh0600.c++"
+        "retired-pages-reserve-gh0605.c++"
+        "defrag-no-progress-gh0614.c++"
+        "gc-list-walk-gh0619.c++")
 add_gtest_unit(t_issues-gc-defrag count-legacy-size-gh0068 SUITE count_legacy_size_gh0068 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-gc-defrag gc-handle-guard-gh0069 SUITE gc_handle_guard_gh0069 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree zero-element-size-gh0073 SUITE zero_element_size_gh0073 LABELS "ut;ut.issues")
@@ -202,7 +202,7 @@ add_gtest_unit(t_issues-gc-defrag defrag-dirty-txn-gh0306 SUITE defrag_dirty_txn
 add_gtest_unit(t_issues-txn rename-abort-restore-gh0307 SUITE rename_abort_restore_gh0307 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn range-delete-semantics-gh0311 SUITE range_delete_semantics_gh0311 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-gc-defrag chk-callback-error-gh0314 SUITE chk_callback_error_gh0314 LABELS "ut;ut.issues")
-add_ut(geometry-mapping-gh0315 SOURCE "issue_gh0315.c++" LABELS "ut;ut.issues")
+add_ut(geometry-mapping-gh0315 SOURCE "geometry-mapping-gh0315.c++" LABELS "ut;ut.issues")
 if(TARGET t_geometry-mapping-gh0315)
   # the test re-runs its own executable as a child process; no target without GoogleTest
   set_property(TEST geometry-mapping-gh0315 APPEND PROPERTY ENVIRONMENT "MDBX_TEST_GH315_SELF=$<TARGET_FILE:t_geometry-mapping-gh0315>")
@@ -210,16 +210,16 @@ endif()
 add_gtest_unit(t_issues-cxx-api options-flags-roundtrip-gh0318 SUITE options_flags_roundtrip_gh0318 LABELS "ut;ut.issues")
 # t_issues-fork: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
 add_gtest_merged(t_issues-fork SOURCES
-        "issue_gh0319.c++"
-        "issue_gh0338.c++"
-        "issue_gh0345.c++")
+        "api-contract-gh0319.c++"
+        "envinfo-mode-gh0338.c++"
+        "env-delete-orphan-gh0345.c++")
 add_gtest_unit(t_issues-fork api-contract-gh0319 SUITE api_contract_gh0319 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree dupsort-seek-value-gh0378 SUITE dupsort_seek_value_gh0378 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-env-io ro-txn-corrupted-under-commit-gh0380 SUITE ro_txn_corrupted_under_commit_gh0380 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree next-multiple-fresh-gh0687 SUITE next_multiple_fresh_gh0687 LABELS "ut;ut.issues")
 if(NOT WIN32 AND NOT APPLE)
   # the pwrite-family wrapping requires the GNU ld --wrap feature
-  add_ut(commit-write-error-gh0321 SOURCE "issue_gh0321.c++" LIBRARY mdbx-static LABELS "ut;ut.issues")
+  add_ut(commit-write-error-gh0321 SOURCE "commit-write-error-gh0321.c++" LIBRARY mdbx-static LABELS "ut;ut.issues")
   if(TARGET t_commit-write-error-gh0321)
     # no target without GoogleTest (the requested C++ standard below its
     # minimum)
@@ -228,7 +228,7 @@ if(NOT WIN32 AND NOT APPLE)
                         "-Wl,--wrap=pwritev64")
   endif()
 endif()
-add_ut(mapsize-fail-ro-gh0334 SOURCE "issue_gh0334.c++" LABELS "ut;ut.issues")
+add_ut(mapsize-fail-ro-gh0334 SOURCE "mapsize-fail-ro-gh0334.c++" LABELS "ut;ut.issues")
 if(TARGET t_mapsize-fail-ro-gh0334)
   # the test re-runs its own executable as a child process; no target without GoogleTest
   set_property(TEST mapsize-fail-ro-gh0334 APPEND PROPERTY ENVIRONMENT "MDBX_TEST_GH334_SELF=$<TARGET_FILE:t_mapsize-fail-ro-gh0334>")
@@ -246,7 +246,7 @@ add_gtest_unit(t_issues-cursor-tree put-current-dangling-gh0485 SUITE put_curren
 add_gtest_unit(t_issues-env-io sync-bytes-threshold-gh0485 SUITE sync_bytes_threshold_gh0485 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-env-io pagesize-probe-meta0-gh0485 SUITE pagesize_probe_meta0_gh0485 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree depthmask-height-gh0485 SUITE depthmask_height_gh0485 LABELS "ut;ut.issues")
-add_ut(open-stderr-quiet-gh0535 SOURCE "issue_gh0535.c++" LABELS "ut;ut.issues")
+add_ut(open-stderr-quiet-gh0535 SOURCE "open-stderr-quiet-gh0535.c++" LABELS "ut;ut.issues")
 if(TARGET t_open-stderr-quiet-gh0535)
   # the test distinguishes debug builds (they dump meta-page diagnostics at
   # the NOTICE level on every open, beyond the issue's scope) from release
@@ -323,8 +323,8 @@ add_gtest_unit(t_issues-cursor-tree dropped-table-cursor-baddbi-gh0976 SUITE dro
 # The file-presence matrix of mdbx_env_delete() over the dead dxb_absent/lck_absent
 # state of https://github.com/Mithril-mine/libmdbx-devel/issues/981: the deletion
 # goes through the public C++ wrapper mdbx::env::remove(), the absence legs fill
-# the states issue_gh0345.c++/issue_gh0336.c++ do not carry.
-add_ut(env-delete-absent-files-gh0981 SOURCE "issue_gh0981.c++" LABELS "ut;ut.issues")
+# the states env-delete-orphan-gh0345.c++/env-delete-unused-gh0336.c++ do not carry.
+add_ut(env-delete-absent-files-gh0981 SOURCE "env-delete-absent-files-gh0981.c++" LABELS "ut;ut.issues")
 
 add_gtest_unit(t_issues-txn absent-open-anomaly-gh0987 SUITE absent_open_anomaly_gh0987 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn open-by-name-not-stale-gh0995 SUITE open_by_name_not_stale_gh0995 LABELS "ut;ut.issues")
@@ -333,13 +333,13 @@ add_gtest_unit(t_issues-txn open-by-name-not-stale-gh0995 SUITE open_by_name_not
 if(MDBX_BUILD_TOOLS)
   # t_issues-tools: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
   add_gtest_merged(t_issues-tools SOURCES
-      "issue_gh0070.c++"
-      "issue_gh0071.c++"
-      "issue_gh0072.c++"
-      "issue_gh0076.c++"
-      "issue_gh0312.c++"
-      "issue_gh0485_load_nul_line.c++"
-      "issue_gh0485_load_purge_multitable.c++")
+      "dump-truncation-gh0070.c++"
+      "dump-arg-order-gh0071.c++"
+      "control-char-names-gh0072.c++"
+      "gc-count-clamp-gh0076.c++"
+      "load-flags-restore-gh0312.c++"
+      "load-nul-line-gh0485.c++"
+      "load-purge-multitable-gh0485.c++")
   add_gtest_unit(t_issues-tools load-nul-line-gh0485 SUITE load_nul_line_gh0485 LABELS "ut;ut.issues")
   set_property(TEST load-nul-line-gh0485 APPEND PROPERTY
     ENVIRONMENT "MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>")
@@ -360,7 +360,7 @@ if(WIN32)
     # the exported mdbx_probe_ctl()), so it reuses the shared test PCH; the
     # MDBX_PROBES=1 environment enables the probe-bus at runtime, not via a
     # per-target compile definition, so the PCH flags still match.
-    add_ut(shrink-retry-throttle-gh0170 SOURCE "issue_gh0170_throttle.c++" LABELS "ut;ut.issues")
+    add_ut(shrink-retry-throttle-gh0170 SOURCE "shrink-retry-throttle-gh0170.c++" LABELS "ut;ut.issues")
     set_property(TEST shrink-retry-throttle-gh0170 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
   endif()
@@ -368,13 +368,13 @@ if(WIN32)
   # (single-process / MDBX_EXCLUSIVE), and a shrink must be deferred while a
   # FOREIGN process (spawned child) holds a read transaction. Plain Windows
   # test: no probe-bus dependency, so the regular Windows CI cells run it.
-  add_ut(shrink-throttle-scope-gh0217 SOURCE "issue_gh0217.c++" LABELS "ut;ut.issues")
-  add_ut(env-delete-unused-gh0336 SOURCE "issue_gh0336.c++" LABELS "ut;ut.issues")
+  add_ut(shrink-throttle-scope-gh0217 SOURCE "shrink-throttle-scope-gh0217.c++" LABELS "ut;ut.issues")
+  add_ut(env-delete-unused-gh0336 SOURCE "env-delete-unused-gh0336.c++" LABELS "ut;ut.issues")
   # issue https://github.com/Mithril-mine/libmdbx-devel/issues/970: the Win32 leg of tool_runner::run() must answer
   # a refused capture open (CreateFileA's INVALID_HANDLE_VALUE) before the spawn and check GetExitCodeProcess();
   # the unit drives the refused stdout_file/stderr_file/stdin_file opens and the capture control. The child is the
   # scenario driver (mdbx_test), reached through MDBX_TEST_EXE like actor-prng-seed-gh0658.
-  add_ut(tool-runner-win32-failures-gh0970 SOURCE "issue_gh0970.c++" LABELS "ut;ut.issues")
+  add_ut(tool-runner-win32-failures-gh0970 SOURCE "tool-runner-win32-failures-gh0970.c++" LABELS "ut;ut.issues")
   # APPEND, never a replacement: the ENVIRONMENT chain of the registration
   # (the ASAN options, the scale, MDBX_TST_UNIT_NAME) must survive
   set_property(TEST tool-runner-win32-failures-gh0970 APPEND PROPERTY
@@ -382,27 +382,27 @@ if(WIN32)
 else()
   # t_issues-posix-env: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
   add_gtest_merged(t_issues-posix-env SOURCES
-      "issue_gh0016.c++"
-      "issue_gh0058.c++"
-      "issue_gh0081.c++"
-      "issue_gh0309.c++"
-      "issue_gh0310.c++"
-      "issue_gh0316.c++"
-      "issue_gh0331.c++"
-      "issue_gh0339.c++")
+      "rthc-lckless-dtor-gh0016.c++"
+      "overwrite-live-dest-gh0058.c++"
+      "cached-oldest-clamp-gh0081.c++"
+      "compact-copy-pipe-gh0309.c++"
+      "copy-fd-limit-gh0310.c++"
+      "lckless-ro-txn-gh0316.c++"
+      "copy-create-mode-gh0331.c++"
+      "sysraminfo-memunit-gh0339.c++")
   add_gtest_unit(t_issues-posix-env rthc-lckless-dtor-gh0016 SUITE rthc_lckless_dtor_gh0016 LABELS "ut;ut.issues")
   add_gtest_unit(t_issues-posix-env overwrite-live-dest-gh0058 SUITE overwrite_live_dest_gh0058 LABELS "ut;ut.issues")
   # t_issues-posix-fork: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
   add_gtest_merged(t_issues-posix-fork SOURCES
-      "issue_gh0059.c++"
-      "issue_gh0107.c++"
-      "issue_gh0171.c++"
-      "issue_gh0201_locking2001.c++"
-      "issue_gh0317.c++"
-      "issue_gh0324.c++"
-      "issue_gh0328.c++"
-      "issue_gh0329.c++"
-      "issue_gh0891.c++")
+      "second-open-locks-gh0059.c++"
+      "open-names-flags-gh0107.c++"
+      "compacting-copy-hang-gh0171.c++"
+      "locking2001-recovery-gh0201.c++"
+      "env-open-contention-gh0317.c++"
+      "fork-mutex-child-gh0324.c++"
+      "killed-writer-recovery-gh0328.c++"
+      "fork-env-locks-gh0329.c++"
+      "first-open-choice-race-gh0891.c++")
   add_gtest_unit(t_issues-posix-fork second-open-locks-gh0059 SUITE second_open_locks_gh0059 LABELS "ut;ut.issues")
   # On Windows the environment keeps the lower region of the lock file (up to rdt_length) byte-range locked while open,
   # so no second handle in the process can write there and cached_oldest_txnid is not externally tamper-able.
@@ -424,14 +424,14 @@ else()
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT MDBX_DISABLE_GNU_SOURCE)
     # mounts a ramfs in an unprivileged user namespace; without _GNU_SOURCE glibc
     # hides FALLOC_FL_KEEP_SIZE, so libmdbx keeps the posix_fallocate() path there
-    add_ut(copy-no-fallocate-gh0330 SOURCE "issue_gh0330.c++" LABELS "ut;ut.issues")
+    add_ut(copy-no-fallocate-gh0330 SOURCE "copy-no-fallocate-gh0330.c++" LABELS "ut;ut.issues")
   endif()
   add_gtest_unit(t_issues-posix-env copy-create-mode-gh0331 SUITE copy_create_mode_gh0331 LABELS "ut;ut.issues")
   add_gtest_unit(t_issues-posix-env sysraminfo-memunit-gh0339 SUITE sysraminfo_memunit_gh0339 LABELS "ut;ut.issues")
   if(MDBX_BUILD_SHARED_LIBRARY)
     # txn-release-all-cursors-export-gap of https://github.com/Mithril-mine/libmdbx-devel/issues/485: the legacy inline API must keep its exported
     # non-inline fallback in the shared library (dlsym-visible).
-    add_ut(release-cursors-export-gh0485 SOURCE "issue_gh0485_release_cursors_export.c++" LABELS "ut;ut.issues")
+    add_ut(release-cursors-export-gh0485 SOURCE "release-cursors-export-gh0485.c++" LABELS "ut;ut.issues")
     # APPEND, never a replacement: the ENVIRONMENT chain of the registration
     # (the ASAN options, the scale, MDBX_TST_UNIT_NAME) must survive
     set_property(TEST release-cursors-export-gh0485 APPEND PROPERTY
@@ -452,7 +452,7 @@ endif()
 # fixture plants the holder's liveness word - a dead pid or a live sibling -
 # by fork().
 if(NOT WIN32)
-  add_ut(futex-busy-ladders-gh0733 SOURCE "issue_gh0733_futex_busy.c++" LABELS "ut;ut.issues")
+  add_ut(futex-busy-ladders-gh0733 SOURCE "futex-busy-ladders-gh0733.c++" LABELS "ut;ut.issues")
   if(TARGET t_futex-busy-ladders-gh0733)
     # no target without GoogleTest (the requested C++ standard below its
     # minimum); the hits oracle (probe-ctl.h++) comes with the probe-bus
@@ -474,19 +474,19 @@ if(MDBX_PROBES)
     # (lck_setup_eacces + fs_rdonly_flag) opens without-lck, so the reader
     # table is reported absent; the informational outcome must not fail.
     # POSIX-only: both fault sites live in the POSIX osal.
-    add_ut(stat-readers-lckless-gh0485 SOURCE "issue_gh0485_stat_readers_lckless.c++" LABELS "ut;ut.issues")
+    add_ut(stat-readers-lckless-gh0485 SOURCE "stat-readers-lckless-gh0485.c++" LABELS "ut;ut.issues")
     set_property(TEST stat-readers-lckless-gh0485 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
   endif()
   # t_issues-probes: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
   add_gtest_merged(t_issues-probes SOURCES
-      "issue_gh0067.c++"
-      "issue_gh0103_restart.c++"
-      "issue_gh0104_clone.c++"
-      "issue_gh0203.c++"
-      "issue_gh0327.c++"
-      "issue_gh0331_direct.c++"
-      "issue_gh0337.c++")
+      "nested-loose-count-gh0067.c++"
+      "nested-rollback-restart-gh0103.c++"
+      "txn-park-clone-gh0104.c++"
+      "stub-write-errors-gh0203.c++"
+      "copy-range-fallback-gh0327.c++"
+      "copy-create-direct-gh0331.c++"
+      "copy-renew-ousted-gh0337.c++")
   add_gtest_unit(t_issues-probes nested-loose-count-gh0067 SUITE nested_loose_count_gh0067 LABELS "ut;ut.issues")
   set_property(TEST nested-loose-count-gh0067 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
@@ -512,12 +512,12 @@ if(MDBX_PROBES)
     ENVIRONMENT "MDBX_PROBES=1")
   # t_issues-probes-defs: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
   add_gtest_merged(t_issues-probes-defs SOURCES
-      "issue_gh0322.c++"
-      "issue_gh0325.c++"
-      "issue_gh0326.c++"
-      "issue_gh0334_remap.c++"
-      "issue_gh0448.c++"
-      "issue_gh0757.c++")
+      "flush-error-fatal-gh0322.c++"
+      "oldest-reader-scan-gh0325.c++"
+      "nested-fail-cursors-gh0326.c++"
+      "mapsize-fail-remap-gh0334.c++"
+      "nested-begin-geo-undo-gh0448.c++"
+      "del-put-error-poisons-txn-gh0757.c++")
 
   # The six units drive the probe-bus through probe-ctl.h++, whose
   # declarations gate on MDBX_PROBES: the definition moves to the merged
@@ -540,10 +540,10 @@ if(MDBX_PROBES)
   add_gtest_unit(t_issues-probes copy-create-direct-gh0331 SUITE copy_create_direct_gh0331 LABELS "ut;ut.issues")
   set_property(TEST copy-create-direct-gh0331 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
-  add_ut(reader-lock-failure-gh0332 SOURCE "issue_gh0332.c++" LABELS "ut;ut.issues")
+  add_ut(reader-lock-failure-gh0332 SOURCE "reader-lock-failure-gh0332.c++" LABELS "ut;ut.issues")
   set_property(TEST reader-lock-failure-gh0332 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
-  add_ut(remap-suspend-failure-gh0333 SOURCE "issue_gh0333.c++" LABELS "ut;ut.issues")
+  add_ut(remap-suspend-failure-gh0333 SOURCE "remap-suspend-failure-gh0333.c++" LABELS "ut;ut.issues")
   set_property(TEST remap-suspend-failure-gh0333 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
   add_gtest_unit(t_issues-probes-defs mapsize-fail-remap-gh0334 SUITE mapsize_fail_remap_gh0334 LABELS "ut;ut.issues")
@@ -567,7 +567,7 @@ if(MDBX_PROBES)
   # classic per-process close rule itself), and the classic locks are forced
   # by the unit's own debug-flags guard.
   if(NOT WIN32)
-    add_ut(sibling-dxb-locks-gh0869 SOURCE "issue_gh0869.c++" LABELS "ut;ut.issues")
+    add_ut(sibling-dxb-locks-gh0869 SOURCE "sibling-dxb-locks-gh0869.c++" LABELS "ut;ut.issues")
     if(TARGET t_sibling-dxb-locks-gh0869)
       target_compile_definitions(t_sibling-dxb-locks-gh0869 PRIVATE MDBX_PROBES)
     endif()
@@ -581,7 +581,7 @@ if(MDBX_PROBES)
   # No MDBX_PROBES=1 set_property, unlike the neighbours: the child is
   # activated by MDBX_PROBE_CTL alone, which the library's lazy init
   # treats as ACTIVE|IPC.
-  add_ut(nested-commit-dbfull-gh0875 SOURCE "issue_gh0875.c++" LABELS "ut;ut.issues")
+  add_ut(nested-commit-dbfull-gh0875 SOURCE "nested-commit-dbfull-gh0875.c++" LABELS "ut;ut.issues")
   set_property(TEST nested-commit-dbfull-gh0875 APPEND PROPERTY ENVIRONMENT "MDBX_TEST_EXE=$<TARGET_FILE:mdbx_test>")
 endif()
 

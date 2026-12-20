@@ -15,7 +15,7 @@
 /// The lck-less (without-lck) read-only guarantees of the durability program
 /// (https://github.com/Mithril-mine/libmdbx-devel/issues/564, cluster E1), pinned end-to-end through the real
 /// `lck_setup()` entry conditions (src/lck.c `@anchor:lck-setup-entry-conditions`) induced by the chmod technique of
-/// tests/ut/issues/lckless_ro_txn_gh0316.c++ - the lck-file is made unwritable (0444),
+/// tests/ut/issues/lckless-ro-txn-gh0316.c++ - the lck-file is made unwritable (0444),
 /// so its mandatory O_RDWR open fails with EACCES.
 ///
 /// The pinned matrix is the https://github.com/Mithril-mine/libmdbx-devel/issues/401 analysis (the rw+lck-less
@@ -38,7 +38,7 @@
 ///
 /// POSIX-only: the induction is chmod(2) on the lck-file, and the scenarios
 /// are meaningless where permissions are bypassed - under root such runs are
-/// skipped, as in env_open_contention_gh0317.c++.
+/// skipped, as in env-open-contention-gh0317.c++.
 
 #include "mdbx.h++"
 #include <gtest/gtest.h>

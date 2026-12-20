@@ -101,7 +101,7 @@ CI-обвязка: `tests/ci/run-cell.py` экспортирует
    `ut/api/test-env-selftest.c++`, который тестирует сам лимитер); **нельзя** в
    fixture `SetUp()`/`TearDown()` или в хелпере, вызываемом один раз на бинарь
    (иначе deadline вычисляется один раз вместо per-test).
-2. Паттерн (образец: `tests/ut/issues/issue_gh0083.c++`):
+2. Паттерн (образец: `tests/ut/issues/gc-duplicate-page-gh0083.c++`):
    ```c++
    #include "../test-env.h++"   // единая форма; каталог tests/ut добавлен в include-путь add_gtest()
    TEST(suite, name) {

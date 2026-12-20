@@ -190,7 +190,7 @@ static bool craft_deep_subtree(const char *testdb, unsigned leftmost_leaf_top) {
   if (f.gcount() != std::streamsize(buf.size()))
     return false;
 
-  /* Pick a populated meta (as issue_gh0074 does): meta_t starts at
+  /* Pick a populated meta (as cyclic-branch-drop-gh0074 does): meta_t starts at
    * PAGEHDRSZ within the page; the pagesize field of the trees union is at
    * meta+44, the main tree's root at meta+96 and the geometry's
    * first_unallocated at meta+36. */

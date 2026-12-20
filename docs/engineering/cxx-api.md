@@ -103,7 +103,7 @@ mdbx.h++            — single public C++ header (amalgamated-style even in the 
 
 - `tests/ut/*.c++` — большинство юнит-тестов написаны на C++ и используют публичный C++ API
   (`dbi.c++`, `txn.c++`, `open.c++`, `cursor_closing.c++`, `dupfix_multiple.c++`, ...).
-- `tests/ut/issues/issue_gh00XX.c++` — C++ регрессии.
+- `tests/ut/issues/<slug>-ghNNNN.c++` — C++ регрессии (файл носит имя своего юнита).
 - `examples/example-mdbx.c++` — «modern example» (собирается только при `MDBX_BUILD_CXX`).
 - Сам фреймворк `mdbx_test` — C++ (см. [`build.md`](build.md) §6.1).
 - ВНИМАНИЕ (пробел): явного отдельного набора тестов именно для C++-обёрток

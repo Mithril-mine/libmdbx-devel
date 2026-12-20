@@ -380,9 +380,9 @@ EXCLUDE_SECTION_REF = frozenset((
     "tests/ut/cursor/cut-txn-error-probes.c++",
     "tests/ut/cursor/delete_after_tail.c++",
     "tests/ut/cursor/delete_range_contracts.c++",
-    "tests/ut/issues/issue_gh0154.c++",
-    "tests/ut/issues/issue_gh0173.c++",
-    "tests/ut/issues/issue_gh0687.c++",
+    "tests/ut/issues/deferred-shrink-converge-gh0173.c++",
+    "tests/ut/issues/next-multiple-fresh-gh0687.c++",
+    "tests/ut/issues/resize-with-reader-gh0154.c++",
 ))
 
 # сгенерированные экспорты хранилища: файл перезаписывается экспортом,

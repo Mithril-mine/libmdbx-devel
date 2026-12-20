@@ -416,7 +416,7 @@ FIRST/LAST нет** — асимметрия с З3 для `NEXT_DUP` (зафи�
 `NEXT_MULTIPLE` = шаг `NEXT_DUP` + пакет; **из `N` деградирует в FIRST
 (З3) и возвращает первый пакет** (@код `cursor-seek.c:cursor_ops`;
 измерено на `dupfix_small`-таблице измерителя; исчерпание первого ключа
-с одним значением закрепляет юнит `issue_gh0687`).
+с одним значением закрепляет юнит `next-multiple-fresh-gh0687`).
 `PREV_MULTIPLE` — шаг к предыдущей dupfix-странице. Из читаемого
 eof-soft парка `E` снимает парк до попытки, при любом ответе
 (`@anchor:cursor-get-prev-multiple-eof-soft-cancel`; З2): проверки

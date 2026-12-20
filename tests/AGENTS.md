@@ -106,7 +106,8 @@
   test or test-file names, no serial numbers, no noise — only a strict
   rational minimum and order. All tests must follow a single uniform style
   and form a coherent, tidy structure.
-- Issue regressions: `issue_ghNNNN.c++`, registered in
+- Issue regressions: `<slug>-ghNNNN.c++` — the source file carries its
+  unit's name — registered in
   `tests/ut/issues/CMakeLists.txt` (mind the gates used there — the `if()`
   blocks of "Keep the registration lists ordered and flat" below).
 - **The naming scheme of the accounting units** (the ctest test name and
@@ -119,12 +120,7 @@
   The CMake target/executable is `t_` + the suite for a standalone unit
   (`t_rkl`, `t_open-stderr-quiet-gh0535`); a unit merged into a cluster
   (issue [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656)) shares
-  the cluster's `t_<area>-*` target while its CTest entry keeps the slug. The
-  source FILE names keep the legacy form; their rename to the slugs is owed
-  work ([#894](https://github.com/Mithril-mine/libmdbx-devel/issues/894)),
-  and until it lands the old→new table of
-  [#655](https://github.com/Mithril-mine/libmdbx-devel/issues/655) is the
-  mapping from a red cell to its source.
+  the cluster's `t_<area>-*` target while its CTest entry keeps the slug.
 - Keep the registration lists ordered and flat: unconditional tests go into
   the primary section in strict numeric order; gated tests go into the few
   dedicated `if()` blocks (`if(WIN32)/else()`, `if(MDBX_PROBES)`,
@@ -149,17 +145,6 @@
   environment variables are such state too: their set/restore goes through
   `mdbx_tst_setenv()`/`mdbx_tst_unsetenv()` of
   [tests/ut/test-env.h++](ut/test-env.h++).
-
-- **Interim mapping**: a red cell name does not yet match its file — the
-  source-file names keep the legacy form (the naming scheme above). The
-  complete old→new table lives in issue
-  [#655](https://github.com/Mithril-mine/libmdbx-devel/issues/655) and was
-  applied by the rename PR
-  ([#663](https://github.com/Mithril-mine/libmdbx-devel/pull/663)); the
-  rename of the source files is tracked in
-  [#894](https://github.com/Mithril-mine/libmdbx-devel/issues/894);
-  `git grep <new-slug>` in `tests/ut/issues/CMakeLists.txt` finds the
-  registration and its file.
 
 <!-- @anchor: tests-agents-md-real-code -->
 ## 3. Tests must exercise the real code — no simulacra (MANDATORY)
@@ -214,11 +199,11 @@ leave nothing behind on success either. This is enforced, not encouraged.
   managed classes of the C++ API, declared **after** the file guard and each
   after its owner, so they are closed before the files are deleted (see
   "Hygiene and handles" below).
-  Examples: `tests/ut/issues/issue_gh0173.c++`, `issue_gh0069.c++`,
-  `issue_gh0309.c++`.
+  Examples: `tests/ut/issues/deferred-shrink-converge-gh0173.c++`,
+  `gc-handle-guard-gh0069.c++`, `compact-copy-pipe-gh0309.c++`.
   Caveat: when a `TEST()` body re-runs itself as a spawned child (see
-  `issue_gh0217.c++`), the child must not construct the guard — put it after
-  the child-mode check.
+  `shrink-throttle-scope-gh0217.c++`), the child must not construct the
+  guard — put it after the child-mode check.
 - **Chained smoke scenarios** (`mdbx_test` with `--dont-cleanup-after`, where
   later tests consume the files of earlier ones): wire each chain with CTest
   fixtures — `FIXTURES_SETUP` on the producer, `FIXTURES_REQUIRED` on the
@@ -460,7 +445,7 @@ cell's.
   units, word width, alignment").
 - A test's runtime must not grow with the page size: size bulk-data
   scenarios in pages and let the element size (not the element count)
-  absorb the page-size difference (see `issue_gh0319.c++`), so a
+  absorb the page-size difference (see `api-contract-gh0319.c++`), so a
   16 KiB-page CI cell runs as fast as a 4 KiB one.
 - A pipe is accounted full by whole kernel page buffers, not bytes
   (observed on Linux): draining only the written bytes leaves the tail
@@ -489,7 +474,7 @@ cell's.
   permissions: inductions via `chmod` (e.g. forcing the lck-less mode with
   `0444`) silently degrade to a normal locked open there. Gate such
   scenarios on the effective uid (`geteuid()`) or verify the induced state
-  behaviorally (see `issue_gh0317.c++`).
+  behaviorally (see `env-open-contention-gh0317.c++`).
 - A test of the weak memory order of ARM64 — a torn read of a multi-field
   record, a visibility race — takes its red/green proof from a CI cell on
   the runners whose relaxed order the MP litmus probe demonstrated
@@ -501,7 +486,7 @@ cell's.
   `macos-latest`/`xcode-27`) the green run proves only that the test runs
   there, and the red proof comes from real hardware. The test is added and
   registered either way; the pull request names where each leg of its
-  proof came from (see `issue_gh0710.c++`).
+  proof came from (see `nonwritemap-meta-torn-read-gh0710.c++`).
 - **A unit commits in the durable mode unless it asks for another** — both
   APIs default to it (`MDBX_SYNC_DURABLE` = 0,
   `durability::robust_synchronous`), and a durable commit is a

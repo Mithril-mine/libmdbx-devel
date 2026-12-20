@@ -170,9 +170,9 @@ TREE_PENDING = (
     "framework/base.h++", "framework/chrono.h++", "framework/config.h++",
     "framework/keygen.h++", "framework/log.h++", "framework/osal.h++",
     "framework/test.h++", "framework/utils.h++",
-    "ut/issues/issue_gh0444.c++", "ut/issues/issue_gh0448.c++",
-    "ut/issues/issue_gh0450.c++", "ut/issues/issue_gh0453.c++",
-    "ut/issues/issue_gh0454.c++", "ut/issues/issue_gh0485_put_dangling_cursor.c++")
+    "ut/issues/copy-onto-self-gh0450.c++", "ut/issues/distance-fulldepth-dupset-gh0453.c++",
+    "ut/issues/dupset-height-seek-gh0454.c++", "ut/issues/nested-begin-geo-undo-gh0448.c++",
+    "ut/issues/put-current-dangling-gh0485.c++", "ut/issues/zero-length-replace-gh0444.c++")
 
 
 def test_real_tree(capsys):

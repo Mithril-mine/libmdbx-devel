@@ -61,7 +61,7 @@
 //      rejected with MDBX_BUSY via the constant body lock, not a raw winerror.
 //
 // Portability: runs on every platform; invariant 1 is Windows-only (guarded),
-// invariants 2-3 hold on POSIX too (sanity). Following the resize_with_reader_gh0154
+// invariants 2-3 hold on POSIX too (sanity). Following the resize-with-reader-gh0154
 // precedent, the Windows semantics are exercised by the Windows CI cells.
 
 namespace {

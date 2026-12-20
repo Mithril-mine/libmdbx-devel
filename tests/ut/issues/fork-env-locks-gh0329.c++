@@ -63,7 +63,7 @@
 //   dbiclose  parent: open a closed table + close;  child: close (no resurrect)
 // A child that has not finished within 15 seconds counts as hung and is killed;
 // a child must exit with status 0. A child killed by SIGKILL was killed from
-// outside the test and is retried (bounded), as in issue_gh0324.c++. The defect
+// outside the test and is retried (bounded), as in fork-mutex-child-gh0324.c++. The defect
 // is timing-dependent, but without the fix most modes fail within the first
 // few forks.
 //
@@ -228,8 +228,9 @@ void run_mode(mode m) {
     }
     if (WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL) {
       /* Nothing in libmdbx or this test sends SIGKILL to a child: a hung one is killed by the watchdog above and
-       * reported as a hang. So it was killed from outside, as the children of issue_gh0324.c++ are on the loaded CI
-       * runners, and the kill tells nothing about the defect being tested: retry the fork, as that unit does. */
+       * reported as a hang. So it was killed from outside, as the children of fork-mutex-child-gh0324.c++ are on the
+       * loaded CI runners, and the kill tells nothing about the defect being tested: retry the fork, as that unit does.
+       */
       if (++outside_kills >= 4)
         break;
       --forks;
