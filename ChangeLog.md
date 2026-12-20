@@ -52,6 +52,8 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - Changed the `mdbx_cursor_on_first()`/`on_last()` docs: whether moving in the direction makes sense ([14/15 of #319](https://github.com/Mithril-mine/libmdbx-devel/issues/319)).
  - Changed the `mdbx_cursor_get()` docs: which operations leave the key argument untouched ([#940](https://github.com/Mithril-mine/libmdbx-devel/issues/940)).
  - Changed the `mdbx_dbi_open()` docs: a failed open leaves other transactions' handles working ([Mithril-mine/libmdbx#381](https://github.com/Mithril-mine/libmdbx/issues/381)).
+ - Changed the `MDBX_DB_ACCEDE` docs: the flag is used alone, combinations refused ([Mithril-mine/libmdbx#381](https://github.com/Mithril-mine/libmdbx/issues/381)).
+ - Changed the `mdbx_dbi_open()`/`mdbx_dbi_flags_ex()`/`mdbx_dbi_close()` docs: the lifecycle answers ([Mithril-mine/libmdbx#381](https://github.com/Mithril-mine/libmdbx/issues/381)).
  - Changed the `mdbx_txn_renew()`/`mdbx_txn_lock()` docs: what renew keeps and a recursive lock does ([#728](https://github.com/Mithril-mine/libmdbx-devel/issues/728)).
  - Changed the C++ docs for cursor unbinding, `chk()` tables lifetime and `append_producer()` ([#91](https://github.com/Mithril-mine/libmdbx-devel/issues/91), [#143](https://github.com/Mithril-mine/libmdbx-devel/issues/143), [#145](https://github.com/Mithril-mine/libmdbx-devel/issues/145), [#146](https://github.com/Mithril-mine/libmdbx-devel/issues/146)).
  - Changed the per-fork internal cleanup logging from NOTICE to VERBOSE ([9/15 of #319](https://github.com/Mithril-mine/libmdbx-devel/issues/319)).

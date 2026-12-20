@@ -1731,6 +1731,9 @@ typedef enum MDBX_db_flags {
    * table will be opened with flags which it was created, and then an
    * application could determine the actual flags by \ref mdbx_dbi_flags().
    *
+   * The flag is used alone: combinations with other flags (\ref MDBX_CREATE
+   * included) are rejected with \ref MDBX_EINVAL.
+   *
    * The exception is a table that was dropped and re-created with other flags
    * inside a transaction whose changes are not visible to the opening
    * transaction's snapshot yet: such an open is refused with
@@ -5446,6 +5449,11 @@ typedef int (*MDBX_cmp_func)(const MDBX_val *a, const MDBX_val *b) MDBX_CXX17_NO
  * (i.e. one restored after an aborted removal) is refused with
  * \ref MDBX_INCOMPATIBLE.
  *
+ * A drop and a re-open of a dropped table with the same flags (no other
+ * persistent bits) committed as one transaction keeps the foreign readers:
+ * their snapshots continue serving their own data and no \ref MDBX_DBI_STALE
+ * is set, for neither the handle cache's shape nor the comparators change.
+ *
  * A failed open call has no effect beyond its returned code: the handles
  * of the table that are already open in other transactions remain valid
  * and working, whether the refusal is \ref MDBX_NOTFOUND for a name
@@ -5522,6 +5530,8 @@ typedef int (*MDBX_cmp_func)(const MDBX_val *a, const MDBX_val *b) MDBX_CXX17_NO
  *                         i.e. the passed flags is different with which the
  *                         table was created, or the table was already
  *                         opened with a different comparison function(s).
+ * \retval MDBX_BAD_TXN    The transaction is parked (see \ref mdbx_txn_park())
+ *                         or has failed (\ref MDBX_TXN_ERROR).
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread. */
 LIBMDBX_API int mdbx_dbi_open(MDBX_txn *txn, const char *name, MDBX_db_flags_t flags, MDBX_dbi *dbi);
@@ -5745,6 +5755,8 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API int64_t mdbx_int64_from_key(const MDBX_va
  *
  * \returns A non-zero error value on failure and 0 on success,
  *          some possible errors are:
+ * \retval MDBX_BAD_TXN    The transaction is parked (see \ref mdbx_txn_park())
+ *                         or has failed (\ref MDBX_TXN_ERROR).
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
  * \retval MDBX_NOTFOUND  The table is absent from the snapshot of the
@@ -5796,21 +5808,31 @@ MDBX_DEFINE_ENUM_FLAG_OPERATORS(MDBX_dbi_state)
  * \param [out] flags  Address where the flags will be returned.
  * \param [out] state  Address where the state will be returned, with the
  *                     \ref MDBX_DBI_STALE bit set when the handle's cache
- *                     is not refreshed in this transaction - e.g. the table
- *                     was re-created or changed by another committed
- *                     transaction. In such a case the returned \p flags are
- *                     the ones of the handle's cache in this transaction -
- *                     sampled when the handle was bound or imported into
- *                     it, not those of the snapshot's incarnation.
+ *                     is detached from the slot by the slot's sequence
+ *                     drift: the slot was closed and re-issued, or the
+ *                     registry was switched by a re-create of the dropped
+ *                     table with other flags. A drop and a re-open with the
+ *                     same flags committed as one transaction changes
+ *                     neither the handle cache's shape nor the comparators:
+ *                     no \ref MDBX_DBI_STALE bit is set, and the reader's
+ *                     snapshot keeps serving its own data. When the bit is
+ *                     set, the returned \p flags are the ones of the
+ *                     handle's cache in this transaction - sampled when the
+ *                     handle was bound or imported into it, not those of
+ *                     the snapshot's incarnation.
  *
  * \returns A non-zero error value on failure and 0 on success,
  *          some possible errors are:
  * \retval MDBX_NOTFOUND  The table is absent from the snapshot of the
  *                         transaction, as \ref mdbx_dbi_stat() answers.
  * \retval MDBX_BAD_TXN   The transaction is parked or has failed
- *                         (\ref MDBX_TXN_ERROR), and the handle is stale -
- *                         the lookup over the transaction's snapshot
- *                         cannot proceed.
+ *                         (\ref MDBX_TXN_ERROR), and the handle is stale
+ *                         but valid - the lookup over the transaction's
+ *                         snapshot cannot proceed. An invalid handle (for
+ *                         instance one whose slot was freed by another
+ *                         transaction's committed drop) answers
+ *                         \ref MDBX_BAD_DBI regardless of the parked or
+ *                         failed state.
  * \retval MDBX_INCOMPATIBLE  On the stale-handle leg, the errors \ref
  *                         mdbx_dbi_stat() answers for a malformed record
  *                         of the snapshot (\ref MDBX_CORRUPTED and
@@ -5855,12 +5877,20 @@ LIBMDBX_INLINE_API(int, mdbx_dbi_flags, (const MDBX_txn *txn, MDBX_dbi dbi, unsi
  * the table handle or one of its cursors any further. Do not close a handle
  * if an existing transaction has modified its table. Doing so can cause
  * misbehavior from table corruption to errors like \ref MDBX_BAD_DBI
- * (since the DB name is gone).
+ * (since the DB name is gone). The operations over a closed handle answer
+ * \ref MDBX_BAD_DBI afterwards.
  *
  * \param [in] env  An environment handle returned by \ref mdbx_env_create().
  * \param [in] dbi  A table handle returned by \ref mdbx_dbi_open().
  *
- * \returns A non-zero error value on failure and 0 on success. */
+ * \returns A non-zero error value on failure and 0 on success,
+ *          some possible errors are:
+ * \retval MDBX_BAD_DBI       The handle is already dead: its slot was freed
+ *                           by another transaction's committed drop, or the
+ *                           close is repeated.
+ * \retval MDBX_DANGLING_DBI  The handle was killed by another transaction's
+ *                           re-open of the dropped table with other flags.
+ */
 LIBMDBX_API int mdbx_dbi_close(MDBX_env *env, MDBX_dbi dbi);
 
 /** \brief Empty or delete and close a table.
