@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/thread-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
@@ -175,6 +176,9 @@ TEST(resize_with_reader_gh0154, resize_with_open_reader_neither_hangs_nor_poison
    * https://github.com/Mithril-mine/libmdbx-devel/issues/154. */
   reader_ctx reader = {env, dbi, nullptr, {false}, {false}, {0}, {0}};
   std::thread thr(reader_thread, &reader);
+  /* The releaser joins the reader on every exit path: a fatal assertion with the
+   * thread still joinable is std::terminate, and the failure is never reported. */
+  mdbx_tst::thread_releaser releaser(thr, reader.stop);
   while (!reader.started.load(std::memory_order_acquire))
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   ASSERT_EQ(MDBX_SUCCESS, reader.rc.load(std::memory_order_acquire)) << "reader must start";
@@ -213,8 +217,9 @@ TEST(resize_with_reader_gh0154, resize_with_open_reader_neither_hangs_nor_poison
   EXPECT_GT(reader.reads_ok.load(std::memory_order_relaxed), 0)
       << "the pinned reader must survive the writer's grow and resize";
 
-  reader.stop.store(true, std::memory_order_release);
-  thr.join();
+  /* The state read below is final: release_and_join() joins the reader now, the
+   * destructor repeats it as a no-op. */
+  releaser.release_and_join();
   EXPECT_EQ(MDBX_SUCCESS, reader.rc.load(std::memory_order_acquire)) << "reader abort must succeed";
 
   /* A final write proves the env is alive after the reader released its hold. */
@@ -260,6 +265,9 @@ TEST(resize_with_reader_gh0154, explicit_resize_defers_while_reader_open_then_su
   /* Open a long-lived reader: on Windows it holds remap_lock shared. */
   reader_ctx reader = {env, dbi, nullptr, {false}, {false}, {0}, {0}};
   std::thread thr(reader_thread, &reader);
+  /* The releaser joins the reader on every exit path: a fatal assertion with the
+   * thread still joinable is std::terminate, and the failure is never reported. */
+  mdbx_tst::thread_releaser releaser(thr, reader.stop);
   while (!reader.started.load(std::memory_order_acquire))
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   ASSERT_EQ(MDBX_SUCCESS, reader.rc.load(std::memory_order_acquire)) << "reader must start";
@@ -290,8 +298,9 @@ TEST(resize_with_reader_gh0154, explicit_resize_defers_while_reader_open_then_su
   EXPECT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
   EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
 
-  reader.stop.store(true, std::memory_order_release);
-  thr.join();
+  /* The state read below is final: release_and_join() joins the reader now, the
+   * destructor repeats it as a no-op. */
+  releaser.release_and_join();
   EXPECT_EQ(MDBX_SUCCESS, reader.rc.load(std::memory_order_acquire)) << "reader abort must succeed";
 
   /* Now that no reader holds the lock, the SAME explicit resize must succeed. */

@@ -19,6 +19,7 @@
  * mdbx_tst_scaled_wait_seconds() and mdbx_tst_running_on_valgrind() (test-env.h++). */
 #include "../../support/check.h++"
 #include "../../support/exit-code.h++"
+#include "../../support/thread-guard.h++"
 #include "../test-env.h++"
 
 #include <atomic>
@@ -202,6 +203,10 @@ void run_mode(mode m) {
       std::this_thread::yield(); /* lets a child's wait for the same lock win now and then */
     }
   });
+  /* The releaser joins the churn thread on every exit path: the fatal check of
+   * the fork loop must not leave the thread joinable - that is std::terminate,
+   * and the failure is never reported. */
+  mdbx_tst::thread_releaser releaser(churn, stop);
 
   int forks = 0, failure_status = 0, fork_errno = 0, trap_kills = 0, outside_kills = 0;
   bool hung = false;
@@ -256,8 +261,9 @@ void run_mode(mode m) {
     }
     usleep(1000);
   }
-  stop.store(true);
-  churn.join();
+  /* The churn_rc read below is final: release_and_join() joins the churn thread
+   * now, the destructor repeats it as a no-op. */
+  releaser.release_and_join();
 
   EXPECT_EQ(fork_errno, 0) << mode_name[m] << ": fork " << forks + 1 << " failed: " << strerror(fork_errno);
   EXPECT_FALSE(hung) << mode_name[m] << ": fork " << forks + 1 << ": the child hung";
