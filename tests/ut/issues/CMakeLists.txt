@@ -125,7 +125,8 @@ add_gtest_merged(t_issues-env-io SOURCES
         "issue_gh0694.c++"
         "issue_gh0710.c++"
         "issue_gh0847.c++"
-        "issue_gh0882.c++")
+        "issue_gh0882.c++"
+        "issue_gh1015.c++")
 add_gtest_unit(t_issues-env-io writemap-nosync-flush-gh0065 SUITE writemap_nosync_flush_gh0065 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree append-positioning-gh0066 SUITE append_positioning_gh0066 LABELS "ut;ut.issues")
 # t_issues-gc-defrag: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
@@ -268,6 +269,17 @@ add_gtest_unit(t_issues-env-io ntflush-granularity-gh0847 SUITE ntflush_granular
 # APPEND, never a replacement: the ENVIRONMENT chain of the registration
 # (the ASAN options, the scale, MDBX_TST_UNIT_NAME) must survive
 set_property(TEST ntflush-granularity-gh0847 APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
+# issue https://github.com/Mithril-mine/libmdbx-devel/issues/1015: the contract of the flush
+# model `enum osal_flushmode` of osal_fsync()/osal_msync(), driven on a scratch file through the
+# testing API's mdbx_tst_osal_fsync()/mdbx_tst_osal_msync() (the MDBX_TST_FLUSH_* mirrors pinned
+# in tests/api.c), and the engine's flush-request modes observed through the shared flush_mode
+# probe site. The unit runs on every platform (the contract holds everywhere); the probe-driven
+# scenario skips with the reason where the bus is not built in or not activated. The
+# MDBX_PROBES=1 environment activates the registry in the probes builds; it is inert elsewhere.
+add_gtest_unit(t_issues-env-io osal-flushmode-gh1015 SUITE osal_flushmode_gh1015 LABELS "ut;ut.issues")
+# APPEND, never a replacement: the ENVIRONMENT chain of the registration
+# (the ASAN options, the scale, MDBX_TST_UNIT_NAME) must survive
+set_property(TEST osal-flushmode-gh1015 APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
 # The exclusive+durable commit through the read-write meta alias of https://github.com/Mithril-mine/libmdbx/issues/380:
 # the body is _WIN32-gated (the byte-range-locks-vs-mapped-writes case) and compiles for POSIX, whose cells
 # carry the registration as a self-skipping unit (tests/AGENTS.md, "Coverage honesty"); MDBX_META_RW_ALIAS

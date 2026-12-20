@@ -1086,6 +1086,73 @@ LIBMDBX_API mdbx_pid_t mdbx_tst_osal_getpid(void);
  * \ingroup c_testing */
 LIBMDBX_API bool mdbx_tst_osal_yield(void);
 
+/* ------------------------------------------------------------------------ */
+/* The internal flush-model of osal_fsync()/osal_msync() (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1015): the mirrors of
+ * the `enum osal_flushmode` bits for the units that drive the live
+ * osal_fsync() directly (mdbx_tst_osal_fsync()) instead of through the public
+ * sync modes. The values are pinned to the live enum by STATIC_ASSERTs in
+ * tests/api.c. */
+
+/** \brief The mirror of the internal `flush_none` (nothing requested).
+ * Pinned by a STATIC_ASSERT in tests/api.c. \ingroup c_testing */
+#define MDBX_TST_FLUSH_NONE 0
+
+/** \brief The mirror of the internal `flush_kick` (begin the writeback
+ * without the device queue). Pinned by a STATIC_ASSERT in tests/api.c.
+ * \ingroup c_testing */
+#define MDBX_TST_FLUSH_KICK 1
+
+/** \brief The mirror of the internal `flush_data` (the data durability).
+ * Pinned by a STATIC_ASSERT in tests/api.c. \ingroup c_testing */
+#define MDBX_TST_FLUSH_DATA 2
+
+/** \brief The mirror of the internal `flush_size` (the data and file-size
+ * durability). Pinned by a STATIC_ASSERT in tests/api.c. \ingroup c_testing */
+#define MDBX_TST_FLUSH_SIZE 4
+
+/** \brief The mirror of the internal `flush_full` (the data and the whole
+ * file's metadata durability). Pinned by a STATIC_ASSERT in tests/api.c.
+ * \ingroup c_testing */
+#define MDBX_TST_FLUSH_FULL 8
+
+/** \brief The mirror of the internal `flush_barrier` (the reordering
+ * protection). Pinned by a STATIC_ASSERT in tests/api.c. \ingroup c_testing */
+#define MDBX_TST_FLUSH_BARRIER 16
+
+/** \brief The mirror of the internal `flush_wait` modifier. Pinned by a
+ * STATIC_ASSERT in tests/api.c. \ingroup c_testing */
+#define MDBX_TST_FLUSH_WAIT 32
+
+/** \brief The mirror of the internal `flush_nowait` modifier (the strictly
+ * non-blocking request). Pinned by a STATIC_ASSERT in tests/api.c.
+ * \ingroup c_testing */
+#define MDBX_TST_FLUSH_NOWAIT 64
+
+/** \brief Runs the live osal_fsync() with the given flush mode on the
+ * caller's descriptor.
+ *
+ * The behavioral seam of the flush-model contract: the caller passes a
+ * bitwise OR of MDBX_TST_FLUSH_* (the mirrors of the internal
+ * `enum osal_flushmode`), the wrapper forwards it to the live osal_fsync()
+ * and returns its code - MDBX_EINVAL for the wait+nowait couple,
+ * MDBX_ENOSYS for a non-kick operation with nowait, MDBX_SUCCESS or the
+ * system's error otherwise. A thin one-to-one forward, no logic of its own.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_osal_fsync(mdbx_filehandle_t fd, unsigned mode);
+
+/** \brief Runs the live osal_msync() with the given flush mode over a fresh
+ * read-write mapping of the caller's descriptor.
+ *
+ * The behavioral seam of the mapped-file half of the flush-model contract
+ * (the flush model of https://github.com/Mithril-mine/libmdbx-devel/issues/1015): osal_msync() takes a mapping, which a
+ * test cannot build without the internals, so the wrapper maps the descriptor's file for the call (its whole length, no
+ * length changes), forwards the mode (a bitwise OR of MDBX_TST_FLUSH_*) to the live osal_msync() and returns its code -
+ * the same refusals and errors as osal_fsync() sees, with the mapping's
+ * writeback semantics on top. The mapping is released on every exit path.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_osal_msync(mdbx_filehandle_t fd, unsigned mode);
+
 /** \brief Reports whether the process runs under Valgrind.
  *
  * The runtime client request, accurate regardless of the build's

@@ -1463,13 +1463,14 @@ typedef enum MDBX_env_flags {
    * of write performance.
    *
    * \note On Windows this mode switches the commit from write-through to
-   * write-and-flush: the data goes through the usual buffered file descriptor
-   * and one flush is made per commit, with or without \ref MDBX_WRITEMAP.
-   * While the file size is unchanged that flush skips the file's metadata
-   * writeback (the granular flush of NtFlushBuffersFileEx(), falling back to
-   * the full FlushFileBuffers() where the system does not serve it), so a
-   * small commit is no longer several times slower than with
-   * \ref MDBX_SYNC_DURABLE, which flushes on most commits not at all.
+   * write-and-flush: the data goes through the usual buffered file descriptor,
+   * and the commit's single flush of the device queue is served before the
+   * meta-page update, with or without \ref MDBX_WRITEMAP. While the file size
+   * is unchanged that flush skips the file's metadata writeback (the granular
+   * flush of NtFlushBuffersFileEx(), falling back to the full
+   * FlushFileBuffers() where the system does not serve it), so a small commit
+   * is no longer several times slower than with \ref MDBX_SYNC_DURABLE, which
+   * flushes on most commits not at all.
    *
    * This trade-off maintains database integrity, but a system crash may
    * undo the last committed transaction. I.e. it preserves the ACI

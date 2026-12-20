@@ -806,14 +806,14 @@ __cold static int copy2fd(MDBX_txn *txn, mdbx_filehandle_t fd, MDBX_copy_flags_t
 
   if (!dest_is_pipe) {
     if (likely(rc == MDBX_SUCCESS) && (flags & MDBX_CP_DONT_FLUSH) == 0)
-      rc = osal_fsync(fd, MDBX_SYNC_DATA | MDBX_SYNC_SIZE);
+      rc = osal_fsync(fd, flush_size);
 
     /* Write actual meta */
     if (likely(rc == MDBX_SUCCESS))
       rc = osal_pwrite(fd, buffer, pgno2bytes(env, NUM_METAS), 0);
 
     if (likely(rc == MDBX_SUCCESS) && (flags & MDBX_CP_DONT_FLUSH) == 0)
-      rc = osal_fsync(fd, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+      rc = osal_fsync(fd, flush_full);
   }
 
   osal_memalign_free(buffer);

@@ -116,7 +116,7 @@ __cold static int lck_setup_locked(MDBX_env *env, int lck_seize_rc) {
     lck->os_and_format = MDBX_LOCK_FORMAT;
     lck_options_init_defaults(env, lck);
     lck->pgops.wops.weak = 1;
-    err = osal_msync(&env->lck_mmap, (size_t)size, MDBX_SYNC_DATA | MDBX_SYNC_SIZE);
+    err = osal_msync(&env->lck_mmap, (size_t)size, flush_size);
     if (unlikely(err != MDBX_SUCCESS)) {
       ERROR("initial-%s for lck-file failed, err %d", "msync/fsync", err);
       eASSERT0(env, MDBX_IS_ERROR(err));

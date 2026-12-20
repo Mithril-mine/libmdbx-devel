@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/flush-scene.h++"
 
 #include <cstdio>
 #include <cstring>
@@ -20,31 +21,36 @@
 // slower than the durable modes. The fix routes both osal_fsync() and osal_msync() (the
 // mapped-file twin) through the single osal_fsync() primitive
 // (`@anchor:windows-msync-fsync-granularity` of src/osal/windows/osal-file.c), whose granularity
-// rides the osal_syncmode_bits of the request:
+// rides the `enum osal_flushmode` of the request (the flush model of
+// https://github.com/Mithril-mine/libmdbx-devel/issues/1015, which re-pinned this unit):
 //
-//   MDBX_SYNC_DATA                  => FLUSH_FLAGS_FILE_DATA_ONLY,
-//   MDBX_SYNC_DATA | MDBX_SYNC_SIZE => FLUSH_FLAGS_NO_SYNC,
-//   MDBX_SYNC_DATA | MDBX_SYNC_IODQ => FLUSH_FLAGS_FILE_DATA_SYNC_ONLY,
-//   MDBX_SYNC_DATA | SIZE | IODQ    => FlushFileBuffers().
+//   flush_barrier                   => FLUSH_FLAGS_FILE_DATA_ONLY,
+//   flush_barrier | flush_size      => FLUSH_FLAGS_NO_SYNC,
+//   flush_data (+/- barrier, size)  => FLUSH_FLAGS_FILE_DATA_SYNC_ONLY,
+//   flush_size (+/- barrier)        => FLUSH_FLAGS_FILE_DATA_SYNC_ONLY,
+//   flush_full (+/- barrier)        => FlushFileBuffers(),
+//   kick (alone)                    => no-op for fd,
+//   kick | wait                     => FLUSH_FLAGS_FILE_DATA_ONLY.
 //
-// The engine computes the bits in the ascending order and pays for the file size changes itself
-// (the MDBX_SYNC_SIZE bit), so the flush served for each request is exactly the one its bits ask
-// for - that mapping is the oracle here, taken from the owner's instruction, not from the code.
-// The engine passes exactly four combinations. The commit-driven scenarios cover two of them: a
-// small NOMETASYNC commit (DATA) and a NOMETASYNC commit growing the file (DATA|SIZE). A durable
+// The engine computes the mode rationally and pays for the file size changes itself (the
+// flush_size bit rides the barrier request of the commit's step#1), so the flush served for
+// each request is exactly the one its bits ask for - that mapping is the oracle here, taken
+// from the owner's instruction, not from the code. The NOMETASYNC commit asks
+// flush_barrier | flush_data [| flush_size] at its step#1 (the data durability before the
+// meta update, the shape of https://github.com/Mithril-mine/libmdbx-devel/issues/1015) and pays nothing at the step#2.
+// The commit-driven scenarios cover two of them: a small NOMETASYNC commit (barrier | data => data_sync_only) and a
+// NOMETASYNC commit growing the file (barrier | data | size => data_sync_only, too). A durable
 // write_file_io commit pays neither of the durable combinations: its pages go through the
-// write-through handles of the Windows durable_iopath (src/env.c) - the overlapped descriptor for
-// the data, the dsync descriptor for the metas (fd4meta) - so the step#1 of dxb_sync_locked()
-// finds no unsynced pages and the meta tail is skipped by fd4meta != lazy_fd, i.e. osal_fsync()
-// is never called (confirmed by the first probes run in CI). The DATA|IODQ requests are driven
-// instead by the public sync_to_disk() (the wrapper of mdbx_env_sync_ex()) of a NOMETASYNC
-// environment: env_sync() strips MDBX_NOMETASYNC and, when forced, clears the rest of the bits,
-// so its dxb_sync_locked() asks the flush at the durable grade - DATA|IODQ while the file size
-// stands at the steady meta's one. The fourth combination (DATA|SIZE|IODQ, the growth followed
-// by the forced sync) stays unpinned: whether the engine asks the full flush in that window is
-// an engine-side question under separate investigation, and pinning it here would fail while it
-// stands. The durable commit's zero-flush shape is pinned by its own scenario. The seizer's
-// lck-init msync (DATA|SIZE through osal_msync) pins the mapped-file twin's delegation.
+// write-through handles of the Windows durable_iopath (src/env.c) - the overlapped descriptor
+// for the data, the dsync descriptor for the metas (fd4meta) - so the step#1 of
+// dxb_sync_locked() finds no unsynced pages and the meta tail is skipped by
+// fd4meta != lazy_fd, i.e. osal_fsync() is never called (confirmed by the first probes run
+// in CI). The barrier-alone request of the durable grade is driven by the public
+// sync_to_disk() (the wrapper of mdbx_env_sync_ex()) of a NOMETASYNC environment: env_sync()
+// strips MDBX_NOMETASYNC and, when forced, clears the rest of the bits, so its
+// dxb_sync_locked() asks the step#1 barrier (FILE_DATA_ONLY, the file size stands at the
+// steady meta's one) and the step#2 durability after the meta (data_sync_only). The seizer's
+// lck-init msync (flush_size through osal_msync) pins the mapped-file twin's delegation.
 //
 // The flush legs are observed through the probe-bus COLLECT sites inside osal_fsync(), so the
 // leg assertions need a build with MDBX_PROBES and MDBX_PROBES=1 in the environment. Where the
@@ -61,10 +67,10 @@
 namespace {
 
 constexpr const char *const kDurabilityPath = "issue847-durability.mdbx";
-constexpr const char *const kDataOnlyPath = "issue847-data-only.mdbx";
-constexpr const char *const kNoSyncPath = "issue847-no-sync.mdbx";
+constexpr const char *const kDataSyncOnlyPath = "issue847-data-sync-only.mdbx";
+constexpr const char *const kGrowPath = "issue847-grow.mdbx";
 constexpr const char *const kDurableNoFlushPath = "issue847-durable-no-flush.mdbx";
-constexpr const char *const kSyncDataIodqPath = "issue847-sync-data-iodq.mdbx";
+constexpr const char *const kSyncBarrierPath = "issue847-sync-barrier.mdbx";
 constexpr const char *const kFallbackPath = "issue847-fallback.mdbx";
 constexpr const char *const kMsyncLckPath = "issue847-msync-lck.mdbx";
 
@@ -84,37 +90,17 @@ constexpr const char *const kSiteFault = "msync_fsync_ntflush_err";
  * duplicate of the specification's FLUSH_FLAGS_* values is kept here. */
 constexpr long kStatusInvalidParameter = -1073741811;
 
-/* The `seen` counter of a probe site; 0 for a site that has not fired yet, negative when the
- * operation itself fails (the unfixed code, a non-probes build or a not-activated bus) - the
- * caller's assertions fail on that. The `query` operation answers `ok` even for a name with no
- * registry record: the probe sites register lazily at their first hit, so an `ok` reply without
- * a `site` line means the site has never fired and its count is zero. Reply format:
- *   site <name> <kind> <armed> <seen> <hits> <suppressed> <value> <file>:<line> */
-long probe_seen(const char *tag) {
-  char request[128], reply[1024];
-  std::snprintf(request, sizeof request, "query %s", tag);
-  if (mdbx_tst_probe_ctl(request, reply, sizeof reply) != 0)
-    return -1;
-  const char *const site = std::strstr(reply, "site ");
-  if (!site)
-    return 0; /* the operation succeeded, no record - the site has not fired yet */
-  unsigned seen = 0;
-  if (std::sscanf(site, "site %*s %*u %*u %u", &seen) != 1)
-    return -1;
-  return (long)seen;
-}
-
-bool probe_ctl(const char *request) {
-  char reply[256];
-  return mdbx_tst_probe_ctl(request, reply, sizeof reply) == 0;
-}
+/* The `seen` counter of a probe site, over the shared probe_query reader of
+ * the flush-scene leaf (0 for a site that has not fired yet, negative when
+ * the operation itself fails - the caller's assertions fail on that). */
+long probe_seen(const char *tag) { return flush_scene::query(tag).seen; }
 
 void reset_flush_sites() {
-  ASSERT_TRUE(probe_ctl((std::string("reset ") + kSiteDataOnly).c_str()));
-  ASSERT_TRUE(probe_ctl((std::string("reset ") + kSiteNoSync).c_str()));
-  ASSERT_TRUE(probe_ctl((std::string("reset ") + kSiteDataSyncOnly).c_str()));
-  ASSERT_TRUE(probe_ctl((std::string("reset ") + kSiteFull).c_str()));
-  ASSERT_TRUE(probe_ctl((std::string("reset ") + kSiteFault).c_str()));
+  ASSERT_TRUE(flush_scene::reset(kSiteDataOnly));
+  ASSERT_TRUE(flush_scene::reset(kSiteNoSync));
+  ASSERT_TRUE(flush_scene::reset(kSiteDataSyncOnly));
+  ASSERT_TRUE(flush_scene::reset(kSiteFull));
+  ASSERT_TRUE(flush_scene::reset(kSiteFault));
 }
 
 /* The one guard a unit arming a FAULT site needs: an armed site outliving its TEST would fire in
@@ -123,44 +109,25 @@ void reset_flush_sites() {
 struct fault_guard {
   const bool armed;
   explicit fault_guard(long code)
-      : armed(probe_ctl(("fault " + std::string(kSiteFault) + " " + std::to_string(code)).c_str())) {
+      : armed(flush_scene::ctl(("fault " + std::string(kSiteFault) + " " + std::to_string(code)).c_str())) {
     if (!armed)
       ADD_FAILURE() << "arming " << kSiteFault << " failed";
   }
   ~fault_guard() {
     if (armed) {
-      char reply[256];
-      EXPECT_EQ(0, mdbx_tst_probe_ctl("fault msync_fsync_ntflush_err none", reply, sizeof reply));
+      EXPECT_TRUE(flush_scene::ctl("fault msync_fsync_ntflush_err none"));
     }
   }
   fault_guard(const fault_guard &) = delete;
 };
 
 bool commit_put(mdbx::env_managed &env, MDBX_dbi dbi, const char *key, const std::string &value) {
-  MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
-    return false;
-  MDBX_val k = {const_cast<char *>(key), std::strlen(key)}, v = {const_cast<char *>(value.data()), value.size()};
-  if (mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
-    return false;
-  }
-  return mdbx_txn_commit(txn) == MDBX_SUCCESS;
+  return flush_scene::commit_put(env, dbi, key, value);
 }
 
-/* Opens the unnamed table through a one-shot write transaction; the bool-returning
- * form for the helpers - it reports the failure and returns false, and the caller's
- * assertion propagates it. A throwing commit propagates to the TEST by itself. */
-bool open_main_dbi(mdbx::env_managed &env, MDBX_dbi &dbi) {
-  mdbx::txn_managed txn = env.start_write();
-  const int rc = mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi);
-  if (rc != MDBX_SUCCESS) {
-    EXPECT_EQ(MDBX_SUCCESS, rc) << "mdbx_dbi_open";
-    return false;
-  }
-  EXPECT_NO_THROW(txn.commit());
-  return true;
-}
+bool open_main_dbi(mdbx::env_managed &env, MDBX_dbi &dbi) { return flush_scene::open_main_dbi(env, dbi); }
+
+mdbx::geometry scenario_geometry() { return flush_scene::scenario_geometry(); }
 
 /* Reads a key back through a fresh read transaction, expecting the given value. */
 void expect_persisted(mdbx::env_managed &env, MDBX_dbi dbi, const char *key, const std::string &value) {
@@ -173,10 +140,6 @@ void expect_persisted(mdbx::env_managed &env, MDBX_dbi dbi, const char *key, con
   ASSERT_EQ(0, memcmp(v.iov_base, value.data(), value.size())) << "key " << key;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_abort(txn));
 }
-
-/* The small two-leg geometry of the flush scenarios: a fresh file starts at the lower bound, so
- * a commit whose data exceed it carries the MDBX_SYNC_SIZE bit, small ones do not. */
-mdbx::geometry scenario_geometry() { return mdbx::geometry(64 << 10, -1, 32 << 20, 4 << 10, 4 << 10, -1); }
 
 const std::string kSmallValue = "v";
 const std::string kGrowValue(2 << 20, 'x');
@@ -232,28 +195,28 @@ TEST(ntflush_granularity_gh0847, commits_survive_reopen_across_flush_legs) {
   }
 }
 
-TEST(ntflush_granularity_gh0847, flush_legs_follow_syncmode_bits) {
-  char reply[256];
-  if (mdbx_tst_probes_active() != 1 || mdbx_tst_probe_ctl("sync", reply, sizeof reply) != 0)
+TEST(ntflush_granularity_gh0847, flush_legs_follow_flushmode) {
+  if (!flush_scene::ready())
     GTEST_SKIP() << "the probe-bus is not built in (MDBX_PROBES off) or not activated "
                     "(MDBX_PROBES=1 expected in the environment)";
 
   const env_files_guard guard(
-      {kDataOnlyPath, kNoSyncPath, kDurableNoFlushPath, kSyncDataIodqPath, kFallbackPath, kMsyncLckPath});
+      {kDataSyncOnlyPath, kGrowPath, kDurableNoFlushPath, kSyncBarrierPath, kFallbackPath, kMsyncLckPath});
 
-  /* A small NOMETASYNC commit asks MDBX_SYNC_DATA: each of its three measured commits is served
-   * by the data-only flush, and never by the full one. The count of three is exact, per
-   * dxb_sync_locked(): a NOMETASYNC env has no write-through overlapped handle (the
-   * durable_iopath of src/env.c excludes the mode), so every commit's data pages go through the
-   * buffered lazy_fd and stand in unsynced_pages on top of the previous commit's deferred meta
-   * (+1 of the step#2); at least 2 unsynced pages means the single-page skip
-   * (`snap_unsynced_pages == 1 && MDBX_NOMETASYNC`) never fires, the step#1 flush is paid once,
-   * and the step#2 under NOMETASYNC pays none (the meta stays deferred). The commit-begin
-   * presync of txn_basal_commit() is suppressed by need_flush_for_nometasync (the previous
-   * writer's meta_sync_txnid matches the NOMETASYNC_LAZY_FD distance), and no env_sync() caller
-   * runs inside the window - hence exactly one data-only flush per commit. */
+  /* A small NOMETASYNC commit asks flush_barrier | flush_data: each of its three measured
+   * commits is served by the data-sync-only flush, and never by the full one. The count of
+   * three is exact, per dxb_sync_locked(): a NOMETASYNC env has no write-through overlapped
+   * handle (the durable_iopath of src/env.c excludes the mode), so every commit's data pages
+   * go through the buffered lazy_fd and stand in unsynced_pages on top of the previous commit's
+   * deferred meta (+1 of the step#2); at least 2 unsynced pages means the single-page skip
+   * (`snap_unsynced_pages == 1 && MDBX_NOMETASYNC`) never fires, the step#1 flush is paid once
+   * (the shape of https://github.com/Mithril-mine/libmdbx-devel/issues/1015: the data durability before the meta
+   * update), and the step#2 under NOMETASYNC pays none (the meta stays deferred). The commit-begin presync of
+   * txn_basal_commit() is suppressed by need_flush_for_nometasync (the previous writer's
+   * meta_sync_txnid matches the NOMETASYNC_LAZY_FD distance), and no env_sync() caller runs
+   * inside the window - hence exactly one data-sync-only flush per commit. */
   {
-    mdbx::env_managed env(kDataOnlyPath, mdbx::env_managed::create_parameters().set_geometry(scenario_geometry()),
+    mdbx::env_managed env(kDataSyncOnlyPath, mdbx::env_managed::create_parameters().set_geometry(scenario_geometry()),
                           mdbx::operate_parameters().write_file_io().half_synchronous_weak_last(), false);
     MDBX_dbi dbi = 0;
     ASSERT_TRUE(open_main_dbi(env, dbi));
@@ -263,24 +226,26 @@ TEST(ntflush_granularity_gh0847, flush_legs_follow_syncmode_bits) {
     ASSERT_TRUE(commit_put(env, dbi, "one", kSmallValue));
     ASSERT_TRUE(commit_put(env, dbi, "two", kSmallValue));
     ASSERT_TRUE(commit_put(env, dbi, "three", kSmallValue));
-    EXPECT_EQ(3, probe_seen(kSiteDataOnly)) << "each small NOMETASYNC commit asks the data-only flush";
-    EXPECT_EQ(0, probe_seen(kSiteNoSync)) << "no size change, so no metadata flush";
+    EXPECT_EQ(3, probe_seen(kSiteDataSyncOnly)) << "each small NOMETASYNC commit asks the data-sync flush";
+    EXPECT_EQ(0, probe_seen(kSiteNoSync)) << "no size change, so no metadata writeback flush";
     EXPECT_EQ(0, probe_seen(kSiteFull)) << "a small NOMETASYNC commit must not pay FlushFileBuffers()";
     ASSERT_NO_THROW(env.close());
   }
 
-  /* A NOMETASYNC commit growing the file asks DATA|SIZE: the metadata flush without the storage
-   * sync (FLUSH_FLAGS_NO_SYNC), exactly once, with no other leg taken. */
+  /* A NOMETASYNC commit growing the file asks flush_barrier | flush_data | flush_size: the data
+   * durability before the meta update (FLUSH_FLAGS_FILE_DATA_SYNC_ONLY), exactly once, with no
+   * other leg taken. */
   {
-    mdbx::env_managed env(kNoSyncPath, mdbx::env_managed::create_parameters().set_geometry(scenario_geometry()),
+    mdbx::env_managed env(kGrowPath, mdbx::env_managed::create_parameters().set_geometry(scenario_geometry()),
                           mdbx::operate_parameters().write_file_io().half_synchronous_weak_last(), false);
     MDBX_dbi dbi = 0;
     ASSERT_TRUE(open_main_dbi(env, dbi));
     ASSERT_TRUE(commit_put(env, dbi, "warmup", kSmallValue));
     reset_flush_sites();
     ASSERT_TRUE(commit_put(env, dbi, "grow", kGrowValue));
-    EXPECT_EQ(1, probe_seen(kSiteNoSync)) << "the growing NOMETASYNC commit asks the metadata flush";
+    EXPECT_EQ(1, probe_seen(kSiteDataSyncOnly)) << "the growing NOMETASYNC commit asks the data-sync flush";
     EXPECT_EQ(0, probe_seen(kSiteDataOnly));
+    EXPECT_EQ(0, probe_seen(kSiteNoSync));
     EXPECT_EQ(0, probe_seen(kSiteFull));
     ASSERT_NO_THROW(env.close());
   }
@@ -303,19 +268,24 @@ TEST(ntflush_granularity_gh0847, flush_legs_follow_syncmode_bits) {
     EXPECT_EQ(0, probe_seen(kSiteDataOnly));
     EXPECT_EQ(0, probe_seen(kSiteNoSync));
     EXPECT_EQ(0, probe_seen(kSiteDataSyncOnly)) << "the write-through handles leave no flush for osal_fsync()";
+    /* the zero-full expectation also leans on the periodic full flush not
+     * firing: its stamp is taken at this env's initialization, and the whole
+     * window runs within the default 42-second period since that moment */
     EXPECT_EQ(0, probe_seen(kSiteFull));
     ASSERT_NO_THROW(env.close());
   }
 
-  /* The DATA|IODQ request through the public sync: a NOMETASYNC environment with a backlog of
-   * small commits, then the forced sync_to_disk() (the wrapper of mdbx_env_sync_ex()). env_sync()
-   * strips MDBX_NOMETASYNC and, being forced, clears the rest of the bits, so dxb_sync_locked()
-   * flushes the backlog at its step#1 by DATA|IODQ - no SIZE bit, the file size is unchanged
-   * since the steady meta - and the meta tail re-commits the head steady paying one more
-   * DATA|IODQ (fd4meta is the buffered lazy_fd of the NOMETASYNC mode). The presync of env_sync()
-   * stays silent: its 256 KiB threshold is far above the few-page backlog. */
+  /* The barrier-then-durability shape of the durable grade through the public sync: a
+   * NOMETASYNC environment with a backlog of small commits, then the forced sync_to_disk()
+   * (the wrapper of mdbx_env_sync_ex()). env_sync() strips MDBX_NOMETASYNC and, being forced,
+   * clears the rest of the bits, so dxb_sync_locked() runs at the durable grade: its step#1
+   * asks the barrier (flush_barrier, FILE_DATA_ONLY - no flush_size, the file size is
+   * unchanged since the steady meta), and the step#2 after the meta tail re-commits the head
+   * steady paying the durability (flush_data, data_sync_only; fd4meta is the buffered lazy_fd
+   * of the NOMETASYNC mode). The presync of env_sync() stays silent: its 256 KiB threshold is
+   * far above the few-page backlog. */
   {
-    mdbx::env_managed env(kSyncDataIodqPath, mdbx::env_managed::create_parameters().set_geometry(scenario_geometry()),
+    mdbx::env_managed env(kSyncBarrierPath, mdbx::env_managed::create_parameters().set_geometry(scenario_geometry()),
                           mdbx::operate_parameters().write_file_io().half_synchronous_weak_last(), false);
     MDBX_dbi dbi = 0;
     ASSERT_TRUE(open_main_dbi(env, dbi));
@@ -324,8 +294,11 @@ TEST(ntflush_granularity_gh0847, flush_legs_follow_syncmode_bits) {
     ASSERT_TRUE(commit_put(env, dbi, "warmup-3", kSmallValue));
     reset_flush_sites();
     ASSERT_TRUE(env.sync_to_disk(true));
-    EXPECT_GE(probe_seen(kSiteDataSyncOnly), 1) << "the forced sync asks the data-sync flush at the durable grade";
-    EXPECT_EQ(0, probe_seen(kSiteDataOnly));
+    EXPECT_GE(probe_seen(kSiteDataOnly), 1) << "the forced sync's step#1 asks the barrier flush";
+    /* the data durability here is served by meta_sync() of the env_sync's
+     * tail (the NOMETASYNC env's meta_sync_txnid lags), not by the step#2 of
+     * dxb_sync_locked() - the NOMETASYNC step#2 pays nothing */
+    EXPECT_GE(probe_seen(kSiteDataSyncOnly), 1) << "the forced sync asks the data durability";
     EXPECT_EQ(0, probe_seen(kSiteNoSync));
     EXPECT_EQ(0, probe_seen(kSiteFull));
     ASSERT_NO_THROW(env.close());
@@ -349,27 +322,29 @@ TEST(ntflush_granularity_gh0847, flush_legs_follow_syncmode_bits) {
     reset_flush_sites();
     const fault_guard fault(kStatusInvalidParameter);
     ASSERT_TRUE(commit_put(env, dbi, "injected", kSmallValue));
-    EXPECT_EQ(1, probe_seen(kSiteDataOnly)) << "the granular attempt was made";
+    EXPECT_EQ(1, probe_seen(kSiteDataSyncOnly)) << "the granular attempt was made";
     EXPECT_EQ(1, probe_seen(kSiteFull)) << "the rejected attempt fell back to the full flush";
-    ASSERT_TRUE(probe_ctl((std::string("fault ") + kSiteFault + " none").c_str())) << "disarm the injected fault";
+    ASSERT_TRUE(flush_scene::disarm_fault(kSiteFault)) << "disarm the injected fault";
     reset_flush_sites();
     ASSERT_TRUE(commit_put(env, dbi, "after", kSmallValue));
-    EXPECT_EQ(1, probe_seen(kSiteDataOnly)) << "the next request retries the granular flush";
+    EXPECT_EQ(1, probe_seen(kSiteDataSyncOnly)) << "the next request retries the granular flush";
     EXPECT_EQ(0, probe_seen(kSiteFull)) << "one rejection must not latch the process onto the full flush";
     ASSERT_NO_THROW(env.close());
   }
 
-  /* The mapped-file twin (`osal_msync`): the seizer's lck-init msync (DATA|SIZE through
-   * osal_msync()) must be served by the metadata flush of the shared osal_fsync(), without a
-   * data-only or full leg. The window covers the whole construction and stays exact: the fresh
-   * file's metas are pwritten by dxb_setup() with no flush at all, the geometry setters do not
-   * reach env_sync(), and the seizer's msync is the only request of the open path. */
+  /* The mapped-file twin (`osal_msync`): the seizer's lck-init msync (flush_size through
+   * osal_msync()) must be served by the shared osal_fsync()'s data-sync leg, without a
+   * barrier (data-only) or full leg. The window covers the whole construction and stays exact:
+   * the fresh file's metas are pwritten by dxb_setup() with no flush at all, the geometry
+   * setters do not reach env_sync(), and the seizer's msync is the only request of the open
+   * path. */
   {
     reset_flush_sites();
     mdbx::env_managed env(kMsyncLckPath, mdbx::env_managed::create_parameters(),
                           mdbx::operate_parameters().write_file_io(), false);
-    EXPECT_EQ(1, probe_seen(kSiteNoSync)) << "the seizer's lck msync (DATA|SIZE) rides the osal_msync() twin";
+    EXPECT_EQ(1, probe_seen(kSiteDataSyncOnly)) << "the seizer's lck msync (flush_size) rides the osal_msync() twin";
     EXPECT_EQ(0, probe_seen(kSiteDataOnly));
+    EXPECT_EQ(0, probe_seen(kSiteNoSync));
     EXPECT_EQ(0, probe_seen(kSiteFull));
     ASSERT_NO_THROW(env.close());
   }
@@ -382,7 +357,7 @@ TEST(ntflush_granularity_gh0847, commits_survive_reopen_across_flush_legs) {
                   "osal_fsync()/osal_msync() (issue 847)";
 }
 
-TEST(ntflush_granularity_gh0847, flush_legs_follow_syncmode_bits) {
+TEST(ntflush_granularity_gh0847, flush_legs_follow_flushmode) {
   GTEST_SKIP() << "the granular NtFlushBuffersFileEx() flush lives in the Windows "
                   "osal_fsync()/osal_msync() (issue 847)";
 }
