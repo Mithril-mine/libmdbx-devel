@@ -157,9 +157,18 @@ void *)`, `buffer::is_inplace()`, `buffer::headroom()`, `buffer::tailroom()`,
 `buffer::append(const void *, size_t)`, `buffer::add_header(const void *,
 size_t)` and the three helpers above (all in `mdbx++/decl-buffer.h++`). Each
 helper compares
-honestly during constant evaluation (same-object pointers only; a `nullptr`
-payload is rejected by a contextual equality, for an unrelated-pointer
-relational comparison is not a constant expression) and computes modulo the
-converted addresses at run time, so a null or an outside pointer just yields
-false; `addr_diff()` contracts same-array pointers and returns the byte
-difference.
+honestly during constant evaluation (same-object non-null pointers only: no
+null-equality guard is possible there — GCC under `-fsanitize=undefined`
+(observed on 15.3) rejects it for pointers to function-local static objects,
+and a null pointer is unordered against real ones, so the same-object
+relational comparison is the only constant form) and computes modulo the
+converted addresses at run
+time, so a null or an outside pointer just yields false; `addr_diff()`
+contracts same-array pointers and returns the byte difference.
+
+Known gap: the constexpr-evaluation behavior of `slice::is_valid()` under
+GCC + UBSan is untestable by a pin (the null-equality construct is
+ill-formed there, the GCC PR 71962 class), and the current fact that no
+caller completes constant evaluation through it rests on `insulate()`, the
+`silo` destructor and `bin()`'s `memset` staying non-constexpr — a future
+`MDBX_CXX20_CONSTEXPR` path reaching it must not assume it constant-safe.

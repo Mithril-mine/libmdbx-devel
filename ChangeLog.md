@@ -292,6 +292,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed the ASCII mode of `slice::is_printable()` treating UTF-8 lead bytes 0xC0..0xF4 as printable ([#551](https://github.com/Mithril-mine/libmdbx-devel/issues/551)).
     - Fixed flags conversion dropping `MDBX_NOSTICKYTHREADS` used with `MDBX_EXCLUSIVE` ([#318](https://github.com/Mithril-mine/libmdbx-devel/issues/318)).
     - Fixed a copy of an empty or null `mdbx::buffer` referring to the source, not owning its storage ([#990](https://github.com/Mithril-mine/libmdbx-devel/issues/990)).
+    - Fixed the C++ API not compiling under GCC with UBSan; the buffer headers build again ([#1041](https://github.com/Mithril-mine/libmdbx-devel/issues/1041)).
 
  - Performance:
     - Fixed the ~8x slowdown of short reads on Linux: ending a read-only transaction called `getpid()` ([#348](https://github.com/Mithril-mine/libmdbx-devel/issues/348)).

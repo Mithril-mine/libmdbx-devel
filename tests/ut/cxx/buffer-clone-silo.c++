@@ -190,10 +190,9 @@ TEST(ut_buffer_clone_silo, is_pointer_within_and_modality) {
   static_assert(mdbx::is_pointer_within_inclusive(probe + 4, probe, probe + 7));
   static_assert(mdbx::is_pointer_within_inclusive(probe + 7, probe, probe + 7));
   static_assert(!mdbx::is_pointer_within_inclusive(probe + 8, probe, probe + 7));
-  // nullptr безопасен и во время constexpr-вычисления (контекстуальная
-  // проверка на равенство, без unspecified-сравнения порядка)
-  static_assert(!mdbx::is_pointer_within(static_cast<const mdbx::byte *>(nullptr), probe, probe + 8));
-  static_assert(!mdbx::is_pointer_within_inclusive(static_cast<const mdbx::byte *>(nullptr), probe, probe + 8));
+  // nullptr во время constexpr-вычисления не сравним с реальными указателями
+  // (unspecified-порядок, а GCC с UBSan отбрасывает и проверку на равенство —
+  // замечено на 15.3), поэтому nullptr проверяется только на run time (ниже)
   // mdbx::addr_diff(): байты, а не элементы (compile- и run-time формы согласованы)
   static constexpr int iprobe[] = {0, 1, 2, 3};
   static_assert(mdbx::addr_diff(iprobe + 3, iprobe) == 3 * sizeof(int));
@@ -214,6 +213,8 @@ TEST(ut_buffer_clone_silo, is_pointer_within_and_modality) {
   alignas(16) mdbx::byte elsewhere[16];
   EXPECT_FALSE(mdbx::is_pointer_within(elsewhere, first, last));
   EXPECT_FALSE(mdbx::is_pointer_within(elsewhere + 8, first, last));
+  // nullptr на run time: false, как и для закрытой формы ниже
+  EXPECT_FALSE(mdbx::is_pointer_within(static_cast<const mdbx::byte *>(nullptr), first, last));
   // mdbx::addr_diff() на run time: число байт
   EXPECT_EQ(mdbx::addr_diff(storage + 12, storage + 4), 8u);
   // закрытый диапазон: p == last истинно (главное отличие от строгой формы),

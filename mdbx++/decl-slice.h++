@@ -755,7 +755,13 @@ struct LIBMDBX_API_TYPE slice : public ::MDBX_val {
   /// \brief Checks the slice is valid: returns `false` only if it has a null
   /// data pointer and a non-zero length.
   /// \returns `true` if the slice is valid.
-  MDBX_CXX11_CONSTEXPR bool is_valid() const noexcept { return !(iov_base == nullptr && iov_len != 0); }
+  MDBX_CXX11_CONSTEXPR bool is_valid() const noexcept {
+    /* poisoned in constant evaluation under GCC + UBSan (GCC PR 71962),
+     * like is_pointer_within()'s fixed guards: see the known-gap note of
+     * the lemma cxx-api-address-arithmetic-domain in
+     * `docs/engineering/cxx-api.md` before reaching it from constexpr */
+    return !(iov_base == nullptr && iov_len != 0);
+  }
 
   /// \brief Builds an invalid slice that refers to a null address and has
   /// the maximal length. The deliberately corrupted state flows through all
