@@ -78,8 +78,9 @@
 - **Dispatcher** — `.github/workflows/ci-dispatch.yml`: `push` (master) and
   `pull_request` (unfiltered: the gate must follow the PR whatever its current base,
   [#492](https://github.com/Mithril-mine/libmdbx-devel/issues/492)) run the
-  orchestrated change-addressed gate; `workflow_dispatch`/`repository_dispatch` carry
-  `profile`/`cell` + `ref` for agents (a bare event falls back to `push-quick`). A
+  orchestrated change-addressed gate; `repository_dispatch` carries `profile`/`cell` + `ref`
+  for agents (`workflow_dispatch` declares no `ref` input — the run executes the branch it
+  was fired from; a bare event falls back to `push-quick`). A
   feature branch without a PR gets no automatic gate — gate it on demand via
   `repository_dispatch`. The `validate-config` job blocks the whole dispatch on
   a registry inconsistency, a selection-default spelling disagreement or a

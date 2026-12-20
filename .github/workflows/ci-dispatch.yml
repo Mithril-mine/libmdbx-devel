@@ -193,6 +193,7 @@ jobs:
       codecov-upload: ${{ steps.resolve.outputs.codecov-upload }}
     steps:
       - name: checkout
+        # The checkout without `ref:` is the two-ref dispatch contract (docs/engineering/workflows.md, `@anchor:ci-two-ref-dispatch-contract`): the resolve job reads THIS checkout's registry.
         uses: actions/checkout@v7
         with:
           fetch-depth: 0

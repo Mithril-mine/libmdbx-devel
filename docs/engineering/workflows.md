@@ -110,14 +110,16 @@ remains only as the SourceCraft cube runner.
   plus `full`); `pull_request`
   (unfiltered: the gate follows the PR whatever its current base,
   [#492](https://github.com/Mithril-mine/libmdbx-devel/issues/492)) → the orchestrated gate
-  on the PR head; `workflow_dispatch` → `profile`|`cell` + `ref`; `repository_dispatch`
+  on the PR head; `workflow_dispatch` → `profile`|`cell` (the trigger declares no `ref`
+  input — the run executes the branch the workflow was fired from); `repository_dispatch`
   (`profile`/`cell` + `ref`; bare event falls back to `push-quick`) → addressed runs for
   agents. A feature branch without a PR gets no automatic gate — gate it on demand via
   `repository_dispatch`. Nightly `full` runs belong to the
   per-platform workflows (`ci-linux`/`ci-windows`/`ci-macos`/`ci-android`), not to the
   dispatcher.
-  `resolve` job reads the registry from the requested ref and fails fast on unknown ids
-  and on an empty selection.
+  The `resolve` job reads the registry of its own checkout — the two-ref dispatch contract
+  (`@anchor:ci-two-ref-dispatch-contract`) names the checkout per event and the ref the cell
+  jobs execute on — and fails fast on ids unknown to that registry and on an empty selection.
   **Supersede & preservation** — `tests/ci/orchestrate.py` is the sole owner of run
   cancellation (there is deliberately no native `concurrency` group, which would blindly
   cancel on every event); the full requirement list lives in
@@ -158,6 +160,41 @@ remains only as the SourceCraft cube runner.
   exists on the default branch and run against its HEAD; SourceCraft reads CI config from
   `master`. Requested refs are passed explicitly and checked out inside the runner. See
   [`sourcecraft/README.md`](sourcecraft/README.md).
+<!-- @anchor: ci-two-ref-dispatch-contract -->
+- **Two-ref dispatch contract**: a dispatch that names a ref selects and executes on different
+  refs. Every `resolve` job (`ci-dispatch.yml`, the platform workflows) checks out the
+  repository without `ref:` — the pushed commit for `push`, the PR merge commit for
+  `pull_request`, the default branch's HEAD for `repository_dispatch` and `schedule`, the
+  fired-from branch for a `workflow_dispatch` — and the selection (which cells and profiles
+  the run executes) resolves from the registry of that checkout (`tests/ci/config.json`); for
+  a dispatch that checkout is the default branch's HEAD. The dispatch executes on the ref it
+  names: `client_payload.ref` (the `EVENT_REF` environment of the resolve step) travels
+  through the `ref` output of the `resolve` job into the `ref` input of `ci-run.yml`, whose
+  `checkout` step reads it — the dispatched checkout supplies the sources, `tests/ci/config.json`
+  and the scripts the steps invoke (`tests/ci/run-cell.py` and friends), not the step
+  definitions: a reusable `uses: ./.github/workflows/ci-run.yml` is loaded from the same
+  commit as the caller workflow
+  ([Reusing workflows](https://docs.github.com/en/actions/using-workflows/reusing-workflows)),
+  and `repository_dispatch` runs the caller from the default branch. A bare dispatch of
+  `ci-dispatch.yml` selects and executes on the same commit: its `ref` output is empty and
+  `ci-run.yml` checks out `inputs.ref || github.sha`. The default branch's
+  registry must therefore cover the ids of every branch: a cell id that exists only on a
+  branch is not dispatchable until it reaches the default branch; a dispatch names an id the
+  default branch knows, at a ref that carries its definition too; a branch that renames or
+  removes a cell cannot be dispatched under the new name before the default branch has it.
+  An id the default branch's registry knows but the dispatched ref's registry lacks is refused
+  by name at the ref — the `detect emulator cell` step of `.github/workflows/ci-run.yml` reads
+  the checked-out ref's registry and fails the cell with a named error
+  ([PR 948](https://github.com/Mithril-mine/libmdbx-devel/pull/948)); an id unknown to the
+  default branch's registry is refused by `tests/ci/resolve-cells.py` in the `resolve` job
+  itself. On `push` and `schedule` — and a bare dispatch of the platform workflows, which hand
+  the cell jobs `${GITHUB_REF_NAME:-master}` — the resolve job hands the cell jobs a branch
+  name, not a SHA: a commit landing between the resolve job and the cell jobs moves the
+  execution past the registry that was read. The
+  `pull_request` gate carries a milder split of the same kind: the `resolve` job selects from
+  the registry of the PR merge commit, while the cell jobs check out the PR head SHA
+  (`PR_HEAD_SHA` travels through the same `ref` output). Why the selection reads the default
+  branch's registry: the master-config rule above.
 
 ## 5. Code review & merge (SourceCraft)
 
