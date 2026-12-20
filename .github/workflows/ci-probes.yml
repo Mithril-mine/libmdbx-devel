@@ -3,12 +3,21 @@ name: ci-probes
 # Probe-bus (mdbx-probes) smoke: managed/controlled testing instrumentation
 # (COLLECT/WATCH/FAULT + deterministic fault injection). Cross-platform check
 # that MDBX_PROBES builds cleanly and the probe-gated regression tests pass on
-# Linux, Windows and macOS. Lightweight: a single cell, the probe self-tests
-# plus the MDBX_PROBES-gated issue regressions (gh0103_restart, gh0104_clone,
-# gh0327, gh0332, gh0333, gh0337, gh0331_direct, gh0334_remap,
-# sibling-dxb-locks-gh0869 (POSIX-only) — the
+# Linux, Windows and macOS. Lightweight: a single cell, the probe self-tests,
+# every MDBX_PROBES-gated issue regression (gh0067, gh0103_restart,
+# gh0104_clone, gh0170 (Windows-only), gh0203, gh0322, gh0325, gh0326,
+# gh0327, gh0331_direct, gh0332, gh0333, gh0334_remap, gh0337, gh0448,
+# gh0485_stat (POSIX-only, the tools), cut-txn-error (gh0670), gh0757,
+# gh0869 (POSIX-only), gh0875) and the probe-legged units of the
+# always-registered suites (weak-checkpoint-open-gh0182,
+# futex-busy-ladders-gh0733 (POSIX-only), dupfix-multiple, bunches-removal,
+# get-cached, get-cached-full, lck-livepid-legacy (POSIX-only),
+# crash-storm, crash-windows, lock-events, dbi-handle-lifetime-gh1003
+# (the alloc-fault leg), probe-ctl-self-deadlock-gh0960,
+# meta-undo-fault-injection-gh0882, ntflush-granularity-gh0847) — the
 # inapplicable ones skip themselves: the Windows-only regressions skip
-# elsewhere, the POSIX-side ones skip on Windows).
+# elsewhere, the POSIX-side ones skip on Windows, gh0067 suspends itself
+# under the probe instrumentation (its contract needs a gc/probes session).
 # Supersedes ci-tracing (mprobe v1, tests/tracing/): the engine-side
 # probe-bus unified the taxonomy with a process-wide registry, control channel
 # (in-process mdbx_probe_ctl + file IPC) and no external tracer dependencies.
@@ -58,21 +67,44 @@ jobs:
     - name: build
       shell: bash
       run: |
-        cmake --build @ci-probes --target t_details-probes t_issues-probes t_issues-probes-defs t_issues-env-io t_reader-lock-failure-gh0332 t_remap-suspend-failure-gh0333 -j 4
+        # mdbx_test is the scenario-harness child of nested-commit-dbfull-gh0875
+        # (MDBX_TEST_EXE); t_cursor-probes carries cut-txn-error, t_get-cached
+        # carries get-cached and get-cached-full, t_issues-txn carries
+        # dbi-handle-lifetime-gh1003; t_probe-ctl-self-deadlock-gh0960 is the
+        # plain-C self-test of the ctl file-IPC around ordinary allocations.
+        cmake --build @ci-probes --target t_details-probes t_issues-probes t_issues-probes-defs t_issues-env-io t_issues-txn t_reader-lock-failure-gh0332 t_remap-suspend-failure-gh0333 t_cursor-probes t_dupfix-multiple t_bunches-removal t_get-cached t_nested-commit-dbfull-gh0875 t_probe-ctl-self-deadlock-gh0960 mdbx_test -j 4
 
     - name: build posix-only
       if: runner.os != 'Windows'
       shell: bash
       run: |
-        # sibling-dxb-locks-gh0869 is registered by the MDBX_PROBES gate with
-        # an inner NOT WIN32: the fork choreography and the classic
-        # per-process close rule itself are POSIX-only.
-        cmake --build @ci-probes --target t_sibling-dxb-locks-gh0869 -j 4
+        # POSIX-registered units of the pinned list: sibling-dxb-locks-gh0869
+        # is registered by the MDBX_PROBES gate with an inner NOT WIN32 (the
+        # fork choreography and the classic per-process close rule itself are
+        # POSIX-only); futex-busy-ladders-gh0733, lck-livepid-legacy and the
+        # crash-family binary (crash-storm, crash-windows, lock-events)
+        # register under NOT WIN32 gates; stat-readers-lckless-gh0485 needs
+        # the tools (MDBX_BUILD_TOOLS, ON by default) and runs mdbx_stat from
+        # the build tree, so the mdbx_stat target joins the list.
+        cmake --build @ci-probes --target t_sibling-dxb-locks-gh0869 t_stat-readers-lckless-gh0485 t_futex-busy-ladders-gh0733 t_lck-livepid-legacy t_durability-crash mdbx_stat -j 4
+
+    - name: build windows-only
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        # shrink-retry-throttle-gh0170 is registered by the MDBX_PROBES gate
+        # with an inner WIN32: the datafile-shrink throttle it pins lives in
+        # the Windows osal.
+        cmake --build @ci-probes --target t_shrink-retry-throttle-gh0170 -j 4
 
     - name: test
       shell: bash
       run: |
-        # The -R regex pins the registered names of the probe cells;
+        # The -R regex pins the registered names of the probe cells — the
+        # probe self-tests, the MDBX_PROBES-gated issue regressions and the
+        # probe-legged units of the always-registered suites (the unnumbered
+        # cluster at the end); the names registered on this leg's platform
+        # only are selected there, the others match nothing.
         # --no-tests=error fails the cell when a rename empties the
         # selection instead of passing a run of nothing.
-        ctest --test-dir @ci-probes -R '^probes$|^probes-ipc$|^nested-rollback-restart-gh0103$|^txn-park-clone-gh0104$|^copy-range-fallback-gh0327$|^reader-lock-failure-gh0332$|^remap-suspend-failure-gh0333$|^copy-renew-ousted-gh0337$|^copy-create-direct-gh0331$|^mapsize-fail-remap-gh0334$|^meta-undo-fault-injection-gh0882$|^sibling-dxb-locks-gh0869$|^ntflush-granularity-gh0847$' --output-on-failure --no-tests=error --schedule-random -j 4
+        ctest --test-dir @ci-probes -R '^probes$|^probes-ipc$|^nested-loose-count-gh0067$|^nested-rollback-restart-gh0103$|^txn-park-clone-gh0104$|^shrink-retry-throttle-gh0170$|^weak-checkpoint-open-gh0182$|^stub-write-errors-gh0203$|^flush-error-fatal-gh0322$|^oldest-reader-scan-gh0325$|^nested-fail-cursors-gh0326$|^copy-range-fallback-gh0327$|^reader-lock-failure-gh0332$|^remap-suspend-failure-gh0333$|^copy-renew-ousted-gh0337$|^copy-create-direct-gh0331$|^mapsize-fail-remap-gh0334$|^nested-begin-geo-undo-gh0448$|^stat-readers-lckless-gh0485$|^futex-busy-ladders-gh0733$|^del-put-error-poisons-txn-gh0757$|^cut-txn-error$|^nested-commit-dbfull-gh0875$|^meta-undo-fault-injection-gh0882$|^sibling-dxb-locks-gh0869$|^ntflush-granularity-gh0847$|^dbi-handle-lifetime-gh1003$|^probe-ctl-self-deadlock-gh0960$|^dupfix-multiple$|^bunches-removal$|^get-cached$|^get-cached-full$|^lck-livepid-legacy$|^crash-storm$|^crash-windows$|^lock-events$' --output-on-failure --no-tests=error --schedule-random -j 4
