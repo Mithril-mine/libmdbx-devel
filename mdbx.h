@@ -5266,6 +5266,12 @@ LIBMDBX_API int mdbx_txn_park(MDBX_txn *txn, bool autounpark);
  *          some possible errors are:
  *
  * \retval MDBX_SUCCESS      The parked transaction was successfully restored, or it was not parked.
+ *                           Without the ousting the transaction keeps its pre-park MVCC-snapshot:
+ *                           the records committed by other transactions during the park remain
+ *                           invisible to it (an open of a name created during the park answers
+ *                           \ref MDBX_NOTFOUND), and the fresh commits become visible only after
+ *                           the snapshot is restarted (the \ref MDBX_OUSTED and
+ *                           \ref MDBX_RESULT_TRUE outcomes, or \ref mdbx_txn_renew()).
  *
  * \retval MDBX_OUSTED       The reading transaction was ousted by the writing transaction in order to recycle
  *                           old MVCC-snapshots, and the `restart_if_ousted` argument was set to `false`.
