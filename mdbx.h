@@ -5953,6 +5953,9 @@ LIBMDBX_API int mdbx_drop(MDBX_txn *txn, MDBX_dbi dbi, bool del);
  *          some possible errors are:
  * \retval MDBX_THREAD_MISMATCH  Given transaction is not owned
  *                               by current thread.
+ * \retval MDBX_BAD_TXN    The transaction is parked (see \ref mdbx_txn_park())
+ *                         or has failed (\ref MDBX_TXN_ERROR) - answered
+ *                         before the handle is examined.
  * \retval MDBX_NOTFOUND  The key was not in the table.
  * \retval MDBX_BAD_DBI    The table is absent from the snapshot of the
  *                         transaction, \see mdbx_dbi_stat().
