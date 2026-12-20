@@ -259,6 +259,7 @@ set(MDBX_TEST_TIMEOUTS
   "support-eintr-selftest=30"
   "sync-bytes-threshold-gh0485=30"
   "sysraminfo-memunit-gh0339=30"
+  "table-lifecycle-matrix=30"
   "tables-and-chk=30"
   "templates-compile-gh0100=30"
   "test-env-selftest=30"

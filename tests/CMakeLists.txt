@@ -729,6 +729,8 @@ else()
         add_gtest_unit(t_dbi-core maindb-ordinal SUITE maindb_ordinal LABELS "ut;ut.dbi")
         add_ut(dupfix-multiple SOURCE ut/dbi/dupfix_multiple.c++)
         set_tests_properties(dupfix-multiple PROPERTIES LABELS "ut;ut.dbi")
+        add_ut(table-lifecycle-matrix SOURCE ut/dbi/table-lifecycle-matrix.c++)
+        set_tests_properties(table-lifecycle-matrix PROPERTIES LABELS "ut;ut.dbi")
         if(MDBX_PROBES)
           # Same as t_get-cached: C++ test TUs do not see the internal
           # config-cmake.h define; propagate MDBX_PROBES for the probe-bus
@@ -740,6 +742,10 @@ else()
             target_compile_definitions(t_dupfix-multiple PRIVATE MDBX_PROBES)
           endif()
           set_property(TEST dupfix-multiple APPEND PROPERTY
+            ENVIRONMENT "MDBX_PROBES=1")
+          # The probe-bus injection of the ENOMEM leg; MDBX_PROBES=1 activates the
+          # registry in the probes builds, it is inert elsewhere.
+          set_property(TEST table-lifecycle-matrix APPEND PROPERTY
             ENVIRONMENT "MDBX_PROBES=1")
         endif()
         # The nav-cluster merged binary (the t_cursor-ops scheme above).
