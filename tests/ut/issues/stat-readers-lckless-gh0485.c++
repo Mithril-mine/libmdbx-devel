@@ -8,6 +8,7 @@
 
 #include "../../support/child-log.h++"
 #include "../../support/env-guard.h++"
+#include "../../support/env-var-guard.h++"
 #include "mdbx.h"
 #include "tool_runner.h++"
 #include <gtest/gtest.h>
@@ -88,12 +89,15 @@ TEST(issue_gh0485, stat_readers_absent_is_not_a_failure) {
   }
 
   /* the tool is a child process: it activates the bus and drains the cmd
-   * file at the first probe firing, both before the lck setup completes */
-  ASSERT_EQ(0, setenv("MDBX_PROBES", "1", 1));
-  ASSERT_EQ(0, setenv("MDBX_PROBE_CTL", ipcdir, 1));
+   * file at the first probe firing, both before the lck setup completes.
+   * Both variables are restored on every exit path, a failed ASSERT_*
+   * included (tests/AGENTS.md, "Merged clusters run each unit in its own
+   * process"). */
+  const env_var_guard probes_guard("MDBX_PROBES");
+  const env_var_guard probe_ctl_guard("MDBX_PROBE_CTL");
+  mdbx_tst_setenv("MDBX_PROBES", "1");
+  mdbx_tst_setenv("MDBX_PROBE_CTL", ipcdir);
   const int rc = tool_runner::run({stat_tool, "-r", "-q", "-n", dbname}, nullptr, outfile, outfile);
-  ASSERT_EQ(0, unsetenv("MDBX_PROBES"));
-  ASSERT_EQ(0, unsetenv("MDBX_PROBE_CTL"));
 
   const std::string out = mdbx_tst::slurp(outfile);
   remove(outfile);

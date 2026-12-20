@@ -277,16 +277,13 @@ void create_release_file(const std::string &release_file) {
 /* The child mode rides to the child by inheritance (a Windows child gets a
  * COPY of the parent's environment at CreateProcess time), so the flag is
  * set before the spawn and cleared after the child is joined - a later
- * change would never reach it. */
+ * change would never reach it. The set/clear goes through the shared
+ * helpers of tst-getenv.h++. */
 void set_child_mode(bool enabled) {
-#ifdef _WIN32
-  _putenv(enabled ? "MDBX_TEST_GH217_CHILD=1" : "MDBX_TEST_GH217_CHILD=");
-#else
   if (enabled)
-    setenv("MDBX_TEST_GH217_CHILD", "1", 1);
+    mdbx_tst_setenv("MDBX_TEST_GH217_CHILD", "1");
   else
-    unsetenv("MDBX_TEST_GH217_CHILD");
-#endif
+    mdbx_tst_unsetenv("MDBX_TEST_GH217_CHILD");
 }
 
 /* The budgeted child run: tool_runner::run() blocks until the child exits or

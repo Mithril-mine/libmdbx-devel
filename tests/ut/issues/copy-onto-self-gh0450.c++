@@ -46,7 +46,7 @@ TEST(copy_onto_self_gh0450, copy_onto_own_live_dxb_rejected) {
    * conflicts, so without the fix the copy destroys the database. The flag
    * is consumed at the library initialization, i.e. must be set before the
    * first mdbx call (the env_files_guard below). */
-  ASSERT_EQ(0, setenv("MDBX_DBG_LEGACY_MULTIOPEN", "1", 1));
+  mdbx_tst_setenv("MDBX_DBG_LEGACY_MULTIOPEN", "1");
 #endif
 
   const char *const kDb = "issue450.mdbx";

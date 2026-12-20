@@ -230,7 +230,7 @@ void log_lock_events(const char *role, const char *phase, bool *recovered_seen) 
 void run_writer(const char *role, const char *ready_flag, const char *status_flag) {
   alarm(mdbx_tst_scaled_wait_seconds(kWatchdogSeconds));
   if (mdbx_tst_probes_active())
-    setenv("MDBX_PROBES", "1", 1); /* per-process probe activation, must precede the first site hit */
+    mdbx_tst_setenv("MDBX_PROBES", "1"); /* per-process probe activation, must precede the first site hit */
   unsigned txns = 0;
   bool recovered_seen = false;
 
@@ -302,7 +302,7 @@ void run_writer(const char *role, const char *ready_flag, const char *status_fla
 void run_victim() {
   alarm(mdbx_tst_scaled_wait_seconds(kVictimWatchdogSeconds));
   if (mdbx_tst_probes_active())
-    setenv("MDBX_PROBES", "1", 1); /* per-process probe activation, must precede the first site hit */
+    mdbx_tst_setenv("MDBX_PROBES", "1"); /* per-process probe activation, must precede the first site hit */
   bool ready = false;
   for (unsigned spin = 0; spin < mdbx_tst_scaled_wait_seconds(kReadyDeadlineSeconds) * 1000u; ++spin) {
     if (coord_exists(kReadyA) && coord_exists(kReadyB)) {
@@ -369,7 +369,7 @@ TEST(lock_events, contention_capture) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
   if (mdbx_tst_probes_active())
-    setenv("MDBX_PROBES", "1", 1);
+    mdbx_tst_setenv("MDBX_PROBES", "1");
 
   /* The parent holds no environment while forking, so the children inherit
    * nothing to clean up (the tests/AGENTS.md hygiene rule). */

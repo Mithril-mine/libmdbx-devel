@@ -70,7 +70,7 @@ struct child_summary {
  * SIGKILL inside one of them. Reaching the end alive means the kill-rule did
  * not fire and the caller must fail the test. */
 void run_victim(bool writemap, const char *kill_rule, unsigned kill_at) {
-  setenv("MDBX_PROBES", "1", 1); /* per-process probe activation, must precede the first site hit */
+  mdbx_tst_setenv("MDBX_PROBES", "1"); /* per-process probe activation, must precede the first site hit */
 
   MDBX_env *env = nullptr;
   if (mdbx_env_create(&env) != MDBX_SUCCESS)
