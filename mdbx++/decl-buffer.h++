@@ -183,7 +183,8 @@ struct buffer_tag {};
 /// of subtracting or ordering unrelated pointers.
 /// \note `constexpr`-qualifier is honoured with a limitation inherited from
 /// the language itself: during constant evaluation the pointers must point
-/// into the same object, since unrelated pointers are not comparable there.
+/// into the same object and be non-null, since unrelated or null pointers
+/// are not comparable there.
 /// \note A future standard `std::is_pointer_within()` could be delegated to
 /// once a library ships it, but the standard form's preconditions reject
 /// past-the-end pointers, which this one must accept.
@@ -196,12 +197,14 @@ template <typename T>
 MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR bool is_pointer_within(const T *p, const T *first,
                                                                        const T *last) noexcept {
   MDBX_IF_CONSTEVAL {
-    if (p == nullptr)
-      /* `first <= nullptr` would be an unspecified relational comparison,
-       * i.e. not a constant expression */
-      return false;
-    /* the only comparison legal during constant evaluation:
-     * both pointers must point into the same object */
+    /* the same-object comparison is the only form that stays a constant
+     * expression on every leg: a null-equality guard is rejected by GCC
+     * under `-fsanitize=undefined` (observed on 15.3) during constant
+     * evaluation when the operand points to a function-local static object
+     * (the sanitizer leaks into the evaluator, GCC PR 71962 class), and a
+     * null `p` is unordered against real pointers there ([expr.rel],
+     * unspecified result). The else-leg handles null and unrelated pointers
+     * at run time. */
     return first <= p && p < last;
   }
   else {
@@ -236,7 +239,8 @@ MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR bool is_pointer_within(const T *
 /// of subtracting or ordering unrelated pointers.
 /// \note `constexpr`-qualifier is honoured with a limitation inherited from
 /// the language itself: during constant evaluation the pointers must point
-/// into the same object, since unrelated pointers are not comparable there.
+/// into the same object and be non-null, since unrelated or null pointers
+/// are not comparable there.
 // > dist-cutoff-begin
 /// \note All the range/address arithmetic of the buffer predicates is
 /// computed in the `mdbx::addr_uint_t` domain, see the lemma
@@ -247,12 +251,8 @@ MDBX_NOTHROW_PURE_FUNCTION MDBX_CXX20_CONSTEXPR bool is_pointer_within_inclusive
                                                                                  const T *last) noexcept {
   /* no delegation to the standard function, see the note above */
   MDBX_IF_CONSTEVAL {
-    if (p == nullptr)
-      /* `first <= nullptr` would be an unspecified relational comparison,
-       * i.e. not a constant expression */
-      return false;
-    /* the only comparison legal during constant evaluation:
-     * both pointers must point into the same object */
+    /* no null-equality guard, for the same reason as is_pointer_within():
+     * the same-object comparisons are the only constant form */
     return first <= p && p <= last;
   }
   else {
