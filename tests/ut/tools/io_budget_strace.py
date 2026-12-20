@@ -1,0 +1,416 @@
+#!/usr/bin/env python3
+"""The level-1 external observer of the io-budget unit (the strace totals
+tier of docs/engineering/io-durability.md, the counting tools of
+`@anchor:io-budget-tools` and the recipe `@anchor:io-budget-recipe`; the
+methodology of https://github.com/Mithril-mine/libmdbx-devel/issues/1015).
+
+Runs the io-budget unit's gtest binary under `strace -c` (the process totals
+of the I/O- and durability-related syscalls) and compares the totals against
+this driver's own compact expectation table - the reconciled engine budget
+of the unit (tests/ut/durability/io-budget.c++, its io_budget_rows control
+table and the unit's record file carry the per-phase derivations; the totals
+below are their process-wide sum). Exact equality on the sync-class totals
+(the recipe's second tier: "sync-class syscall counts in the strace totals
+are deterministic by construction"); a range only for the write-call class,
+which the doc itself budgets as "1..dirty_pages per commit" - the batch
+splitting of the engine's io-ring (src/page-iov.c) makes the exact number a
+page-contiguity property, not a mode property.
+
+Usage:
+  io_budget_strace.py <gtest-binary>
+    runs the whole io_budget.* suite (every scenario is counted) under
+    strace; prints the expected/actual table; exit 0 on match, non-zero on
+    a mismatch, and 0 with a SKIP line when the environment cannot carry
+    the counting (no strace-grade kernel, an in-core/tmpfs working
+    directory, a filesystem without fallocate, a LeakSanitizer build).
+  io_budget_strace.py --self-test
+    parses the embedded crafted strace summaries (both summary shapes and
+    an EINTR-retried fdatasync row) and asserts the totals - the parser's
+    own proof, no tools required.
+
+The traced child runs with MDBX_IOBUDGET_COSTS=0 (the unit's cost/perf
+scenes distort under strace) and keeps the probe/pgop/device channels as
+they are - none of them issues traced syscalls.
+
+Per-scenario derivations behind the totals (x2 for the unit's two workload
+repeats, `@anchor:io-budget-recipe` repeat rule; 8 scenarios: the
+{explicit-write fd, WRITEMAP} legs x {durable, nometasync, safe-nosync,
+utterly-nosync}):
+
+  open (every scenario): the lck init pays msync(MS_SYNC) + the size leg's
+      fsync (the lck-init osal_msync of lck_setup_locked(), src/lck.c), the
+      creation pays fallocate+ftruncate of the lck region and of the
+      datafile (osal_mmap's SETLENGTH leg), the dxb_setup filesize
+      reconcile (src/dxb.c) is a no-op syscall-wise, and the initial meta
+      image is one pwrite;
+  small commits (x50): WRITEMAP durable 2 x msync(MS_SYNC) per commit,
+      WRITEMAP nometasync 1 (one commit takes skip_lastmeta_sync in
+      dxb_sync_locked()), WRITEMAP safe/utterly 0 (the engine forces
+      MDBX_NOMETASYNC in combine_durability_flags(), src/cogs.c);
+      explicit-write durable ~0 (the POSIX dsync_fd write-through routing,
+      the dsync-handle setup of env_open(), src/env.c; two outlier commits
+      pay fdatasync), explicit-write nometasync 1 x fdatasync per commit
+      minus the free first commit; the UTTERLY wipe-steady adds one sync
+      (the gc-wipe-steady branch of gc_alloc_ex(), src/gc-get.c);
+  growing commit: one fallocate+ftruncate pair (one growth step covers the
+      transaction, the gc_alloc_ex() no_gc branch), explicit-write durable/
+      nometasync 1 x fsync (step 1, the SIZE bit), WRITEMAP durable 2 x
+      msync + the size fsync, WRITEMAP nometasync 1 x msync + the size
+      fsync, the SAFE gc-make-steady checkpoint (src/gc-get.c) 1 sync;
+  forced sync: durable 0 (env_sync bails out), explicit-write nometasync 2
+      x fdatasync, WRITEMAP nometasync 1 x msync (meta_sync() via the
+      meta_sync tail of env_sync(), src/env.c), SAFE/UTTERLY 2 syncs of
+      their transport;
+  close: no flush (master), and the lck teardown truncates the lock file
+      with a direct ftruncate(lck, 0) once the pages are synced
+      (lck_destroy(), src/lck-posix.c).
+
+Kernel note: osal_fsetsize() works around an old ext4 bug with an extra
+fdatasync on kernels below 5.11 (src/osal/posix/osal-file.c, the
+fstatfs/EXT4 branch); this driver skips on such kernels instead of
+budgeting the quirk.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+# The expectation table: syscall class -> (expected, kind).
+# kind EXACT = the recipe's equality tier; kind RANGE = the doc's
+# write-call tier, the pair is (lower, upper) of the combined
+# pwrite/pwritev volume.
+SYNC_CLASSES = ("fdatasync", "fsync", "msync", "sync_file_range")
+EXACT_TOTALS = {
+    # per workload run (x2 repeats in the totals): the WRITEMAP leg pays 0
+    # (its syncs are msyncs); the explicit-write leg pays durable 2 (the
+    # dsync_fd write-through outliers), nometasync 49 + 2 forced, safe
+    # 0 growing + 1 forced, utterly 1 wipe + 2 forced = 58 per run.
+    "fdatasync": 116,
+    # per workload run: the lck init's size-leg fsync (1 per scenario = 8),
+    # the WRITEMAP SIZE shapes (durable growing, nometasync growing, safe
+    # forced = 3), and the explicit-write growing/forced fsyncs (durable
+    # growing, nometasync growing, safe forced = 3): 14 per run.
+    "fsync": 28,
+    # WRITEMAP: durable 103, nometasync 52, safe 4, utterly 4 per run (lck
+    # init 1 + the commit rows); fd legs: 1 per scenario (the lck init).
+    "msync": 334,
+    # flushmode-only primitive, master never issues it.
+    "sync_file_range": 0,
+    # every scenario: the lck region, the datafile creation and one growth
+    # step = 3 fallocate per workload run.
+    "fallocate": 48,
+    # the same three + the close-time lck ftruncate of lck_destroy()
+    # (src/lck-posix.c) = 4 ftruncate per workload run.
+    "ftruncate": 64,
+}
+# The write-call tier: the doc budgets "1..dirty_pages per commit". Lower:
+# one write call per commit of the explicit-write scenarios at least (4
+# scenarios x 2 repeats x 53 commits); upper: the same commits with the
+# workload's dirty-page worst case plus meta writes, plus the growing
+# transaction's batch, with slack for the io-ring's iovec splitting.
+WRITE_CALL_RANGE = (424, 2500)
+
+# The per-architecture syscall names differ (x86-64/aarch64 carry pwrite64,
+# the 32-bit legs pwrite/pwritev2 and ftruncate64): strace rejects a name it
+# does not know, so the set is probed once and the classes fold the
+# aliases together when parsing.
+TRACE_CANDIDATES = ("fdatasync", "fsync", "msync", "sync_file_range",
+                    "pwrite64", "pwrite", "pwritev", "pwritev2",
+                    "fallocate", "ftruncate", "ftruncate64")
+WRITE_CLASSES = ("pwrite64", "pwrite", "pwritev", "pwritev2")
+FTRUNCATE_CLASSES = ("ftruncate", "ftruncate64")
+
+
+def probe_trace_set():
+    known = []
+    for name in TRACE_CANDIDATES:
+        probe = subprocess.run(["strace", "-c", "-f", "-e", "trace=%s" % name, "/bin/true"],
+                               capture_output=True, text=True)
+        if "invalid system call" not in probe.stderr and probe.returncode == 0:
+            known.append(name)
+    return known
+
+def fail(message):
+    print("FAIL: %s" % message)
+    sys.exit(1)
+
+
+def skip(message):
+    # the ctest entry carries SKIP_RETURN_CODE 77 (portable to the project's
+    # CMake minimum, unlike SKIP_REGULAR_EXPRESSION): ctest records Skipped
+    print("SKIP: %s" % message)
+    sys.exit(77)
+
+
+def kernel_at_least(major, minor):
+    release = os.uname().release.split("-")[0]
+    match = re.match(r"^(\d+)\.(\d+)", release)
+    if not match:
+        return False
+    return (int(match.group(1)), int(match.group(2))) >= (major, minor)
+
+
+def cwd_filesystem_type():
+    """The filesystem type of the working directory, `stat -f -c %T` (the
+    same detection the blktrace script uses; statvfs.f_fsid is zeroed on
+    tmpfs and is useless here)."""
+    try:
+        probe = subprocess.run(["stat", "-f", "-c", "%T", os.getcwd()],
+                               capture_output=True, text=True)
+    except FileNotFoundError:
+        return None  # stat(1) is unavailable: the caller skips
+    if probe.returncode != 0:
+        return "unknown"
+    return probe.stdout.strip()
+
+
+def cwd_fallocate_capable():
+    """True when the working directory's filesystem can fallocate: the
+    engine sizes the datafile through fallocate()+ftruncate
+    (osal_fsetsize), and a filesystem without the support moves the counts
+    (an extra ftruncate/EOPNOTSUPP fallback)."""
+    scratch = os.path.join(os.getcwd(), ".io-budget-fallocate-probe")
+    try:
+        handle = os.open(scratch, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        try:
+            os.posix_fallocate(handle, 0, 4096)
+        finally:
+            os.close(handle)
+        return True
+    except OSError:
+        return False
+    finally:
+        # best-effort cleanup of the probe's own scratch file: an unlink
+        # failure has nothing actionable (the file is recreated next run)
+        try:
+            os.unlink(scratch)
+        except OSError:
+            pass
+
+
+def parse_strace_summary(text, known_names):
+    """Parses `strace -c`'s summary into {syscall: calls}, strictly by the
+    field count of each row:
+
+      99,33    0,004308    13    326    msync            (5 fields, no
+      errors column: the calls count is field [-2])
+      0,00     0,000000     0     2      1  fdatasync    (6 fields, with an
+      errors column - an EINTR-retried call: the calls count is field [-3])
+
+    The last field is always the syscall name; anything that does not match
+    one of the two shapes (or names a syscall outside `known_names`) is
+    skipped, so the header/separator rows pass through harmlessly. The
+    decimal separators follow the locale and live in the ignored fields;
+    LC_ALL=C is set for the run anyway."""
+    totals = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        name = parts[-1]
+        if name not in known_names:
+            continue
+        if len(parts) == 5 and parts[-2].isdigit():
+            totals[name] = int(parts[-2])
+        elif len(parts) == 6 and parts[-3].isdigit():
+            totals[name] = int(parts[-3])
+    return totals
+
+
+# The crafted captures of --self-test: the two summary shapes and the
+# EINTR'd row, with the totals the parser must answer.
+SELF_TEST_CAPTURE = """% time     seconds  usecs/call     calls    errors syscall
+------ ----------- ----------- --------- --------- ----------------
+  99,33    0,004308          13       326           msync
+   0,45    0,000019           3         6           ftruncate
+   0,22    0,000009           2         4      1      fdatasync
+   0,00    0,000000           0         2           sync_file_range
+------ ----------- ----------- --------- --------- ----------------
+100,00    0,004337          12       338    1      total
+"""
+SELF_TEST_EXPECTED = {"msync": 326, "ftruncate": 6, "fdatasync": 4,
+                      "sync_file_range": 2}
+
+
+def self_test(loud=True):
+    # the caller passes only real syscall names, so the total row is
+    # skipped by the name check itself (the parser's known-names contract)
+    parsed = parse_strace_summary(SELF_TEST_CAPTURE, set(TRACE_CANDIDATES))
+    ok = True
+    for name, expected in SELF_TEST_EXPECTED.items():
+        actual = parsed.get(name)
+        if actual != expected:
+            print("FAIL: %s parsed as %r, expected %d" % (name, actual, expected))
+            ok = False
+    if "total" in parsed:
+        print("FAIL: the total row leaked into the per-call counts")
+        ok = False
+    if not ok:
+        sys.exit(1)
+    if loud:
+        print("self-test: the parser answers the crafted summaries correctly "
+              "(the no-errors shape, the errors-column shape, the EINTR'd "
+              "fdatasync row, the total row skipped)")
+    return True
+
+
+def main():
+    # --self-test works in BOTH advertised forms: standalone (exit 0 after
+    # the parser proof) and after the gtest-binary path (the proof runs,
+    # then the trace proceeds)
+    if "--self-test" in sys.argv[1:]:
+        self_test()
+        if len(sys.argv) == 2:
+            sys.exit(0)
+    # the parser preflight of every run: a parsing bug must fail loudly
+    # here, not masquerade as a totals mismatch three steps later
+    self_test(loud=False)
+    if len(sys.argv) < 2:
+        print("usage: io_budget_strace.py <gtest-binary> [--self-test]")
+        return 2
+    binary = sys.argv[1]
+    if not os.path.isfile(binary) or not os.access(binary, os.X_OK):
+        fail("the gtest binary is missing or not executable: %s" % binary)
+    if shutil.which("strace") is None:
+        skip("strace is not installed")
+    if not kernel_at_least(5, 11):
+        skip("kernel %s lacks the fdatasync-free fsetsize path (the ext4 "
+             "workaround of osal_fsetsize() would add an off-budget "
+             "fdatasync per size change)" % os.uname().release)
+    fs_type = cwd_filesystem_type()
+    if fs_type is None:
+        skip("stat(1) is unavailable: the working directory's filesystem "
+             "type cannot be checked, and an in-core/tmpfs cwd would void "
+             "the budget")
+    if fs_type in ("tmpfs", "ramfs", "overlayfs") or fs_type.startswith("overlay"):
+        skip("the working directory sits on %s: the engine would keep the "
+             "database in core and no file I/O budget would apply" % fs_type)
+    if not cwd_fallocate_capable():
+        skip("the working directory's filesystem (%s) cannot fallocate: "
+             "the osal_fsetsize sizing counts would not apply" % fs_type)
+
+    child_env = dict(os.environ)
+    child_env["MDBX_IOBUDGET_COSTS"] = "0"  # strace distorts timing
+    # the ctest entry gives this driver its own working directory (the
+    # io-budget-strace-scratch dir), so the traced child's database files
+    # cannot collide with the plain unit's - the child just inherits the cwd
+    child_env["LC_ALL"] = "C"  # stable column shapes in the summary
+    if not child_env.get("MDBX_TST_UNIT_NAME"):
+        child_env["MDBX_TST_UNIT_NAME"] = "io-budget-strace"
+    # the probes-build ctest entry exports MDBX_PROBES=1 for this driver;
+    # with it the probe-class rows must be verified under strace - a
+    # "(probes-skip)" in the unit's summary is a coverage-honesty violation
+    expects_probes = child_env.get("MDBX_PROBES") == "1"
+    trace_set = probe_trace_set()
+    if not trace_set:
+        skip("strace accepts none of the traced syscall names")
+    # The sanitizer builds cannot ride this tier: LeakSanitizer (the ASan
+    # builds' exit-time leak check) does not work under ptrace and dies at
+    # the child's exit. Probe with a no-work run and skip with the reason -
+    # the unit itself runs under ASan via its own ctest entry, only the
+    # strace wrapper is incompatible.
+    child_env_probe = dict(child_env)
+    # merge, do not replace: the ctest chain may have exported its own
+    # ASAN_OPTIONS (the APPEND-only chain of cmake/testing.cmake)
+    child_env_probe["ASAN_OPTIONS"] = (
+        child_env.get("ASAN_OPTIONS", "").rstrip(":") + ":detect_leaks=1").lstrip(":")
+    probe = subprocess.run(["strace", "-c", "-f", "-e", "trace=%s" % (trace_set[0],),
+                            binary, "--gtest_list_tests"],
+                           env=child_env_probe, capture_output=True, text=True)
+    if probe.returncode != 0 and "LeakSanitizer" in probe.stderr:
+        skip("the traced binary is LeakSanitizer-instrumented (an ASan "
+             "build): the exit-time leak check does not work under ptrace, "
+             "run the io-budget ctest entry without the strace wrapper "
+             "there")
+    strace_output = "%s.strace-summary" % binary
+    command = ["strace", "-c", "-f",
+               "-e", "trace=%s" % ",".join(trace_set),
+               "-o", strace_output,
+               binary, "--gtest_filter=io_budget.*"]
+    try:
+        run = subprocess.run(command, env=child_env, capture_output=True, text=True)
+        # a non-zero rc is a FAILURE, never a skip - evaluate it (and the
+        # probes expectation) before the skipped-leg branch below, so a
+        # failing unit run cannot exit 0 as SKIP with its diagnostics lost
+        if run.returncode != 0:
+            sys.stdout.write(run.stdout[-4000:])
+            sys.stderr.write(run.stderr[-4000:])
+            fail("the traced unit failed (rc=%d): %s" % (run.returncode, command))
+        if expects_probes and "(probes-skip)" in run.stdout:
+            fail("the probe channel came back skipped though the bus is "
+                 "built in and activated (MDBX_PROBES=1): the probe-class "
+                 "rows ran unverified under strace")
+        if "[  SKIPPED ]" in run.stdout:
+            # a leg skipped at runtime (e.g. the writemap leg on an
+            # MDBX_AVOID_MSYNC=1 build): the process totals would be compared
+            # against the full-suite table - overkill to rescale, so skip the
+            # driver honestly with the configuration named. The per-test
+            # lines carry "suite.test"; the summary line's next field is a
+            # bare count and is filtered out by the dot requirement
+            skipped_legs = sorted(set(name for name in re.findall(r"\[  SKIPPED \] (\S+)", run.stdout)
+                                      if "." in name))
+            skip("the traced unit skipped legs on this configuration (%s): "
+                 "the totals table answers the full suite" % ", ".join(skipped_legs))
+        with open(strace_output, "r") as handle:
+            summary = parse_strace_summary(handle.read(), set(TRACE_CANDIDATES))
+        if expects_probes and "(probes-skip)" in run.stdout:
+            fail("the probe channel came back skipped though the bus is "
+                 "built in and activated (MDBX_PROBES=1): the probe-class "
+                 "rows ran unverified under strace")
+    finally:
+        # best-effort cleanup of the driver's own temp summary file on EVERY
+        # path (skip()/fail() included - they exit through SystemExit, the
+        # finally still runs); an unlink failure has nothing actionable (the
+        # verdict is printed)
+        try:
+            os.unlink(strace_output)
+        except OSError:
+            pass
+
+    def counted(names):
+        return sum(summary.get(name, 0) for name in names)
+
+    print("%-22s %10s %10s  %s" % ("syscall class", "expected", "actual", "tier"))
+    status = 0
+    for name in SYNC_CLASSES + ("fallocate",):
+        expected = EXACT_TOTALS[name]
+        actual = summary.get(name, 0)
+        mark = "" if expected == actual else "  <-- mismatch"
+        if expected != actual:
+            status = 1
+        print("%-22s %10d %10d  exact%s" % (name, expected, actual, mark))
+    ftruncate_total = counted(FTRUNCATE_CLASSES)
+    expected_ftruncate = EXACT_TOTALS["ftruncate"]
+    mark = "" if expected_ftruncate == ftruncate_total else "  <-- mismatch"
+    if expected_ftruncate != ftruncate_total:
+        status = 1
+    print("%-22s %10d %10d  exact%s" % ("ftruncate(+64)", expected_ftruncate, ftruncate_total, mark))
+
+    write_total = counted(WRITE_CLASSES)
+    lower, upper = WRITE_CALL_RANGE
+    mark = ""
+    if not lower <= write_total <= upper:
+        mark = "  <-- mismatch"
+        status = 1
+    print("%-22s %10d %10d  range %d..%d%s" % ("pwrite*(combined)", lower, write_total, lower, upper, mark))
+    detail = ", ".join("%s=%d" % (name, summary.get(name, 0)) for name in WRITE_CLASSES if summary.get(name))
+    if detail:
+        print("  write-call split: %s" % detail)
+
+    unaccounted = sorted(name for name in summary if name not in SYNC_CLASSES and
+                         name not in WRITE_CLASSES and name not in FTRUNCATE_CLASSES and
+                         name not in ("fallocate", "total"))
+    if unaccounted:
+        print("  traced but unaccounted: %s" % ", ".join(unaccounted))
+    if status:
+        fail("the strace totals do not match the reconciled budget table; "
+             "compare the unit's record file (io-budget*.log) against the "
+             "derivation comments of this driver")
+    print("OK: the strace process totals match the reconciled io-budget table")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
