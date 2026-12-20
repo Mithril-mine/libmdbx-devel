@@ -245,6 +245,21 @@ TEST(table_lifecycle_matrix, accede_combinations) {
   ASSERT_NO_THROW(r.abort());
 }
 
+/* G1 (the completeness proof's gap): the CREATE flag in a read transaction is refused. The MDBX_CREATE
+ * bullet of the mdbx_dbi_open() doc forbids it in a read-only transaction or a read-only environment, and
+ * dbi_open() answers the refusal before the name scan. */
+TEST(table_lifecycle_matrix, open_create_read_only_refused) {
+  MDBX_TST_TIMEOUT_SKIP();
+  const env_files_guard guard({kDb});
+  mdbx::env_managed env = open_env();
+
+  mdbx::txn_managed r = env.start_read();
+  MDBX_dbi d = 0;
+  EXPECT_EQ(mdbx_dbi_open(r.handle(), "no-such-name", MDBX_CREATE, &d), MDBX_EACCESS)
+      << "the MDBX_CREATE bullet: not allowed in a read-only transaction or environment";
+  ASSERT_NO_THROW(r.abort());
+}
+
 /* C1/C4A (probe): the writer's rename and sequence increment over a handle whose name a committed nested drop
  * deleted in-family answer MDBX_BAD_DBI (the mdbx_dbi_rename() and mdbx_dbi_sequence() docs). */
 TEST(table_lifecycle_matrix, dead_handle_writer_answers) {
