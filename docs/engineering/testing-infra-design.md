@@ -115,7 +115,8 @@ in a workflow matrix row: `runs-on`, toolchain env, cmake args, ctest args.
     `union(push-quick, win-gate)` (21 cells) — the full Windows axis matrix
     (v142/v143/v145, mscl, mingw, x64/win32/arm64, mscrt on/off, shared on/off,
     debug/release) plus Linux/macOS. Docs-only changes run `push-quick`.
-  - `workflow_dispatch` → inputs: `profile` (choice) or `cell` (choice/free), plus `ref`.
+  - `workflow_dispatch` → inputs: `profile` (choice) or `cell` (choice/free) — there is no
+    `ref` input; the run executes the branch the workflow was fired from.
   - `repository_dispatch` (`types: [dispatch-event]`) → `client_payload`:
     `{"profile"|"cell": "...", "ref": "branch-or-sha"}`. For agents, `ref` is mandatory.
   - `schedule` → profile `full` on `master` HEAD (00:30 UTC daily).
@@ -126,8 +127,11 @@ in a workflow matrix row: `runs-on`, toolchain env, cmake args, ctest args.
   rebuilt). It fails the run
   (blocking the PR/push) when the registry is inconsistent or an axis is missing,
   so the coverage stays correct **without manual bookkeeping**.
-- `job resolve`: reads the registry **from the requested ref** (checkout the ref, parse
-  `tests/ci/config.json`), resolves profile/cell → emits JSON array of cell objects.
+- `job resolve`: reads the registry **of its own checkout** — checkout, parse
+  `tests/ci/config.json`, resolve profile/cell → emits JSON array of cell objects; the
+  per-event checkouts and the ref each cell job executes on are named by the two-ref
+  dispatch contract ([workflows.md](workflows.md),
+  `@anchor:ci-two-ref-dispatch-contract`).
 - `job run`: matrix over that JSON; each matrix row calls `ci-run.yml` with the cell fields.
   Report both cell-level and workflow-level conclusions.
 
@@ -152,7 +156,7 @@ in a workflow matrix row: `runs-on`, toolchain env, cmake args, ctest args.
 | `schedule` daily | `full` profile on `master` HEAD (24 cells, nightly depth) |
 | `workflow_dispatch` with `cell=win-msvc-v145-arm64-...` | that single cell |
 | `workflow_dispatch` with `profile=mac-full` | all mac cells |
-| `repository_dispatch` `{profile, ref}` / `{cell, ref}` | resolved against `ref`'s registry |
+| `repository_dispatch` `{profile, ref}` / `{cell, ref}` | resolved per the two-ref dispatch contract ([workflows.md](workflows.md), `@anchor:ci-two-ref-dispatch-contract`) |
 
 Consistency is enforced by `tests/ci/validate-config.py` (`check-structure` +
 `check-coverage`) in the `validate-config` job and via `make test-ci-config`

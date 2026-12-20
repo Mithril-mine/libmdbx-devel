@@ -99,7 +99,9 @@ jobs:
           # otherwise): the unknown-cell refusal names it, because the cell
           # matrix was resolved by the caller from ITS checkout - the default
           # branch's registry for repository_dispatch - not from this ref's
-          # (https://github.com/Mithril-mine/libmdbx-devel/issues/933).
+          # (the two-ref dispatch contract: docs/engineering/workflows.md,
+          # `@anchor:ci-two-ref-dispatch-contract`;
+          # https://github.com/Mithril-mine/libmdbx-devel/issues/933).
           CELL_REF: ${{ inputs.ref || github.sha }}
         run: |
           set -euo pipefail

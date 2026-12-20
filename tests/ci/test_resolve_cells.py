@@ -40,3 +40,17 @@ def test_an_empty_selection_is_an_error():
         assert r.returncode == 1, (cells, r.stdout, r.stderr)
         assert r.stdout == ""
         assert "empty selection" in r.stderr
+
+
+def test_an_unknown_cell_is_refused_by_name():
+    """An id the registry of this checkout does not know fails the resolve with
+    the id named: the dispatch is refused in the `resolve` job, before any cell
+    job starts. An id the registry of THIS checkout knows but the checked-out
+    ref's registry lacks is refused later, by ci-run.yml's detect step — the
+    two-ref dispatch contract (`@anchor:ci-two-ref-dispatch-contract`)."""
+    unknown = "cell-that-exists-nowhere"
+    r = _run(unknown)
+    assert r.returncode == 1, (r.stdout, r.stderr)
+    assert r.stdout == ""
+    assert "dispatch-error: unknown cells:" in r.stderr
+    assert unknown in r.stderr
