@@ -236,6 +236,9 @@ int osal_pread(mdbx_filehandle_t fd, void *buf, size_t bytes, uint64_t offset) {
 }
 
 int osal_pwrite(mdbx_filehandle_t fd, const void *buf, size_t bytes, uint64_t offset) {
+  /* testing: the data-transfer volume of the write-call leg, see
+   * docs/engineering/io-durability.md (@anchor:io-budget-workload) */
+  MPROBE_COLLECT(osal_pwrite_bytes, bytes);
   while (true) {
     STATIC_ASSERT_MSG(sizeof(off_t) >= sizeof(size_t), "libmdbx requires 64-bit file I/O on 64-bit systems");
     const intptr_t written = pwrite(fd, buf, likely(bytes <= MAX_IO_BYTES) ? bytes : MAX_IO_BYTES, offset);
@@ -274,6 +277,9 @@ int osal_pwritev(mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt, uint64_
   size_t expected = 0;
   for (size_t i = 0; i < sgvcnt; ++i)
     expected += iov[i].iov_len;
+  /* testing: the data-transfer volume of the write-call leg, see
+   * docs/engineering/io-durability.md (@anchor:io-budget-workload) */
+  MPROBE_COLLECT(osal_pwritev_bytes, expected);
 #if !MDBX_HAVE_PWRITEV
   size_t written = 0;
   for (size_t i = 0; i < sgvcnt; ++i) {
@@ -318,10 +324,15 @@ int osal_dxb_write_stubv(const MDBX_env *env, struct iovec *iov, size_t sgvcnt, 
 }
 
 int osal_fsync(mdbx_filehandle_t fd, enum osal_syncmode_bits mode_bits) {
+  /* testing: one COLLECT site per primitive leg actually invoked, the syscall
+   * budget of docs/engineering/io-durability.md (@anchor:io-budget-posix-fd);
+   * the Windows classifier sites are msync_fsync_* of windows/osal-file.c */
 
 #if defined(__APPLE__) && MDBX_APPLE_SPEED_INSTEADOF_DURABILITY == MDBX_OSX_WANNA_DURABILITY
-  if (mode_bits & MDBX_SYNC_IODQ)
+  if (mode_bits & MDBX_SYNC_IODQ) {
+    MPROBE_COLLECT(osal_fsync_fullfsync, mode_bits);
     return likely(fcntl(fd, F_FULLFSYNC) != -1) ? MDBX_SUCCESS : errno;
+  }
 #endif /* MacOS */
 
   /* LY: This approach is always safe and without appreciable performance
@@ -336,16 +347,18 @@ int osal_fsync(mdbx_filehandle_t fd, enum osal_syncmode_bits mode_bits) {
       return MDBX_SUCCESS /* nothing to do */;
 #if defined(_POSIX_SYNCHRONIZED_IO) && _POSIX_SYNCHRONIZED_IO > 0
     case MDBX_SYNC_DATA:
+      MPROBE_COLLECT(osal_fsync_fdatasync, mode_bits);
       if (likely(fdatasync(fd) == 0))
         return MDBX_SUCCESS;
       break /* error */;
 #if defined(__linux__) || defined(__gnu_linux__)
     case MDBX_SYNC_SIZE:
       ASSERT(globals.linux_kernel_version >= 0x03060000);
-      return MDBX_SUCCESS;
+      return MDBX_SUCCESS /* no syscall: the size sync rides the kernel's writeback */;
 #endif /* Linux */
 #endif /* _POSIX_SYNCHRONIZED_IO > 0 */
     default:
+      MPROBE_COLLECT(osal_fsync_fsync, mode_bits);
       if (likely(fsync(fd) == 0))
         return MDBX_SUCCESS;
     }
@@ -387,6 +400,11 @@ int osal_is_pipe(mdbx_filehandle_t fd) {
 }
 
 int osal_fsetsize(mdbx_filehandle_t fd, const uint64_t length) {
+  /* testing: the size-change request of the creation/growth legs, see
+   * docs/engineering/io-durability.md (@anchor:io-budget-posix-fd); counts
+   * the osal_fsetsize() calls, the fallocate()/ftruncate() syscalls behind
+   * them are the strace level's own rows */
+  MPROBE_COLLECT(osal_fsetsize, length);
   STATIC_ASSERT_MSG(sizeof(off_t) >= sizeof(size_t), "libmdbx requires 64-bit file I/O on 64-bit systems");
 
 #if MDBX_USE_FALLOCATE
