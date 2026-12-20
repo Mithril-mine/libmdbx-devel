@@ -41,8 +41,14 @@ namespace {
 
 const char *const kDb = "issue987.mdbx";
 const char *const kTable = "t";
+/* The "late" table of the public report's scenarios, https://github.com/Mithril-mine/libmdbx/issues/381:
+ * the legs below touch it only after a predating reader has taken its snapshot. */
+const char *const kLateTable = "late";
 const char kKey[] = "k";
 const char kValue[] = "v";
+/* The second pair of the writer's leg: the record it puts only after the predating reader's failed open. */
+const char kLateKey2[] = "k2";
+const char kValueLate2[] = "v2";
 
 mdbx::env_managed open_env() {
   return mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
@@ -60,10 +66,10 @@ void create_table(mdbx::env_managed &env, const char *name, MDBX_dbi *dbi) {
   ASSERT_NO_THROW(txn.commit());
 }
 
-/* The keys' bytes a successful mdbx_get() must return. */
-void expect_pair(const MDBX_val &value) {
-  ASSERT_EQ(value.iov_len, sizeof(kValue) - 1);
-  ASSERT_EQ(memcmp(value.iov_base, kValue, sizeof(kValue) - 1), 0);
+/* The bytes a successful mdbx_get() must return: the unit's pair by default, or the pair the caller names. */
+void expect_pair(const MDBX_val &value, const char *expect = kValue, size_t expect_len = sizeof(kValue) - 1) {
+  ASSERT_EQ(value.iov_len, expect_len);
+  ASSERT_EQ(memcmp(value.iov_base, expect, expect_len), 0);
 }
 
 /* The issue's choreography: one operation per long-lived reader, in the issue's order, with the absent
@@ -250,6 +256,90 @@ TEST(absent_open_anomaly_gh0987, drop_in_same_txn_keeps_handle) {
   mdbx::txn_managed fresh = env.start_read();
   memset(&stat, 0, sizeof(stat));
   EXPECT_EQ(mdbx_dbi_stat(fresh.handle(), dbi, &stat, sizeof(stat)), MDBX_SUCCESS);
+}
+
+/* The scenario A of the public report https://github.com/Mithril-mine/libmdbx/issues/381: the failed absent-table
+ * open of a predating reader (the gone path, MDBX_NOTFOUND) happens while the writer's transaction that has just
+ * created and filled the table is still uncommitted. The failed open belongs to another transaction and must not
+ * close the writer's handle: the pre-fix gone path released the slot and the writer's next put answered
+ * MDBX_BAD_DBI, losing the table's data of the committed transaction (the failed-open-keeps-env-handle-state lemma
+ * of docs/engineering/libmdbx-invariants.md). */
+TEST(absent_open_anomaly_gh0987, writer_handle_survives_absent_open) {
+  const env_files_guard guard({kDb});
+  mdbx::env_managed env = open_env();
+
+  /* The predating reader takes its snapshot before the "late" table exists. */
+  mdbx::txn_managed predating = env.start_read();
+  mdbx::txn_managed writer = env.start_write();
+  MDBX_dbi dbi = 0;
+  ASSERT_EQ(mdbx_dbi_open(writer.handle(), kLateTable, MDBX_CREATE, &dbi), MDBX_SUCCESS);
+  ASSERT_NE(dbi, 0);
+  MDBX_val key = {const_cast<char *>(kKey), sizeof(kKey) - 1};
+  MDBX_val value = {const_cast<char *>(kValue), sizeof(kValue) - 1};
+  ASSERT_EQ(mdbx_put(writer.handle(), dbi, &key, &value, MDBX_UPSERT), MDBX_SUCCESS);
+
+  /* The absent open of the writer's uncommitted name answers the absent-table MDBX_NOTFOUND - and must
+   * leave the writer's handle alone. */
+  MDBX_dbi absent = 0;
+  EXPECT_EQ(mdbx_dbi_open(predating.handle(), kLateTable, MDBX_DB_DEFAULTS, &absent), MDBX_NOTFOUND);
+
+  /* The leg's key point: the writer's handle survives the other transaction's failed open, the next put is
+   * served (the pre-fix released slot answered MDBX_BAD_DBI) and the transaction commits. The put carries the
+   * second, distinct pair - the record given after the failed open itself. */
+  MDBX_val key2 = {const_cast<char *>(kLateKey2), sizeof(kLateKey2) - 1};
+  MDBX_val value2 = {const_cast<char *>(kValueLate2), sizeof(kValueLate2) - 1};
+  ASSERT_EQ(mdbx_put(writer.handle(), dbi, &key2, &value2, MDBX_UPSERT), MDBX_SUCCESS);
+  ASSERT_NO_THROW(writer.commit());
+
+  /* A fresh reader is served by the committed table: both the record given before the failed open and the
+   * one given after it. */
+  mdbx::txn_managed fresh = env.start_read();
+  MDBX_dbi reopened = 0;
+  ASSERT_EQ(mdbx_dbi_open(fresh.handle(), kLateTable, MDBX_DB_DEFAULTS, &reopened), MDBX_SUCCESS);
+  MDBX_val value_read = {nullptr, 0};
+  ASSERT_EQ(mdbx_get(fresh.handle(), reopened, &key, &value_read), MDBX_SUCCESS);
+  expect_pair(value_read);
+  MDBX_val value2_read = {nullptr, 0};
+  ASSERT_EQ(mdbx_get(fresh.handle(), reopened, &key2, &value2_read), MDBX_SUCCESS);
+  expect_pair(value2_read, kValueLate2, sizeof(kValueLate2) - 1);
+}
+
+/* The scenario B of the public report https://github.com/Mithril-mine/libmdbx/issues/381: the incompatible-flags
+ * open (MDBX_INTEGERKEY) of a name absent from the predating reader's snapshot answers MDBX_INCOMPATIBLE and, as
+ * any failed open, must not touch the foreign live slot - the reader whose snapshot has the table's record keeps
+ * being served by its own handle (the pre-fix gone path released the slot and the newer reader's get answered
+ * MDBX_BAD_DBI; the failed-open-keeps-env-handle-state lemma of docs/engineering/libmdbx-invariants.md). */
+TEST(absent_open_anomaly_gh0987, predating_incompatible_open_keeps_newer_handle) {
+  const env_files_guard guard({kDb});
+  mdbx::env_managed env = open_env();
+
+  /* The predating reader takes its snapshot before the "late" table is created and committed. */
+  mdbx::txn_managed predating = env.start_read();
+  MDBX_dbi dbi = 0;
+  create_table(env, kLateTable, &dbi);
+  ASSERT_NE(dbi, 0);
+
+  /* The newer reader's snapshot has the table's record: its own open by the name is served. */
+  mdbx::txn_managed newer = env.start_read();
+  MDBX_dbi newer_dbi = 0;
+  ASSERT_EQ(mdbx_dbi_open(newer.handle(), kLateTable, MDBX_DB_DEFAULTS, &newer_dbi), MDBX_SUCCESS);
+  {
+    MDBX_val key = {const_cast<char *>(kKey), sizeof(kKey) - 1}, value = {nullptr, 0};
+    ASSERT_EQ(mdbx_get(newer.handle(), newer_dbi, &key, &value), MDBX_SUCCESS);
+    expect_pair(value);
+  }
+
+  /* The flags mismatch of a name absent from this snapshot is the MDBX_INCOMPATIBLE answer - a code, not a
+   * release of the slot found by the scan. */
+  MDBX_dbi incompatible = 0;
+  EXPECT_EQ(mdbx_dbi_open(predating.handle(), kLateTable, MDBX_INTEGERKEY, &incompatible), MDBX_INCOMPATIBLE);
+
+  /* The leg's key point: the newer reader's handle survives the other transaction's failed open. */
+  {
+    MDBX_val key = {const_cast<char *>(kKey), sizeof(kKey) - 1}, value = {nullptr, 0};
+    ASSERT_EQ(mdbx_get(newer.handle(), newer_dbi, &key, &value), MDBX_SUCCESS);
+    expect_pair(value);
+  }
 }
 
 } // namespace

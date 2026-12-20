@@ -51,6 +51,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - Changed the `mdbx_cursor_get_batch()` docs: which end-of-data code to expect in each case ([13/15 of #319](https://github.com/Mithril-mine/libmdbx-devel/issues/319)).
  - Changed the `mdbx_cursor_on_first()`/`on_last()` docs: whether moving in the direction makes sense ([14/15 of #319](https://github.com/Mithril-mine/libmdbx-devel/issues/319)).
  - Changed the `mdbx_cursor_get()` docs: which operations leave the key argument untouched ([#940](https://github.com/Mithril-mine/libmdbx-devel/issues/940)).
+ - Changed the `mdbx_dbi_open()` docs: a failed open leaves other transactions' handles working ([Mithril-mine/libmdbx#381](https://github.com/Mithril-mine/libmdbx/issues/381)).
  - Changed the `mdbx_txn_renew()`/`mdbx_txn_lock()` docs: what renew keeps and a recursive lock does ([#728](https://github.com/Mithril-mine/libmdbx-devel/issues/728)).
  - Changed the C++ docs for cursor unbinding, `chk()` tables lifetime and `append_producer()` ([#91](https://github.com/Mithril-mine/libmdbx-devel/issues/91), [#143](https://github.com/Mithril-mine/libmdbx-devel/issues/143), [#145](https://github.com/Mithril-mine/libmdbx-devel/issues/145), [#146](https://github.com/Mithril-mine/libmdbx-devel/issues/146)).
  - Changed the per-fork internal cleanup logging from NOTICE to VERBOSE ([9/15 of #319](https://github.com/Mithril-mine/libmdbx-devel/issues/319)).
@@ -181,7 +182,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed the default geometry upper reaching the mappable limit exactly, breaking tool pipelines with `MDBX_TOO_LARGE`.
     - Fixed `mdbx_chk -s` silently succeeding when the named table is absent; now an error ([#386](https://github.com/Mithril-mine/libmdbx-devel/issues/386)).
     - Fixed `mdbx_dbi_flags_ex()` reporting success for a table absent from the transaction's snapshot ([#630](https://github.com/Mithril-mine/libmdbx-devel/issues/630)).
-    - Fixed `mdbx_dbi_open()` silently closing another transaction's table handle on a failed open ([#987](https://github.com/Mithril-mine/libmdbx-devel/issues/987)).
+    - Fixed `mdbx_dbi_open()` silently closing another transaction's table handle on a failed open ([#987](https://github.com/Mithril-mine/libmdbx-devel/issues/987), [Mithril-mine/libmdbx#381](https://github.com/Mithril-mine/libmdbx/issues/381)).
     - Fixed a whole-table range delete resetting the table's sequence ([#311](https://github.com/Mithril-mine/libmdbx-devel/issues/311)).
     - Fixed `mdbx_env_info_ex()` leaving the output unset on a not-open environment; zeroed now ([2/15 of #319](https://github.com/Mithril-mine/libmdbx-devel/issues/319)).
     - Fixed `MDBX_NEXT/PREV_MULTIPLE` without `MDBX_DUPFIXED` giving empty data and moving past the end ([3/15 of #319](https://github.com/Mithril-mine/libmdbx-devel/issues/319)).
