@@ -173,7 +173,7 @@ static_assert(kWritersHigh <= child_reaper::kPidsMax, "the reaper's fixed array 
  * the end alive means the kill-rule did not fire and the caller must fail
  * the test. A completing child closes the environment and exits zero. */
 [[noreturn]] void run_storm_child(const bool writemap, const unsigned child, const unsigned writers) {
-  setenv("MDBX_PROBES", "1", 1); /* per-process probe activation, must precede the first site hit */
+  mdbx_tst_setenv("MDBX_PROBES", "1"); /* per-process probe activation, must precede the first site hit */
   alarm(mdbx_tst_scaled_wait_seconds(
       kChildWatchdogSeconds)); /* the runaway cap: a stranded lock must not hang the test */
 
@@ -393,7 +393,7 @@ void run_storm(const bool writemap) {
   /* Activate the probe bus in the parent before its first site hit, so the
    * forked children inherit an active bus regardless of the standalone/CTest
    * launch environment. */
-  setenv("MDBX_PROBES", "1", 1);
+  mdbx_tst_setenv("MDBX_PROBES", "1");
   const unsigned writers = env_unsigned("CRASH_STORM_WRITERS", kWritersDefault, kWritersLow, kWritersHigh);
   const unsigned rounds = env_unsigned("CRASH_STORM_ROUNDS", kRoundsDefault, 1, kRoundsHigh);
   for (unsigned round = 0; round < rounds; ++round) {

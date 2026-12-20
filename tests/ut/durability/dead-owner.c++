@@ -902,7 +902,7 @@ TEST(dead_owner, wake_reaches_an_unrelated_process) {
   if (holder == 0) {
     close(to_parent[0]);
     close(to_holder[1]);
-    setenv(kWakeHolderVar, protocol.c_str(), 1);
+    mdbx_tst_setenv(kWakeHolderVar, protocol.c_str());
     std::string filter = "--gtest_filter=dead_owner.DISABLED_wake_holder";
     std::string disabled = "--gtest_also_run_disabled_tests";
     std::string brief = "--gtest_brief=1";
