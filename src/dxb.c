@@ -1674,8 +1674,10 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
        * flush goes through the dispatch; the grade is derived by the
        * implementation from the environment state. The weak-tail
        * (ENV_UNSYNC) commits' step 1 issues no flush request at all:
-       * master's SYNC_NONE request reached no primitive, the dispatch keeps
-       * the probe stream identical. */
+       * master's SYNC_NONE request reached no primitive - except on the
+       * jolt platforms, where master's shape issued msync(MS_ASYNC) per
+       * commit (the request stream and pgops.weak there differ by that
+       * no-op; the Linux stream is identical). */
       if ((flags & MDBX_WRITEMAP) && !MDBX_AVOID_MSYNC)
         rc = env->osal_io.msync_range(env, pgno_ceil2sp_bytes(env, pending->geometry.first_unallocated));
       else
