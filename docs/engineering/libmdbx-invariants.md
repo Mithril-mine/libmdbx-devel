@@ -379,12 +379,13 @@ RISC-V RVWMO: Sometimes → Never с `fence r,rw`); якорная композ�
 та же, что у существующих в дереве задолго до этого PR
 `mvcc_snapshot_largest()`/`mvcc_largest_this()` (src/mvcc-readers.c).
 
-Отдельно `ro_seize()` (src/txn-ro.c): его чтения — volatile-подглядывания
-meta-страницы (не атомарные), acquire-якорь невыразим, поэтому единственная
-ограда там — acquire-нога, защита identity-перевычитывания (bdee260b4);
-producer-край маркер→данные оградой не выражается — его несут release-записи
-самих полей used/retired (см. «Границу правила» ниже); миграция
-volatile→atomics —
+Отдельно `ro_seize()` (src/txn-ro.c): выборка данных meta-страницы для
+публикации слота — acquire-загрузки аксессоров meta.h
+(`meta_first_unallocated()`/`meta_pages_retired()`, форма `fetch_txnid()`),
+каждая якорит identity-перевычитывание `meta_txnid()` головы перед
+публикацией пары (bdee260b4) — acquire-ограда снята, место в семье;
+producer-край маркер→данные несут release-записи самих полей used/retired
+(см. «Границу правила» ниже); миграция volatile→atomics и снятие ограды —
 [#1050](https://github.com/Mithril-mine/libmdbx-devel/issues/1050).
 
 Второй санкционированный экземпляр — consumer-fence fastpath-ноги
@@ -562,8 +563,13 @@ acquire/release — чтения с `mo_AcquireRelease` (acquire) и запис�
 — явный fence там чистый проигрыш горячего пути (×1000); carve-out
 «producer-сторона seqlock-протокола» применим только когда порядок не
 выражается атомарными доступами вовсе — группы неатомарных
-volatile-подглядываний (meta-страница в `ro_seize()`, защита
-identity-перевычитывания bdee260b4). Тот же carve-out — consumer-сторона
+volatile-подглядываний (единственный санкционированный экземпляр —
+meta-страница в `ro_seize()`, защита identity-перевычитывания
+bdee260b4 — ретирирован миграцией
+[PR #1100](https://github.com/Mithril-mine/libmdbx-devel/pull/1100):
+подглядывания стали acquire-аксессорами
+`meta_first_unallocated()`/`meta_pages_retired()` и вошли в семью
+валидаций). Тот же carve-out — consumer-сторона
 смешанной группы: откат припаркованного origin в `txn_ro_clone()`
 (src/txn-ro.c) читает geo/canary/dbi-массив origin plain-доступами
 неатомарных полей и used/retired слота origin в `.weak`-форме полей
@@ -583,9 +589,17 @@ release-записями самих полей used/retired, см. лемму
 `@anchor:reader-slot-double-read-validation-fence`). История: ограды
 [#382](https://github.com/Mithril-mine/libmdbx/issues/382) в
 `mvcc_snapshot_oldest_rw()` и `mdbx_reader_list()` заменены acquire-якорем
-txnid-чтения; миграция volatile→atomics и зачистка легаси-fence вне семьи
-валидаций (например, `mvcc_kick_laggards()`) —
-[#1050](https://github.com/Mithril-mine/libmdbx-devel/issues/1050).
+txnid-чтения; в
+[#1050](https://github.com/Mithril-mine/libmdbx-devel/issues/1050)
+volatile-подглядывания meta-страницы в `ro_seize()` мигрированы в
+acquire-аксессоры meta.h с снятием acquire-ограды bdee260b4, легаси-fence
+`mvcc_kick_laggards()` (src/mvcc-readers.c) зачищен; остальные легаси-fence
+вне семьи валидаций (src/api-txn.c, src/coherency.c) остаются до своих
+исправлений — producer-ограды `mdbx_txn_clone()` снимаются как wrong-leg
+no-op в [#1096](https://github.com/Mithril-mine/libmdbx-devel/pull/1096)
+([#1082](https://github.com/Mithril-mine/libmdbx-devel/issues/1082)),
+producer-ограда `coherency_timeout()` — находка
+[#1085](https://github.com/Mithril-mine/libmdbx-devel/issues/1085).
 
 <!-- @anchor: atomic64-whole-width-gate -->
 ### Лемма `atomic64-whole-width-gate`: целословный 64-битный доступ легален только при целословной ширине обеих сторон
