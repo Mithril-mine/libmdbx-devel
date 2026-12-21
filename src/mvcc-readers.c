@@ -191,13 +191,15 @@ __hot orsi_rw_t mvcc_snapshot_oldest_rw(const MDBX_txn *const txn, const bool ma
     atomic_store64(&lck->cached_oldest_retired, oldest_retired_pages, mo_Relaxed);
     const meta_ptr_t recent = meta_recent(txn->env, &txn->wr.troika);
     const uint64_t reader_lag = recent.txnid - result.oldest_txnid;
-    if (reader_lag > lck->pgops.gc_prof.max_reader_lag)
-      lck->pgops.gc_prof.max_reader_lag = (reader_lag < UINT32_MAX) ? (uint32_t)reader_lag : UINT32_MAX;
+    if (reader_lag > atomic_load32(&lck->pgops.gc_prof.max_reader_lag, mo_Relaxed))
+      atomic_store32(&lck->pgops.gc_prof.max_reader_lag, (reader_lag < UINT32_MAX) ? (uint32_t)reader_lag : UINT32_MAX,
+                     mo_Relaxed);
     const uint64_t recent_retired = unaligned_peek_u64(4, recent.ptr_c->pages_retired);
     if (recent_retired > oldest_retired_pages) {
       const uint64_t retained_pages = recent_retired - oldest_retired_pages;
-      if (retained_pages > lck->pgops.gc_prof.max_retained_pages)
-        lck->pgops.gc_prof.max_retained_pages = (retained_pages < UINT32_MAX) ? (uint32_t)retained_pages : UINT32_MAX;
+      if (retained_pages > atomic_load32(&lck->pgops.gc_prof.max_retained_pages, mo_Relaxed))
+        atomic_store32(&lck->pgops.gc_prof.max_retained_pages,
+                       (retained_pages < UINT32_MAX) ? (uint32_t)retained_pages : UINT32_MAX, mo_Relaxed);
     }
   }
   return result;
