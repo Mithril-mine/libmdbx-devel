@@ -470,9 +470,9 @@ LIBMDBX_API size_t mdbx_tst_lck_offset_rdt_refresh_flag(void);
 
 /** \brief The "nothing changed" refresh signature of the reader table.
  *
- * Returns the internal `MDBX_TETRAD('N','o','n','e')` value - computed
- * from the live definition, so a signature drift is impossible by
- * construction.
+ * Returns the internal `NOTHING_CHANGED_SIGNATURE` value (the single
+ * definition lives in src/layout-lck.h and is returned by name), so a
+ * signature drift is impossible by construction.
  * \ingroup c_testing */
 LIBMDBX_API uint32_t mdbx_tst_lck_refresh_none(void);
 

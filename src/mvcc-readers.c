@@ -63,8 +63,6 @@ bsr_t mvcc_bind_slot(MDBX_env *env) {
   return result;
 }
 
-#define NOTHING_CHANGED_SIGNATURE MDBX_TETRAD('N', 'o', 'n', 'e')
-
 MDBX_MAYBE_UNUSED __hot orsi_ro_t mvcc_snapshot_oldest_ro(const MDBX_txn *const txn,
                                                           const bool need_thisprocess_oldest) {
   const uint32_t nothing_changed_signature = NOTHING_CHANGED_SIGNATURE;
@@ -74,10 +72,9 @@ MDBX_MAYBE_UNUSED __hot orsi_ro_t mvcc_snapshot_oldest_ro(const MDBX_txn *const 
   result.nreaders = rdt_count(txn->env, lck);
   result.thisprocess_oldest_txnid = result.oldest_txnid = result.recent_txnid = recent_committed_txnid(txn->env);
 
-  if (!need_thisprocess_oldest &&
-      nothing_changed_signature == atomic_load32(&lck->rdt_refresh_flag, mo_AcquireRelease)) {
+  if (!need_thisprocess_oldest && nothing_changed_signature == atomic_load32(&lck->rdt_refresh_flag, mo_Relaxed)) {
     result.oldest_txnid = atomic_load64(&lck->cached_oldest_txnid, mo_AcquireRelease);
-    if (nothing_changed_signature == atomic_load32(&lck->rdt_refresh_flag, mo_AcquireRelease))
+    if (nothing_changed_signature == atomic_load32(&lck->rdt_refresh_flag, mo_Relaxed))
       return result;
   }
 
@@ -125,7 +122,7 @@ __hot orsi_rw_t mvcc_snapshot_oldest_rw(const MDBX_txn *const txn, const bool ma
 
   bool rescan_forced = distrust_cached_oldest;
   size_t passes = 0;
-  while (rescan_forced || nothing_changed_signature != atomic_load32(&lck->rdt_refresh_flag, mo_AcquireRelease)) {
+  while (rescan_forced || nothing_changed_signature != atomic_load32(&lck->rdt_refresh_flag, mo_Relaxed)) {
     if (may_lag && unlikely(++passes > 4) && !distrust_cached_oldest && prev_oldest >= MIN_TXNID) {
       /* Readers keep starting and ending, so no pass saw a stable table, and
        * each further pass costs the whole table again. A few passes absorb a
@@ -140,7 +137,7 @@ __hot orsi_rw_t mvcc_snapshot_oldest_rw(const MDBX_txn *const txn, const bool ma
     }
     MPROBE_WATCH(mvcc_oldest_scan_pass, passes);
     rescan_forced = false;
-    lck->rdt_refresh_flag.weak = nothing_changed_signature;
+    atomic_store32(&lck->rdt_refresh_flag, nothing_changed_signature, mo_Relaxed);
     jitter4testing(false);
     const size_t snap_nreaders = rdt_count(txn->env, lck);
     result.oldest_txnid = result.steady_txnid;
@@ -169,7 +166,7 @@ __hot orsi_rw_t mvcc_snapshot_oldest_rw(const MDBX_txn *const txn, const bool ma
       }
 
       if (unlikely(reader_txnid < trusted_oldest)) {
-        if (unlikely(nothing_changed_signature == atomic_load32(&lck->rdt_refresh_flag, mo_AcquireRelease)) &&
+        if (unlikely(nothing_changed_signature == atomic_load32(&lck->rdt_refresh_flag, mo_Relaxed)) &&
             safe64_reset_compare(&lck->rdt[i].txnid, reader_txnid)) {
           NOTICE("kick stuck reader[%zu of %zu].pid_%zu %" PRIaTXN " < prev-oldest %" PRIaTXN ", steady-txn %" PRIaTXN,
                  i, snap_nreaders, (size_t)pid, reader_txnid, prev_oldest, steady.txnid);
@@ -361,7 +358,7 @@ __cold int mvcc_cleanup_dead(MDBX_env *env, int rdt_locked, int *dead) {
       if (lck->rdt[ii].pid.weak == (size_t)pid) {
         DEBUG("clear stale reader pid %" PRIuPTR " txn %" PRIaTXN, (size_t)pid, lck->rdt[ii].txnid.weak);
         atomic_store32(&lck->rdt[ii].pid, 0, mo_Relaxed);
-        atomic_store32(&lck->rdt_refresh_flag, true, mo_AcquireRelease);
+        atomic_store32(&lck->rdt_refresh_flag, true, mo_Relaxed);
         count++;
       }
     }
@@ -398,7 +395,7 @@ __cold bool mvcc_kick_laggards(MDBX_txn *txn, const txnid_t straggler,
   int retry = 0;
 
   do {
-    env->lck->rdt_refresh_flag.weak = /* force refresh */ true;
+    atomic_store32(&env->lck->rdt_refresh_flag, /* force refresh */ true, mo_Relaxed);
     orsi = mvcc_snapshot_oldest_rw(txn, false);
     eASSERT0(env, orsi.oldest_txnid < env->basal_txn->txnid);
     eASSERT0(env, orsi.oldest_txnid >= straggler);
