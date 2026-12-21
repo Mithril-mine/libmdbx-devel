@@ -492,12 +492,18 @@ struct MDBX_env {
    * staged re-selection copy never touches the per-commit context. */
   pgno_t io_pending_extent; /* the pending meta's first_unallocated */
   bool io_pending_grew;     /* it extends beyond the steady checkpoint's now */
-  /* the probe-sequence stamp: bumped (relaxed atomic) by every dispatch
-   * request; the flush points run under the write lock, but the presync
-   * runs without it, so concurrent stamps may interleave - only the
-   * numbering stays unique, which is all the tests' order proofs consume
-   * (they run single-threaded) */
+#if defined(MDBX_PROBES)
+  /* The per-request stamp sequence of the dispatch (relaxed atomic - the
+   * presync runs without the write lock, so concurrent stamps may
+   * interleave; only the numbering stays unique, which is all the tests'
+   * order proofs consume). The zero-cost rule: the field exists only under
+   * the probe bus, the stamping compiles away with it
+   * (osal_io_stamp(), src/osal/osal-io.c) - no #if appears at the call
+   * sites. The field lives beside the dispatch table and not inside
+   * osal_io_t for the include order alone: osal.h is parsed before the
+   * atomics types are known. */
   mdbx_atomic_uint32_t io_probe_seq;
+#endif /* defined(MDBX_PROBES) */
   /* The I/O dispatch table (io-dispatch.md design record): the semantic
    * I/O moments of the data path, filled by osal_io_configure() and re-filled
    * on a flush-option change or on a refused capability's evidence; the

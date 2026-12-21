@@ -1,6 +1,6 @@
 /// \copyright SPDX-License-Identifier: Apache-2.0
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2015-2026
-/// \file osal-mmap.c (Windows part) — memory mapping: mmap/munmap/mresize/msync
+/// \file osal-mmap.c (Windows part) — memory mapping: mmap/munmap/mresize
 /// and filesystem checks for a mapped device.
 
 /* > dist-cutoff-begin */
@@ -72,18 +72,6 @@ extern NTSTATUS NTAPI NtFreeVirtualMemory(IN HANDLE ProcessHandle, IN PVOID *Bas
  * a read-only environment maps only the read-only main view and never has the alias. */
 static inline bool section_write_needed(const int flags) {
   return (flags & MDBX_WRITEMAP) || (MDBX_META_RW_ALIAS && (flags & (MDBX_RDONLY | MDBX_WRITEMAP)) == 0);
-}
-
-int osal_msync(const osal_mmap_t *map, size_t length, enum osal_syncmode_bits mode_bits) {
-  if (!MDBX_MMAP_NEEDS_JOLT && mode_bits == MDBX_SYNC_NONE)
-    return MDBX_SUCCESS;
-
-  if (!FlushViewOfFile(map->base, length))
-    return (int)GetLastError();
-  /* The flush granularity and the FlushFileBuffers() fallback live in the
-   * osal_fsync() (`@anchor:windows-msync-fsync-granularity`), shared with
-   * the explicit-write path instead of a second copy of the same logic. */
-  return osal_fsync(map->fd, mode_bits);
 }
 
 int osal_mmap(const int flags, osal_mmap_t *map, size_t size, const size_t limit, const unsigned options,

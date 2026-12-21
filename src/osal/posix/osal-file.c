@@ -323,52 +323,6 @@ int osal_dxb_write_stubv(const MDBX_env *env, struct iovec *iov, size_t sgvcnt, 
   return osal_pwritev(env->lazy_fd, iov, sgvcnt, offset);
 }
 
-int osal_fsync(mdbx_filehandle_t fd, enum osal_syncmode_bits mode_bits) {
-  /* testing: one COLLECT site per primitive leg actually invoked, the syscall
-   * budget of docs/engineering/io-durability.md (@anchor:io-budget-posix-fd);
-   * the Windows classifier sites are msync_fsync_* of windows/osal-file.c */
-
-#if defined(__APPLE__) && MDBX_APPLE_SPEED_INSTEADOF_DURABILITY == MDBX_OSX_WANNA_DURABILITY
-  if (mode_bits & MDBX_SYNC_IODQ) {
-    MPROBE_COLLECT(osal_fsync_fullfsync, mode_bits);
-    return likely(fcntl(fd, F_FULLFSYNC) != -1) ? MDBX_SUCCESS : errno;
-  }
-#endif /* MacOS */
-
-  /* LY: This approach is always safe and without appreciable performance
-   * degradation, even on a kernel with fdatasync's bug.
-   *
-   * For more info about of a corresponding fdatasync() bug
-   * see http://www.spinics.net/lists/linux-ext4/msg33714.html */
-  while (1) {
-    switch (mode_bits & (MDBX_SYNC_DATA | MDBX_SYNC_SIZE)) {
-    case MDBX_SYNC_NONE:
-    case MDBX_SYNC_KICK:
-      return MDBX_SUCCESS /* nothing to do */;
-#if defined(_POSIX_SYNCHRONIZED_IO) && _POSIX_SYNCHRONIZED_IO > 0
-    case MDBX_SYNC_DATA:
-      MPROBE_COLLECT(osal_fsync_fdatasync, mode_bits);
-      if (likely(fdatasync(fd) == 0))
-        return MDBX_SUCCESS;
-      break /* error */;
-#if defined(__linux__) || defined(__gnu_linux__)
-    case MDBX_SYNC_SIZE:
-      ASSERT(globals.linux_kernel_version >= 0x03060000);
-      return MDBX_SUCCESS /* no syscall: the size sync rides the kernel's writeback */;
-#endif /* Linux */
-#endif /* _POSIX_SYNCHRONIZED_IO > 0 */
-    default:
-      MPROBE_COLLECT(osal_fsync_fsync, mode_bits);
-      if (likely(fsync(fd) == 0))
-        return MDBX_SUCCESS;
-    }
-
-    int rc = errno;
-    if (rc != EINTR)
-      return rc;
-  }
-}
-
 int osal_filesize(mdbx_filehandle_t fd, uint64_t *length) {
   struct stat st;
 

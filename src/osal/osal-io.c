@@ -5,10 +5,12 @@
 /// io-dispatch.md design record): the flush-policy resolution
 /// `osal_io_flush_select()`, the table's re-selection and handle
 /// provisioning `osal_io_configure()`, the prefix-tolerant
-/// `osal_io_shutdown()`, and the handle read-backs of the open-mode
-/// boundary. The per-platform entries and the capability probes live in
-/// osal/posix/osal-io.c and osal/windows/osal-io.c, each behind its
-/// platform-gate.
+/// `osal_io_shutdown()`, the dispatch's shared machinery (the probe stamp,
+/// the stage-1 flush-skip scope), the engine-agnostic points (write_pages,
+/// write_meta, set_size) and the handle read-backs of the open-mode
+/// boundary. The flavours' sync-class points live in osal/posix/osal-io.c
+/// and osal/windows/osal-io.c (the syscalls issued directly), the
+/// capability probes in the osal-sysinfo module.
 
 #include "../internals.h"
 
@@ -66,7 +68,7 @@ int osal_io_flush_select(uint8_t policy, const osal_io_caps_t *caps) {
  * (a) the pending-grew bit of the commit context against master's
  * pending-local comparison, (b) the derived data grade against the legacy
  * mode assembly (the documented deviation: the Windows IODQ presence for
- * the steady-signing commits is the #1073 п.1 fix), (c) the elision
+ * the steady-signing commits is the #1073 п.1 fix), (c) the flush skip
  * against the snapshot (a resolved NEVER without a confident answer, or
  * without the user's explicit position, is a bug). The same
  * never-execute-the-I/O-twice discipline as the search: a divergence
@@ -83,21 +85,23 @@ MDBX_INTERNAL void osal_io_dispatch_crosscheck(const MDBX_env *env, const char *
   const pgno_t legacy_fua =
       env->txn ? env->txn->geo.first_unallocated : meta_recent(env, &troika).ptr_v->geometry.first_unallocated;
   const bool legacy_grew = legacy_fua > meta_prefer_steady(env, &troika).ptr_c->geometry.now;
+  /* the commit context's pending extent is the legacy comparison's own
+     input (master's pending-local first_unallocated) */
+  if (env->io_pending_extent != legacy_fua)
+    panic_fmt(env, "osal_io-%s: the commit context's pending extent (%u) diverges from the legacy logic (%u)", point,
+              env->io_pending_extent, legacy_fua);
   if (legacy_grew != env->io_pending_grew)
     panic_fmt(env, "osal_io-%s: the commit context's pending-grew (%d) diverges from the legacy logic (%d)", point,
               env->io_pending_grew, legacy_grew);
 #if !IS_WINDOWS
-  /* POSIX serves the derived shapes by master's own primitives (DATA and
-   * DATA|SIZE land on fdatasync/fsync exactly as the legacy assembly), so
-   * the grades are compared literally */
-  unsigned legacy_bits = MDBX_SYNC_DATA;
+  /* POSIX serves the derived shapes by its own syscalls (DATA and DATA|SIZE
+   * land on fdatasync/fsync exactly as the legacy assembly), so the grades
+   * are compared literally; the Windows storage sync is the flavour's own
+   * shape and stays outside this literal compare */
+  unsigned legacy_bits = OSAL_IO_GRADE_DATA;
   if (legacy_grew)
-    legacy_bits |= MDBX_SYNC_SIZE;
-  if ((env->flags & MDBX_NOMETASYNC) == 0)
-    legacy_bits |= MDBX_SYNC_IODQ;
-  unsigned derived_bits = MDBX_SYNC_DATA;
-  if (env->io_pending_grew)
-    derived_bits |= MDBX_SYNC_SIZE;
+    legacy_bits |= OSAL_IO_GRADE_SIZE;
+  const unsigned derived_bits = osal_io_derive_data_grade(env);
   if (derived_bits != legacy_bits)
     panic_fmt(env, "osal_io-%s: the derived grade %u diverges from the legacy assembly %u", point, derived_bits,
               legacy_bits);
@@ -122,17 +126,144 @@ MDBX_INTERNAL void osal_io_dispatch_crosscheck(const MDBX_env *env, const char *
  * fdatasync is the barrier (the mapping of the raw layer). The engine
  * passes no grade - the commit context (io_pending_extent/io_pending_grew,
  * src/internals.h) is the derivation's input; no meta taps here. */
-MDBX_INTERNAL unsigned osal_io_derive_data_grade(MDBX_env *env) {
-  unsigned bits = MDBX_SYNC_DATA;
+MDBX_INTERNAL unsigned osal_io_derive_data_grade(const MDBX_env *env) {
+  unsigned bits = OSAL_IO_GRADE_DATA;
   if (env->io_pending_grew)
-    bits |= MDBX_SYNC_SIZE;
+    bits |= OSAL_IO_GRADE_SIZE;
 #if IS_WINDOWS
-  bits |= MDBX_SYNC_IODQ;
+  bits |= OSAL_IO_GRADE_IODQ;
 #endif /* Windows */
   return bits;
 }
 
 /*----------------------------------------------------------------------------*/
+/* the dispatch's shared machinery: the per-request probe stamp and the
+ * stage-1 flush-skip scope, consumed by the flavours' point implementations
+ * (the platform-specific entries live in osal/posix/osal-io.c and
+ * osal/windows/osal-io.c and serve their derived shapes by the platform's
+ * syscalls directly) */
+
+MDBX_INTERNAL uint32_t osal_io_stamp(MDBX_env *env) {
+#if defined(MDBX_PROBES)
+  /* every dispatch request bumps the sequence (relaxed atomic - the
+   * presync runs without the write lock, so concurrent stamps may
+   * interleave; the numbering stays unique, which is all the tests' order
+   * proofs consume) and the point fires its COLLECT site with it, so the
+   * tests read the per-site last values to prove the requests' order */
+  return atomic_add32(&env->io_probe_seq, 1) + 1;
+#else
+  return 0;
+#endif /* defined(MDBX_PROBES) */
+}
+
+/* The stage-1 flush-skip scope (the owner's QUESTIONS-4 decision): the
+ * RAM-backed rule alone (plus the user's explicit definitely-no) - the
+ * rule-2 resolution (the trusted no-op-flush devices) is reported through
+ * the caps and the option, but its flush suppression lands with the per-write
+ * durability grades in stage 2: the buffered writes' data lives in the
+ * page cache, and eliding the flush over it would sign a steady meta
+ * without the data through the default auto on such devices. */
+MDBX_INTERNAL bool osal_io_elided(const MDBX_env *env, const char *point) {
+  const bool elided = env->osal_io.flush_policy == FLUSH_POLICY_DEFINITELY_NO || env->osal_io.caps.ram_backed;
+  osal_io_dispatch_crosscheck(env, point, elided);
+  return elided;
+}
+
+/*----------------------------------------------------------------------------*/
+/* The engine-agnostic points (no sync shape decision inside): the data
+ * batches' write, the meta region's write and the file size change. */
+static int io_write_pages(MDBX_env *env, iov_ctx_t *ctx) {
+  MPROBE_COLLECT(osal_io_write_pages, osal_io_stamp(env));
+  const osal_ioring_write_result_t r = osal_ioring_write(ctx->ior, ctx->fd);
+  if (MDBX_ENABLE_PGOP_STAT)
+    env->lck->pgops.wops.weak += r.wops;
+  int rc = r.err;
+  MPROBE_FAULT(osal_io_write_pages_err, rc);
+  return rc;
+}
+
+static int io_write_meta(MDBX_env *env, const void *buf, size_t bytes, uint64_t offset) {
+  MPROBE_COLLECT(osal_io_write_meta, osal_io_stamp(env));
+  if (MDBX_ENABLE_PGOP_STAT)
+    env->lck->pgops.wops.weak += 1;
+  int rc = osal_pwrite(env->osal_io.fd4meta, buf, bytes, offset);
+  MPROBE_FAULT(osal_io_write_meta_err, rc);
+  return rc;
+}
+
+static int io_set_size(MDBX_env *env, uint64_t bytes) {
+  MPROBE_COLLECT(osal_io_set_size, osal_io_stamp(env));
+  int rc = osal_fsetsize(env->dxb_mmap.fd, bytes);
+  MPROBE_FAULT(osal_io_set_size_err, rc);
+  return rc;
+}
+
+/* The flavour's sync points (the order point, the commit durability, the
+ * checkpoint-class flush, the kicks and the mapped range) live in
+ * osal/posix/osal-io.c and osal/windows/osal-io.c - each serves its
+ * derived shapes by the platform's syscalls directly. */
+
+/*----------------------------------------------------------------------------*/
+/*----------------------------------------------------------------------------*/
+/* the handle read-backs of the open-mode boundary: the POSIX-consuming
+ * ones (the data-lock handle and the durable-iopath read-back are
+ * Windows-only, they live in src/osal/windows/osal-io.c) */
+
+mdbx_filehandle_t osal_io_meta_handle(const MDBX_env *env) { return env->osal_io.fd4meta; }
+
+bool osal_io_meta_is_lazy(const MDBX_env *env) { return env->osal_io.fd4meta == env->dxb_mmap.fd; }
+
+uint64_t osal_io_parking_offset(const MDBX_env *env) { return env->osal_io.parking_offset; }
+
+/* The data batches' handle: the overlapped write-through descriptor when the
+ * durable i/o path provisioned it (Windows), otherwise the memory-mapped
+ * (lazy) one; on POSIX the write-through (dsync) descriptor serves the small
+ * durable batches, and `force_lazy` selects the buffered one whenever the
+ * legacy conditions say so (a pending nometasync flush, no dsync handle, a
+ * batch above the write-through threshold, unsynced pages accumulated). */
+mdbx_filehandle_t osal_io_write_handle(const MDBX_env *env, bool force_lazy, size_t entries) {
+#if IS_WINDOWS
+  (void)force_lazy;
+  (void)entries;
+  return env->ioring.overlapped_fd ? env->ioring.overlapped_fd : env->dxb_mmap.fd;
+#else
+  if (force_lazy || env->osal_io.dsync_fd == INVALID_HANDLE_VALUE || entries > env->options.writethrough_threshold ||
+      atomic_load64(&env->lck->unsynced_pages, mo_Relaxed))
+    return env->dxb_mmap.fd;
+  return env->osal_io.dsync_fd;
+#endif /* Windows */
+}
+
+int osal_io_lck_init_flush(MDBX_env *env, size_t bytes) {
+  return osal_msync_granularity(&env->lck_mmap, bytes, OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE);
+}
+
+int osal_copy_sync_data_fd(mdbx_filehandle_t fd) {
+  int rc = osal_flush_granularity(fd, OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE);
+  MPROBE_FAULT(osal_copy_sync_data_err, rc);
+  return rc;
+}
+
+int osal_copy_sync_meta_fd(mdbx_filehandle_t fd) {
+  int rc = osal_flush_granularity(fd, OSAL_IO_GRADE_FULL);
+  MPROBE_FAULT(osal_copy_sync_meta_err, rc);
+  return rc;
+}
+
+int osal_copy_set_size_fd(mdbx_filehandle_t fd, uint64_t bytes) {
+  int rc = osal_fsetsize(fd, bytes);
+  MPROBE_FAULT(osal_copy_set_size_err, rc);
+  return rc;
+}
+
+int osal_io_ioring_create(MDBX_env *env) {
+  return osal_ioring_create(&env->ioring
+#if IS_WINDOWS
+                            ,
+                            env->osal_io.overlapped_direct, env->ioring.overlapped_fd
+#endif /* Windows */
+  );
+}
 /* the dispatch table's re-selection and the handle provisioning */
 
 /* Provisions the osal-owned handles of the open-mode boundary (the
@@ -235,7 +366,7 @@ int osal_io_configure(MDBX_env *env, unsigned reason) {
    * request can observe a mixture of the old and new entries. Stage 1 is
    * safe by the entries' identity - every re-selection fills the SAME
    * implementations (the choice depends on the probes/policy only through
-   * the resolved elision, which a mixed reader takes from either side
+   * the resolved skip, which a mixed reader takes from either side
    * coherently); the handle/context fields are copied unchanged. If a
    * stage ever fills DIFFERENT implementations (per-write durability,
    * io_uring), the re-selection must serialize against the in-flight
@@ -265,7 +396,14 @@ int osal_io_configure(MDBX_env *env, unsigned reason) {
     staged.parking_offset = io->parking_offset;
   } else
     staged.creatable = io->creatable;
+  /* the table: the engine-agnostic points here, the flavour's sync points
+     by the flavour's filler, then the stage-1 probes (the sysinfo module,
+     called only from this configure flow) */
+  staged.write_pages = io_write_pages;
+  staged.write_meta = io_write_meta;
+  staged.set_size = io_set_size;
   osal_io_flavor_setup(&staged, env);
+  osal_io_probe_target(env, &staged.caps);
   staged.flush_resolved = (uint8_t)osal_io_flush_select(staged.flush_policy, &staged.caps);
   VERBOSE("osal_io-%s: policy %u, resolved %u, caps ram %d battery %d ups %d distrust %d cache %d flush %d probed %d",
           (reason == OSAL_IO_CONFIGURE_OPEN)     ? "open"
@@ -299,219 +437,3 @@ void osal_io_shutdown(MDBX_env *env) {
 }
 
 /*----------------------------------------------------------------------------*/
-/* the dispatch table's implementations: platform-neutral (the primitives
- * behind the points are the same osal calls on every platform), so they
- * live here once and the flavours contribute only the stage-1 probes */
-
-/* The per-request probe stamp: every dispatch request bumps the sequence
- * (relaxed atomic - the presync runs without the write lock, so concurrent
- * stamps may interleave; the numbering stays unique, which is all the
- * tests' order proofs consume) and fires its COLLECT site with it, so the
- * tests read the per-site last values to prove the requests' order. */
-static uint32_t io_seq_stamp(MDBX_env *env) { return atomic_add32(&env->io_probe_seq, 1) + 1; }
-
-/* The stage-1 elision scope (the owner's QUESTIONS-4 decision): the
- * RAM-backed rule alone (plus the user's explicit definitely-no) - the
- * rule-2 resolution (the trusted no-op-flush devices) is reported through
- * the caps and the option, but its flush elision lands with the per-write
- * durability grades in stage 2: the buffered writes' data lives in the
- * page cache, and eliding the flush over it would sign a steady meta
- * without the data through the default auto on such devices. */
-static bool io_flush_elided(const MDBX_env *env, const char *point) {
-  const bool elided = env->osal_io.flush_policy == FLUSH_POLICY_DEFINITELY_NO || env->osal_io.caps.ram_backed;
-  osal_io_dispatch_crosscheck(env, point, elided);
-  return elided;
-}
-
-static int io_write_pages(MDBX_env *env, iov_ctx_t *ctx) {
-  MPROBE_COLLECT(osal_io_write_pages, io_seq_stamp(env));
-  const osal_ioring_write_result_t r = osal_ioring_write(ctx->ior, ctx->fd);
-  if (MDBX_ENABLE_PGOP_STAT)
-    env->lck->pgops.wops.weak += r.wops;
-  int rc = r.err;
-  MPROBE_FAULT(osal_io_write_pages_err, rc);
-  return rc;
-}
-
-static int io_write_meta(MDBX_env *env, const void *buf, size_t bytes, uint64_t offset) {
-  MPROBE_COLLECT(osal_io_write_meta, io_seq_stamp(env));
-  if (MDBX_ENABLE_PGOP_STAT)
-    env->lck->pgops.wops.weak += 1;
-  int rc = osal_pwrite(env->osal_io.fd4meta, buf, bytes, offset);
-  MPROBE_FAULT(osal_io_write_meta_err, rc);
-  return rc;
-}
-
-/* The order point: the grade is derived (the DATA grade, the metadata
- * writeback when the file grew, the Windows storage sync of the
- * steady-signing commits) - POSIX serves the DATA shape by fdatasync, whose
- * barrier is inherent (the #1073 п.1 fix changes no POSIX primitive). */
-static int io_flush_after_data(MDBX_env *env) {
-  MPROBE_COLLECT(osal_io_flush_after_data, io_seq_stamp(env));
-  int injected = MDBX_SUCCESS;
-  MPROBE_FAULT(osal_io_flush_data_err, injected);
-  if (unlikely(injected != MDBX_SUCCESS))
-    return injected;
-  if (io_flush_elided(env, "flush_after_data"))
-    return MDBX_SUCCESS;
-  const unsigned mode_bits = osal_io_derive_data_grade(env);
-  /* the differential legs (a)/(b) are this point's own: the context's
-     pending-grew and the derived grade against the legacy recomputation */
-  osal_io_dispatch_crosscheck(env, "flush_after_data", false);
-  if (MDBX_ENABLE_PGOP_STAT)
-    env->lck->pgops.fsync.weak += (mode_bits > MDBX_SYNC_NONE);
-  return osal_fsync(env->dxb_mmap.fd, mode_bits);
-}
-
-/* The commit durability after the meta write: the full grade. The
- * weak-tail commits never reach the point - the engine's own mode gate
- * carries the #1073 п.2 fix (the weak tail's meta stays deferred, the
- * unsynced accounting unchanged). */
-static int io_flush_after_meta(MDBX_env *env) {
-  MPROBE_COLLECT(osal_io_flush_after_meta, io_seq_stamp(env));
-  int injected = MDBX_SUCCESS;
-  MPROBE_FAULT(osal_io_flush_meta_err, injected);
-  if (unlikely(injected != MDBX_SUCCESS))
-    return injected;
-  if (io_flush_elided(env, "flush_after_meta"))
-    return MDBX_SUCCESS;
-  if (MDBX_ENABLE_PGOP_STAT)
-    env->lck->pgops.fsync.weak += 1;
-  return osal_fsync(env->dxb_mmap.fd, OSAL_IO_FULL_GRADE);
-}
-
-/* The checkpoint-class whole-file durability flush (the recovery meta
- * sync, the wipe, the override): the full grade in every mode - the
- * checkpoint-class persistence stays. */
-static int io_flush_whole(MDBX_env *env) {
-  MPROBE_COLLECT(osal_io_flush_whole, io_seq_stamp(env));
-  int injected = MDBX_SUCCESS;
-  MPROBE_FAULT(osal_io_flush_whole_err, injected);
-  if (unlikely(injected != MDBX_SUCCESS))
-    return injected;
-  if (io_flush_elided(env, "flush_whole"))
-    return MDBX_SUCCESS;
-  if (MDBX_ENABLE_PGOP_STAT)
-    env->lck->pgops.fsync.weak += 1;
-  return osal_fsync(env->dxb_mmap.fd, OSAL_IO_FULL_GRADE);
-}
-
-/* The spill's and the resize's writeback begins: the KICK grade of the
- * raw layer (the legacy requests verbatim, the no-lock flushes). */
-static int io_kick(MDBX_env *env, size_t length_pages) {
-  MPROBE_COLLECT(osal_io_kick, io_seq_stamp(env));
-  int injected = MDBX_SUCCESS;
-  MPROBE_FAULT(osal_io_kick_err, injected);
-  if (unlikely(injected != MDBX_SUCCESS))
-    return injected;
-  if (env->flags & MDBX_WRITEMAP) {
-    if (MDBX_ENABLE_PGOP_STAT)
-      env->lck->pgops.msync.weak += (MDBX_MMAP_NEEDS_JOLT || true);
-    return osal_msync(&env->dxb_mmap, pgno_ceil2sp_bytes(env, length_pages), MDBX_SYNC_KICK);
-  }
-  if (MDBX_ENABLE_PGOP_STAT)
-    env->lck->pgops.fsync.weak += false;
-  return osal_fsync(env->dxb_mmap.fd, MDBX_SYNC_KICK /* nothing to do, the callers are WRITEMAP-gated */);
-}
-
-static int io_set_size(MDBX_env *env, uint64_t bytes) {
-  MPROBE_COLLECT(osal_io_set_size, io_seq_stamp(env));
-  int rc = osal_fsetsize(env->dxb_mmap.fd, bytes);
-  MPROBE_FAULT(osal_io_set_size_err, rc);
-  return rc;
-}
-
-/* The WRITEMAP leg's mapping flush: the DATA|IODQ grade (POSIX: MS_SYNC;
- * the IODQ matters on Windows), plus the metadata writeback when the range
- * covers data beyond the meta region and the pending extent grew (master's
- * SIZE-bit shape of the mapped step 1: the internal size fsync of
- * osal_msync()). */
-static int io_msync_range(MDBX_env *env, size_t bytes) {
-  MPROBE_COLLECT(osal_io_msync_range, io_seq_stamp(env));
-  int injected = MDBX_SUCCESS;
-  MPROBE_FAULT(osal_io_msync_range_err, injected);
-  if (unlikely(injected != MDBX_SUCCESS))
-    return injected;
-  unsigned mode_bits = (bytes > pgno_ceil2sp_bytes(env, NUM_METAS) && env->io_pending_grew)
-                           ? (OSAL_IO_FULL_GRADE | MDBX_SYNC_SIZE)
-                           : MDBX_SYNC_DATA /* the meta-region flush never carries the size writeback */;
-  if (MDBX_ENABLE_PGOP_STAT)
-    env->lck->pgops.msync.weak += (MDBX_MMAP_NEEDS_JOLT || mode_bits > MDBX_SYNC_NONE);
-  return osal_msync(&env->dxb_mmap, bytes, mode_bits);
-}
-
-void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env) {
-  /* the dispatch table's entries: the platform-neutral implementations
-     below, then the flavour's probes */
-  io->write_pages = io_write_pages;
-  io->write_meta = io_write_meta;
-  io->flush_after_data = io_flush_after_data;
-  io->flush_after_meta = io_flush_after_meta;
-  io->kick = io_kick;
-  io->flush_whole = io_flush_whole;
-  io->set_size = io_set_size;
-  io->msync_range = io_msync_range;
-  osal_io_probe_target(env, &io->caps);
-}
-
-/*----------------------------------------------------------------------------*/
-/*----------------------------------------------------------------------------*/
-/* the handle read-backs of the open-mode boundary: the POSIX-consuming
- * ones (the data-lock handle and the durable-iopath read-back are
- * Windows-only, they live in src/osal/windows/osal-io.c) */
-
-mdbx_filehandle_t osal_io_meta_handle(const MDBX_env *env) { return env->osal_io.fd4meta; }
-
-bool osal_io_meta_is_lazy(const MDBX_env *env) { return env->osal_io.fd4meta == env->dxb_mmap.fd; }
-
-uint64_t osal_io_parking_offset(const MDBX_env *env) { return env->osal_io.parking_offset; }
-
-/* The data batches' handle: the overlapped write-through descriptor when the
- * durable i/o path provisioned it (Windows), otherwise the memory-mapped
- * (lazy) one; on POSIX the write-through (dsync) descriptor serves the small
- * durable batches, and `force_lazy` selects the buffered one whenever the
- * legacy conditions say so (a pending nometasync flush, no dsync handle, a
- * batch above the write-through threshold, unsynced pages accumulated). */
-mdbx_filehandle_t osal_io_write_handle(const MDBX_env *env, bool force_lazy, size_t entries) {
-#if IS_WINDOWS
-  (void)force_lazy;
-  (void)entries;
-  return env->ioring.overlapped_fd ? env->ioring.overlapped_fd : env->dxb_mmap.fd;
-#else
-  if (force_lazy || env->osal_io.dsync_fd == INVALID_HANDLE_VALUE || entries > env->options.writethrough_threshold ||
-      atomic_load64(&env->lck->unsynced_pages, mo_Relaxed))
-    return env->dxb_mmap.fd;
-  return env->osal_io.dsync_fd;
-#endif /* Windows */
-}
-
-int osal_io_lck_init_flush(MDBX_env *env, size_t bytes) {
-  return osal_msync(&env->lck_mmap, bytes, MDBX_SYNC_DATA | MDBX_SYNC_SIZE);
-}
-
-int osal_copy_sync_data_fd(mdbx_filehandle_t fd) {
-  int rc = osal_fsync(fd, MDBX_SYNC_DATA | MDBX_SYNC_SIZE);
-  MPROBE_FAULT(osal_copy_sync_data_err, rc);
-  return rc;
-}
-
-int osal_copy_sync_meta_fd(mdbx_filehandle_t fd) {
-  int rc = osal_fsync(fd, OSAL_IO_FULL_GRADE);
-  MPROBE_FAULT(osal_copy_sync_meta_err, rc);
-  return rc;
-}
-
-int osal_copy_set_size_fd(mdbx_filehandle_t fd, uint64_t bytes) {
-  int rc = osal_fsetsize(fd, bytes);
-  MPROBE_FAULT(osal_copy_set_size_err, rc);
-  return rc;
-}
-
-int osal_io_ioring_create(MDBX_env *env) {
-  return osal_ioring_create(&env->ioring
-#if IS_WINDOWS
-                            ,
-                            env->osal_io.overlapped_direct, env->ioring.overlapped_fd
-#endif /* Windows */
-  );
-}

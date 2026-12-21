@@ -1,14 +1,14 @@
 /// \copyright SPDX-License-Identifier: Apache-2.0
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-/// \file osal-io.c (POSIX part) — the dispatch table's implementations and
-/// the stage-1 capability probes for the POSIX flavours. The implementations
-/// are thin wrappers over the existing osal primitives: the primitive choice,
-/// the handles, the fail-and-retry legs and the flush-policy elision live
-/// here; the engine calls the table's points (io-dispatch.md design record).
-/// The probe set is the staged plan's stage 1: unprivileged, bounded by
-/// OSAL_IO_PROBE_BUDGET_MS at the open, any failure leaves the tristate
-/// answer UNKNOWN, which never changes behaviour.
+/// \file osal-io.c (POSIX part) — the dispatch table's sync-class points for
+/// the POSIX flavours. Each point serves its derived shape by the platform's
+/// syscalls directly (fdatasync/fsync/F_FULLFSYNC/msync) - no raw-layer
+/// primitive calls in between - with the syscall budget's COLLECT sites
+/// riding the very calls (the io-budget contract,
+/// docs/engineering/io-durability.md). The stage-1 capability probes live
+/// in the osal-sysinfo module (all __cold, called only from the configure
+/// flow), the platform-neutral machinery in src/osal/osal-io.c.
 
 /* > dist-cutoff-begin */
 #include "../platform-gate.h"
@@ -18,181 +18,194 @@
 #include "../../internals.h"
 #include "../details.h"
 
-#include <dirent.h>
-#include <unistd.h>
-
-#if defined(__linux__) || defined(__gnu_linux__)
-#include <sys/statfs.h>
-#include <sys/sysmacros.h>
-#endif /* Linux */
-#if defined(__FreeBSD__)
-#include <sys/mount.h>
-#include <sys/sysctl.h>
-#endif /* FreeBSD */
-
 /*----------------------------------------------------------------------------*/
-/* The stage-1 capability probes of the POSIX flavour; the dispatch table's
- * implementations are platform-neutral and live in src/osal/osal-io.c (the
- * primitives behind the points are the same osal calls on every platform,
- * the fail-and-retry legs included). The OSAL_IO_PROBE_BUDGET_MS budget is
- * a design constraint of the stage-1 probe set (every probe here is a
- * non-blocking read/syscall, microseconds each), not an enforced deadline
- * - an enforcement thread is the staged plan's stage-2 machinery. */
+/* the shapes-to-syscalls mapping of the POSIX raw layer: the syscall is
+ * issued right here, the budget's COLLECT site rides the call */
 
-/*----------------------------------------------------------------------------*/
-/* the stage-1 capability probes */
-
-#if defined(__linux__) || defined(__gnu_linux__)
-
-/* The tmpfs/ramfs magics of the kernel's UAPI (include/uapi/linux/magic.h);
- * spelled here for the toolchains whose headers lack them. */
-#define IO_TMPFS_MAGIC 0x01021994U
-#define IO_RAMFS_MAGIC 0x858458f6U
-
-/* Reads a small sysfs attribute; false on any failure (the answer stays
- * UNKNOWN - the conservative default). */
-static bool io_sysfs_read(const char *path, char *buf, size_t buf_size) {
-  const int fd = open(path, O_RDONLY);
-  if (unlikely(fd < 0))
-    return false;
-  const ssize_t got = read(fd, buf, buf_size - 1);
-  close(fd);
-  if (unlikely(got < 0))
-    return false;
-  buf[(got < (ptrdiff_t)buf_size - 1) ? got : (ptrdiff_t)buf_size - 1] = '\0';
-  return true;
+/* The fsync leg: the IODQ-carrying meta-class durability and the
+ * SIZE-carrying data flush land here - fsync covers the file's size
+ * metadata exactly as the legacy default arm did. */
+static int io_fsync_leg(mdbx_filehandle_t fd, const unsigned grade) {
+  MPROBE_COLLECT(osal_fsync_fsync, grade);
+  while (1) {
+    if (likely(fsync(fd) == 0))
+      return MDBX_SUCCESS;
+    const int rc = errno;
+    if (rc != EINTR)
+      return rc;
+  }
 }
 
-/* The file->whole-disk sysfs walk of the staged plan: resolve st_dev to
- * /sys/dev/block/M:m, walk up through the partition to the whole-disk
- * directory (queue/ lives only there), mark the transports whose optimistic
- * answers must not be trusted (the virtual and DM/MD stacks; the design
- * record, the transport distrust). The mechanism set is sourced in the
- * design record, the walk itself is code - any failure leaves the cache
- * answers UNKNOWN. */
-static void io_probe_storage_linux(MDBX_env *env, osal_io_caps_t *caps) {
-  if (env->dxb_mmap.fd == INVALID_HANDLE_VALUE)
-    return;
-  struct stat st;
-  if (unlikely(fstat(env->dxb_mmap.fd, &st)))
-    return;
-  /* the /sys/dev/block/M:m node is a SYMLINK into the device tree
-     (/sys/devices/.../block/sda/sda2): resolve it, then strip the last
-     component (the partition) to reach the whole-disk directory - the
-     queue/ attributes live only there (the staged plan's walk) */
-  char node[768];
-  snprintf(node, sizeof(node), "/sys/dev/block/%u:%u", major(st.st_dev), minor(st.st_dev));
-  char disk[512];
-  const ssize_t resolved = readlink(node, disk, sizeof(disk) - 1);
-  if (resolved > 0) {
-    disk[resolved] = '\0';
-    if (disk[0] != '/')
-      snprintf(node, sizeof(node), "/sys/dev/block/%s", disk);
-    else
-      memcpy(node, disk, (size_t)resolved + 1);
+#if defined(_POSIX_SYNCHRONIZED_IO) && _POSIX_SYNCHRONIZED_IO > 0
+/* The fdatasync leg: the plain DATA shape - its barrier is inherent (the
+ * #1073 п.1 fix changes no POSIX primitive). */
+static int io_fdatasync_leg(mdbx_filehandle_t fd, const unsigned grade) {
+  MPROBE_COLLECT(osal_fsync_fdatasync, grade);
+  while (1) {
+    if (likely(fdatasync(fd) == 0))
+      return MDBX_SUCCESS;
+    const int rc = errno;
+    if (rc != EINTR)
+      return rc;
   }
-  char *const last = strrchr(node, '/');
-  if (!last || !last[1])
-    return;
-  *last = '\0';
-  strcpy(disk, node);
-  char buf[64];
-  char probe[600];
-  snprintf(probe, sizeof(probe), "%s/queue/write_cache", disk);
-  if (!io_sysfs_read(probe, buf, sizeof(buf))) {
-    /* no whole-disk directory found: the slaves/ subtree marks a DM/MD
-       stack, whose cache answers are not this file's own - distrust and
-       stay UNKNOWN */
-    snprintf(probe, sizeof(probe), "%s/slaves", disk);
-    if (access(probe, F_OK) == 0) {
-      caps->distrust = true;
-      return;
+}
+#endif /* _POSIX_SYNCHRONIZED_IO > 0 */
+
+int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade) {
+#if defined(__APPLE__) && MDBX_APPLE_SPEED_INSTEADOF_DURABILITY == MDBX_OSX_WANNA_DURABILITY
+  /* the Apple durability option: the meta-class shape is served by
+     F_FULLFSYNC - the machine's wash of the disk caches included, which
+     the plain fsync does not guarantee there */
+  if (grade & OSAL_IO_GRADE_IODQ) {
+    MPROBE_COLLECT(osal_fsync_fullfsync, grade);
+    while (1) {
+      if (likely(fcntl(fd, F_FULLFSYNC) == 0))
+        return MDBX_SUCCESS;
+      const int rc = errno;
+      if (rc != EINTR)
+        return rc;
     }
-    return;
   }
-  /* the virtual stack (loop, zram, md) and the USB bridges may lie about
-     the caching (the design record): mark the distrust, the optimistic
-     answers of rule 2 stay unused */
-  char link[512];
-  const ssize_t len = readlink(disk, link, sizeof(link) - 1);
-  if (len > 0) {
-    link[len] = '\0';
-    if (strstr(link, "/virtual/") || strstr(link, "/usb"))
-      caps->distrust = true;
-  }
-  caps->probed = true;
-  if (strcmp(buf, "write through\n") == 0) {
-    caps->volatile_cache = OSAL_TRIT_NO;
-    caps->flush_effective = OSAL_TRIT_NO;
-  } else if (strcmp(buf, "write back\n") == 0) {
-    caps->volatile_cache = OSAL_TRIT_YES;
-    caps->flush_effective = OSAL_TRIT_YES;
-  }
-  snprintf(probe, sizeof(probe), "%s/queue/rotational", disk);
-  if (io_sysfs_read(probe, buf, sizeof(buf)))
-    caps->media_rotational = (strcmp(buf, "1\n") == 0);
-}
-
-/* The power-source scan of the staged plan: the Discharging status of the
- * battery-typed supplies; an UPS-typed supply means "AC may vanish", so the
- * battery rule stays off (the design record, "UPS is not AC"). */
-static void io_probe_power_linux(osal_io_caps_t *caps) {
-  DIR *const dir = opendir("/sys/class/power_supply");
-  if (unlikely(!dir))
-    return;
-  struct dirent *entry;
-  while ((entry = readdir(dir)) != nullptr) {
-    if (entry->d_name[0] == '.')
-      continue;
-    char path[300];
-    char buf[64];
-    snprintf(path, sizeof(path), "/sys/class/power_supply/%s/type", entry->d_name);
-    if (!io_sysfs_read(path, buf, sizeof(buf)))
-      continue;
-    if (strcmp(buf, "UPS\n") == 0) {
-      caps->ups = true;
-      continue;
-    }
-    if (strcmp(buf, "Battery\n") != 0)
-      continue;
-    caps->probed = true;
-    snprintf(path, sizeof(path), "/sys/class/power_supply/%s/status", entry->d_name);
-    if (io_sysfs_read(path, buf, sizeof(buf)) && strcmp(buf, "Discharging\n") == 0)
-      caps->on_battery = true;
-  }
-  closedir(dir);
-}
-#endif /* Linux */
-
-void osal_io_probe_target(MDBX_env *env, osal_io_caps_t *caps) {
-#if defined(__linux__) || defined(__gnu_linux__)
-  struct statfs sfs;
-  if (env->pathname.dxb && statfs(env->pathname.dxb, &sfs) == 0) {
-    const uint64_t ftype = (uint64_t)sfs.f_type;
-    if (ftype == IO_TMPFS_MAGIC || ftype == IO_RAMFS_MAGIC)
-      caps->ram_backed = true;
-  }
-  io_probe_storage_linux(env, caps);
-  io_probe_power_linux(caps);
-#elif defined(__FreeBSD__)
-  struct statfs sfs;
-  if (env->pathname.dxb && statfs(env->pathname.dxb, &sfs) == 0 && strcmp(sfs.f_fstypename, "tmpfs") == 0)
-    caps->ram_backed = true;
-  int acline = -1;
-  size_t sz = sizeof(acline);
-  if (sysctlbyname("hw.acpi.acline", &acline, &sz, nullptr, 0) == 0) {
-    caps->probed = true;
-    if (acline == 0)
-      caps->on_battery = true;
-  }
+#endif /* MacOS */
+#if !(defined(_POSIX_SYNCHRONIZED_IO) && _POSIX_SYNCHRONIZED_IO > 0)
+  /* no fdatasync on this platform: every shape lands on fsync (the
+     legacy default arm) */
+  return io_fsync_leg(fd, grade);
 #else
-  /* macOS and the other POSIX flavours: the stage-1 probe set has no
-     trustworthy answer here, macOS stays UNKNOWN in stage 1 and the caps
-     are not consumed - today's behaviour (io-dispatch.md, the known gaps
-     of the staged plan). */
+  /* fsync only when the shape carries the file's metadata writeback (the
+     legacy mask was DATA|SIZE); the meta-class IODQ alone changes nothing
+     on POSIX - the meta-class shape lands on fdatasync, whose barrier is
+     inherent (that is why the Linux budget rows are unchanged) */
+  if (grade & OSAL_IO_GRADE_SIZE)
+    return io_fsync_leg(fd, grade);
+  return io_fdatasync_leg(fd, grade);
+#endif /* _POSIX_SYNCHRONIZED_IO > 0 */
+}
+
+/* The mapped range's flush: MS_SYNC, plus the file's size metadata writeback
+ * when the shape carries it (the size leg's fsync is otherwise invisible to
+ * any sync-class counter). The MS_ASYNC kick of the spill/resize writeback
+ * is the io_kick point's own leg below, not a shape of this mapper. */
+int osal_msync_granularity(osal_mmap_t *map, size_t length, const unsigned grade) {
+  if (!MDBX_MMAP_NEEDS_JOLT && !grade)
+    return MDBX_SUCCESS;
+  MPROBE_COLLECT(osal_msync_ms_sync, grade);
+  if (msync(map->base, length, MS_SYNC))
+    return errno;
+  if (grade & OSAL_IO_GRADE_SIZE) {
+    MPROBE_COLLECT(osal_msync_size_fsync, grade);
+    if (fsync(map->fd))
+      return errno;
+  }
+  return MDBX_SUCCESS;
+}
+
+/*----------------------------------------------------------------------------*/
+/* the sync-class points of the dispatch */
+
+/* The order point: the previously written data must reach stable storage
+ * before the meta write. The grade is derived from the commit context (the
+ * metadata writeback when the file grew; POSIX needs no storage-sync bit -
+ * the fdatasync barrier is inherent). */
+static int io_flush_after_data(MDBX_env *env) {
+  MPROBE_COLLECT(osal_io_flush_after_data, osal_io_stamp(env));
+  int injected = MDBX_SUCCESS;
+  MPROBE_FAULT(osal_io_flush_data_err, injected);
+  if (unlikely(injected != MDBX_SUCCESS))
+    return injected;
+  if (osal_io_elided(env, "flush_after_data"))
+    return MDBX_SUCCESS;
+  const unsigned grade = osal_io_derive_data_grade(env);
+  /* the differential legs (a)/(b) are this point's own: the context's
+     pending-grew and the derived grade against the legacy recomputation */
+  osal_io_dispatch_crosscheck(env, "flush_after_data", false);
+  if (MDBX_ENABLE_PGOP_STAT)
+    env->lck->pgops.fsync.weak += 1;
+  return osal_flush_granularity(env->dxb_mmap.fd, grade);
+}
+
+/* The commit durability after the meta write: the meta-class shape. The
+ * weak-tail commits never reach the point - the engine's own mode gate
+ * carries the #1073 п.2 fix (the weak tail's meta stays deferred, the
+ * unsynced accounting unchanged). */
+static int io_flush_after_meta(MDBX_env *env) {
+  MPROBE_COLLECT(osal_io_flush_after_meta, osal_io_stamp(env));
+  int injected = MDBX_SUCCESS;
+  MPROBE_FAULT(osal_io_flush_meta_err, injected);
+  if (unlikely(injected != MDBX_SUCCESS))
+    return injected;
+  if (osal_io_elided(env, "flush_after_meta"))
+    return MDBX_SUCCESS;
+  if (MDBX_ENABLE_PGOP_STAT)
+    env->lck->pgops.fsync.weak += 1;
+  return osal_flush_granularity(env->dxb_mmap.fd, OSAL_IO_GRADE_FULL);
+}
+
+/* The checkpoint-class whole-file durability flush (the recovery meta
+ * sync, the wipe, the override): the meta-class shape in every mode - the
+ * checkpoint-class persistence stays. */
+static int io_flush_whole(MDBX_env *env) {
+  MPROBE_COLLECT(osal_io_flush_whole, osal_io_stamp(env));
+  int injected = MDBX_SUCCESS;
+  MPROBE_FAULT(osal_io_flush_whole_err, injected);
+  if (unlikely(injected != MDBX_SUCCESS))
+    return injected;
+  if (osal_io_elided(env, "flush_whole"))
+    return MDBX_SUCCESS;
+  if (MDBX_ENABLE_PGOP_STAT)
+    env->lck->pgops.fsync.weak += 1;
+  return osal_flush_granularity(env->dxb_mmap.fd, OSAL_IO_GRADE_FULL);
+}
+
+/* The spill's and the resize's writeback begins: MS_SYNC-less kick, the
+ * writeback itself stays the kernel's (MS_ASYNC is a no-op since Linux
+ * 2.6.19, kept for the custom kernels where MDBX_MMAP_NEEDS_JOLT is set). */
+static int io_kick(MDBX_env *env, size_t length_pages) {
+  MPROBE_COLLECT(osal_io_kick, osal_io_stamp(env));
+  int injected = MDBX_SUCCESS;
+  MPROBE_FAULT(osal_io_kick_err, injected);
+  if (unlikely(injected != MDBX_SUCCESS))
+    return injected;
+  if (env->flags & MDBX_WRITEMAP) {
+    if (MDBX_ENABLE_PGOP_STAT)
+      env->lck->pgops.msync.weak += 1;
+    MPROBE_COLLECT(osal_msync_ms_async, OSAL_IO_GRADE_DATA);
+    if (unlikely(msync(env->dxb_mmap.base, pgno_ceil2sp_bytes(env, length_pages), MS_ASYNC)))
+      return errno;
+    return MDBX_SUCCESS;
+  }
+  /* nothing to do, the callers are WRITEMAP-gated */
+  return MDBX_SUCCESS;
+}
+
+/* The WRITEMAP leg's mapping flush: MS_SYNC, plus the file's size metadata
+ * writeback when the range covers data beyond the meta region and the
+ * pending extent grew (master's SIZE-bit shape of the mapped step 1); the
+ * meta-region flush never carries it. */
+static int io_msync_range(MDBX_env *env, size_t bytes) {
+  MPROBE_COLLECT(osal_io_msync_range, osal_io_stamp(env));
+  int injected = MDBX_SUCCESS;
+  MPROBE_FAULT(osal_io_msync_range_err, injected);
+  if (unlikely(injected != MDBX_SUCCESS))
+    return injected;
+  const unsigned grade = (bytes > pgno_ceil2sp_bytes(env, NUM_METAS) && env->io_pending_grew)
+                             ? (OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE)
+                             : OSAL_IO_GRADE_DATA;
+  if (MDBX_ENABLE_PGOP_STAT)
+    env->lck->pgops.msync.weak += 1;
+  return osal_msync_granularity(&env->dxb_mmap, bytes, grade);
+}
+
+/* The flavour's contribution to the dispatch table: the sync-class points
+ * above (the engine-agnostic ones are filled by osal_io_configure()
+ * itself). */
+void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env) {
   (void)env;
-  (void)caps;
-#endif /* platform */
+  io->flush_after_data = io_flush_after_data;
+  io->flush_after_meta = io_flush_after_meta;
+  io->kick = io_kick;
+  io->flush_whole = io_flush_whole;
+  io->msync_range = io_msync_range;
 }
 
 /* > dist-cutoff-begin */
