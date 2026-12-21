@@ -333,7 +333,7 @@ __cold static int compacting_walk_tree(ctx_t *ctx, tree_t *tree) {
   cursor_couple_t couple;
   memset(&couple, 0, sizeof(couple));
   couple.inner.cursor.signature = ~cur_signature_live;
-  kvx_t kvx = {.clc = {.k = {.lmin = INT_MAX}, .v = {.lmin = INT_MAX}}};
+  kvx_t kvx = {.clc = {.k = {.lmin = {INT_MAX}}, .v = {.lmin = {INT_MAX}}}};
   int rc = cursor_init4walk(&couple, ctx->txn, tree, &kvx);
   if (unlikely(rc != MDBX_SUCCESS))
     return rc;

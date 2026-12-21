@@ -128,9 +128,9 @@ typedef union {
 
 /* Word-size atomic, i.e. 32-bit on 32-bit platforms and 64-bit on 64-bit ones.
  * Derived from size_t so it naturally follows the address-space width: the
- * probe-bus counters only need to track operations bounded by the address
- * space / DB geometry, and avoiding a 64-bit RMW on 32-bit platforms keeps the
- * instrumentation cheap. */
+ * probe-bus counters and the shared clc slot length constraints only need to
+ * track values bounded by the address space / DB geometry, and avoiding a
+ * 64-bit RMW on 32-bit platforms keeps the access cheap. */
 typedef union {
   volatile size_t weak;
 #if defined(__cplusplus)
@@ -139,6 +139,19 @@ typedef union {
   volatile _Atomic size_t c11a;
 #endif /* MDBX_HAVE_C11ATOMICS */
 } mdbx_atomic_size_t;
+
+/* Pointer-width atomic, holds a pointer as uintptr_t rather than size_t: a
+ * memory model may size pointers wider than size_t, so the atomically
+ * accessed pointer fields - the search-method pointers of the shared clc
+ * slots - use this variant. */
+typedef union {
+  volatile uintptr_t weak;
+#if defined(__cplusplus)
+  std::atomic<uintptr_t> c11a;
+#elif defined(MDBX_HAVE_C11ATOMICS)
+  volatile _Atomic uintptr_t c11a;
+#endif /* MDBX_HAVE_C11ATOMICS */
+} mdbx_atomic_uintptr_t;
 
 #ifdef MDBX_HAVE_C11ATOMICS
 

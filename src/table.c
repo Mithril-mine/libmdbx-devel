@@ -32,16 +32,16 @@ int tbl_setup(const MDBX_env *env, volatile kvx_t *const kvx, const tree_t *cons
     v_lmin = v_lmax = db->dupfix_size;
   }
 
-  kvx->clc.k.lmin = keysize_min(db->flags);
-  kvx->clc.k.lmax = env_keysize_max(env, db->flags);
+  atomic_store_size(&kvx->clc.k.lmin, keysize_min(db->flags), mo_Relaxed);
+  atomic_store_size(&kvx->clc.k.lmax, env_keysize_max(env, db->flags), mo_Relaxed);
   clc_reset_methods(&kvx->clc.k);
   clc_reset_methods(&kvx->clc.v);
   if (unlikely(!kvx->clc.k.cmp)) {
     kvx->clc.v.cmp = builtin_datacmp(db->flags);
     kvx->clc.k.cmp = builtin_keycmp(db->flags);
   }
-  kvx->clc.v.lmin = v_lmin;
-  kvx->clc.v.lmax = v_lmax;
+  atomic_store_size(&kvx->clc.v.lmin, v_lmin, mo_Relaxed);
+  atomic_store_size(&kvx->clc.v.lmax, v_lmax, mo_Relaxed);
   /* The callers fall into three classes. The seq paths rebind a slot and
    * publish the stores above by the release-store of env->dbi_seqs[]
    * (mo_AcquireRelease) - latch_maindb_locked() in src/txn.c, dbi_rebind()
@@ -61,8 +61,8 @@ int tbl_setup(const MDBX_env *env, volatile kvx_t *const kvx, const tree_t *cons
    * remaining callers (the compacting and the walk passes) fill a
    * stack-local kvx, nothing to publish. */
 
-  eASSERT0(env, kvx->clc.k.lmax >= kvx->clc.k.lmin);
-  eASSERT0(env, kvx->clc.v.lmax >= kvx->clc.v.lmin);
+  eASSERT0(env, atomic_load_size(&kvx->clc.k.lmax, mo_Relaxed) >= atomic_load_size(&kvx->clc.k.lmin, mo_Relaxed));
+  eASSERT0(env, atomic_load_size(&kvx->clc.v.lmax, mo_Relaxed) >= atomic_load_size(&kvx->clc.v.lmin, mo_Relaxed));
   return MDBX_SUCCESS;
 }
 

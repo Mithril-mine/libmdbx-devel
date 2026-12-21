@@ -428,16 +428,19 @@ int cursor_dupsort_setup(MDBX_cursor *mc, const node_t *node, const page_t *mp) 
       ERROR("mismatched nested-db flags %u", mc->tree->flags);
       goto bailout;
     }
+    const size_t v_lmin = atomic_load_size(&mc->clc->v.lmin, mo_Relaxed);
+    const size_t v_lmax = atomic_load_size(&mc->clc->v.lmax, mo_Relaxed);
     if (!MDBX_DISABLE_VALIDATION &&
-        unlikely(mx->nested_tree.dupfix_size < mc->clc->v.lmin || mx->nested_tree.dupfix_size > mc->clc->v.lmax)) {
+        unlikely(mx->nested_tree.dupfix_size < v_lmin || mx->nested_tree.dupfix_size > v_lmax)) {
       ERROR("mismatched nested-db.dupfix_size (%u) <> min/max value-length "
             "(%zu/%zu)",
-            mx->nested_tree.dupfix_size, mc->clc->v.lmin, mc->clc->v.lmax);
+            mx->nested_tree.dupfix_size, v_lmin, v_lmax);
       goto bailout;
     }
     mc->tree->dupfix_size = mx->nested_tree.dupfix_size;
-    mc->clc->v.lmin = mc->clc->v.lmax = mx->nested_tree.dupfix_size;
-    cASSERT0(mc, mc->clc->v.lmax >= mc->clc->v.lmin);
+    atomic_store_size(&mc->clc->v.lmin, mx->nested_tree.dupfix_size, mo_Relaxed);
+    atomic_store_size(&mc->clc->v.lmax, mx->nested_tree.dupfix_size, mo_Relaxed);
+    cASSERT0(mc, atomic_load_size(&mc->clc->v.lmax, mo_Relaxed) >= atomic_load_size(&mc->clc->v.lmin, mo_Relaxed));
   }
 
   DEBUG("Sub-db dbi %zu root page %" PRIaPGNO, cursor_dbi(&mx->cursor), mx->nested_tree.root);

@@ -300,7 +300,8 @@ got_node:
   } else if (likely(data)) {
     if (op <= MDBX_GET_BOTH_RANGE) {
       /* @anchor: cursor-seek-dupsort-badvalsize */
-      if (unlikely(data->iov_len < mc->clc->v.lmin || data->iov_len > mc->clc->v.lmax)) {
+      if (unlikely(data->iov_len < atomic_load_size(&mc->clc->v.lmin, mo_Relaxed) ||
+                   data->iov_len > atomic_load_size(&mc->clc->v.lmax, mo_Relaxed))) {
         ret.err = MDBX_BAD_VALSIZE;
         return ret;
       }
