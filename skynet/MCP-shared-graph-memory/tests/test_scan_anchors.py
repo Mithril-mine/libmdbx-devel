@@ -1200,12 +1200,13 @@ def test_md_quoted_line_inside_top_level_fence_is_content(tmp_path):
 
 def test_md_fence_opens_on_a_list_item_line(tmp_path):
     """Ограда открывается и на строке элемента списка ("- ```"): тег внутри
-    блока не якорь, тег после блока собирается."""
+    блока не якорь, закрывающая на отступе содержимого элемента кончает
+    блок, тег после блока собирается."""
     fence = "`" * 3
     _write(tmp_path, "a.md",
            "- " + fence + "text",
            "  <!-- " + _MARK + " md-in-list -->",
-           fence,
+           "  " + fence,
            "<!-- " + _MARK + " md-after-list -->",
            "place")
     anchors, errors = sa.scan_documents([str(tmp_path)], str(tmp_path))
@@ -1264,12 +1265,13 @@ def test_md_indented_quote_line_is_code(tmp_path):
 
 def test_md_fence_opens_on_an_ordered_item_line(tmp_path):
     """Ограда открывается и за маркером упорядоченного элемента списка
-    ("1. ```"): тег внутри блока не якорь, тег после блока собирается."""
+    ("1. ```"): тег внутри блока не якорь, закрывающая на отступе
+    содержимого элемента кончает блок, тег после блока собирается."""
     fence = "`" * 3
     _write(tmp_path, "a.md",
            "1. " + fence + "text",
            "   <!-- " + _MARK + " md-in-ordered -->",
-           fence,
+           "   " + fence,
            "<!-- " + _MARK + " md-after-ordered -->",
            "place")
     anchors, errors = sa.scan_documents([str(tmp_path)], str(tmp_path))
@@ -1335,6 +1337,202 @@ def test_md_tag_form_on_the_dedent_line(tmp_path):
            "place")
     anchors, errors = sa.scan_documents([str(tmp_path)], str(tmp_path))
     assert _slugs(anchors) == ["md-on-dedent"] and errors == []
+
+
+def test_md_item_fence_inside_quote_is_code(tmp_path):
+    """Ограда за маркером элемента внутри цитаты ("> - ```") принадлежит
+    элементу: строка содержимого элемента с отступом за маркером цитаты —
+    тело блока, тег-форма в ней не тег и не E_FORM; конец цитаты кончает
+    блок, тег после него собирается."""
+    fence = "`" * 3
+    _write(tmp_path, "a.md",
+           "> - " + fence + "text",
+           ">   <!-- " + _MARK + " md-in-quoted-item -->",
+           "text",
+           "<!-- " + _MARK + " md-after-quote-item -->",
+           "place")
+    anchors, errors = sa.scan_documents([str(tmp_path)], str(tmp_path))
+    assert _slugs(anchors) == ["md-after-quote-item"] and errors == []
+
+
+def test_md_quote_behind_item_marker_is_code(tmp_path):
+    """Цитата за маркером элемента ("- > ```") — контейнер ограды: тег-форма
+    на цитируемой строке — тело блока, не тег и не E_FORM; строка вне
+    цитаты кончает блок, тег после него собирается."""
+    fence = "`" * 3
+    _write(tmp_path, "a.md",
+           "- > " + fence + "text",
+           "  > код",
+           "  > <!-- " + _MARK + " md-in-item-quote -->",
+           "text",
+           "<!-- " + _MARK + " md-after-item-quote -->",
+           "place")
+    anchors, errors = sa.scan_documents([str(tmp_path)], str(tmp_path))
+    assert _slugs(anchors) == ["md-after-item-quote"] and errors == []
+
+
+def test_md_content_indent_fence_ends_with_item(tmp_path):
+    """Ограда на отступе содержимого элемента, без маркера на своей строке,
+    кончается там, где кончается элемент: тег за элементом — настоящий
+    якорь; пустая строка и ленивая строка-продолжение абзаца перед
+    открывающей элемент не кончают."""
+    fence = "`" * 3
+    _write(tmp_path, "a.md",
+           "- item text",
+           "  " + fence + "text",
+           "  код внутри блока",
+           "после элемента",
+           "<!-- " + _MARK + " md-after-indent-fence -->",
+           "place")
+    anchors, errors = sa.scan_documents([str(tmp_path)], str(tmp_path))
+    assert _slugs(anchors) == ["md-after-indent-fence"] and errors == []
+    _write(tmp_path, "b.md",
+           "- item text",
+           "",
+           "  " + fence + "text",
+           "  код внутри блока",
+           "после элемента",
+           "<!-- " + _MARK + " md-after-blank -->",
+           "place")
+    anchors, errors = sa.scan_documents([str(tmp_path / "b.md")], str(tmp_path))
+    assert _slugs(anchors) == ["md-after-blank"] and errors == []
+    _write(tmp_path, "c.md",
+           "- item text",
+           "ленивая строка абзаца",
+           "  " + fence + "text",
+           "  код внутри блока",
+           "после элемента",
+           "<!-- " + _MARK + " md-after-lazy -->",
+           "place")
+    anchors, errors = sa.scan_documents([str(tmp_path / "c.md")], str(tmp_path))
+    assert _slugs(anchors) == ["md-after-lazy"] and errors == []
+
+
+def test_md_item_fence_dedent_quote_form_is_flagged(tmp_path):
+    """Строка-цитата за концом элемента с оградой судится заново: тег-форма
+    на ней — E_FORM (ограда кончилась вместе с элементом и не глотает
+    её)."""
+    fence = "`" * 3
+    _write(tmp_path, "a.md",
+           "- item text",
+           "  " + fence + "text",
+           "  код внутри блока",
+           "после элемента",
+           "> <!-- " + _MARK + " md-quote-behind-item -->",
+           "place")
+    anchors, errors = sa.scan_documents([str(tmp_path)], str(tmp_path))
+    assert anchors == [] and \
+        [(e["line"], e["code"]) for e in errors] == [(5, "E_FORM")]
+
+
+def test_md_item_fence_quote_form_ends_fence(tmp_path):
+    """Строка-цитата, начинающаяся раньше содержимого элемента с оградой
+    ("- ```", затем "> ..."), кончает элемент и ограду: тег-форма на ней —
+    E_FORM, как на той же строке без ограды."""
+    fence = "`" * 3
+    _write(tmp_path, "a.md",
+           "- " + fence + "text",
+           "> <!-- " + _MARK + " md-quote-form -->")
+    anchors, errors = sa.scan_documents([str(tmp_path)], str(tmp_path))
+    assert anchors == [] and \
+        [(e["line"], e["code"]) for e in errors] == [(2, "E_FORM")]
+
+
+def test_md_item_fence_dedent_opens_own_fence(tmp_path):
+    """Строка, кончающая ограду элемента своим отступом, судится заново и
+    открывает ограду сама: тег за ней — тело нового блока, не якорь и не
+    ошибка — ни без строки после тега, ни с ней, ни в цитате."""
+    fence = "`" * 3
+    _write(tmp_path, "a.md",
+           "- " + fence + "text",
+           fence,
+           "<!-- " + _MARK + " md-in-new-fence -->")
+    anchors, errors = sa.scan_documents([str(tmp_path)], str(tmp_path))
+    assert anchors == [] and errors == []
+    _write(tmp_path, "b.md",
+           "- " + fence + "text",
+           fence,
+           "<!-- " + _MARK + " md-in-new-fence -->",
+           "place")
+    anchors, errors = sa.scan_documents([str(tmp_path / "b.md")], str(tmp_path))
+    assert anchors == [] and errors == []
+    _write(tmp_path, "c.md",
+           "- " + fence + "text",
+           fence,
+           "> <!-- " + _MARK + " md-in-new-fence -->",
+           "place")
+    anchors, errors = sa.scan_documents([str(tmp_path / "c.md")], str(tmp_path))
+    assert anchors == [] and errors == []
+
+
+def test_md_tag_indented_inside_item(tmp_path):
+    """Тег с отступом в четыре колонки внутри элемента списка — якорь:
+    относительно содержимого элемента это две колонки, не код (CommonMark
+    считает отступ элемента); то же во вложенном элементе и за маркером
+    из двух цифр, где четыре колонки — содержимое элемента."""
+    _write(tmp_path, "a.md",
+           "- item",
+           "",
+           "    <!-- " + _MARK + " md-in-item -->",
+           "    place")
+    anchors, errors = sa.scan_documents([str(tmp_path)], str(tmp_path))
+    assert _slugs(anchors) == ["md-in-item"] and errors == []
+    _write(tmp_path, "b.md",
+           "- parent",
+           "  - child",
+           "",
+           "    <!-- " + _MARK + " md-in-nested -->",
+           "    place")
+    anchors, errors = sa.scan_documents([str(tmp_path / "b.md")], str(tmp_path))
+    assert _slugs(anchors) == ["md-in-nested"] and errors == []
+    _write(tmp_path, "c.md",
+           "10. item",
+           "",
+           "    <!-- " + _MARK + " md-in-ordered-item -->",
+           "    place")
+    anchors, errors = sa.scan_documents([str(tmp_path / "c.md")], str(tmp_path))
+    assert _slugs(anchors) == ["md-in-ordered-item"] and errors == []
+
+
+def test_md_item_fence_quote_indent_liveness(tmp_path):
+    """Живость ограды за элементом внутри цитаты считается от opener'а:
+    строка-цитата с отступом перед маркером ("  > x") начинается раньше
+    содержимого элемента — ограда кончена, тег-форма за ней — E_FORM."""
+    fence = "`" * 3
+    _write(tmp_path, "a.md",
+           "> - " + fence + "text",
+           "  > x",
+           ">   <!-- " + _MARK + " md-quote-indent-live -->")
+    anchors, errors = sa.scan_documents([str(tmp_path)], str(tmp_path))
+    assert anchors == [] and \
+        [(e["line"], e["code"]) for e in errors] == [(3, "E_FORM")]
+
+
+def test_md_blank_lines_keep_the_item(tmp_path):
+    """Пустая строка не кончает элемент списка никогда (CommonMark): после
+    двух пустых строк ограда на отступе содержимого открывается внутри
+    элемента и кончается вместе с ним, тег за элементом — якорь; тег на
+    отступе содержимого после пустых строк тоже собирается."""
+    fence = "`" * 3
+    _write(tmp_path, "a.md",
+           "- item text",
+           "",
+           "",
+           "  " + fence + "text",
+           "  код внутри блока",
+           "после элемента",
+           "<!-- " + _MARK + " md-after-blanks -->",
+           "place")
+    anchors, errors = sa.scan_documents([str(tmp_path)], str(tmp_path))
+    assert _slugs(anchors) == ["md-after-blanks"] and errors == []
+    _write(tmp_path, "b.md",
+           "- item",
+           "",
+           "",
+           "    <!-- " + _MARK + " md-in-item-after-blanks -->",
+           "    place")
+    anchors, errors = sa.scan_documents([str(tmp_path / "b.md")], str(tmp_path))
+    assert _slugs(anchors) == ["md-in-item-after-blanks"] and errors == []
 
 
 def test_section_ref_fenced_form_is_flagged(tmp_path, capsys):
