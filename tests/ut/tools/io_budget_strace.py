@@ -18,8 +18,10 @@ page-contiguity property, not a mode property.
 
 Usage:
   io_budget_strace.py <gtest-binary>
-    runs the whole io_budget.* suite (every scenario is counted) under
-    strace; prints the expected/actual table; exit 0 on match, non-zero on
+    runs the platform's io_budget legs (the negative gtest filter excludes
+    the legs whose budget rows another platform's tier owns - the Windows
+    leg on POSIX hosts) under strace; prints the expected/actual table;
+    exit 0 on match, non-zero on
     a mismatch, and 0 with a SKIP line when the environment cannot carry
     the counting (no strace-grade kernel, an in-core/tmpfs working
     directory, a filesystem without fallocate, a LeakSanitizer build).
@@ -121,6 +123,16 @@ TRACE_CANDIDATES = ("fdatasync", "fsync", "msync", "sync_file_range",
                     "fallocate", "ftruncate", "ftruncate64")
 WRITE_CLASSES = ("pwrite64", "pwrite", "pwritev", "pwritev2")
 FTRUNCATE_CLASSES = ("ftruncate", "ftruncate64")
+
+# The legs the Linux strace tier runs: the writemap + file_io legs. The
+# Windows leg's rows are the win cells' tier (the classifier grades + pgop
+# channels are unavailable under strace), and the strace tier itself is
+# Linux-scoped (the doc's counting-tools section) - non-Linux hosts skip.
+LEG_EXCLUSIONS = ("io_budget.windows_leg",)
+
+
+def leg_exclusions():
+    return LEG_EXCLUSIONS if sys.platform == "linux" else ()
 
 
 def probe_trace_set():
@@ -264,6 +276,9 @@ def main():
         self_test()
         if len(sys.argv) == 2:
             sys.exit(0)
+    if sys.platform != "linux":
+        skip("the strace tier is Linux-scoped (the budget tables it answers "
+             "are the Linux/Android columns); this host is %s" % sys.platform)
     # the parser preflight of every run: a parsing bug must fail loudly
     # here, not masquerade as a totals mismatch three steps later
     self_test(loud=False)
@@ -325,10 +340,14 @@ def main():
              "run the io-budget ctest entry without the strace wrapper "
              "there")
     strace_output = "%s.strace-summary" % binary
+    gtest_filter = "io_budget.*"
+    excluded = leg_exclusions()
+    if excluded:
+        gtest_filter += ":-" + ":".join(sorted(excluded))
     command = ["strace", "-c", "-f",
                "-e", "trace=%s" % ",".join(trace_set),
                "-o", strace_output,
-               binary, "--gtest_filter=io_budget.*"]
+               binary, "--gtest_filter=%s" % gtest_filter]
     try:
         run = subprocess.run(command, env=child_env, capture_output=True, text=True)
         # a non-zero rc is a FAILURE, never a skip - evaluate it (and the
@@ -342,23 +361,20 @@ def main():
             fail("the probe channel came back skipped though the bus is "
                  "built in and activated (MDBX_PROBES=1): the probe-class "
                  "rows ran unverified under strace")
-        if "[  SKIPPED ]" in run.stdout:
-            # a leg skipped at runtime (e.g. the writemap leg on an
-            # MDBX_AVOID_MSYNC=1 build): the process totals would be compared
-            # against the full-suite table - overkill to rescale, so skip the
-            # driver honestly with the configuration named. The per-test
-            # lines carry "suite.test"; the summary line's next field is a
-            # bare count and is filtered out by the dot requirement
-            skipped_legs = sorted(set(name for name in re.findall(r"\[  SKIPPED \] (\S+)", run.stdout)
-                                      if "." in name))
-            skip("the traced unit skipped legs on this configuration (%s): "
-                 "the totals table answers the full suite" % ", ".join(skipped_legs))
+        skipped_legs = set(name for name in re.findall(r"\[  SKIPPED \] (\S+)", run.stdout)
+                           if "." in name)
+        unexpected = skipped_legs - set(excluded)
+        if unexpected:
+            # a leg outside the platform exclusions skipped at runtime (e.g.
+            # the writemap leg on an MDBX_AVOID_MSYNC=1 build): the process
+            # totals would be compared against the table that budgets that
+            # leg - rescaling is overkill, so skip the driver honestly with
+            # the legs named
+            skip("the traced unit skipped legs outside this platform's "
+                 "exclusions (%s): the totals table answers the legs that "
+                 "ran" % ", ".join(sorted(unexpected)))
         with open(strace_output, "r") as handle:
             summary = parse_strace_summary(handle.read(), set(TRACE_CANDIDATES))
-        if expects_probes and "(probes-skip)" in run.stdout:
-            fail("the probe channel came back skipped though the bus is "
-                 "built in and activated (MDBX_PROBES=1): the probe-class "
-                 "rows ran unverified under strace")
     finally:
         # best-effort cleanup of the driver's own temp summary file on EVERY
         # path (skip()/fail() included - they exit through SystemExit, the

@@ -961,9 +961,12 @@ whose `fdatasync` case is compiled out on darwin
 the default `fsync` leg. The darwin open carries the same write-through
 `dsync_fd` (`O_DSYNC` is defined there — the `MDBX_OPEN_DXB_DSYNC` case of
 `osal_openfile()`), so a DURABLE small commit pays 0 sync-class calls (a
-batch above the writethrough threshold pays the step-1 request; workload
-R's 50 small commits pay 2 × `F_FULLFSYNC` in total — the step-1 `IODQ`
-replaces the switch), a growing DURABLE commit pays 1 × `F_FULLFSYNC`
+batch above the writethrough threshold pays the step-1 request; on the
+16 KiB-page darwin-arm64 CI cells no small commit exceeds the threshold
+and workload R's 50 small commits pay 0 — on 4 KiB pages the
+split-driven batches outgrow it and pay 2 × `F_FULLFSYNC` in total, the
+step-1 `IODQ` replacing the switch), a growing DURABLE commit pays
+1 × `F_FULLFSYNC`
 (step 1; step 2 is skipped, the meta goes through the `dsync_fd`), a
 forced sync 0 (`env_sync()` bails out). NOMETASYNC carries no `IODQ`; its
 sync class on darwin is `fsync`, not `fdatasync`. Its first small commit is
@@ -1169,12 +1172,15 @@ Noise control — the sources of extra traffic and how to bracket them:
 ### Test recipe
 
 Per scenario (mode × transport × platform leg), one capture window over a
-fresh environment. The Linux fd/WRITEMAP columns of the budget tables are
-pinned by `tests/ut/durability/io-budget.c++` (the in-process probe-bus and
-pgop channels) and by the strace totals driver
-`tests/ut/tools/io_budget_strace.py`; their rows that deviate from this
-section's tables on the current master tree are catalogued in the unit's
-header.
+fresh environment. The master-tree default-build columns of the
+per-platform tables — the Linux/Android, Apple and Windows columns (the
+flushmode columns and the Windows EXCLUSIVE-fastpath column are outside
+these pins) — are pinned by `tests/ut/durability/io-budget.c++` (the
+in-process probe-bus and pgop channels, per-platform strict tables) and
+by the Linux-scoped strace totals driver
+`tests/ut/tools/io_budget_strace.py`; the per-platform coverage is
+catalogued in the unit's header, and the engine-pinning deviations in
+the unit's header and the platform tables' comment blocks.
 
 1. **prepare**: create the env with fixed geometry; optionally disable the
    drive's volatile write cache (`hdparm -W0` / the NVMe Feature 06h) for
