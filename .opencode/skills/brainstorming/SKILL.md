@@ -75,5 +75,6 @@ A concise design document + agreement on scope. **No implementation code yet.**
   `docs/`, `ChangeLog*.md`, upstream <https://libmdbx.dqdkfa.ru>.
 - Design docs must respect the **dist-cutoff / amalgamation** rules if they touch build files
   (see [`build.md`](../../../docs/engineering/build.md) §7) and the LLVM code style.
-- New public API surface requires updating `mdbx.h`/`mdbx.h++` docs and usually a
-  `tests/ut/issues/issue_ghNNNN.c++` regression.
+- New public API surface requires updating `mdbx.h`/`mdbx.h++` docs and usually an
+  issue regression in `tests/ut/issues/<unit-slug>-ghNNNN.c++` — the source file
+  carries its unit's ctest name (`tests/AGENTS.md`, "Naming and structure").
