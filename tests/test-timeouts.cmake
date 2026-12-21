@@ -166,6 +166,11 @@ set(MDBX_TEST_TIMEOUTS
   "json-int-zero-gh0087=30"
   "key-comparators=30"
   "key-from=30"
+  # kick-laggards-retired-revalidate-gh1049: the four kick rounds land in
+  # milliseconds (measured x86-64 Linux: Debug 0.02s, ASan 0.07s per single run,
+  # 10 Debug runs green); the value is the manifest floor, the unit's own budget
+  # (kBudgetSeconds=20 native, scaled) bounds a degraded run
+  "kick-laggards-retired-revalidate-gh1049=30"
   "killed-writer-recovery-gh0328=30"
   "lck-contention=30"
   "lck-less=60"

@@ -457,7 +457,15 @@ __cold bool mvcc_kick_laggards(MDBX_txn *txn, const txnid_t straggler,
      * value is forged/corrupt and must never reach the (potentially
      * kill-capable) HSR callback, where POSIX kill() with pid<0 would target
      * a whole process group. */
-    if (safe64_read(&stucked->txnid) != straggler || safe64_read(&stucked->tid) != stucked_tid || (intptr_t)pid <= 0)
+    /* Revalidate the sampled (retired, txnid) pair before the callback in the
+     * `mvcc_snapshot_oldest_rw()` shape: the acquire retired re-read first,
+     * then the acquire txnid re-read, so a torn/interleaved or stale pair is
+     * rejected here (the loop re-selects) instead of leaking an unvalidated
+     * retained-pages estimate into the callback's `space`; the lemma
+     * `@anchor:reader-slot-double-read-validation-fence`
+     * (docs/engineering/libmdbx-invariants.md) states the rule. */
+    if (atomic_load64(&stucked->snapshot_pages_retired, mo_AcquireRelease) != stucked_retired ||
+        safe64_read(&stucked->txnid) != straggler || safe64_read(&stucked->tid) != stucked_tid || (intptr_t)pid <= 0)
       continue;
 
     if (optional_obstacle) {
