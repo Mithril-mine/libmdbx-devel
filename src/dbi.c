@@ -851,9 +851,15 @@ static int dbi_open_locked(MDBX_txn *txn, cursor_couple_t *maindb_cx, unsigned u
     if (env->kvs[MAIN_DBI].clc.k.cmp(&name, &env->kvs[scan].name) == 0) {
       slot = scan;
       /* The drop's shape is saved before dbi_check(): its lazy import rewrites the state
-       * (DBI_OLDEN without the family bits) when the slot's sequence has drifted. */
-      family_bits = txn->dbi_state[slot] & (DBI_CREAT | DBI_FRESH | DBI_DIRTY);
-      slain_origin = (txn->dbi_state[slot] & DBI_SLAIN) != 0;
+       * (DBI_OLDEN without the family bits) when the slot's sequence has drifted. The guard
+       * access yields 0 for a slot this transaction has not imported yet - the correct shape,
+       * since a commit-time drop closes the slot (the scan cannot match it) and a family-local
+       * drop defines the state itself (the dbi-state-shape-of-unimported-slot lemma of
+       * docs/engineering/libmdbx-invariants.md). A direct read would depend on the recycled
+       * transaction's memory, which the setup declares by VALGRIND_MAKE_MEM_UNDEFINED(). */
+      const uint8_t drop_shape = dbi_state(txn, slot);
+      family_bits = drop_shape & (DBI_CREAT | DBI_FRESH | DBI_DIRTY);
+      slain_origin = (drop_shape & DBI_SLAIN) != 0;
       rc = dbi_check(txn, slot);
       if (unlikely(rc != MDBX_SUCCESS)) {
         if (rc != MDBX_BAD_DBI)
@@ -956,7 +962,9 @@ static int dbi_open_locked(MDBX_txn *txn, cursor_couple_t *maindb_cx, unsigned u
         /* The reset above and/or the lazy import stripped the drop's mark on the way to the bind
          * (the arrivals before the reset still carry it - the rewrite below is the same shape):
          * restore what mdbx_drop() left, so the commit closes the slot of the dropped table and
-         * the abort closes the slot of a table created in this family. This single point covers
+         * the abort closes the slot of a table created in this family. Only a family-local drop
+         * can be the origin (a commit-time one closes the slot, the scan cannot match it), so the
+         * guard-read shape above never re-marks a foreign live slot. This single point covers
          * every error exit of the leg after the reset - the import's refusal, dbi_bind()'s
          * comparator-tail MDBX_EINVAL and its re-create leg's refusals, and the fetch's
          * snapshot-refusal codes - dbi_bind_fail_slain() is the same restoration for the direct
