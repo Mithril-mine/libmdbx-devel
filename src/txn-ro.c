@@ -7,8 +7,6 @@ static inline mdbx_pid_t ro_slot_pid(const reader_slot_t *slot) { return slot->p
 
 static inline uint64_t ro_slot_tid(const reader_slot_t *slot) { return slot->tid.weak; }
 
-static inline txnid_t ro_slot_txnid(const reader_slot_t *slot) { return slot->txnid.weak; }
-
 MDBX_MAYBE_UNUSED static inline bool is_ro_txn(MDBX_txn *txn) {
   return (txn->flags & (txn_ro_flat | MDBX_TXN_DIRTY | MDBX_TXN_SPILLS | MDBX_TXN_HAS_CHILD)) == txn_ro_flat &&
          !txn->parent;
@@ -51,7 +49,7 @@ static int ro_slot_alloc(MDBX_txn *txn) {
     if (likely(slot)) {
       const mdbx_pid_t snap_slot_pid = ro_slot_pid(slot);
       tASSERT1(txn, env->registered_livepid == osal_getpid());
-      if (likely(snap_slot_pid == env->registered_livepid && ro_slot_txnid(slot) >= SAFE64_INVALID_THRESHOLD)) {
+      if (likely(snap_slot_pid == env->registered_livepid && !safe64_is_valid_ptr(&slot->txnid))) {
         tASSERT1(txn, ro_slot_tid(slot) == ((env->flags & MDBX_NOSTICKYTHREADS) ? 0 : osal_thread_self()));
         txn->ro.slot = slot;
         return MDBX_SUCCESS;
@@ -79,14 +77,16 @@ static void ro_slot_release(MDBX_txn *txn) {
   reader_slot_t *slot = txn->ro.slot;
   MDBX_env *const env = txn->env;
   eASSERT0(env, ro_slot_pid(slot) == osal_getpid());
-  eASSERT0(env, slot->txnid.weak >= SAFE64_INVALID_THRESHOLD);
+  eASSERT0(env, !safe64_is_valid_ptr(&slot->txnid));
   /* the cached pid is enough unless a child process inherits the reader table after fork();
    * in a child env->pid is zero (see rthc_afterfork), which must not match a free slot */
   const mdbx_pid_t own_pid = MDBX_ENV_CHECKPID ? osal_getpid() : env->pid;
   if (likely(own_pid != 0) && ro_slot_pid(slot) == own_pid) {
     safe64_reset(&slot->txnid, false);
     if ((env->flags & ENV_TXKEY) == 0)
-      atomic_store32(&slot->pid, 0, mo_Relaxed);
+      /* release-leg: the pid=0 must not become visible before the marker above, otherwise
+       * the slot is taken for free and reused before the txnid reset completes */
+      atomic_store32(&slot->pid, 0, mo_AcquireRelease);
   }
   txn->ro.slot = nullptr;
 }
@@ -186,8 +186,8 @@ static int ro_seize(MDBX_txn *txn) {
       safe64_write(&slot->txnid, head.txnid);
       eASSERT1(env, ro_slot_pid(slot) == osal_getpid());
       eASSERT1(env, ro_slot_tid(slot) == ((env->flags & MDBX_NOSTICKYTHREADS) ? 0 : osal_thread_self()));
-      eASSERT0(env, ro_slot_txnid(slot) == head.txnid || (ro_slot_txnid(slot) >= SAFE64_INVALID_THRESHOLD &&
-                                                          head.txnid < env->lck->cached_oldest_txnid.weak));
+      eASSERT0(env, atomic_load64(&slot->txnid, mo_Relaxed) == head.txnid ||
+                        (!safe64_is_valid_ptr(&slot->txnid) && head.txnid < env->lck->cached_oldest_txnid.weak));
       atomic_store32(&env->lck->rdt_refresh_flag, true, mo_AcquireRelease);
     } else {
       /* exclusive mode without lck */
@@ -265,6 +265,7 @@ int txn_ro_start(MDBX_txn *txn, bool prepare_only) {
     reader_slot_t *slot = txn->ro.slot;
     if (likely(slot)) {
       eASSERT0(env, slot->snapshot_pages_used.weak == 0);
+      /* only the owner writes a valid txnid, the marker repels a kick - no concurrent txnid writer is reachable */
       eASSERT0(env, slot->txnid.weak >= SAFE64_INVALID_THRESHOLD);
       atomic_store32(&slot->snapshot_pages_used, 0, mo_Relaxed);
     }
