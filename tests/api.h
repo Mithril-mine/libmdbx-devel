@@ -1432,6 +1432,7 @@ typedef struct MDBX_tst_io_caps {
   uint8_t distrust;
   uint8_t media_rotational;
   uint8_t probed;
+  uint8_t granular_flush;
 } MDBX_tst_io_caps_t;
 
 /** \brief Runs the live flush-policy resolution over the given position and

@@ -49,9 +49,10 @@ utterly-nosync}):
       WRITEMAP nometasync 1 (one commit takes skip_lastmeta_sync in
       dxb_sync_locked()), WRITEMAP safe/utterly 0 (the engine forces
       MDBX_NOMETASYNC in combine_durability_flags(), src/cogs.c);
-      explicit-write durable ~0 (the POSIX dsync_fd write-through routing,
-      the dsync-handle setup of env_open(), src/env.c; two outlier commits
-      pay fdatasync), explicit-write nometasync 1 x fdatasync per commit
+      explicit-write durable ~0 (the POSIX write-through routing of the
+      small batches: the dsync descriptor on the dsync platforms, the
+      RWF_DSYNC flag of the data-path write on the pwritev2() ones; two
+      outlier commits pay fdatasync), explicit-write nometasync 1 x fdatasync per commit
       minus the free first commit; the UTTERLY wipe-steady adds one sync
       (the gc-wipe-steady branch of gc_alloc_ex(), src/gc-get.c);
   growing commit: one fallocate+ftruncate pair (one growth step covers the
@@ -87,7 +88,7 @@ SYNC_CLASSES = ("fdatasync", "fsync", "msync", "sync_file_range")
 EXACT_TOTALS = {
     # per workload run (x2 repeats in the totals): the WRITEMAP leg pays 0
     # (its syncs are msyncs); the explicit-write leg pays durable 2 (the
-    # dsync_fd write-through outliers), nometasync 49 + 2 forced, safe
+    # write-through outliers), nometasync 49 + 2 forced, safe
     # 0 growing + 1 forced, utterly 1 wipe + 2 forced = 58 per run.
     "fdatasync": 116,
     # per workload run: the lck init's size-leg fsync (1 per scenario = 8),

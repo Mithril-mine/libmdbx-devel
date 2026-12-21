@@ -37,19 +37,23 @@
  * to that same leg: which file systems (ReFS and others non-NTFS) reject
  * which Flags values with which NTSTATUS is undocumented, so the full
  * flush's outcome is returned through the existing conversion, nothing
- * swallowed.
- *
- * TODO: the per-call retry of a rejected Flags value wastes one syscall on
- * the volumes/filesystems that reject it (ReFS, non-NTFS) for every
- * granular request. The move to the internal APIs with indirect calls
- * through dispatch tables will latch the per-volume capability - see
- * https://github.com/Mithril-mine/libmdbx-devel/issues/1004
+ * swallowed. The refusal latches the volume's capability into
+ * `caps->granular_flush` (the dispatch tables latch the per-volume
+ * capability, issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1004): the first
+ * rejected granular call flips the latch off and no granular request is
+ * attempted for the volume again - neither the undocumented per-filesystem
+ * refusals are retried per call, nor the absence of NtFlushBuffersFileEx()
+ * is re-tested (the flavour's setup presets the latch for that case). A
+ * null `caps` (the foreign-fd callers: the copy's flushes) consults and
+ * latches nothing.
  */
 /* @anchor: windows-msync-fsync-granularity */
-int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade) {
+int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade, osal_io_caps_t *caps) {
   if (!grade)
     return MDBX_SUCCESS;
-  if (likely(imports.NtFlushBuffersFileEx && grade < (OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE | OSAL_IO_GRADE_IODQ))) {
+  if (likely(imports.NtFlushBuffersFileEx && grade < (OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE | OSAL_IO_GRADE_IODQ) &&
+             (!caps || caps->granular_flush))) {
     ULONG flush_flags = 0;
     if (grade & OSAL_IO_GRADE_IODQ) {
       flush_flags = FLUSH_FLAGS_FILE_DATA_SYNC_ONLY;
@@ -70,7 +74,13 @@ int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade) {
       return MDBX_SUCCESS;
     /* Anything but success falls back to the full flush: which systems reject
      * the Flags with which status is undocumented, so the outcome is the full
-     * flush's own - returned below through the existing conversion. */
+     * flush's own - returned below through the existing conversion. The first
+     * refusal latches the volume's capability (the dispatch tables latch the
+     * per-volume capability, issue
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/1004) - the next
+     * granular request on this volume goes straight to the full flush. */
+    if (caps)
+      caps->granular_flush = false;
   }
 
   /* The FlushFileBuffers() leg: the full flush for the SIZE-with-IODQ requests,
@@ -85,12 +95,12 @@ int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade) {
 /* The mapped range's flush: FlushViewOfFile, then the shape's granularity
  * (the same classifier the explicit-write path uses instead of a second
  * copy of the same logic). */
-int osal_msync_granularity(osal_mmap_t *map, size_t length, const unsigned grade) {
+int osal_msync_granularity(osal_mmap_t *map, size_t length, const unsigned grade, osal_io_caps_t *caps) {
   if (!MDBX_MMAP_NEEDS_JOLT && !grade)
     return MDBX_SUCCESS;
   if (!FlushViewOfFile(map->base, length))
     return (int)GetLastError();
-  return osal_flush_granularity(map->fd, grade);
+  return osal_flush_granularity(map->fd, grade, caps);
 }
 
 /*----------------------------------------------------------------------------*/
@@ -114,13 +124,14 @@ static int io_flush_after_data(MDBX_env *env) {
   osal_io_dispatch_crosscheck(env, "flush_after_data", false);
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.fsync.weak += 1;
-  return osal_flush_granularity(env->dxb_mmap.fd, grade);
+  return osal_flush_granularity(env->dxb_mmap.fd, grade, &env->osal_io.caps);
 }
 
-/* The commit durability after the meta write: the meta-class shape (the
- * DATA_SYNC_ONLY granularity). The weak-tail commits never reach the
- * point - the engine's own mode gate carries the #1073 п.2 fix (the weak
- * tail's meta stays deferred, the unsynced accounting unchanged). */
+/* The commit durability after the meta write (the merged commit-tail
+ * point's internal leg): the meta-class shape (the DATA_SYNC_ONLY
+ * granularity). The weak-tail commits never reach the leg - the engine's
+ * own mode gate carries the #1073 п.2 fix (the weak tail's meta stays
+ * deferred, the unsynced accounting unchanged). */
 static int io_flush_after_meta(MDBX_env *env) {
   MPROBE_COLLECT(osal_io_flush_after_meta, osal_io_stamp(env));
   int injected = MDBX_SUCCESS;
@@ -131,7 +142,7 @@ static int io_flush_after_meta(MDBX_env *env) {
     return MDBX_SUCCESS;
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.fsync.weak += 1;
-  return osal_flush_granularity(env->dxb_mmap.fd, OSAL_IO_GRADE_FULL);
+  return osal_flush_granularity(env->dxb_mmap.fd, OSAL_IO_GRADE_FULL, &env->osal_io.caps);
 }
 
 /* The checkpoint-class whole-file durability flush (the recovery meta
@@ -147,7 +158,7 @@ static int io_flush_whole(MDBX_env *env) {
     return MDBX_SUCCESS;
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.fsync.weak += 1;
-  return osal_flush_granularity(env->dxb_mmap.fd, OSAL_IO_GRADE_FULL);
+  return osal_flush_granularity(env->dxb_mmap.fd, OSAL_IO_GRADE_FULL, &env->osal_io.caps);
 }
 
 /* The spill's and the resize's writeback begins: the mapping's dirty range
@@ -186,19 +197,126 @@ static int io_msync_range(MDBX_env *env, size_t bytes) {
                              : (OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_IODQ);
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.msync.weak += 1;
-  return osal_msync_granularity(&env->dxb_mmap, bytes, grade);
+  return osal_msync_granularity(&env->dxb_mmap, bytes, grade, &env->osal_io.caps);
+}
+
+/* The merged commit-tail point (the io-dispatch.md design record, the PR
+ * B.1 rework): the commit's three tail actions in one call - the order of
+ * the data before the meta, the meta write through the engine's callback,
+ * the post-meta durability. The ordering is this point's structural
+ * property (the invariant I1): the callback runs between the order and
+ * the durability steps. The fault sites of every internal step are
+ * preserved (the legs' own osal_io_flush_data_err / osal_io_msync_range_err
+ * / osal_io_flush_meta_err and the meta_sync_fsync_fault mutation before
+ * the undo callback), the weak-tail commits' stream carries no durability
+ * request at all (the #1073 п.2 fix's probe witness), and the periodic
+ * full (the auto-sync upgrade) is the env level's own decision inside the
+ * tail invocation (src/env-io.c). */
+static int io_commit_tail(MDBX_env *env, const osal_io_commit_tail_t *req) {
+  int rc;
+  if (req->order) {
+    /* the order step: the previously written data reaches stable storage
+     * before the meta write - the mapped transport flushes the pending
+     * extent's range (the derived grade carries the storage sync for
+     * every steady-signing commit, the #1073 п.1 fix), the explicit-write
+     * one pays the derived data grade */
+    if ((req->flags & MDBX_WRITEMAP) && !MDBX_AVOID_MSYNC)
+      rc = io_msync_range(env, req->order_bytes);
+    else
+      rc = io_flush_after_data(env);
+    if (unlikely(rc != MDBX_SUCCESS))
+      return rc;
+  }
+
+  /* the meta write: the engine's mechanics (the sign application, the
+   * WRITEMAP stores or the alias/pwrite pair, the write-failure undo) */
+  rc = req->meta_write(env, req);
+  if (unlikely(rc != MDBX_SUCCESS))
+    return rc;
+  if (req->skip_write)
+    /* the already-steady skip: the callback signed the head's own image
+     * and reset the accounting after the order step - nothing was written,
+     * so there is no durability step either (the master's order: its
+     * step-1 flush preceded the skip notice) */
+    return MDBX_SUCCESS;
+
+  /* the commit durability after the meta write, per the transport */
+  if (req->flags & MDBX_WRITEMAP) {
+    if (!env->incore) {
+      if (!MDBX_AVOID_MSYNC) {
+        /* sync meta-pages of the durable shape only: the weak-tail commits
+         * carry no durability request for the metas - their meta stays
+         * deferred and the unsynced accounting unchanged (#1073 п.2 fix;
+         * master's SYNC_NONE request reached a primitive only on the jolt
+         * platforms, where it issued msync(MS_ASYNC) per commit - the
+         * request stream and pgops.weak there differ by that no-op, the
+         * Linux stream is identical). */
+        if ((req->flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) == 0) {
+          MPROBE_COLLECT(commit_meta_sync_begin, 0);
+          rc = io_msync_range(env, pgno_ceil2sp_bytes(env, NUM_METAS));
+          if (likely(rc == MDBX_SUCCESS))
+            MPROBE_COLLECT(commit_meta_sync_done, 0);
+        } else
+          rc = MDBX_SUCCESS /* the weak-tail skip is the no-op success, not
+                               the order step's carry */
+              ;
+        if (unlikely(rc != MDBX_SUCCESS))
+          return rc;
+      } else {
+        /* the write transport carried the meta (the callback's AVOID_MSYNC
+         * leg, its commit_meta_sync_begin fired there): the durability
+         * flush follows for the durable shape over the lazy meta handle */
+        if ((req->flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) == 0 && osal_io_meta_is_lazy(env))
+          rc = io_flush_after_meta(env);
+        if (likely(rc == MDBX_SUCCESS))
+          MPROBE_COLLECT(commit_meta_sync_done, 0);
+        if (unlikely(rc != MDBX_SUCCESS))
+          return rc;
+      }
+    }
+  } else if (osal_io_meta_is_lazy(env) && !env->incore) {
+    /* the explicit-write transports: the meta of the durable shape is
+     * written through the write-through handle already (the meta handle is
+     * the lazy one exactly for the deferred-metas modes), the NOMETASYNC
+     * commit accounts its page instead, the weak-tail pays no durability
+     * request (the #1073 п.2 fix). */
+    if (req->flags & MDBX_NOMETASYNC)
+      env->lck->unsynced_pages.weak += 1;
+    else if ((req->flags & ENV_UNSYNC) == 0) {
+      MPROBE_COLLECT(commit_meta_sync_begin, 0);
+      /* the fault site mutates the returned code after the flush, so the
+       * undo sees the meta write complete - the same starting state as the
+       * write-failure case inside the callback */
+      rc = io_flush_after_meta(env);
+      MPROBE_FAULT(meta_sync_fsync_fault, rc);
+      if (likely(rc == MDBX_SUCCESS))
+        MPROBE_COLLECT(commit_meta_sync_done, 0);
+      if (rc != MDBX_SUCCESS) {
+        req->meta_undo(env, req);
+        return rc;
+      }
+    }
+  }
+  return MDBX_SUCCESS;
 }
 
 /* The flavour's contribution to the dispatch table: the sync-class points
- * above (the engine-agnostic ones are filled by osal_io_configure()
- * itself). */
+ * above plus the merged commit-tail point (the engine-agnostic ones are
+ * filled by the env-level configure, src/env-io.c). */
 void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env) {
   (void)env;
   io->flush_after_data = io_flush_after_data;
-  io->flush_after_meta = io_flush_after_meta;
+  io->commit_tail = io_commit_tail;
   io->kick = io_kick;
   io->flush_whole = io_flush_whole;
   io->msync_range = io_msync_range;
+  /* the granular flush capability's preset (issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1004): without
+   * NtFlushBuffersFileEx() there is nothing to attempt - the absence is
+   * known before the first request and is folded into the latch here; the
+   * per-filesystem refusals latch on the evidence, at the first rejected
+   * granular call */
+  io->caps.granular_flush = io->caps.granular_flush && imports.NtFlushBuffersFileEx != nullptr;
 }
 
 /*----------------------------------------------------------------------------*/

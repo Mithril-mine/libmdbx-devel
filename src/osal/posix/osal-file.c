@@ -304,6 +304,66 @@ int osal_pwritev(mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt, uint64_
 #endif
 }
 
+/* The runtime latch of the pwritev2() leg: one refusal (EOPNOTSUPP/ENOSYS -
+ * a kernel or filesystem without the flags support) flips the whole process
+ * to the fallback for good, nothing retries the flagged syscall after it.
+ * The plain write is always correct, so the latch is conservative by
+ * construction. */
+#if MDBX_HAVE_PWRITEV2
+static bool pwritev2_refused;
+#endif /* MDBX_HAVE_PWRITEV2 */
+
+MDBX_INTERNAL int osal_dxb_write(mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt, uint64_t offset,
+                                 bool writethrough) {
+#if MDBX_HAVE_PWRITEV2
+  if (unlikely(pwritev2_refused)) {
+    /* the latched fallback: the plain write, the batch's durability by its
+     * own explicit flush - the self-syncing write's contract, kept */
+    int rc = (sgvcnt == 1) ? osal_pwrite(fd, iov[0].iov_base, iov[0].iov_len, offset)
+                           : osal_pwritev(fd, iov, sgvcnt, offset);
+    if (likely(rc == MDBX_SUCCESS) && writethrough) {
+      MPROBE_COLLECT(osal_dxb_write_fallback_fdatasync, OSAL_IO_GRADE_DATA);
+      rc = osal_flush_granularity(fd, OSAL_IO_GRADE_DATA, nullptr);
+    }
+    return rc;
+  }
+
+  size_t expected = 0;
+  for (size_t i = 0; i < sgvcnt; ++i)
+    expected += iov[i].iov_len;
+  /* testing: the data-transfer volume of the data-path write leg (the
+   * io-budget contract, docs/engineering/io-durability.md) */
+  MPROBE_COLLECT(osal_pwritev2_bytes, expected);
+  int rc;
+  intptr_t written;
+  do {
+    STATIC_ASSERT_MSG(sizeof(off_t) >= sizeof(size_t), "libmdbx requires 64-bit file I/O on 64-bit systems");
+    written = pwritev2(fd, iov, sgvcnt, (off_t)offset, writethrough ? RWF_DSYNC : 0);
+    if (likely(expected == (size_t)written)) {
+      rc = MDBX_SUCCESS;
+      break;
+    }
+    rc = errno;
+  } while (rc == EINTR);
+  /* The fault site lets the tests drive the latch: the injected refusal
+   * mutates the outcome exactly as a real one would (the write itself has
+   * landed, the fallback below re-issues the same bytes idempotently). */
+  MPROBE_FAULT(osal_pwritev2_err, rc);
+  if (rc == EOPNOTSUPP || rc == ENOSYS) {
+    pwritev2_refused = true;
+    NOTICE("pwritev2: %d, falling back to the plain write + fdatasync", rc);
+    return osal_dxb_write(fd, iov, sgvcnt, offset, writethrough);
+  }
+  return (written < 0) ? rc : ((rc == MDBX_SUCCESS) ? MDBX_SUCCESS : MDBX_EIO /* a short flagged write */);
+#else
+  /* No pwritev2() on this platform: the write-through shape is the
+   * write-through descriptor's, the write itself is plain. */
+  (void)writethrough;
+  return (sgvcnt == 1) ? osal_pwrite(fd, iov[0].iov_base, iov[0].iov_len, offset)
+                       : osal_pwritev(fd, iov, sgvcnt, offset);
+#endif /* MDBX_HAVE_PWRITEV2 */
+}
+
 /* Write an auxiliary (stub) buffer to the database body through the handle that
  * holds the per-txn body lock: overlapped_fd on Windows when present, otherwise
  * the memory-mapped (lazy) handle.  On Windows byte-range locks are per-handle,

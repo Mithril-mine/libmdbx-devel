@@ -37,13 +37,17 @@
 /// deterministically deviates at are pinned to the engine and marked
 /// "deviates:" in their comments, each citing the code path; the deviations
 /// from the doc's tables are:
-/// - the POSIX dsync_fd write-through routing of the explicit-write durable
-///   leg: the doc's premise that POSIX has no dsync_fd is false for this
-///   tree - the dsync-handle setup of env_open() (src/env.c) opens it for
+/// - the POSIX write-through routing of the explicit-write durable leg:
+///   the doc's premise that POSIX has no dsync_fd is false for the
+///   dsync-descriptor platforms of this tree - the provisioning (the env
+///   level's io_provision(), src/env-io.c) opens the dsync handle for
 ///   every non-RDONLY/non-SAFE_NOSYNC open, and the fd choice of
 ///   txn_basal_commit() (src/txn-basal.c) routes small data batches through
 ///   it without growing unsynced_pages - so a durable small commit pays ~0
-///   fdatasync, not the doc's 2;
+///   fdatasync, not the doc's 2. On the pwritev2() platforms (the owner's
+///   directive: one descriptor, the RWF flags carry the batch's
+///   durability) the routing is the RWF_DSYNC flag of the data-path write
+///   itself, with the same ~0 outcome;
 /// - the growing-commit resize kick cannot fire on the explicit-write leg at
 ///   all and does not fire for WRITEMAP DURABLE/NOMETASYNC: the kick block
 ///   of dxb_resize() (src/dxb-resize.c) is gated on unsynced_pages != 0,
@@ -396,8 +400,10 @@ struct budget_row {
  * explicit-write leg depends on MDBX_opt_writethrough_threshold (default 2,
  * MDBX_WRITETHROUGH_THRESHOLD_DEFAULT of src/page-iov.h) and unsynced_pages - this unit pins the DEFAULT
  * configuration and does not set that option; raising the threshold or
- * opening the same modes through a tree without the POSIX dsync_fd moves
- * the fd-leg DURABLE rows. All counts are page-size independent. */
+ * opening the same modes through a tree whose write-through shape is
+ * unavailable (no dsync_fd on the dsync platforms, no pwritev2() leg on
+ * the flag ones) moves the fd-leg DURABLE rows. All counts are
+ * page-size independent. */
 #if defined(__linux__)
 constexpr budget_row io_budget_rows[] = {
     /* ---- open: lck init on every open - 1 x msync(MS_SYNC) + the size
@@ -423,16 +429,16 @@ constexpr budget_row io_budget_rows[] = {
     /* ---- small commits (x50), explicit-write leg.
      * DURABLE deviates: the doc's `@anchor:io-budget-posix-fd` budgets 2 x
      * fdatasync per commit ("steps 1+2"), on the premise that POSIX has no
-     * dsync_fd; this tree opens the POSIX dsync_fd (the dsync-handle setup of env_open() (src/env.c)) and
-     * routes the small data batches through it write-through when
+     * dsync_fd; this tree writes the small data batches write-through when
      * unsynced_pages==0 and the batch fits writethrough_threshold
-     * (the fd choice of txn_basal_commit() (src/txn-basal.c), threshold 2 of MDBX_WRITETHROUGH_THRESHOLD_DEFAULT of
-     * src/page-iov.h), so step 1 has nothing to sync. The commits whose dirtylist outgrew the threshold paid the doc's
-     * step-1 fdatasync: the deterministic count for this fixed workload is 2. */
+     * (the transport shape of txn_basal_commit() (src/txn-basal.c), threshold 2 of MDBX_WRITETHROUGH_THRESHOLD_DEFAULT
+     * of src/page-iov.h) - by the dsync descriptor on the dsync platforms, by the RWF_DSYNC flag of the data-path write
+     * on the pwritev2() ones - so step 1 has nothing to sync. The commits whose dirtylist outgrew the threshold paid
+     * the doc's step-1 fdatasync: the deterministic count for this fixed workload is 2. */
     {leg_id::file_io, mode_id::durable, phase_id::smalls, event_id::fdatasync, 2, true},
     /* NOMETASYNC: the first commit is free - it writes through the
-     * write-through dsync_fd with unsynced_pages == 0 (no +1 accounting,
-     * the fd choice of txn_basal_commit() (src/txn-basal.c)), so its step 1
+     * write-through shape with unsynced_pages == 0 (no +1 accounting,
+     * the transport shape of txn_basal_commit() (src/txn-basal.c)), so its step 1
      * sees snap == 0 and syncs nothing, and step 2 accounts the first lazy
      * meta page. Commits 2..50 then pay step 1's fdatasync each (their
      * snap is the +1 residue plus their own pages): 49. (The mapped leg's
@@ -487,8 +493,9 @@ constexpr budget_row io_budget_rows[] = {
 
     /* growing, explicit-write leg:
      * DURABLE: step 1 = DATA|SIZE|IODQ -> 1 x fsync (the doc's row); step 2
-     * deviates: the meta goes through fd4meta == dsync_fd (O_DSYNC
-     * write-through), so the fd4meta == lazy_fd gate (the fd4meta == lazy_fd gate of dxb_sync_locked() (src/dxb.c))
+     * deviates: the meta goes write-through (the meta handle is the dsync
+     * descriptor, O_DSYNC, on the dsync platforms), so the meta-is-lazy
+     * gate (the osal_io_meta_is_lazy() gate of the merged commit-tail point, src/osal/{posix,windows}/osal-io.c)
      * skips the step-2 fdatasync the doc budgets. The resize kick deviates: it cannot fire on this leg at all - the
      * kick is WRITEMAP-gated (the kick block of dxb_resize() (src/dxb-resize.c)), the doc's fd-table kick row budgets a
      * msync(MS_ASYNC) that cannot happen. */

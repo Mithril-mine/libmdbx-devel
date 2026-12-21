@@ -166,6 +166,7 @@ set(MDBX_TEST_TIMEOUTS
   "io-budget=60"
   "io-dispatch=30"
   "io-dispatch-commit=60"
+  "io-dispatch-latch=30"
   "json-int-zero-gh0087=30"
   "key-comparators=30"
   "key-from=30"

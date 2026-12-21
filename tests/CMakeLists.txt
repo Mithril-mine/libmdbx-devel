@@ -1119,6 +1119,13 @@ else()
         add_ut(io-dispatch-commit SOURCE ut/durability/io-dispatch-commit.c++ LABELS "ut;ut.durability")
         target_compile_definitions(t_io-dispatch-commit PRIVATE MDBX_PROBES)
         set_property(TEST io-dispatch-commit APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
+        # The runtime capability latches in a unit of their own: a latch is
+        # process-global by design, so the leg that trips one must not share
+        # a process with the stream-pinning units (io-dispatch-commit,
+        # io-budget) - see the unit's header.
+        add_ut(io-dispatch-latch SOURCE ut/durability/io-dispatch-latch.c++ LABELS "ut;ut.durability")
+        target_compile_definitions(t_io-dispatch-latch PRIVATE MDBX_PROBES)
+        set_property(TEST io-dispatch-latch APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
       endif()
       # The I/O-budget characterization (the issue 1015 methodology, the
       # budgets of docs/engineering/io-durability.md and its test recipe):

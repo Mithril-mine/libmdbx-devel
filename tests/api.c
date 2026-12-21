@@ -1336,6 +1336,8 @@ STATIC_ASSERT_MSG(offsetof(MDBX_tst_io_caps_t, distrust) == offsetof(osal_io_cap
 STATIC_ASSERT_MSG(offsetof(MDBX_tst_io_caps_t, media_rotational) == offsetof(osal_io_caps_t, media_rotational),
                   "io caps mirror offset");
 STATIC_ASSERT_MSG(offsetof(MDBX_tst_io_caps_t, probed) == offsetof(osal_io_caps_t, probed), "io caps mirror offset");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_io_caps_t, granular_flush) == offsetof(osal_io_caps_t, granular_flush),
+                  "io caps mirror offset");
 
 __cold int mdbx_tst_io_flush_select(uint8_t policy, const MDBX_tst_io_caps_t *caps) {
   if (unlikely(!caps))

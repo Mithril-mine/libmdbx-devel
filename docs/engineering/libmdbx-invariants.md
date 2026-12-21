@@ -393,40 +393,49 @@ volatile→atomics —
 [#1015](https://github.com/Mithril-mine/libmdbx-devel/issues/1015)): движок
 держит таблицу семантических I/O-моментов `osal_io_t` (поле `osal_io`
 `MDBX_env`; точки `write_pages`, `write_meta`, `flush_after_data`,
-`flush_after_meta`, `kick`, `flush_whole`, `set_size`, `msync_range`; два
-reserve-слота по прецеденту `clc_t`), заполненную OSAL'ом
-(`osal_io_configure()` в src/osal/osal-io.c, реализации в
-src/osal/{posix,windows}/osal-io.c), и только читает её. Смена поведения —
-выбор реализации, не машинерия вызова: примитив, дескриптор, ветви
-возможностей, fail-and-retry и элизия flush-политики — сторона osal; grade
-запроса (`enum osal_syncmode_bits` — словарь сырого слоя) переходит границу
-как узкий параметр, потому что режим транзакции переопределяет режим
-окружения в `dxb_sync_locked()` и поточечные градиенты (SYNC_SIZE/SYNC_IODQ)
-выводятся на местах вызова. Инструментация точки — в реализации: COLLECT-сайт
-с монотонным штампом последовательности (`osal_io.seq`, один писатель под
-writer lock) и FAULT-сайт (`osal_io_*_err`), чем ноги тестов доказывают
-поток и отказы без двойного исполнения I/O.
+`commit_tail` — merged-точка хвоста коммита, `kick`, `flush_whole`,
+`set_size`, `msync_range`; два reserve-слота по прецеденту `clc_t`),
+заполненную env-уровневой оркестрацией (`env_io_configure()` в src/env-io.c;
+реализации — src/osal/{posix,windows}/osal-io.c, osal-слой не зовёт
+`dxb_*`/`env_*` вовсе), и только читает её. Смена поведения — выбор
+реализации, не машинерия вызова: примитив, дескриптор, ветви возможностей,
+fail-and-retry и skip flush-политики — сторона osal. Инструментация точки — в
+реализации: COLLECT-сайт со штампом `env->io_probe_seq` (relaxed atomic —
+presync идёт без writer lock, штампы могут перемежаться; тестам порядка
+достаточно уникальности номеров; поле и штамповка существуют только под
+MPROBES — сборка без проб не содержит ни поля, ни символа) и FAULT-сайт
+(`osal_io_*_err`), чем ноги тестов доказывают поток и отказы без двойного
+исполнения I/O.
 
 Интерфейс точек grade-free: движок называет семантический момент и передаёт
-узкие параметры (батч, образ меты, диапазон), реализация выводит grade сырого
-слоя (`enum osal_syncmode_bits` — внутренний словарь osal) из состояния
-окружения — флагов режимов и роста файла против steady-чекпоинта
-(`osal_io_derive_data_grade()` в src/osal/osal-io.c: DATA всегда, бит
-metadata-writeback при `pending.fua > steady.now`, на Windows — storage sync
-для каждого steady-подписывающего коммита); в `src/` вне `src/osal/` — ноль
-констант этого словаря (гейт-критерий). Инвариантный набор (критерии
+узкие параметры (батч, образ меты, диапазон), реализация выводит форму
+запроса из состояния окружения — флагов режимов и роста файла против
+steady-чекпоинта (`osal_io_derive_data_grade()` в src/osal/osal-io.c: DATA
+всегда, бит metadata-writeback при `pending.fua > steady.now`, на Windows —
+storage sync для каждого steady-подписывающего коммита); в `src/` вне
+`src/osal/` — ноль констант этого словаря (гейт-критерий). Три действия
+хвоста коммита — порядок данных перед метой, запись меты, durability после
+меты — один indirect-вызов merged-точки `commit_tail`: механика записи меты
+(WRITEMAP-стор, alias, pwrite-транспорт, undo) — в dxb-функции, которую точка
+зовёт обратно между своими шагами, fault-сайт каждого внутреннего шага
+сохранён, периодический full (auto-sync upgrade) — внутри вызова
+(`env_io_commit_tail()`, src/env-io.c). Инвариантный набор (критерии
 доказательства, матрица ячеек — раздел correctness proofs дизайн-документа;
 здесь — договор и места):
 
 - **I1, порядок.** Мета не подписывается steady до успешной точки порядка:
-  в `dxb_sync_locked()` (src/dxb.c, `@anchor:dxb-sync-locked-ordering-flag`)
-  флаг успеха точки порядка (`order_point_ok`) утверждается debug-assert'ом
-  перед `meta_sign_as_steady()`, в release краем служит естественный порядок
-  кода (`goto fail` при отказе). Доказательство в CI: ноги последовательностей
-  io-dispatch-commit (tests/ut/durability/io-dispatch-commit.c++) —
-  штампы `flush_after_data` < `write_meta` на ногах явной записи
-  (durable/NOMETASYNC/SAFE_NOSYNC); нога WRITEMAP держит счёт (данные и мета —
-  один пункт `msync_range`, внутри него порядок — естественный порядок кода).
+  порядок — структурное свойство merged-точки `commit_tail` (порядок →
+  meta_write-callback → durability; отказ любого шага — возврат с ошибкой до
+  следующего), в release краем служит естественный порядок кода точки.
+  Доказательство в CI: ноги последовательностей io-dispatch-commit
+  (tests/ut/durability/io-dispatch-commit.c++) — штампы `flush_after_data` <
+  `write_meta` на ногах явной записи с несамосинхронизирующимся батчем
+  (NOMETASYNC и переросшие write-through порог); нога WRITEMAP держит счёт
+  (данные и мета — один пункт `msync_range`, внутри него порядок —
+  естественный порядок кода); на durable-fd ноге отдельной точки порядка нет —
+  батч самосинхронизируется (write-through dsync-дескриптор или RWF_DSYNC
+  записи), на weak-tail SAFE ноге durability-запросов нет вовсе (свидетель
+  SafeNosyncFd — ноль flush-хитов).
 - **I2, долговечность по контракту режима.** durable — durability;
   NOMETASYNC — данные durable, мета может потеряться (учёт `unsynced_pages`);
   SAFE_NOSYNC — мета weak; UTTERLY — ничего; градация сохраняется дословно —
@@ -457,17 +466,21 @@ metadata-writeback при `pending.fua > steady.now`, на Windows — storage s
   намеренно (каждая — пункт каталога), ноги последовательностей
   io-dispatch-commit держат форму потока по режим×нога.
 
-Граница открытых режимов (open-mode boundary): провижининг дескрипторов
-(парковка позиций, write-through dsync-дескриптор, выбор мета-ручки,
-Windows overlapped/direct) принадлежит osal —
-`osal_io_configure(OSAL_IO_CONFIGURE_OPEN)`, хранение — поля `osal_io_t`
-(`dsync_fd`, `fd4meta`, `overlapped_direct`); движок читает назад акцессорами
+Граница открытых режимов (open-mode boundary): решения провижининга
+(какие дескрипторы хочет граница открытых режимов: write-through
+dsync-дескриптор, выбор мета-ручки, Windows overlapped/direct — математика
+флагов режима и единственный `dxb_read_header()` пути открытия) принадлежат
+env-уровню — `io_provision()` в src/env-io.c; дескрипторная работа (открытия,
+парковка позиций, проводка мета-ручки) — узкий osal-вход
+`osal_io_provision_handles()`. Хранение — поля `osal_io_t` (`dsync_fd`,
+`fd4meta`, `overlapped_direct`); движок читает назад акцессорами
 `osal_io_meta_handle()`/`osal_io_data_lock_handle()`/
 `osal_io_write_handle()`/`osal_io_meta_is_lazy()`/
-`osal_io_durable_iopath()` (src/osal/osal-io.c). Механический критерий: grep
-`fd4meta|dsync_fd|overlapped_fd` вне src/osal — 8 попаданий (все — жизненный
-цикл: сбросы при create/info_ex, assert при close, teardown lck-destroy)
-против 74 до диспетчеризации. `osal_io_shutdown()` (src/osal/osal-io.c,
+`osal_io_write_through()`/`osal_io_durable_iopath()` (src/osal/osal-io.c).
+Механический критерий: grep `fd4meta|dsync_fd|overlapped_fd` вне src/osal —
+13 попаданий (все — жизненный цикл: сбросы при create/info_ex, assert при
+close, teardown lck-destroy, поэтапная копия configure), против 74 до
+диспетчеризации. `osal_io_shutdown()` (src/osal/osal-io.c,
 `@anchor:osal-io-shutdown`) откатывает любой префикс последовательности
 провижининга — путь неудачного `mdbx_env_open()` (урок gh0317). Протокол
 блокировок Windows (`lck-windows.c`) берёт дескриптор данных общим
@@ -484,10 +497,15 @@ flush'и копии — всегда по режиму); явные definitely-n
 под прежним диспетчером (реализации без состояния, поэтапная копия таблицы).
 
 Places: точки вызова перечислены в теле коммита диспетчеризации; таблица —
-src/osal/osal.h; реализация и провижининг — src/osal/osal-io.c;
-пробы стадии 1 — src/osal/{posix,windows}/osal-io.c; ноги —
-tests/ut/durability/io-dispatch-commit.c++ и tests/ut/details/io-dispatch.c++
-(таблица select() и пробы tmpfs/диска через testing API).
+src/osal/osal.h; env-уровневая оркестрация (configure, резолюция политики,
+merged-точка хвоста, провижининг) — src/env-io.c; osal-точки и дескрипторы —
+src/osal/osal-io.c, синхронные точки вкуса —
+src/osal/{posix,windows}/osal-io.c; пробы стадии 1 —
+src/osal/{posix,windows}/osal-sysinfo.c; ноги —
+tests/ut/durability/io-dispatch-commit.c++ (потоки и отказы),
+tests/ut/durability/io-dispatch-latch.c++ (runtime-latch'и возможности) и
+tests/ut/details/io-dispatch.c++ (таблица select() и пробы tmpfs/диска через
+testing API).
 
 Граница правила: направление «свежие данные + устаревший txnid»
 одной consumer-стороной не закрывается; до producer-края оно оставалось

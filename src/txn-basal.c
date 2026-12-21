@@ -41,7 +41,9 @@ static int txn_write(MDBX_txn *txn, iov_ctx_t *ctx) {
     rc = iov_write(ctx);
   }
 
-  if (likely(rc == MDBX_SUCCESS) && ctx->fd == txn->env->lazy_fd) {
+  if (likely(rc == MDBX_SUCCESS) && !ctx->writethrough) {
+    /* the buffered batches stand in unsynced_pages until their order
+       point (the self-syncing ones are durable by their write already) */
     txn->env->lck->unsynced_pages.weak += total_npages;
     if (!txn->env->lck->eoos_timestamp.weak)
       txn->env->lck->eoos_timestamp.weak = osal_monotime();
@@ -461,6 +463,11 @@ int txn_basal_commit(MDBX_txn *txn, struct commit_timestamp *ts) {
 
     iov_ctx_t write_ctx;
     rc = iov_init(txn, &write_ctx, txn->wr.dirtylist->length, txn->wr.dirtylist->pages_including_loose, fd, false);
+    /* the batch's transport shape is the dispatch's other read-back: the
+       self-syncing batches (the RWF_DSYNC write, or the write-through
+       descriptor where the durability rides the handle) account no
+       unsynced pages - the exact legacy meaning of the fd!=lazy check */
+    write_ctx.writethrough = osal_io_write_through(env, need_flush_for_nometasync, txn->wr.dirtylist->length);
     if (unlikely(rc != MDBX_SUCCESS)) {
       ERROR("txn-%s: error %d", "iov-init", rc);
       return rc;

@@ -218,6 +218,13 @@ MDBX_INTERNAL int env_io_configure(MDBX_env *env, unsigned reason) {
   staged.creatable = io->creatable;
   staged.caps.volatile_cache = OSAL_TRIT_UNKNOWN;
   staged.caps.flush_effective = OSAL_TRIT_UNKNOWN;
+  /* the granular-flush capability latch (the dispatch tables latch the
+   * per-volume capability, issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1004): the
+   * optimistic default at the open, the runtime evidence carried across a
+   * re-selection - the first refusal of a granular call latches it off and
+   * a known-rejected request is not repeated */
+  staged.caps.granular_flush = (reason == OSAL_IO_CONFIGURE_OPEN) ? true : io->caps.granular_flush;
 
   int rc = MDBX_SUCCESS;
   if (reason == OSAL_IO_CONFIGURE_OPEN) {
@@ -247,5 +254,160 @@ MDBX_INTERNAL int env_io_configure(MDBX_env *env, unsigned reason) {
           staged.flush_policy, staged.flush_resolved, staged.caps.ram_backed, staged.caps.on_battery, staged.caps.ups,
           staged.caps.distrust, staged.caps.volatile_cache, staged.caps.flush_effective, staged.caps.probed);
   *io = staged;
+  return rc;
+}
+
+/*----------------------------------------------------------------------------*/
+/* the merged commit-tail point's invocation */
+
+/* The commit's tail invocation (the io-dispatch.md design record, the PR
+ * B.1 rework): the auto-sync upgrade (the periodic full) is decided here,
+ * inside the tail's invocation; the sign decision and the target selection
+ * are the engine knowledge this env-level module holds; the three tail
+ * actions themselves - the order of the data, the meta write, the
+ * post-meta durability - are ONE indirect call through the dispatch's
+ * merged point, with the engine's meta-write mechanics passed back as the
+ * callbacks. The dxb_sync_locked() funnels every failure of the tail to
+ * its fatal-error path. */
+MDBX_INTERNAL int env_io_commit_tail(MDBX_env *env, unsigned flags, meta_t *const pending, troika_t *const troika,
+                                     int (*meta_write)(MDBX_env *env, const osal_io_commit_tail_t *req),
+                                     void (*meta_undo)(MDBX_env *env, const osal_io_commit_tail_t *req),
+                                     meta_t **const target_out) {
+  *target_out = nullptr;
+  const meta_t *const meta0 = METAPAGE(env, 0);
+  const meta_t *const meta1 = METAPAGE(env, 1);
+  const meta_t *const meta2 = METAPAGE(env, 2);
+  const meta_ptr_t head = meta_recent(env, troika);
+
+  if (flags & ENV_UNSYNC) {
+    /* the periodic full: check the auto-sync conditions (the thresholds
+     * and the period of the weak-tail modes) - the upgrade clears the
+     * durability bits, so the tail carries the steady shape */
+    const pgno_t autosync_threshold = atomic_load32(&env->lck->autosync_threshold, mo_Relaxed);
+    const uint64_t autosync_period = atomic_load64(&env->lck->autosync_period, mo_Relaxed);
+    uint64_t eoos_timestamp;
+    if ((autosync_threshold && atomic_load64(&env->lck->unsynced_pages, mo_Relaxed) >= autosync_threshold) ||
+        (autosync_period && (eoos_timestamp = atomic_load64(&env->lck->eoos_timestamp, mo_Relaxed)) &&
+         osal_monotime() - eoos_timestamp >= autosync_period))
+      flags &= MDBX_WRITEMAP | txn_mresize_flags; /* force steady */
+  }
+
+  /* the commit's I/O context for the implementations' grade derivation
+   * (the pending extent and its growth against the steady checkpoint -
+   * master's SIZE-bit inputs): the points derive their shapes from it, no
+   * meta taps on the flush path */
+  const uint64_t snap_unsynced_pages = atomic_load64(&env->lck->unsynced_pages, mo_Relaxed);
+  env->io_pending_extent = pending->geometry.first_unallocated;
+  env->io_pending_grew = pending->geometry.first_unallocated > meta_prefer_steady(env, troika).ptr_c->geometry.now;
+
+  /* the sign action, computed before the point - the master's decision
+   * table of dxb_sync_locked(): the weak-tail commits (ENV_UNSYNC over
+   * unsynced pages, in-core included) carry the weak sign and issue no
+   * durability request at all (the #1073 п.2 fix); the single-page
+   * NOMETASYNC commit is master's skip_lastmeta_sync shortcut - the
+   * pending's own sign rides as is, no flush, no accounting change; the
+   * rest carries steady, whose order step is its success gate inside the
+   * point (the gate never flips the sign) */
+  const bool shortcut = snap_unsynced_pages == 1 && (flags & MDBX_NOMETASYNC) != 0;
+  const unsigned sign_action = shortcut                                                ? OSAL_SIGN_KEEP
+                               : (flags & ENV_UNSYNC) != 0 && snap_unsynced_pages != 0 ? OSAL_SIGN_WEAK
+                                                                                       : OSAL_SIGN_STEADY;
+  const bool weak = sign_action == OSAL_SIGN_WEAK;
+  /* the order step is required when the steady shape commits over
+   * unsynced pages, except the single-page shortcut above */
+  const bool order_required = snap_unsynced_pages != 0 && !weak && !shortcut;
+
+  eASSERT1(env, coherency_check_meta(env, pending, true));
+
+  /* the target selection: the head's re-commit (the weak-to-steady
+   * upgrade, or the already-steady skip) or the troika's tail */
+  const bool legal4overwrite = head.txnid == pending->unsafe_txnid &&
+                               !memcmp(&head.ptr_c->trees, &pending->trees, sizeof(pending->trees)) &&
+                               !memcmp(&head.ptr_c->canary, &pending->canary, sizeof(pending->canary)) &&
+                               !memcmp(&head.ptr_c->geometry, &pending->geometry, sizeof(pending->geometry));
+  meta_t *target;
+  bool skip_write = false;
+  if (head.txnid == pending->unsafe_txnid) {
+    ENSURE_OBJ(env, legal4overwrite);
+    if (!head.is_steady && !weak)
+      target = (meta_t *)head.ptr_c;
+    else {
+      NOTICE("skip update meta%" PRIaPGNO " for txn#%" PRIaTXN ", since it is already steady",
+             payload2page(head.ptr_c)->pgno, head.txnid);
+      /* the skip still runs the point's order step and the callback's sign
+       * (the steady head's data must reach storage, the accounting must be
+       * reset) - the write and the durability are what is skipped */
+      skip_write = true;
+      target = (meta_t *)head.ptr_c;
+    }
+  } else {
+    const unsigned troika_tail = troika->tail_and_flags & 3;
+    ENSURE_OBJ(env, troika_tail < NUM_METAS && troika_tail != troika->recent && troika_tail != troika->prefer_steady);
+    target = (meta_t *)meta_tail(env, troika).ptr_c;
+  }
+
+  DEBUG("writing meta%" PRIaPGNO " = root %" PRIaPGNO "/%" PRIaPGNO ", geo %" PRIaPGNO "/%" PRIaPGNO "-%" PRIaPGNO
+        "/%" PRIaPGNO " +%u -%u, txn_id %" PRIaTXN ", %s",
+        payload2page(target)->pgno, pending->trees.main.root, pending->trees.gc.root, pending->geometry.lower,
+        pending->geometry.first_unallocated, pending->geometry.now, pending->geometry.upper,
+        pv2pages(pending->geometry.grow_pv), pv2pages(pending->geometry.shrink_pv), pending->unsafe_txnid,
+        durable_caption(pending));
+
+  DEBUG("meta0: %s, %s, txn_id %" PRIaTXN ", root %" PRIaPGNO "/%" PRIaPGNO,
+        (meta0 == head.ptr_c) ? "head"
+        : (meta0 == target)   ? "tail"
+                              : "stay",
+        durable_caption(meta0), constmeta_txnid(meta0), meta0->trees.main.root, meta0->trees.gc.root);
+  DEBUG("meta1: %s, %s, txn_id %" PRIaTXN ", root %" PRIaPGNO "/%" PRIaPGNO,
+        (meta1 == head.ptr_c) ? "head"
+        : (meta1 == target)   ? "tail"
+                              : "stay",
+        durable_caption(meta1), constmeta_txnid(meta1), meta1->trees.main.root, meta1->trees.gc.root);
+  DEBUG("meta2: %s, %s, txn_id %" PRIaTXN ", root %" PRIaPGNO "/%" PRIaPGNO,
+        (meta2 == head.ptr_c) ? "head"
+        : (meta2 == target)   ? "tail"
+                              : "stay",
+        durable_caption(meta2), constmeta_txnid(meta2), meta2->trees.main.root, meta2->trees.gc.root);
+
+  /* the pending's sign is the callback's own first act (between the point's
+     order and durability steps), so the pre-sign state is asserted here by
+     the decision itself; the already-steady skip is master's early return
+     before these asserts, so they are evaluated on the writing path only */
+  if (!skip_write) {
+    eASSERT1(env, pending->unsafe_txnid != constmeta_txnid(meta0) || (!weak && !meta_is_steady(meta0)));
+    eASSERT1(env, pending->unsafe_txnid != constmeta_txnid(meta1) || (!weak && !meta_is_steady(meta1)));
+    eASSERT1(env, pending->unsafe_txnid != constmeta_txnid(meta2) || (!weak && !meta_is_steady(meta2)));
+  }
+
+  eASSERT0(env, ((env->flags ^ flags) & MDBX_WRITEMAP) == 0);
+  ENSURE_OBJ(env, target == head.ptr_c || constmeta_txnid(target) < pending->unsafe_txnid);
+
+  const bool fd_transports = (flags & MDBX_WRITEMAP) == 0;
+  meta_t undo_image;
+  if (fd_transports)
+    /* the saved old image of the target: the fd transports' undo shapes
+     * rewrite it on a failure - the write-failure undo inside the
+     * callback, the durability one through meta_undo. The WRITEMAP stores
+     * have no undo (the master's own shape). */
+    undo_image = *target;
+
+  /* ONE indirect call - the merged commit-tail point */
+  const osal_io_commit_tail_t req = {
+      .flags = flags,
+      .pending = pending,
+      .target = target,
+      .undo = fd_transports ? &undo_image : nullptr,
+      .alias = fd_transports ? (meta_rw_alias_present(env) ? meta_rw_alias(env, target) : nullptr) : nullptr,
+      .sign_action = sign_action,
+      .order = order_required,
+      .head_target = target == (meta_t *)head.ptr_c,
+      .skip_write = skip_write,
+      .order_bytes = pgno_ceil2sp_bytes(env, pending->geometry.first_unallocated),
+      .meta_write = meta_write,
+      .meta_undo = meta_undo,
+  };
+  int rc = env->osal_io.commit_tail(env, &req);
+  if (likely(rc == MDBX_SUCCESS) && !skip_write)
+    *target_out = target;
   return rc;
 }

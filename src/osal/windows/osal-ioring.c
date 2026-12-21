@@ -249,7 +249,10 @@ static void ior_drain(osal_ioring_t *ior, mdbx_filehandle_t fd) {
   }
 }
 
-osal_ioring_write_result_t osal_ioring_write(osal_ioring_t *ior, mdbx_filehandle_t fd) {
+osal_ioring_write_result_t osal_ioring_write(osal_ioring_t *ior, mdbx_filehandle_t fd, bool writethrough) {
+  /* the write-through shape is the provisioned descriptors' own here (the
+   * overlapped write-through handle), the flag is consumed by nothing */
+  (void)writethrough;
   osal_ioring_write_result_t r = {MDBX_SUCCESS, 0};
 
   HANDLE *const end_wait_for = ior->event_pool + ior->allocated +

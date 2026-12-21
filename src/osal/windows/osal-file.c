@@ -264,6 +264,17 @@ int osal_pwritev(mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt, uint64_
   return (expected == written) ? MDBX_SUCCESS : MDBX_EIO /* ERROR_WRITE_FAULT */;
 }
 
+/* The data-path write of the dispatch (the io-dispatch.md design record):
+ * no pwritev2() here - the write-through shape is the provisioned
+ * descriptors' own (the overlapped write-through one for the data, the
+ * dsync one for the metas), so the flag is consumed by nothing and the
+ * write is the plain scatter-gather one. */
+MDBX_INTERNAL int osal_dxb_write(mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt, uint64_t offset,
+                                 bool writethrough) {
+  (void)writethrough;
+  return osal_pwritev(fd, iov, sgvcnt, offset);
+}
+
 /* Write an auxiliary (stub) buffer to the database body through the handle that
  * holds the per-txn body lock: overlapped_fd on Windows when present, otherwise
  * the memory-mapped (lazy) handle.  On Windows byte-range locks are per-handle,

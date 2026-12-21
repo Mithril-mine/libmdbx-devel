@@ -1480,13 +1480,168 @@ __cold static void dxb_pwrite_meta_undo_tail(MDBX_env *env, const meta_t *const 
   LOG_IFERR(dxb_pwrite_meta_undo(env, target, undo_meta));
 }
 
+/* The meta-write mechanics of the merged commit-tail point (the
+ * io-dispatch.md design record, the PR B.1 rework): the engine's own part
+ * of the tail, called back by the point between its order and durability
+ * steps. Applies the commit's sign (the point's order step has gated the
+ * steady one - the I1 order is the point's structure now, no flag assert
+ * is needed), then transports the image: the WRITEMAP stores (the
+ * mapping's own, the AVOID_MSYNC write through the write_meta point), the
+ * alias's ordered stores, or the master's draft-then-commit pwrite pair -
+ * with the write-failure undo of the fd transports. The already-steady
+ * skip returns after the sign: the order step has run, the accounting is
+ * reset, and there is nothing to write nor to flush. */
+MDBX_INTERNAL int dxb_meta_write(MDBX_env *env, const osal_io_commit_tail_t *req) {
+  meta_t *const pending = req->pending;
+  meta_t *const target = req->target;
+  switch (req->sign_action) {
+  case OSAL_SIGN_STEADY:
+    /* the meta is signed steady only over the order step's success (the
+       point's structure); the commit's durability accounting follows */
+    meta_sign_as_steady(pending);
+    atomic_store64(&env->lck->eoos_timestamp, 0, mo_Relaxed);
+    atomic_store64(&env->lck->unsynced_pages, 0, mo_Relaxed);
+    break;
+  case OSAL_SIGN_KEEP:
+    /* the single-page NOMETASYNC shortcut (master's skip_lastmeta_sync):
+     * the pending's own sign rides as is, the accounting stays */
+    break;
+  default:
+    eASSERT0(env, env->lck->unsynced_pages.weak > 0);
+    /* Может быть нулевым если unsynced_pages > 0 в результате спиллинга.
+     * eASSERT0(env, env->lck->eoos_timestamp.weak != 0); */
+    unaligned_poke_u64(4, pending->sign, DATASIGN_WEAK);
+    break;
+  }
+  if (req->skip_write)
+    return MDBX_SUCCESS;
+
+  if (req->flags & MDBX_WRITEMAP) {
+    jitter4testing(true);
+    if (likely(!req->head_target)) {
+      /* LY: 'invalidate' the meta. */
+      MPROBE_COLLECT(commit_meta_update_begin, 0);
+      meta_update_begin(env, target, pending->unsafe_txnid);
+      unaligned_poke_u64(4, target->sign, DATASIGN_WEAK);
+#if MDBX_CHECKING > 0 || MDBX_DEBUG > 0
+      /* debug: provoke failure to catch a violators, but don't touch pagesize
+       * to allow readers catch actual pagesize. */
+      void *provoke_begin = &target->trees.gc.root;
+      void *provoke_end = &target->sign;
+      memset(provoke_begin, 0xCC, ptr_dist(provoke_end, provoke_begin));
+      jitter4testing(false);
+#endif /* MDBX_CHECKING > 0 || MDBX_DEBUG > 0 */
+
+      /* LY: update info */
+      target->geometry = pending->geometry;
+      target->trees.gc = pending->trees.gc;
+      target->trees.main = pending->trees.main;
+      eASSERT0(env, target->trees.gc.flags == MDBX_INTEGERKEY);
+      eASSERT0(env, check_table_flags(target->trees.main.flags));
+      target->canary = pending->canary;
+      memcpy(target->pages_retired, pending->pages_retired, 8);
+      jitter4testing(true);
+
+      /* LY: 'commit' the meta */
+      meta_update_end(env, target, unaligned_peek_u64(4, pending->txnid_b));
+      jitter4testing(true);
+      eASSERT1(env, coherency_check_meta(env, target, true));
+      MPROBE_COLLECT(commit_meta_update_done, 0);
+    } else {
+      /* dangerous case (target == head), only sign could
+       * me updated, check assertions once again */
+      eASSERT0(env, !meta_is_steady(target) && meta_is_steady(pending));
+      MPROBE_COLLECT(commit_meta_update_begin, 0);
+    }
+    memcpy(target->sign, pending->sign, 8);
+    osal_fence_producer();
+    MPROBE_COLLECT(commit_meta_update_done, 0);
+    jitter4testing(true);
+    if (!env->incore && MDBX_AVOID_MSYNC) {
+      /* the write transport of the mapped leg: the meta page goes through
+       * the write_meta point, its durability is the point's next step */
+      const page_t *page = payload2page(target);
+      MPROBE_COLLECT(commit_meta_sync_begin, 0);
+      int rc = env->osal_io.write_meta(env, page, env->ps, ptr_dist(page, env->dxb_mmap.base));
+      if (likely(rc == MDBX_SUCCESS))
+        osal_flush_incoherent_mmap(target, sizeof(meta_t), globals.sys_pagesize);
+      return rc;
+    }
+    return MDBX_SUCCESS;
+  }
+
+  eASSERT0(env, pending->trees.gc.flags == MDBX_INTEGERKEY);
+  eASSERT0(env, check_table_flags(pending->trees.main.flags));
+  /* The commit branches on the alias's presence (never on the MDBX_META_RW_ALIAS option
+   * directly): with the alias the metas go by the direct ordered stores through it
+   * (dxb_alias_meta_commit()), without it - by the master's draft-then-commit pwrite() pair
+   * (dxb_pwrite_meta_draft_then_commit()). Both transports share the durability write of the
+   * complete image and the failure handling below, whose undo shapes differ by the target
+   * (head/tail) and by the transport. The decoded alias pointer exists only as this frame's
+   * local: it never outlives the commit, nothing stores it, and it stays valid across a
+   * Windows remap only because the reattach maps the alias view again at the same address. */
+  MPROBE_COLLECT(commit_meta_update_begin, 0);
+  int rc;
+  if (req->head_target) {
+    /* The sign-only re-commit of the head meta (the weak-to-steady upgrade): `legal4overwrite`
+     * proved the image differs from the target by the 8-byte sign alone, and both signs of
+     * this complete image are legitimate for the readers, so a single write of the sign suffices -
+     * the in-place store the WRITEMAP branch makes here (meta_sign_as_steady()). Both commit
+     * protocols below are for the troika's tail; this page is the head. With the alias, the
+     * sign is first stored through it, so the mapping's readers see it at once. A failed write
+     * leaves the old weak sign of a complete meta on the disk (the steady sign of the fsynced
+     * data reads as the steady-sync-needed state), there is nothing to undo. */
+    if (req->alias) {
+      memcpy(req->alias->sign, pending->sign, 8);
+      osal_fence_producer();
+    }
+    rc = env->osal_io.write_meta(env, pending->sign, sizeof(pending->sign), ptr_dist(target->sign, env->dxb_mmap.base));
+    MPROBE_FAULT(meta_commit_sign_fault, rc);
+    if (unlikely(rc != MDBX_SUCCESS))
+      return rc; /* the old weak sign of this complete meta is still on the disk, nothing to undo */
+  } else {
+    /* the commit by the transport of this build: the alias's stores when the alias exists,
+     * the draft-then-commit pwrite() pair otherwise. The fault site mutates the returned code
+     * after the stores and the durability write - the undo below then starts with the pending
+     * identity already landed, the case its pre-zeroing of txnid_b handles. */
+    rc = req->alias ? dxb_alias_meta_commit(env, req->alias, target, pending)
+                    : dxb_pwrite_meta_draft_then_commit(env, target, pending);
+    MPROBE_FAULT(meta_commit_write_fault, rc);
+    if (unlikely(rc != MDBX_SUCCESS)) {
+      /* this is the tail target's commit, so the tail's undo shape alone applies here */
+      DEBUG("%s", "write failed, disk error?");
+      req->meta_undo(env, req);
+      return rc;
+    }
+  }
+  osal_flush_incoherent_mmap(target, sizeof(meta_t), globals.sys_pagesize);
+  MPROBE_COLLECT(commit_meta_update_done, 0);
+  return MDBX_SUCCESS;
+}
+
+/* The undo of an already-written meta on the durability step's failure: the
+ * shapes differ by the target (head/tail) and by the transport, see the
+ * dxb_alias_undo_head()/dxb_alias_undo_tail()/dxb_pwrite_meta_undo_head()/
+ * dxb_pwrite_meta_undo_tail() kin above. Best-effort, as the write-failure
+ * undo inside dxb_meta_write(). */
+MDBX_INTERNAL void dxb_meta_undo(MDBX_env *env, const osal_io_commit_tail_t *req) {
+  if (req->head_target) {
+    if (req->alias)
+      dxb_alias_undo_head(env, req->alias, req->target, req->undo);
+    else
+      dxb_pwrite_meta_undo_head(env, req->target, req->undo);
+  } else {
+    if (req->alias)
+      dxb_alias_undo_tail(env, req->alias, req->target, req->undo);
+    else
+      dxb_pwrite_meta_undo_tail(env, req->target, req->undo);
+  }
+}
+
 int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika_t *const troika) {
   eASSERT0(env, ((env->flags ^ flags) & MDBX_WRITEMAP) == 0);
   eASSERT0(env, pending->trees.gc.flags == MDBX_INTEGERKEY);
   eASSERT0(env, check_table_flags(pending->trees.main.flags));
-  const meta_t *const meta0 = METAPAGE(env, 0);
-  const meta_t *const meta1 = METAPAGE(env, 1);
-  const meta_t *const meta2 = METAPAGE(env, 2);
   const meta_ptr_t head = meta_recent(env, troika);
   int rc;
 
@@ -1643,292 +1798,27 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
     }
   }
 
-  /* LY: step#1 - sync previously written/updated data-pages, the ordering
-   * point of the commit shape (the io-dispatch.md design record): the data
-   * must reach stable storage before the meta write. */
-  rc = MDBX_RESULT_FALSE /* carry steady */;
-  const uint64_t snap_unsynced_pages = atomic_load64(&env->lck->unsynced_pages, mo_Relaxed);
-  /* the ordering point's success flag: nothing to order when nothing is
-   * unsynced, otherwise only a successful flush of the data signs the meta
-   * steady (invariant I1, the dispatch lemma of
-   * docs/engineering/libmdbx-invariants.md; the natural order of the code
-   * is the release guard, the assert makes the flag explicit) */
-  /* @anchor: dxb-sync-locked-ordering-flag */
-  bool order_point_ok = (snap_unsynced_pages == 0);
-  /* the commit's I/O context for the dispatch (the pending extent and its
-   * growth against the steady checkpoint - master's SIZE-bit inputs): the
-   * points derive their grades from it, no meta taps on the flush path */
-  env->io_pending_extent = pending->geometry.first_unallocated;
-  env->io_pending_grew = pending->geometry.first_unallocated > meta_prefer_steady(env, troika).ptr_c->geometry.now;
-  if (snap_unsynced_pages) {
-    if (snap_unsynced_pages == 1 && (flags & MDBX_NOMETASYNC))
-      goto skip_lastmeta_sync;
-
-    eASSERT0(env, ((flags ^ env->flags) & MDBX_WRITEMAP) == 0);
-    if ((flags & ENV_UNSYNC) == 0) {
-      /* MDBX_AVOID_MSYNC (1 on Windows) routes persistence through explicit
-       * writes + fsync instead of flushing the mapping, because the mapping
-       * flush is expensive; honoring it here also avoids a whole-mapping
-       * FlushViewOfFile on every SAFE_NOSYNC/NOMETASYNC commit. The mapped
-       * transport stays the engine's (the mapped access is engine-side), the
-       * flush goes through the dispatch; the grade is derived by the
-       * implementation from the environment state. The weak-tail
-       * (ENV_UNSYNC) commits' step 1 issues no flush request at all:
-       * master's SYNC_NONE request reached no primitive - except on the
-       * jolt platforms, where master's shape issued msync(MS_ASYNC) per
-       * commit (the request stream and pgops.weak there differ by that
-       * no-op; the Linux stream is identical). */
-      if ((flags & MDBX_WRITEMAP) && !MDBX_AVOID_MSYNC)
-        rc = env->osal_io.msync_range(env, pgno_ceil2sp_bytes(env, pending->geometry.first_unallocated));
-      else
-        rc = env->osal_io.flush_after_data(env);
-      if (unlikely(rc != MDBX_SUCCESS))
-        goto fail;
-      order_point_ok = true;
-      rc = MDBX_RESULT_FALSE /* carry steady */;
-    } else if (unlikely(env->incore))
-      goto skip_incore_sync;
-    else
-      rc = MDBX_RESULT_TRUE /* carry non-steady, nothing to flush */;
-  }
-  eASSERT1(env, coherency_check_meta(env, pending, true));
-
-  /* Steady or Weak */
-  if (rc == MDBX_RESULT_FALSE /* carry steady */) {
-    /* the meta is signed steady only over the ordering point's success */
-    eASSERT0(env, order_point_ok);
-    meta_sign_as_steady(pending);
-    atomic_store64(&env->lck->eoos_timestamp, 0, mo_Relaxed);
-    atomic_store64(&env->lck->unsynced_pages, 0, mo_Relaxed);
-  } else {
-    ASSERT(rc == MDBX_RESULT_TRUE /* carry non-steady */);
-  skip_incore_sync:
-    eASSERT0(env, env->lck->unsynced_pages.weak > 0);
-    /* Может быть нулевым если unsynced_pages > 0 в результате спиллинга.
-     * eASSERT0(env, env->lck->eoos_timestamp.weak != 0); */
-    unaligned_poke_u64(4, pending->sign, DATASIGN_WEAK);
-  skip_lastmeta_sync:;
-  }
-
-  const bool legal4overwrite = head.txnid == pending->unsafe_txnid &&
-                               !memcmp(&head.ptr_c->trees, &pending->trees, sizeof(pending->trees)) &&
-                               !memcmp(&head.ptr_c->canary, &pending->canary, sizeof(pending->canary)) &&
-                               !memcmp(&head.ptr_c->geometry, &pending->geometry, sizeof(pending->geometry));
+  /* LY: the commit's tail - the order of the data before the meta, the
+   * meta write, the post-meta durability - is ONE dispatch call (the
+   * merged commit-tail point, the io-dispatch.md design record): the
+   * auto-sync upgrade, the sign decision, the target selection and the
+   * single dxb_read_header-free invocation are the env level's
+   * (env_io_commit_tail(), src/env-io.c), the meta-write mechanics come
+   * back as the engine's callbacks, and the I1 order (the meta is signed
+   * steady only over the order step's success) is the point's structural
+   * property. The failure of any internal step is the commit's failure
+   * (the fatal-error path below), the fault sites of every step are the
+   * tests' oracle. */
   meta_t *target = nullptr;
-  if (head.txnid == pending->unsafe_txnid) {
-    ENSURE_OBJ(env, legal4overwrite);
-    if (!head.is_steady && meta_is_steady(pending))
-      target = (meta_t *)head.ptr_c;
-    else {
-      NOTICE("skip update meta%" PRIaPGNO " for txn#%" PRIaTXN ", since it is already steady",
-             payload2page(head.ptr_c)->pgno, head.txnid);
-      return MDBX_SUCCESS;
-    }
-  } else {
-    const unsigned troika_tail = troika->tail_and_flags & 3;
-    ENSURE_OBJ(env, troika_tail < NUM_METAS && troika_tail != troika->recent && troika_tail != troika->prefer_steady);
-    target = (meta_t *)meta_tail(env, troika).ptr_c;
-  }
-
-  /* LY: step#2 - update meta-page. */
-  DEBUG("writing meta%" PRIaPGNO " = root %" PRIaPGNO "/%" PRIaPGNO ", geo %" PRIaPGNO "/%" PRIaPGNO "-%" PRIaPGNO
-        "/%" PRIaPGNO " +%u -%u, txn_id %" PRIaTXN ", %s",
-        payload2page(target)->pgno, pending->trees.main.root, pending->trees.gc.root, pending->geometry.lower,
-        pending->geometry.first_unallocated, pending->geometry.now, pending->geometry.upper,
-        pv2pages(pending->geometry.grow_pv), pv2pages(pending->geometry.shrink_pv), pending->unsafe_txnid,
-        durable_caption(pending));
-
-  DEBUG("meta0: %s, %s, txn_id %" PRIaTXN ", root %" PRIaPGNO "/%" PRIaPGNO,
-        (meta0 == head.ptr_c) ? "head"
-        : (meta0 == target)   ? "tail"
-                              : "stay",
-        durable_caption(meta0), constmeta_txnid(meta0), meta0->trees.main.root, meta0->trees.gc.root);
-  DEBUG("meta1: %s, %s, txn_id %" PRIaTXN ", root %" PRIaPGNO "/%" PRIaPGNO,
-        (meta1 == head.ptr_c) ? "head"
-        : (meta1 == target)   ? "tail"
-                              : "stay",
-        durable_caption(meta1), constmeta_txnid(meta1), meta1->trees.main.root, meta1->trees.gc.root);
-  DEBUG("meta2: %s, %s, txn_id %" PRIaTXN ", root %" PRIaPGNO "/%" PRIaPGNO,
-        (meta2 == head.ptr_c) ? "head"
-        : (meta2 == target)   ? "tail"
-                              : "stay",
-        durable_caption(meta2), constmeta_txnid(meta2), meta2->trees.main.root, meta2->trees.gc.root);
-
-  eASSERT1(env, pending->unsafe_txnid != constmeta_txnid(meta0) || (meta_is_steady(pending) && !meta_is_steady(meta0)));
-  eASSERT1(env, pending->unsafe_txnid != constmeta_txnid(meta1) || (meta_is_steady(pending) && !meta_is_steady(meta1)));
-  eASSERT1(env, pending->unsafe_txnid != constmeta_txnid(meta2) || (meta_is_steady(pending) && !meta_is_steady(meta2)));
-
-  eASSERT0(env, ((env->flags ^ flags) & MDBX_WRITEMAP) == 0);
-  ENSURE_OBJ(env, target == head.ptr_c || constmeta_txnid(target) < pending->unsafe_txnid);
-  if (flags & MDBX_WRITEMAP) {
-    jitter4testing(true);
-    if (likely(target != head.ptr_c)) {
-      /* LY: 'invalidate' the meta. */
-      MPROBE_COLLECT(commit_meta_update_begin, 0);
-      meta_update_begin(env, target, pending->unsafe_txnid);
-      unaligned_poke_u64(4, target->sign, DATASIGN_WEAK);
-#if MDBX_CHECKING > 0 || MDBX_DEBUG > 0
-      /* debug: provoke failure to catch a violators, but don't touch pagesize
-       * to allow readers catch actual pagesize. */
-      void *provoke_begin = &target->trees.gc.root;
-      void *provoke_end = &target->sign;
-      memset(provoke_begin, 0xCC, ptr_dist(provoke_end, provoke_begin));
-      jitter4testing(false);
-#endif /* MDBX_CHECKING > 0 || MDBX_DEBUG > 0 */
-
-      /* LY: update info */
-      target->geometry = pending->geometry;
-      target->trees.gc = pending->trees.gc;
-      target->trees.main = pending->trees.main;
-      eASSERT0(env, target->trees.gc.flags == MDBX_INTEGERKEY);
-      eASSERT0(env, check_table_flags(target->trees.main.flags));
-      target->canary = pending->canary;
-      memcpy(target->pages_retired, pending->pages_retired, 8);
-      jitter4testing(true);
-
-      /* LY: 'commit' the meta */
-      meta_update_end(env, target, unaligned_peek_u64(4, pending->txnid_b));
-      jitter4testing(true);
-      eASSERT1(env, coherency_check_meta(env, target, true));
-      MPROBE_COLLECT(commit_meta_update_done, 0);
-    } else {
-      /* dangerous case (target == head), only sign could
-       * me updated, check assertions once again */
-      eASSERT0(env, legal4overwrite && !head.is_steady && meta_is_steady(pending));
-      MPROBE_COLLECT(commit_meta_update_begin, 0);
-    }
-    memcpy(target->sign, pending->sign, 8);
-    osal_fence_producer();
-    MPROBE_COLLECT(commit_meta_update_done, 0);
-    jitter4testing(true);
-    if (!env->incore) {
-      if (!MDBX_AVOID_MSYNC) {
-        /* sync meta-pages of the durable shape only: the weak-tail commits
-         * carry no durability request for the metas - their meta stays
-         * deferred and the unsynced accounting unchanged (#1073 п.2 fix;
-         * master's SYNC_NONE request reached a primitive only on the jolt
-         * platforms, where it issued msync(MS_ASYNC) per commit - the
-         * request stream and pgops.weak there differ by that no-op, the
-         * Linux stream is identical). */
-        if ((flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) == 0) {
-          MPROBE_COLLECT(commit_meta_sync_begin, 0);
-          rc = env->osal_io.msync_range(env, pgno_ceil2sp_bytes(env, NUM_METAS));
-          if (likely(rc == MDBX_SUCCESS))
-            MPROBE_COLLECT(commit_meta_sync_done, 0);
-        } else
-          rc = MDBX_SUCCESS /* the weak-tail skip is the no-op success, not
-                               the step-1's carry */
-              ;
-      } else {
-        const page_t *page = payload2page(target);
-        MPROBE_COLLECT(commit_meta_sync_begin, 0);
-        rc = env->osal_io.write_meta(env, page, env->ps, ptr_dist(page, env->dxb_mmap.base));
-        if (likely(rc == MDBX_SUCCESS)) {
-          osal_flush_incoherent_mmap(target, sizeof(meta_t), globals.sys_pagesize);
-          if ((flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) == 0 && osal_io_meta_is_lazy(env))
-            rc = env->osal_io.flush_after_meta(env);
-          if (likely(rc == MDBX_SUCCESS))
-            MPROBE_COLLECT(commit_meta_sync_done, 0);
-        }
-      }
-      if (unlikely(rc != MDBX_SUCCESS))
-        goto fail;
-    }
-  } else {
-    const meta_t undo_meta = *target;
-    eASSERT0(env, pending->trees.gc.flags == MDBX_INTEGERKEY);
-    eASSERT0(env, check_table_flags(pending->trees.main.flags));
-    /* The commit branches on the alias's presence (never on the MDBX_META_RW_ALIAS option
-     * directly): with the alias the metas go by the direct ordered stores through it
-     * (dxb_alias_meta_commit()), without it - by the master's draft-then-commit pwrite() pair
-     * (dxb_pwrite_meta_draft_then_commit()). Both transports share the durability write of the
-     * complete image and the failure handling below, whose undo shapes differ by the target
-     * (head/tail) and by the transport. The decoded alias pointer exists only as this frame's
-     * local: it never outlives the commit, nothing stores it, and it stays valid across a
-     * Windows remap only because the reattach maps the alias view again at the same address. */
-    meta_t *const alias = meta_rw_alias_present(env) ? meta_rw_alias(env, target) : nullptr;
-    /* the option-on build normally has the alias at every commit (dxb_setup() creates it for
-     * every writable non-WRITEMAP environment or fails the open), but the reattach fallback may
-     * have retired it: the absence is a legitimate state then, the pwrite pair is the honest
-     * transport and the ERROR at the fallback names the degradation */
-    MPROBE_COLLECT(commit_meta_update_begin, 0);
-    if (target == head.ptr_c) {
-      /* The sign-only re-commit of the head meta (the weak-to-steady upgrade): `legal4overwrite`
-       * above proved the image differs from the target by the 8-byte sign alone, and both signs of
-       * this complete image are legitimate for the readers, so a single write of the sign suffices -
-       * the in-place store the WRITEMAP branch makes here (meta_sign_as_steady()). Both commit
-       * protocols below are for the troika's tail; this page is the head. With the alias, the
-       * sign is first stored through it, so the mapping's readers see it at once. A failed write
-       * leaves the old weak sign of a complete meta on the disk (the steady sign of the fsynced
-       * data reads as the steady-sync-needed state), there is nothing to undo. */
-      if (alias) {
-        memcpy(alias->sign, pending->sign, 8);
-        osal_fence_producer();
-      }
-      rc = env->osal_io.write_meta(env, pending->sign, sizeof(pending->sign),
-                                   ptr_dist(target->sign, env->dxb_mmap.base));
-      MPROBE_FAULT(meta_commit_sign_fault, rc);
-      if (unlikely(rc != MDBX_SUCCESS))
-        goto fail; /* the old weak sign of this complete meta is still on the disk, nothing to undo */
-    } else {
-      /* the commit by the transport of this build: the alias's stores when the alias exists,
-       * the draft-then-commit pwrite() pair otherwise. The fault site mutates the returned code
-       * after the stores and the durability write - the undo below then starts with the pending
-       * identity already landed, the case its pre-zeroing of txnid_b handles. */
-      rc = alias ? dxb_alias_meta_commit(env, alias, target, pending)
-                 : dxb_pwrite_meta_draft_then_commit(env, target, pending);
-      MPROBE_FAULT(meta_commit_write_fault, rc);
-      if (unlikely(rc != MDBX_SUCCESS)) {
-        /* this is the tail target's commit, so the tail's undo shape alone applies here */
-        DEBUG("%s", "write failed, disk error?");
-        if (alias)
-          dxb_alias_undo_tail(env, alias, target, &undo_meta);
-        else
-          dxb_pwrite_meta_undo_tail(env, target, &undo_meta);
-        goto fail;
-      }
-    }
-    osal_flush_incoherent_mmap(target, sizeof(meta_t), globals.sys_pagesize);
-    MPROBE_COLLECT(commit_meta_update_done, 0);
-    /* sync meta-pages: the weak-tail (ENV_UNSYNC) commits carry no
-     * durability flush for the metas - the meta stays deferred and the
-     * unsynced accounting unchanged (#1073 п.2 fix, the safe-nosync
-     * full-sync-per-commit deficiency; master's gate paid a full flush for
-     * a SAFE-without-NOMETASYNC shape here) */
-    /* sync meta-pages: the weak-tail (ENV_UNSYNC) commits carry no
-     * durability flush for the metas (#1073 п.2 fix). The gate is
-     * defensive: combine_durability_flags() forces NOMETASYNC for every
-     * NOSYNC mode, so master's full flush for a SAFE-without-NOMETASYNC
-     * shape was unreachable through the API - the check closes the class. */
-    if (osal_io_meta_is_lazy(env) && !env->incore) {
-      if (flags & MDBX_NOMETASYNC)
-        env->lck->unsynced_pages.weak += 1;
-      else if ((flags & ENV_UNSYNC) == 0) {
-        MPROBE_COLLECT(commit_meta_sync_begin, 0);
-        /* the fault site mutates the returned code after the flush, so the undo sees the meta
-         * write complete - the same starting state as the write-failure case above */
-        rc = env->osal_io.flush_after_meta(env);
-        MPROBE_FAULT(meta_sync_fsync_fault, rc);
-        if (likely(rc == MDBX_SUCCESS))
-          MPROBE_COLLECT(commit_meta_sync_done, 0);
-        if (rc != MDBX_SUCCESS) {
-          DEBUG("%s", "write failed, disk error?");
-          if (target == head.ptr_c) {
-            if (alias)
-              dxb_alias_undo_head(env, alias, target, &undo_meta);
-            else
-              dxb_pwrite_meta_undo_head(env, target, &undo_meta);
-          } else {
-            if (alias)
-              dxb_alias_undo_tail(env, alias, target, &undo_meta);
-            else
-              dxb_pwrite_meta_undo_tail(env, target, &undo_meta);
-          }
-          goto fail;
-        }
-      }
-    }
-  }
+  rc = env_io_commit_tail(env, flags, pending, troika, dxb_meta_write, dxb_meta_undo, &target);
+  if (unlikely(rc != MDBX_SUCCESS))
+    goto fail;
+  if (unlikely(!target))
+    /* the already-steady skip: the meta is up to date, the order step has
+     * run inside the point and the accounting is reset - nothing was
+     * written, so neither the coherency check nor the troika refresh nor
+     * the shrink below apply (the master's own early return) */
+    return MDBX_SUCCESS;
 
   uint64_t timestamp = 0;
   /* coverity[array_null] */

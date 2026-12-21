@@ -80,7 +80,11 @@ MDBX_INTERNAL bool osal_io_elided(const MDBX_env *env, const char *point) {
  * needs the addresses, check-internal-static passes without calls). */
 MDBX_INTERNAL int io_write_pages(MDBX_env *env, iov_ctx_t *ctx) {
   MPROBE_COLLECT(osal_io_write_pages, osal_io_stamp(env));
-  const osal_ioring_write_result_t r = osal_ioring_write(ctx->ior, ctx->fd);
+  /* the batch's transport shape rides the context (the engine read it from
+   * osal_io_write_through() alongside the handle) - on the pwritev2() leg
+   * it is the RWF_DSYNC flag of the write itself, on the dsync-descriptor
+   * platforms it was consumed by the descriptor choice already */
+  const osal_ioring_write_result_t r = osal_ioring_write(ctx->ior, ctx->fd, ctx->writethrough);
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.wops.weak += r.wops;
   int rc = r.err;
@@ -92,7 +96,12 @@ MDBX_INTERNAL int io_write_meta(MDBX_env *env, const void *buf, size_t bytes, ui
   MPROBE_COLLECT(osal_io_write_meta, osal_io_stamp(env));
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.wops.weak += 1;
-  int rc = osal_pwrite(env->osal_io.fd4meta, buf, bytes, offset);
+  /* the meta image goes through the data-path write as well (the same
+   * pwritev2() leg, the write-through decision is the meta handle's own
+   * shape): the kernel reads the buffer, so the const is cast away into
+   * the iovec's mutable view */
+  struct iovec iov = {(void *)(uintptr_t)buf, bytes};
+  int rc = osal_dxb_write(env->osal_io.fd4meta, &iov, 1, offset, osal_io_meta_write_through(env));
   MPROBE_FAULT(osal_io_write_meta_err, rc);
   return rc;
 }
@@ -151,8 +160,10 @@ MDBX_INTERNAL int osal_io_provision_handles(MDBX_env *env, const osal_io_provisi
 
   /* Same reasoning as for the overlapped handle above: on Windows the dsync
    * handle used to be skipped in MDBX_EXCLUSIVE, unless the fast i/o path is
-   * enabled. On other platforms MDBX_EXCLUSIVE never affected this handle. */
-  if (req->want_dsync && !(IS_WINDOWS && req->dsync_skip_exclusive)) {
+   * enabled. On other platforms MDBX_EXCLUSIVE never affected this handle.
+   * The pwritev2() platforms provision no dsync descriptor at all - the
+   * write-through shape is the RWF_DSYNC flag of the data-path write. */
+  if (req->want_dsync && !MDBX_HAVE_PWRITEV2 && !(IS_WINDOWS && req->dsync_skip_exclusive)) {
     rc = osal_openfile(MDBX_OPEN_DXB_DSYNC, env, env->pathname.dxb, &io->dsync_fd, 0);
     if (unlikely(MDBX_IS_ERROR(rc)))
       return rc;
@@ -174,7 +185,21 @@ MDBX_INTERNAL int osal_io_provision_handles(MDBX_env *env, const osal_io_provisi
 
 mdbx_filehandle_t osal_io_meta_handle(const MDBX_env *env) { return env->osal_io.fd4meta; }
 
-bool osal_io_meta_is_lazy(const MDBX_env *env) { return env->osal_io.fd4meta == env->dxb_mmap.fd; }
+/* Whether the meta-region writes do NOT carry their durability by
+ * themselves: on the write-through-descriptor platforms (Windows, the
+ * non-pwritev2 POSIX) that is the lazy handle's identity - the meta handle
+ * aliases the buffered one; on the pwritev2() leg the descriptor is one
+ * and the shape is the mode's (the deferred metas of the NOMETASYNC /
+ * SAFE_NOSYNC modes and of the deprecated mapped-async one). */
+MDBX_INTERNAL bool osal_io_meta_write_through(const MDBX_env *env) {
+#if MDBX_HAVE_PWRITEV2
+  return (env->flags & (MDBX_NOMETASYNC | MDBX_SAFE_NOSYNC | DEPRECATED_MAPASYNC)) == 0;
+#else
+  return env->osal_io.fd4meta != env->dxb_mmap.fd;
+#endif /* MDBX_HAVE_PWRITEV2 */
+}
+
+bool osal_io_meta_is_lazy(const MDBX_env *env) { return !osal_io_meta_write_through(env); }
 
 uint64_t osal_io_parking_offset(const MDBX_env *env) { return env->osal_io.parking_offset; }
 
@@ -185,6 +210,13 @@ uint64_t osal_io_parking_offset(const MDBX_env *env) { return env->osal_io.parki
  * legacy conditions say so (a pending nometasync flush, no dsync handle, a
  * batch above the write-through threshold, unsynced pages accumulated). */
 mdbx_filehandle_t osal_io_write_handle(const MDBX_env *env, bool force_lazy, size_t entries) {
+#if MDBX_HAVE_PWRITEV2
+  /* one descriptor: the write-through shape is the RWF_DSYNC flag of the
+   * data-path write itself, the dsync descriptor is gone on this leg */
+  (void)force_lazy;
+  (void)entries;
+  return env->dxb_mmap.fd;
+#else
 #if IS_WINDOWS
   (void)force_lazy;
   (void)entries;
@@ -195,20 +227,41 @@ mdbx_filehandle_t osal_io_write_handle(const MDBX_env *env, bool force_lazy, siz
     return env->dxb_mmap.fd;
   return env->osal_io.dsync_fd;
 #endif /* Windows */
+#endif /* MDBX_HAVE_PWRITEV2 */
+}
+
+/* The data batches' transport shape, see the declaration in osal.h: the
+ * same predicate the handle choice served by the descriptor identities on
+ * the dsync-descriptor platforms, and the flag's decision on the
+ * pwritev2() one. */
+MDBX_INTERNAL bool osal_io_write_through(const MDBX_env *env, bool force_lazy, size_t entries) {
+#if MDBX_HAVE_PWRITEV2
+  /* the same conditions the dsync descriptor's open served by its absence
+   * on the master tree: the weak-tail modes (and the deprecated mapped-async
+   * one) keep their data in the page cache deliberately - no self-syncing
+   * write for their batches */
+  return !force_lazy && !(env->flags & (MDBX_SAFE_NOSYNC | DEPRECATED_MAPASYNC)) &&
+         entries <= env->options.writethrough_threshold && atomic_load64(&env->lck->unsynced_pages, mo_Relaxed) == 0;
+#else
+  return osal_io_write_handle(env, force_lazy, entries) != env->dxb_mmap.fd;
+#endif /* MDBX_HAVE_PWRITEV2 */
 }
 
 int osal_io_lck_init_flush(MDBX_env *env, size_t bytes) {
-  return osal_msync_granularity(&env->lck_mmap, bytes, OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE);
+  return osal_msync_granularity(&env->lck_mmap, bytes, OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE, &env->osal_io.caps);
 }
 
 int osal_copy_sync_data_fd(mdbx_filehandle_t fd) {
-  int rc = osal_flush_granularity(fd, OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE);
+  /* the copy's flush serves a foreign destination file: no capability
+     latch is consulted nor set (the environment's own volume is another
+     one, and a copy's refusal says nothing about it) */
+  int rc = osal_flush_granularity(fd, OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE, nullptr);
   MPROBE_FAULT(osal_copy_sync_data_err, rc);
   return rc;
 }
 
 int osal_copy_sync_meta_fd(mdbx_filehandle_t fd) {
-  int rc = osal_flush_granularity(fd, OSAL_IO_GRADE_FULL);
+  int rc = osal_flush_granularity(fd, OSAL_IO_GRADE_FULL, nullptr);
   MPROBE_FAULT(osal_copy_sync_meta_err, rc);
   return rc;
 }

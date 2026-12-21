@@ -8,6 +8,7 @@ int iov_init(MDBX_txn *const txn, iov_ctx_t *ctx, size_t items, size_t npages, m
   ctx->env = txn->env;
   ctx->ior = &txn->env->ioring;
   ctx->fd = fd;
+  ctx->writethrough = false /* the caller decides, see txn_write()/spill */;
   ctx->coherency_timestamp =
       (check_coherence || txn->env->lck->pgops.incoherence.weak) ? 0 : UINT64_MAX /* не выполнять сверку */;
   ctx->err = osal_ioring_prepare(ctx->ior, items, pgno_ceil2sp_bytes(txn->env, npages));

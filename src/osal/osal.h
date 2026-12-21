@@ -212,6 +212,41 @@ typedef struct osal_mmap {
 #endif
 #endif /* MDBX_HAVE_PWRITEV */
 
+/* The pwritev2() availability (the owner's directive for the data path:
+ * on Linux every data-path write goes through pwritev2() when available,
+ * the RWF flags carrying the batch's durability per the mode, a single
+ * runtime latch on EOPNOTSUPP/ENOSYS falling back to the plain write plus
+ * the explicit flush). The libc wrapper exists since glibc 2.26 (the same
+ * feature-test shape as the copy_file_range ladder of options.h; preface.h
+ * defines _GNU_SOURCE on Linux unless it is disabled), on bionic since
+ * API 28. The platforms without it keep the write-through dsync descriptor
+ * of the master shape. The __GLIBC_PREREQ() token is probed only inside a
+ * __GLIBC__-nested group: an undefined function-like macro inside #if is
+ * a parse error, not a zero. */
+#ifndef MDBX_HAVE_PWRITEV2
+#if defined(__ANDROID_API__)
+#if __ANDROID_API__ >= 28
+#define MDBX_HAVE_PWRITEV2 1
+#else
+#define MDBX_HAVE_PWRITEV2 0
+#endif /* __ANDROID_API__ >= 28 */
+#elif defined(__linux__) || defined(__gnu_linux__)
+/* the wrapper is declared only under __USE_GNU (preface.h defines _GNU_SOURCE
+ * unless the MDBX_DISABLE_GNU_SOURCE option disabled it) */
+#if defined(_GNU_SOURCE) && defined(__GLIBC__) && defined(__GLIBC_PREREQ)
+#if __GLIBC_PREREQ(2, 26)
+#define MDBX_HAVE_PWRITEV2 1
+#else
+#define MDBX_HAVE_PWRITEV2 0
+#endif /* __GLIBC_PREREQ(2, 26) */
+#else
+#define MDBX_HAVE_PWRITEV2 0
+#endif /* _GNU_SOURCE && __GLIBC__ */
+#else
+#define MDBX_HAVE_PWRITEV2 0
+#endif /* Linux/bionic */
+#endif /* MDBX_HAVE_PWRITEV2 */
+
 typedef struct ior_item {
 #if IS_WINDOWS
   OVERLAPPED ov;
@@ -376,6 +411,16 @@ typedef struct osal_io_caps {
   bool distrust;           /* optimistic cache answers must not be trusted */
   bool media_rotational;   /* advisory: rotational media detected */
   bool probed;             /* the snapshot was actually taken */
+  /* the runtime-evidence latch of the granular flush capability (the
+   * dispatch tables latch the per-volume capability, issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1004): the
+   * granular request is attempted while this stands, and the first refusal
+   * of a granular call flips it off - a known-rejected request is not
+   * repeated. Unset means "unknown, attempt". Meaningful on the platforms
+   * with a granular primitive (Windows' NtFlushBuffersFileEx), where the
+   * undocumented per-filesystem refusals (ReFS and the other non-NTFS)
+   * are the case in point. */
+  bool granular_flush;
 } osal_io_caps_t;
 
 /* The resolution of select(policy, snapshot): how the flush points treat the
@@ -387,6 +432,60 @@ enum osal_flush_resolution {
   OSAL_FLUSH_RESOLVED_MAYBE = 1,  /* the engine leans against flushing */
   OSAL_FLUSH_RESOLVED_AS_MODE = 2 /* flush per the durability mode, as today */
 };
+
+/* The merged commit-tail point (the io-dispatch.md design record, the
+ * PR B.1 rework): the commit's three tail actions - the order of the data
+ * before the meta, the meta write, the post-meta durability - served by
+ * ONE dispatch call. The engine names the moment and passes the narrow
+ * inputs; the meta-write mechanics (the sign application, the WRITEMAP
+ * stores, the alias, the pwrite pair, the undo) belong to the engine and
+ * come back as the callbacks below; the implementation serves the shapes
+ * by the platform's syscalls directly, with the fault sites of every
+ * internal step preserved (the injection granularity is the tests'
+ * oracle). The ordering of the data before the meta write is this point's
+ * structural property (the invariant I1): the point calls the meta-write
+ * callback between its order and durability steps, so no caller shape can
+ * sign or write a meta over unordered data. */
+struct meta;
+typedef struct osal_io_commit_tail {
+  unsigned flags;       /* the commit's durability mode (dxb_sync_locked()'s argument) */
+  struct meta *pending; /* the image to sign and write */
+  struct meta *target;  /* the destination meta page */
+  /* the saved old image for the failure undo, nullptr when the transport
+   * has nothing to undo (the WRITEMAP stores) */
+  const struct meta *undo;
+  struct meta *alias; /* the decoded rw-alias of the target, or nullptr */
+  /* the sign action of the commit (decided before the point, applied by
+   * the meta_write callback between the point's order and durability
+   * steps): STEADY signs the meta steady over the order step's success and
+   * resets the durability accounting, KEEP leaves the pending's own sign
+   * untouched (the single-page NOMETASYNC shortcut - no flush, no
+   * accounting change), WEAK signs it weak (the weak-tail commits) */
+#define OSAL_SIGN_STEADY 0
+#define OSAL_SIGN_KEEP 1
+#define OSAL_SIGN_WEAK 2
+  unsigned sign_action;
+  bool order;       /* the order step is required (the data must reach storage first) */
+  bool head_target; /* the destination is the head meta (the re-commit shape) */
+  /* the already-steady skip (a re-commit of the head's own txnid that
+   * needs no write): the point still pays the order step and the callback
+   * still signs the image (with the steady accounting reset), and the
+   * write plus the post-meta durability are skipped - exactly the master's
+   * order, whose step-1 flush preceded the skip notice */
+  bool skip_write;
+  /* the bytes of the data extent the order step flushes (the mapped
+     transport's range); zero when order is false */
+  size_t order_bytes;
+  /* The engine's meta-write mechanics: the sign application and the
+   * transport of the meta image, with its own fault sites and the
+   * write-failure undo. Called back by the point between its order and
+   * durability steps. */
+  int (*meta_write)(MDBX_env *env, const struct osal_io_commit_tail *req);
+  /* The engine's undo of an already-written meta: the durability step's
+   * failure path of the fd transports. Best-effort, as the write-failure
+   * undo inside the callback. */
+  void (*meta_undo)(MDBX_env *env, const struct osal_io_commit_tail *req);
+} osal_io_commit_tail_t;
 
 /* The dispatch table: one entry per semantic I/O moment of the data path,
  * filled by env_io_configure(), read by the engine. Grade-free by
@@ -404,12 +503,13 @@ typedef struct osal_io {
    * meta image, a sign, or the identity erasure); the write-through handle
    * is osal's choice */
   int (*write_meta)(MDBX_env *env, const void *buf, size_t bytes, uint64_t offset);
-  /* the order point: the previously written data must reach stable storage
-   * before the meta write; every steady-signing commit's request carries
-   * the storage sync */
+  /* the order point of the presync (env_sync()'s presync rides it; the
+   * commit's own order step lives inside the merged commit_tail below) */
   int (*flush_after_data)(MDBX_env *env);
-  /* the commit durability after the meta write */
-  int (*flush_after_meta)(MDBX_env *env);
+  /* the merged commit-tail point: the order of the data before the meta,
+   * the meta write (through the engine's callback) and the post-meta
+   * durability - one call, see osal_io_commit_tail_t above */
+  int (*commit_tail)(MDBX_env *env, const osal_io_commit_tail_t *req);
   /* the no-lock kicks of the mapped transport: the spill's and the
    * resize's writeback begins */
   int (*kick)(MDBX_env *env, size_t length_pages);
@@ -493,7 +593,7 @@ typedef struct osal_ioring_write_result {
   int err;
   unsigned wops;
 } osal_ioring_write_result_t;
-MDBX_INTERNAL osal_ioring_write_result_t osal_ioring_write(osal_ioring_t *ior, mdbx_filehandle_t fd);
+MDBX_INTERNAL osal_ioring_write_result_t osal_ioring_write(osal_ioring_t *ior, mdbx_filehandle_t fd, bool writethrough);
 
 MDBX_INTERNAL void osal_ioring_walk(osal_ioring_t *ior, iov_ctx_t *ctx,
                                     void (*callback)(iov_ctx_t *ctx, size_t offset, void *data, size_t bytes));
@@ -639,6 +739,17 @@ MDBX_INTERNAL int osal_pwritev(mdbx_filehandle_t fd, struct iovec *iov, size_t s
 MDBX_INTERNAL int osal_pread(mdbx_filehandle_t fd, void *buf, size_t bytes, uint64_t offset);
 MDBX_INTERNAL int osal_pwrite(mdbx_filehandle_t fd, const void *buf, size_t bytes, uint64_t offset);
 MDBX_INTERNAL int osal_write(mdbx_filehandle_t fd, const void *buf, size_t bytes);
+/* The data-path write of the dispatch (the io-dispatch.md design record,
+ * the owner's directive for the Linux data path): the scatter-gather write
+ * through pwritev2(), the `writethrough` request carried by the syscall's
+ * RWF_DSYNC flag itself - the batch is self-syncing, the order point has
+ * nothing left to flush. A single runtime latch on EOPNOTSUPP/ENOSYS
+ * falls back to the plain write plus the explicit flush (the fallback
+ * keeps the batch's durability by its own fdatasync). On the platforms
+ * without pwritev2() this is the plain write - the write-through shape is
+ * the write-through descriptor's there. */
+MDBX_INTERNAL int osal_dxb_write(mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt, uint64_t offset,
+                                 bool writethrough);
 /* Auxiliary (stub) writes routed through the handle that owns the per-txn body
  * lock; see the comment at the definitions in osal.c. */
 MDBX_INTERNAL int osal_dxb_write_stub(const MDBX_env *env, const void *buf, size_t bytes, uint64_t offset);
@@ -702,7 +813,18 @@ MDBX_INTERNAL void osal_io_probe_target(MDBX_env *env, osal_io_caps_t *caps);
  * Windows-only, like the durable-iopath read-back below. */
 MDBX_INTERNAL mdbx_filehandle_t osal_io_meta_handle(const MDBX_env *env);
 MDBX_INTERNAL bool osal_io_meta_is_lazy(const MDBX_env *env);
+/* The negation of meta_is_lazy above: whether the meta-region writes carry
+ * their durability by themselves (the write-through descriptor, or the
+ * RWF_DSYNC flag of the data-path write where the descriptor is gone). */
+MDBX_INTERNAL bool osal_io_meta_write_through(const MDBX_env *env);
 MDBX_INTERNAL mdbx_filehandle_t osal_io_write_handle(const MDBX_env *env, bool force_lazy, size_t entries);
+/* The data batches' transport shape (the accounting's input): whether the
+ * batch the write_handle choice serves is self-syncing - the write-through
+ * descriptor, or the RWF_DSYNC flag of the data-path write. The negation
+ * of it is exactly what the engine accounts into unsynced_pages (the
+ * legacy `ctx->fd == lazy_fd` check, which the one-descriptor leg cannot
+ * tell the shape by anymore). */
+MDBX_INTERNAL bool osal_io_write_through(const MDBX_env *env, bool force_lazy, size_t entries);
 
 #if IS_WINDOWS
 MDBX_INTERNAL mdbx_filehandle_t osal_io_data_lock_handle(const MDBX_env *env);
@@ -745,8 +867,8 @@ MDBX_INTERNAL bool osal_io_elided(const MDBX_env *env, const char *point);
  * the mapped range's flush. The dispatch points call these with their
  * derived shapes; the copy and lck-init consumers - with the fixed shapes
  * of their contracts. */
-MDBX_INTERNAL int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade);
-MDBX_INTERNAL int osal_msync_granularity(osal_mmap_t *map, size_t length, const unsigned grade);
+MDBX_INTERNAL int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade, osal_io_caps_t *caps);
+MDBX_INTERNAL int osal_msync_granularity(osal_mmap_t *map, size_t length, const unsigned grade, osal_io_caps_t *caps);
 
 /* The data-flush grade of the order point, derived from the commit
  * context (io_pending_extent/io_pending_grew, src/internals.h): no meta
