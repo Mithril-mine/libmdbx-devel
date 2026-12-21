@@ -386,6 +386,109 @@ producer-край маркер→данные оградой не выражае
 volatile→atomics —
 [#1050](https://github.com/Mithril-mine/libmdbx-devel/issues/1050).
 
+### Лемма `osal-io-dispatch`: диспетчеризация пути данных `osal_io_t` и flush-политика — инварианты I1–I4
+
+Единая модель пути данных (дизайн — io-dispatch.md design record, проектная
+документация диспетчеризации I/O, issue
+[#1015](https://github.com/Mithril-mine/libmdbx-devel/issues/1015)): движок
+держит таблицу семантических I/O-моментов `osal_io_t` (поле `osal_io`
+`MDBX_env`; точки `write_pages`, `write_meta`, `flush_after_data`,
+`flush_after_meta`, `kick`, `flush_whole`, `set_size`, `msync_range`; два
+reserve-слота по прецеденту `clc_t`), заполненную OSAL'ом
+(`osal_io_configure()` в src/osal/osal-io.c, реализации в
+src/osal/{posix,windows}/osal-io.c), и только читает её. Смена поведения —
+выбор реализации, не машинерия вызова: примитив, дескриптор, ветви
+возможностей, fail-and-retry и элизия flush-политики — сторона osal; grade
+запроса (`enum osal_syncmode_bits` — словарь сырого слоя) переходит границу
+как узкий параметр, потому что режим транзакции переопределяет режим
+окружения в `dxb_sync_locked()` и поточечные градиенты (SYNC_SIZE/SYNC_IODQ)
+выводятся на местах вызова. Инструментация точки — в реализации: COLLECT-сайт
+с монотонным штампом последовательности (`osal_io.seq`, один писатель под
+writer lock) и FAULT-сайт (`osal_io_*_err`), чем ноги тестов доказывают
+поток и отказы без двойного исполнения I/O.
+
+Интерфейс точек grade-free: движок называет семантический момент и передаёт
+узкие параметры (батч, образ меты, диапазон), реализация выводит grade сырого
+слоя (`enum osal_syncmode_bits` — внутренний словарь osal) из состояния
+окружения — флагов режимов и роста файла против steady-чекпоинта
+(`osal_io_derive_data_grade()` в src/osal/osal-io.c: DATA всегда, бит
+metadata-writeback при `pending.fua > steady.now`, на Windows — storage sync
+для каждого steady-подписывающего коммита); в `src/` вне `src/osal/` — ноль
+констант этого словаря (гейт-критерий). Инвариантный набор (критерии
+доказательства, матрица ячеек — раздел correctness proofs дизайн-документа;
+здесь — договор и места):
+
+- **I1, порядок.** Мета не подписывается steady до успешной точки порядка:
+  в `dxb_sync_locked()` (src/dxb.c, `@anchor:dxb-sync-locked-ordering-flag`)
+  флаг успеха точки порядка (`order_point_ok`) утверждается debug-assert'ом
+  перед `meta_sign_as_steady()`, в release краем служит естественный порядок
+  кода (`goto fail` при отказе). Доказательство в CI: ноги последовательностей
+  io-dispatch-commit (tests/ut/durability/io-dispatch-commit.c++) —
+  штампы `flush_after_data` < `write_meta` на ногах явной записи
+  (durable/NOMETASYNC/SAFE_NOSYNC); нога WRITEMAP держит счёт (данные и мета —
+  один пункт `msync_range`, внутри него порядок — естественный порядок кода).
+- **I2, долговечность по контракту режима.** durable — durability;
+  NOMETASYNC — данные durable, мета может потеряться (учёт `unsynced_pages`);
+  SAFE_NOSYNC — мета weak; UTTERLY — ничего; градация сохраняется дословно —
+  реализация выводит те же примитивы, что вызывал мастер, pgops считают то же
+  (durability+wait, счёт в реализациях). Доказательство: строгая таблица
+  io-budget (tests/ut/durability/io-budget.c++) зелёная на Linux без
+  перепривязки — поток синхросистемных вызовов равен мастеру.
+- **I3, отказ.** I/O-ошибка любой durability-точки = ошибка записи →
+  ENV_FATAL_ERROR → следующий `mdbx_txn_begin()` отвечает MDBX_PANIC, ничего
+  не подписано steady поверх несинхронного (пreopen читает слабую мету —
+  восстановление). Исключения каталогизированы: отказ записи батча данных
+  (`write_pages`, отказ до всякой flush/меты) не фатален — страницы
+  принадлежат только прерванной транзакции; flush'и копии (запись в чужой
+  destination через `osal_copy_sync_*_fd()`) не фатальны — отказ копии не
+  есть отказ окружения. Доказательство: fault-ноги каждой точки
+  (flush_after_data, flush_after_meta, write_meta, write_pages, kick,
+  msync_range, presync/flush_after_data, копийные обёртки) в
+  io-dispatch-commit, с reopen-свидетелем «старая голова, отказанная запись
+  отсутствует». Два намеренных фикса недочётов мастера каталогизированы в
+  заголовке io-budget (#1073): windows-nometasync-steady-meta-ahead-of-its-
+  data (п.1: каждый steady-подписывающий коммит несёт storage sync) и
+  safe-nosync-full-sync-per-commit (п.2: weak-tail коммиты не выдают
+  durability-запрос вовсе — ни шаг 1, ни flush меты).
+- **I4, поток запросов равен бюджетной таблице.** На Linux счёт примитивов
+  на эталонной нагрузке R равен мастеру — строгие строки io-budget зелёны
+  без перепривязки (обоснование — каталог фиксов #1073 ниже: подмешивание
+  NOMETASYNC и отсечка jolt-платформ); Windows-строки перепинованы
+  намеренно (каждая — пункт каталога), ноги последовательностей
+  io-dispatch-commit держат форму потока по режим×нога.
+
+Граница открытых режимов (open-mode boundary): провижининг дескрипторов
+(парковка позиций, write-through dsync-дескриптор, выбор мета-ручки,
+Windows overlapped/direct) принадлежит osal —
+`osal_io_configure(OSAL_IO_CONFIGURE_OPEN)`, хранение — поля `osal_io_t`
+(`dsync_fd`, `fd4meta`, `overlapped_direct`); движок читает назад акцессорами
+`osal_io_meta_handle()`/`osal_io_data_lock_handle()`/
+`osal_io_write_handle()`/`osal_io_meta_is_lazy()`/
+`osal_io_durable_iopath()` (src/osal/osal-io.c). Механический критерий: grep
+`fd4meta|dsync_fd|overlapped_fd` вне src/osal — 8 попаданий (все — жизненный
+цикл: сбросы при create/info_ex, assert при close, teardown lck-destroy)
+против 74 до диспетчеризации. `osal_io_shutdown()` (src/osal/osal-io.c,
+`@anchor:osal-io-shutdown`) откатывает любой префикс последовательности
+провижининга — путь неудачного `mdbx_env_open()` (урок gh0317). Протокол
+блокировок Windows (`lck-windows.c`) берёт дескриптор данных общим
+акцессором `data_lock_handle`; константы и структуры lock-файла остаются
+в движке. Flush-политика (`MDBX_opt_flush_policy`, значения 0–4, default
+auto; проводка — src/api-opts.c): пять позиций, `osal_io_flush_select()` —
+чистая функция первого совпадения (RAM-backed → provably-no-op flush на
+доверенном транспорте → battery (UPS — не AC) → поток режима); «unknown»
+никогда не меняет поведение; элизия resolved-NEVER обслуживает запросы
+точек no-op'ом только для собственного файла данных окружения (foreign-fd
+flush'и копии — всегда по режиму); явные definitely-no/definitely-yes
+исполняются дословно, пробы игнорируются. Смена опции пересобирает таблицу
+синхронно (`OSAL_IO_CONFIGURE_POLICY`); уходящий в полёт запрос завершается
+под прежним диспетчером (реализации без состояния, поэтапная копия таблицы).
+
+Places: точки вызова перечислены в теле коммита диспетчеризации; таблица —
+src/osal/osal.h; реализация и провижининг — src/osal/osal-io.c;
+пробы стадии 1 — src/osal/{posix,windows}/osal-io.c; ноги —
+tests/ut/durability/io-dispatch-commit.c++ и tests/ut/details/io-dispatch.c++
+(таблица select() и пробы tmpfs/диска через testing API).
+
 Граница правила: направление «свежие данные + устаревший txnid»
 одной consumer-стороной не закрывается; до producer-края оно оставалось
 возможным при якоре во всех местах: писатель публикует слот как
