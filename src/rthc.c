@@ -65,12 +65,10 @@ __cold MDBX_env *rthc_sibling_find(const MDBX_env *const env) {
 /* @anchor: rthc-sibling-find-by-dxb */
 __cold MDBX_env *rthc_sibling_find_by_dxb(const MDBX_env *const env, const MDBX_env *const after) {
   eASSERT0(env, osal_fileid_is_set(&env->dxb_fileid));
-  /* The consumer fence of the publication this search reads: the dxb-fileid
-   * is formed before the neighbors' rthc-registration (env_open()), so its
-   * visibility is ordered by the rthc_lock() of this search - the guarded
-   * load below pairs with the producers' fences the same way
-   * rthc_neighbor_check()'s one does. */
-  osal_fence_consumer();
+  /* No fence pairs with anything here: the dxb-fileid has no unsynchronized
+   * writer - it is formed in env_open() strictly before lck_setup() registers
+   * the environment, and both the registration and this search's table reads
+   * hold the rthc_lock(), whose acquire/release alone carries the visibility. */
   size_t i = 0;
   if (after) {
     eASSERT0(env, after != env);
@@ -534,8 +532,6 @@ __cold int rthc_remove(MDBX_env *const env) {
         void *tmp = rthc_table;
         rthc_table = rthc_table_static;
         rthc_limit = RTHC_INITIAL_LIMIT;
-        /* publish the static table before giving the dynamic one away */
-        osal_fence_full();
         osal_free(tmp);
       }
       break;
