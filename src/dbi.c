@@ -1017,13 +1017,15 @@ static int dbi_open_locked(MDBX_txn *txn, cursor_couple_t *maindb_cx, unsigned u
 
 create:
   tASSERT0(txn, rc == MDBX_SUCCESS || rc == MDBX_NOTFOUND);
-  uint8_t dbi_state =
+  /* not "dbi_state": that name would shadow the dbi_state() accessor to the end of the function
+   * and block the guard accesses below */
+  uint8_t state_shape =
       clone ? DBI_LINDO | DBI_VALID | DBI_FRESH : /* re-opened after uncommitted close */ DBI_LINDO | DBI_VALID;
   if (unlikely(rc != MDBX_SUCCESS)) {
     rc = tbl_create(txn, &maindb_cx->outer, slot, &name, user_flags);
     if (unlikely(rc != MDBX_SUCCESS))
       goto bailout;
-    dbi_state |= clone ? DBI_CREAT | DBI_DIRTY : /* re-created after uncommitted removal */ DBI_DIRTY;
+    state_shape |= clone ? DBI_CREAT | DBI_DIRTY : /* re-created after uncommitted removal */ DBI_DIRTY;
   }
 
   /* Got info, register DBI in this txn */
@@ -1038,7 +1040,7 @@ create:
   eASSERT0(env, !txn->cursors[slot]);
   /* для клонов слот заявлен этим вызовом и битов «новой таблицы» семьи не
    * несёт; для повторного создания на слоте из ветки скана сохраняем их */
-  txn->dbi_state[slot] = dbi_state | (clone ? 0 : (txn->dbi_state[slot] & (DBI_CREAT | DBI_FRESH | DBI_DIRTY)));
+  txn->dbi_state[slot] = state_shape | (clone ? 0 : (txn->dbi_state[slot] & (DBI_CREAT | DBI_FRESH | DBI_DIRTY)));
   if (clone) {
     env->dbs_flags[slot] = (uint8_t)txn->dbs[slot].flags;
     rc = dbi_bind(txn, slot, user_flags, keycmp, datacmp);
@@ -1172,14 +1174,26 @@ int dbi_open(MDBX_txn *txn, const MDBX_val *const name, unsigned user_flags, MDB
     if (unlikely(rc != MDBX_SUCCESS)) {
       if (rc != MDBX_BAD_DBI)
         return rc;
-      if (txn->dbi_state[slot] & DBI_SLAIN) {
+      /* The shape reads of this leg go through the guard: unlike the scan branch (under dbi_lock),
+       * this lockfree leg allows the import's real early MDBX_BAD_DBI - a concurrent mdbx_dbi_close()
+       * of the same slot between the fastpath validation and dbi_check() frees the slot, the lazy
+       * import answers its early refusal without importing, and a direct read would hit the recycled
+       * transaction's memory the setup declares by VALGRIND_MAKE_MEM_UNDEFINED(). The guard answers
+       * the deterministic 0-shape for the unimported slot: neither DBI_SLAIN nor (DBI_OLDEN|DBI_LINDO)
+       * nor DBI_LINDO, so this leg answers its MDBX_BAD_DBI regardless of MDBX_CREATE - the honest,
+       * garbage-independent refusal for a slot concurrently closed under this open (a defined,
+       * imported shape keeps the branches below as before). Routed to the locking slowpath instead,
+       * the collision would silently re-open the table (possibly reusing the just-freed slot) - the
+       * early refusal is the smaller surprise (the dbi-state-shape-of-unimported-slot lemma of
+       * docs/engineering/libmdbx-invariants.md). */
+      if (dbi_state(txn, slot) & DBI_SLAIN) {
         /* таблица была удалена в этой или в зафиксированной дочерней транзакции,
          * метка может быть в композиции с битами «новой таблицы» семьи */
         if ((user_flags & MDBX_CREATE) == 0)
           return MDBX_NOTFOUND;
         goto slowpath_locking;
       }
-      if (txn->dbi_state[slot] != (DBI_OLDEN | DBI_LINDO) && txn->dbi_state[slot] != DBI_LINDO)
+      if (dbi_state(txn, slot) != (DBI_OLDEN | DBI_LINDO) && dbi_state(txn, slot) != DBI_LINDO)
         return rc;
       /* хендл использовался, стал невалидным, но теперь явно пере-открывается,
        * либо был инициализирован в дочерней транзакции, но она была прервана */
