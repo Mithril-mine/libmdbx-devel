@@ -129,7 +129,10 @@ remains only as the SourceCraft cube runner.
   (`repository_dispatch`/`workflow_dispatch`) are exempt from both roles: never cancelled
   as superseded or as rewritten history, never a same-SHA dedup twin. A dispatch is a
   deliberate proof of a chosen ref, not branch lineage
-  ([#979](https://github.com/Mithril-mine/libmdbx-devel/issues/979)). A follow-up commit that touches no common-prefix file keeps the superseded
+  ([#979](https://github.com/Mithril-mine/libmdbx-devel/issues/979)). A `schedule` run (the
+  weekly coverage export) is not branch lineage either: it is never cancelled as superseded
+  or rewritten history and never preserved, so a master push inside its window leaves it in
+  flight ([#1037](https://github.com/Mithril-mine/libmdbx-devel/issues/1037)). A follow-up commit that touches no common-prefix file keeps the superseded
   run alive — its in-flight cells are provably unaffected — and spawns only the complement
   of the preserved selection; any common-code change still cancels-and-reruns. Branch names
   are normalized (`refs/heads/` stripped) before the Actions API call, so supersede works
