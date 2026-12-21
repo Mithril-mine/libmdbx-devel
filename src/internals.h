@@ -487,6 +487,12 @@ struct MDBX_env {
   osal_mmap_t dxb_mmap; /* The main data file */
 #define lazy_fd dxb_mmap.fd
   mdbx_filehandle_t dsync_fd, fd4meta;
+  /* The I/O dispatch table (io-dispatch.md design record): the semantic
+   * I/O moments of the data path, filled by osal_io_configure() and re-filled
+   * on a flush-option change or on a refused capability's evidence; the
+   * engine only reads the entries. The zeroed state (the table of an
+   * environment whose options never touched the flush policy) is inert. */
+  osal_io_t osal_io;
   /* The read-write ALIAS view of the datafile's meta-pages region: a second mapping/view of
    * the same file, through which the commit without MDBX_WRITEMAP writes the metas with
    * direct ordered stores. Exists only under the MDBX_META_RW_ALIAS build option (on by

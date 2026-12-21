@@ -1293,3 +1293,87 @@ __cold void *mdbx_tst_mprobe_alloc(size_t bytes, const char *site) {
 }
 
 #endif /* MDBX_PROBES */
+
+/* ------------------------------------------------------------------------ */
+/* The I/O dispatch's dev-visible surface (io-dispatch.md design record):
+ * the flush-policy resolution and the stage-1 probe set, exercised through
+ * the live linked functions. */
+
+/* The mirrors must stay in sync with the live definitions; a drift here is a
+ * build break, not a silent test skew. */
+STATIC_ASSERT_MSG(sizeof(enum MDBX_tst_io_trit) == sizeof(enum osal_trit) &&
+                      (int)(enum MDBX_tst_io_trit)MDBX_TST_IO_NO == (int)OSAL_TRIT_NO &&
+                      (int)(enum MDBX_tst_io_trit)MDBX_TST_IO_YES == (int)OSAL_TRIT_YES &&
+                      (int)(enum MDBX_tst_io_trit)MDBX_TST_IO_UNKNOWN == (int)OSAL_TRIT_UNKNOWN,
+                  "io trits");
+STATIC_ASSERT_MSG(sizeof(enum MDBX_tst_io_policy) == sizeof(enum osal_flush_policy) &&
+                      (int)(enum MDBX_tst_io_policy)MDBX_TST_IO_POLICY_DEFINITELY_NO ==
+                          (int)FLUSH_POLICY_DEFINITELY_NO &&
+                      (int)(enum MDBX_tst_io_policy)MDBX_TST_IO_POLICY_PROBABLY_NO == (int)FLUSH_POLICY_PROBABLY_NO &&
+                      (int)(enum MDBX_tst_io_policy)MDBX_TST_IO_POLICY_AUTO == (int)FLUSH_POLICY_AUTO &&
+                      (int)(enum MDBX_tst_io_policy)MDBX_TST_IO_POLICY_PROBABLY_YES == (int)FLUSH_POLICY_PROBABLY_YES &&
+                      (int)(enum MDBX_tst_io_policy)MDBX_TST_IO_POLICY_DEFINITELY_YES ==
+                          (int)FLUSH_POLICY_DEFINITELY_YES,
+                  "flush policy positions");
+STATIC_ASSERT_MSG(sizeof(enum MDBX_tst_io_resolution) == sizeof(enum osal_flush_resolution) &&
+                      (int)(enum MDBX_tst_io_resolution)MDBX_TST_IO_RESOLVED_NEVER == (int)OSAL_FLUSH_RESOLVED_NEVER &&
+                      (int)(enum MDBX_tst_io_resolution)MDBX_TST_IO_RESOLVED_MAYBE == (int)OSAL_FLUSH_RESOLVED_MAYBE &&
+                      (int)(enum MDBX_tst_io_resolution)MDBX_TST_IO_RESOLVED_AS_MODE ==
+                          (int)OSAL_FLUSH_RESOLVED_AS_MODE,
+                  "flush resolution outcomes");
+STATIC_ASSERT_MSG(sizeof(MDBX_tst_io_caps_t) == sizeof(osal_io_caps_t), "io caps mirror size");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_io_caps_t, volatile_cache) == offsetof(osal_io_caps_t, volatile_cache),
+                  "io caps mirror offset");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_io_caps_t, flush_effective) == offsetof(osal_io_caps_t, flush_effective),
+                  "io caps mirror offset");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_io_caps_t, ram_backed) == offsetof(osal_io_caps_t, ram_backed),
+                  "io caps mirror offset");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_io_caps_t, on_battery) == offsetof(osal_io_caps_t, on_battery),
+                  "io caps mirror offset");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_io_caps_t, ups) == offsetof(osal_io_caps_t, ups), "io caps mirror offset");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_io_caps_t, distrust) == offsetof(osal_io_caps_t, distrust),
+                  "io caps mirror offset");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_io_caps_t, media_rotational) == offsetof(osal_io_caps_t, media_rotational),
+                  "io caps mirror offset");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_io_caps_t, probed) == offsetof(osal_io_caps_t, probed), "io caps mirror offset");
+
+__cold int mdbx_tst_io_flush_select(uint8_t policy, const MDBX_tst_io_caps_t *caps) {
+  if (unlikely(!caps))
+    return MDBX_EINVAL;
+  osal_io_caps_t native;
+  memcpy(&native, caps, sizeof(native));
+  return osal_io_flush_select(policy, &native);
+}
+
+__cold int mdbx_tst_io_probe_path(const char *path, uint8_t policy, MDBX_tst_io_caps_t *caps, uint8_t *resolved) {
+  if (unlikely(!caps))
+    return MDBX_EINVAL;
+  /* The stack environment is the probe set's context only (the same shape
+   * mdbx_env_info_ex() uses for its one-shot reads): the probes need the
+   * pathname and know to skip the descriptor-dependent channels when the
+   * handle is invalid. Configure never touches the environment's own state
+   * beyond the table it stages. */
+  MDBX_env env;
+  memset(&env, 0, sizeof(env));
+  env.dxb_mmap.fd = INVALID_HANDLE_VALUE;
+  env.osal_io.flush_policy = policy;
+#if IS_WINDOWS
+  pathchar_t *wide = nullptr;
+  if (path && unlikely(osal_mb2w(path, &wide) != MDBX_SUCCESS))
+    return MDBX_EINVAL;
+  env.pathname.dxb = wide;
+#else
+  /* read-only use: osal_io_configure() and the probes never mutate the
+   * pathname, and the const is cast away only to place it */
+  env.pathname.dxb = (pathchar_t *)(size_t)path;
+#endif /* Windows */
+  const int rc = osal_io_configure(&env, OSAL_IO_CONFIGURE_OPEN);
+  memcpy(caps, &env.osal_io.caps, sizeof(*caps));
+  if (resolved)
+    *resolved = env.osal_io.flush_resolved;
+#if IS_WINDOWS
+  if (wide)
+    osal_free(wide);
+#endif /* Windows */
+  return rc;
+}

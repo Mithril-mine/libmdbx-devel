@@ -2680,7 +2680,43 @@ typedef enum MDBX_option {
    *
    * The option value is specified in 1/65536 of second units: minimal 0 (no throttling), default is 5 seconds
    * (327680). */
-  MDBX_opt_shrink_retry_period
+  MDBX_opt_shrink_retry_period,
+
+  /** \brief Controls whether the engine asks the storage device for flush
+   * operations at all, and how it decides so.
+   * \details The durability modes (see \ref sync_modes) say what the engine
+   * must make durable; whether the storage device is asked for flushes on
+   * the way is a property of the concrete host - its storage class and its
+   * power source. This option encodes that decision, with five positions:
+   *
+   *  - 0 `definitely-no` and 4 `definitely-yes` are honoured verbatim and
+   *    unconditionally, the probes are ignored: the user's explicit decision
+   *    - a need of testing, or a workaround for a defect in the `auto`
+   *    support code. `definitely-yes` forces the flush usage of the
+   *    corresponding durable modes, no flush is elided; `definitely-no`
+   *    suppresses the flush usage outright.
+   *  - 1 `probably-no` and 3 `probably-yes` are the engine-tilted positions:
+   *    they change how the engine argues for or against flushing and where
+   *    it leans.
+   *  - 2 `auto` is the detecting position: the engine determines the storage
+   *    and power characteristics itself, at the open, within a bounded
+   *    unprivileged probe window. The resolution order, first match wins:
+   *    a RAM-backed target (tmpfs/ramfs/ramdisk) - flushes are served as
+   *    no-ops; a device whose flush is provably a no-op (no volatile write
+   *    cache / write-through state, when the transport is trusted) - the
+   *    same; on battery power (an UPS is not AC) - the engine leans against
+   *    flushing; anything else, every unknown answer - flush per the
+   *    durability mode, as without the option.
+   *
+   * The option value is one of the positions above: minimal/definitely-no 0,
+   * probably-no 1, default/auto 2, probably-yes 3, definitely-yes 4.
+   * Changing the option re-runs the (cheap) capability snapshot refresh and
+   * the selection synchronously.
+   *
+   * \note This option affects the current process only, is not stored in the
+   * lock file, and therefore neither is inherited by other processes nor
+   * requires any lock-file format change. */
+  MDBX_opt_flush_policy
 } MDBX_option_t;
 
 /** \brief Sets the value of a extra runtime options for an environment.

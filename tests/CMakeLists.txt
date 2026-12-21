@@ -697,6 +697,11 @@ else()
         add_ut(dupfix-addodd SOURCE ut/api/dupfix_addodd.c++)
         set_tests_properties(dupfix-addodd PROPERTIES LABELS "ut;ut.api;ut.dbi")
       endif()
+      # The I/O dispatch's stage-1 units (docs/engineering/io-dispatch.md,
+      # the flush-policy option): the resolution table and the real stage-1
+      # capability probes, both through the testing API's live functions.
+      add_ut(io-dispatch SOURCE ut/details/io-dispatch.c++)
+      set_tests_properties(io-dispatch PROPERTIES LABELS "ut;ut.details")
       add_gtest_merged(t_dbi-capi SOURCES
           ut/dbi/rename_dbi.c++ ut/dbi/nested_drop_abort.c++)
       add_gtest_unit(t_dbi-capi rename-dbi SUITE rename_dbi LABELS "ut;ut.dbi")

@@ -1384,6 +1384,83 @@ LIBMDBX_API uint16_t mdbx_tst_pages2pv(size_t pages);
 LIBMDBX_API unsigned mdbx_tst_cursor_stack_size(void);
 
 /* ------------------------------------------------------------------------ */
+/* The I/O dispatch's dev-visible surface (io-dispatch.md design record).
+ *
+ * The flush-policy resolution `osal_io_flush_select()` and the stage-1
+ * capability probe set are exercised through the live linked functions; the
+ * capability snapshot is mirrored here (pinned against the live definition
+ * in tests/api.c), and the policy positions and resolutions are mirrored as
+ * constants pinned the same way. */
+
+/** \brief The tristate answers of the capability snapshot, the mirror of the
+ * internal `osal_trit`; pinned in tests/api.c.
+ * \ingroup c_testing */
+enum MDBX_tst_io_trit { MDBX_TST_IO_NO = 0, MDBX_TST_IO_YES = 1, MDBX_TST_IO_UNKNOWN = 2 };
+
+/** \brief The flush-policy positions, the mirror of the internal
+ * `osal_flush_policy`; pinned in tests/api.c.
+ * \ingroup c_testing */
+enum MDBX_tst_io_policy {
+  MDBX_TST_IO_POLICY_DEFINITELY_NO = 0,
+  MDBX_TST_IO_POLICY_PROBABLY_NO = 1,
+  MDBX_TST_IO_POLICY_AUTO = 2,
+  MDBX_TST_IO_POLICY_PROBABLY_YES = 3,
+  MDBX_TST_IO_POLICY_DEFINITELY_YES = 4
+};
+
+/** \brief The resolution outcomes of the policy selection, the mirror of the
+ * internal `osal_flush_resolution`; pinned in tests/api.c.
+ * \ingroup c_testing */
+enum MDBX_tst_io_resolution {
+  MDBX_TST_IO_RESOLVED_NEVER = 0,
+  MDBX_TST_IO_RESOLVED_MAYBE = 1,
+  MDBX_TST_IO_RESOLVED_AS_MODE = 2
+};
+
+/** \brief The capability snapshot of the storage target and the power
+ * source, the mirror of the internal `osal_io_caps_t`; the layout is pinned
+ * by `sizeof` and the `offsetof` of every field in tests/api.c. The boolean
+ * answers are the MDBX_TST_IO_* tristate values for the tristate fields and
+ * 0/1 for the plain flags.
+ * \ingroup c_testing */
+typedef struct MDBX_tst_io_caps {
+  uint8_t volatile_cache;
+  uint8_t flush_effective;
+  uint8_t ram_backed;
+  uint8_t on_battery;
+  uint8_t ups;
+  uint8_t distrust;
+  uint8_t media_rotational;
+  uint8_t probed;
+} MDBX_tst_io_caps_t;
+
+/** \brief Runs the live flush-policy resolution over the given position and
+ * snapshot (the pure `select(policy, snapshot)` of io-dispatch.md).
+ *
+ * \param policy  One of \ref MDBX_tst_io_policy.
+ * \param caps    The capability snapshot.
+ * \return One of \ref MDBX_tst_io_resolution.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_io_flush_select(uint8_t policy, const MDBX_tst_io_caps_t *caps);
+
+/** \brief Runs the live stage-1 probe set over a real filesystem path and
+ * returns the capability snapshot it produces, together with the resolution
+ * of the given policy over it.
+ *
+ * This is the live library path: the snapshot comes from the platform
+ * probes of the loaded library, never from a test-local copy. The path may
+ * be a file or a directory; a null path probes the power sources alone.
+ *
+ * \param path      The filesystem path to probe, or null.
+ * \param policy    One of \ref MDBX_tst_io_policy.
+ * \param caps      Receives the probe set's snapshot.
+ * \param resolved  Receives the policy's resolution over the snapshot, may
+ *                  be null.
+ * \return MDBX_SUCCESS, or an error.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_io_probe_path(const char *path, uint8_t policy, MDBX_tst_io_caps_t *caps, uint8_t *resolved);
+
+/* ------------------------------------------------------------------------ */
 /* The probe-bus dev-visible surface (issue https://github.com/Mithril-mine/libmdbx-devel/issues/519 stage 6).
  *
  * The probe-bus self-test places probe sites in its own translation unit -

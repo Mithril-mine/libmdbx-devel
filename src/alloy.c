@@ -6,12 +6,14 @@
 #include "internals.h" /* must be included first */
 
 #include "osal/details.c"
+#include "osal/osal-io.c"
 
 #include "lck-windows.c"
 #include "osal/windows/osal-bootid.c"
 #include "osal/windows/osal-file.c"
 #include "osal/windows/osal-fs.c"
 #include "osal/windows/osal-init.c"
+#include "osal/windows/osal-io.c"
 #include "osal/windows/osal-ioring.c"
 #include "osal/windows/osal-misc.c"
 #include "osal/windows/osal-mmap.c"
@@ -25,6 +27,7 @@
 #include "osal/posix/osal-fs.c"
 #include "osal/posix/osal-futex.c"
 #include "osal/posix/osal-init.c"
+#include "osal/posix/osal-io.c"
 #include "osal/posix/osal-ioring.c"
 #include "osal/posix/osal-misc.c"
 #include "osal/posix/osal-mmap.c"

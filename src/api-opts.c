@@ -128,6 +128,12 @@ void lck_options_init_defaults(MDBX_env *env, lck_t *lck) {
 }
 
 void env_options_init(MDBX_env *env) {
+  /* The flush policy's default position: `auto`, resolved - until the
+   * dispatch table is (re-)selected - to the mode's flush stream, i.e. the
+   * behaviour before the dispatch. The zeroed state of a fresh environment
+   * is DEFINITELY_NO, so the default is set here explicitly. */
+  env->osal_io.flush_policy = FLUSH_POLICY_AUTO;
+  env->osal_io.flush_resolved = OSAL_FLUSH_RESOLVED_AS_MODE;
   env->options.rp_augment_limit = default_rp_augment_limit(env);
   env->options.dp_reserve_limit = default_dp_reserve_limit(env);
   env->options.dp_initial = default_dp_initial(env);
@@ -521,6 +527,20 @@ __cold int mdbx_env_set_option(MDBX_env *env, const MDBX_option_t option, uint64
     env->options.shrink_retry_period = osal_16dot16_to_monotime((uint32_t)value);
     break;
 
+  case MDBX_opt_flush_policy:
+    if (value == /* default */ UINT64_MAX)
+      value = FLUSH_POLICY_AUTO;
+    if (unlikely(value > FLUSH_POLICY_DEFINITELY_YES))
+      return LOG_IFERR(MDBX_EINVAL);
+    if (env->osal_io.flush_policy != (uint8_t)value) {
+      env->osal_io.flush_policy = (uint8_t)value;
+      /* the option's change forces the re-selection of the dispatch's
+       * implementations (io-dispatch.md); synchronous, cheap - a snapshot
+       * refresh and a table lookup */
+      err = osal_io_configure(env, OSAL_IO_CONFIGURE_POLICY);
+    }
+    break;
+
   default:
     return LOG_IFERR(MDBX_EINVAL);
   }
@@ -637,6 +657,10 @@ __cold int mdbx_env_get_option(const MDBX_env *env, const MDBX_option_t option, 
 
   case MDBX_opt_shrink_retry_period:
     *pvalue = osal_monotime_to_16dot16(env->options.shrink_retry_period);
+    break;
+
+  case MDBX_opt_flush_policy:
+    *pvalue = env->osal_io.flush_policy;
     break;
 
   default:
