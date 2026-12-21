@@ -460,6 +460,18 @@ void release_and_reap_child(int (&release)[2], const pid_t child) {
 
 TEST(first_open_choice_race_gh0891, concurrent_first_opens_survive_the_one_shot_choice) {
   const env_files_guard guard({"issue_gh0891.db"});
+  /* The Valgrind-instrumented run does not survive the cell's wide
+   * parallelism: at the 2026-12-20 sweep's -j48 the forked racing child
+   * never exits within its 210s watchdog ("the racing child hangs", the leg
+   * failed at 291s), though memcheck itself stays clean, and even solo the
+   * choreography consumes 184s of the same 210s budget. The same
+   * valgrind-internal wedge family as the open/close churn of
+   * env-open-contention-gh0317 and the WRITEMAP fork-kill scenarios of the
+   * durability corpus (docs/engineering/debugging-methodology.md,
+   * "Санитайзеры и valgrind"). */
+  if (mdbx_tst_running_on_valgrind()) {
+    GTEST_SKIP() << "SKIPPED under Valgrind: the forked racing children wedge the instrumented process";
+  }
   MDBX_TST_TIMEOUT_SKIP();
   /* The choice exists in the OFD-locks builds alone; the zero delay is the
    * availability probe and leaves the state disarmed. */
@@ -525,6 +537,12 @@ TEST(first_open_choice_race_gh0891, concurrent_first_opens_survive_the_one_shot_
 
 TEST(first_open_choice_race_gh0891, fork_inside_the_choice_window_the_childs_first_open_survives) {
   const env_files_guard guard({"issue_gh0891.db"});
+  /* The same Valgrind wedge as the racing leg above: at the sweep's -j48 the
+   * stage child burned its 210s watchdog ("the stage child hangs", the leg
+   * failed at 295s); solo it fits, 124s of the budget. */
+  if (mdbx_tst_running_on_valgrind()) {
+    GTEST_SKIP() << "SKIPPED under Valgrind: the fork-in-window stage child wedges the instrumented process";
+  }
   MDBX_TST_TIMEOUT_SKIP();
   /* The choice exists in the OFD-locks builds alone; the zero delay is the
    * availability probe and leaves the state disarmed. */
