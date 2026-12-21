@@ -18,10 +18,13 @@ __cold int mdbx_gc_info(MDBX_txn *txn, MDBX_gc_info_t *info, size_t bytes, MDBX_
 
   const volatile lck_t *const lck = txn->env->lck;
   if (lck) {
+    /* Best-effort stabilization of the diagnostic values: the writers store
+     * plain monotonic maxima with no release, so this loop is only a
+     * repeat-until-stable heuristic - a mixed pair is possible on weakly
+     * ordered CPUs and is harmless (diagnostics only). */
     do {
       info->max_reader_lag = lck->pgops.gc_prof.max_reader_lag;
       info->max_retained_pages = lck->pgops.gc_prof.max_retained_pages;
-      osal_memory_fence(mo_AcquireRelease, false);
     } while (unlikely(info->max_reader_lag != lck->pgops.gc_prof.max_reader_lag ||
                       info->max_retained_pages != lck->pgops.gc_prof.max_retained_pages));
   }
