@@ -400,7 +400,7 @@ mo_c11_store отображает mo_AcquireRelease в memory_order_release, т�
 ([#1048](https://github.com/Mithril-mine/libmdbx-devel/issues/1048)): в
 `ro_seize()` (src/txn-ro.c), в `txn_ro_clone()` (src/txn-ro.c) — публикация
 used/retired клона и её откат (`safe64_reset_compare()` +
-release-обнуление used/retired). Аргумент (C11 7.17.4p3 + 5.1.2.4p22,
+release-обнуление used/retired). Аргумент (C11 5.1.2.4p11 + 5.1.2.4p22,
 per-site один и тот же): acquire-чтение r3, прочитавшее свежие данные,
 синхронизируется с release-записью данных, поэтому предшествующие ей по
 program order записи маркера видны до r3 и до следующего за ним
@@ -432,7 +432,7 @@ relaxed-перечитывания данных после него: у свеж
 (src/txn-ro.c), и в bailout `mdbx_txn_clone()` (src/api-txn.c) маркер (`safe64_reset()`,
 UINT64_MAX) записывается первым, затем нули данных release-записями (`mo_AcquireRelease`) —
 пара «валидный txnid + обнулённые данные» ненаблюдаема: нули не могут стать видимыми раньше
-маркера, а acquire-чтение нулей синхронизируется с release-записью (C11 7.17.4p3), поэтому
+маркера, а acquire-чтение нулей синхронизируется с release-записью (C11 5.1.2.4p11), поэтому
 маркер happens-before последующих перевычитываний txnid (5.1.2.4p22) — прежнее валидное
 значение перевычитывание вернуть не может, и в acquire-форме (`mvcc_snapshot_oldest_rw()`,
 src/mvcc-readers.c) равенства валидации пару исключают; у `mdbx_reader_list()`
@@ -446,7 +446,9 @@ consumer-край [#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1
 (release-запись retired в `ro_seize()`/`txn_ro_clone()` предшествует записи txnid). Юнит
 reader-slot-producer-fence-gh1048
 (tests/ut/issues/reader-slot-producer-fence-gh1048.c++) держит ногу: строки с
-`bytes_used == 0` — отказ (счётчик «release windows»), прежде такие строки
+`bytes_used == 0` — отказ на TSO-целях юнита (классификация kTsoTarget), на
+слабо-упорядоченных — счётчик «release windows» (остаток consumer-края
+[#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072)), прежде такие строки
 толерировались. До исправления
 по трассе потребителей (кредитованный txnid всегда текущий-или-старый ⇒
 оценка oldest только занижается ⇒ GC-detent консервативен; retired идёт в
@@ -464,7 +466,7 @@ r1 = load_acquire(x); r3 = load_acquire(y); r4 = load_acquire(x)`;
 `exists (1:r1=1 /\ 1:r4=1 /\ 1:r2=1 /\ 1:r3=1)` — Sometimes на слабых
 моделях (C11/AArch64/RISC-V RVWMO) с relaxed-записью y, Never с
 release-записью y: r3 acquire, прочитавшее y = 1, синхронизируется с
-release-записью y (C11 7.17.4p3) ⇒ маркер W(x, 0) виден до r3 и до r4
+release-записью y (C11 5.1.2.4p11) ⇒ маркер W(x, 0) виден до r3 и до r4
 (5.1.2.4p22 исключает старое значение r4) ⇒ равенства валидации требуют
 тогда старых данных в обоих перечитываниях; на TSO — Never даже с
 relaxed-записью (порядок load-load сохраняет r2 перед r1). Одиночная форма
