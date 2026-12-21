@@ -486,8 +486,13 @@ int dbi_update(MDBX_txn *txn, bool commit) {
           env->dbs_flags[dbi] = 0;
           env->kvs[dbi].name.iov_len = 0;
           env->kvs[dbi].name.iov_base = nullptr;
+          /* the publication of the slot close (all the plain stores above) is
+           * carried by the release-store of the sequence itself; the buffer is
+           * unreachable as a chain node (next/timestamp) until it is linked
+           * into the defer list, which is read only under dbi_lock; its
+           * dereference through a stale fastpath snapshot is carried by the
+           * >= 1 second dbi_defer_release() delay */
           atomic_store32(&env->dbi_seqs[dbi], seq, mo_AcquireRelease);
-          osal_fence_producer();
           item->next = defer_chain;
           defer_chain = item;
         } else {
@@ -1163,8 +1168,20 @@ int dbi_open(MDBX_txn *txn, const MDBX_val *const name, unsigned user_flags, MDB
     if (!name_match)
       continue;
 
-    /* re-validate the slot against a possibly stale writeback, both sides */
-    osal_fence_full();
+    /* Re-validate the slot against a possibly stale writeback. The consumer
+     * fence anchors the consequential validation reads below to the
+     * snap_cmp() call: the user comparator is an opaque code that may store
+     * and even re-enter the API mutating the registry (under dbi_lock), so
+     * these reads must not be performed before the call has completed. The
+     * seq_cst strength is not required: the comparator's own stores have no
+     * cross-thread counterpart, for no observer makes a decision pairing
+     * them with this validation's reads - the registry writers read only the
+     * registry under dbi_lock, so the full fence would just drain the store
+     * buffer (the explicit-fence-last-resort lemma of
+     * docs/engineering/libmdbx-invariants.md). The lifetime of snap_name,
+     * which the comparator dereferences before this validation, rests on the
+     * >= 1 second defer delay of dbi_defer_release(), not on any fence. */
+    osal_fence_consumer();
     if (user_flags != MDBX_ACCEDE &&
         (((user_flags ^ snap.flags) & DB_PERSISTENT_FLAGS) || (keycmp && keycmp != env->kvs[slot].clc.k.cmp) ||
          (datacmp && datacmp != env->kvs[slot].clc.v.cmp)))
@@ -1348,8 +1365,13 @@ static defer_free_item_t *dbi_close_locked(MDBX_env *env, size_t dbi) {
     env->dbs_flags[dbi] = 0;
     env->kvs[dbi].name.iov_len = 0;
     env->kvs[dbi].name.iov_base = nullptr;
+    /* the publication of the slot close (all the plain stores above) is
+     * carried by the release-store of the sequence itself; the buffer is
+     * unreachable as a chain node (next/timestamp) until it is linked into
+     * the defer list, which is read only under dbi_lock; its dereference
+     * through a stale fastpath snapshot is carried by the >= 1 second
+     * dbi_defer_release() delay */
     atomic_store32(&env->dbi_seqs[dbi], seq, mo_AcquireRelease);
-    osal_fence_producer();
     defer_item->next = nullptr;
 
     if (env->n_dbi == dbi + 1) {
