@@ -124,7 +124,8 @@ static size_t default_presync_threshold_bytes(const MDBX_env *env) {
 }
 
 void lck_options_init_defaults(MDBX_env *env, lck_t *lck) {
-  lck->presync_threshold.weak = (pgno_t)bytes_ceil2os_pgno(env, default_presync_threshold_bytes(env));
+  atomic_store32(&lck->presync_threshold, (uint32_t)bytes_ceil2os_pgno(env, default_presync_threshold_bytes(env)),
+                 mo_Relaxed);
 }
 
 void env_options_init(MDBX_env *env) {
@@ -222,7 +223,7 @@ __cold int mdbx_env_set_option(MDBX_env *env, const MDBX_option_t option, uint64
        * different threshold than the requested one (sync-bytes-threshold-truncation) */
       return LOG_IFERR(MDBX_EINVAL);
     value = bytes2pgno(env, (size_t)value + env->ps - 1);
-    if ((uint32_t)value != atomic_load32(&env->lck->autosync_threshold, mo_AcquireRelease) &&
+    if ((uint32_t)value != atomic_load32(&env->lck->autosync_threshold, mo_Relaxed) &&
         atomic_store32(&env->lck->autosync_threshold, (uint32_t)value, mo_Relaxed)
         /* Дергаем sync(force=off) только если задано новое не-нулевое значение
          * и мы вне транзакции */
@@ -243,7 +244,7 @@ __cold int mdbx_env_set_option(MDBX_env *env, const MDBX_option_t option, uint64
     if (unlikely(value > UINT32_MAX))
       return LOG_IFERR(MDBX_EINVAL);
     value = osal_16dot16_to_monotime((uint32_t)value);
-    if (value != atomic_load64(&env->lck->autosync_period, mo_AcquireRelease) &&
+    if (value != atomic_load64(&env->lck->autosync_period, mo_Relaxed) &&
         atomic_store64(&env->lck->autosync_period, value, mo_Relaxed)
         /* Дергаем sync(force=off) только если задано новое не-нулевое значение
          * и мы вне транзакции */
@@ -503,11 +504,13 @@ __cold int mdbx_env_set_option(MDBX_env *env, const MDBX_option_t option, uint64
     if (!env->lck)
       err = MDBX_EPERM;
     else if (value == /* default */ UINT64_MAX)
-      env->lck->presync_threshold.weak = (uint32_t)bytes_ceil2os_pgno(env, default_presync_threshold_bytes(env));
+      atomic_store32(&env->lck->presync_threshold,
+                     (uint32_t)bytes_ceil2os_pgno(env, default_presync_threshold_bytes(env)), mo_Relaxed);
     else if (value > UINT32_C(0x80000000))
       err = MDBX_EINVAL;
     else
-      env->lck->presync_threshold.weak = (uint32_t)max_unsigned(bytes_ceil2os_pgno(env, (size_t)value), 1);
+      atomic_store32(&env->lck->presync_threshold, (uint32_t)max_unsigned(bytes_ceil2os_pgno(env, (size_t)value), 1),
+                     mo_Relaxed);
     break;
 
   case MDBX_opt_shrink_retry_period:
@@ -632,7 +635,7 @@ __cold int mdbx_env_get_option(const MDBX_env *env, const MDBX_option_t option, 
     break;
 
   case MDBX_opt_presync_threshold:
-    *pvalue = env->lck ? pgno2bytes(env, env->lck->presync_threshold.weak) : 0;
+    *pvalue = env->lck ? pgno2bytes(env, atomic_load32(&env->lck->presync_threshold, mo_Relaxed)) : 0;
     break;
 
   case MDBX_opt_shrink_retry_period:
