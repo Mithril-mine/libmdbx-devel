@@ -292,7 +292,13 @@ aliasing mistakes that compile quietly on the other platform.
   guarantees it.
 - **Atomics**: through `src/atomics-ops.h` and the `osal_fence_*` ladder,
   never hand-rolled — `osal_fence_consumer()` goes after the ordered read,
-  `osal_fence_producer()` before the ordered write.
+  `osal_fence_producer()` before the ordered write. Memory barriers are the
+  last resort: an explicit fence requires the exhaustive proof that the
+  ordering is inexpressible by atomic operations, refactoring or redesign —
+  where the fields are atomic, release-stores of the fields themselves carry
+  the order (the lemma `@anchor:explicit-fence-last-resort` of
+  docs/engineering/libmdbx-invariants.md; the #1048 rework from three
+  producer fences to release-stores is the reference case).
 - **Failure is reported, not hidden.** Every fallible call is checked and the
   engine's own code is propagated (`LOG_IFERR`); a generic `-1`, a swallowed
   error or a silent fallback that conceals a refusal is a defect in disguise —
