@@ -282,8 +282,9 @@ verification tails that need real-platform confirmation (§4). The step plan is 
 - **The probe-bus hits readers** — the shared `mdbx_tst::site_hits()` lives in `tests/ut/probe-ctl.h++`
   ([#865](https://github.com/Mithril-mine/libmdbx-devel/pull/865)); `mapsize-fail-remap-gh0334.c++` and `dupfix_multiple.c++` are migrated. The local
   parsers of the same query reply remain in the standalone C special build `issue_gh0320.c`, in `copy-create-direct-gh0331.c++`,
-  `copy-range-fallback-gh0327.c++`, `copy-renew-ousted-gh0337.c++`, `stub-write-errors-gh0203.c++` (the `t_issues-probes` merged cluster carries no per-target
-  `MDBX_PROBES` define - its migration starts with that registration) and in `reader-lock-failure-gh0332.c++`, `remap-suspend-failure-gh0333.c++`,
+  `copy-range-fallback-gh0327.c++`, `copy-renew-ousted-gh0337.c++`, `stub-write-errors-gh0203.c++` (the `t_issues-probes` merged cluster carries the per-target
+  `MDBX_PROBES` define since the nested-loose-count-gh0067 registration
+  ([#1062](https://github.com/Mithril-mine/libmdbx-devel/pull/1062)) - its members migrate without a registration change) and in `reader-lock-failure-gh0332.c++`, `remap-suspend-failure-gh0333.c++`,
   `meta-undo-fault-injection-gh0882.c++` - each migrates where its target carries the define. **Ready.**
 
 ## 5. Owner's decision queue

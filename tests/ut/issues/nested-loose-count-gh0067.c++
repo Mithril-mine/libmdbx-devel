@@ -16,14 +16,11 @@
 
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
+#include "../probe-ctl.h++"
 #include "../test-env.h++"
 
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <vector>
-
-extern "C" int mdbx_probe_ctl(const char *request, char *reply, size_t reply_size);
 
 // Regression test for https://github.com/Mithril-mine/libmdbx-devel/issues/67
 // A nested-transaction begin moves the parent's loose pages into the parent's
@@ -67,16 +64,9 @@ static void accumulate_loose(MDBX_txn *txn, MDBX_dbi dbi, size_t base, size_t co
 }
 
 TEST(nested_loose_count_gh0067, loose_count_stays_consistent_on_alloc_failure) {
-  /* SUSPENDED: under the probe instrumentation the GC shape varies by
-   * platform (macOS absorbs the loose pages; ASAN trips a use-after-free
-   * in the loose-chain walk; arm64-debug exceeds any sane budget). The
-   * loose-counter contract needs a gc/probes session instead. */
-  if (getenv("MDBX_PROBES") != nullptr)
-    GTEST_SKIP() << "suspended: the loose-chain shape varies under the probe instrumentation";
   const env_files_guard guard({"issue67-nested-loosen.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
   const char *const dbname = "issue67-nested-loosen.mdbx";
-  remove(dbname);
 
   MDBX_env *env = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
@@ -104,41 +94,61 @@ TEST(nested_loose_count_gh0067, loose_count_stays_consistent_on_alloc_failure) {
 
   size_t loose = 0, prelinked = 0;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_txn_loose_pages(parent, &loose, &prelinked));
-  ASSERT_GE(loose, size_t(2));
+  if (loose < size_t(2)) {
+    /* The scenario's premise: the released overflow pages reach the parent's
+     * loose list, so a nested begin moves at least one of them before the
+     * injected failure. A platform's GC shape may absorb the loose pages
+     * (observed on macOS with the probe instrumentation on: the accumulation
+     * yields zero loose pages), and the scenario cannot be formed there. The
+     * unit runs in every C++17+ test cell (MDBX_PROBES defaults ON with the
+     * tests); the macOS cells skip on this premise, the rest carries the
+     * coverage (tests/AGENTS.md, `@anchor:tests-agents-md-coverage-honesty`).
+     * A carry-cell skip may also mask an engine regression that empties the
+     * loose list - a known gap (AGENTS.md, `@anchor:agents-md-doc-map`). */
+    mdbx_txn_abort(parent);
+    mdbx_env_close(env);
+    GTEST_SKIP() << "the GC shape of this platform absorbs the loose pages: the "
+                    "accumulation gave "
+                 << loose << ", the scenario needs 2";
+  }
   /* sanity: the counter already matches the list before any failure */
   EXPECT_EQ(loose, prelinked);
 
-  char reply[512];
-  ASSERT_EQ(0, mdbx_probe_ctl("fault txn_nested_loose_move none", reply, sizeof reply));
+  {
+    /* The arm-and-verify region is scoped so the faults_guard disarms the
+     * charged site on every exit path - the FAIL and the fatal ASSERTs
+     * included - and the fresh nested begin below runs disarmed
+     * (tests/AGENTS.md, "Armed faults"). */
+    mdbx_tst::arm_fault("txn_nested_loose_move", (int)MDBX_ENOMEM);
+    const mdbx_tst::faults_guard disarm({"txn_nested_loose_move"});
 
-  /* Arm the FAULT site and begin a nested transaction: the injected error is
-   * consumed after the first loose page has been unlinked and washed (K=1). */
-  char cmd[128];
-  std::snprintf(cmd, sizeof cmd, "fault txn_nested_loose_move %d", (int)MDBX_ENOMEM);
-  ASSERT_EQ(0, mdbx_probe_ctl(cmd, reply, sizeof reply));
+    /* Begin a nested transaction: the injected error is consumed after the
+     * first loose page has been unlinked and washed (K=1). */
+    MDBX_txn *nested = nullptr;
+    const int rc = mdbx_txn_begin(env, parent, MDBX_TXN_READWRITE, &nested);
+    if (rc == (int)MDBX_SUCCESS) {
+      /* The charged site was not consumed: the nested begin must fail after
+       * moving one loose page - the engine no longer runs this path, a
+       * regression of the pinned fix. One report and one resource-release
+       * path, the return keeps the spurious assert out of the branch. */
+      mdbx_txn_abort(nested);
+      mdbx_txn_abort(parent);
+      mdbx_env_close(env);
+      ADD_FAILURE() << "the charged fault site txn_nested_loose_move was not consumed: "
+                       "the nested begin succeeded (https://github.com/Mithril-mine/"
+                       "libmdbx-devel/issues/67)";
+      return;
+    }
+    ASSERT_EQ((int)MDBX_ENOMEM, rc) << "nested begin must fail with the injected code";
 
-  MDBX_txn *nested = nullptr;
-  const int rc = mdbx_txn_begin(env, parent, MDBX_TXN_READWRITE, &nested);
-  if (rc == (int)MDBX_SUCCESS) {
-    /* The fault was not consumed by the loose-page move site (e.g. the parent
-     * had no loose pages at that point): nothing to verify. */
-    mdbx_txn_abort(nested);
-    mdbx_txn_abort(parent);
-    mdbx_env_close(env);
-    remove(dbname);
-    GTEST_SKIP() << "fault was not consumed by the loose-page move site";
+    /* The parent is not aborted on this failure: its loose accounting must stay
+     * consistent — loose_count equal to the number of pages still linked. */
+    size_t counter = 0, linked = 0;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_txn_loose_pages(parent, &counter, &linked));
+    EXPECT_EQ(loose - 1, linked) << "one page was already moved into repnl";
+    EXPECT_EQ(linked, counter);
   }
-  ASSERT_EQ((int)MDBX_ENOMEM, rc) << "nested begin must fail with the injected code";
-
-  /* The parent is not aborted on this failure: its loose accounting must stay
-   * consistent — loose_count equal to the number of pages still linked. */
-  size_t counter = 0, linked = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_txn_loose_pages(parent, &counter, &linked));
-  EXPECT_EQ(loose - 1, linked) << "one page was already moved into repnl";
-  EXPECT_EQ(linked, counter);
-
-  /* Disarm the fault; the parent must remain open and usable. */
-  ASSERT_EQ(0, mdbx_probe_ctl("fault txn_nested_loose_move none", reply, sizeof reply));
+  /* The guard disarmed the site; the parent must remain open and usable. */
   char kbuf[32], vbuf[32];
   int kn = std::snprintf(kbuf, sizeof kbuf, "k%07zu", 2 * batch);
   int vn = std::snprintf(vbuf, sizeof vbuf, "v%07zu", 2 * batch);
@@ -154,7 +164,6 @@ TEST(nested_loose_count_gh0067, loose_count_stays_consistent_on_alloc_failure) {
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(parent));
 
   mdbx_env_close(env);
-  remove(dbname);
 }
 
 } // namespace

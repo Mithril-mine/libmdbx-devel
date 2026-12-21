@@ -23,6 +23,12 @@
 # (the Windows-only, the tools/probes-gated, the special-builds ones): a
 # given configuration carries entries it does not register - that is
 # expected, the gate above only fails on a MISSING entry.
+# An entry may also need a raise for a shape the scale does not cover: the
+# Windows-x86-64 cells carry no scale factor. The calibration case:
+# nested-loose-count-gh0067 passed in 26.47s on win-msvc-v143-win32-release
+# at the 30s edge, five Windows release cells died on it with no timing
+# data - ~3x of the one measured reference gives ~80s, conservatively the
+# 120 of 4d7249299 stands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1036).
 set(MDBX_TEST_TIMEOUTS
   "absent-open-anomaly-gh0987=30"
   "absent-snapshot-table-codes-gh0630=30"
