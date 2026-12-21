@@ -383,7 +383,9 @@ __cold int mvcc_cleanup_dead(MDBX_env *env, int rdt_locked, int *dead) {
 __cold bool mvcc_kick_laggards(MDBX_txn *txn, const txnid_t straggler,
                                struct gc_reclaiming_obstacle *optional_obstacle) {
   DEBUG("DB size maxed out by reading #%" PRIaTXN, straggler);
-  osal_memory_fence(mo_AcquireRelease, false);
+  /* The legacy fence that stood here had no ordering duty: the kick's sampling anchors itself
+   * by its own acquire reads (the lemma `@anchor:reader-slot-double-read-validation-fence`
+   * (docs/engineering/libmdbx-invariants.md) states the rule). */
   if (optional_obstacle) {
     optional_obstacle->pid = 0;
     optional_obstacle->tid = 0;

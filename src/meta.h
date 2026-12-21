@@ -165,6 +165,35 @@ static inline void meta_update_end(const MDBX_env *env, meta_t *meta, txnid_t tx
   meta_update_end_stores(meta, txnid);
 }
 
+/* Acquire-loads of the meta-page data fields that are sampled for the reader-slot publication
+ * (ro_seize(), src/txn-ro.c): each is an acquire anchor for the identity re-check
+ * `meta_txnid()` that follows, so the re-check cannot be satisfied before both samples
+ * complete, on weakly-ordered CPUs too - the acquire-load form of the former explicit load
+ * fence there (bdee260b4), per the lemma `@anchor:explicit-fence-last-resort`
+ * (docs/engineering/libmdbx-invariants.md). The plain fields are read through the atomic
+ * union pointers, whose representation is identical; re-typing the fields themselves is the
+ * rest of the volatile→atomics migration
+ * ([#1050](https://github.com/Mithril-mine/libmdbx-devel/issues/1050)). The pair-read shape
+ * mirrors fetch_txnid() (src/meta.c), so the tearing class of the former volatile peek is
+ * unchanged. */
+MDBX_MAYBE_UNUSED static inline pgno_t meta_first_unallocated(const volatile meta_t *meta) {
+  return atomic_load32((const volatile mdbx_atomic_uint32_t *)&meta->geometry.first_unallocated, mo_AcquireRelease);
+}
+
+MDBX_MAYBE_UNUSED static inline uint64_t meta_pages_retired(const volatile meta_t *meta) {
+#if (defined(__amd64__) || defined(__e2k__)) && !defined(ENABLE_UBSAN) && MDBX_UNALIGNED_OK >= 8
+  return atomic_load64((const volatile mdbx_atomic_uint64_t *)&meta->pages_retired, mo_AcquireRelease);
+#else
+  const uint32_t l = atomic_load32(
+      (const volatile mdbx_atomic_uint32_t *)&meta->pages_retired[__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__],
+      mo_AcquireRelease);
+  const uint32_t h = atomic_load32(
+      (const volatile mdbx_atomic_uint32_t *)&meta->pages_retired[__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__],
+      mo_AcquireRelease);
+  return (uint64_t)h << 32 | l;
+#endif
+}
+
 /*----------------------------------------------------------------------------*/
 /* The read-write alias of the meta-pages region (the lemma meta-rw-alias of
  * docs/engineering/libmdbx-invariants.md): created under the MDBX_META_RW_ALIAS build option
