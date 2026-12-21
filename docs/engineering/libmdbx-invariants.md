@@ -346,8 +346,9 @@ S2/S3/S4/S6/S7/S11/S14 (B+tree↔CoW↔GC↔Txn↔Cursor↔Overflow↔WAF) —
 ### Лемма `reader-slot-double-read-validation-fence`: acquire-якорь на txnid в валидациях слота читателя
 
 Единое правило семьи валидаций слота читателя: якорь — начальное чтение txnid
-по acquire. Писатель публикует слот как used/retired (`mo_Relaxed`) → txnid
-(release), поэтому acquire-чтение release-публикации проецирует её на
+по acquire. Писатель публикует слот как used/retired (release-записи самих
+полей, `mo_AcquireRelease`) → txnid (release), поэтому acquire-чтение
+release-публикации проецирует её на
 последующие перевычитывания (happens-before) — разорванная пара «устаревшие
 данные (used/retired) + свежий txnid» обнаруживается перевычитыванием. Явный
 fence в горячем цикле не применяется — нужный край даёт acquire-загрузка;
@@ -355,8 +356,13 @@ fence в горячем цикле не применяется — нужный 
 `@anchor:explicit-fence-last-resort`. Места (все без ограды):
 `mvcc_snapshot_oldest_rw()` (src/mvcc-readers.c) — retired relaxed, txnid
 acquire-якорь, композиция как у largest/this; `mdbx_reader_list()`
-(src/api-extra.c) — `safe64_read()` txnid первым: якорь присутствовал
-изначально, изменений не требует; скан следующего читателя в
+(src/api-extra.c) — `safe64_read()` txnid первым: для направления
+[#382](https://github.com/Mithril-mine/libmdbx/issues/382)/[#1047](https://github.com/Mithril-mine/libmdbx-devel/pull/1047)
+(устаревшие данные + свежий txnid) якорь присутствовал изначально, изменений
+не требует; для producer-направления (#1048) край открыт — acquire-перечитывание
+txnid идёт первым, а relaxed-перечитывания данных после него: acquire-загрузка
+не упорядочивает предшествующие чтения, синхронизации с release-оградой не
+возникает (см. «Границу правила» ниже); скан следующего читателя в
 `mdbx_txn_info()` (src/api-txn.c) — все начальные чтения acquire;
 `mvcc_snapshot_largest()` и `mvcc_largest_this()` (src/mvcc-readers.c) —
 pages relaxed, txnid acquire. Доказательство закрываемого направления —
@@ -368,24 +374,82 @@ RISC-V RVWMO: Sometimes → Never с `fence r,rw`); якорная композ�
 `mvcc_snapshot_largest()`/`mvcc_largest_this()` (src/mvcc-readers.c).
 
 Отдельно `ro_seize()` (src/txn-ro.c): его чтения — volatile-подглядывания
-meta-страницы (не атомарные), acquire-якорь невыразим, поэтому явный fence
-там — единственный инструмент и защита identity-перевычитывания (bdee260b4);
-миграция volatile→atomics —
+meta-страницы (не атомарные), acquire-якорь невыразим, поэтому единственная
+ограда там — acquire-нога, защита identity-перевычитывания (bdee260b4);
+producer-край маркер→данные оградой не выражается — его несут release-записи
+самих полей used/retired (см. «Границу правила» ниже); миграция
+volatile→atomics —
 [#1050](https://github.com/Mithril-mine/libmdbx-devel/issues/1050).
 
 Граница правила: направление «свежие данные + устаревший txnid»
-consumer-стороной не закрывается: писатель публикует слот как
+одной consumer-стороной не закрывается; до producer-края оно оставалось
+возможным при якоре во всех местах: писатель публикует слот как
 `safe64_reset()` (release-запись маркера ≥ SAFE64_INVALID_THRESHOLD —
 UINT64_MAX на 64-битной atomic-ветви, src/atomics-ops.h) →
 used/retired (`mo_Relaxed`) → txnid (release), а C11-release не упорядочивает
-последующие relaxed-записи после себя — producer/seqlock-барьера в протоколе
-нет, поэтому направление остаётся возможным при якоре во всех местах. По
-трассе потребителей (кредитованный txnid всегда текущий-или-старый ⇒ оценка
-oldest только занижается ⇒ GC-detent консервативен; retired идёт в
+последующие relaxed-записи после себя. Producer-край маркер→данные в каждом
+месте публикации слота закрыт release-записями самих полей данных —
+used/retired публикуются с `mo_AcquireRelease` (release-нога лестницы:
+mo_c11_store отображает mo_AcquireRelease в memory_order_release, та же
+форма, что у erase/publish meta-коммита в src/meta.h)
+([#1048](https://github.com/Mithril-mine/libmdbx-devel/issues/1048)): в
+`ro_seize()` (src/txn-ro.c), в `txn_ro_clone()` (src/txn-ro.c) — публикация
+used/retired клона и её откат (`safe64_reset_compare()` +
+release-обнуление used/retired). Аргумент (C11 7.17.4p3 + 5.1.2.4p22,
+per-site один и тот же): acquire-чтение r3, прочитавшее свежие данные,
+синхронизируется с release-записью данных, поэтому предшествующие ей по
+program order записи маркера видны до r3 и до следующего за ним
+acquire-перечитывания txnid r4 — старое значение r4 исключено, и равенства
+валидации требуют тогда старых данных в обоих перечитываниях; маркер здесь
+sequenced-before release-записи данных на том же потоке (в `txn_ro_clone()`
+— от более раннего bind/reset того же потока). Вытеснение припаркованного
+читателя (`mvcc_kick_laggards()`, src/mvcc-readers.c) изменений не требует —
+после `safe64_reset_compare()` новые данные в слот не записываются.
+Release-записи закрывают лишь producer-край: пара «старый валидный txnid +
+свежие данные» исчезает у
+потребителя, лишь если его последнее перечитывание данных acquire-упорядочено
+перед последним перечитыванием txnid — форма `mvcc_snapshot_oldest_rw()`
+(src/mvcc-readers.c); `mdbx_reader_list()` (src/api-extra.c —
+acquire-перечитывание txnid первое, relaxed-перечитывания данных после него:
+у свежих данных нет acquire-загрузки для синхронизации с release-оградой) —
+[#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072);
+одиночное relaxed-чтение retired в `mvcc_kick_laggards()` (src/mvcc-readers.c)
+— [#1049](https://github.com/Mithril-mine/libmdbx-devel/issues/1049);
+оба остаются открытыми по consumer-краю. Сторона
+освобождения слота остаётся вне этого закрытия: в `ro_slot_clean()` и в
+bailout `mdbx_txn_clone()` (src/api-txn.c) обнуление used/retired
+предшествует маркеру, поэтому пара «валидный txnid + обнулённые данные»
+наблюдаема в архитектурном окне (без слабо-упорядоченного CPU) — тот же
+класс учёт-искажения; юнит reader-slot-producer-fence-gh1048 считает такие
+пары отдельным счётчиком, переупорядочение «маркер первым» — решение
+владельца. До исправления
+по трассе потребителей (кредитованный txnid всегда текущий-или-старый ⇒
+оценка oldest только занижается ⇒ GC-detent консервативен; retired идёт в
 учёт/profiling; `mvcc_kick_laggards()` завершается по `!stucked`) пути к
 порче не найдено — класс искажения: учёт/liveness; формальная доказанность не
-утверждается, трекинг —
-[#1048](https://github.com/Mithril-mine/libmdbx-devel/issues/1048).
+утверждается; доказательство закрываемого направления — herd7-литмус
+(методология [#382](https://github.com/Mithril-mine/libmdbx/issues/382)),
+двойное чтение в точности в форме композиции `mvcc_snapshot_oldest_rw()`
+(src/mvcc-readers.c — relaxed-чтение данных, acquire-чтение txnid-якоря,
+acquire-перечитывание данных, acquire-перечитывание txnid): x = txnid
+(1 — старая публикация, 0 — маркер, 2 — новая публикация), y = данные
+(0 — старые, 1 — свежие); P0: `store_rel(x, 0); store_release(y, 1);
+store_rel(x, 2)`; P1: `r2 = load_relaxed(y);
+r1 = load_acquire(x); r3 = load_acquire(y); r4 = load_acquire(x)`;
+`exists (1:r1=1 /\ 1:r4=1 /\ 1:r2=1 /\ 1:r3=1)` — Sometimes на слабых
+моделях (C11/AArch64/RISC-V RVWMO) с relaxed-записью y, Never с
+release-записью y: r3 acquire, прочитавшее y = 1, синхронизируется с
+release-записью y (C11 7.17.4p3) ⇒ маркер W(x, 0) виден до r3 и до r4
+(5.1.2.4p22 исключает старое значение r4) ⇒ равенства валидации требуют
+тогда старых данных в обоих перечитываниях; на TSO — Never даже с
+relaxed-записью (порядок load-load сохраняет r2 перед r1). Одиночная форма
+(якорь и одно чтение данных без перечитываний) направление не доказывает:
+acquire-якорь упорядочивает лишь последующие чтения (зеркально
+release-записи), и исход «старый txnid + свежие данные» остаётся Sometimes
+даже с оградой — на TSO тоже (store buffer). Вердикты — по модельному
+анализу, herd7 локально не запускался; стресс-юнит
+reader-slot-producer-fence-gh1048
+(tests/ut/issues/reader-slot-producer-fence-gh1048.c++).
 
 <!-- @anchor: explicit-fence-last-resort -->
 ### Лемма `explicit-fence-last-resort`: явный fence — последнее средство

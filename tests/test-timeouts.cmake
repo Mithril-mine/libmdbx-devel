@@ -230,6 +230,7 @@ set(MDBX_TEST_TIMEOUTS
   "range-delete-semantics-gh0311=120"
   "rdt-length-clamp-gh0079=30"
   "reader-lock-failure-gh0332=30"
+  "reader-slot-producer-fence-gh1048=60"
   "release-cursors-export-gh0485=30"
   "remap-suspend-failure-gh0333=30"
   "rename-abort-restore-gh0307=150"

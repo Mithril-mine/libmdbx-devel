@@ -169,8 +169,14 @@ static int ro_seize(MDBX_txn *txn) {
         timestamp = 0;
         continue;
       }
-      atomic_store32(&slot->snapshot_pages_used, snap_pages_used, mo_Relaxed);
-      atomic_store64(&slot->snapshot_pages_retired, snap_pages_retired, mo_Relaxed);
+      /* the release-stores of the data fields carry the marker→data edge themselves: an
+       * acquire read of the fresh data synchronizes with the release-store (C11 7.17.4p3),
+       * so the marker of safe64_reset() above precedes the reader's re-reads and the stale
+       * txnid is ruled out (5.1.2.4p22) - an explicit fence here would be a pure loss; the
+       * lemma `@anchor:reader-slot-double-read-validation-fence`
+       * (docs/engineering/libmdbx-invariants.md) states the rule */
+      atomic_store32(&slot->snapshot_pages_used, snap_pages_used, mo_AcquireRelease);
+      atomic_store64(&slot->snapshot_pages_retired, snap_pages_retired, mo_AcquireRelease);
       safe64_write(&slot->txnid, head.txnid);
       eASSERT1(env, ro_slot_pid(slot) == osal_getpid());
       eASSERT1(env, ro_slot_tid(slot) == ((env->flags & MDBX_NOSTICKYTHREADS) ? 0 : osal_thread_self()));
@@ -457,8 +463,12 @@ int txn_ro_clone(const MDBX_txn *const origin, MDBX_txn *const clone) {
     if (likely(clone->ro.slot)) {
       const uint32_t pages_used = origin->ro.slot ? origin->ro.slot->snapshot_pages_used.weak : 0;
       const uint64_t pages_retired = origin->ro.slot ? origin->ro.slot->snapshot_pages_retired.weak : 0;
-      atomic_store32(&clone->ro.slot->snapshot_pages_used, pages_used, mo_Relaxed);
-      atomic_store64(&clone->ro.slot->snapshot_pages_retired, pages_retired, mo_Relaxed);
+      /* the release-stores of the data fields carry the marker→data edge themselves, see
+       * ro_seize() and the lemma `@anchor:reader-slot-double-read-validation-fence`
+       * (docs/engineering/libmdbx-invariants.md); the clone's slot carries the UINT64_MAX
+       * marker from its earlier bind/reset, sequenced-before on this thread */
+      atomic_store32(&clone->ro.slot->snapshot_pages_used, pages_used, mo_AcquireRelease);
+      atomic_store64(&clone->ro.slot->snapshot_pages_retired, pages_retired, mo_AcquireRelease);
       safe64_write(&clone->ro.slot->txnid, clone->txnid);
       if (clone->flags & MDBX_TXN_PARKED) {
         atomic_store64(&clone->ro.slot->tid, MDBX_TID_TXN_PARKED, mo_AcquireRelease);
@@ -509,8 +519,12 @@ int txn_ro_clone(const MDBX_txn *const origin, MDBX_txn *const clone) {
        * deliberately duplicated by the bailout in mdbx_txn_clone() (defensive:
        * the clone's slot must be left clean regardless of the caller's path) */
       if (safe64_reset_compare(&clone->ro.slot->txnid, clone->txnid)) {
-        atomic_store32(&clone->ro.slot->snapshot_pages_used, 0, mo_Relaxed);
-        atomic_store64(&clone->ro.slot->snapshot_pages_retired, 0, mo_Relaxed);
+        /* the release-stores carry the marker→data edge for the zeroing, as above: a reader
+         * that acquires the fresh zeros cannot anchor the stale-but-valid txnid, the lemma
+         * `@anchor:reader-slot-double-read-validation-fence`
+         * (docs/engineering/libmdbx-invariants.md) */
+        atomic_store32(&clone->ro.slot->snapshot_pages_used, 0, mo_AcquireRelease);
+        atomic_store64(&clone->ro.slot->snapshot_pages_retired, 0, mo_AcquireRelease);
       }
       if (clone->flags & MDBX_TXN_PARKED)
         atomic_store64(&clone->ro.slot->tid, clone->owner, mo_AcquireRelease);
