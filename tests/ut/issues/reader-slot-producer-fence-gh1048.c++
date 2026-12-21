@@ -66,9 +66,9 @@
 // that is already committed but not yet ledger-recorded (the quiet read transaction of the
 // writer trails its commit), so a row whose txnid is strictly newer than every recorded entry
 // is skipped, and only an unknown txnid at or below the recorded maximum counts as a failure;
-// and the release-side window of the ending transaction's slot (the zeroing of
-// ro_slot_clean() and of the mdbx_txn_clone() bailout precedes the UINT64_MAX marker), which
-// exposes the (valid txnid, zeroed data) pair - the same accounting class, outside this fix's
+// and the release-side window of the ending transaction's slot: ro_slot_clean() zeroes only
+// the used field before the UINT64_MAX marker, and the mdbx_txn_clone() bailout zeroes both -
+// the (valid txnid, zeroed data) pair - the same accounting class, outside this fix's
 // marker→data scope, and impossible to confuse with a torn publication, since the snapshots of
 // this run always hold pages (used is never 0).
 //
@@ -199,12 +199,12 @@ int observe_row(void *ctx, int num, int slot, mdbx_pid_t pid, mdbx_tid_t thread,
     return MDBX_SUCCESS /* a free/reset slot, the txnid is hidden */;
   st->checked_pairs.fetch_add(1, std::memory_order_relaxed);
   if (bytes_used == 0) {
-    /* the release-side window (a shape outside this fix's marker→data scope): the ending
-     * transaction's slot zeroing (ro_slot_clean(), the mdbx_txn_clone() bailout of
-     * src/api-txn.c) stores the zeros BEFORE the UINT64_MAX marker, so a reader can observe the
-     * (still-valid txnid, zeroed data) pair - the same accounting distortion class, reachable
-     * architecturally (no weak CPU needed). The snapshots of this run always hold pages, so a
-     * genuine torn publication never produces used = 0; such rows are counted, not failed. */
+    /* the release-side window (a shape outside this fix's marker→data scope): ro_slot_clean()
+     * zeroes only the used field before the UINT64_MAX marker, and the mdbx_txn_clone() bailout
+     * of src/api-txn.c zeroes both, so a reader can observe the (still-valid txnid, zeroed
+     * data) pair - the same accounting distortion class, reachable architecturally (no weak CPU
+     * needed). The snapshots of this run always hold pages, so a genuine torn publication never
+     * produces used = 0; such rows are counted, not failed. */
     st->release_windows.fetch_add(1, std::memory_order_relaxed);
     return MDBX_SUCCESS;
   }

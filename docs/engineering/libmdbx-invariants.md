@@ -365,7 +365,12 @@ txnid идёт первым, а relaxed-перечитывания данных 
 возникает (см. «Границу правила» ниже); скан следующего читателя в
 `mdbx_txn_info()` (src/api-txn.c) — все начальные чтения acquire;
 `mvcc_snapshot_largest()` и `mvcc_largest_this()` (src/mvcc-readers.c) —
-pages relaxed, txnid acquire. Доказательство закрываемого направления —
+pages relaxed, txnid acquire; `mvcc_kick_laggards()` (src/mvcc-readers.c) —
+выборка stuck-слота для колбэка HSR: retired relaxed при выборке, а
+post-проверка перед колбэком перечитывает retired (acquire), затем txnid
+(acquire) — несовпадение любого с выборочным значением перевыбирает слот,
+композиция как у `mvcc_snapshot_oldest_rw()`. Доказательство закрываемого
+направления —
 herd7-литмус из [#382](https://github.com/Mithril-mine/libmdbx/issues/382):
 он воспроизводил дыру прежней композиции (начальные relaxed-чтения данных и
 acquire-перевычитывания без края: AArch64: Sometimes → Never с `dmb ishld`;
@@ -409,20 +414,31 @@ Release-записи закрывают лишь producer-край: пара «�
 свежие данные» исчезает у
 потребителя, лишь если его последнее перечитывание данных acquire-упорядочено
 перед последним перечитыванием txnid — форма `mvcc_snapshot_oldest_rw()`
-(src/mvcc-readers.c); `mdbx_reader_list()` (src/api-extra.c —
-acquire-перечитывание txnid первое, relaxed-перечитывания данных после него:
-у свежих данных нет acquire-загрузки для синхронизации с release-оградой) —
-[#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072);
-одиночное relaxed-чтение retired в `mvcc_kick_laggards()` (src/mvcc-readers.c)
-— [#1049](https://github.com/Mithril-mine/libmdbx-devel/issues/1049);
-оба остаются открытыми по consumer-краю. Сторона
-освобождения слота остаётся вне этого закрытия: в `ro_slot_clean()` и в
-bailout `mdbx_txn_clone()` (src/api-txn.c) обнуление used/retired
-предшествует маркеру, поэтому пара «валидный txnid + обнулённые данные»
-наблюдаема в архитектурном окне (без слабо-упорядоченного CPU) — тот же
-класс учёт-искажения; юнит reader-slot-producer-fence-gh1048 считает такие
-пары отдельным счётчиком, переупорядочение «маркер первым» — решение
-владельца. До исправления
+(src/mvcc-readers.c); одиночное relaxed-чтение retired при выборке
+stuck-слота в `mvcc_kick_laggards()` (src/mvcc-readers.c) закрыто той же
+формой — post-проверка перед колбэком HSR перечитывает retired (acquire),
+затем txnid (acquire), несовпадение любого с выборочным значением
+перевыбирает слот ([#1049](https://github.com/Mithril-mine/libmdbx-devel/issues/1049),
+пин формы — юнит kick-laggards-retired-revalidate-gh1049
+(tests/ut/issues/kick-laggards-retired-revalidate-gh1049.c++), красная нога
+вероятностная: окно требует слабой памяти и на TSO не воспроизводится);
+`mdbx_reader_list()` (src/api-extra.c — acquire-перечитывание txnid первое,
+relaxed-перечитывания данных после него: у свежих данных нет acquire-загрузки
+для синхронизации с release-оградой) —
+[#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072) —
+остаётся открытым по consumer-краю. Сторона
+освобождения слота остаётся вне этого закрытия: в `ro_slot_clean()`
+(src/txn-ro.c) перед маркером зануляется только `snapshot_pages_used`
+(`mo_Relaxed`), retired остаётся в слоте до следующей публикации слота
+(release-запись retired в `ro_seize()`/`txn_ro_clone()` предшествует записи
+txnid) — окна пары «валидный txnid + обнулённый retired» на этом
+сайте не существует вовсе, наблюдаемо лишь окно «валидный txnid +
+обнулённый used»; в bailout `mdbx_txn_clone()` (src/api-txn.c) обнуление
+used/retired предшествует маркеру, и пара «валидный txnid + обнулённые
+данные» наблюдаема в архитектурном окне (без слабо-упорядоченного CPU) —
+тот же класс учёт-искажения; юнит reader-slot-producer-fence-gh1048
+считает такие пары отдельным счётчиком, переупорядочение «маркер первым»
+— решение владельца. До исправления
 по трассе потребителей (кредитованный txnid всегда текущий-или-старый ⇒
 оценка oldest только занижается ⇒ GC-detent консервативен; retired идёт в
 учёт/profiling; `mvcc_kick_laggards()` завершается по `!stucked`) пути к
