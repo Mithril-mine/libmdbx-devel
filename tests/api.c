@@ -1364,7 +1364,7 @@ __cold int mdbx_tst_io_probe_path(const char *path, uint8_t policy, MDBX_tst_io_
     return MDBX_EINVAL;
   env.pathname.dxb = wide;
 #else
-  /* read-only use: osal_io_configure() and the probes never mutate the
+  /* read-only use: env_io_configure() and the probes never mutate the
    * pathname, so the const is cast away into a local cell */
   char *path_cell = nullptr;
   if (path) {
@@ -1378,7 +1378,7 @@ __cold int mdbx_tst_io_probe_path(const char *path, uint8_t policy, MDBX_tst_io_
 #endif /* Windows */
   /* the POLICY reason: the table's fill and the capability probes alone, no
      handle provisioning (the stack environment owns no descriptors) */
-  const int rc = osal_io_configure(&env, OSAL_IO_CONFIGURE_POLICY);
+  const int rc = env_io_configure(&env, OSAL_IO_CONFIGURE_POLICY);
   memcpy(caps, &env.osal_io.caps, sizeof(*caps));
   if (resolved)
     *resolved = env.osal_io.flush_resolved;

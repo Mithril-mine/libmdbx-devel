@@ -537,7 +537,7 @@ __cold int mdbx_env_set_option(MDBX_env *env, const MDBX_option_t option, uint64
       /* the option's change forces the re-selection of the dispatch's
        * implementations (io-dispatch.md); synchronous, cheap - a snapshot
        * refresh and a table lookup */
-      err = osal_io_configure(env, OSAL_IO_CONFIGURE_POLICY);
+      err = env_io_configure(env, OSAL_IO_CONFIGURE_POLICY);
     }
     break;
 

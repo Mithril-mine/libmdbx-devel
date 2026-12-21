@@ -380,7 +380,7 @@ __cold int env_open(MDBX_env *env, mdbx_mode_t mode) {
    * its shutdown path, which retracts any prefix of the sequence
    * (osal_io_shutdown(), the gh0317 lesson). */
   env->osal_io.creatable = mode != 0 /* the open may create the datafile */;
-  rc = osal_io_configure(env, OSAL_IO_CONFIGURE_OPEN);
+  rc = env_io_configure(env, OSAL_IO_CONFIGURE_OPEN);
   if (unlikely(rc != MDBX_SUCCESS))
     return LOG_IFERR(rc);
 

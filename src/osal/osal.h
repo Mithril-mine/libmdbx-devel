@@ -389,7 +389,7 @@ enum osal_flush_resolution {
 };
 
 /* The dispatch table: one entry per semantic I/O moment of the data path,
- * filled by osal_io_configure(), read by the engine. Grade-free by
+ * filled by env_io_configure(), read by the engine. Grade-free by
  * contract: the engine names the MOMENT and passes narrow parameters, the
  * implementation derives its own request shape from the environment state
  * - the mode flags, the file's growth against the steady checkpoint - and
@@ -423,11 +423,12 @@ typedef struct osal_io {
   /* reserve slots (the clc_t precedent): per-write durability, io_uring */
   void *reserve[2];
   /* The provisioned handles of the open-mode boundary (osal-owned, filled
-   * by osal_io_configure()'s provisioning at the open): the write-through
-   * (dsync) descriptor, the handle the meta-region writes go through, and
-   * whether the overlapped descriptor was opened for the direct
-   * gather-writes. The lifecycle is osal's - osal_io_shutdown() retracts any
-   * prefix of the provisioning sequence (the gh0317 lesson). */
+   * by the provisioning at the open - the env level's decisions, the osal
+   * handle work): the write-through (dsync) descriptor, the handle the
+   * meta-region writes go through, and whether the overlapped descriptor
+   * was opened for the direct gather-writes. The lifecycle is osal's -
+   * osal_io_shutdown() retracts any prefix of the provisioning sequence
+   * (the gh0317 lesson). */
   mdbx_filehandle_t dsync_fd, fd4meta;
   bool overlapped_direct;
   /* the settled file position the provisioning parks every handle at */
@@ -446,10 +447,27 @@ typedef struct osal_io {
  * the open (after the handles are provisioned) and on a flush-option
  * change. The evidence-driven re-selection (a refused capability's
  * fallback) is the stage-2 producer's entry - no stage-1 caller passes it.
- * The declarations live in the C-only region below (the alloy build's
- * static rule), the reasons stay here beside the type. */
+ * The configure's orchestration is the env level's (env_io_configure(),
+ * src/env-io.c, declared in src/proto.h); the reasons stay here beside the
+ * type. */
 #define OSAL_IO_CONFIGURE_OPEN 1
 #define OSAL_IO_CONFIGURE_POLICY 2
+
+/* The provisioning's narrow request (the env level's decisions, the osal
+ * entry's handle work): which handles the open-mode boundary wants. The
+ * platform-flavoured fields (the overlapped descriptor and its direct
+ * gather-writes decision, the EXCLUSIVE skip) are computed by the env
+ * level's mode-flag math and applied by the osal entry where they mean
+ * anything - no platform cut crosses this boundary. */
+typedef struct osal_io_provision {
+  /* the open may create the datafile (the open call's `mode` is non-zero) */
+  bool creatable;
+  bool durable_iopath;       /* the overlapped write-through descriptor is wanted */
+  bool overlapped_direct;    /* its direct gather-writes flavour (the env read the header) */
+  bool want_dsync;           /* open the write-through (dsync) descriptor */
+  bool dsync4meta;           /* the meta-region writes go through the dsync descriptor */
+  bool dsync_skip_exclusive; /* EXCLUSIVE without the fast path skips the dsync one */
+} osal_io_provision_t;
 
 /* The stage-1 probes' whole-set budget at the open (io-dispatch.md, the
  * staged plan): every individual probe is a non-blocking read, syscall or
@@ -636,8 +654,24 @@ int osal_io_flush_select(uint8_t policy, const osal_io_caps_t *caps);
  * owned handles (the write-through descriptor, the meta handle, the
  * overlapped/direct decision) and selects the implementations;
  * OSAL_IO_CONFIGURE_POLICY on a flush-option change re-selects the
- * implementations, never re-provisioning the handles. */
-MDBX_INTERNAL int osal_io_configure(MDBX_env *env, unsigned reason);
+ * implementations, never re-provisioning the handles. The orchestration is
+ * the env level's (the osal layer calls no engine function): the definition
+ * lives in src/env-io.c, the declaration in src/proto.h. */
+
+/* The osal half of the provisioning: the handle work (the opens, the
+ * position parking, the meta-handle wiring) over the env level's narrow
+ * request - the decisions are made in src/env-io.c. */
+MDBX_INTERNAL int osal_io_provision_handles(MDBX_env *env, const osal_io_provision_t *req);
+
+/* The engine-agnostic points (no sync shape decision inside): the data
+ * batches' write, the meta region's write and the file size change. Their
+ * definitions live here (osal-io.c), the env-level configure takes their
+ * addresses into the dispatch table - non-static definitions are the plan's
+ * own lint note (the table's fill needs the addresses,
+ * check-internal-static passes without calls). */
+MDBX_INTERNAL int io_write_pages(MDBX_env *env, iov_ctx_t *ctx);
+MDBX_INTERNAL int io_write_meta(MDBX_env *env, const void *buf, size_t bytes, uint64_t offset);
+MDBX_INTERNAL int io_set_size(MDBX_env *env, uint64_t bytes);
 
 /* Retracts the provisioning and resets the dispatch state: tolerates any
  * prefix of the provisioning sequence (a subset of the handles opened, the
@@ -651,7 +685,7 @@ MDBX_INTERNAL void osal_io_shutdown(MDBX_env *env);
  * fills the dispatch table's sync-class entries with the flavour's own
  * implementations, which serve the derived shapes by the platform's
  * syscalls directly. The engine-agnostic points (write_pages, write_meta,
- * set_size) are filled by osal_io_configure() itself. */
+ * set_size) are filled by the env-level configure (src/env-io.c). */
 MDBX_INTERNAL void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env);
 
 /* The stage-1 capability probes (the osal-sysinfo module, all __cold):
@@ -741,8 +775,11 @@ MDBX_INTERNAL uint64_t osal_io_parking_offset(const MDBX_env *env);
 
 /* The differential knob's crosscheck of a flush skip against the legacy
  * always-flush logic (the MDBX_DEBUG_SEARCH_BRANCHLESS pattern): a silently
- * unexplained divergence is a bug, the knob's builds panic on it. */
-MDBX_INTERNAL void osal_io_dispatch_crosscheck(const MDBX_env *env, const char *point, bool elided);
+ * unexplained divergence is a bug, the knob's builds panic on it. The
+ * legacy recomputation reads the metas through the engine's taps, so the
+ * definition lives in the env-level src/env-io.c; the osal points call it
+ * by this declaration. */
+MDBX_INTERNAL void osal_io_dispatch_crosscheck(const MDBX_env *env, const char *point, bool skipped);
 
 /* Creates the io-ring over the provisioned state (the platform's arity of
  * osal_ioring_create() included). */

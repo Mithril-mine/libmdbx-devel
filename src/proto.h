@@ -57,6 +57,13 @@ MDBX_INTERNAL bool dxb_shrink_wanted(const geo_t *geo, pgno_t gc_height, size_t 
 
 MDBX_INTERNAL int __must_check_result dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending,
                                                       troika_t *const troika);
+
+/* env-io.c — the env-level I/O orchestration (the io-dispatch.md design
+ * record): the dispatch table's configuration and the provisioning's
+ * env-level decisions (the open path's single dxb_read_header() among
+ * them). The osal layer keeps the platform points, the handles and the
+ * narrow inputs, and calls no engine function at all. */
+MDBX_INTERNAL int env_io_configure(MDBX_env *env, unsigned reason);
 /* The read-write alias of the meta-pages region (the meta-rw-alias lemma of
  * docs/engineering/libmdbx-invariants.md): the lifecycle for env_close()/rthc_afterfork(), and the
  * coherence check of the alias view against the main mapping for the open and the Windows reattach,

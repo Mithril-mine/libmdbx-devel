@@ -65,6 +65,7 @@
 #include "dpl.c"
 #include "dxb-resize.c"
 #include "dxb.c"
+#include "env-io.c"
 #include "env.c"
 #include "gc-get.c"
 #include "gc-put.c"

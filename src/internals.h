@@ -505,7 +505,7 @@ struct MDBX_env {
   mdbx_atomic_uint32_t io_probe_seq;
 #endif /* defined(MDBX_PROBES) */
   /* The I/O dispatch table (io-dispatch.md design record): the semantic
-   * I/O moments of the data path, filled by osal_io_configure() and re-filled
+   * I/O moments of the data path, filled by env_io_configure() and re-filled
    * on a flush-option change or on a refused capability's evidence; the
    * engine only reads the entries. The zeroed state (the table of an
    * environment whose options never touched the flush policy) is inert. */
