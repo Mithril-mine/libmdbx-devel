@@ -36,7 +36,7 @@
 // (mo_AcquireRelease - the release-stores carrying the marker→data edge), then
 // safe64_write(&slot->txnid, ...) (the release publish). A C11 release orders only the stores
 // preceding it, so the release-stores of the data fields order the marker before the fresh
-// data: an acquire read of the fresh data synchronizes with the release-store (C11 7.17.4p3),
+// data: an acquire read of the fresh data synchronizes with the release-store (C11 5.1.2.4p11),
 // so the UINT64_MAX marker precedes the reader's re-reads and the stale txnid is ruled out
 // (5.1.2.4p22) - the "fresh data + stale txnid" pair, the accounting distortion of the lemma
 // `@anchor:reader-slot-double-read-validation-fence` (docs/engineering/libmdbx-invariants.md)
@@ -48,7 +48,7 @@
 // a reader that acquires the fresh zeros cannot anchor the still-valid txnid: the pair
 // (valid txnid, zeroed data) - the same accounting class, observed 2-13 times per 15 s run
 // of this unit before the fix (2-11 in the issue's own trace) - is closed for the acquire
-// readers on every platform and for every consumer shape on the TSO targets; the
+// readers on every platform and for the engine's validating consumers on the TSO targets; the
 // relaxed-re-read shape of mdbx_reader_list() stays open on weakly-ordered CPUs - the
 // consumer-side edge of issue #1072, outside this PR.
 //
@@ -122,10 +122,11 @@ constexpr int kMaxReaders = 16;
 /* The target's memory-order classification, the neighbor idiom of the framework's byte-order
  * detection (tests/framework/base.h++): the hard red leg of the unpublish window is taken on
  * the TSO architectures only - there the per-observer store visibility follows the producer's
- * store order and the zeroed-data row is deterministically impossible after the marker-first
- * fix (see the header). On the weakly-ordered targets the row is the known-remaining
- * consumer-side edge of mdbx_reader_list() (issue #1072, outside this PR): the window stays
- * reachable even after the fix, so the row is counted, not failed, or the arm64 CI cells
+ * store order, and the validating consumers cannot pair the zeros with the still-valid txnid
+ * after the marker-first fix (see the header). On the weakly-ordered targets the row is the
+ * known-remaining consumer-side edge of mdbx_reader_list() (issue #1072, outside this PR):
+ * the window stays reachable even after the fix, so the row is counted, not failed, or the
+ * arm64 CI cells
  * would flake on the window this PR does not close. An unknown architecture takes the weak
  * (safe) side: no false failure, the counter keeps the visibility. */
 #if defined(__amd64__) || defined(__x86_64__) || defined(_M_X64) || defined(__ia32__) || defined(_M_IX86) ||           \

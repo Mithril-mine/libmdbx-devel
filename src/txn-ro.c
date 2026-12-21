@@ -133,8 +133,8 @@ static int ro_slot_clean(MDBX_txn *txn) {
     dxb_sanitize_tail(env, nullptr);
     /* marker-first unpublish, as in the txn_ro_clone()'s rollback: the UINT64_MAX marker goes
      * first and the zeros are release-stores, so a reader that acquires the fresh zeros cannot
-     * anchor the still-valid txnid; on TSO the zeros cannot become visible before the marker
-     * for any consumer shape at all. The lemma
+     * anchor the still-valid txnid; on TSO the zeros cannot become visible before the marker for
+     * the engine's validating consumers. The lemma
      * `@anchor:reader-slot-double-read-validation-fence`
      * (docs/engineering/libmdbx-invariants.md) states the rule */
     safe64_reset(&slot->txnid, true);
@@ -176,7 +176,7 @@ static int ro_seize(MDBX_txn *txn) {
         continue;
       }
       /* the release-stores of the data fields carry the marker→data edge themselves: an
-       * acquire read of the fresh data synchronizes with the release-store (C11 7.17.4p3),
+       * acquire read of the fresh data synchronizes with the release-store (C11 5.1.2.4p11),
        * so the marker of safe64_reset() above precedes the reader's re-reads and the stale
        * txnid is ruled out (5.1.2.4p22) - an explicit fence here would be a pure loss; the
        * lemma `@anchor:reader-slot-double-read-validation-fence`

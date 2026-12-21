@@ -713,8 +713,8 @@ bailout:
       /* txn_ro_clone() has published the snapshot (and the parking) in the slot;
        * marker-first unpublish: the UINT64_MAX marker goes first and the zeros are
        * release-stores, so a reader that acquires the fresh zeros cannot anchor the
-       * stale-but-valid txnid; on TSO the zeros cannot become visible before the marker for
-       * any consumer shape at all. The same shape as the rollback in txn_ro_clone() and the
+       * stale-but-valid txnid; on TSO the zeros cannot become visible before the marker for the
+       * engine's validating consumers. The same shape as the rollback in txn_ro_clone() and the
        * lemma `@anchor:reader-slot-double-read-validation-fence`
        * (docs/engineering/libmdbx-invariants.md) */
       safe64_reset(&clone->ro.slot->txnid, true);
