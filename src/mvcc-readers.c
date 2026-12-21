@@ -100,7 +100,12 @@ __hot orsi_rw_t mvcc_snapshot_oldest_rw(const MDBX_txn *const txn, const bool ma
   const uint32_t nothing_changed_signature = NOTHING_CHANGED_SIGNATURE;
   tASSERT0(txn, (txn->flags & txn_ro_flat) == 0);
   lck_t *const lck = txn->env->lck;
-  uint64_t oldest_retired_pages = lck->cached_oldest_retired.weak;
+  /* Always re-assigned before any use (the scan pass fills it from the steady
+   * meta-page or an older reader's slot, and the scan-skipping paths never
+   * reach the use); the zero initializer only satisfies the optimizer's
+   * uninitialized analysis, which cannot prove the re-assignment through the
+   * scan loop at optimization-enabled builds. */
+  uint64_t oldest_retired_pages = 0;
   const txnid_t prev_oldest = atomic_load64(&lck->cached_oldest_txnid, mo_AcquireRelease);
   const meta_ptr_t steady = meta_prefer_steady(txn->env, &txn->wr.troika);
   orsi_rw_t result = {.steady_txnid = steady.txnid, .oldest_txnid = prev_oldest};
@@ -149,9 +154,11 @@ __hot orsi_rw_t mvcc_snapshot_oldest_rw(const MDBX_txn *const txn, const bool ma
       jitter4testing(true);
 
       const uint64_t reader_retired = atomic_load64(&lck->rdt[i].snapshot_pages_retired, mo_Relaxed);
-      /* the acquire txnid read anchors the pair: the writer publishes used/retired (relaxed)
-       * before txnid (release), so a publication this read observes is projected onto the
-       * validation re-reads below, on weakly-ordered CPUs too; the lemma
+      /* the acquire txnid read anchors the pair: the writer publishes used/retired by the
+       * release-stores of the fields themselves (mo_AcquireRelease, see ro_seize()) and
+       * then txnid (release), so a publication this read observes is projected onto the
+       * validation re-reads below (happens-before) and a torn "stale used/retired +
+       * fresh txnid" pair is caught by the re-reads; the lemma
        * `@anchor:reader-slot-double-read-validation-fence`
        * (docs/engineering/libmdbx-invariants.md) states the rule */
       const txnid_t reader_txnid = atomic_load64(&lck->rdt[i].txnid, mo_AcquireRelease);

@@ -271,6 +271,8 @@ typedef struct shared_lck {
 #endif /* MDBX_LOCKING > 0 */
 
   atomic_txnid_t cached_oldest_txnid;
+  /* No production reader (only the checking-build assertion in
+   * mvcc_snapshot_oldest_rw()); the field stays for the lck-file format. */
   mdbx_atomic_uint64_t cached_oldest_retired;
 
   /* Timestamp of entering an out-of-sync state. Value is represented in a
