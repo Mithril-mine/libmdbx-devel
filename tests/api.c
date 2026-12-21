@@ -625,7 +625,7 @@ __cold size_t mdbx_tst_lck_offset_cached_oldest_txnid(void) { return offsetof(lc
 
 __cold size_t mdbx_tst_lck_offset_rdt_refresh_flag(void) { return offsetof(lck_t, rdt_refresh_flag); }
 
-__cold uint32_t mdbx_tst_lck_refresh_none(void) { return MDBX_TETRAD('N', 'o', 'n', 'e'); }
+__cold uint32_t mdbx_tst_lck_refresh_none(void) { return NOTHING_CHANGED_SIGNATURE; }
 
 __cold ptrdiff_t mdbx_tst_lck_wrt_lock_bytes(const MDBX_env *env, void *buf, size_t cap) {
   if (unlikely(!env || !env->lck_mmap.lck))

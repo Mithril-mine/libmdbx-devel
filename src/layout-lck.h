@@ -309,6 +309,18 @@ typedef struct shared_lck {
    * This always records the maximum count, it is not decremented
    * when readers release their slots. */
   mdbx_atomic_uint32_t rdt_length;
+
+/* The "nothing changed" value of the reader-table rescan signal below. */
+#define NOTHING_CHANGED_SIGNATURE MDBX_TETRAD('N', 'o', 'n', 'e')
+
+  /* The reader-table rescan signal: a pure on/off flag with no payload, the domain is
+   * {NOTHING_CHANGED_SIGNATURE, true(1), false(0)}. The oldest-snapshot caches of
+   * mvcc_snapshot_oldest_ro/rw() read it as "rescan required" while the value differs from
+   * the signature; the gc_alloc_ex() gate reads it in the ==true form, so the false written
+   * by dxb_sync_locked() after the refresh is not a rescan for it. All accesses are relaxed:
+   * the signal carries no ordering, a lost or delayed one self-heals on the next change or
+   * scan, and the scan itself re-reads the reader table with its own acquire double-read
+   * protocol. */
   mdbx_atomic_uint32_t rdt_refresh_flag;
 
 #if FLEXIBLE_ARRAY_MEMBERS

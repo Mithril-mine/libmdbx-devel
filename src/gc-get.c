@@ -397,7 +397,7 @@ bailout:
 }
 
 static txnid_t snapshot_oldest_force_rescan(MDBX_txn *const txn) {
-  atomic_store32(&txn->env->lck->rdt_refresh_flag, true, mo_AcquireRelease);
+  atomic_store32(&txn->env->lck->rdt_refresh_flag, true, mo_Relaxed);
   return mvcc_snapshot_oldest_rw(txn, false).oldest_txnid;
 }
 
@@ -872,7 +872,7 @@ depleted_gc:
     }
   }
 
-  if (unlikely(true == atomic_load32(&env->lck->rdt_refresh_flag, mo_AcquireRelease)) && txn_gc_detent(txn))
+  if (unlikely(true == atomic_load32(&env->lck->rdt_refresh_flag, mo_Relaxed)) && txn_gc_detent(txn))
     goto retry_gc_have_detent;
 
   /* Avoid kick lagging reader(s) if is enough unallocated space
