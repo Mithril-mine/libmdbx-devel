@@ -174,7 +174,10 @@ MDBX_val key_val(const table &t, const std::string &key, std::string &buf) {
   if (!t.integer)
     return val_of(key);
   size_t v = 0;
-  if (sscanf(key.c_str() + 1, "%zu", &v) != 1)
+  /* The empty key of the NOKEY calls is not a harness key either, and the
+   * scan would read past its NUL; a one-byte key scans the NUL itself and
+   * stops, taking the same raw-bytes branch either way. */
+  if (key.size() < 2 || sscanf(key.c_str() + 1, "%zu", &v) != 1)
     return val_of(key); /* not a harness key - the too-long probe of the 5.2 row: raw bytes, wrong length */
   buf.assign(sizeof(size_t), '\0');
   memcpy(buf.data(), &v, sizeof(size_t)); /* the native order the library compares */
