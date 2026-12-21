@@ -48,9 +48,10 @@
 // a reader that acquires the fresh zeros cannot anchor the still-valid txnid: the pair
 // (valid txnid, zeroed data) - the same accounting class, observed 2-13 times per 15 s run
 // of this unit before the fix (2-11 in the issue's own trace) - is closed for the acquire
-// readers on every platform and for the engine's validating consumers on the TSO targets; the
-// relaxed-re-read shape of mdbx_reader_list() stays open on weakly-ordered CPUs - the
-// consumer-side edge of issue #1072, outside this PR.
+// readers on every platform and for the engine's validating consumers on the TSO targets;
+// mdbx_reader_list() joins the acquire shape with the fix of issue #1072 - its revalidation
+// re-reads the data fields with acquire before the final txnid re-read, so its rows carry
+// the same closure on every platform.
 //
 // The choreography: the main thread commits a growing record set, capped by the modest geometry
 // upper (256 MiB, safe under the win32 32-bit map ceiling; on a leg faster or longer-budgeted
@@ -76,10 +77,11 @@
 // ("release windows") before it, a hard failure now on the TSO targets only (kTsoTarget:
 // there the per-observer store visibility follows the producer's store order with the
 // marker first, so the row is deterministically impossible), and counted-not-failed on the
-// weakly-ordered targets (the arm64 CI cells included): there the row is the
-// known-remaining consumer-side edge of mdbx_reader_list() (issue #1072) that this PR does
-// not close, and a hard failure would flake those cells; the release-side paragraph of the
-// lemma records the per-site verdicts.
+// weakly-ordered targets (the arm64 CI cells included) - the harness's conservative stance,
+// kept after the acquire-shape fix of mdbx_reader_list() (issue #1072): the pair is not
+// expressible in its rows anymore and the counter is expected to stay empty, the hard leg
+// remains on the TSO targets only; the release-side paragraph of the lemma records the
+// per-site verdicts.
 //
 // The jitter injection (MDBX_DBG_JITTER via mdbx_setup_debug(), which requires an MDBX_DEBUG>0
 // build; in other builds the flag is silently dropped and the unit runs unjittered) widens the
@@ -90,9 +92,11 @@
 // strictened run fails with the release windows counted (the (valid txnid, zeroed data) rows;
 // the proof comes from the TSO x86-64 hosts, the only targets where the leg is a failure);
 // on the fixed tree the same leg is green with zero such rows on the TSO hosts,
-// deterministically, while on the weakly-ordered targets it is the counted known-remaining
-// window of #1072 until its own fix. The #1048 publication direction keeps its red leg
-// probabilistic: on the TSO
+// deterministically, and after the acquire-shape fix of mdbx_reader_list() (issue #1072)
+// the row is closed on the weakly-ordered targets too - the counter is expected to stay
+// empty everywhere. The consumer-side edge of #1072 itself (the (valid old txnid, fresh
+// used) pair in mdbx_reader_list()'s rows, caught as the ledger verdict 1) keeps its red
+// leg probabilistic like the #1048 publication direction: on the TSO
 // x86-64 hosts the store-store edge holds architecturally and the race is not reproducible
 // either way; the susceptible shapes are the weakly-ordered CI cells (AArch64) with the jitter
 // leg on, and the honest proof of the closing direction there is the herd7 litmus recorded in
@@ -117,12 +121,11 @@ constexpr int kMaxReaders = 16;
  * detection (tests/framework/base.h++): the hard red leg of the unpublish window is taken on
  * the TSO architectures only - there the per-observer store visibility follows the producer's
  * store order, and the validating consumers cannot pair the zeros with the still-valid txnid
- * after the marker-first fix (see the header). On the weakly-ordered targets the row is the
- * known-remaining consumer-side edge of mdbx_reader_list() (issue #1072, outside this PR):
- * the window stays reachable even after the fix, so the row is counted, not failed, or the
- * arm64 CI cells
- * would flake on the window this PR does not close. An unknown architecture takes the weak
- * (safe) side: no false failure, the counter keeps the visibility. */
+ * after the marker-first fix (see the header). On the weakly-ordered targets the row is
+ * counted, not failed, and after the acquire-shape fix of mdbx_reader_list() (issue #1072)
+ * it is not expected at all: the consumer-side edge is closed there too, so the counter is
+ * the visibility of the conservative stance, not a tolerance of a live window. An unknown
+ * architecture takes the weak (safe) side: no false failure, the counter keeps the visibility. */
 #if defined(__amd64__) || defined(__x86_64__) || defined(_M_X64) || defined(__ia32__) || defined(_M_IX86) ||           \
     defined(__i386__) || defined(__sparc__) || defined(__sparc64__) || defined(__sparc_v9__)
 static constexpr bool kTsoTarget = true;
@@ -228,10 +231,12 @@ int observe_row(void *ctx, int num, int slot, mdbx_pid_t pid, mdbx_tid_t thread,
   if (bytes_used == 0) {
     /* the unpublish window of issue #1063: a live (anchored) slot reporting zeroed data. The
      * marker-first unpublish (the fix) closes the pair for the acquire readers on every
-     * platform and for every consumer shape on TSO; the relaxed-re-read shape of
-     * mdbx_reader_list() stays open on weakly-ordered CPUs - the consumer-side edge of issue
-     * #1072, outside this PR - so on a weak target the row is the known-remaining window,
-     * counted but not failed, and the hard leg is taken on the TSO targets only (kTsoTarget).
+     * platform and for every consumer shape on TSO; with the acquire-shape fix of
+     * mdbx_reader_list() (issue #1072: the data re-reads acquire, then the final txnid
+     * re-read) the pair is not expressible in its rows on the weakly-ordered CPUs either -
+     * on a weak target the row is counted but not failed, the conservative stance of the
+     * harness, not a tolerance of a live window; the hard leg is taken on the TSO targets
+     * only (kTsoTarget).
      * The snapshots of this run always hold pages, so a genuine torn publication never
      * produces used = 0 either. */
     uint64_t expected = 0;
