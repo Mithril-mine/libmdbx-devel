@@ -29,10 +29,19 @@ __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, voi
       const uint64_t tid = atomic_load64(&slot->tid, mo_Relaxed);
       const pgno_t pages_used = atomic_load32(&slot->snapshot_pages_used, mo_Relaxed);
       const uint64_t reader_pages_retired = atomic_load64(&slot->snapshot_pages_retired, mo_Relaxed);
-      if (unlikely(txnid != safe64_read(&slot->txnid) || pid != atomic_load_pid(&slot->pid, mo_AcquireRelease) ||
-                   tid != atomic_load64(&slot->tid, mo_Relaxed) ||
-                   pages_used != atomic_load32(&slot->snapshot_pages_used, mo_Relaxed) ||
-                   reader_pages_retired != atomic_load64(&slot->snapshot_pages_retired, mo_Relaxed)))
+      /* The acquire re-reads of the data fields precede the final acquire re-read of the
+       * txnid - the `mvcc_snapshot_oldest_rw()` shape: an acquire read of the fresh data
+       * synchronizes with the publication's release-stores of the data fields (C11
+       * 5.1.2.4p11), so the publication's marker happens-before the final txnid re-read
+       * (5.1.2.4p22) and a stale-but-valid txnid cannot pair with fresh data - the equality
+       * checks then force the re-read of the slot instead of passing a torn pair to the
+       * user's callback; the lemma `@anchor:reader-slot-double-read-validation-fence`
+       * (docs/engineering/libmdbx-invariants.md) states the rule. */
+      if (unlikely(pid != atomic_load_pid(&slot->pid, mo_AcquireRelease) ||
+                   tid != atomic_load64(&slot->tid, mo_AcquireRelease) ||
+                   pages_used != atomic_load32(&slot->snapshot_pages_used, mo_AcquireRelease) ||
+                   reader_pages_retired != atomic_load64(&slot->snapshot_pages_retired, mo_AcquireRelease) ||
+                   txnid != safe64_read(&slot->txnid)))
         goto retry_reader;
 
       eASSERT0(env, txnid > 0);
