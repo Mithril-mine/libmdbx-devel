@@ -49,9 +49,10 @@ const char *const kSrc = "issue331d-src.mdbx";
 const char *const kCopy = "issue331d-copy.mdbx";
 
 /* Returns the hits of the FAULT site, or 0 when it was never reached. A local
- * copy of the probe-bus hits reader: mdbx_tst::site_hits() (tests/ut/probe-ctl.h++)
- * is only compiled for the targets carrying the MDBX_PROBES define, which this
- * merged cluster does not. */
+ * copy of the probe-bus hits reader: the shared mdbx_tst::site_hits()
+ * (tests/ut/probe-ctl.h++) is available to this merged cluster since its
+ * per-target MDBX_PROBES define (the nested-loose-count-gh0067 registration),
+ * this parser migrates onto it per the probe-bus hits-readers backlog entry. */
 size_t site_hits() {
   char reply[512];
   if (mdbx_probe_ctl("query fs_without_direct_io", reply, sizeof reply) != 0)

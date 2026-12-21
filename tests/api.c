@@ -804,10 +804,16 @@ __cold int mdbx_tst_txn_loose_pages(const MDBX_txn *txn, size_t *counter, size_t
   if (linked) {
     /* the chain is threaded through the engine's page_next() link at the
      * start of the entries - the linkage the test-side hand replicas
-     * duplicated */
+     * duplicated. A loose page's payload is poisoned by the retire/wash
+     * path (page-ops.h, page_wash()), the link word included: like the
+     * engine's own walkers, unpoison the link before following it. */
     size_t count = 0;
-    for (page_t *lp = txn->wr.loose_pages; lp; lp = page_next(lp))
+    for (page_t *lp = txn->wr.loose_pages; lp;) {
+      MDBX_ASAN_UNPOISON_MEMORY_REGION(&page_next(lp), sizeof(page_t *));
+      VALGRIND_MAKE_MEM_DEFINED(&page_next(lp), sizeof(page_t *));
+      lp = page_next(lp);
       ++count;
+    }
     *linked = count;
   }
   return MDBX_SUCCESS;

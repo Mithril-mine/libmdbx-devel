@@ -487,6 +487,12 @@ if(MDBX_PROBES)
       "copy-range-fallback-gh0327.c++"
       "copy-create-direct-gh0331.c++"
       "copy-renew-ousted-gh0337.c++")
+  # The members drive the probe-bus through probe-ctl.h++ (the t_issues-probes-defs
+  # scheme): its declarations gate on the compile definition, so the definition
+  # moves to the merged target.
+  if(TARGET t_issues-probes)
+    target_compile_definitions(t_issues-probes PRIVATE MDBX_PROBES)
+  endif()
   add_gtest_unit(t_issues-probes nested-loose-count-gh0067 SUITE nested_loose_count_gh0067 LABELS "ut;ut.issues")
   set_property(TEST nested-loose-count-gh0067 APPEND PROPERTY
     ENVIRONMENT "MDBX_PROBES=1")
@@ -615,3 +621,15 @@ set_property(TEST actor-prng-seed-gh0658 APPEND PROPERTY ENVIRONMENT "MDBX_TEST_
 # (see cmake/utils.cmake): the per-directory call keeps the issues' tests in
 # their own directory scope covered.
 mdbx_scale_dir_test_timeouts()
+
+# The in-test soft budget (tests/AGENTS.md, "Test timeouts"): the
+# nested-loose-count-gh0067 unit carries the MDBX_TST_TIMEOUT_SKIP() preamble,
+# and a guard without a configured limit is a dead letter. Derived from the
+# final (scaled) TIMEOUT after the call above - the same 3/4 share as the
+# heavy units' loop at the bottom of tests/CMakeLists.txt.
+if(TEST nested-loose-count-gh0067)
+  get_property(nested_loose_count_gh0067_timeout TEST nested-loose-count-gh0067 PROPERTY TIMEOUT)
+  math(EXPR nested_loose_count_gh0067_limit "(3 * ${nested_loose_count_gh0067_timeout}) / 4")
+  set_property(TEST nested-loose-count-gh0067 APPEND PROPERTY
+    ENVIRONMENT "GTEST_RUNTIME_LIMIT=${nested_loose_count_gh0067_limit}")
+endif()
