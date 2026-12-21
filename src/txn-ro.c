@@ -188,7 +188,7 @@ static int ro_seize(MDBX_txn *txn) {
       eASSERT1(env, ro_slot_tid(slot) == ((env->flags & MDBX_NOSTICKYTHREADS) ? 0 : osal_thread_self()));
       eASSERT0(env, atomic_load64(&slot->txnid, mo_Relaxed) == head.txnid ||
                         (!safe64_is_valid_ptr(&slot->txnid) && head.txnid < env->lck->cached_oldest_txnid.weak));
-      atomic_store32(&env->lck->rdt_refresh_flag, true, mo_AcquireRelease);
+      atomic_store32(&env->lck->rdt_refresh_flag, true, mo_Relaxed);
     } else {
       /* exclusive mode without lck */
       eASSERT0(env, !env->lck_mmap.lck && env->lck == lckless_stub(env));

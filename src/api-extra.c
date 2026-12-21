@@ -136,7 +136,7 @@ __cold int mdbx_thread_unregister(const MDBX_env *env) {
     return LOG_IFERR(MDBX_BUSY) /* transaction is still active */;
 
   atomic_store32(&slot->pid, 0, mo_Relaxed);
-  atomic_store32(&env->lck->rdt_refresh_flag, true, mo_AcquireRelease);
+  atomic_store32(&env->lck->rdt_refresh_flag, true, mo_Relaxed);
   thread_rthc_set(env->me_txkey, nullptr);
   return MDBX_SUCCESS;
 }
