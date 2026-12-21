@@ -436,7 +436,14 @@ int probe_child_spec(const char *const path, const probe_request &request) {
 /// byte, or -1 on a timeout/an error, with a failure recorded.
 int run_probe_phase_spec(const int go_fd, const int report_fd, const char phase, const int l_type, const off_t start,
                          const off_t len, const char *const what) {
-  const probe_request request = {phase, l_type, start, len};
+  /* Zeroed first, as the prober child's copy is: the aggregate form leaves
+   * the struct's padding uninitialized, and the request travels whole
+   * through the pipe - memcheck flags the write of the untouched bytes. */
+  probe_request request = {};
+  request.phase = phase;
+  request.l_type = l_type;
+  request.start = start;
+  request.len = len;
   if (mdbx_tst::xwrite(go_fd, &request, sizeof(request)) != (ssize_t)sizeof(request)) {
     ADD_FAILURE() << what << ": the request, errno " << errno;
     return -1;
