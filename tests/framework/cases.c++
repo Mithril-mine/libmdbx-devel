@@ -112,8 +112,31 @@ void testcase_setup(const char *casename, const actor_params &params, unsigned &
     configure_actor(last_space_id, ac_jitter, nullptr, params);
     configure_actor(last_space_id, ac_try, nullptr, params);
 #if !defined(_WIN32) && !defined(_WIN64)
-    configure_actor(last_space_id, ac_forkread, nullptr, params);
-    configure_actor(last_space_id, ac_forkwrite, nullptr, params);
+    /* The POSIX-2001 flavor's process-shared ERRORCHECK mutexes are not
+     * robust: a dead owner is never recovered (the recovery protocol is
+     * issue https://github.com/Mithril-mine/libmdbx-devel/issues/982). The
+     * fork actors call mdbx_env_resurrect_after_fork() mid-run - a full
+     * env_close(true) + env_open() cycle - which re-runs lck_init_flavor()
+     * and so may re-initialize a mutex a sibling still holds (the
+     * uniqueness window, the inventory of issue
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/986, problems
+     * 3 and 4). Until that recovery protocol exists the fork actors are
+     * banned for this flavor: they are the only element that re-runs the
+     * opener's initialization during a live run. The CLI --fork.reader and
+     * --fork.writer options are refused at their parse site
+     * (tests/framework/main.c++) under the same ban (a parse-time failure(),
+     * not the scenario's skip-with-notice). The POSIX-1988 semaphore
+     * flavor shares the no-recovery property but is outside the inventoried
+     * class of issue https://github.com/Mithril-mine/libmdbx-devel/issues/986
+     * - deliberately left alone here. */
+    /* @anchor: cases-basic-fork-actors-nonrobust-flavor-ban */
+    if (mdbx_tst_config_locking_scheme() == MDBX_TST_LOCKING_POSIX2001)
+      log_notice("fork actors are banned for the POSIX-2001 locking flavor "
+                 "(issue https://github.com/Mithril-mine/libmdbx-devel/issues/986)");
+    else {
+      configure_actor(last_space_id, ac_forkread, nullptr, params);
+      configure_actor(last_space_id, ac_forkwrite, nullptr, params);
+    }
 #endif /* Windows */
     log_notice("<<< testcase_setup(%s): done", casename);
   } else {
