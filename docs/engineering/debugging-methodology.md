@@ -163,6 +163,19 @@ golden-section retry в `osal-mmap.c` мёртв):
   единого клиентски-осмысленного вызова — вне libmdbx, поэтому эти
   сценарии скипаются по runtime-детекту `mdbx_tst_running_on_valgrind()`
   с позитивной формулировкой.
+- Прерывание memcheck-прогона и «выжившие» valgrind-процессы
+  ([issue 1057](https://github.com/Mithril-mine/libmdbx-devel/issues/1057)).
+  Per-test таймаут-kill на текущем ctest уничтожает дерево процессов теста
+  целиком (проверено на ctest 4.2.3), поэтому при живом ctest «выживших»
+  нет; опасность — убить сам процесс ctest (`SIGKILL` одного его процесса):
+  осиротевшие in-flight valgrind живут часами, дописывают свои
+  `MemoryChecker.<N>.log` по старым offset'ам и портят логи следующего
+  прогона (второй заголовок valgrind в чужом файле, NUL-дыры от записи на
+  смещение). Прогон прерывают терминированием группы процессов ctest;
+  остаточные valgrind ищут по командной строке — `pgrep -af MemoryChecker`
+  (`--log-file=…/MemoryChecker.<N>.log` виден в argv; имя процесса valgrind
+  переименовывает в клиентский бинарник, поэтому `pgrep valgrind`
+  ненадёжен).
 
 ---
 
