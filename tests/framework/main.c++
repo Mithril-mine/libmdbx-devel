@@ -637,12 +637,24 @@ int main(int argc, char *const argv[]) {
       continue;
     }
 #if !defined(_WIN32) && !defined(_WIN64)
+    /* The non-robust POSIX-2001 flavor bans the fork actors at their CLI
+     * registration too: an option-registered actor resurrects mid-run
+     * exactly like the scenario ones - the same uniqueness window (issue
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/986), the same
+     * ban, `@anchor:cases-basic-fork-actors-nonrobust-flavor-ban`. */
+    const bool fork_actors_banned = (mdbx_tst_config_locking_scheme() == MDBX_TST_LOCKING_POSIX2001);
     if (config::parse_option(argc, argv, narg, "fork.reader", nullptr)) {
+      if (fork_actors_banned)
+        failure("the fork.reader actor is banned for the POSIX-2001 locking flavor "
+                "(issue https://github.com/Mithril-mine/libmdbx-devel/issues/986)");
       fixup4qemu(params);
       configure_actor(last_space_id, ac_forkread, value, params);
       continue;
     }
     if (config::parse_option(argc, argv, narg, "fork.writer", nullptr)) {
+      if (fork_actors_banned)
+        failure("the fork.writer actor is banned for the POSIX-2001 locking flavor "
+                "(issue https://github.com/Mithril-mine/libmdbx-devel/issues/986)");
       fixup4qemu(params);
       configure_actor(last_space_id, ac_forkwrite, value, params);
       continue;
