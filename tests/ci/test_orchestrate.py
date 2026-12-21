@@ -552,6 +552,66 @@ def test_dispatch_run_is_not_preserved():
 
 
 # ---------------------------------------------------------------------------
+# Schedule runs: proofs of a calendar, not branch lineage (ORCH-29).
+# ---------------------------------------------------------------------------
+
+def test_schedule_run_not_superseded_by_master_push(monkeypatch, capsys):
+    """ORCH-29: a schedule run is created on the default branch (head_branch =
+    master, head_sha = master's tip at the trigger) and runs for hours; a
+    master push inside the weekly coverage export's window would read it as an
+    old lineage run and cancel it mid-build — it must survive the push
+    (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1037)."""
+    head, old = head_shas()
+    fake = FakeApi(head_runs=[staged_run(361, old, event="schedule")],
+                   tip=head, head_branch="master")
+    said = []
+    out = run_main(monkeypatch, capsys, fake, "master", head, said=said)
+    assert "orchestrate: fatal" not in said[0]  # not the INV-3 fail-safe talking
+    assert out["cancel_ids"] == []
+    assert fake.cancelled == []
+    assert out["skip"] is False
+    assert out["cells"] == "cell-a\ncell-b"
+
+
+def test_schedule_runs_exempt_from_supersede_role_in_plan():
+    """ORCH-29: one plan() pass, both cancellation kinds — a schedule run at an
+    ancestor SHA is not superseded and one outside the lineage is not cancelled
+    as rewritten history; the gate proceeds (pure pin of the exemption where
+    the kind is decided)."""
+    head = "c" * 40
+    d = orchestrate.plan(event="push", head_sha=head, run_id="1",
+                         runs=[runinfo(362, "d" * 40, event="schedule"),
+                               runinfo(363, "e" * 40, event="schedule")],
+                         skip_self=False, base_sha=None,
+                         is_ancestor=lambda s: s == "d" * 40,
+                         followup_touches_common=lambda s: True,
+                         estimate_cells=lambda s: [], select_gate=lambda: "cell-a")
+    assert d.cancel_ids == []
+    assert d.skip is False
+    assert d.cells == "cell-a"
+
+
+def test_schedule_run_is_not_preserved():
+    """ORCH-29: the supersede role includes ORCH-18 preservation — a schedule
+    run alive at an ancestor SHA is neither kept in flight nor given cell
+    credit: the estimate is derived from this gate's diff, which has no
+    relation to the coverage export the schedule proves (the exemption guard
+    sits before the preserve branch, so the spawn is the full selection)."""
+    head = "c" * 40
+    d = orchestrate.plan(event="push", head_sha=head, run_id="1",
+                         runs=[runinfo(364, "d" * 40, event="schedule")],
+                         skip_self=False, base_sha="e" * 40,
+                         is_ancestor=lambda s: True,
+                         followup_touches_common=lambda s: False,
+                         estimate_cells=lambda s: ["cell-b", "cell-c"],
+                         select_gate=lambda: "cell-a\ncell-b\ncell-c")
+    assert d.preserved == []
+    assert d.preserved_cells == []
+    assert d.cancel_ids == []
+    assert set(d.cells.splitlines()) == {"cell-a", "cell-b", "cell-c"}
+
+
+# ---------------------------------------------------------------------------
 # Preserve-unaffected supersede (issue https://github.com/Mithril-mine/libmdbx-devel/issues/224; ORCH-18, INV-4).
 # ---------------------------------------------------------------------------
 

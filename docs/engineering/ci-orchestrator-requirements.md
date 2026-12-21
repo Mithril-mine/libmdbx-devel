@@ -165,6 +165,21 @@ push gate would otherwise read it as an old lineage run and cancel it mid-build;
 otherwise make the PR's own gate defer to it as a duplicate (the observed runs and the
 mechanism: [#979](https://github.com/Mithril-mine/libmdbx-devel/issues/979)).
 
+ORCH-29. **A `schedule` run is a proof of a calendar, not of branch lineage.** The
+orchestrator is never invoked for the `schedule` event itself (the schedule leg of
+ci-dispatch.yml selects its cells directly and does not call it), so the exemption
+concerns the runs listed for a push or a pull_request gate: a run whose event is
+`schedule` is never cancelled as superseded or rewritten history and never preserved
+(ORCH-18) — the weekly coverage export is created on the default branch (`head_sha`
+is master's tip at the trigger) and runs for hours, so the next master push inside
+its window would otherwise read it as an old lineage run and cancel it mid-build,
+and the master push almost always touches a `common_prefixes` file, so the ORCH-18
+carve-out does not rescue it. The gate itself proceeds — the export neither cancels
+nor blocks it. Unlike the explicit dispatches (ORCH-28), the exemption covers the
+supersession role only: a `schedule` run at the same SHA still acts as a same-SHA
+dedup twin (ORCH-13, the conservative row). (The observed cancellation of the weekly
+export: [#1037](https://github.com/Mithril-mine/libmdbx-devel/issues/1037).)
+
 ## 7. Staleness
 
 ORCH-21. Before touching anything, the orchestrator reads the branch tip
@@ -223,7 +238,8 @@ whatever its current base is; a stacked base gets gated the same way.
    open-PR deferral (ORCH-25) → `skip=true`, no listing, no cancellations.
 5. Head-branch run listing (paginated; no event/status filter): classify every run —
    same-SHA dedup (ORCH-13), finished runs are not cancellable, own entry exempt, dispatch
-   runs exempt from both roles (ORCH-28), supersede/rewritten/preserve per §6.
+   runs exempt from both roles (ORCH-28), schedule runs exempt from the supersede role
+   (ORCH-29), supersede/rewritten/preserve per §6.
 6. Cell selection: skip → `""`; preserved → spawn complement (or literal `[]`);
    anchor → `--base`; no anchor → `--profile fail-safe`.
 7. Fail-safe wrap (INV-3); `finally` cleanup of `ci-ok-*` tags; one JSON line on

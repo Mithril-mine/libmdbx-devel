@@ -11,7 +11,9 @@
 # cancelled; same-SHA duplicates keep exactly one gate (pull_request outranks
 # push); a follow-up diff touching no common-prefix file preserves the
 # superseded run in flight (issue https://github.com/Mithril-mine/libmdbx-devel/issues/224);
-# explicit dispatch runs prove a chosen ref and take part in neither role.
+# explicit dispatch runs prove a chosen ref and take part in neither role;
+# schedule runs prove a calendar and are neither superseded nor preserved
+# (ORCH-29, issue https://github.com/Mithril-mine/libmdbx-devel/issues/1037).
 #
 # Architecture: a pure planning core (`RunInfo`, `same_sha_verdict`, `plan`)
 # decides everything from injected inputs; `main()` is the effects layer
@@ -246,7 +248,7 @@ def select_cells(base_sha=None, profile=None):
 
 # ----------------------------------------------------------------------------
 # Planning core (pure: no I/O — inputs and probes are injected, decisions
-# are data; ORCH-13..ORCH-22, ORCH-25, ORCH-28 and the invariants
+# are data; ORCH-13..ORCH-22, ORCH-25, ORCH-28, ORCH-29 and the invariants
 # INV-1..INV-4 are normative here)
 # ----------------------------------------------------------------------------
 
@@ -362,6 +364,19 @@ def plan(event: str, head_sha: str, run_id: str, runs: List[RunInfo],
             continue
         if not run.alive:
             continue  # only unfinished runs are cancellable (ORCH-20)
+        if run.event == "schedule":
+            # A calendar proof, not lineage (ORCH-29, issue
+            # https://github.com/Mithril-mine/libmdbx-devel/issues/1037): the
+            # weekly coverage export is created on the default branch and runs
+            # for hours, so the next master push would read it as an old
+            # lineage run and cancel it mid-build. Neither cancelled nor
+            # preserved (ORCH-18's estimate is derived from this gate's diff,
+            # not from what the export proves); this gate proceeds — the
+            # export neither cancels nor blocks it. A same-SHA schedule twin
+            # never reaches this guard: the dedup block above takes it (ORCH-13,
+            # conservative row) — the exemption covers the supersession role
+            # only, unlike the explicit dispatches (ORCH-28).
+            continue
         anc = is_ancestor(run.head_sha)
         kind = "superseded" if anc else "rewritten-history"
         # Preserve-unaffected supersede (ORCH-18, issue https://github.com/Mithril-mine/libmdbx-devel/issues/224, coarse model):

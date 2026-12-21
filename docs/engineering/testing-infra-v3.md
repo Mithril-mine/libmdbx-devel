@@ -101,7 +101,9 @@
   cancelled, same-SHA push/PR duplicates deduplicated (PR wins); explicit
   dispatch runs (`repository_dispatch`/`workflow_dispatch`) are proofs of a
   chosen ref and take part in neither role
-  ([#979](https://github.com/Mithril-mine/libmdbx-devel/issues/979)); a follow-up diff
+  ([#979](https://github.com/Mithril-mine/libmdbx-devel/issues/979)); `schedule`
+  runs prove a calendar and are never superseded or preserved
+  ([#1037](https://github.com/Mithril-mine/libmdbx-devel/issues/1037)); a follow-up diff
   that touches no common prefix preserves the superseded run in flight and spawns
   only the complement
   ([#224](https://github.com/Mithril-mine/libmdbx-devel/issues/224)). Branch names are

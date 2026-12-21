@@ -58,7 +58,9 @@ on:
   schedule:
     # Weekly (Sunday) coverage export: the `coverage` profile cells build with
     # the gcov/LLVM instrumentation and upload the reports to codecov.io
-    # (see the resolve step and the ci-run.yml coverage legs).
+    # (see the resolve step and the ci-run.yml coverage legs). A master push
+    # inside the export's window does not cancel it: a schedule run is a
+    # calendar proof, not branch lineage, and is never superseded (ORCH-29).
     - cron: "0 4 * * 0"
       timezone: "Europe/Moscow"
   workflow_dispatch:
