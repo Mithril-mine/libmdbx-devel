@@ -624,12 +624,7 @@ mdbx_scale_dir_test_timeouts()
 
 # The in-test soft budget (tests/AGENTS.md, "Test timeouts"): the
 # nested-loose-count-gh0067 unit carries the MDBX_TST_TIMEOUT_SKIP() preamble,
-# and a guard without a configured limit is a dead letter. Derived from the
-# final (scaled) TIMEOUT after the call above - the same 3/4 share as the
-# heavy units' loop at the bottom of tests/CMakeLists.txt.
-if(TEST nested-loose-count-gh0067)
-  get_property(nested_loose_count_gh0067_timeout TEST nested-loose-count-gh0067 PROPERTY TIMEOUT)
-  math(EXPR nested_loose_count_gh0067_limit "(3 * ${nested_loose_count_gh0067_timeout}) / 4")
-  set_property(TEST nested-loose-count-gh0067 APPEND PROPERTY
-    ENVIRONMENT "GTEST_RUNTIME_LIMIT=${nested_loose_count_gh0067_limit}")
-endif()
+# so the export must follow the call above - the shared helper derives it from
+# the final (scaled) TIMEOUT, the same 3/4 share as the heavy units' loop at
+# the bottom of tests/CMakeLists.txt.
+mdbx_set_gtest_runtime_limit(nested-loose-count-gh0067)
