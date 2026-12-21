@@ -34,7 +34,7 @@ set(MDBX_TEST_TIMEOUTS
   "absent-snapshot-table-codes-gh0630=30"
   "actor-prng-seed-gh0658=30"
   "alias-orphan-reservations=30"
-  "alldups-single-value-gh0688=210"
+  "alldups-single-value-gh0688=30"
   "api-contract-gh0319=690"
   "append-positioning-gh0066=30"
   "backlog-error-message-gh0096=30"
