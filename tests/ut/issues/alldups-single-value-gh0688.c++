@@ -165,16 +165,21 @@ void expect_whole_table(mdbx::txn &txn, mdbx::map_handle map, const std::vector<
 }
 
 /* Asserts every row is reached by a seek, and that the seek lands on it: a stale key of a branch page passes the
- * walk above, and there every value is the same, so the value alone would not tell the rows apart. */
+ * walk above, and there every value is the same, so the value alone would not tell the rows apart. Under Valgrind
+ * every fourth row is seeked, the last one always: the seeks stay spread over the table's leaves. The full
+ * every-key matrix remains for the non-Valgrind scopes (tests/AGENTS.md, "Coverage honesty"); the walk of
+ * expect_whole_table above stays complete in both modes. */
 void expect_every_key_found(mdbx::txn &txn, mdbx::map_handle map, const std::vector<text_row> &rows) {
+  const size_t stride = mdbx_tst_running_on_valgrind() ? 4 : 1;
   auto cursor = txn.open_cursor(map);
-  for (size_t i = 0; i < rows.size(); ++i) {
-    SCOPED_TRACE("row " + std::to_string(i));
-    mdbx::slice key = as_slice(rows[i].key), data;
+  for (size_t i = 0; i < rows.size(); i += stride) {
+    const size_t n = i + stride >= rows.size() ? rows.size() - 1 : i;
+    SCOPED_TRACE("row " + std::to_string(n));
+    mdbx::slice key = as_slice(rows[n].key), data;
     const bool found = cursor.move(mdbx::cursor::seek_key, key, data, false);
-    ASSERT_TRUE(found) << "the key " << rows[i].key << " must be found";
-    expect_landed_on(cursor, rows[i].key);
-    ASSERT_EQ(rows[i].value, text_of(data)) << "the value under the key " << rows[i].key;
+    ASSERT_TRUE(found) << "the key " << rows[n].key << " must be found";
+    expect_landed_on(cursor, rows[n].key);
+    ASSERT_EQ(rows[n].value, text_of(data)) << "the value under the key " << rows[n].key;
   }
 }
 
@@ -246,12 +251,33 @@ std::vector<text_row> rows_after_put(const std::vector<text_row> &seed, const st
   return rows;
 }
 
+/* The cap of the geometry's upper bound: 2x the largest default size_lower the engine derives, which is
+ * pagesize x MDBX_WORDBITS (mdbx_env_set_geometry() of src/api-env.c, for a database that is created without
+ * an explicit lower bound), MDBX_MAX_PAGESIZE = 65536 by the word width of 64 of the widest supported
+ * platforms = 4 MB. MDBX_WORDBITS is not a part of the public header, so the bound is pinned by the
+ * static_assert below instead of an expression of it. */
+constexpr intptr_t kGeometryUpperCap = 8 << 20;
+static_assert(kGeometryUpperCap >= MDBX_MAX_PAGESIZE * 64,
+              "the cap must stay above the default size_lower of every supported platform");
+
 /* The environment of a scenario: the given database file, opened for writing through the file, as the issue units
  * are. The commits are not flushed: the unit pins the cursor logic and is not about durability, so it takes the
  * light mode the testing strategy prescribes (docs/engineering/test-durability-strategy.md). accede is off, so the
- * environment opens with the parameters given and nothing of an earlier state. */
+ * environment opens with the parameters given and nothing of an earlier state.
+ *
+ * The geometry's upper bound is capped to kGeometryUpperCap: the scenarios' data tops at under 1 MB (the
+ * 10000-row multileaf load at the default 4K pages, a green run at a 1 MB cap pins it), so the cap keeps a
+ * headroom over the data while staying far under the default upper bound. Without it every fresh environment is
+ * mapped with the default upper bound, about 19 GB on a RAM-rich host (reasonable_db_maxsize() of src/global.c)
+ * while the file itself is 256 KB, and under Valgrind with --track-origins=yes the marking of that range's
+ * permissions at every env open/close costs ~48x of the scenario work: a memcheck pass of this unit took 2106s
+ * where the scenarios' own work is ~40s (https://github.com/Mithril-mine/libmdbx-devel/issues/1092). The cap is
+ * unconditional, so every scope runs the same code path and the same load; the test's semantics are unchanged,
+ * only the mapping becomes commensurate with the data. */
 mdbx::env_managed open_env(const char *path) {
-  return mdbx::env_managed(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+  return mdbx::env_managed(path,
+                           mdbx::env_managed::create_parameters().set_file_mode_bits(0644).set_geometry(
+                               mdbx::geometry(-1, -1, kGeometryUpperCap)),
                            mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 }
 
@@ -334,8 +360,19 @@ void run_by_all_shapes(mdbx::value_mode value_mode, const scenario_t &proto,
 }
 
 /* More rows than the largest page holds as nodes of this size, so the table has several leaves whatever
- * page size the library chooses on the platform. The keys are the zero-padded numbers, in ascending order. */
+ * page size the library chooses on the platform. The keys are the zero-padded numbers, in ascending order.
+ * Under Valgrind the count is cut to kManyKeysUnderValgrind, which keeps the premise: such a row is a plain
+ * node of 8 + even(8 + 1) = 18 bytes with its 2-byte indx_t slot, 20 bytes of a leaf page, so the largest,
+ * 64K page holds (65536 - 20) / 20 = 3265 of them at most - 4000 rows leave several leaves whatever the page
+ * size is. The two-value shape keeps the premise the same way, by a sub-page: a key then holds a sub-page of
+ * its two values, 20 bytes of a header, two 2-byte slots and two nodes of 8 + even(1) = 10, so a key takes
+ * 62 bytes of a leaf page and the 2000 keys of 4000 rows take ~124 KB - over the largest, 64K page again.
+ * The full 10000-key load remains for the non-Valgrind scopes (tests/AGENTS.md, "Coverage honesty"). */
 constexpr size_t kManyKeys = 10000;
+
+/* The Valgrind relief of kManyKeys above: fewer seeds, fewer MDBX_ALLDUPS puts and fewer seeks, the same shapes. */
+constexpr size_t kManyKeysUnderValgrind = 4000;
+
 std::string many_key(size_t i) { return std::to_string(10000000u + i); }
 
 /* Replaces every key of a table of several leaves by the given shape, all in one write transaction: the
@@ -346,8 +383,9 @@ void run_many_keys(const char *path, put_shape_t shape, std::initializer_list<st
   mdbx::env_managed env = open_env(path);
   mdbx::map_handle map;
   std::vector<text_row> seeded, replaced;
-  const size_t keys = kManyKeys / values.size();
-  seeded.reserve(kManyKeys);
+  const size_t many_rows = mdbx_tst_running_on_valgrind() ? kManyKeysUnderValgrind : kManyKeys;
+  const size_t keys = many_rows / values.size();
+  seeded.reserve(many_rows);
   replaced.reserve(keys);
   for (size_t i = 0; i < keys; ++i) {
     for (const std::string &value : values)
