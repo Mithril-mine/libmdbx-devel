@@ -17,8 +17,6 @@ __hot txnid_t tbl_root_txnid(const MDBX_txn *txn, const size_t dbi) {
 }
 
 int tbl_setup(const MDBX_env *env, volatile kvx_t *const kvx, const tree_t *const db) {
-  osal_memory_fence(mo_AcquireRelease, false);
-
   if (unlikely(!check_table_flags(db->flags))) {
     ERROR("incompatible or invalid db.flags (0x%x) ", db->flags);
     return MDBX_INCOMPATIBLE;
@@ -43,9 +41,25 @@ int tbl_setup(const MDBX_env *env, volatile kvx_t *const kvx, const tree_t *cons
     kvx->clc.k.cmp = builtin_keycmp(db->flags);
   }
   kvx->clc.v.lmin = v_lmin;
-  osal_memory_fence(mo_Relaxed, true);
   kvx->clc.v.lmax = v_lmax;
-  osal_memory_fence(mo_AcquireRelease, true);
+  /* The callers fall into three classes. The seq paths rebind a slot and
+   * publish the stores above by the release-store of env->dbi_seqs[]
+   * (mo_AcquireRelease) - latch_maindb_locked() in src/txn.c, dbi_rebind()
+   * and the MAIN_DBI recreate of dbi_open_locked() in src/dbi.c - so readers
+   * acquire that sequence before re-reading the slot. The ifneed paths
+   * (tbl_setup_ifneed() from couple_init(), tbl_refresh() and
+   * dbi_bind_recreate()) fill a not-yet-configured slot of the same
+   * incarnation with idempotently-equal values; the seq compare of
+   * dbi_check()/dbi_changed() protects the caller's own answer, not the
+   * shared slot against a concurrent rebind (pre-existing, out of scope),
+   * and no cross-thread edge is claimed for a reader skipping on
+   * lmax != 0 - the pre-existing window, outside this rework's scope.
+   * dbi_rebind_rollback() restores the previously published values under
+   * env->dbi_lock - which orders the restore against the mutex holders
+   * only; the publication of the restored values to the non-locking readers
+   * is a separate, pre-existing concern (not this rework's scope). The
+   * remaining callers (the compacting and the walk passes) fill a
+   * stack-local kvx, nothing to publish. */
 
   eASSERT0(env, kvx->clc.k.lmax >= kvx->clc.k.lmin);
   eASSERT0(env, kvx->clc.v.lmax >= kvx->clc.v.lmin);
