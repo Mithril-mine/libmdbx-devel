@@ -383,10 +383,11 @@ __cold int dxb_setup(MDBX_env *env, const int lck_rc, const mdbx_mode_t mode_bit
   }
   env->dbs_flags[FREE_DBI] = DB_VALID | MDBX_INTEGERKEY;
   env->kvs[FREE_DBI].clc.k.cmp = ncmp_uint_align4; /* aligned MDBX_INTEGERKEY */
-  env->kvs[FREE_DBI].clc.k.lmax = env->kvs[FREE_DBI].clc.k.lmin = 8;
+  atomic_store_size(&env->kvs[FREE_DBI].clc.k.lmin, 8, mo_Relaxed);
+  atomic_store_size(&env->kvs[FREE_DBI].clc.k.lmax, 8, mo_Relaxed);
   env->kvs[FREE_DBI].clc.v.cmp = ncmp_lenfast;
-  env->kvs[FREE_DBI].clc.v.lmin = 4;
-  env->kvs[FREE_DBI].clc.v.lmax = mdbx_env_get_maxvalsize_ex(env, MDBX_INTEGERKEY);
+  atomic_store_size(&env->kvs[FREE_DBI].clc.v.lmin, 4, mo_Relaxed);
+  atomic_store_size(&env->kvs[FREE_DBI].clc.v.lmax, mdbx_env_get_maxvalsize_ex(env, MDBX_INTEGERKEY), mo_Relaxed);
   clc_reset_methods(&env->kvs[FREE_DBI].clc.k);
   clc_reset_methods(&env->kvs[FREE_DBI].clc.v);
 

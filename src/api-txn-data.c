@@ -296,8 +296,10 @@ int mdbx_put(MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val *key, MDBX_val *data, M
            * otherwise a size error would return MDBX_BAD_VALSIZE with all the
            * values already gone and the transaction still committable
            *. */
-          if (unlikely(key->iov_len > cx.outer.clc->k.lmax || key->iov_len < cx.outer.clc->k.lmin ||
-                       data->iov_len > cx.outer.clc->v.lmax || data->iov_len < cx.outer.clc->v.lmin)) {
+          if (unlikely(key->iov_len > atomic_load_size(&cx.outer.clc->k.lmax, mo_Relaxed) ||
+                       key->iov_len < atomic_load_size(&cx.outer.clc->k.lmin, mo_Relaxed) ||
+                       data->iov_len > atomic_load_size(&cx.outer.clc->v.lmax, mo_Relaxed) ||
+                       data->iov_len < atomic_load_size(&cx.outer.clc->v.lmin, mo_Relaxed))) {
             /* the cursor couple is already registered in txn->cursors[dbi],
              * so it must be unregistered before leaving
              * (cursor-couple-must-be-unregistered-before-bailout) */

@@ -39,10 +39,15 @@ __cold void MDBX_PRINTF_ARGS(2, 3) poor_page(const page_t *mp, const char *fmt, 
 }
 
 MDBX_NOTHROW_PURE_FUNCTION static clc_t value_clc(const MDBX_cursor *mc) {
-  if (likely((mc->flags & z_inner) == 0))
-    return mc->clc->v;
-  else {
-    clc_t stub = {.cmp = ncmp_equal_or_wrong, .lmin = 0, .lmax = 0};
+  if (likely((mc->flags & z_inner) == 0)) {
+    /* A local copy of the shared slot: lmin/lmax by relaxed loads, see the
+     * benign-race invariant at struct clc. */
+    clc_t copy = {.cmp = mc->clc->v.cmp,
+                  .lmin = {atomic_load_size(&mc->clc->v.lmin, mo_Relaxed)},
+                  .lmax = {atomic_load_size(&mc->clc->v.lmax, mo_Relaxed)}};
+    return copy;
+  } else {
+    clc_t stub = {.cmp = ncmp_equal_or_wrong, .lmin = {0}, .lmax = {0}};
     return stub;
   }
 }
@@ -136,6 +141,10 @@ __cold int page_check(const MDBX_cursor *const mc, const page_t *const mp) {
 
   MDBX_val here, prev = {0, 0};
   clc_t v_clc = value_clc(mc);
+  size_t v_lmin = atomic_load_size(&v_clc.lmin, mo_Relaxed);
+  size_t v_lmax = atomic_load_size(&v_clc.lmax, mo_Relaxed);
+  const size_t k_lmin = atomic_load_size(&mc->clc->k.lmin, mo_Relaxed);
+  const size_t k_lmax = atomic_load_size(&mc->clc->k.lmax, mo_Relaxed);
   for (size_t i = 0; i < nkeys; ++i) {
     if (is_dupfix_leaf(mp)) {
       const char *const key = page_dupfix_ptr(mp, i, mc->tree->dupfix_size);
@@ -144,12 +153,13 @@ __cold int page_check(const MDBX_cursor *const mc, const page_t *const mp) {
         continue;
       }
 
-      if (unlikely(leaf2_ksize != mc->clc->k.lmin)) {
-        if (unlikely(leaf2_ksize < mc->clc->k.lmin || leaf2_ksize > mc->clc->k.lmax))
-          rc = bad_page(mp, "leaf2-item size (%zu) <> min/max length (%zu/%zu)\n", leaf2_ksize, mc->clc->k.lmin,
-                        mc->clc->k.lmax);
-        else
-          mc->clc->k.lmin = mc->clc->k.lmax = leaf2_ksize;
+      if (unlikely(leaf2_ksize != k_lmin)) {
+        if (unlikely(leaf2_ksize < k_lmin || leaf2_ksize > k_lmax))
+          rc = bad_page(mp, "leaf2-item size (%zu) <> min/max length (%zu/%zu)\n", leaf2_ksize, k_lmin, k_lmax);
+        else {
+          atomic_store_size(&mc->clc->k.lmin, leaf2_ksize, mo_Relaxed);
+          atomic_store_size(&mc->clc->k.lmax, leaf2_ksize, mo_Relaxed);
+        }
       }
       if ((mc->checking & z_ignord) == 0) {
         here.iov_base = (void *)key;
@@ -183,9 +193,8 @@ __cold int page_check(const MDBX_cursor *const mc, const page_t *const mp) {
         continue;
       }
       if ((is_leaf(mp) || i > 0)) {
-        if (unlikely(ksize < mc->clc->k.lmin || ksize > mc->clc->k.lmax))
-          rc = bad_page(mp, "node[%zu] key size (%zu) <> min/max key-length (%zu/%zu)\n", i, ksize, mc->clc->k.lmin,
-                        mc->clc->k.lmax);
+        if (unlikely(ksize < k_lmin || ksize > k_lmax))
+          rc = bad_page(mp, "node[%zu] key size (%zu) <> min/max key-length (%zu/%zu)\n", i, ksize, k_lmin, k_lmax);
         if ((mc->checking & z_ignord) == 0) {
           here.iov_base = (void *)key;
           here.iov_len = ksize;
@@ -226,9 +235,8 @@ __cold int page_check(const MDBX_cursor *const mc, const page_t *const mp) {
                         data + dsize - end_of_page);
           continue;
         }
-        if (unlikely(dsize <= v_clc.lmin || dsize > v_clc.lmax))
-          rc = bad_page(mp, "big-node data size (%zu) <> min/max value-length (%zu/%zu)\n", dsize, v_clc.lmin,
-                        v_clc.lmax);
+        if (unlikely(dsize <= v_lmin || dsize > v_lmax))
+          rc = bad_page(mp, "big-node data size (%zu) <> min/max value-length (%zu/%zu)\n", dsize, v_lmin, v_lmax);
         if (unlikely(node_size_len(node_ks(node), dsize) <= mc->txn->env->leaf_nodemax) &&
             mc->tree != &mc->txn->dbs[FREE_DBI])
           poor_page(mp, "too small data (%zu bytes) for bigdata-node", dsize);
@@ -260,8 +268,8 @@ __cold int page_check(const MDBX_cursor *const mc, const page_t *const mp) {
         /* wrong, but already handled */
         continue;
       case 0 /* usual */:
-        if (unlikely(dsize < v_clc.lmin || dsize > v_clc.lmax)) {
-          rc = bad_page(mp, "node-data size (%zu) <> min/max value-length (%zu/%zu)\n", dsize, v_clc.lmin, v_clc.lmax);
+        if (unlikely(dsize < v_lmin || dsize > v_lmax)) {
+          rc = bad_page(mp, "node-data size (%zu) <> min/max value-length (%zu/%zu)\n", dsize, v_lmin, v_lmax);
           continue;
         }
         break;
@@ -316,14 +324,14 @@ __cold int page_check(const MDBX_cursor *const mc, const page_t *const mp) {
                 continue;
               }
 
-              if (unlikely(sub_ksize != v_clc.lmin)) {
-                if (unlikely(sub_ksize < v_clc.lmin || sub_ksize > v_clc.lmax))
+              if (unlikely(sub_ksize != v_lmin)) {
+                if (unlikely(sub_ksize < v_lmin || sub_ksize > v_lmax))
                   rc = bad_page(mp,
                                 "nested-leaf2-key size (%zu) <> min/max "
                                 "value-length (%zu/%zu)\n",
-                                sub_ksize, v_clc.lmin, v_clc.lmax);
+                                sub_ksize, v_lmin, v_lmax);
                 else
-                  v_clc.lmin = v_clc.lmax = sub_ksize;
+                  v_lmin = v_lmax = sub_ksize;
               }
               if ((mc->checking & z_ignord) == 0) {
                 sub_here.iov_base = (void *)sub_key;
@@ -359,11 +367,11 @@ __cold int page_check(const MDBX_cursor *const mc, const page_t *const mp) {
               const size_t sub_dsize = node_ds(sub_node);
               /* char *sub_data = node_data(sub_node); */
 
-              if (unlikely(sub_ksize < v_clc.lmin || sub_ksize > v_clc.lmax))
+              if (unlikely(sub_ksize < v_lmin || sub_ksize > v_lmax))
                 rc = bad_page(mp,
                               "nested-node-key size (%zu) <> min/max "
                               "value-length (%zu/%zu)\n",
-                              sub_ksize, v_clc.lmin, v_clc.lmax);
+                              sub_ksize, v_lmin, v_lmax);
               if ((mc->checking & z_ignord) == 0) {
                 sub_here.iov_base = (void *)sub_key;
                 sub_here.iov_len = sub_ksize;

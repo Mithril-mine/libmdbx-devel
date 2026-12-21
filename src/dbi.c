@@ -698,8 +698,10 @@ int dbi_bind(MDBX_txn *txn, const size_t dbi, unsigned user_flags, MDBX_cmp_func
   eASSERT0(env, env->dbs_flags[dbi] != DB_POISON);
   if ((env->dbs_flags[dbi] & DB_VALID) == 0) {
     eASSERT0(env, !env->kvs[dbi].clc.k.cmp && !env->kvs[dbi].clc.v.cmp && !env->kvs[dbi].name.iov_len &&
-                      !env->kvs[dbi].name.iov_base && !env->kvs[dbi].clc.k.lmax && !env->kvs[dbi].clc.k.lmin &&
-                      !env->kvs[dbi].clc.v.lmax && !env->kvs[dbi].clc.v.lmin);
+                      !env->kvs[dbi].name.iov_base && !atomic_load_size(&env->kvs[dbi].clc.k.lmax, mo_Relaxed) &&
+                      !atomic_load_size(&env->kvs[dbi].clc.k.lmin, mo_Relaxed) &&
+                      !atomic_load_size(&env->kvs[dbi].clc.v.lmax, mo_Relaxed) &&
+                      !atomic_load_size(&env->kvs[dbi].clc.v.lmin, mo_Relaxed));
   } else {
     eASSERT0(env, !(txn->dbi_state[dbi] & DBI_VALID) || (txn->dbs[dbi].flags | DB_VALID) == env->dbs_flags[dbi]);
     eASSERT0(env, env->kvs[dbi].name.iov_base || dbi < CORE_DBS);

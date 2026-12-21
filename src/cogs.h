@@ -202,7 +202,7 @@ static inline bool check_table_flags(unsigned flags) {
 
 MDBX_MAYBE_UNUSED static inline int tbl_setup_ifneed(const MDBX_env *env, volatile kvx_t *const kvx,
                                                      const tree_t *const db) {
-  return likely(kvx->clc.v.lmax) ? MDBX_SUCCESS : tbl_setup(env, kvx, db);
+  return likely(atomic_load_size(&kvx->clc.v.lmax, mo_Relaxed)) ? MDBX_SUCCESS : tbl_setup(env, kvx, db);
 }
 
 MDBX_MAYBE_UNUSED static inline int tbl_refresh_absent2baddbi(MDBX_txn *txn, size_t dbi) {
@@ -253,8 +253,9 @@ typedef struct alignkey {
 
 static inline int check_key(const MDBX_cursor *mc, const MDBX_val *key, alignkey_t *alignkey) {
   /* coverity[logical_vs_bitwise] */
-  if (unlikely(key->iov_len < mc->clc->k.lmin ||
-               (key->iov_len > mc->clc->k.lmax && (mc->clc->k.lmin == mc->clc->k.lmax))))
+  const size_t k_lmin = atomic_load_size(&mc->clc->k.lmin, mo_Relaxed);
+  const size_t k_lmax = atomic_load_size(&mc->clc->k.lmax, mo_Relaxed);
+  if (unlikely(key->iov_len < k_lmin || (key->iov_len > k_lmax && (k_lmin == k_lmax))))
     return MDBX_BAD_VALSIZE;
 
   alignkey->key = *key;

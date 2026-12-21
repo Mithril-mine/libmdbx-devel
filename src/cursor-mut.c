@@ -296,16 +296,22 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
     mc->tree->root = npr.page->pgno;
     mc->tree->height++;
     if (mc->tree->flags & MDBX_INTEGERKEY) {
-      ASSERT(key->iov_len >= mc->clc->k.lmin && key->iov_len <= mc->clc->k.lmax);
-      mc->clc->k.lmin = mc->clc->k.lmax = key->iov_len;
+      ASSERT(key->iov_len >= atomic_load_size(&mc->clc->k.lmin, mo_Relaxed) &&
+             key->iov_len <= atomic_load_size(&mc->clc->k.lmax, mo_Relaxed));
+      atomic_store_size(&mc->clc->k.lmin, key->iov_len, mo_Relaxed);
+      atomic_store_size(&mc->clc->k.lmax, key->iov_len, mo_Relaxed);
     }
     if (mc->tree->flags & (MDBX_INTEGERDUP | MDBX_DUPFIXED)) {
-      ASSERT(data->iov_len >= mc->clc->v.lmin && data->iov_len <= mc->clc->v.lmax);
+      ASSERT(data->iov_len >= atomic_load_size(&mc->clc->v.lmin, mo_Relaxed) &&
+             data->iov_len <= atomic_load_size(&mc->clc->v.lmax, mo_Relaxed));
       ASSERT(mc->subcur != nullptr);
-      mc->tree->dupfix_size = /* mc->subcur->nested_tree.dupfix_size = */
-          (unsigned)(mc->clc->v.lmin = mc->clc->v.lmax = data->iov_len);
-      cASSERT0(mc, mc->clc->v.lmin == mc->subcur->cursor.clc->k.lmin);
-      cASSERT0(mc, mc->clc->v.lmax == mc->subcur->cursor.clc->k.lmax);
+      atomic_store_size(&mc->clc->v.lmin, data->iov_len, mo_Relaxed);
+      atomic_store_size(&mc->clc->v.lmax, data->iov_len, mo_Relaxed);
+      mc->tree->dupfix_size = /* mc->subcur->nested_tree.dupfix_size = */ (unsigned)data->iov_len;
+      cASSERT0(mc, atomic_load_size(&mc->clc->v.lmin, mo_Relaxed) ==
+                       atomic_load_size(&mc->subcur->cursor.clc->k.lmin, mo_Relaxed));
+      cASSERT0(mc, atomic_load_size(&mc->clc->v.lmax, mo_Relaxed) ==
+                       atomic_load_size(&mc->subcur->cursor.clc->k.lmax, mo_Relaxed));
       if (mc->flags & z_inner)
         npr.page->flags |= P_DUPFIX;
     }
@@ -972,9 +978,12 @@ int cursor_check_multiple(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, 
 __hot int cursor_put_checklen(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsigned flags) {
   cASSERT0(mc, (mc->flags & z_inner) == 0);
   /* @anchor: cursor-put-checklen-key-size */
-  if (unlikely(key->iov_len > mc->clc->k.lmax || key->iov_len < mc->clc->k.lmin))
+  const size_t k_lmin = atomic_load_size(&mc->clc->k.lmin, mo_Relaxed);
+  const size_t k_lmax = atomic_load_size(&mc->clc->k.lmax, mo_Relaxed);
+  if (unlikely(key->iov_len > k_lmax || key->iov_len < k_lmin))
     return MDBX_BAD_VALSIZE;
-  if (unlikely(data->iov_len > mc->clc->v.lmax || data->iov_len < mc->clc->v.lmin))
+  if (unlikely(data->iov_len > atomic_load_size(&mc->clc->v.lmax, mo_Relaxed) ||
+               data->iov_len < atomic_load_size(&mc->clc->v.lmin, mo_Relaxed)))
     return MDBX_BAD_VALSIZE;
 
   uint64_t aligned_keybytes, aligned_databytes;
@@ -997,8 +1006,10 @@ __hot int cursor_put_checklen(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *da
     } else
       return MDBX_BAD_VALSIZE;
 
-    if (unlikely(mc->clc->k.lmin != mc->clc->k.lmax))
-      mc->clc->k.lmin = mc->clc->k.lmax = key->iov_len;
+    if (unlikely(k_lmin != k_lmax)) {
+      atomic_store_size(&mc->clc->k.lmin, key->iov_len, mo_Relaxed);
+      atomic_store_size(&mc->clc->k.lmax, key->iov_len, mo_Relaxed);
+    }
   }
   if (mc->tree->flags & MDBX_INTEGERDUP) {
     if (data->iov_len == 8) {
@@ -1028,8 +1039,10 @@ __hot int cursor_put_checklen(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *da
       }
     } else
       return MDBX_BAD_VALSIZE;
-    if (unlikely(mc->clc->v.lmin != mc->clc->v.lmax))
-      mc->clc->v.lmin = mc->clc->v.lmax = data->iov_len;
+    if (unlikely(atomic_load_size(&mc->clc->v.lmin, mo_Relaxed) != atomic_load_size(&mc->clc->v.lmax, mo_Relaxed))) {
+      atomic_store_size(&mc->clc->v.lmin, data->iov_len, mo_Relaxed);
+      atomic_store_size(&mc->clc->v.lmax, data->iov_len, mo_Relaxed);
+    }
   }
   return cursor_put(mc, key, data, flags);
 }

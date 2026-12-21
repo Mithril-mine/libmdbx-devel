@@ -440,10 +440,12 @@ cursor_to_search_foliage(const MDBX_cursor *mc) {
 
     if (mc->tree->flags & MDBX_INTEGERKEY) {
       const size_t keylen = mc->tree->dupfix_size;
-      cASSERT0(mc, keylen >= mc->clc->k.lmin && keylen <= mc->clc->k.lmax && (keylen == 4 || keylen == 8));
-      if (/* paranoia */ keylen >= mc->clc->k.lmin && keylen <= mc->clc->k.lmax && (keylen == 4 || keylen == 8)) {
-        mc->clc->k.lmin = keylen;
-        mc->clc->k.lmax = keylen;
+      const size_t lmin = atomic_load_size(&mc->clc->k.lmin, mo_Relaxed);
+      const size_t lmax = atomic_load_size(&mc->clc->k.lmax, mo_Relaxed);
+      cASSERT0(mc, keylen >= lmin && keylen <= lmax && (keylen == 4 || keylen == 8));
+      if (/* paranoia */ keylen >= lmin && keylen <= lmax && (keylen == 4 || keylen == 8)) {
+        atomic_store_size(&mc->clc->k.lmin, keylen, mo_Relaxed);
+        atomic_store_size(&mc->clc->k.lmax, keylen, mo_Relaxed);
       }
       size_t ordinal = 0;
 #ifndef cmp_uint_align2
@@ -457,7 +459,7 @@ cursor_to_search_foliage(const MDBX_cursor *mc) {
       if (comparator == ncmp_uint_unaligned)
         ordinal = keylen;
       if (ordinal) {
-        if ((mc->txn->env->flags & MDBX_VALIDATION) == 0 && ordinal == mc->clc->k.lmin && ordinal == mc->clc->k.lmax) {
+        if ((mc->txn->env->flags & MDBX_VALIDATION) == 0 && ordinal == lmin && ordinal == lmax) {
           if (ordinal == 4)
             return search_foliage_uint32_dupfix;
           if (ordinal == 8)
@@ -482,7 +484,9 @@ cursor_to_search_foliage(const MDBX_cursor *mc) {
     page_t *mp = mc->pg[mc->top];
     cASSERT0(mc, !is_dupfix_leaf(mp) && page_numkeys(mp) > 0);
     const size_t keylen = node_ks(page_node(mp, 0));
-    cASSERT0(mc, keylen >= mc->clc->k.lmin && keylen <= mc->clc->k.lmax && (keylen == 4 || keylen == 8));
+    const size_t lmin = atomic_load_size(&mc->clc->k.lmin, mo_Relaxed);
+    const size_t lmax = atomic_load_size(&mc->clc->k.lmax, mo_Relaxed);
+    cASSERT0(mc, keylen >= lmin && keylen <= lmax && (keylen == 4 || keylen == 8));
     size_t ordinal = 0;
 #ifndef cmp_uint_align2
     if (comparator == ncmp_uint_align2)
@@ -495,7 +499,7 @@ cursor_to_search_foliage(const MDBX_cursor *mc) {
     if (comparator == ncmp_uint_unaligned)
       ordinal = keylen;
     if (ordinal) {
-      if ((mc->txn->env->flags & MDBX_VALIDATION) == 0 && ordinal == mc->clc->k.lmin && ordinal == mc->clc->k.lmax) {
+      if ((mc->txn->env->flags & MDBX_VALIDATION) == 0 && ordinal == lmin && ordinal == lmax) {
         if (ordinal == 4)
           return search_foliage_uint32_usual;
         if (ordinal == 8)
@@ -540,7 +544,7 @@ __hot sfr_t tree_search_foliage_configure(MDBX_cursor *mc, const MDBX_val *key) 
   }
   return new;
 #else
-  mc->clc->k.search_foliage = search_foliage;
+  clc_set_search_foliage(&mc->clc->k, search_foliage);
   return search_foliage(mc, key);
 #endif /* MDBX_DEBUG_SEARCH_BRANCHLESS */
 }
@@ -603,7 +607,9 @@ cursor_to_search_branch(const MDBX_cursor *mc) {
     cASSERT0(mc, page_numkeys(mp) > 0);
     STATIC_ASSERT(P_BRANCH == 1);
     const size_t keylen = is_dupfix_leaf(mp) ? mp->dupfix_ksize : node_ks(page_node(mp, mp->flags & P_BRANCH));
-    cASSERT0(mc, keylen >= mc->clc->k.lmin && keylen <= mc->clc->k.lmax && (keylen == 4 || keylen == 8));
+    const size_t lmin = atomic_load_size(&mc->clc->k.lmin, mo_Relaxed);
+    const size_t lmax = atomic_load_size(&mc->clc->k.lmax, mo_Relaxed);
+    cASSERT0(mc, keylen >= lmin && keylen <= lmax && (keylen == 4 || keylen == 8));
     size_t ordinal = 0;
 #ifndef cmp_uint_align2
     if (comparator == ncmp_uint_align2)
@@ -616,7 +622,7 @@ cursor_to_search_branch(const MDBX_cursor *mc) {
     if (comparator == ncmp_uint_unaligned)
       ordinal = keylen;
     if (ordinal) {
-      if ((mc->txn->env->flags & MDBX_VALIDATION) == 0 && ordinal == mc->clc->k.lmin && ordinal == mc->clc->k.lmax) {
+      if ((mc->txn->env->flags & MDBX_VALIDATION) == 0 && ordinal == lmin && ordinal == lmax) {
         if (ordinal == 4)
           return search_branch_uint32;
         if (ordinal == 8)
@@ -657,7 +663,7 @@ size_t tree_search_branch_configure(const MDBX_cursor *mc, const MDBX_val *key) 
   }
   return new_i;
 #else
-  mc->clc->k.search_branch = search_branch;
+  clc_set_search_branch(&mc->clc->k, search_branch);
   return search_branch(mc, key);
 #endif /* MDBX_DEBUG_SEARCH_BRANCHLESS */
 }
