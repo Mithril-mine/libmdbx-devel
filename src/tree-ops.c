@@ -382,8 +382,8 @@ static int page_merge(MDBX_cursor *csrc, MDBX_cursor *cdst) {
           cASSERT0(mn, mn->top > csrc->top);
           key = page_dupfix_key(mp, mn->ki[mn->top], csrc->tree->dupfix_size);
         }
-        cASSERT0(mn, key.iov_len >= csrc->clc->k.lmin);
-        cASSERT0(mn, key.iov_len <= csrc->clc->k.lmax);
+        cASSERT0(mn, key.iov_len >= atomic_load_size(&csrc->clc->k.lmin, mo_Relaxed));
+        cASSERT0(mn, key.iov_len <= atomic_load_size(&csrc->clc->k.lmax, mo_Relaxed));
 
         const size_t dst_room = page_room(pdst);
         const size_t src_used = page_used(cdst->txn->env, psrc);

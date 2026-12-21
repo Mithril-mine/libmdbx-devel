@@ -267,8 +267,9 @@ MDBX_MAYBE_UNUSED static __always_inline uint32_t atomic_add32(mdbx_atomic_uint3
 #define atomic_sub32(p, v) atomic_add32(p, 0 - (v))
 
 /* Word-size atomic helpers (mdbx_atomic_size_t): 32-bit RMW on 32-bit
- * platforms, 64-bit on 64-bit ones. Used by the probe-bus counters. */
-MDBX_MAYBE_UNUSED static __always_inline size_t atomic_store_size(mdbx_atomic_size_t *p, const size_t value,
+ * platforms, 64-bit on 64-bit ones. Used by the probe-bus counters and the
+ * shared clc slot length constraints. */
+MDBX_MAYBE_UNUSED static __always_inline size_t atomic_store_size(volatile mdbx_atomic_size_t *p, const size_t value,
                                                                   enum mdbx_memory_order order) {
 #ifdef MDBX_HAVE_C11ATOMICS
   atomic_store_explicit(MDBX_c11a_rw(size_t, p), value, mo_c11_store(order));
@@ -285,6 +286,34 @@ MDBX_MAYBE_UNUSED static __always_inline size_t atomic_load_size(const volatile 
   return atomic_load_explicit(MDBX_c11a_ro(size_t, p), mo_c11_load(order));
 #else  /* MDBX_HAVE_C11ATOMICS */
   const size_t value = p->weak;
+  osal_memory_fence(order, false);
+  return value;
+#endif /* MDBX_HAVE_C11ATOMICS */
+}
+
+/* Pointer-width atomic helpers (mdbx_atomic_uintptr_t), the mirrors of the
+ * size variants above for the atomically accessed pointer fields - a memory
+ * model may size pointers wider than size_t. */
+MDBX_MAYBE_UNUSED static __always_inline uintptr_t atomic_store_uintptr(volatile mdbx_atomic_uintptr_t *p,
+                                                                        const uintptr_t value,
+                                                                        enum mdbx_memory_order order) {
+  STATIC_ASSERT(sizeof(mdbx_atomic_uintptr_t) == sizeof(void *));
+#ifdef MDBX_HAVE_C11ATOMICS
+  atomic_store_explicit(MDBX_c11a_rw(uintptr_t, p), value, mo_c11_store(order));
+#else  /* MDBX_HAVE_C11ATOMICS */
+  osal_memory_fence(order, true);
+  p->weak = value;
+#endif /* MDBX_HAVE_C11ATOMICS */
+  return value;
+}
+
+MDBX_MAYBE_UNUSED static __always_inline uintptr_t atomic_load_uintptr(const volatile mdbx_atomic_uintptr_t *p,
+                                                                       enum mdbx_memory_order order) {
+  STATIC_ASSERT(sizeof(mdbx_atomic_uintptr_t) == sizeof(void *));
+#ifdef MDBX_HAVE_C11ATOMICS
+  return atomic_load_explicit(MDBX_c11a_ro(uintptr_t, p), mo_c11_load(order));
+#else  /* MDBX_HAVE_C11ATOMICS */
+  const uintptr_t value = p->weak;
   osal_memory_fence(order, false);
   return value;
 #endif /* MDBX_HAVE_C11ATOMICS */

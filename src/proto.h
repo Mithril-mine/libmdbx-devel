@@ -171,11 +171,11 @@ enum page_search_flags {
 MDBX_INTERNAL int __must_check_result tree_search(MDBX_cursor *mc, const MDBX_val *key, int flags);
 
 static inline size_t tree_search_branch(const MDBX_cursor *mc, const MDBX_val *key) {
-  return mc->clc->k.search_branch(mc, key);
+  return clc_get_search_branch(&mc->clc->k)(mc, key);
 }
 
 static inline sfr_t tree_search_foliage(MDBX_cursor *mc, const MDBX_val *key) {
-  return mc->clc->k.search_foliage(mc, key);
+  return clc_get_search_foliage(&mc->clc->k)(mc, key);
 }
 
 MDBX_INTERNAL int tree_cutoff_twig(MDBX_cursor *mc, const pgno_t pgno, size_t deep, txnid_t parent_txnid,

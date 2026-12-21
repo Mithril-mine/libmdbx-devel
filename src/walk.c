@@ -338,7 +338,7 @@ __cold int walk_tbl(walk_ctx_t *ctx, walk_tbl_t *tbl, pgno_t parent_page) {
   if (unlikely(db->root == P_INVALID))
     return MDBX_SUCCESS; /* empty db */
 
-  kvx_t kvx = {.clc = {.k = {.lmin = INT_MAX}, .v = {.lmin = INT_MAX}}};
+  kvx_t kvx = {.clc = {.k = {.lmin = {INT_MAX}}, .v = {.lmin = {INT_MAX}}}};
   cursor_couple_t couple;
   int rc = cursor_init4walk(&couple, ctx->txn, db, &kvx);
   if (unlikely(rc != MDBX_SUCCESS))

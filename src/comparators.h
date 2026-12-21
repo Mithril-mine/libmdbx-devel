@@ -266,6 +266,6 @@ MDBX_INTERNAL size_t tree_search_branch_configure(const MDBX_cursor *mc, const M
 MDBX_INTERNAL sfr_t tree_search_foliage_configure(MDBX_cursor *mc, const MDBX_val *key);
 
 static inline void clc_reset_methods(volatile clc_t *clc) {
-  clc->search_branch = tree_search_branch_configure;
-  clc->search_foliage = tree_search_foliage_configure;
+  clc_set_search_branch(clc, tree_search_branch_configure);
+  clc_set_search_foliage(clc, tree_search_foliage_configure);
 }
