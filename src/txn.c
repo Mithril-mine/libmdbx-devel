@@ -32,8 +32,8 @@ pgop_stat_t *txn_latency_gcprof(const MDBX_env *env, MDBX_commit_latency *latenc
   latency->gc_prof.pnl_merge_self.calls = pgops->gc_prof.self.pnl_merge.calls;
   latency->gc_prof.pnl_merge_self.volume = pgops->gc_prof.self.pnl_merge.volume;
 
-  latency->gc_prof.max_reader_lag = pgops->gc_prof.max_reader_lag;
-  latency->gc_prof.max_retained_pages = pgops->gc_prof.max_retained_pages;
+  latency->gc_prof.max_reader_lag = atomic_load32(&pgops->gc_prof.max_reader_lag, mo_Relaxed);
+  latency->gc_prof.max_retained_pages = atomic_load32(&pgops->gc_prof.max_retained_pages, mo_Relaxed);
   return pgops;
 }
 
@@ -125,7 +125,13 @@ int txn_commit(MDBX_txn *txn, MDBX_commit_latency *latency, struct commit_timest
     }
     if (latency) {
       pgop_stat_t *const pgops = txn_latency_gcprof(env, latency);
-      memset(&pgops->gc_prof, 0, sizeof(pgops->gc_prof));
+      /* the bytewise memset stops before the atomic maxima: writing over _Atomic
+       * objects would be a non-atomic access (torn on the 32-bit legs), they are
+       * cleared by their own atomic stores; the length is relative to gc_prof,
+       * hence the difference of the two offsets */
+      memset(&pgops->gc_prof, 0, offsetof(pgop_stat_t, gc_prof.max_reader_lag) - offsetof(pgop_stat_t, gc_prof));
+      atomic_store32(&pgops->gc_prof.max_reader_lag, 0, mo_Relaxed);
+      atomic_store32(&pgops->gc_prof.max_retained_pages, 0, mo_Relaxed);
     }
     int err = txn_basal_end(txn, true);
     return (err == MDBX_SUCCESS) ? rc : err;
