@@ -470,12 +470,19 @@ acquire-чтения, и это верно и для load-ноги `dmb ishld`. 
 упорядочивание на слабо-упорядоченных CPU по умолчанию выражается якорями
 acquire/release — чтения с `mo_AcquireRelease` (acquire) и записи с
 `mo_AcquireRelease` (release) (лемма
-`@anchor:reader-slot-double-read-validation-fence`); явный fence допустим,
-только когда атомарные доступа требование не выражают: группы неатомарных
+`@anchor:reader-slot-double-read-validation-fence`); где упорядочиваемые
+поля атомарны, порядок выражают release-записи самих полей и acquire-чтения
+— явный fence там чистый проигрыш горячего пути (×1000); carve-out
+«producer-сторона seqlock-протокола» применим только когда порядок не
+выражается атомарными доступами вовсе — группы неатомарных
 volatile-подглядываний (meta-страница в `ro_seize()`, защита
-identity-перевычитывания bdee260b4) или producer-сторона seqlock-протокола.
-Предостережение от тиражирования: fence, скопированный туда, где достаточно
-якоря — чистый проигрыш горячего пути; история: ограды
+identity-перевычитывания bdee260b4). Запрет: явный fence требует
+исчерпывающего доказательства, что порядок не выражается ни атомарными
+операциями, ни рефакторингом, ни редизайном (инцидент: PR
+[#1064](https://github.com/Mithril-mine/libmdbx-devel/pull/1064), ревью
+владельца CHANGES_REQUESTED — три producer-ограды #1048 заменены
+release-записями самих полей used/retired, см. лемму
+`@anchor:reader-slot-double-read-validation-fence`). История: ограды
 [#382](https://github.com/Mithril-mine/libmdbx/issues/382) в
 `mvcc_snapshot_oldest_rw()` и `mdbx_reader_list()` заменены acquire-якорем
 txnid-чтения; миграция volatile→atomics и зачистка легаси-fence вне семьи
