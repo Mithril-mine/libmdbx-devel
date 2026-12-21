@@ -253,7 +253,7 @@
 
 /** Controls whether `MDBX_EXCLUSIVE` on Windows keeps the normal (fast) durable
  * i/o path: the data-file handles are opened shareable and exclusivity is
- * enforced by constant byte-range locks (meta region via `fd4meta`, body via
+ * enforced by constant byte-range locks (meta region via the meta handle, body via
  * `fd4data`) held for the whole env lifetime, plus the unshareable lock-file.
  *
  * 0/OFF = Historical behavior: the data file is opened with ShareMode == 0 and
@@ -882,6 +882,10 @@
 #ifndef MDBX_DEBUG_SEARCH_BRANCHLESS
 #define MDBX_DEBUG_SEARCH_BRANCHLESS 0
 #endif /* MDBX_DEBUG_SEARCH_BRANCHLESS */
+
+#ifndef MDBX_DEBUG_IO_DISPATCH
+#define MDBX_DEBUG_IO_DISPATCH 0
+#endif /* MDBX_DEBUG_IO_DISPATCH */
 
 #ifndef MDBX_DEBUG_GCU
 #define MDBX_DEBUG_GCU 0

@@ -40,9 +40,9 @@
 
 #include "../support/env-guard.h++"
 
-#if !defined(_WIN32)
+#if defined(__linux__) || defined(__gnu_linux__)
 #include <sys/statfs.h>
-#endif /* !Windows */
+#endif /* Linux: the tmpfs magics below are the Linux UAPI */
 
 /* The tmpfs/ramfs magics of the kernel's UAPI (include/uapi/linux/magic.h),
  * spelled here for the toolchains whose headers lack them. */
@@ -74,23 +74,30 @@ MDBX_tst_io_caps_t caps(uint8_t volatile_cache = MDBX_TST_IO_UNKNOWN, uint8_t fl
 }
 
 bool fs_is_tmpfs(const char *path) {
-#if defined(_WIN32)
-  (void)path;
-  return false;
-#else
+#if defined(__linux__) || defined(__gnu_linux__)
   struct statfs sfs;
   if (statfs(path, &sfs) != 0)
     return false;
   const uint64_t ftype = (uint64_t)sfs.f_type;
   return ftype == IO_TST_TMPFS_MAGIC || ftype == IO_TST_RAMFS_MAGIC;
-#endif /* Windows */
+#else
+  /* the magic numbers are the Linux UAPI: the other POSIX flavours (macOS
+     and FreeBSD included) have no in-shape tmpfs answer here and skip - the
+     file's header names the coverage shape */
+  (void)path;
+  return false;
+#endif /* Linux */
 }
 
 } /* namespace */
 
 /* The resolution table: five positions x the snapshots of the resolution
  * order. The explicit positions are honoured verbatim regardless of the
- * snapshot; auto resolves by the first-match order. */
+ * snapshot; auto resolves by the first-match order. The RESOLUTION is the
+ * option's reporting: the stage-1 flush elision at the dispatch points
+ * serves the RAM-backed rule alone (the owner's scope decision) - the
+ * rule-2 outcome is reported here and its elision lands with the per-write
+ * durability grades in a later stage. */
 TEST(FlushSelect, TableDriven) {
   const struct {
     const char *caption;
@@ -112,8 +119,7 @@ TEST(FlushSelect, TableDriven) {
       /* the cache answers unknown: no rule fires */
       {"auto/cache-unknown", caps(MDBX_TST_IO_UNKNOWN, MDBX_TST_IO_UNKNOWN), MDBX_TST_IO_RESOLVED_AS_MODE},
       /* the power answer unknown: no rule fires */
-      {"auto/power-unknown", caps(MDBX_TST_IO_YES, MDBX_TST_IO_YES, 0, 0, 0, 0, 0, 1),
-       MDBX_TST_IO_RESOLVED_AS_MODE},
+      {"auto/power-unknown", caps(MDBX_TST_IO_YES, MDBX_TST_IO_YES, 0, 0, 0, 0, 0, 1), MDBX_TST_IO_RESOLVED_AS_MODE},
   };
   for (const auto &cs : cases)
     EXPECT_EQ(cs.expected, mdbx_tst_io_flush_select(MDBX_TST_IO_POLICY_AUTO, &cs.snapshot)) << cs.caption;
@@ -160,8 +166,8 @@ TEST(IoProbe, TmpfsIsRamBacked) {
                         mdbx::operate_parameters().write_file_io(), false);
   MDBX_tst_io_caps_t snapshot = {};
   uint8_t resolved = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_io_probe_path("/dev/shm/io-dispatch-tmpfs.db", MDBX_TST_IO_POLICY_AUTO,
-                                                 &snapshot, &resolved));
+  ASSERT_EQ(MDBX_SUCCESS,
+            mdbx_tst_io_probe_path("/dev/shm/io-dispatch-tmpfs.db", MDBX_TST_IO_POLICY_AUTO, &snapshot, &resolved));
   EXPECT_EQ(1, snapshot.ram_backed);
   EXPECT_EQ(MDBX_TST_IO_RESOLVED_NEVER, resolved);
 }
@@ -179,8 +185,7 @@ TEST(IoProbe, DiskStaysAsMode) {
                         mdbx::operate_parameters().write_file_io(), false);
   MDBX_tst_io_caps_t snapshot = {};
   uint8_t resolved = 0;
-  ASSERT_EQ(MDBX_SUCCESS,
-            mdbx_tst_io_probe_path("io-dispatch-disk.db", MDBX_TST_IO_POLICY_AUTO, &snapshot, &resolved));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_io_probe_path("io-dispatch-disk.db", MDBX_TST_IO_POLICY_AUTO, &snapshot, &resolved));
   /* the resolved NEVER must trace to a confident answer, never to a guess */
   EXPECT_TRUE(resolved != MDBX_TST_IO_RESOLVED_NEVER || snapshot.ram_backed ||
               (snapshot.flush_effective == MDBX_TST_IO_NO && !snapshot.distrust))

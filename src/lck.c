@@ -118,7 +118,9 @@ __cold static int lck_setup_locked(MDBX_env *env, int lck_seize_rc) {
     /* The write-count preset follows the PGOP_STAT option: with the statistics
      * disabled the whole pgops structure is inert and the preset stays zero. */
     lck->pgops.wops.weak = MDBX_ENABLE_PGOP_STAT;
-    err = osal_msync(&env->lck_mmap, (size_t)size, MDBX_SYNC_DATA | MDBX_SYNC_SIZE);
+    /* the lck-file's init flush: an osal-owned entry, the grades live
+       inside osal */
+    err = osal_io_lck_init_flush(env, (size_t)size);
     if (unlikely(err != MDBX_SUCCESS)) {
       ERROR("initial-%s for lck-file failed, err %d", "msync/fsync", err);
       eASSERT0(env, MDBX_IS_ERROR(err));

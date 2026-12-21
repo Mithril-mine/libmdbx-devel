@@ -110,7 +110,11 @@ retry:;
     if (!should_unlock) {
       int err;
     retry_presync:
-      /* pre-sync to avoid latency for writer */
+      /* pre-sync to avoid latency for writer; the presync's request is a
+       * bare data flush (never the metadata writeback), so the commit
+       * context is engaged without the growth bit */
+      env->io_pending_extent = head.ptr_c->geometry.first_unallocated;
+      env->io_pending_grew = false;
       if (unsynced_pages > presync_threshold) {
         eASSERT0(env, ((flags ^ env->flags) & MDBX_WRITEMAP) == 0);
         if ((flags & MDBX_WRITEMAP) && !MDBX_AVOID_MSYNC) {
@@ -122,7 +126,7 @@ retry:;
           if (unlikely(err != MDBX_SUCCESS))
             return err;
 #endif
-          err = dxb_msync(env, head.ptr_c->geometry.first_unallocated, MDBX_SYNC_DATA);
+          err = env->osal_io.msync_range(env, pgno_ceil2sp_bytes(env, head.ptr_c->geometry.first_unallocated));
 #if IS_WINDOWS
           imports.srwl_ReleaseShared(&env->remap_lock);
 #else
@@ -131,7 +135,7 @@ retry:;
             err = unlock_err;
 #endif
         } else
-          err = dxb_fsync(env, MDBX_SYNC_DATA);
+          err = env->osal_io.flush_after_data(env);
 
         MPROBE_FAULT(presync_data_flush_err, err);
         if (unlikely(err != MDBX_SUCCESS)) {
@@ -263,7 +267,7 @@ __cold int env_open(MDBX_env *env, mdbx_mode_t mode) {
    *      из-за проблем с производительностью. В режиме MDBX_NOMETASYNC
    *      на Windows сброс выполняется на каждом коммите: этот режим исключён
    *      из write-through пути (см. durable_iopath ниже), поэтому дескриптор
-   *      данных с FILE_FLAG_WRITE_THROUGH не открывается, fd4meta остаётся
+   *      данных с FILE_FLAG_WRITE_THROUGH не открывается, мета-ручка остаётся
    *      на буферизованном lazy_fd, т.е. данные и мета пишутся через обычный
    *      буферизованный дескриптор, а dxb_sync_locked() на коммите с
    *      несброшенными страницами данных выполняет сброс через osal_fsync().
@@ -367,14 +371,19 @@ __cold int env_open(MDBX_env *env, mdbx_mode_t mode) {
           env->me_sysv_ipc.ft.key);
 #endif /* MDBX_LOCKING */
 
-  /* Set the position in files outside of the data to avoid corruption
-   * due to erroneous use of file descriptors in the application code. */
-  uint64_t safe_parking_lot_offset = UINT64_C(0x7fffFFFF80000000);
-  rc = osal_fseek_shut(env->lazy_fd, &safe_parking_lot_offset);
+  /* The provisioned I/O environment: osal owns the handles of the
+   * open-mode boundary (the file positions parked outside of the data, the
+   * write-through dsync descriptor, the Windows overlapped/direct one, the
+   * meta-handle choice) and fills the dispatch table - the engine reads
+   * back what it got. The provisioning runs before the lock file is taken
+   * and before any meta write; a failure here leaves the environment to
+   * its shutdown path, which retracts any prefix of the sequence
+   * (osal_io_shutdown(), the gh0317 lesson). */
+  env->osal_io.creatable = mode != 0 /* the open may create the datafile */;
+  rc = osal_io_configure(env, OSAL_IO_CONFIGURE_OPEN);
   if (unlikely(rc != MDBX_SUCCESS))
     return LOG_IFERR(rc);
 
-  env->fd4meta = env->lazy_fd;
 #if IS_WINDOWS
   env->dxb_lock_event = CreateEventW(nullptr, true, false, nullptr);
   if (unlikely(!env->dxb_lock_event))
@@ -382,59 +391,6 @@ __cold int env_open(MDBX_env *env, mdbx_mode_t mode) {
   env->lck_lock_event = CreateEventW(nullptr, true, false, nullptr);
   if (unlikely(!env->lck_lock_event))
     return (int)GetLastError();
-  eASSERT0(env, env->ioring.overlapped_fd == 0);
-  bool ior_direct = false;
-  /* The overlapped write-through handle is required for the normal durable
-   * i/o path. It is skipped for read-only and non-durable modes, as well as
-   * for MDBX_EXCLUSIVE unless the fast i/o path is enabled — with
-   * env_exclusive_fastpath() the data file was opened shareable (see
-   * osal_openfile()), so the handle can be created and exclusivity is
-   * enforced later by windows_seize_exclusive() with constant byte-range locks. */
-  const bool durable_iopath = !(env->flags & (MDBX_RDONLY | MDBX_SAFE_NOSYNC | MDBX_NOMETASYNC)) &&
-                              ((env->flags & MDBX_EXCLUSIVE) == 0 || env_exclusive_fastpath(env));
-  if (durable_iopath) {
-    if (MDBX_AVOID_MSYNC && (env->flags & MDBX_WRITEMAP)) {
-      /* Запрошен режим MDBX_SYNC_DURABLE | MDBX_WRITEMAP при активной опции
-       * MDBX_AVOID_MSYNC.
-       *
-       * 1) В этой комбинации наиболее выгодно использовать WriteFileGather(),
-       * но для этого необходимо открыть файл с флагом FILE_FLAG_NO_BUFFERING и
-       * после обеспечивать выравнивание адресов и размера данных на границу
-       * системной страницы, что в свою очередь возможно если размер страницы БД
-       * не меньше размера системной страницы ОЗУ. Поэтому для открытия файла в
-       * нужном режиме требуется знать размер страницы БД.
-       *
-       * 2) Кроме этого, в Windows запись в заблокированный регион файла
-       * возможно только через тот-же дескриптор. Поэтому изначальный захват
-       * блокировок посредством lck_seize(), захват/освобождение блокировок
-       * во время пишущих транзакций и запись данных должны выполнятся через
-       * один дескриптор.
-       *
-       * Таким образом, требуется прочитать волатильный заголовок БД, чтобы
-       * узнать размер страницы, чтобы открыть дескриптор файла в режиме нужном
-       * для записи данных, чтобы использовать именно этот дескриптор для
-       * изначального захвата блокировок. */
-      meta_t header;
-      uint64_t dxb_filesize;
-      int err = dxb_read_header(env, &header, MDBX_SUCCESS, true, MDBX_PREOPEN_NONE);
-      if ((err == MDBX_SUCCESS && header.pagesize >= globals.sys_pagesize) ||
-          (err == MDBX_ENODATA && mode && env->ps >= globals.sys_pagesize &&
-           osal_filesize(env->lazy_fd, &dxb_filesize) == MDBX_SUCCESS && dxb_filesize == 0))
-        /* Может быть коллизия, если два процесса пытаются одновременно создать
-         * БД с разным размером страницы, который у одного меньше системной
-         * страницы, а у другого НЕ меньше. Эта допустимая, но очень странная
-         * ситуация. Поэтому считаем её ошибочной и не пытаемся разрешить. */
-        ior_direct = true;
-    }
-
-    rc = osal_openfile(ior_direct ? MDBX_OPEN_DXB_OVERLAPPED_DIRECT : MDBX_OPEN_DXB_OVERLAPPED, env, env->pathname.dxb,
-                       &env->ioring.overlapped_fd, 0);
-    if (unlikely(rc != MDBX_SUCCESS))
-      return LOG_IFERR(rc);
-    rc = osal_fseek(env->ioring.overlapped_fd, safe_parking_lot_offset);
-    if (unlikely(rc != MDBX_SUCCESS))
-      return LOG_IFERR(rc);
-  }
 #else
   if (mode == 0) {
     /* pickup mode for lck-file */
@@ -455,27 +411,9 @@ __cold int env_open(MDBX_env *env, mdbx_mode_t mode) {
   if (unlikely(MDBX_IS_ERROR(lck_rc)))
     return LOG_IFERR(lck_rc);
   if (env->lck_mmap.fd != INVALID_HANDLE_VALUE) {
-    rc = osal_fseek(env->lck_mmap.fd, safe_parking_lot_offset);
+    rc = osal_fseek(env->lck_mmap.fd, osal_io_parking_offset(env));
     if (unlikely(rc != MDBX_SUCCESS))
       return LOG_IFERR(rc);
-  }
-
-  eASSERT0(env, env->dsync_fd == INVALID_HANDLE_VALUE);
-  /* Same reasoning as for the overlapped handle above: on Windows the dsync
-   * handle used to be skipped in MDBX_EXCLUSIVE, unless the fast i/o path is
-   * enabled. On other platforms MDBX_EXCLUSIVE never affected this handle. */
-  const bool skip_dsync_exclusive = IS_WINDOWS && (env->flags & MDBX_EXCLUSIVE) != 0 && !env_exclusive_fastpath(env);
-  if (!(env->flags & (MDBX_RDONLY | MDBX_SAFE_NOSYNC | DEPRECATED_MAPASYNC)) && !skip_dsync_exclusive) {
-    rc = osal_openfile(MDBX_OPEN_DXB_DSYNC, env, env->pathname.dxb, &env->dsync_fd, 0);
-    if (unlikely(MDBX_IS_ERROR(rc)))
-      return LOG_IFERR(rc);
-    if (env->dsync_fd != INVALID_HANDLE_VALUE) {
-      if ((env->flags & MDBX_NOMETASYNC) == 0)
-        env->fd4meta = env->dsync_fd;
-      rc = osal_fseek(env->dsync_fd, safe_parking_lot_offset);
-      if (unlikely(rc != MDBX_SUCCESS))
-        return LOG_IFERR(rc);
-    }
   }
 
   const MDBX_env_flags_t lazy_flags = (MDBX_env_flags_t)ENV_DURABILITY_FLAGS;
@@ -561,13 +499,7 @@ __cold int env_open(MDBX_env *env, mdbx_mode_t mode) {
     }
   }
 
-  rc = (env->flags & MDBX_RDONLY) ? MDBX_SUCCESS
-                                  : osal_ioring_create(&env->ioring
-#if IS_WINDOWS
-                                                       ,
-                                                       ior_direct, env->ioring.overlapped_fd
-#endif /* Windows */
-                                    );
+  rc = (env->flags & MDBX_RDONLY) ? MDBX_SUCCESS : osal_io_ioring_create(env);
   return LOG_IFERR(rc);
 }
 
@@ -631,22 +563,20 @@ __cold int env_close(MDBX_env *env, bool resurrect_after_fork) {
   }
 #endif /* Windows */
 
-  if (env->dsync_fd != INVALID_HANDLE_VALUE) {
-    (void)osal_closefile(env->dsync_fd);
-    env->dsync_fd = INVALID_HANDLE_VALUE;
-  }
+  /* The provisioned handles' teardown is osal's and tolerates any prefix
+   * of the provisioning sequence (a failed open included): the dsync
+   * descriptor is closed only when it was opened, the meta handle is
+   * invalidated once the handles it aliases are gone - otherwise a failed
+   * open that already reached the handle setup, followed by a retry that
+   * fails before re-provisioning, would leave it dangling and lck_unlock()
+   * would call UnlockFile() on a closed handle. The lazy descriptor stays
+   * the engine's identity and is closed below. */
+  osal_io_shutdown(env);
 
   if (env->lazy_fd != INVALID_HANDLE_VALUE) {
     (void)osal_closefile(env->lazy_fd);
     env->lazy_fd = INVALID_HANDLE_VALUE;
   }
-
-  /* fd4meta only ever aliases lazy_fd or dsync_fd (it owns no handle), so it
-   * must be invalidated once those are closed. Otherwise a failed open that
-   * already reached the handle setup, followed by a retry that fails before
-   * reassigning fd4meta, would leave it dangling and lck_unlock() would call
-   * UnlockFile() on a closed handle. */
-  env->fd4meta = INVALID_HANDLE_VALUE;
 
   if (env->lck_mmap.fd != INVALID_HANDLE_VALUE) {
     (void)osal_closefile(env->lck_mmap.fd);

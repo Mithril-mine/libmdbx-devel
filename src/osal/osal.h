@@ -388,19 +388,15 @@ enum osal_flush_resolution {
   OSAL_FLUSH_RESOLVED_AS_MODE = 2 /* flush per the durability mode, as today */
 };
 
-/* The pure resolution function over the option's position and the snapshot:
- * synchronous, a table lookup, no I/O. See io-dispatch.md for the approved
- * first-match order. Declared in the C-only region below, like the other
- * osal internals (the alloy build makes MDBX_INTERNAL static, so a C++ TU
- * must not see these declarations). */
-int osal_io_flush_select(uint8_t policy, const osal_io_caps_t *caps);
-
 /* The dispatch table: one entry per semantic I/O moment of the data path,
- * filled by osal_io_configure(), read by the engine. The `mode_bits`
- * parameters are the request grades of the raw osal primitives
- * (enum osal_syncmode_bits) - the dictionary stays the raw layer's language;
- * the primitive choice, the handles, the capability branches and the
- * flush-policy elision are the implementation's own business. */
+ * filled by osal_io_configure(), read by the engine. Grade-free by
+ * contract: the engine names the MOMENT and passes narrow parameters, the
+ * implementation derives the request grade of the raw osal primitives
+ * (enum osal_syncmode_bits - the dictionary stays the raw layer's internal
+ * language) from the environment state - the mode flags, the file's growth
+ * against the steady checkpoint; the primitive choice, the handles, the
+ * capability branches and the flush-policy elision are the implementation's
+ * own business. */
 typedef struct osal_io {
   /* the commit's data batch: the iov is engine-built, osal writes it through
    * the handle of its choice and accounts the pgops writes itself */
@@ -410,30 +406,41 @@ typedef struct osal_io {
    * is osal's choice */
   int (*write_meta)(MDBX_env *env, const void *buf, size_t bytes, uint64_t offset);
   /* the order point: the previously written data must reach stable storage
-   * before the meta write */
-  int (*flush_after_data)(MDBX_env *env, unsigned mode_bits);
-  /* the commit durability after the meta write (the periodic full included) */
-  int (*flush_after_meta)(MDBX_env *env, unsigned mode_bits);
-  /* the no-lock kicks: the presync, the spill and the remap flush */
-  int (*kick)(MDBX_env *env, size_t length_pages, unsigned mode_bits);
-  /* close/copy/forced sync of a whole file; `fd` is the target handle (the
-   * environment's own or a copy's destination) */
-  int (*flush_whole)(MDBX_env *env, mdbx_filehandle_t fd, unsigned mode_bits);
-  /* growth/truncation of a file; `fd` is the target handle */
-  int (*set_size)(MDBX_env *env, mdbx_filehandle_t fd, uint64_t bytes);
-  /* the WRITEMAP leg's mapping flush of a range (the lck-file's init
-   * included, through its own map) */
-  int (*msync_range)(MDBX_env *env, const osal_mmap_t *map, size_t bytes, unsigned mode_bits);
+   * before the meta write; every steady-signing commit's request carries
+   * the storage sync */
+  int (*flush_after_data)(MDBX_env *env);
+  /* the commit durability after the meta write */
+  int (*flush_after_meta)(MDBX_env *env);
+  /* the no-lock kicks of the mapped transport: the spill's and the
+   * resize's writeback begins */
+  int (*kick)(MDBX_env *env, size_t length_pages);
+  /* the checkpoint-class whole-file durability flush (the recovery meta
+   * sync, the wipe, the override) */
+  int (*flush_whole)(MDBX_env *env);
+  /* growth/truncation of the environment's datafile */
+  int (*set_size)(MDBX_env *env, uint64_t bytes);
+  /* the WRITEMAP leg's mapping flush of a range */
+  int (*msync_range)(MDBX_env *env, size_t bytes);
   /* reserve slots (the clc_t precedent): per-write durability, io_uring */
   void *reserve[2];
+  /* The provisioned handles of the open-mode boundary (osal-owned, filled
+   * by osal_io_configure()'s provisioning at the open): the write-through
+   * (dsync) descriptor, the handle the meta-region writes go through, and
+   * whether the overlapped descriptor was opened for the direct
+   * gather-writes. The lifecycle is osal's - osal_io_shutdown() retracts any
+   * prefix of the provisioning sequence (the gh0317 lesson). */
+  mdbx_filehandle_t dsync_fd, fd4meta;
+  bool overlapped_direct;
+  /* the settled file position the provisioning parks every handle at */
+  uint64_t parking_offset;
+  /* the open request's parameter: whether the open may create the datafile
+     (the open call's `mode` argument is non-zero) - the provisioning
+     consults it where the legacy code did */
+  bool creatable;
   /* osal state: the capability snapshot, the policy and its resolution */
   osal_io_caps_t caps;
   uint8_t flush_policy;   /* the option's position, see enum osal_flush_policy */
   uint8_t flush_resolved; /* select()'s outcome, see enum osal_flush_resolution */
-  /* the probe-sequence stamp: bumped by every dispatch request of this
-   * environment, a single writer under the write lock; the tests read the
-   * per-site last values to prove the requests' order */
-  uint32_t seq;
 } osal_io_t;
 
 /* The platform flavour's contribution, defined by osal/posix/osal-io.c or
@@ -441,22 +448,27 @@ typedef struct osal_io {
  * the dispatch table's entries with its own implementations and runs the
  * stage-1 capability probes into `io->caps` - any failure leaves the tristate
  * answers UNKNOWN, which never changes behaviour. */
-MDBX_INTERNAL void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env);
-
-/* The re-selection entries of the dispatch table, see io-dispatch.md: at the
- * open (after the handles are provisioned), on a flush-option change, and on
- * the evidence of a refused capability. The declarations live in the C-only
- * region below (the alloy build's static rule), the reasons stay here beside
- * the type. */
+/* The re-selection entries of the dispatch table, see io-dispatch.md: at
+ * the open (after the handles are provisioned) and on a flush-option
+ * change. The evidence-driven re-selection (a refused capability's
+ * fallback) is the stage-2 producer's entry - no stage-1 caller passes it.
+ * The declarations live in the C-only region below (the alloy build's
+ * static rule), the reasons stay here beside the type. */
 #define OSAL_IO_CONFIGURE_OPEN 1
 #define OSAL_IO_CONFIGURE_POLICY 2
-#define OSAL_IO_CONFIGURE_FALLBACK 3
 
 /* The stage-1 probes' whole-set budget at the open (io-dispatch.md, the
  * staged plan): every individual probe is a non-blocking read, syscall or
  * documented property query. */
 #define OSAL_IO_PROBE_BUDGET_MS 50
 
+/* The full grade of the raw layer (the durability flush: the data and the
+ * I/O-queues/storage-cache sync): POSIX serves it by fsync, Windows by
+ * DATA_SYNC_ONLY. The checkpoint-class flushes and the commit durability
+ * use it; they never derive a suppression from the weak-tail mode - the
+ * checkpoint-class persistence stays in every mode (io-dispatch.md), the
+ * weak-tail commit's no-flush is the engine's own mode gate (#1073 п.2
+ * fix). */
 #ifndef __cplusplus
 MDBX_INTERNAL int osal_fileid_by_path(const pathchar_t *pathname, osal_fileid_t *id);
 MDBX_INTERNAL int osal_fileid_by_fd(mdbx_filehandle_t fd, osal_fileid_t *id);
@@ -632,20 +644,95 @@ MDBX_INTERNAL int osal_dxb_write_stubv(const MDBX_env *env, struct iovec *iov, s
 int osal_io_flush_select(uint8_t policy, const osal_io_caps_t *caps);
 
 /* Fills and re-fills the environment's dispatch table (the entries, the
- * capability snapshot and the policy's resolution), see io-dispatch.md:
- * OSAL_IO_CONFIGURE_OPEN at the open after the handles are provisioned,
- * OSAL_IO_CONFIGURE_POLICY on a flush-option change, OSAL_IO_CONFIGURE_FALLBACK
- * on the evidence of a refused capability. */
+ * capability snapshot and the policy's resolution), see the io-dispatch.md
+ * design record: OSAL_IO_CONFIGURE_OPEN at the open - provisions the osal
+ * owned handles (the write-through descriptor, the meta handle, the
+ * overlapped/direct decision) and selects the implementations;
+ * OSAL_IO_CONFIGURE_POLICY on a flush-option change;
+ * OSAL_IO_CONFIGURE_FALLBACK on the evidence of a refused capability - the
+ * last two re-select the implementations, never re-provision the handles. */
 MDBX_INTERNAL int osal_io_configure(MDBX_env *env, unsigned reason);
 
-/* The handle read-backs of the open-mode boundary (io-dispatch.md): the
- * engine asks osal for a provisioned I/O environment and reads back what it
- * got. The data-lock handle serves the Windows byte-range lock protocol, the
- * meta handle the meta-region writes, the write handle the data batches. */
-MDBX_INTERNAL mdbx_filehandle_t osal_io_data_lock_handle(const MDBX_env *env);
+/* Retracts the provisioning and resets the dispatch state: tolerates any
+ * prefix of the provisioning sequence (a subset of the handles opened, the
+ * lock file taken and the data file not, the io-ring created without
+ * descriptors) - a failed mdbx_env_open() still runs the shutdown path
+ * (the gh0317 lesson, the io-dispatch.md design record). */
+MDBX_INTERNAL void osal_io_shutdown(MDBX_env *env);
+
+/* The flavor's contribution (osal/posix/osal-io.c or
+ * osal/windows/osal-io.c): runs the stage-1 capability probes into
+ * `io->caps`; the dispatch table's entries are filled by
+ * osal_io_configure() itself (they are platform-neutral). */
+MDBX_INTERNAL void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env);
+
+/* The flavor's contribution (osal/posix/osal-io.c or
+ * osal/windows/osal-io.c): runs the stage-1 capability probes into
+ * `io->caps`; the dispatch table's entries are filled by
+ * osal_io_configure() itself (they are platform-neutral). */
+MDBX_INTERNAL void osal_io_probe_target(MDBX_env *env, osal_io_caps_t *caps);
+
+/* The handle read-backs of the open-mode boundary (the io-dispatch.md
+ * design record): the engine asks osal for a provisioned I/O environment
+ * and reads back what it got. The meta handle serves the meta-region
+ * writes, the write handle the data batches; the data-lock handle serves
+ * the Windows byte-range lock protocol (its only consumer) and is
+ * Windows-only, like the durable-iopath read-back below. */
 MDBX_INTERNAL mdbx_filehandle_t osal_io_meta_handle(const MDBX_env *env);
 MDBX_INTERNAL bool osal_io_meta_is_lazy(const MDBX_env *env);
 MDBX_INTERNAL mdbx_filehandle_t osal_io_write_handle(const MDBX_env *env, bool force_lazy, size_t entries);
+
+#if IS_WINDOWS
+MDBX_INTERNAL mdbx_filehandle_t osal_io_data_lock_handle(const MDBX_env *env);
+/* Whether the durable i/o path was provisioned (the overlapped
+ * write-through descriptor): the engine's commit consults it where the
+ * legacy code branched on the raw descriptor's presence. */
+MDBX_INTERNAL bool osal_io_durable_iopath(const MDBX_env *env);
+#endif /* Windows */
+
+/* The full grade of the raw layer (the durability flush: the data and the
+ * I/O-queues/storage-cache sync): POSIX serves it by fsync, Windows by
+ * DATA_SYNC_ONLY. The checkpoint-class flushes and the commit durability
+ * use it; they never derive a suppression from the weak-tail mode - the
+ * checkpoint-class persistence stays in every mode (io-dispatch.md), the
+ * weak-tail commit's no-flush is the engine's own mode gate (#1073 п.2
+ * fix). */
+#define OSAL_IO_FULL_GRADE (MDBX_SYNC_DATA | MDBX_SYNC_IODQ)
+
+/* The data-flush grade of the order point, derived from the commit
+ * context (io_pending_extent/io_pending_grew, src/internals.h): the DATA
+ * grade always, the metadata writeback when the file grew past the steady
+ * checkpoint's extent, and on Windows the storage sync for every
+ * steady-signing commit (#1073 п.1 fix). */
+MDBX_INTERNAL unsigned osal_io_derive_data_grade(MDBX_env *env);
+
+/* The flavor's stage-1 capability probes (osal/posix/osal-io.c or
+ * osal/windows/osal-io.c): fills the tristate answers into `caps` - any
+ * failure leaves them UNKNOWN, which never changes behaviour. */
+/* The lck-file's initialization flush (the grades live inside osal). */
+MDBX_INTERNAL int osal_io_lck_init_flush(MDBX_env *env, size_t bytes);
+
+/* The copy-destination file's durability flushes and size change (the
+ * destination is not the environment's data path, so these are plain osal
+ * entries, not dispatch points; the FAULT sites let the tests fail them):
+ * the data/size flush after the body, the full flush after the metas, the
+ * whole-file size. */
+MDBX_INTERNAL int osal_copy_sync_data_fd(mdbx_filehandle_t fd);
+MDBX_INTERNAL int osal_copy_sync_meta_fd(mdbx_filehandle_t fd);
+MDBX_INTERNAL int osal_copy_set_size_fd(mdbx_filehandle_t fd, uint64_t bytes);
+
+/* The settled file position the provisioning parked the handles at (the
+ * lck-file's position setup reads it back). */
+MDBX_INTERNAL uint64_t osal_io_parking_offset(const MDBX_env *env);
+
+/* The differential knob's crosscheck of a flush elision against the legacy
+ * always-flush logic (the MDBX_DEBUG_SEARCH_BRANCHLESS pattern): a silently
+ * unexplained divergence is a bug, the knob's builds panic on it. */
+MDBX_INTERNAL void osal_io_dispatch_crosscheck(const MDBX_env *env, const char *point, bool elided);
+
+/* Creates the io-ring over the provisioned state (the platform's arity of
+ * osal_ioring_create() included). */
+MDBX_INTERNAL int osal_io_ioring_create(MDBX_env *env);
 
 #if IS_WINDOWS
 MDBX_INTERNAL int osal_pwrite_ev(mdbx_filehandle_t fd, HANDLE ev, const void *buf, size_t bytes, uint64_t offset);

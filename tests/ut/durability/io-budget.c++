@@ -850,8 +850,11 @@ constexpr budget_row io_budget_rows[] = {
     {leg_id::file_io, mode_id::durable, phase_id::smalls, event_id::win_data_sync_only, 0, true},
     {leg_id::file_io, mode_id::durable, phase_id::smalls, event_id::win_no_sync, 0, true},
     {leg_id::file_io, mode_id::durable, phase_id::smalls, event_id::win_full, 0, true},
-    {leg_id::file_io, mode_id::nometasync, phase_id::smalls, event_id::win_data_only, 49, true},
-    {leg_id::file_io, mode_id::safe_nosync, phase_id::smalls, event_id::win_data_only, 0, true},
+    /* re-pinned (#1073 п.1, windows-nometasync-steady-meta-ahead-of-its-data):
+     * the commits sign steady and their step 1 carries the storage sync -
+     * master served DATA without the queue sync (DATA_ONLY 49) */
+    {leg_id::file_io, mode_id::nometasync, phase_id::smalls, event_id::win_data_sync_only, 49, true},
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::smalls, event_id::win_data_sync_only, 0, true},
     {leg_id::file_io, mode_id::utterly_nosync, phase_id::smalls, event_id::win_data_sync_only, 1, true},
 
     /* ---- growing commit: the resize (osal_fsetsize()) carries no probe
@@ -866,8 +869,14 @@ constexpr budget_row io_budget_rows[] = {
     {leg_id::file_io, mode_id::durable, phase_id::growing, event_id::win_data_sync_only, 0, true},
     {leg_id::file_io, mode_id::durable, phase_id::growing, event_id::win_no_sync, 0, true},
     {leg_id::file_io, mode_id::durable, phase_id::growing, event_id::win_full, 0, true},
-    {leg_id::file_io, mode_id::nometasync, phase_id::growing, event_id::win_no_sync, 1, true},
-    {leg_id::file_io, mode_id::safe_nosync, phase_id::growing, event_id::win_data_only, 1, true},
+    /* re-pinned (#1073 п.1): the growing commit signs steady - the derived
+     * DATA|SIZE|IODQ is the classifier's full set -> FlushFileBuffers
+     * (master's DATA|SIZE -> 1 x NO_SYNC) */
+    {leg_id::file_io, mode_id::nometasync, phase_id::growing, event_id::win_no_sync, 0, true},
+    {leg_id::file_io, mode_id::nometasync, phase_id::growing, event_id::win_full, 1, true},
+    /* re-pinned (#1073 п.1): the gc-make-steady checkpoint signs steady ->
+     * the storage sync (master's DATA -> 1 x DATA_ONLY) */
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::growing, event_id::win_data_sync_only, 1, true},
 
     /* ---- forced: DURABLE 0 (bail). The forced durable shape pays step 1
      * + the step-2 meta sync (fd4meta == lazy_fd). NOMETASYNC/UTTERLY: no

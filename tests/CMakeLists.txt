@@ -1111,6 +1111,15 @@ else()
           endif()
         endif()
       endif()
+      # The I/O dispatch's correctness legs (the commit's request stream per
+      # mode x leg, the fault injection at every durability point, the
+      # policy's re-selection): probe-bus driven, so the same gate and the
+      # same runtime activation as lock-events.
+      if(MDBX_PROBES)
+        add_ut(io-dispatch-commit SOURCE ut/durability/io-dispatch-commit.c++ LABELS "ut;ut.durability")
+        target_compile_definitions(t_io-dispatch-commit PRIVATE MDBX_PROBES)
+        set_property(TEST io-dispatch-commit APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
+      endif()
       # The I/O-budget characterization (the issue 1015 methodology, the
       # budgets of docs/engineering/io-durability.md and its test recipe):
       # per durability mode, the sync-class syscall counts of the osal

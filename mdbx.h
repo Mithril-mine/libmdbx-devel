@@ -2704,9 +2704,12 @@ typedef enum MDBX_option {
    *    a RAM-backed target (tmpfs/ramfs/ramdisk) - flushes are served as
    *    no-ops; a device whose flush is provably a no-op (no volatile write
    *    cache / write-through state, when the transport is trusted) - the
-   *    same; on battery power (an UPS is not AC) - the engine leans against
-   *    flushing; anything else, every unknown answer - flush per the
-   *    durability mode, as without the option.
+   *    resolution reports it, the flush elision lands with the per-write
+   *    durability grades (a later stage; the stage-1 flush stream for such
+   *    devices stays the durability mode's one, the buffered writes' data
+   *    lives in the page cache); on battery power (an UPS is not AC) - the
+   *    engine leans against flushing; anything else, every unknown answer -
+   *    flush per the durability mode, as without the option.
    *
    * The option value is one of the positions above: minimal/definitely-no 0,
    * probably-no 1, default/auto 2, probably-yes 3, definitely-yes 4.

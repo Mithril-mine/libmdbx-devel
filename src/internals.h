@@ -486,7 +486,18 @@ struct MDBX_env {
   unsigned ps;          /* DB page size, initialized from me_os_psize */
   osal_mmap_t dxb_mmap; /* The main data file */
 #define lazy_fd dxb_mmap.fd
-  mdbx_filehandle_t dsync_fd, fd4meta;
+  /* The commit's I/O context for the dispatch: the engine fills it before
+   * the flush points run, the implementation derives the flush grades from
+   * it - no meta taps on the flush path. Lives OUTSIDE osal_io_t: the
+   * staged re-selection copy never touches the per-commit context. */
+  pgno_t io_pending_extent; /* the pending meta's first_unallocated */
+  bool io_pending_grew;     /* it extends beyond the steady checkpoint's now */
+  /* the probe-sequence stamp: bumped (relaxed atomic) by every dispatch
+   * request; the flush points run under the write lock, but the presync
+   * runs without it, so concurrent stamps may interleave - only the
+   * numbering stays unique, which is all the tests' order proofs consume
+   * (they run single-threaded) */
+  mdbx_atomic_uint32_t io_probe_seq;
   /* The I/O dispatch table (io-dispatch.md design record): the semantic
    * I/O moments of the data path, filled by osal_io_configure() and re-filled
    * on a flush-option change or on a refused capability's evidence; the

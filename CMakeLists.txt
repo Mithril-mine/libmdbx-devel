@@ -914,10 +914,12 @@ mark_as_advanced(MDBX_ENABLE_FAKE_NESTED_READONLY_TRANSACTIONS)
 add_option(MDBX DEBUG_SPILLING "Kind of internal debugging" OFF)
 add_option(MDBX DEBUG_SEARCH_DISPATCHING "Kind of internal debugging" OFF)
 add_option(MDBX DEBUG_SEARCH_BRANCHLESS "Kind of internal debugging" OFF)
+add_option(MDBX DEBUG_IO_DISPATCH "Kind of internal debugging" OFF)
 add_option(MDBX DEBUG_GCU "Kind of internal debugging" OFF)
 mark_as_advanced(MDBX_DEBUG_SPILLING)
 mark_as_advanced(MDBX_DEBUG_SEARCH_DISPATCHING)
 mark_as_advanced(MDBX_DEBUG_SEARCH_BRANCHLESS)
+mark_as_advanced(MDBX_DEBUG_IO_DISPATCH)
 mark_as_advanced(MDBX_DEBUG_GCU)
 
 #> dist-cutoff-begin

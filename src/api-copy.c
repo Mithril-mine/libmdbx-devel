@@ -666,7 +666,7 @@ __cold static int copy_asis(MDBX_env *env, MDBX_txn *txn, mdbx_filehandle_t fd, 
   /* Extend file if required */
   if (likely(rc == MDBX_SUCCESS) && whole_size != used_size) {
     if (!dest_is_pipe)
-      rc = osal_fsetsize(fd, whole_size);
+      rc = osal_copy_set_size_fd(fd, whole_size);
     else {
       memset(data_buffer, 0, (size_t)MDBX_ENVCOPY_WRITEBUF);
       for (offset = used_size; rc == MDBX_SUCCESS && offset < whole_size;) {
@@ -806,14 +806,14 @@ __cold static int copy2fd(MDBX_txn *txn, mdbx_filehandle_t fd, MDBX_copy_flags_t
 
   if (!dest_is_pipe) {
     if (likely(rc == MDBX_SUCCESS) && (flags & MDBX_CP_DONT_FLUSH) == 0)
-      rc = osal_fsync(fd, MDBX_SYNC_DATA | MDBX_SYNC_SIZE);
+      rc = osal_copy_sync_data_fd(fd);
 
     /* Write actual meta */
     if (likely(rc == MDBX_SUCCESS))
       rc = osal_pwrite(fd, buffer, pgno2bytes(env, NUM_METAS), 0);
 
     if (likely(rc == MDBX_SUCCESS) && (flags & MDBX_CP_DONT_FLUSH) == 0)
-      rc = osal_fsync(fd, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+      rc = osal_copy_sync_meta_fd(fd);
   }
 
   osal_memalign_free(buffer);

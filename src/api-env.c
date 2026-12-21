@@ -214,7 +214,8 @@ __cold int mdbx_env_create(MDBX_env **penv) {
 
   env->max_readers = DEFAULT_READERS;
   env->max_dbi = env->n_dbi = CORE_DBS;
-  env->lazy_fd = env->dsync_fd = env->fd4meta = env->lck_mmap.fd = INVALID_HANDLE_VALUE;
+  env->lazy_fd = env->lck_mmap.fd = INVALID_HANDLE_VALUE;
+  env->osal_io.dsync_fd = env->osal_io.fd4meta = INVALID_HANDLE_VALUE;
   env->stuck_meta = -1;
 
 #if MDBX_LOCKING == MDBX_LOCKING_SYSV
@@ -1107,8 +1108,7 @@ __cold int mdbx_preopen_snapinfo_exW(const pathchar_t *pathname, const MDBX_preo
   env.stuck_meta = -1;
   env.lck_mmap.fd = INVALID_HANDLE_VALUE;
   env.lazy_fd = INVALID_HANDLE_VALUE;
-  env.dsync_fd = INVALID_HANDLE_VALUE;
-  env.fd4meta = INVALID_HANDLE_VALUE;
+  env.osal_io.dsync_fd = env.osal_io.fd4meta = INVALID_HANDLE_VALUE;
 #if IS_WINDOWS
   env.dxb_lock_event = INVALID_HANDLE_VALUE;
   env.lck_lock_event = INVALID_HANDLE_VALUE;

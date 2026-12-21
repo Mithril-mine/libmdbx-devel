@@ -78,6 +78,27 @@ inline size_t site_hits(const char *site) {
   return hits;
 }
 
+/// \brief The site's last collected value: the per-hit value the COLLECT
+/// site fired with (the probe-bus stores the last one). The dispatch units
+/// read the sequence stamps through it to prove the requests' order. A
+/// refused query or an unparsable line fails the test and answers 0.
+inline size_t site_value(const char *site) {
+  char reply[512];
+  const std::string request = "query " + std::string(site);
+  if (mdbx_probe_ctl(request.c_str(), reply, sizeof reply) != 0) {
+    ADD_FAILURE() << request << ": " << reply;
+    return 0;
+  }
+  const char *const line = strstr(reply, "site ");
+  unsigned kind, armed;
+  size_t seen, hits, suppressed, value;
+  if (!line || sscanf(line, "site %*s %u %u %zu %zu %zu %zu", &kind, &armed, &seen, &hits, &suppressed, &value) != 6) {
+    ADD_FAILURE() << request << ": the reply has no parsable site's line: " << reply;
+    return 0;
+  }
+  return value;
+}
+
 /// \brief Disarms the FAULT sites when the scope ends, a failed assertion
 /// included. The sites are disarmed, not reset: their seen and hits counters
 /// stay readable.

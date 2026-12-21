@@ -18,6 +18,7 @@
 #cmakedefine01 MDBX_DEBUG_SPILLING
 #cmakedefine01 MDBX_DEBUG_SEARCH_DISPATCHING
 #cmakedefine01 MDBX_DEBUG_SEARCH_BRANCHLESS
+#cmakedefine01 MDBX_DEBUG_IO_DISPATCH
 
 /*> dist-cutoff-begin */
 /* Probe-bus (mdbx-probes): managed/controlled testing instrumentation (dev-only). */

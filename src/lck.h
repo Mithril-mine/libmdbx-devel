@@ -369,7 +369,7 @@ MDBX_INTERNAL void lck_txn_unlock(MDBX_env *env);
 /// exclusive opens (no writable handle to hold the locks with) and for the
 /// recovery mode (`stuck_meta >= 0`), where mdbx_env_turn_for_recovery()
 /// re-reads the meta pages through lazy_fd after the open, which would clash
-/// with a constant meta lock held via fd4meta; recovery exclusivity is already
+/// with a constant meta lock held via the meta handle; recovery exclusivity is already
 /// guaranteed by the unshareable lock file.
 /// \see https://github.com/Mithril-mine/libmdbx-devel/issues/179
 static inline bool env_exclusive_fastpath(const MDBX_env *env) {
@@ -379,7 +379,7 @@ static inline bool env_exclusive_fastpath(const MDBX_env *env) {
 
 /// \brief Acquires the constant byte-range locks that enforce exclusivity of
 ///   an `MDBX_EXCLUSIVE` environment when env_exclusive_fastpath() is true.
-///   The meta region is locked through `fd4meta` and the body region through
+///   The meta region is locked through the meta handle and the body region through
 ///   the handle that writes it, because Windows byte-range locks are
 ///   per-handle and a region may only be written through its lock owner.
 ///

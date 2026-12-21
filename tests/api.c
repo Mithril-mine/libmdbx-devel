@@ -790,9 +790,9 @@ __cold int mdbx_tst_env_io_fds(const MDBX_env *env, mdbx_filehandle_t *overlappe
     *overlapped_fd = 0;
 #endif /* Windows */
   if (dsync_fd)
-    *dsync_fd = env->dsync_fd;
+    *dsync_fd = env->osal_io.dsync_fd;
   if (fd4meta)
-    *fd4meta = env->fd4meta;
+    *fd4meta = env->osal_io.fd4meta;
   return MDBX_SUCCESS;
 }
 
@@ -1356,6 +1356,7 @@ __cold int mdbx_tst_io_probe_path(const char *path, uint8_t policy, MDBX_tst_io_
   MDBX_env env;
   memset(&env, 0, sizeof(env));
   env.dxb_mmap.fd = INVALID_HANDLE_VALUE;
+  env.osal_io.dsync_fd = env.osal_io.fd4meta = INVALID_HANDLE_VALUE;
   env.osal_io.flush_policy = policy;
 #if IS_WINDOWS
   pathchar_t *wide = nullptr;
@@ -1364,16 +1365,28 @@ __cold int mdbx_tst_io_probe_path(const char *path, uint8_t policy, MDBX_tst_io_
   env.pathname.dxb = wide;
 #else
   /* read-only use: osal_io_configure() and the probes never mutate the
-   * pathname, and the const is cast away only to place it */
-  env.pathname.dxb = (pathchar_t *)(size_t)path;
+   * pathname, so the const is cast away into a local cell */
+  char *path_cell = nullptr;
+  if (path) {
+    const size_t len = strlen(path) + 1;
+    path_cell = osal_malloc(len);
+    if (unlikely(!path_cell))
+      return MDBX_ENOMEM;
+    memcpy(path_cell, path, len);
+  }
+  env.pathname.dxb = path_cell;
 #endif /* Windows */
-  const int rc = osal_io_configure(&env, OSAL_IO_CONFIGURE_OPEN);
+  /* the POLICY reason: the table's fill and the capability probes alone, no
+     handle provisioning (the stack environment owns no descriptors) */
+  const int rc = osal_io_configure(&env, OSAL_IO_CONFIGURE_POLICY);
   memcpy(caps, &env.osal_io.caps, sizeof(*caps));
   if (resolved)
     *resolved = env.osal_io.flush_resolved;
 #if IS_WINDOWS
   if (wide)
     osal_free(wide);
+#else
+  osal_free(path_cell);
 #endif /* Windows */
   return rc;
 }

@@ -72,7 +72,9 @@ static int flock_lck(const MDBX_env *env, unsigned flags, size_t offset, size_t 
 }
 
 static int flock_dxb(const MDBX_env *env, unsigned flags, size_t offset, size_t bytes) {
-  const HANDLE fd4data = env->ioring.overlapped_fd ? env->ioring.overlapped_fd : env->lazy_fd;
+  /* the byte-range locks ride the data handle the dispatch provisioned
+     (the io-dispatch.md design record, the shared accessor) */
+  const HANDLE fd4data = osal_io_data_lock_handle(env);
   return flock_ex(fd4data, env->dxb_lock_event, flags, offset, bytes, 0);
 }
 
@@ -127,7 +129,7 @@ int lck_txn_lock(MDBX_env *env, bool dontwait) {
 void lck_txn_unlock(MDBX_env *env) {
   eASSERT1(env, !env->basal_txn || env->basal_txn->owner == osal_thread_self());
   if ((env->flags & MDBX_EXCLUSIVE) == 0) {
-    int err = funlock(env->ioring.overlapped_fd ? env->ioring.overlapped_fd : env->lazy_fd, DXB_BODY);
+    int err = funlock(osal_io_data_lock_handle(env), DXB_BODY);
     if (err != MDBX_SUCCESS)
       panic_fmt(env, "lck/%s-unlock error %d", "txn", err);
   }
@@ -196,7 +198,7 @@ int osal_lockfile(mdbx_filehandle_t fd, bool wait) {
  * The whole file is covered by two locks, each taken through the very handle
  * that writes the corresponding region, since Windows byte-range locks are
  * per-handle: a locked region may be written only through the lock owner.
- *  - meta region [0, ps*NUM_METAS) via fd4meta;
+ *  - meta region [0, ps*NUM_METAS) via the meta handle;
  *  - body region [ps*NUM_METAS, DXB_MAXLEN) via fd4data (overlapped ?: lazy).
  * The locks are held until lck_unlock()/env close and do not interfere with
  * SetEndOfFile (resize), FlushFileBuffers or CPU access via the memory map.
@@ -207,11 +209,11 @@ int windows_seize_exclusive(MDBX_env *env) {
   if (!env_exclusive_fastpath(env))
     return MDBX_SUCCESS;
 
-  const HANDLE fd4data = env->ioring.overlapped_fd ? env->ioring.overlapped_fd : env->lazy_fd;
+  const HANDLE fd4data = osal_io_data_lock_handle(env);
   const size_t meta_bytes = pgno2bytes(env, NUM_METAS);
   jitter4testing(false);
 
-  int rc = flock_ex(env->fd4meta, env->dxb_lock_event, LCK_EXCLUSIVE | LCK_DONTWAIT, 0, meta_bytes, 0);
+  int rc = flock_ex(osal_io_meta_handle(env), env->dxb_lock_event, LCK_EXCLUSIVE | LCK_DONTWAIT, 0, meta_bytes, 0);
   if (rc != MDBX_SUCCESS) {
     ERROR("%s, err %u", "seize-exclusive(meta)", rc);
     return osal_is_sharing_violation_error(rc) ? MDBX_BUSY : rc;
@@ -221,7 +223,7 @@ int windows_seize_exclusive(MDBX_env *env) {
   rc = flock_ex(fd4data, env->dxb_lock_event, LCK_EXCLUSIVE | LCK_DONTWAIT, DXB_BODY, 0);
   if (rc != MDBX_SUCCESS) {
     ERROR("%s, err %u", "seize-exclusive(body)", rc);
-    const int err = funlock(env->fd4meta, 0, meta_bytes);
+    const int err = funlock(osal_io_meta_handle(env), 0, meta_bytes);
     if (err != MDBX_SUCCESS)
       panic_fmt(env, "dxb/%s-unlock error %u", "seize-exclusive(meta) rollback", err);
     return osal_is_sharing_violation_error(rc) ? MDBX_BUSY : rc;
@@ -409,7 +411,7 @@ static void lck_unlock(MDBX_env *env) {
     SetLastError(ERROR_SUCCESS);
   }
 
-  const HANDLE fd4data = env->ioring.overlapped_fd ? env->ioring.overlapped_fd : env->lazy_fd;
+  const HANDLE fd4data = osal_io_data_lock_handle(env);
   if (fd4data != INVALID_HANDLE_VALUE) {
     /* explicitly unlock to avoid latency for other processes (windows kernel
      * releases such locks via deferred queues) */
@@ -427,17 +429,17 @@ static void lck_unlock(MDBX_env *env) {
   }
 
   /* Release the constant meta-region lock of the exclusive fast i/o path.
-   * It is held via fd4meta, which may be a different handle (dsync_fd) than
+   * It is held via the meta handle, which may be a different handle (the write-through one) than
    * fd4data, so the loops above do not cover it.
    * NOTE: lck_unlock() is also called from lck_destroy() during env close;
    * env->flags keeps MDBX_EXCLUSIVE there (only ENV_INTERNAL_FLAGS are cleared
-   * beforehand) and env->ps/env->fd4meta are still valid at that point, so the
+   * beforehand) and env->ps/the meta handle are still valid at that point, so the
    * predicate and pgno2bytes() below evaluate exactly as when the lock was
-   * taken. env_close() resets fd4meta after closing the fds, guarding the
+   * taken. env_close() resets the meta handle after closing the fds, guarding the
    * failed-open/retry path against unlocking a stale handle. */
-  if (env_exclusive_fastpath(env) && env->fd4meta != INVALID_HANDLE_VALUE) {
+  if (env_exclusive_fastpath(env) && osal_io_meta_handle(env) != INVALID_HANDLE_VALUE) {
     do
-      err = funlock(env->fd4meta, 0, pgno2bytes(env, NUM_METAS));
+      err = funlock(osal_io_meta_handle(env), 0, pgno2bytes(env, NUM_METAS));
     while (err == MDBX_SUCCESS);
     ASSERT(err == ERROR_NOT_LOCKED || (globals.running_under_Wine && err == ERROR_LOCK_VIOLATION));
     SetLastError(ERROR_SUCCESS);
@@ -529,7 +531,7 @@ int lck_seize(MDBX_env *env) {
       return err;
     }
     jitter4testing(false);
-    err = funlock(env->ioring.overlapped_fd ? env->ioring.overlapped_fd : env->lazy_fd, DXB_WHOLE);
+    err = funlock(osal_io_data_lock_handle(env), DXB_WHOLE);
     if (err != MDBX_SUCCESS)
       panic_fmt(env, "dxb/%s-unlock error %u", "lock-against-without-lck", err);
   }

@@ -130,10 +130,10 @@ static void iov_complete(iov_ctx_t *ctx) {
 
 int iov_write(iov_ctx_t *ctx) {
   eASSERT0(ctx->env, !iov_empty(ctx));
-  osal_ioring_write_result_t r = osal_ioring_write(ctx->ior, ctx->fd);
-  if (MDBX_ENABLE_PGOP_STAT)
-    ctx->env->lck->pgops.wops.weak += r.wops;
-  ctx->err = r.err;
+  /* the commit's data batch goes through the dispatch's write_pages point;
+   * the pgops accounting is the implementation's (the io-dispatch.md
+   * design record) */
+  ctx->err = ctx->env->osal_io.write_pages(ctx->env, ctx);
   if (unlikely(ctx->err != MDBX_SUCCESS))
     ERROR("Write error: %s", mdbx_strerror(ctx->err));
   iov_complete(ctx);

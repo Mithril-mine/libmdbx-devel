@@ -364,7 +364,7 @@ int txn_basal_commit(MDBX_txn *txn, struct commit_timestamp *ts) {
      * но не сброшена на диск из-за активного режима MDBX_NOMETASYNC. */
     if (
 #if IS_WINDOWS
-        !env->ioring.overlapped_fd &&
+        !osal_io_durable_iopath(env) &&
 #endif
         meta_sync_txnid == (uint32_t)head.txnid - txnid_dist)
       need_flush_for_nometasync = true;
@@ -450,17 +450,14 @@ int txn_basal_commit(MDBX_txn *txn, struct commit_timestamp *ts) {
     tASSERT0(txn, (txn->flags & MDBX_WRITEMAP) == 0 || MDBX_AVOID_MSYNC);
     tASSERT0(txn, txn->wr.loose_count == 0);
 
-    mdbx_filehandle_t fd =
 #if IS_WINDOWS
-        env->ioring.overlapped_fd ? env->ioring.overlapped_fd : env->lazy_fd;
     (void)need_flush_for_nometasync;
-#else
-        (need_flush_for_nometasync || env->dsync_fd == INVALID_HANDLE_VALUE ||
-         txn->wr.dirtylist->length > env->options.writethrough_threshold ||
-         atomic_load64(&env->lck->unsynced_pages, mo_Relaxed))
-            ? env->lazy_fd
-            : env->dsync_fd;
 #endif /* Windows */
+    /* the data batches' handle is the dispatch's read-back (the io-dispatch.md
+     * design record): the overlapped write-through descriptor when the durable
+     * i/o path provisioned it, on POSIX the write-through (dsync) one for the
+     * small durable batches and the buffered lazy one otherwise */
+    mdbx_filehandle_t fd = osal_io_write_handle(env, need_flush_for_nometasync, txn->wr.dirtylist->length);
 
     iov_ctx_t write_ctx;
     rc = iov_init(txn, &write_ctx, txn->wr.dirtylist->length, txn->wr.dirtylist->pages_including_loose, fd, false);

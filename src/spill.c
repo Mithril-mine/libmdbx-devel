@@ -209,7 +209,7 @@ __cold int spill_slowpath(MDBX_txn *const txn, MDBX_cursor *const m0, const intp
     NOTICE("%s-spilling %zu dirty-entries, %zu dirty-npages", "msync", dirty_entries, dirty_npages);
     const MDBX_env *env = txn->env;
     tASSERT0(txn, txn->wr.spilled.list == nullptr);
-    rc = dxb_msync(txn->env, txn->geo.first_unallocated, MDBX_SYNC_KICK);
+    rc = txn->env->osal_io.kick(txn->env, txn->geo.first_unallocated);
     if (unlikely(rc != MDBX_SUCCESS))
       goto bailout;
 #if MDBX_AVOID_MSYNC
@@ -356,11 +356,9 @@ __cold int spill_slowpath(MDBX_txn *const txn, MDBX_cursor *const m0, const intp
 
     iov_ctx_t ctx;
     rc = iov_init(txn, &ctx, amount_entries, amount_npages,
-#if IS_WINDOWS
-                  txn->env->ioring.overlapped_fd ? txn->env->ioring.overlapped_fd :
-#endif
-                                                 txn->env->lazy_fd,
-                  true);
+                  /* the spill batch is buffered write-back material: the lazy
+                     descriptor on POSIX, the overlapped one when present */
+                  osal_io_write_handle(txn->env, true, 0), true);
     if (unlikely(rc != MDBX_SUCCESS))
       goto bailout;
 
