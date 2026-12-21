@@ -486,8 +486,8 @@ false)` опускается в `atomic_thread_fence(memory_order_acquire)`
 (src/atomics-ops.h), то есть `dmb ishld` на AArch64 и `fence r,rw` на
 RISC-V; (б) producer-нога `osal_memory_fence(mo_AcquireRelease, true)` →
 `atomic_thread_fence(memory_order_release)` → на AArch64 `dmb ish` — это
-уже класс полного барьера, не только fallback; (в) прямые вызовы
-`osal_fence_full()` встречаются и на C11-сборках (src/dbi.c, src/rthc.c —
+уже класс полного барьера, не только fallback; (в) прямой вызов
+`osal_fence_full()` встречается и на C11-сборках (src/rthc.c —
 seq_cst → `dmb ish`); (г) на fallback-ногах `atomic_load64` сам вызывает
 `osal_memory_fence` (src/atomics-ops.h), поэтому «нет fence в горячем
 пути» — утверждение C11-ноги. Механизм цены: инструкция класса барьера
