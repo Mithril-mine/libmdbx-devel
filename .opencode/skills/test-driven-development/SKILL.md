@@ -48,7 +48,7 @@ Place it where it belongs:
 | Kind of test | Location | Registration |
 | --- | --- | --- |
 | Unit behavior | `tests/ut/<area>/<name>.c++` | `add_ut(<kebab-case ctest name> SOURCE ...)` in `tests/CMakeLists.txt` |
-| Issue regression | `tests/ut/issues/issue_ghNNNN.c++` | `tests/ut/issues/CMakeLists.txt` |
+| Issue regression | `tests/ut/issues/<unit-slug>-ghNNNN.c++` — the source file carries its unit's ctest name (see `tests/AGENTS.md`, "Naming and structure") | `tests/ut/issues/CMakeLists.txt` |
 | Framework scenario | extend `tests/framework/*` + `stochastic.sh` caseset | via `mdbx_test` options |
 
 Test quality rules (adapted):
@@ -115,7 +115,7 @@ Remove duplication, improve names, extract helpers. Keep tests green. Don't add 
 
 ## Bug fixes specifically
 
-1. Write a failing test reproducing the bug (`tests/ut/issues/issue_ghNNNN.c++`).
+1. Write a failing test reproducing the bug (`tests/ut/issues/<unit-slug>-ghNNNN.c++`, named after the unit's ctest name).
 2. Watch it fail; confirm the failure matches the reported symptom.
 3. Fix minimally; watch it pass.
 4. Add defense: run the related test family + sanitizers + `mdbx_chk`.
