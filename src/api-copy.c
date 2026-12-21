@@ -14,8 +14,13 @@ typedef struct compacting_context {
   volatile unsigned tail;
   uint8_t *write_buf[2];
   size_t write_len[2];
-  /* Error code.  Never cleared if set.  Both threads can set nonzero
-   * to fail the copy.  Not mutex-protected, expects atomic int. */
+  /* Error code.  Never cleared once set.  Either thread can set it nonzero
+   * to fail the copy.  The writer and every decision run under the condpair
+   * mutex; the main thread may also read this volatile field without it (the
+   * return of compacting_toggle_write_buffers()) - the field is a volatile
+   * int, not an atomic, so the unlocked read is a formal race, benign: the
+   * under-mutex re-checks catch the error (an atomic upgrade is a separate
+   * decision). */
   volatile int error;
   mdbx_filehandle_t fd;
 } ctx_t;
