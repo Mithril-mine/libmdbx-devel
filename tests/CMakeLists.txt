@@ -1104,31 +1104,37 @@ else()
             set_property(TEST lock-events APPEND PROPERTY
               ENVIRONMENT "MDBX_PROBES=1")
           endif()
-          # The I/O-budget characterization (the issue 1015 methodology, the
-          # budgets of docs/engineering/io-durability.md and its test recipe):
-          # per durability mode, the sync-class syscall counts of the osal
-          # probe sites and the pgop deltas against the reference workload R.
-          # The strict table pins the DEFAULT Linux build (AVOID_MSYNC=0,
-          # jolt=0, PGOP_STAT=1); non-default Linux builds skip or
-          # unregister per the gates (below and in the unit). Linux-only:
-          # the BSD legs carry jolt=1 and move the WRITEMAP counts; the
-          # Apple leg of the doc's tables is stage 2, its report-only rows
-          # stay in the unit's source for a local Apple build.
-          # Option-gated (the coverage-honesty shape):
-          # MDBX_ENABLE_PGOP_STAT=OFF builds carry half of the strict rows
-          # against a dead counter channel (the lck preset writes wops=1
-          # even there), so the PGOP=OFF cells do not register the unit at
-          # all - its coverage is the PGOP=ON cells, which the nightly
-          # option matrix names; the probe channel additionally needs the
-          # bus built in and activated, read at runtime
-          # (mdbx_tst_probes_active(), like lock-events above), skipping
-          # with a reason otherwise (coverage honesty).
-          if(CMAKE_SYSTEM_NAME MATCHES "Linux" AND MDBX_ENABLE_PGOP_STAT)
-            add_ut(io-budget SOURCE ut/durability/io-budget.c++ LABELS "ut;ut.durability")
-            if(MDBX_PROBES)
-              set_property(TEST io-budget APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
-            endif()
-          endif()
+        endif()
+      endif()
+      # The I/O-budget characterization (the issue 1015 methodology, the
+      # budgets of docs/engineering/io-durability.md and its test recipe):
+      # per durability mode, the sync-class syscall counts of the osal
+      # probe sites and the pgop deltas against the reference workload R.
+      # Platform coverage (stage 2): Linux/Android run the Linux table
+      # (the Android cells are build-only except the
+      # android-r30-x86-64-emu pilot - the compile is proven there, the
+      # pins await a runnable cell); macOS runs the Apple table
+      # (strict; judged by the macos cells of the fast scope); Windows
+      # runs the Windows leg (registered on WIN32; judged by the win
+      # cells; EXCLUSIVE-fastpath deferred to stage 3). The strict
+      # table pins the DEFAULT build of each platform (AVOID_MSYNC=0,
+      # jolt=0, PGOP_STAT=1 on Linux/Android; the Apple defaults; the
+      # win defaults) - non-default builds skip or unregister per the
+      # gates (below and in the unit). Option-gated (the
+      # coverage-honesty shape): MDBX_ENABLE_PGOP_STAT=OFF builds carry
+      # half of the strict rows against a structurally inert counter
+      # channel (lck_setup_locked() (src/lck.c) presets wops from
+      # MDBX_ENABLE_PGOP_STAT), so
+      # the PGOP=OFF cells do not register the unit at all - its coverage
+      # is the PGOP=ON cells, which the nightly option matrix names; the
+      # probe channel
+      # additionally needs the bus built in and activated, read at
+      # runtime (mdbx_tst_probes_active(), like lock-events above),
+      # skipping with a reason otherwise (coverage honesty).
+      if((CMAKE_SYSTEM_NAME MATCHES "Linux|Android" OR APPLE OR WIN32) AND MDBX_ENABLE_PGOP_STAT)
+        add_ut(io-budget SOURCE ut/durability/io-budget.c++ LABELS "ut;ut.durability")
+        if(MDBX_PROBES)
+          set_property(TEST io-budget APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
         endif()
       endif()
       add_gtest_unit(t_api-surface hex-base64-base58 SUITE hex_base64_base58 LABELS "ut;ut.api")
@@ -1161,7 +1167,7 @@ else()
     # disables the unit's cost/perf scenes (strace distorts timing) through
     # the driver.
     find_program(STRACE_EXECUTABLE strace)
-    if(NOT WIN32 AND MDBX_BUILD_CXX AND STRACE_EXECUTABLE AND TARGET t_io-budget)
+    if(CMAKE_SYSTEM_NAME MATCHES "Linux" AND MDBX_BUILD_CXX AND STRACE_EXECUTABLE AND TARGET t_io-budget)
       # the traced unit gets its own working directory: a parallel ctest
       # runs the plain io-budget next to it, and the two copies must not
       # share the database files of one directory (the env_files_guard

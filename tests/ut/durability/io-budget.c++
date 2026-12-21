@@ -60,8 +60,11 @@
 ///   once its pages are synced - the close-time lck ftruncate of
 ///   lck_destroy() (src/lck-posix.c), a size syscall the sync-class budget
 ///   does not count and the doc does not name.
-/// This list is the complete catalogue of the deviations; the doc
-/// correction is a separate owner-held change.
+/// This list catalogues the Linux-table deviations and the Apple fd
+/// defects; the Windows table's deviations (the growing NO_SYNC branch,
+/// the SAFE SIZE-bit shape, the close row) are catalogued in the Windows
+/// table's own comment block. The doc corrections are a separate
+/// owner-held change.
 ///
 /// Channels (the recipe's strictness order):
 /// - the page-operation statistics (mi_pgop_stat deltas of
@@ -69,10 +72,12 @@
 ///   MDBX_ENABLE_PGOP_STAT=0, detected POSITIVELY from the loaded
 ///   library's build options (mdbx_build.options carries "PGOP_STAT=1" or
 ///   "PGOP_STAT=0", exactly as src/global.c emits it; the
-///   meta-alias-skip.h++ precedent): the lck write-count preset of
-///   lck_setup_locked() (src/lck.c) writes wops=1 even on a PGOP=0 build,
-///   so the counter movement alone is not a liveness proof; the unit is
-///   additionally unregistered on PGOP=0 cells (the CMake gate), whose
+///   meta-alias-skip.h++ precedent): since the lck preset follows the
+///   option (lck_setup_locked() (src/lck.c) presets wops from
+///   MDBX_ENABLE_PGOP_STAT), a PGOP=0
+///   build's counters are structurally inert - movement-vs-nothing still
+///   cannot prove liveness, hence the positive token detection; the unit
+///   is additionally unregistered on PGOP=0 cells (the CMake gate), whose
 ///   coverage hole is by design - the PGOP=ON cells of the nightly option
 ///   matrix carry it;
 /// - the probe-bus COLLECT sites of src/osal/posix/{osal-file,osal-mmap}.c
@@ -83,11 +88,11 @@
 ///   tests/ut/probe-ctl.h++, through the runtime mdbx_tst_probe_ctl() of the
 ///   testing API so one binary serves both build shapes;
 /// - the Apple F_FULLFSYNC legs (the __APPLE__ branch of
-///   src/osal/posix/osal-file.c) - report-only rows, NOT registered in CI
-///   at this stage: the Apple platform variance (the F_FULLFSYNC default
-///   per MDBX_APPLE_SPEED_INSTEADOF_DURABILITY, jolt=1, 16 KiB pages) puts
-///   the Apple columns outside this Linux-scoped table; the rows remain
-///   for a local Apple build, and stage 2 brings an Apple row set;
+///   src/osal/posix/osal-file.c) - registered and strict on the Apple
+///   cells (the macos fast-scope cells judge the pins), with a runtime
+///   skip for the speed build (MDBX_APPLE_SPEED_INSTEADOF_DURABILITY
+///   compiles the IODQ branch out) and the fd-DURABLE fullfsync row
+///   report-only below 16 KiB pages (the threshold-outlier page sizes);
 /// - the level-2 device channel (Linux, runtime-detected): the backing
 ///   device's /proc/diskstats flush deltas and the filesystem type, reported
 ///   per scenario; the inequality 1 <= flushes per durable window is
@@ -101,20 +106,30 @@
 ///   observer (tests/ut/tools/io_budget_strace.py) sets it, for strace
 ///   distorts timing.
 ///
-/// Linux-only registration, gated on MDBX_ENABLE_PGOP_STAT (the strict
-/// table is the Linux master truth - the BSD legs carry jolt=1 and move the
-/// WRITEMAP counts; the Apple and Windows legs of the doc stay outside; a
-/// PGOP=0 build leaves the pgop channel dead, so the PGOP=OFF cells do not
+/// Platform coverage (stage 2), gated on MDBX_ENABLE_PGOP_STAT (a PGOP=0
+/// build leaves the pgop channel dead, so the PGOP=OFF cells do not
 /// register the unit, whose coverage is the PGOP=ON cells of the nightly
-/// option matrix); every OS-level channel degrades at runtime to n/a
-/// outside Linux, never fails to compile. On AVOID_MSYNC=1 builds the
-/// writemap leg skips at runtime (the mapped transport is rerouted through
-/// explicit writes; the mapped rows are covered by the default
-/// AVOID_MSYNC=0 cells), the fd leg keeps running. The counts are
-/// page-size independent unconditionally: geometry.now derives from the
-/// runtime page size (mdbx_default_pagesize(), the library's own choice,
-/// times the workload's page budget), and the growing transaction's volume
-/// derives from it too (tests/AGENTS.md, "Cross-platform correctness").
+/// option matrix):
+/// - Linux/Android run the Linux table (the same kernel paths, jolt=0;
+///   the Android CI cells are build-only except the
+///   android-r30-x86-64-emu pilot, which runs smoke scopes - the Android
+///   compile is proven by the build-only cells, the pins await a runnable
+///   cell);
+/// - macOS runs the Apple table (strict; judged by the
+///   macos-latest-release / macos-xcode27-relwithdebinfo cells of the
+///   fast scope);
+/// - Windows runs the Windows leg (registered on WIN32; judged by the
+///   win cells; EXCLUSIVE-fastpath deferred to stage 3);
+/// - other platforms (BSD): the legs skip with the reason.
+/// Every OS-level channel degrades at runtime to n/a off its platform,
+/// never fails to compile. On AVOID_MSYNC=1 builds the writemap leg skips
+/// at runtime (the mapped transport is rerouted through explicit writes;
+/// the mapped rows are covered by the default AVOID_MSYNC=0 cells), the
+/// fd leg keeps running. The counts are page-size independent
+/// unconditionally: geometry.now derives from the runtime page size
+/// (mdbx_default_pagesize(), the library's own choice, times the
+/// workload's page budget), and the growing transaction's volume derives
+/// from it too (tests/AGENTS.md, "Cross-platform correctness").
 
 #include "mdbx.h++"
 #include <gtest/gtest.h>
@@ -166,7 +181,7 @@ constexpr unsigned extra_grow_entries = 64;
 constexpr unsigned small_commit_page_budget = 4;
 constexpr unsigned creation_page_margin = 64;
 
-size_t geometry_now_bytes(unsigned psize) {
+size_t geometry_now_bytes(size_t psize) {
   return size_t(psize) * (small_commits * small_commit_page_budget + creation_page_margin);
 }
 /* The growth step derives from the same page-size arithmetic: three times
@@ -177,7 +192,7 @@ size_t geometry_now_bytes(unsigned psize) {
  * step (src/gc-get.c, the no_gc branch): one allocation overflow = one
  * dxb_resize = one osal_fsetsize, at EVERY page size, because the step's
  * page count is the same derived number everywhere. */
-size_t geometry_grow_bytes(unsigned psize) { return 3 * geometry_now_bytes(psize); }
+size_t geometry_grow_bytes(size_t psize) { return 3 * geometry_now_bytes(psize); }
 constexpr size_t geometry_upper_bytes = size_t(64) << 20;
 
 /* ---------------------------------------------------------------- channels */
@@ -198,6 +213,13 @@ constexpr probe_site site_msync_size_fsync{"osal_msync_size_fsync"};
 constexpr probe_site site_fsetsize{"osal_fsetsize"};
 constexpr probe_site site_pwrite{"osal_pwrite_bytes"};
 constexpr probe_site site_pwritev{"osal_pwritev_bytes"};
+#if defined(_WIN32)
+/* the Windows classifier probe sites (windows/osal-file.c) */
+constexpr probe_site site_win_data_only{"msync_fsync_data_only"};
+constexpr probe_site site_win_no_sync{"msync_fsync_no_sync"};
+constexpr probe_site site_win_data_sync_only{"msync_fsync_data_sync_only"};
+constexpr probe_site site_win_full{"msync_fsync_full"};
+#endif /* _WIN32 */
 
 /* The counted events; the unit's per-phase record and the control table
  * both speak this vocabulary. */
@@ -211,6 +233,13 @@ enum class event_id : uint8_t {
   fsetsize,
   pwrite,
   pwritev,
+  /* the Windows classifier grades of windows/osal-file.c
+   * (`@anchor:windows-msync-fsync-granularity`): rows reference them only
+   * in the Windows table */
+  win_data_only,
+  win_no_sync,
+  win_data_sync_only,
+  win_full,
   pgop_wops,
   pgop_msync,
   pgop_fsync,
@@ -239,6 +268,14 @@ constexpr const char *event_name(event_id id) {
     return "pwrite";
   case event_id::pwritev:
     return "pwritev";
+  case event_id::win_data_only:
+    return "win-DATA_ONLY";
+  case event_id::win_no_sync:
+    return "win-NO_SYNC";
+  case event_id::win_data_sync_only:
+    return "win-DATA_SYNC_ONLY";
+  case event_id::win_full:
+    return "win-full";
   case event_id::pgop_wops:
     return "pgop-wops";
   case event_id::pgop_msync:
@@ -272,6 +309,16 @@ constexpr const probe_site *event_site(event_id id) {
     return &site_pwrite;
   case event_id::pwritev:
     return &site_pwritev;
+#if defined(_WIN32)
+  case event_id::win_data_only:
+    return &site_win_data_only;
+  case event_id::win_no_sync:
+    return &site_win_no_sync;
+  case event_id::win_data_sync_only:
+    return &site_win_data_sync_only;
+  case event_id::win_full:
+    return &site_win_full;
+#endif /* _WIN32 */
   }
 }
 
@@ -351,6 +398,7 @@ struct budget_row {
  * configuration and does not set that option; raising the threshold or
  * opening the same modes through a tree without the POSIX dsync_fd moves
  * the fd-leg DURABLE rows. All counts are page-size independent. */
+#if defined(__linux__)
 constexpr budget_row io_budget_rows[] = {
     /* ---- open: lck init on every open - 1 x msync(MS_SYNC) + the size
      * leg's internal fsync (the lck-init osal_msync of lck_setup_locked()
@@ -600,38 +648,299 @@ constexpr budget_row io_budget_rows[] = {
     {leg_id::writemap, mode_id::safe_nosync, phase_id::forced, event_id::pgop_msync, 2, true},
     {leg_id::writemap, mode_id::utterly_nosync, phase_id::forced, event_id::pgop_msync, 2, true},
 };
+#elif defined(__APPLE__)
+/* ---- The Apple table (macos arm64, 16 KiB pages, the DEFAULT Apple
+ * build: AVOID_MSYNC=0, JOLT=1, MDBX_APPLE_SPEED_INSTEADOF_DURABILITY ==
+ * MDBX_OSX_WANNA_DURABILITY so every IODQ-carrying request takes
+ * fcntl(F_FULLFSYNC) - the Apple branch of osal_fsync()
+ * (src/osal/posix/osal-file.c) - and every SYNC_NONE that reaches
+ * osal_msync() issues msync(MS_ASYNC), because the jolt defeats the
+ * SYNC_NONE early-return (src/osal/posix/osal-mmap.c)). Derived from the
+ * code paths with per-row citations; the macos CI cells
+ * (macos-latest-release, macos-xcode27-relwithdebinfo) judge the pins.
+ * Most rows pin syscall COUNTS, not page volumes: the skip-commit,
+ * jolt, checkpoint and bailout arithmetic holds for any page size. The
+ * fd-DURABLE row keys instead on no commit exceeding
+ * MDBX_opt_writethrough_threshold (2 dirty pages) - page-size dependent
+ * in principle, held by this workload's 64-byte puts (1 page each at
+ * every observed page size). 16 KiB is the darwin-arm64 CI cells'
+ * observed page size, and the runtime-page-size geometry derivation
+ * covers any size. The pgop-wops write-volume rows are report-only
+ * here: the 16 KiB page layout's write counts are not measurable on
+ * this side of CI. */
+constexpr budget_row io_budget_rows[] = {
+    /* ---- open: the same posix path as Linux (the lck-init osal_msync of
+     * lck_setup_locked() (src/lck.c): DATA|SIZE without IODQ -> the
+     * regular switch, no F_FULLFSYNC), 3 osal_fsetsize calls, the
+     * creation's single meta-image pwrite. */
+    {leg_id::file_io, mode_id::durable, phase_id::open, event_id::ms_sync, 1, true},
+    {leg_id::file_io, mode_id::durable, phase_id::open, event_id::msync_size_fsync, 1, true},
+    {leg_id::file_io, mode_id::durable, phase_id::open, event_id::fullfsync, 0, true},
+    {leg_id::file_io, mode_id::durable, phase_id::open, event_id::fsetsize, 3, true},
+    {leg_id::file_io, mode_id::durable, phase_id::open, event_id::pwrite, 1, true},
+    {leg_id::writemap, mode_id::durable, phase_id::open, event_id::ms_sync, 1, true},
+    {leg_id::writemap, mode_id::durable, phase_id::open, event_id::msync_size_fsync, 1, true},
+    {leg_id::writemap, mode_id::durable, phase_id::open, event_id::fullfsync, 0, true},
+    {leg_id::writemap, mode_id::durable, phase_id::open, event_id::fsetsize, 3, true},
+    {leg_id::writemap, mode_id::durable, phase_id::open, event_id::pwrite, 1, true},
+
+    /* ---- small commits (x50), fd leg: DURABLE commits ride the
+     * write-through dsync_fd (step 1 skipped, step 2 via
+     * fd4meta == dsync_fd) - the write-through absorbs ALL of them when no
+     * small commit's dirtylist exceeds the writethrough threshold (2
+     * entries): guaranteed at the darwin-arm64 CI cells' 16 KiB pages (a
+     * leaf holds the whole 50-entry run), page-size dependent below
+     * (at 4 KiB the split-driven batches outgrow it - the Linux 4 KiB run
+     * measured 2 threshold outliers paying step 1's IODQ ->
+     * F_FULLFSYNC). check_budget_table() downgrades this row to
+     * report-only when ms_psize < 16 KiB, pinning 0 only where the
+     * absorption is guaranteed.
+     * NOMETASYNC: no IODQ -> the regular switch, and WITHOUT
+     * _POSIX_SYNCHRONIZED_IO (darwin does not define it - the fdatasync
+     * case of osal_fsync() is compiled out) the DATA grade lands on the
+     * fsync leg: every commit routes lazy_fd and pays (the need_flush tag
+     * protocol of txn_basal_commit() (the fd choice conditions are
+     * platform-neutral code, identical on darwin): commit 1 is free -
+     * need_flush_for_nometasync is false at its start and its data rides
+     * the O_DSYNC dsync_fd; write-through writes are unaccounted, so
+     * step 1 sees snap == 0 and the whole step-1 block is skipped by
+     * `if (snap_unsynced_pages)` (src/dxb.c) - skip_lastmeta_sync is
+     * unreachable on the fd leg. Commits 2..50 ride the lazy chain
+     * (meta_sync_txnid == head.txnid - MDBX_NOMETASYNC_LAZY_FD ->
+     * need_flush true -> lazy_fd), snap = the +1 residue + the commit's
+     * own pages >= 2 -> each pays step 1's DATA grade, which lands on the
+     * fsync leg on darwin (no _POSIX_SYNCHRONIZED_IO - the fdatasync case
+     * of osal_fsync() is compiled out): 49 x fsync. SAFE: 0. UTTERLY: the
+     * gc-wipe-steady checkpoint (meta_wipe_steady(), DATA|IODQ) -> IODQ
+     * -> 1 x F_FULLFSYNC. */
+    {leg_id::file_io, mode_id::durable, phase_id::smalls, event_id::fullfsync, 0, true},
+    {leg_id::file_io, mode_id::nometasync, phase_id::smalls, event_id::fsync, 49, true},
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::smalls, event_id::fsync, 0, true},
+    {leg_id::file_io, mode_id::utterly_nosync, phase_id::smalls, event_id::fullfsync, 1, true},
+
+    /* ---- small commits (x50), WRITEMAP leg: the jolt makes every
+     * SYNC_NONE that reaches osal_msync() cost one msync(MS_ASYNC).
+     * DURABLE: 2 x msync(MS_SYNC) per commit; NOMETASYNC: 49 ms_sync +
+     * 50 ms_async; SAFE/UTTERLY: SAFE carries the forced NOMETASYNC
+     * (combine_durability_flags(), src/cogs.c), so the snap==1 shortcut
+     * of skip_lastmeta_sync (dxb_sync_locked()) applies: commit 1's
+     * single fresh leaf page makes unsynced_pages == 1 at its step 1 ->
+     * the commit skips step 1 and pays only step 2's msync(MS_ASYNC);
+     * commits 2..50 pay step 1 + step 2 -> 2 x ms_async each (98), plus
+     * commit 1's single step-2 msync(MS_ASYNC): 99 x ms_async total;
+     * UTTERLY: the gc-wipe-steady checkpoint -> 1 x msync(MS_SYNC) + the
+     * same 99 x ms_async. */
+    {leg_id::writemap, mode_id::durable, phase_id::smalls, event_id::ms_sync, 100, true},
+    {leg_id::writemap, mode_id::nometasync, phase_id::smalls, event_id::ms_sync, 49, true},
+    {leg_id::writemap, mode_id::nometasync, phase_id::smalls, event_id::ms_async, 50, true},
+    {leg_id::writemap, mode_id::safe_nosync, phase_id::smalls, event_id::ms_async, 99, true},
+    {leg_id::writemap, mode_id::utterly_nosync, phase_id::smalls, event_id::ms_sync, 1, true},
+    {leg_id::writemap, mode_id::utterly_nosync, phase_id::smalls, event_id::ms_async, 99, true},
+
+    /* ---- growing commit: one osal_fsetsize per growing commit, every
+     * mode/leg (the same growth-step derivation as the Linux rows). */
+    {leg_id::file_io, mode_id::durable, phase_id::growing, event_id::fsetsize, 1, true},
+    {leg_id::file_io, mode_id::nometasync, phase_id::growing, event_id::fsetsize, 1, true},
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::growing, event_id::fsetsize, 1, true},
+    {leg_id::file_io, mode_id::utterly_nosync, phase_id::growing, event_id::fsetsize, 1, true},
+    {leg_id::writemap, mode_id::durable, phase_id::growing, event_id::fsetsize, 1, true},
+    {leg_id::writemap, mode_id::nometasync, phase_id::growing, event_id::fsetsize, 1, true},
+    {leg_id::writemap, mode_id::safe_nosync, phase_id::growing, event_id::fsetsize, 1, true},
+    {leg_id::writemap, mode_id::utterly_nosync, phase_id::growing, event_id::fsetsize, 1, true},
+
+    /* growing, fd leg: step 1 carries the SIZE bit. DURABLE: DATA|SIZE|IODQ
+     * -> 1 x F_FULLFSYNC (step 2 via fd4meta == dsync_fd -> skip);
+     * NOMETASYNC and SAFE (the gc-make-steady checkpoint of gc_alloc_ex(),
+     * src/gc-get.c, pays DATA): both DATA grades land on the fsync leg on
+     * darwin (no _POSIX_SYNCHRONIZED_IO - the fdatasync case is compiled
+     * out) -> 1 x fsync each. */
+    {leg_id::file_io, mode_id::durable, phase_id::growing, event_id::fullfsync, 1, true},
+    {leg_id::file_io, mode_id::nometasync, phase_id::growing, event_id::fsync, 1, true},
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::growing, event_id::fsync, 1, true},
+
+    /* growing, WRITEMAP leg: DURABLE step 1 DATA|SIZE|IODQ -> 1 x
+     * msync(MS_SYNC) + the size leg's fsync, step 2 -> 1 x msync(MS_SYNC);
+     * NOMETASYNC step 1 DATA|SIZE -> 1 x msync(MS_SYNC) + the size fsync,
+     * step 2 SYNC_NONE -> 1 x msync(MS_ASYNC); SAFE: the checkpoint's
+     * durable step 1 -> 1 x msync(MS_SYNC), its SYNC_NONE step 2 + the
+     * commit's SYNC_NONE step 1 + step 2 -> 3 x msync(MS_ASYNC); UTTERLY:
+     * the checkpoint was wiped, the commit's SYNC_NONE step 1 + step 2 ->
+     * 2 x msync(MS_ASYNC). No resize kick (the Linux-row citation holds). */
+    {leg_id::writemap, mode_id::durable, phase_id::growing, event_id::ms_sync, 2, true},
+    {leg_id::writemap, mode_id::durable, phase_id::growing, event_id::msync_size_fsync, 1, true},
+    {leg_id::writemap, mode_id::nometasync, phase_id::growing, event_id::ms_sync, 1, true},
+    {leg_id::writemap, mode_id::nometasync, phase_id::growing, event_id::msync_size_fsync, 1, true},
+    {leg_id::writemap, mode_id::nometasync, phase_id::growing, event_id::ms_async, 1, true},
+    {leg_id::writemap, mode_id::safe_nosync, phase_id::growing, event_id::ms_sync, 1, true},
+    {leg_id::writemap, mode_id::safe_nosync, phase_id::growing, event_id::ms_async, 3, true},
+    {leg_id::writemap, mode_id::utterly_nosync, phase_id::growing, event_id::ms_async, 2, true},
+
+    /* ---- forced: DURABLE 0 (bail); NOMETASYNC fd 2 x F_FULLFSYNC
+     * (forced durable shape: step 1 + the step-2 meta sync, both
+     * IODQ-carrying), WRITEMAP 1 x msync(MS_SYNC) (meta_sync()); SAFE:
+     * the forced durable shape with the SIZE bit -> fd 2 x F_FULLFSYNC /
+     * WRITEMAP 2 x msync(MS_SYNC) (+ the SAFE size fsync); UTTERLY: no
+     * SIZE bit -> fd 2 x F_FULLFSYNC / WRITEMAP 2 x msync(MS_SYNC). */
+    {leg_id::file_io, mode_id::durable, phase_id::forced, event_id::fullfsync, 0, true},
+    {leg_id::file_io, mode_id::nometasync, phase_id::forced, event_id::fullfsync, 2, true},
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::forced, event_id::fullfsync, 2, true},
+    {leg_id::file_io, mode_id::utterly_nosync, phase_id::forced, event_id::fullfsync, 2, true},
+    {leg_id::writemap, mode_id::durable, phase_id::forced, event_id::ms_sync, 0, true},
+    {leg_id::writemap, mode_id::nometasync, phase_id::forced, event_id::ms_sync, 1, true},
+    {leg_id::writemap, mode_id::safe_nosync, phase_id::forced, event_id::ms_sync, 2, true},
+    {leg_id::writemap, mode_id::safe_nosync, phase_id::forced, event_id::msync_size_fsync, 1, true},
+    {leg_id::writemap, mode_id::utterly_nosync, phase_id::forced, event_id::ms_sync, 2, true},
+    {leg_id::writemap, mode_id::utterly_nosync, phase_id::forced, event_id::msync_size_fsync, 0, true},
+
+    /* ---- close: master issues no flush. */
+    {leg_id::file_io, mode_id::durable, phase_id::close, event_id::fullfsync, 0, true},
+    {leg_id::file_io, mode_id::nometasync, phase_id::close, event_id::fdatasync, 0, true},
+    {leg_id::writemap, mode_id::durable, phase_id::close, event_id::ms_sync, 0, true},
+    {leg_id::writemap, mode_id::nometasync, phase_id::close, event_id::ms_async, 0, true},
+};
+#elif defined(_WIN32)
+/* ---- The Windows table (master; the default Windows build -
+ * AVOID_MSYNC=1 per src/options.h; the file_io rows are independent of
+ * MDBX_AVOID_MSYNC, the leg carries no WRITEMAP scenario - the
+ * write-through iopath for DURABLE and no iopath for
+ * NOMETASYNC/SAFE/UTTERLY, the iopath gate of env_open() (src/env.c)
+ * excludes SAFE_NOSYNC|NOMETASYNC). Channels: the Windows classifier
+ * grades (the granularity anchor
+ * `@anchor:windows-msync-fsync-granularity`: IODQ -> DATA_SYNC_ONLY,
+ * SIZE-without-IODQ -> NO_SYNC, DATA alone -> DATA_ONLY, the
+ * FlushFileBuffers() fallback -> full) + the pgop counters (the
+ * increments of dxb_sync_locked()/txn_write() are platform-neutral).
+ * The resize (osal_fsetsize()) carries no probe - uncountable here.
+ * The rows assume the granular NtFlushBuffersFileEx API is available
+ * (Vista+; Wine pre-8.0 and Windows 7 fall back to FlushFileBuffers ->
+ * the open rows would judge win_full instead of win_no_sync on such
+ * hosts). EXCLUSIVE-fastpath column: deferred (stage 3). */
+constexpr budget_row io_budget_rows[] = {
+    /* ---- open: the lck init (Windows osal_msync() -> FlushViewOfFile +
+     * osal_fsync(DATA|SIZE without IODQ -> NO_SYNC grade,
+     * lck_setup_locked() (src/lck.c))): 1 x NO_SYNC; the lck write-count
+     * preset of lck_setup_locked() (src/lck.c). The Windows
+     * osal_fsetsize()/osal_pwrite() carry no probe - uncountable. */
+    {leg_id::file_io, mode_id::durable, phase_id::open, event_id::win_no_sync, 1, true},
+    {leg_id::file_io, mode_id::durable, phase_id::open, event_id::pgop_wops, 1, true},
+    {leg_id::file_io, mode_id::nometasync, phase_id::open, event_id::win_no_sync, 1, true},
+    {leg_id::file_io, mode_id::nometasync, phase_id::open, event_id::pgop_wops, 1, true},
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::open, event_id::win_no_sync, 1, true},
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::open, event_id::pgop_wops, 1, true},
+    {leg_id::file_io, mode_id::utterly_nosync, phase_id::open, event_id::win_no_sync, 1, true},
+    {leg_id::file_io, mode_id::utterly_nosync, phase_id::open, event_id::pgop_wops, 1, true},
+
+    /* ---- small commits (x50): DURABLE rides the write-through iopath
+     * (the overlapped_fd choice of txn_basal_commit() (src/txn-basal.c):
+     * no unsynced accounting -> both sync steps skip -> 0 flush calls,
+     * the doc's `@anchor:io-budget-windows` row verbatim); NOMETASYNC
+     * rides lazy_fd (the durable_iopath gate of env_open() (src/env.c)
+     * excludes NOMETASYNC, so no dsync_fd exists in this mode at all) -
+     * commit 1's single fresh leaf page makes unsynced_pages == 1 at its
+     * step 1 -> the snap==1 && NOMETASYNC shortcut of skip_lastmeta_sync
+     * (dxb_sync_locked() (src/dxb.c)) skips step 1, and step 2's
+     * osal_pwrite() carries no probe: 0 probes for commit 1; commits
+     * 2..50 pay step 1's DATA -> 1 x DATA_ONLY each: 49 (RUNTIME-
+     * CONFIRMED on the win-mingw-64 cell); SAFE: step 1
+     * SYNC_NONE -> below the NtFlushBuffersFileEx gate: 0; UTTERLY: the
+     * gc-wipe-steady checkpoint (meta_wipe_steady() via
+     * dxb_fsync(DATA|IODQ) through fd4meta == lazy_fd) -> 1 x
+     * DATA_SYNC_ONLY. */
+    {leg_id::file_io, mode_id::durable, phase_id::smalls, event_id::win_data_only, 0, true},
+    {leg_id::file_io, mode_id::durable, phase_id::smalls, event_id::win_data_sync_only, 0, true},
+    {leg_id::file_io, mode_id::durable, phase_id::smalls, event_id::win_no_sync, 0, true},
+    {leg_id::file_io, mode_id::durable, phase_id::smalls, event_id::win_full, 0, true},
+    {leg_id::file_io, mode_id::nometasync, phase_id::smalls, event_id::win_data_only, 49, true},
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::smalls, event_id::win_data_only, 0, true},
+    {leg_id::file_io, mode_id::utterly_nosync, phase_id::smalls, event_id::win_data_sync_only, 1, true},
+
+    /* ---- growing commit: the resize (osal_fsetsize()) carries no probe
+     * on Windows - uncountable, stated in the header; the growing commit
+     * itself flushes per its mode: DURABLE 0 (write-through);
+     * NOMETASYNC step 1 DATA|SIZE without IODQ -> the SIZE branch ->
+     * 1 x NO_SYNC (deviates from the doc's "still 1 DATA_ONLY" - the
+     * classifier's SIZE branch); SAFE: the gc-make-steady checkpoint
+     * (src/gc-get.c, DATA) -> 1 x DATA_ONLY; UTTERLY: the checkpoint was
+     * wiped -> 0. */
+    {leg_id::file_io, mode_id::durable, phase_id::growing, event_id::win_data_only, 0, true},
+    {leg_id::file_io, mode_id::durable, phase_id::growing, event_id::win_data_sync_only, 0, true},
+    {leg_id::file_io, mode_id::durable, phase_id::growing, event_id::win_no_sync, 0, true},
+    {leg_id::file_io, mode_id::durable, phase_id::growing, event_id::win_full, 0, true},
+    {leg_id::file_io, mode_id::nometasync, phase_id::growing, event_id::win_no_sync, 1, true},
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::growing, event_id::win_data_only, 1, true},
+
+    /* ---- forced: DURABLE 0 (bail). The forced durable shape pays step 1
+     * + the step-2 meta sync (fd4meta == lazy_fd). NOMETASYNC/UTTERLY: no
+     * SIZE bit (NOMETASYNC's committed meta carries the grown geometry;
+     * UTTERLY's steady was wiped) -> step 1 DATA|IODQ -> DATA_SYNC_ONLY,
+     * step 2 -> DATA_SYNC_ONLY: 2 x DSO each. SAFE: the gc-make-steady
+     * checkpoint (gc_alloc_ex(), src/gc-get.c) committed the OLD geometry
+     * (its pending is the pre-growth recent meta), so at forced time
+     * first_unallocated > prefer_steady.now -> step 1 adds SYNC_SIZE
+     * (src/dxb.c) -> the classifier's full-set gate fails ->
+     * FlushFileBuffers + 1 x full, then step 2 -> 1 x DSO. RUNTIME-
+     * CONFIRMED on the win-mingw-64 cell. */
+    {leg_id::file_io, mode_id::durable, phase_id::forced, event_id::win_data_sync_only, 0, true},
+    {leg_id::file_io, mode_id::nometasync, phase_id::forced, event_id::win_data_sync_only, 2, true},
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::forced, event_id::win_full, 1, true},
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::forced, event_id::win_data_sync_only, 1, true},
+    {leg_id::file_io, mode_id::utterly_nosync, phase_id::forced, event_id::win_data_sync_only, 2, true},
+
+    /* ---- close (last process): the IS_WINDOWS close runs
+     * env_sync(force=true) (mdbx_env_close_ex(), src/api-env.c) - and
+     * BAILS OUT for every mode: the workload's forced sync (step 4)
+     * already left head steady, unsynced_pages == 0 and meta_sync_txnid
+     * == head.txnid, so env_sync() takes the bailout at its entry
+     * (the unsynced == 0 + meta_sync_txnid == head.txnid + steady
+     * shortcut) - 0 flush calls per mode. RUNTIME-CONFIRMED on the
+     * win-mingw-64 cell (all close rows observed 0); the doc's
+     * "1 x FlushFileBuffers()" close row is not this master's code. */
+    {leg_id::file_io, mode_id::durable, phase_id::close, event_id::win_data_sync_only, 0, true},
+    {leg_id::file_io, mode_id::durable, phase_id::close, event_id::win_full, 0, true},
+    {leg_id::file_io, mode_id::durable, phase_id::close, event_id::win_no_sync, 0, true},
+    {leg_id::file_io, mode_id::nometasync, phase_id::close, event_id::win_data_sync_only, 0, true},
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::close, event_id::win_data_sync_only, 0, true},
+    {leg_id::file_io, mode_id::utterly_nosync, phase_id::close, event_id::win_data_sync_only, 0, true},
+
+    /* ---- page-operation statistics: pgop-wops counts the explicit-write
+     * step-2 meta writes (+1 per commit; the AVOID_MSYNC step-2 branch of
+     * dxb_sync_locked() (src/dxb.c)) plus every data write of the commit
+     * (the txn_write() accounting) - report-only, exact value not pinned
+     * (the counter rides the write volume); pgop-fsync mirrors the
+     * dxb_fsync() calls with mode > SYNC_NONE. */
+    {leg_id::file_io, mode_id::durable, phase_id::smalls, event_id::pgop_wops, 0, false},
+    {leg_id::file_io, mode_id::nometasync, phase_id::smalls, event_id::pgop_wops, 0, false},
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::smalls, event_id::pgop_wops, 0, false},
+    {leg_id::file_io, mode_id::utterly_nosync, phase_id::smalls, event_id::pgop_wops, 0, false},
+    {leg_id::file_io, mode_id::nometasync, phase_id::forced, event_id::pgop_fsync, 2, true},
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::forced, event_id::pgop_fsync, 2, true},
+    {leg_id::file_io, mode_id::utterly_nosync, phase_id::forced, event_id::pgop_fsync, 2, true},
+    /* the close-time env_sync() bails (see the close rows): no pgop
+     * accounting at close */
+};
+#else
+/* Unsupported platform: no strict rows - the TEST bodies skip with the
+ * reason before any table walk; the sentinel row keeps the array
+ * non-empty (a zero-size array is non-standard and an MSVC
+ * empty-initializer hazard) and report-only if a future caller ever
+ * walks it. */
+constexpr budget_row io_budget_rows[] = {
+    {leg_id::file_io, mode_id::durable, phase_id::open, event_id::pgop_wops, 0, false},
+};
+#endif
+
 constexpr size_t io_budget_rows_count = sizeof(io_budget_rows) / sizeof(io_budget_rows[0]);
 
-/* The Apple F_FULLFSYNC expectations (the __APPLE__ branch of
- * src/osal/posix/osal-file.c, the doc's Apple paragraph of
- * `@anchor:io-budget-posix-fd`): report-only at this stage - the checker
- * prints observed-vs-expected without failing, and on Linux the fullfsync
- * site never fires (the row prints the doc's numbers as "not this
- * platform"). A DURABLE commit pays 2 x F_FULLFSYNC (any IODQ request
- * replaces the switch), the growing one 2, the forced sync 2; NOMETASYNC
- * carries no IODQ and pays the plain switch. */
-struct apple_row {
-  mode_id mode;
-  phase_id phase;
-  uint32_t expected_fullfsync;
-};
-constexpr apple_row apple_rows[] = {
-    {mode_id::durable, phase_id::smalls, small_commits * 2},
-    {mode_id::durable, phase_id::growing, 2},
-    {mode_id::durable, phase_id::forced, 2},
-    {mode_id::nometasync, phase_id::smalls, 0},
-};
+#if defined(_WIN32)
+/* the Windows classifier probes of windows/osal-file.c (the granularity
+ * anchor `@anchor:windows-msync-fsync-granularity`) */
+constexpr char kProbeResetPattern[] = "reset msync_fsync_*";
+constexpr char kProbeQueryPattern[] = "query msync_fsync_*";
+#else
+constexpr char kProbeResetPattern[] = "reset osal_*";
+constexpr char kProbeQueryPattern[] = "query osal_*";
+#endif
 
-/* -------------------------------------------------------- instrumentation */
-
-/* The bus answers "site <name> <kind> <armed> <seen> <hits> <suppressed>
- * <value> <file:line>" per matching record (the parse pattern of
- * tests/ut/issues/oldest-reader-scan-gh0325.c++ / tests/ut/probe-ctl.h++,
- * through the runtime mdbx_tst_probe_ctl() of the testing API). A site
- * without a record (never fired since the process start) legitimately
- * counts zero. A transport error latches probes_ok=false: the caller then
- * reports the whole probe channel as skipped instead of asserting against
- * a broken counter source. */
 size_t probe_hits(const probe_site &site, bool &probes_ok) {
   char reply[512];
   char request[128];
@@ -659,7 +968,7 @@ void probe_reset_all(bool &probes_ok) {
   if (!probes_ok)
     return /* the bus is not built in - the legitimate skip shape */;
   char reply[64];
-  if (mdbx_tst_probe_ctl("reset osal_*", reply, sizeof reply) != 0) {
+  if (mdbx_tst_probe_ctl(kProbeResetPattern, reply, sizeof reply) != 0) {
     if (std::strstr(reply, "not enabled")) {
       /* the probes build without the runtime activation (no MDBX_PROBES=1
        * in the environment): the honest channel-skip shape - latch it,
@@ -776,7 +1085,7 @@ struct diskstats_sample {
   unsigned long long flush_reqs = 0;
   unsigned long long flush_ms = 0;
   unsigned long long write_ios = 0;
-  char reason[64] = {0};
+  char reason[96] = {0};
 };
 
 struct device_sample {
@@ -824,8 +1133,12 @@ diskstats_sample read_diskstats(const char *devname) {
       sample.flush_ms = fields[16];
       sample.write_ios = fields[4] /* writes completed */;
       sample.valid = true;
+    } else if (count == 17 && rest) {
+      /* an 18+-field line: trailing field(s) after the 17 known fields */
+      snprintf(sample.reason, sizeof sample.reason,
+               "extended kernel layout: trailing field(s) after the 17 known fields");
     } else
-      snprintf(sample.reason, sizeof sample.reason, "kernel layout: %d numeric fields", count);
+      snprintf(sample.reason, sizeof sample.reason, "short kernel layout: %d numeric fields (no flush pair)", count);
     break;
   }
   fclose(f);
@@ -954,9 +1267,9 @@ std::string counts_line(const char *tag, const phase_counts &counts, const pgop_
 /* Runs workload R once against a fresh environment, phase by phase, with the
  * probe counters reset at every phase boundary. */
 void run_workload_once(unit_log_file &log, leg_id leg, mode_id mode, unsigned repeat, phase_counts *out_phases,
-                       bool &probes_ok, mdbx_tst::samples &latency_sync, mdbx_tst::samples &latency_write,
-                       mdbx_tst::samples &latency_whole, const bool costs_enabled, unsigned long long &cycles,
-                       unsigned long long &instructions) {
+                       const size_t psize, bool &probes_ok, mdbx_tst::samples &latency_sync,
+                       mdbx_tst::samples &latency_write, mdbx_tst::samples &latency_whole, const bool costs_enabled,
+                       unsigned long long &cycles, unsigned long long &instructions) {
   const std::string dbname = scenario_filename(leg, mode);
 
   auto read_events = [&](phase_counts &into) {
@@ -964,7 +1277,10 @@ void run_workload_once(unit_log_file &log, leg_id leg, mode_id mode, unsigned re
       const event_id id = event_id(e);
       if (event_is_pgop(id))
         continue /* the pgop columns fill from the snapshots */;
-      into[id] = static_cast<unsigned>(probe_hits(*event_site(id), probes_ok));
+      const probe_site *site = event_site(id);
+      if (!site)
+        continue /* another platform's probe - no site here */;
+      into[id] = static_cast<unsigned>(probe_hits(*site, probes_ok));
     }
   };
   auto pgop_delta_of = [&](const pgop_snapshot &started, const pgop_snapshot &ended) {
@@ -1006,12 +1322,6 @@ void run_workload_once(unit_log_file &log, leg_id leg, mode_id mode, unsigned re
   /* --- open phase: creation + lck init (a fresh lck session per scenario
    * and repeat; the pgop baseline starts at the lck write-count preset of
    * lck_setup_locked() (src/lck.c)). */
-  /* the runtime page size, never a constant (tests/AGENTS.md,
-   * "Cross-platform correctness"): the library's own default sizes the
-   * geometry's now and is pinned as the environment's page size, so the
-   * read-back below is a contract check */
-  const unsigned psize = mdbx_default_pagesize();
-  ASSERT_NE(0u, psize);
   mdbx::env_managed::create_parameters create;
   create
       .set_geometry(mdbx::geometry(-1, static_cast<intptr_t>(geometry_now_bytes(psize)), geometry_upper_bytes,
@@ -1071,7 +1381,7 @@ void run_workload_once(unit_log_file &log, leg_id leg, mode_id mode, unsigned re
      * push first_unallocated beyond geometry.now, whatever the page size */
     probe_reset_all(probes_ok);
     const pgop_snapshot grow_started = pgop_read(env.handle());
-    const std::vector<char> big_value(psize - psize / 4, char(0xAA));
+    const std::vector<char> big_value(psize - psize / 4, char(0x55));
     const unsigned grow_entries = unsigned(geometry_now_bytes(psize) / psize) + extra_grow_entries;
     {
       mdbx::txn_managed txn = env.start_write();
@@ -1122,7 +1432,9 @@ void run_workload_once(unit_log_file &log, leg_id leg, mode_id mode, unsigned re
  * per row into the record file and failing the TEST on a strict row's
  * mismatch. */
 void check_budget_table(unit_log_file &log, leg_id leg, mode_id mode, const scenario_result &result,
-                        const bool probes_channel, const bool pgop_channel) {
+                        const bool probes_channel, const bool pgop_channel, const size_t psize) {
+  (void)psize /* the Apple fd-DURABLE fullfsync gate is the only user */;
+
   for (size_t i = 0; i < io_budget_rows_count; ++i) {
     const budget_row &row = io_budget_rows[i];
     if (row.leg != leg || row.mode != mode)
@@ -1133,9 +1445,26 @@ void check_budget_table(unit_log_file &log, leg_id leg, mode_id mode, const scen
                "] SKIP: the " + (row_is_pgop ? "pgop" : "probe") + " channel is not active");
       continue;
     }
+    unsigned expected = row.expected;
+#if defined(__APPLE__)
+    /* the fd-DURABLE write-through absorption is guaranteed only where no
+     * small commit exceeds the writethrough threshold (2 entries): at the
+     * darwin CI cells' 16 KiB pages a leaf holds the whole 50-entry run
+     * (expected 0); at smaller pages the split-driven batches outgrow it
+     * and the outliers pay step 1's IODQ -> F_FULLFSYNC (the Linux 4 KiB
+     * run measured 2) - those page sizes downgrade the row to report-only
+     * (the value there is measured, not pinned) */
+    if (leg == leg_id::file_io && mode == mode_id::durable && row.phase == phase_id::smalls &&
+        row.event == event_id::fullfsync && psize < 16384) {
+      log.line(std::string("  [") + mode_name(mode) + " " + phase_name(row.phase) + " " + event_name(row.event) +
+               "] report-only on this page size (" + std::to_string(psize) +
+               " B): the threshold-outlier count is measured, not pinned");
+      continue;
+    }
+#endif /* __APPLE__ */
     const unsigned actual = result.counts[0][unsigned(row.phase)][row.event];
     log.line(std::string("  [") + mode_name(mode) + " " + phase_name(row.phase) + " " + event_name(row.event) +
-             "] expected=" + std::to_string(row.expected) + " actual=" + std::to_string(actual) +
+             "] expected=" + std::to_string(expected) + " actual=" + std::to_string(actual) +
              (row.strict ? " [strict]" : " [report]"));
     if (row.strict) {
       EXPECT_EQ(row.expected, actual) << leg_name(leg) << "/" << mode_name(mode) << " " << phase_name(row.phase) << " "
@@ -1144,21 +1473,6 @@ void check_budget_table(unit_log_file &log, leg_id leg, mode_id mode, const scen
   }
 }
 
-/* The Apple rows: report-only in this stage. */
-void report_apple_rows(unit_log_file &log, mode_id mode, const scenario_result &result) {
-  for (size_t i = 0; i < sizeof(apple_rows) / sizeof(apple_rows[0]); ++i) {
-    const apple_row &row = apple_rows[i];
-    if (row.mode != mode)
-      continue;
-    const unsigned actual = result.counts[0][unsigned(row.phase)][event_id::fullfsync];
-    log.line(std::string("  [apple-report ") + phase_name(row.phase) +
-             " F_FULLFSYNC] expected=" + std::to_string(row.expected_fullfsync) + " actual=" + std::to_string(actual) +
-             " (report-only; the F_FULLFSYNC legs are the Apple build's)");
-  }
-}
-
-/* The cost table: per-scenario commit-latency statistics and the perf
- * sideband. */
 void report_costs(unit_log_file &log, const scenario_result &result, unsigned long long cycles,
                   unsigned long long instructions) {
   auto line4 = [&](const char *what, const mdbx_tst::samples &s) {
@@ -1200,16 +1514,28 @@ void report_device_channel(unit_log_file &log, leg_id leg, mode_id mode, const d
  * (" PGOP_STAT=1" / " PGOP_STAT=0" - deliberate, no prefix form). An
  * unknown (NULL) options string means "not configured" - the honest
  * default, since mdbx.h documents the build-info strings as possibly
- * NULL. The lck write-count preset of lck_setup_locked() (src/lck.c)
- * writes wops=1 even on a PGOP=0 build, so the counter movement alone is
- * NOT a liveness proof. */
+ * NULL. Since the lck preset follows the option (lck_setup_locked()
+ * (src/lck.c) presets wops from MDBX_ENABLE_PGOP_STAT), a PGOP=0
+ * build's counters are structurally
+ * inert - movement-vs-nothing still cannot prove liveness. */
 bool pgop_stat_configured() { return mdbx_build.options && std::strstr(mdbx_build.options, " PGOP_STAT=1") != nullptr; }
+
+#if defined(__APPLE__)
+/* The non-default Apple build (MDBX_APPLE_SPEED_INSTEADOF_DURABILITY opts
+ * into speed) compiles the IODQ branch of osal_fsync() out - the Apple
+ * strict rows would fail there; detected by the FULL option token as
+ * src/global.c emits it. */
+bool apple_speed_build() {
+  return mdbx_build.options && std::strstr(mdbx_build.options, "APPLE_SPEED_INSTEADOF_DURABILITY=1") != nullptr;
+}
+#endif /* __APPLE__ */
 
 void run_scenario(unit_log_file &log, leg_id leg, mode_id mode, bool probes_active, bool pgop_configured) {
   scenario_result result{};
   result.leg = leg;
   result.mode = mode;
   result.probes_channel_ok = probes_active;
+  const size_t psize = mdbx_default_pagesize() /* pure: the same value run_workload_once derives */;
   /* the pgop channel gate is the build option alone (the positive
    * PGOP_STAT=1 detection): a configured-but-silent channel FAILS the
    * strict rows with actual=0 - that is correct behavior, the rows assert
@@ -1225,7 +1551,7 @@ void run_scenario(unit_log_file &log, leg_id leg, mode_id mode, bool probes_acti
   unsigned long long cycles = 0, instructions = 0;
   for (unsigned repeat = 0; repeat < workload_repeats; ++repeat) {
     unsigned long long repeat_cycles = 0, repeat_instructions = 0;
-    ASSERT_NO_FATAL_FAILURE(run_workload_once(log, leg, mode, repeat + 1, result.counts[repeat],
+    ASSERT_NO_FATAL_FAILURE(run_workload_once(log, leg, mode, repeat + 1, result.counts[repeat], psize,
                                               result.probes_channel_ok, result.latency_sync, result.latency_write,
                                               result.latency_whole, costs_enabled, repeat_cycles, repeat_instructions));
     cycles += repeat_cycles;
@@ -1250,8 +1576,7 @@ void run_scenario(unit_log_file &log, leg_id leg, mode_id mode, bool probes_acti
   }
 
   const bool probes_channel = probes_active && result.probes_channel_ok;
-  check_budget_table(log, leg, mode, result, probes_channel, pgop_configured);
-  report_apple_rows(log, mode, result);
+  check_budget_table(log, leg, mode, result, probes_channel, pgop_configured, psize);
   const device_sample device_after = sample_device_channel(scenario_filename(leg, mode).c_str());
   report_device_channel(log, leg, mode, device_before, device_after);
   if (!probes_channel)
@@ -1325,11 +1650,12 @@ void report_device_channel(unit_log_file &log, leg_id leg, mode_id mode, const d
     EXPECT_GE(s1.flush_reqs - s0.flush_reqs, 1ULL) << "a durable scenario issued no device flush on " << before.dev;
   }
 #else
-  (void)log;
-  (void)leg;
-  (void)mode;
+  /* the n/a path has no device samples to report - the parameters exist
+   * for call-site uniformity with the Linux report */
   (void)before;
   (void)after;
+  log.line(std::string("  [device ") + leg_name(leg) + "/" + mode_name(mode) +
+           "] diskstats n/a (the device channel is Linux-only)");
 #endif /* __linux__ */
 }
 
@@ -1341,6 +1667,14 @@ void report_device_channel(unit_log_file &log, leg_id leg, mode_id mode, const d
  * unique filename, every phase resets the counters it reads, so the suite
  * is order-independent (tests/AGENTS.md, "Determinism, ordering and signal robustness"). */
 TEST(io_budget, writemap_leg) {
+#if defined(__linux__) || defined(__APPLE__)
+#if defined(__APPLE__)
+  if (apple_speed_build())
+    GTEST_SKIP() << "MDBX_APPLE_SPEED_INSTEADOF_DURABILITY opts into "
+                    "speed: the IODQ branch of osal_fsync() is compiled out "
+                    "and the Apple strict rows do not hold (the default "
+                    "durability build is covered by the macos cells)";
+#endif
   const env_files_guard guard({"io-budget-writemap-durable.mdbx", "io-budget-writemap-nometasync.mdbx",
                                "io-budget-writemap-safe-nosync.mdbx", "io-budget-writemap-utterly-nosync.mdbx"});
   if (mdbx_tst_config_avoid_msync() != 0)
@@ -1359,14 +1693,27 @@ TEST(io_budget, writemap_leg) {
   }
   if (probes_active) {
     char reply[16384];
-    if (mdbx_tst_probe_ctl("query osal_*", reply, sizeof reply) == 0)
+    if (mdbx_tst_probe_ctl(kProbeQueryPattern, reply, sizeof reply) == 0)
       log.line(std::string("final probe state:\n") + reply);
   }
   log.close();
   ASSERT_TRUE(log.operator bool()) << "the unit's record was lost at close";
+#else
+  GTEST_SKIP() << "the WRITEMAP budget rows are derived for the "
+                  "Linux/Android and Apple platforms; the Windows leg is "
+                  "io-budget.windows_leg";
+#endif
 }
 
 TEST(io_budget, file_io_leg) {
+#if defined(__linux__) || defined(__APPLE__)
+#if defined(__APPLE__)
+  if (apple_speed_build())
+    GTEST_SKIP() << "MDBX_APPLE_SPEED_INSTEADOF_DURABILITY opts into "
+                    "speed: the IODQ branch of osal_fsync() is compiled out "
+                    "and the Apple strict rows do not hold (the default "
+                    "durability build is covered by the macos cells)";
+#endif
   const env_files_guard guard({"io-budget-file-io-durable.mdbx", "io-budget-file-io-nometasync.mdbx",
                                "io-budget-file-io-safe-nosync.mdbx", "io-budget-file-io-utterly-nosync.mdbx"});
   unit_log_file log;
@@ -1378,4 +1725,43 @@ TEST(io_budget, file_io_leg) {
   }
   log.close();
   ASSERT_TRUE(log.operator bool()) << "the unit's record was lost at close";
+#else
+  GTEST_SKIP() << "the POSIX fd budget rows are derived for the "
+                  "Linux/Android and Apple platforms; the Windows leg is "
+                  "io-budget.windows_leg";
+#endif
 }
+
+/* The Windows leg (registered on WIN32): the strict rows of the Windows
+ * table - the write-through iopath for DURABLE, lazy_fd for the other
+ * modes (the iopath gate of env_open() (src/env.c)), the classifier
+ * grade probes + pgop channels. The strace/diskstats/perf channels are
+ * absent on Windows - the unit's Linux-only sections degrade at compile
+ * time, the honest n/a. The write_volume (pgop-wops) rows are
+ * report-only; the rest assert. EXCLUSIVE-fastpath: stage 3. */
+#if defined(_WIN32)
+TEST(io_budget, windows_leg) {
+  const env_files_guard guard({"io-budget-file-io-durable.mdbx", "io-budget-file-io-nometasync.mdbx",
+                               "io-budget-file-io-safe-nosync.mdbx", "io-budget-file-io-utterly-nosync.mdbx"});
+  unit_log_file log;
+  const bool probes_active = mdbx_tst_probes_active() != 0;
+  const bool pgop_configured = pgop_stat_configured();
+  for (const mode_id mode : {mode_id::durable, mode_id::nometasync, mode_id::safe_nosync, mode_id::utterly_nosync}) {
+    ASSERT_NO_FATAL_FAILURE(run_scenario(log, leg_id::file_io, mode, probes_active, pgop_configured));
+    ASSERT_TRUE(log.operator bool()) << "the unit's record file failed";
+  }
+  if (probes_active) {
+    char reply[16384];
+    if (mdbx_tst_probe_ctl(kProbeQueryPattern, reply, sizeof reply) == 0)
+      log.line(std::string("final probe state:\n") + reply);
+  }
+  log.close();
+  ASSERT_TRUE(log.operator bool()) << "the unit's record was lost at close";
+}
+#else
+TEST(io_budget, windows_leg) {
+  GTEST_SKIP() << "the Windows budget rows are derived for the WIN32 "
+                  "platform (the write-through iopath + the classifier "
+                  "grade probes); this is not a Windows build";
+}
+#endif /* _WIN32 */
