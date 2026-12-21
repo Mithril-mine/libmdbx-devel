@@ -710,10 +710,16 @@ retry:
 bailout:
   if (clone) {
     if (published && clone->ro.slot && (clone->flags & MDBX_TXN_FINISHED)) {
-      /* txn_ro_clone() has published the snapshot (and the parking) in the slot */
-      atomic_store32(&clone->ro.slot->snapshot_pages_used, 0, mo_Relaxed);
-      atomic_store64(&clone->ro.slot->snapshot_pages_retired, 0, mo_Relaxed);
+      /* txn_ro_clone() has published the snapshot (and the parking) in the slot;
+       * marker-first unpublish: the UINT64_MAX marker goes first and the zeros are
+       * release-stores, so a reader that acquires the fresh zeros cannot anchor the
+       * stale-but-valid txnid; on TSO the zeros cannot become visible before the marker for
+       * any consumer shape at all. The same shape as the rollback in txn_ro_clone() and the
+       * lemma `@anchor:reader-slot-double-read-validation-fence`
+       * (docs/engineering/libmdbx-invariants.md) */
       safe64_reset(&clone->ro.slot->txnid, true);
+      atomic_store32(&clone->ro.slot->snapshot_pages_used, 0, mo_AcquireRelease);
+      atomic_store64(&clone->ro.slot->snapshot_pages_retired, 0, mo_AcquireRelease);
       if (clone->flags & MDBX_TXN_PARKED)
         atomic_store64(&clone->ro.slot->tid, clone->owner, mo_AcquireRelease);
       clone->flags &= ~(MDBX_TXN_PARKED | MDBX_TXN_AUTOUNPARK);
