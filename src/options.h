@@ -355,10 +355,12 @@
 
 /** MDBX_CHECK_MEMZEROLEN controls guards for mem(...)-family calls with a
  * possibly-zero length: ASAN/UBSAN/MEMCHECK tools treat such calls as UB,
- * while the actual platforms handle the zero-length case internally. */
+ * while the actual platforms handle the zero-length case internally. The raw-UBSan probe is a
+ * Clang/GCC 14+ builtin — see the MDBX_UNALIGNED_OK ladder comment and
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1053; older GCC requires ENABLE_UBSAN. */
 #ifndef MDBX_CHECK_MEMZEROLEN
 #if defined(ENABLE_MEMCHECK) || defined(ENABLE_UBSAN) || defined(ENABLE_ASAN) || defined(__SANITIZE_ADDRESS__) ||      \
-    defined(__SANITIZE_UNDEFINED__)
+    defined(__SANITIZE_UNDEFINED__) || __has_feature(undefined_behavior_sanitizer)
 #define MDBX_CHECK_MEMZEROLEN 1
 #elif defined(__GLIBC__) || defined(_MSC_VER) || defined(__MINGW__) || defined(__ANDROID_API__) ||                     \
     defined(__APPLE__) || defined(_DARWIN_C_SOURCE) || defined(__FreeBSD__) || defined(__NetBSD__) ||                  \
@@ -737,7 +739,18 @@
 /** Controls allowing of unaligned access; the value is the maximum size
  * in bytes of a word that could be accessed unaligned. */
 #ifndef MDBX_UNALIGNED_OK
-#if defined(__ALIGNED__) || defined(__SANITIZE_UNDEFINED__) || defined(ENABLE_UBSAN)
+/* Sanitizer builds must take the aligned access forms: the deliberate unaligned widening
+ * of the 64-bit meta-page fields (the on-disk format puts them at offsets 4 modulo 8, since
+ * PAGEHDRSZ is 20 and meta_t cannot be 8-aligned without a format change) is tolerated by
+ * the platforms but reported by UBSan. Modern GCC and Clang do not define
+ * __SANITIZE_UNDEFINED__, so raw -fsanitize=undefined builds are detected by the
+ * __has_feature() probe, safe everywhere owing to the preface.h stub. The probe is a
+ * builtin on Clang and GCC 14+ only: older GCC (mingw gcc 13 included) stubs it to 0,
+ * such builds are not covered by the detection and require ENABLE_UBSAN; the
+ * ENABLE_UBSAN define serves the CMake/make forms and any sanitizer flavor the probe
+ * does not see. See https://github.com/Mithril-mine/libmdbx-devel/issues/1053 */
+#if defined(__ALIGNED__) || defined(__SANITIZE_UNDEFINED__) || defined(ENABLE_UBSAN) ||                                \
+    __has_feature(undefined_behavior_sanitizer)
 #define MDBX_UNALIGNED_OK 0 /* no unaligned access allowed */
 #elif defined(__ARM_FEATURE_UNALIGNED)
 #define MDBX_UNALIGNED_OK 4 /* ok unaligned for 32-bit words */
