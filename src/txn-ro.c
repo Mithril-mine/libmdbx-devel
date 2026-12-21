@@ -131,8 +131,14 @@ static int ro_slot_clean(MDBX_txn *txn) {
       } while (unlikely(safe64_read(&slot->txnid) < SAFE64_INVALID_THRESHOLD || safe64_read(&slot->tid) != txn->owner));
     }
     dxb_sanitize_tail(env, nullptr);
-    atomic_store32(&slot->snapshot_pages_used, 0, mo_Relaxed);
+    /* marker-first unpublish, as in the txn_ro_clone()'s rollback: the UINT64_MAX marker goes
+     * first and the zeros are release-stores, so a reader that acquires the fresh zeros cannot
+     * anchor the still-valid txnid; on TSO the zeros cannot become visible before the marker
+     * for any consumer shape at all. The lemma
+     * `@anchor:reader-slot-double-read-validation-fence`
+     * (docs/engineering/libmdbx-invariants.md) states the rule */
     safe64_reset(&slot->txnid, true);
+    atomic_store32(&slot->snapshot_pages_used, 0, mo_AcquireRelease);
     atomic_store32(&env->lck->rdt_refresh_flag, true, mo_Relaxed);
   } else {
     ENSURE_OBJ(env, safe64_read(&slot->txnid) >= /* paranoia is appropriate here */ SAFE64_INVALID_THRESHOLD);
