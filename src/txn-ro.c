@@ -512,7 +512,18 @@ int txn_ro_clone(const MDBX_txn *const origin, MDBX_txn *const clone) {
 
     err = MDBX_SUCCESS;
     if (clone->flags & MDBX_TXN_PARKED) {
-      /* a parked origin may have been ousted meanwhile, then its snapshot may be recycled already */
+      /* a parked origin may have been ousted meanwhile, then its snapshot may be recycled already.
+       * this fence is load-bearing: the reads of origin's geo, canary and the dbi array are plain
+       * non-atomic accesses, no acquire anchor is expressible for them; the slot's
+       * snapshot_pages_used/retired are fields of atomic types accessed here in the .weak form -
+       * for them the anchored shape is expressible (as in mvcc_snapshot_largest()) - and the one
+       * fence covers the whole group: all the data reads must complete before the origin's txnid
+       * re-check below, on weakly-ordered CPUs too. Without the fence the txnid load could be
+       * served before the data reads, so a kicked origin would pass the recheck with its
+       * stale-but-valid txnid while the late data reads already took the recycled content.
+       * Where the reads are C11 atomics, use the acquire anchor for such ordering instead - an
+       * explicit fence is the last resort, see the lemma
+       * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants.md) */
       osal_fence_consumer();
       if (likely(origin->ro.slot) && unlikely(safe64_read(&origin->ro.slot->txnid) != clone->txnid))
         err = MDBX_OUSTED;

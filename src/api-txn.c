@@ -643,8 +643,15 @@ int mdbx_txn_clone(const MDBX_txn *source, MDBX_txn **in_out_clone, void *clone_
     if (unlikely((clone->flags & txn_ro_flat) == 0 || clone == source || clone->env != source->env))
       return LOG_IFERR(MDBX_EINVAL);
   }
-retry:
-  osal_memory_fence(mo_AcquireRelease, true);
+retry:;
+  /* No fence guards this load-side check, and none is possible: the source transaction may be
+   * finished/restarted concurrently by another thread, which writes its plain fields without any
+   * release-side protocol for a fence to pair with - the former release-leg fence ordered
+   * subsequent stores, not these loads, i.e. it was a producer on a consumer's place. The sound
+   * guard is the consumer-fenced revalidation of the origin's slot txnid inside txn_ro_clone();
+   * the final txnid equality check below is a best-effort detector of a competitive restart, of
+   * the same class as this check, for it reads the same plain fields unordered - no fence is
+   * possible for it for the same reason. */
   int rc = check_txn_anythread(
       source,
       MDBX_TXN_FINISHED |
@@ -688,7 +695,8 @@ retry:
     goto bailout;
   published = true;
 
-  osal_memory_fence(mo_AcquireRelease, true);
+  /* as at the retry label: this load-side recheck stands without a fence, and the txnid
+   * equality check below is the guard against a competitive restart */
   rc = check_txn_anythread(source, MDBX_TXN_FINISHED | MDBX_TXN_DIRTY);
   MPROBE_FAULT(txn_clone_recheck, rc);
   if (unlikely(rc != MDBX_SUCCESS))
