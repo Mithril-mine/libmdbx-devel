@@ -179,6 +179,10 @@ typedef union {
   (((fence) == mo_Relaxed)          ? memory_order_relaxed                                                             \
    : ((fence) == mo_AcquireRelease) ? memory_order_acquire                                                             \
                                     : memory_order_seq_cst)
+#define mo_c11_rmw(fence)                                                                                              \
+  (((fence) == mo_Relaxed)          ? memory_order_relaxed                                                             \
+   : ((fence) == mo_AcquireRelease) ? memory_order_acq_rel                                                             \
+                                    : memory_order_seq_cst)
 
 #endif /* MDBX_HAVE_C11ATOMICS */
 

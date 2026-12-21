@@ -345,12 +345,24 @@ MDBX_MAYBE_UNUSED static __always_inline bool atomic_cas_size(mdbx_atomic_size_t
 #endif
 }
 
-MDBX_MAYBE_UNUSED static __always_inline size_t atomic_add_size(mdbx_atomic_size_t *p, size_t v) {
+/* The order argument follows the load/store helpers above, but only the C11
+ * leg honors it: there the relaxed order drops the seq_cst fence of the hot
+ * counting RMWs (the probe-bus counters, §8.4). Outside C11 atomics there is
+ * no relaxed RMW form - the __sync leg and the MSVC/Apple interlocked forms
+ * keep the full barrier as before. */
+MDBX_MAYBE_UNUSED static __always_inline size_t atomic_add_size(mdbx_atomic_size_t *p, size_t v,
+                                                                enum mdbx_memory_order order) {
 #ifdef MDBX_HAVE_C11ATOMICS
-  return atomic_fetch_add(MDBX_c11a_rw(size_t, p), v);
+  return atomic_fetch_add_explicit(MDBX_c11a_rw(size_t, p), v, mo_c11_rmw(order));
 #elif defined(__GNUC__) || defined(__clang__)
+  /* __atomic_fetch_add() exists only where C11 atomics are available, and
+   * __sync_fetch_and_add() has no relaxed form - this leg keeps the full
+   * barrier; the relaxed order is honored on the C11 leg only (the MSVC and
+   * Apple interlocked forms are full fences regardless). */
+  (void)order;
   return __sync_fetch_and_add(&p->weak, v);
 #elif defined(_MSC_VER)
+  (void)order /* no relaxed interlocked form, a full fence regardless */;
 #if MDBX_WORDBITS == 64
   STATIC_ASSERT(sizeof(size_t) == sizeof(uint64_t));
   return (size_t)_InterlockedExchangeAdd64((volatile __int64 *)&p->weak, (__int64)v);
@@ -359,6 +371,7 @@ MDBX_MAYBE_UNUSED static __always_inline size_t atomic_add_size(mdbx_atomic_size
   return (size_t)_InterlockedExchangeAdd((volatile long *)&p->weak, (long)v);
 #endif
 #elif defined(__APPLE__)
+  (void)order /* no relaxed interlocked form, a full fence regardless */;
 #if MDBX_WORDBITS == 64
   STATIC_ASSERT(sizeof(size_t) == sizeof(uint64_t));
   return (size_t)OSAtomicAdd64Barrier((int64_t)v, (volatile int64_t *)&p->weak);
@@ -370,8 +383,6 @@ MDBX_MAYBE_UNUSED static __always_inline size_t atomic_add_size(mdbx_atomic_size
 #error FIXME: Unsupported compiler
 #endif
 }
-
-#define atomic_sub_size(p, v) atomic_add_size(p, 0 - (v))
 
 MDBX_MAYBE_UNUSED static __always_inline uint64_t safe64_txnid_next(uint64_t txnid) {
   txnid += xMDBX_TXNID_STEP;
