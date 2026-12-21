@@ -481,24 +481,17 @@ MDBX_MAYBE_UNUSED static __always_inline uint64_t safe64_read(const mdbx_atomic_
   return v;
 }
 
-#if 0 /* unused for now */
-MDBX_MAYBE_UNUSED static __always_inline bool safe64_is_valid(uint64_t v) {
-#if MDBX_WORDBITS >= 64
-  return v < SAFE64_INVALID_THRESHOLD;
-#else
-  return (v >> 32) != UINT32_MAX;
-#endif /* MDBX_WORDBITS */
-}
-
-MDBX_MAYBE_UNUSED static __always_inline bool
- safe64_is_valid_ptr(const mdbx_atomic_uint64_t *p) {
+/* The valid-pointer form of the threshold check: a single word-width load
+ * (the high half only on the 32-bit legs), unlike a plain split read of the
+ * whole value. Used for the parked/liveness thresholds of the reader slots,
+ * next to the safe64_read() of the same words. */
+MDBX_MAYBE_UNUSED static __always_inline bool safe64_is_valid_ptr(const mdbx_atomic_uint64_t *p) {
 #if MDBX_64BIT_ATOMIC
   return atomic_load64(p, mo_AcquireRelease) < SAFE64_INVALID_THRESHOLD;
 #else
   return atomic_load32(&p->high, mo_AcquireRelease) != UINT32_MAX;
 #endif /* MDBX_64BIT_ATOMIC */
 }
-#endif /* unused for now */
 
 /* non-atomic write with safety for reading a half-updated value */
 MDBX_MAYBE_UNUSED static __always_inline void safe64_update(mdbx_atomic_uint64_t *p, const uint64_t v) {
