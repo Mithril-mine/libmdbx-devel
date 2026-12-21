@@ -437,6 +437,11 @@ cell's.
   children in the 2026-11-24 memcheck sweep). `usleep()` and other sleeping
   waits are wall-clock and are NOT inflated by Valgrind, but every
   stat()/transaction between them is.
+- **Heavy-case units carry manifest bases above the 30s default by
+  measurement** (the memcheck run of 2026-12-20): when the widest single
+  case dominates a unit's runtime, the manifest value is derived from that
+  case's time, the case count and a wide-cell margin — not from a nominal
+  whole-unit run.
 
 ## 7. Cross-platform correctness
 
