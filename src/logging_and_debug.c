@@ -697,8 +697,8 @@ void mdbx_probe_fire(struct mprobe_site *site, intptr_t value) {
   struct mprobe_record *rec = mprobe_resolve(site);
   if (unlikely(!rec))
     return;
-  atomic_add_size(&rec->seen, 1);
-  atomic_add_size(&rec->hits, 1);
+  atomic_add_size(&rec->seen, 1, mo_Relaxed);
+  atomic_add_size(&rec->hits, 1, mo_Relaxed);
   atomic_store_size(&rec->value, (size_t)(intptr_t)value, mo_Relaxed);
   mprobe_emit(rec);
   mprobe_kill_check(rec);
@@ -711,22 +711,36 @@ void mdbx_probe_fault(struct mprobe_site *site, void *var) {
   struct mprobe_record *rec = mprobe_resolve(site);
   if (unlikely(!rec))
     return;
-  atomic_add_size(&rec->seen, 1);
+  atomic_add_size(&rec->seen, 1, mo_Relaxed);
   const uint32_t flags = atomic_load32(&rec->flags, mo_Relaxed);
-  const size_t code = atomic_load_size(&rec->fault_code, mo_Relaxed);
-  if ((flags & MPROBE_FLAG_ARMED) && code != 0) {
+  const bool armed = (flags & MPROBE_FLAG_ARMED) != 0;
+  const bool once = (flags & MPROBE_FLAG_FAULT_ONCE) != 0;
+  /* The FAULT_ONCE consumption is an RMW (a CAS-loop with zero): exactly one
+   * concurrent fire wins the pending code, the losers observe zero and are
+   * counted as plain hits below. A multi-shot rule keeps its code, and a
+   * disarmed site keeps a pending code until armed, so the plain load
+   * remains for both. No control-protocol setter yet - the leg is dead
+   * until a "once" ctl op exists. */
+  size_t code = atomic_load_size(&rec->fault_code, mo_Relaxed);
+  if (armed && once)
+    while (code != 0 && !atomic_cas_size(&rec->fault_code, code, 0))
+      code = atomic_load_size(&rec->fault_code, mo_Relaxed);
+  if (armed && code != 0) {
     /* Inject the error: mutate the target variable as an int. */
     *(int *)var = (int)(intptr_t)code;
-    atomic_add_size(&rec->hits, 1);
-    if (flags & MPROBE_FLAG_FAULT_ONCE) {
-      atomic_store_size(&rec->fault_code, 0, mo_Relaxed);
-      atomic_store32(&rec->flags, flags & ~MPROBE_FLAG_ARMED, mo_Relaxed);
+    atomic_add_size(&rec->hits, 1, mo_Relaxed);
+    if (once) {
+      /* Disarm by CAS of the ARMED bit alone: a stale-snapshot store could
+       * drop an ARMED bit just set by the control protocol. */
+      uint32_t disarm = flags;
+      while ((disarm & MPROBE_FLAG_ARMED) && !atomic_cas32(&rec->flags, disarm, disarm & ~MPROBE_FLAG_ARMED))
+        disarm = atomic_load32(&rec->flags, mo_Relaxed);
     }
     mprobe_emit(rec);
-  } else if (flags & MPROBE_FLAG_ARMED) {
-    atomic_add_size(&rec->hits, 1);
+  } else if (armed) {
+    atomic_add_size(&rec->hits, 1, mo_Relaxed);
   } else {
-    atomic_add_size(&rec->suppressed, 1);
+    atomic_add_size(&rec->suppressed, 1, mo_Relaxed);
   }
   mprobe_kill_check(rec);
 }
@@ -744,9 +758,9 @@ void mdbx_probe_assert_failed(struct mprobe_site *site, const char *expr) {
   struct mprobe_record *rec = mprobe_resolve(site);
   if (unlikely(!rec))
     return;
-  atomic_add_size(&rec->seen, 1);
+  atomic_add_size(&rec->seen, 1, mo_Relaxed);
   if (atomic_load32(&rec->flags, mo_Relaxed) & MPROBE_FLAG_ARMED) {
-    atomic_add_size(&rec->hits, 1);
+    atomic_add_size(&rec->hits, 1, mo_Relaxed);
     const uint32_t mode = atomic_load32(&mprobe_action_mode, mo_Relaxed);
     if (mode != mprobe_action_count) {
       debug_log(MDBX_LOG_ERROR, site->file, site->line, "DEV_ASSERT failed: %s (tag \"%s\")\n", expr, rec->name);
@@ -757,7 +771,7 @@ void mdbx_probe_assert_failed(struct mprobe_site *site, const char *expr) {
     }
     mprobe_emit(rec);
   } else {
-    atomic_add_size(&rec->suppressed, 1);
+    atomic_add_size(&rec->suppressed, 1, mo_Relaxed);
   }
 }
 
@@ -768,7 +782,21 @@ void mdbx_assert_ok(struct mprobe_site *site) {
   struct mprobe_record *rec = mprobe_resolve(site);
   if (unlikely(!rec))
     return;
-  atomic_add_size(&rec->seen, 1);
+  atomic_add_size(&rec->seen, 1, mo_Relaxed);
+}
+
+/* Consumes one forced allocation failure, exactly once even under concurrent
+ * consumers: the load-then-store form could hand the same failure to two
+ * threads and an unconditional decrement could wrap the counter below zero.
+ * Returns true when the caller must fail the allocation. */
+static __always_inline bool mprobe_alloc_fault_consume(void) {
+  for (size_t remaining = atomic_load_size(&mprobe_alloc_fault, mo_Relaxed);;) {
+    if (remaining == 0)
+      return false;
+    if (atomic_cas_size(&mprobe_alloc_fault, remaining, remaining - 1))
+      return true;
+    remaining = atomic_load_size(&mprobe_alloc_fault, mo_Relaxed);
+  }
 }
 
 /* Allocation wrappers used by the osal_* redirect under MDBX_PROBES. */
@@ -777,11 +805,8 @@ void *mprobe_alloc(size_t bytes, const char *site) {
   if (unlikely(!mprobe_is_active()))
     return osal_malloc_raw(bytes);
   mprobe_drain_ipc();
-  const size_t remaining = atomic_load_size(&mprobe_alloc_fault, mo_Relaxed);
-  if (remaining) {
-    atomic_store_size(&mprobe_alloc_fault, remaining - 1, mo_Relaxed);
+  if (mprobe_alloc_fault_consume())
     return nullptr;
-  }
   return osal_malloc_raw(bytes);
 }
 
@@ -790,11 +815,8 @@ void *mprobe_realloc(void *ptr, size_t bytes, const char *site) {
   if (unlikely(!mprobe_is_active()))
     return osal_realloc_raw(ptr, bytes);
   mprobe_drain_ipc();
-  const size_t remaining = atomic_load_size(&mprobe_alloc_fault, mo_Relaxed);
-  if (remaining) {
-    atomic_store_size(&mprobe_alloc_fault, remaining - 1, mo_Relaxed);
+  if (mprobe_alloc_fault_consume())
     return nullptr;
-  }
   return osal_realloc_raw(ptr, bytes);
 }
 
@@ -803,11 +825,8 @@ void *mprobe_calloc(size_t nelem, size_t size, const char *site) {
   if (unlikely(!mprobe_is_active()))
     return osal_calloc_raw(nelem, size);
   mprobe_drain_ipc();
-  const size_t remaining = atomic_load_size(&mprobe_alloc_fault, mo_Relaxed);
-  if (remaining) {
-    atomic_store_size(&mprobe_alloc_fault, remaining - 1, mo_Relaxed);
+  if (mprobe_alloc_fault_consume())
     return nullptr;
-  }
   return osal_calloc_raw(nelem, size);
 }
 
@@ -827,9 +846,12 @@ void *mprobe_calloc(size_t nelem, size_t size, const char *site) {
 static mdbx_atomic_uint32_t mprobe_drain_lock;
 static void mprobe_drain_ipc_locked(void);
 
-/* Serialized: concurrent probe fires must not apply the same lines twice. */
+/* Serialized: concurrent probe fires must not apply the same lines twice.
+ * The gate acquires the state, so seeing the IPC bit also makes the
+ * mprobe_ipc_dir written before the state's release-store (in
+ * mprobe_lazy_init()) visible here. */
 static void mprobe_drain_ipc(void) {
-  if (unlikely(!(atomic_load32(&mprobe_state, mo_Relaxed) & MPROBE_STATE_IPC)))
+  if (unlikely(!(atomic_load32(&mprobe_state, mo_AcquireRelease) & MPROBE_STATE_IPC)))
     return;
   while (unlikely(!atomic_cas32(&mprobe_drain_lock, 0, 1)))
     osal_yield();
