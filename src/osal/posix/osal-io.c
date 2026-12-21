@@ -214,6 +214,10 @@ static int io_msync_range(MDBX_env *env, size_t bytes) {
  * full (the auto-sync upgrade) is the env level's own decision inside the
  * tail invocation (src/env-io.c). */
 static int io_commit_tail(MDBX_env *env, const osal_io_commit_tail_t *req) {
+  /* the merged point's own site: one fire per commit-tail invocation - the
+     one-indirect-call witness of the legs (the internal steps' own sites
+     ride their primitives inside) */
+  MPROBE_COLLECT(osal_io_commit_tail, osal_io_stamp(env));
   int rc;
   if (req->order) {
     /* the order step: the previously written data reaches stable storage

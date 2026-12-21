@@ -55,6 +55,7 @@ MDBX_INTERNAL uint32_t osal_io_stamp(MDBX_env *env) {
    * tests read the per-site last values to prove the requests' order */
   return atomic_add32(&env->io_probe_seq, 1) + 1;
 #else
+  (void)env;
   return 0;
 #endif /* defined(MDBX_PROBES) */
 }

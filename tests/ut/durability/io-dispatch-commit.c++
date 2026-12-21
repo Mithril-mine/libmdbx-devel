@@ -65,6 +65,7 @@ constexpr const char *site_kick = "osal_io_kick";
 constexpr const char *site_msync_range = "osal_io_msync_range";
 constexpr const char *site_flush_whole = "osal_io_flush_whole";
 constexpr const char *site_set_size = "osal_io_set_size";
+constexpr const char *site_commit_tail = "osal_io_commit_tail";
 
 /* the FAULT sites beside the COLLECT ones: the injection points carry the
  * `_err` names in the bus registry */
@@ -329,6 +330,40 @@ TEST(CommitShape, SafeNosyncFd) {
   EXPECT_EQ(MDBX_SUCCESS, mdbx_env_sync_ex(env, true, false));
   EXPECT_EQ(1u, hits_of(site_flush_data) - data_before);
   EXPECT_EQ(1u, hits_of(site_flush_meta) - meta_before);
+}
+
+/* The merged commit-tail point's witness: ONE indirect call per commit -
+ * the three tail actions (the order of the data, the meta write through
+ * the engine's callback, the post-meta durability) served by a single
+ * dispatch entry, its internal steps' own sites firing inside. The fd and
+ * the WRITEMAP legs both pin the one-fire shape beside their internal
+ * legs' counts. */
+TEST(CommitShape, MergedPoint) {
+  require_probes();
+  {
+    const env_files_guard guard({"io-dispatch-merged-fd.db"});
+    mdbx::env_managed env("io-dispatch-merged-fd.db", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          ops(mdbx::env::mode::write_file_io, mdbx::env::durability::robust_synchronous), false);
+    const char *const sites[] = {site_commit_tail, site_write_pages, site_write_meta, nullptr};
+    use_sites(sites);
+    commit_small(env, 0);
+    const stream_t st = run_commit(env, 1);
+    EXPECT_EQ(1u, st.hits[site_index(site_commit_tail)]) << "one merged-point call per commit";
+    EXPECT_EQ(1u, st.hits[site_index(site_write_pages)]);
+    EXPECT_EQ(1u, st.hits[site_index(site_write_meta)]);
+    EXPECT_LT(value_of(site_write_pages), value_of(site_write_meta)) << "the data before the meta";
+  }
+  {
+    const env_files_guard guard({"io-dispatch-merged-wm.db"});
+    mdbx::env_managed env("io-dispatch-merged-wm.db", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          ops(mdbx::env::mode::write_mapped_io, mdbx::env::durability::robust_synchronous), false);
+    const char *const sites[] = {site_commit_tail, site_msync_range, nullptr};
+    use_sites(sites);
+    commit_small(env, 0);
+    const stream_t st = run_commit(env, 1);
+    EXPECT_EQ(1u, st.hits[site_index(site_commit_tail)]) << "one merged-point call per commit";
+    EXPECT_EQ(2u, st.hits[site_index(site_msync_range)]) << "the order and the meta flush inside it";
+  }
 }
 
 /* The WRITEMAP durable leg: the data and the meta flushes ride the mapped
