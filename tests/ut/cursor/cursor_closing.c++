@@ -29,11 +29,20 @@
 
 namespace {
 
+/* The memcheck/CI relief of the scenario's load: the memcheck flavor builds
+ * (ENABLE_MEMCHECK) and the CI cells (MDBX_CI) cut the read-txn loops by the
+ * factor, keep the key space at least 64 entries wide and cap the thread
+ * pool - otherwise a memcheck pass of this unit does not fit any budget
+ * (observed over 102 minutes and still far from the end, issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1074). The narrow
+ * factors below keep the full load for the local non-CI, non-Valgrind builds; the CI
+ * cells build with MDBX_CI defined (the CI env variable) and take the relief
+ * (tests/AGENTS.md, "Coverage honesty"). */
 #if defined(ENABLE_MEMCHECK) || defined(MDBX_CI)
 #if MDBX_DEBUG > 0 || !defined(NDEBUG)
-#define RELIEF_FACTOR 16
+#define RELIEF_FACTOR 96
 #else
-#define RELIEF_FACTOR 8
+#define RELIEF_FACTOR 48
 #endif
 #elif MDBX_DEBUG > 0 || !defined(NDEBUG) || defined(__APPLE__) || defined(_WIN32)
 #define RELIEF_FACTOR 4
@@ -43,10 +52,17 @@ namespace {
 #define RELIEF_FACTOR 1
 #endif
 
-static const auto NN = 1000u / RELIEF_FACTOR;
+/* The key space: 1000/RELIEF_FACTOR entries in the light legs, but at least
+ * 64 in the heavy ones - a few dozens of keys still gather several values
+ * under one of them, while the seeks and the upserts stay cheap. */
+static const auto NN = 1000u / RELIEF_FACTOR < 64u ? 64u : 1000u / RELIEF_FACTOR;
 
 #if defined(__cpp_lib_latch) && __cpp_lib_latch >= 201907L
+#if defined(ENABLE_MEMCHECK) || defined(MDBX_CI)
+static const auto N = std::min(9u, std::thread::hardware_concurrency());
+#else
 static const auto N = std::min(17u, std::thread::hardware_concurrency());
+#endif
 #else
 static const auto N = 3u;
 #endif

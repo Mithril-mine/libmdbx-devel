@@ -82,7 +82,7 @@ set(MDBX_TEST_TIMEOUTS
   "crunched-delete=120"
   "cursor-api=30"
   "cursor-batch=30"
-  "cursor-closing=600"
+  "cursor-closing=30"
   "cursor-contracts=30"
   "cursor-full-txn-error-gh0870=30"
   "cursor-get-key-untouched-gh0940=30"
