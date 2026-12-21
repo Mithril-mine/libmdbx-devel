@@ -356,13 +356,14 @@ fence в горячем цикле не применяется — нужный 
 `@anchor:explicit-fence-last-resort`. Места (все без ограды):
 `mvcc_snapshot_oldest_rw()` (src/mvcc-readers.c) — retired relaxed, txnid
 acquire-якорь, композиция как у largest/this; `mdbx_reader_list()`
-(src/api-extra.c) — `safe64_read()` txnid первым: для направления
+(src/api-extra.c) — txnid acquire-якорь (`safe64_read()`): для направления
 [#382](https://github.com/Mithril-mine/libmdbx/issues/382)/[#1047](https://github.com/Mithril-mine/libmdbx-devel/pull/1047)
-(устаревшие данные + свежий txnid) якорь присутствовал изначально, изменений
-не требует; для producer-направления (#1048) край открыт — acquire-перечитывание
-txnid идёт первым, а relaxed-перечитывания данных после него: acquire-загрузка
-не упорядочивает предшествующие чтения, синхронизации с release-оградой не
-возникает (см. «Границу правила» ниже); скан следующего читателя в
+(устаревшие данные + свежий txnid) якорь присутствовал изначально; для пары
+«старый валидный txnid + свежие данные» перевалидация перечитывает данные
+(acquire), затем txnid (acquire), несовпадение любого с выборочным значением
+перечитывает слот — композиция как у `mvcc_snapshot_oldest_rw()`
+([#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072)); скан
+следующего читателя в
 `mdbx_txn_info()` (src/api-txn.c) — все начальные чтения acquire;
 `mvcc_snapshot_largest()` и `mvcc_largest_this()` (src/mvcc-readers.c) —
 pages relaxed, txnid acquire; `mvcc_kick_laggards()` (src/mvcc-readers.c) —
@@ -422,11 +423,13 @@ stuck-слота в `mvcc_kick_laggards()` (src/mvcc-readers.c) закрыто �
 пин формы — юнит kick-laggards-retired-revalidate-gh1049
 (tests/ut/issues/kick-laggards-retired-revalidate-gh1049.c++), красная нога
 вероятностная: окно требует слабой памяти и на TSO не воспроизводится);
-`mdbx_reader_list()` (src/api-extra.c — acquire-перечитывание txnid первое,
-relaxed-перечитывания данных после него: у свежих данных нет acquire-загрузки
-для синхронизации с release-оградой) —
-[#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072) —
-остаётся открытым по consumer-краю. Сторона
+`mdbx_reader_list()` (src/api-extra.c) закрыт той же формой — перевалидация
+перед колбэком перечитывает данные (acquire), затем txnid (acquire),
+несовпадение любого с выборочным значением перечитывает слот
+([#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072), пин
+ledger-сверки строк — юнит reader-slot-producer-fence-gh1048
+(tests/ut/issues/reader-slot-producer-fence-gh1048.c++), красная нога
+вероятностная: окно требует слабой памяти и на TSO не воспроизводится). Сторона
 освобождения слота закрыта тем же правилом «маркер первым» — решение владельца
 ([#1063](https://github.com/Mithril-mine/libmdbx-devel/issues/1063)): и в `ro_slot_clean()`
 (src/txn-ro.c), и в bailout `mdbx_txn_clone()` (src/api-txn.c) маркер (`safe64_reset()`,
@@ -434,12 +437,13 @@ UINT64_MAX) записывается первым, затем нули данн�
 пара «валидный txnid + обнулённые данные» ненаблюдаема: нули не могут стать видимыми раньше
 маркера, а acquire-чтение нулей синхронизируется с release-записью (C11 5.1.2.4p11), поэтому
 маркер happens-before последующих перевычитываний txnid (5.1.2.4p22) — прежнее валидное
-значение перевычитывание вернуть не может, и в acquire-форме (`mvcc_snapshot_oldest_rw()`,
-src/mvcc-readers.c) равенства валидации пару исключают; у `mdbx_reader_list()`
-(src/api-extra.c, relaxed-перечитывания данных) формального C11-края нет — тот же
-consumer-край [#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072), на TSO
-пару исключает порядок store-видимости (следует program order писателя), поэтому юнит
-держит ногу детерминированно. Раньше обнуление (`mo_Relaxed`) предшествовало маркеру, и
+значение перевычитывание вернуть не может, и в acquire-форме
+(`mvcc_snapshot_oldest_rw()`, src/mvcc-readers.c) равенства валидации пару
+исключают, как и в acquire-форме `mdbx_reader_list()` (src/api-extra.c,
+[#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072)); на TSO
+пару исключает и порядок store-видимости (следует program order писателя),
+поэтому жёсткая нога юнита детерминированна на TSO-целях. Раньше обнуление
+(`mo_Relaxed`) предшествовало маркеру, и
 пара была наблюдаема в архитектурном окне на всех платформах — единицы попаданий за 15-с
 прогон юнита; тот же класс учёт-искажения. В `ro_slot_clean()` зануляется только
 `snapshot_pages_used`, retired остаётся в слоте до следующей публикации слота
@@ -447,9 +451,10 @@ consumer-край [#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1
 reader-slot-producer-fence-gh1048
 (tests/ut/issues/reader-slot-producer-fence-gh1048.c++) держит ногу: строки с
 `bytes_used == 0` — отказ на TSO-целях юнита (классификация kTsoTarget), на
-слабо-упорядоченных — счётчик «release windows» (остаток consumer-края
-[#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072)), прежде такие строки
-толерировались. До исправления
+слабо-упорядоченных — счётчик «release windows» (после закрытия consumer-края
+[#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072) acquire-формой
+`mdbx_reader_list()` пара в этом месте не выражается и счётчик ожидается пустым;
+прежде строки остатка края толерировались). До исправления
 по трассе потребителей (кредитованный txnid всегда текущий-или-старый ⇒
 оценка oldest только занижается ⇒ GC-detent консервативен; retired идёт в
 учёт/profiling; `mvcc_kick_laggards()` завершается по `!stucked`) пути к
