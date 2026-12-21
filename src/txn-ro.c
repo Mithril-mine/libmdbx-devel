@@ -159,15 +159,12 @@ static int ro_seize(MDBX_txn *txn) {
     reader_slot_t *const slot = txn->ro.slot;
     if (likely(slot != nullptr)) {
       safe64_reset(&slot->txnid, true);
-      const pgno_t snap_pages_used = head.ptr_v->geometry.first_unallocated;
-      const uint64_t snap_pages_retired = unaligned_peek_u64_volatile(4, head.ptr_v->pages_retired);
-      /* an explicit fence is required here because the loads above are volatile peeks of the
-       * meta-page, not C11 atomics - an acquire anchor is inexpressible for them; they must
-       * complete before the control txnid re-check below, on weakly-ordered CPUs too. Where the
-       * reads are C11 atomics, use the acquire anchor for such ordering instead - an explicit
-       * fence is the last resort, see the lemma
-       * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants.md) */
-      osal_memory_fence(mo_AcquireRelease, false);
+      /* The meta-page data fields are sampled by acquire-loads (meta.h), so each is an anchor
+       * for the identity re-check below: it cannot be satisfied before both samples complete,
+       * on weakly-ordered CPUs too - the acquire-load form of the former explicit fence, per
+       * the lemma `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants.md) */
+      const pgno_t snap_pages_used = meta_first_unallocated(head.ptr_v);
+      const uint64_t snap_pages_retired = meta_pages_retired(head.ptr_v);
       if (unlikely(meta_txnid(head.ptr_v) != head.txnid)) {
         /* the head meta-page changed (recycled or being rewritten) since the troika was taken,
          * so the values read above may not belong to head.txnid */
