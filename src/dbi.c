@@ -316,6 +316,20 @@ static __cold void dbi_rebind_rollback(MDBX_env *const env, const size_t dbi, co
    * пределами последнего пересоздания, ср. dbi_rebind()). */
   const int tbl_setup_rc = tbl_setup(env, &env->kvs[dbi], &restored);
   eASSERT0(env, tbl_setup_rc == MDBX_SUCCESS);
+  /* Публикация восстановления не-локинговым читателям (dbi_check()/dbi_changed(),
+   * cursor_init()/couple_init(), mdbx_cmp()/mdbx_dcmp()): release-store
+   * инкрементированного счётчика несёт край публикации для всех plain-записей
+   * выше - иначе читатель с импортированным при переключении post_seq
+   * неограниченно наблюдает отменённую конфигурацию как валидную (счётчик
+   * совпадает с его снимком, dbi_changed() не срабатывает, а разделяемые
+   * компараторы/пределы слота уже прежние). Приращение то же, что и во всех
+   * других писателях счётчика (dbi_update(), dbi_rebind(), dbi_close_locked(),
+   * dbi_seq_next()) - монотонное смещение вперёд, никогда не сброс: держатели
+   * хэндлов, импортированных в окне пересоздания, получают консервативный
+   * STALE и пере-валидацию через медленный путь. Синхронизация post_seq
+   * ожидающих узлов в предках семьи (dbi_rebind_tracking_discharge()) читает
+   * счётчик уже после этого инкремента. */
+  atomic_store32(&env->dbi_seqs[dbi], dbi_seq_next(env, dbi), mo_AcquireRelease);
 }
 
 static __cold void dbi_rebind_tracking_discharge(MDBX_env *const env, MDBX_txn *const txn, const bool commit) {
@@ -336,9 +350,11 @@ static __cold void dbi_rebind_tracking_discharge(MDBX_env *const env, MDBX_txn *
       it->restore = it->dbi < env->n_dbi && atomic_load32(&env->dbi_seqs[it->dbi], mo_AcquireRelease) == it->post_seq;
     }
     /* Вердикт слота выносит его свежайший узел - первый в списке (список
-     * склеен от свежайших к старым): счётчик сдвигают закрытие/перевыпуск
-     * слота, но не собственные восстановления, поэтому старшие узлы слота
-     * наследуют вердикт свежайшего. Все проходы - до освобождения узлов. */
+     * склеен от свежайших к старым): вердикты вычислены до каких-либо
+     * восстановлений, а собственные восстановления смещают счётчик вперёд
+     * (dbi_rebind_rollback()), поэтому пост-фактум пересчитать вердикт
+     * старшего узла по его post_seq нельзя - он наследует вердикт свежайшего.
+     * Все проходы - до освобождения узлов. */
     for (dbi_rebind_tracking_t *it = undo; it; it = it->next)
       for (dbi_rebind_tracking_t *newer = undo; newer != it; newer = newer->next)
         if (newer->dbi == it->dbi) {
@@ -362,6 +378,19 @@ static __cold void dbi_rebind_tracking_discharge(MDBX_env *const env, MDBX_txn *
          * перевыпуск слота после этого аборта по-прежнему сместит счётчик за
          * обновлённый post_seq и отвергнет восстановление. */
         const uint32_t seq = atomic_load32(&env->dbi_seqs[undo->dbi], mo_AcquireRelease);
+        /* The family's own handles keep validating. Not because they could not
+         * have imported a rebind's configuration - at the commit of a nested
+         * rebind the parent's handle inherits the recreated configuration (the
+         * parent's dbs[] update of nested_join(), src/txn-nested.c) and may then
+         * abort - but because an aborting transaction dies on its own abort,
+         * and the rollbacks of this loop, composed from the freshest undo node
+         * to the eldest, land the registry on the configuration of the
+         * surviving ancestors, whose handles the sync of the family-shared
+         * txn->dbi_seqs array keeps valid. The publication edge (see
+         * dbi_rebind_rollback()) addresses only the foreign holders that
+         * imported the counter in the rebind window - the owner-approved
+         * effect. */
+        txn->dbi_seqs[undo->dbi] = seq;
         for (MDBX_txn *p = txn->parent; p; p = p->parent)
           for (dbi_rebind_tracking_t *it = (dbi_rebind_tracking_t *)p->dbi_rebind_tracking; it; it = it->next)
             if (it->dbi == undo->dbi)
