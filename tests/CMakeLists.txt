@@ -513,7 +513,7 @@ else()
       WORKING_DIRECTORY ${MDBX_OUTPUT_DIR}
       RESOURCE_LOCK stochastic)
 
-    add_test(NAME stochastic_long COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/stochastic.sh --duration 28800 --loops 42 --db-upto-mb 1024
+    add_test(NAME stochastic_long COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/stochastic.sh --whole-duration 28800 --loops 42 --db-upto-mb 1024
                                     --extra --skip-make --taillog)
     set_tests_properties(stochastic_long PROPERTIES
       LABELS "stochastic-long;smoke-t3"
