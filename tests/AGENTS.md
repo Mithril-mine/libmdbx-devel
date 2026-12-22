@@ -30,13 +30,22 @@
 - `tests/support/engine-log-file.h++` — the `unit_engine_logger` RAII owner of
   the unit's engine-record file (§4, "Per-operation logging goes to a file").
 - `tests/support/env-guard.h++` — the `env_files_guard` RAII helper (see the
-  "Test hygiene & cleanup" section below).
+  "Test hygiene & cleanup" section below). Its cleanup is the bare unlink of
+  `MDBX_ENV_JUST_DELETE` — the substrate of the parallel-copies storm
+  (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1117): a
+  scenario with several concurrently running copies of one test on this
+  guard's shared fixed paths is inadmissible, such copies take the
+  `isolated_db_guard` below instead.
 - `tests/support/isolated-db-guard.h++` — the `isolated_db_guard` RAII helper of a test
-  that owns its database exclusively: a per-process instance path ("<base>.<pid>") claimed
-  by a marker environment held for the guard's lifetime, the orphan sweep of the same
-  base's unclaimed instances on construction, and the own-instance removal on every exit
-  path — the concurrent copies (parallel ctest workers, multi-copy runs) neither collide
-  nor interfere.
+  that owns its database exclusively: a per-process instance path ("<base>.<pid>.<stamp>",
+  unique beyond pid reuse) claimed by a marker environment held for the guard's lifetime,
+  the orphan sweep of the same base's claim-verified instances on construction, and the
+  own-instance removal on every exit path. Every deletion goes through
+  `mdbx_env_delete(MDBX_ENV_ENSURE_UNUSED)`: a live holder the claim verdict missed is
+  refused (`MDBX_BUSY`) and its files are left in place — never unlinked under a live
+  environment (the bare-unlink cleanup was the substrate of the parallel-copies storm,
+  issue https://github.com/Mithril-mine/libmdbx-devel/issues/1117) — so the concurrent
+  copies (parallel ctest workers, multi-copy runs) neither collide nor interfere.
 - `tests/support/tst-getenv.h++` — the shared CRT-deprecation-silencing
   `mdbx_tst_getenv()` lookup: the single copy of the pragma ladder;
   `tests/ut/test-env.h++` includes the leaf instead of carrying its own.
