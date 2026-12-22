@@ -294,8 +294,10 @@ add_gtest_unit(t_issues-env-io meta-alias-exclusive-commit-gh0380 SUITE meta_ali
 # https://github.com/Mithril-mine/libmdbx-devel/issues/882: drives the probe-bus through the testing
 # API and self-skips at runtime when the build has no probes (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`); the environment
 # still activates the registry for the probe-bus builds (the property below). Runs on every cell:
-# the injected fault sites carry the identical tags in both commit transports (the meta alias and
-# the two-write pwrite pair).
+# the shared fault sites carry the identical tags in both commit transports (the meta alias and
+# the two-write pwrite protocol), while the image-phase site of the pwrite transport
+# (meta_commit_draft_fault, the gh1086 leg) is reachable in the option-off cells alone and its
+# leg self-skips under the alias.
 add_gtest_unit(t_issues-env-io meta-undo-fault-injection-gh0882 SUITE meta_undo_fault_injection_gh0882 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree dupset-miss-inner-cursor-gh0917 SUITE dupset_miss_inner_cursor_gh0917 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree cursor-get-key-untouched-gh0940 SUITE cursor_get_key_untouched_gh0940 LABELS "ut;ut.issues")

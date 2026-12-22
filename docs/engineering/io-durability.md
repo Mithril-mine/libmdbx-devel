@@ -842,9 +842,11 @@ Counting conventions:
   iovec through its io-ring abstraction (`iov_write()`, `src/page-iov.c`),
   so the exact number depends on page contiguity, not on the mode;
 - a **meta write** is the `pwrite` pair (or single write) that commits a meta
-  page: 2 `pwrite` in the normal draft-then-commit transport, 1 `pwrite` for
-  the sign-only re-commit of the head meta, 0 with the
-  `MDBX_META_RW_ALIAS`-enabled build (the alias stores go to the mapping)
+  page: 2 `pwrite` in the normal draft-then-commit transport (the draft with
+  the identity erased, the identity), 1 `pwrite` for
+  the sign-only re-commit of the head meta, 1 idempotent parity `pwrite` with the
+  `MDBX_META_RW_ALIAS`-enabled build (the alias stores go to the mapping, the
+  single `pwrite` carries the durability)
   — `src/dxb.c`, `dxb_pwrite_meta_draft_then_commit()` and the sign-only
   branch of `dxb_sync_locked()`;
 - the close-time `ftruncate(lck, 0)` of `src/lck-posix.c` (`lck_destroy()` of
@@ -1058,7 +1060,7 @@ handles.
 |---|---|---|---|---|---|---|
 | small commit: flush calls | 0 | 0 | 2 × `NtFlushBuffersFileEx(DATA_SYNC_ONLY)` | 2 (`DATA_ONLY` barrier + `DATA_SYNC_ONLY`) | 1 × `NtFlushBuffersFileEx` — master `DATA_ONLY`, flushmode `DATA_SYNC_ONLY` | 0 |
 | small commit: writes | `1..dirty_pages` × `WriteFile` via `overlapped_fd` (write-through) | same | `1..dirty_pages` × `WriteFile` via `lazy_fd` (buffered) | same | via `lazy_fd` | via `lazy_fd` |
-| meta writes per commit | 1–2 × `pwrite` via `dsync_fd` (write-through) | same | 2 × `pwrite` via `lazy_fd` | same | via `lazy_fd` | via `lazy_fd` |
+| meta writes per commit | 2 × `pwrite`: draft via `lazy_fd` (buffered), identity via `fd4meta` = `dsync_fd` (write-through); on the exclusive fastpath both via `fd4meta` (the locked meta region admits only its lock owner's handle) | same | 2 × `pwrite` via `lazy_fd` (no `dsync_fd` in this shape, `fd4meta` aliases `lazy_fd`) | same | 2 × `pwrite` via `lazy_fd` | 2 × `pwrite` via `lazy_fd` |
 | growing commit | + 1 resize (remap; `SetFileInformationByHandle(FileEndOfFileInfo)` or `SetFilePointerEx`+`SetEndOfFile`, `src/osal/windows/osal-file.c` `osal_fsetsize`), 0 extra flushes | same | step 1 becomes `FlushFileBuffers()` (the `SIZE\|IODQ` full-set gate, `@anchor:windows-msync-fsync-granularity`) + step 2 `DATA_SYNC_ONLY` | step 1 `NO_SYNC` + step 2 `DATA_SYNC_ONLY` | master: 1 × `NtFlushBuffersFileEx(NO_SYNC)` — step 1's `SYNC_DATA \| SYNC_SIZE` takes the no-sync grade of the switch (the `SIZE` bit selects it, `@anchor:windows-msync-fsync-granularity`; the doc's `DATA_ONLY` here was the granularity misread class — `DATA\|SIZE` grades `no_sync`, not `data_only`); flushmode: still exactly 1 `DATA_SYNC_ONLY` (pinned by the re-pinned `ntflush-granularity-gh0847.c++`: growing → 1, no `data_only`, no full); both + 1 resize | + resize, 0 flushes |
 | forced sync | 0 (nothing unsynced → `env_sync()` bails out) | 0 | 2 × `NtFlushBuffersFileEx(DATA_SYNC_ONLY)` | `DATA_ONLY` (barrier) + `DATA_SYNC_ONLY` | master: 2 × `DATA_SYNC_ONLY`; flushmode: `DATA_ONLY` + `DATA_SYNC_ONLY` | master: 2 × `DATA_SYNC_ONLY`; flushmode: `DATA_ONLY` + `DATA_SYNC_ONLY` (cleared durable shape) |
 | close (last process) | 0 — the close-time `env_sync(force=true)` bails out (nothing unsynced after the workload's forced sync) | 1 × `FlushFileBuffers()` (`flush_full`) | 0 — the close-time `env_sync(force=true)` bails out (nothing unsynced after the workload's forced sync) | 1 × `FlushFileBuffers()` | master: 0 — the close-time `env_sync(force=true)` bails out (nothing unsynced after the workload's forced sync); flushmode: 1 × `FlushFileBuffers()` (`flush_full`) | master: 0 — the close-time `env_sync(force=true)` bails out (nothing unsynced after the workload's forced sync); flushmode: 1 × `FlushFileBuffers()` (`flush_full`) |

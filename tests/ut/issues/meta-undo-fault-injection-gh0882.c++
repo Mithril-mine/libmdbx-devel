@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/meta-alias-skip.h++"
 #include "../../support/timeout-skip.h++"
 
 #include <cstdio>
@@ -31,39 +32,52 @@
 // option: with the alias (the option on) the commit writes through it (dxb_alias_meta_commit()) -
 // the identity is erased, the complete image follows, the release-store of txnid_b commits it -
 // and one idempotent pwrite of the same image through fd4meta carries the durability; without it
-// (the option off, the default) the master's draft-then-commit pwrite pair of
-// dxb_pwrite_meta_draft_then_commit() writes the same shape by two ordered copies. On a failure of
+// (the option off, the non-default builds) the master's two-write pwrite protocol of
+// dxb_pwrite_meta_draft_then_commit() writes the same shape by two ordered copies (the draft with
+// the identity erased, the identity). On a failure of
 // the write itself or of the dxb_fsync() at the meta-sync tail the code restores the previous
 // meta - the undo paths of dxb_sync_locked() (the dxb_alias_undo_head/-tail() shapes through the
 // alias, the dxb_pwrite_meta_undo_head/-tail() ones otherwise) - and the restore differs by
 // the target:
 //  - the tail target (a regular commit, the troika's oldest meta): the pending identity may have
-//    already landed when the failure is detected, so the undo (dxb_alias_meta_undo() through the
-//    alias, dxb_pwrite_meta_undo() otherwise) erases the identity
-//    first (a separate txnid_b zeroing) and then restores the saved old image by the same
-//    two-step shape (the old bootid restored from the saved image, not stamped anew);
+//    already landed when the failure is detected, so the undo restores the saved old image - one
+//    write of the whole saved meta in the pwrite transport (either the failure left the draft
+//    alone, or the pending identity was already visible and the write exposes nothing worse), the
+//    release-store zeroing plus the stores through the alias in the alias transport (the old
+//    bootid restored from the saved image, not stamped anew);
 //  - the head target (the weak-to-steady re-commit of the same txnid, `legal4overwrite`): the image
 //    differs by the 8-byte sign alone, and both on the commit path and on the undo path a single
 //    sign write suffices - erasing the head's identity would transiently invalidate the newest,
 //    selectable meta and make a reader miss the data its own thread has just committed (the
 //    read-own-commit hazard).
 //
-// The failures are injected at the three MPROBE_FAULT sites of dxb_sync_locked()'s non-WRITEMAP
-// branch (meta_commit_write_fault, meta_commit_sign_fault, meta_sync_fsync_fault - the identical
-// tags of both transports). A site mutates
-// the returned code after the real writes/flush, so every undo starts with the pending identity
-// already on disk - the case its pre-zeroing handles. The unit runs on every cell: the option-on
-// ones exercise the alias transport, the default option-off ones the pwrite pair.
+// The failures are injected at the MPROBE_FAULT sites: the three sites of dxb_sync_locked()'s
+// non-WRITEMAP branch (meta_commit_write_fault, meta_commit_sign_fault, meta_sync_fsync_fault -
+// the identical tags of both transports) and the image-phase site of the pwrite transport alone
+// (meta_commit_draft_fault, inside dxb_pwrite_meta_draft_then_commit(), the gh1086 leg below). A
+// site mutates
+// the returned code after the real writes/flush, so every undo starts with the page the failure
+// left - the pending identity already on disk, or the draft's zeroed pair - and rewrites the saved
+// meta whole in one write; the image-phase site starts one phase earlier - the draft landed, the
+// identity write skipped, the pair already invalid (the shape the two-write protocol guarantees).
+// The unit runs on every cell:
+// the option-on
+// ones (the default) exercise the alias transport, the option-off ones the pwrite protocol; the
+// image-phase leg self-skips under the alias (its site is unreachable there).
 //
 // Each scenario arms its site through mdbx_probe_ctl() and asserts the injected MDBX_EIO. The site's
-// hits are asserted as a delta over the count read before the arming - the proof the injection
-// really fired, a green run without it would be lying. The delta is the only honest form here: the
-// fsync site is shared by two scenarios, so under --gtest_shuffle/--gtest_repeat the later one would
-// inherit the earlier hits.
+// hits are asserted as the exact delta over the count read just before the arming - the proof the
+// injection really fired, a green run without it would be lying, and the exactness pins that each
+// site fires exactly once in its scenario - the undo's single whole-meta write passes no fault
+// site. The baseline-before-arming is the only honest form here: the sites'
+// counters persist across the scenarios of one process, so under --gtest_shuffle/--gtest_repeat the
+// later ones must not inherit the earlier hits.
 //
-// Then the scenario reopens the database and checks it: the metas stay valid and selectable (no
-// zeroed-identity state observable by a reader), the last COMMITTED data is visible, a faulted
-// commit is lost on the tail target, a committed one stays visible on the head target.
+// Then the scenario reopens the database and checks it: the open always selects a valid meta and
+// the last COMMITTED data is visible - the undo's restore on the write/fsync legs, the recovery
+// from the other two metas on the image-phase leg (there the failed undo leaves the target
+// zeroed-identity on the disk, a state no reader can select), a faulted commit is lost on the
+// tail target, a committed one stays visible on the head target.
 //
 // The head-target undo that erases the identity is a regression that already shipped once: the
 // intermediate head 64195796 of the fix wrote the draft for the head target as well, and the
@@ -79,8 +93,11 @@
 namespace {
 
 constexpr const char *kDbPath = "issue0882.mdbx";
-/* The fault sites of dxb_sync_locked()'s non-WRITEMAP meta commit, in the commit's order. */
+/* The fault sites of the non-WRITEMAP meta commit, in the commit's order: the three shared ones
+ * of dxb_sync_locked() and the image-phase one of the pwrite transport (inside
+ * dxb_pwrite_meta_draft_then_commit(), between the draft and the identity write). */
 constexpr const char *kTagWriteFault = "meta_commit_write_fault";
+constexpr const char *kTagDraftFault = "meta_commit_draft_fault";
 constexpr const char *kTagSignFault = "meta_commit_sign_fault";
 constexpr const char *kTagFsyncFault = "meta_sync_fsync_fault";
 constexpr const char *kSeedKey = "seed";
@@ -184,8 +201,10 @@ int read_key(MDBX_env *env, const char *key, const char *expect) {
 }
 
 /* The tail-target scenarios: a seed commit (n-1), then a faulted one (n), then the reopen must show
- * exactly the last COMMITTED state - the metas stay valid and selectable, the faulted commit is
- * lost, the seed key reads. */
+ * exactly the last COMMITTED state - the faulted commit is lost, the seed key reads. The undo of
+ * every leg restores the target (the troika carries no invalid meta after the reopen), and the
+ * armed site fires exactly once - the commit only, for the undo's single whole-meta write passes
+ * no fault site. */
 void tail_target_scenario(const char *tag, bool weak) {
   mdbx::env_managed env = open_env(kDbPath, weak);
   ASSERT_EQ(MDBX_SUCCESS, commit_key(env.handle(), kSeedKey, kSeedValue));
@@ -198,9 +217,9 @@ void tail_target_scenario(const char *tag, bool weak) {
      * before the seed made the seed itself the force-steady one and left the faulted commit weak -
      * so the threshold is set here, after the seed, whose tail always leaves an unsynced page
      * behind. The faulted commit then deterministically starts with an unsynced page, goes
-     * force-steady and runs the tail fsync - with the tail target, whose undo erases the pending
-     * identity and restores the old meta (the dxb_alias_undo_tail()/dxb_pwrite_meta_undo_tail()
-     * shape of the build's transport). The threshold is one page in bytes,
+     * force-steady and runs the tail fsync - with the tail target, whose undo restores the old
+     * meta (the dxb_alias_undo_tail()/dxb_pwrite_meta_undo_tail() shape of the build's transport).
+     * The threshold is one page in bytes,
      * from the actual page size, since the option is stored as a page count. */
     ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env.handle(), MDBX_opt_sync_bytes, env.get_pagesize()))
         << "the one-page autosync threshold must be set";
@@ -212,11 +231,16 @@ void tail_target_scenario(const char *tag, bool weak) {
    * inherit the earlier one's hits */
   const size_t hits_before = probe_hits(tag);
   ASSERT_NO_FATAL_FAILURE(arm_fault(tag));
-  /* the site mutates the returned code after the real writes/flush, so the undo starts with the
-   * pending identity already landed - the case the pre-zeroing of txnid_b handles */
+  /* the site mutates the returned code after the real writes/flush: the write-fault site leaves
+   * the pending identity already landed, the image-phase site leaves the draft with the zeroed
+   * pair - either way the single whole-struct write of the undo handles the page, its mixtures
+   * bounded by the already-visible pending state or losing the selection to the head */
   ASSERT_EQ(MDBX_EIO, commit_key(env.handle(), kExtraKey, kExtraValue))
       << "the injected EIO must be reported by the commit";
-  ASSERT_GE(probe_hits(tag), hits_before + 1) << "the fault site must actually fire in this scenario";
+  /* the exact armed delta over the pre-arming baseline: it pins the injection itself - and that
+   * the undo's single write carries no fault site: a second hit would mean the undo re-enters
+   * the commit protocol, which it must not */
+  ASSERT_EQ(probe_hits(tag), hits_before + 1) << "the armed site must fire exactly once in this scenario";
   disarm_fault(tag);
   /* the disarm above must happen before the reopen: an open of a weak checkpoint re-commits it
    * steady through the same meta tail, and an armed site would fail that open */
@@ -224,8 +248,15 @@ void tail_target_scenario(const char *tag, bool weak) {
   /* the failed commit leaves the environment fatal: close and reopen */
   EXPECT_NO_THROW(env.close());
   env = open_env(kDbPath, weak);
-  /* the metas are valid (no zeroed-identity state): the open selects the restored head and a fresh
-   * read transaction sees the last committed state */
+  /* the undo restored the target, so the troika carries no invalid meta: a fresh database's metas
+   * carry MIN_TXNID + n, so a zeroed txnid here would be an unrestored failure's residue - and a
+   * fresh read transaction sees the last committed state */
+  MDBX_envinfo info;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof(info)));
+  unsigned invalid_metas = 0;
+  for (unsigned n = 0; n < 3; ++n)
+    invalid_metas += (info.mi_meta_txnid[n] == 0);
+  ASSERT_EQ(0u, invalid_metas) << "the undo's single write must restore the target whole";
   ASSERT_EQ(MDBX_SUCCESS, read_key(env.handle(), kSeedKey, kSeedValue)) << "the last committed (n-1) key";
   ASSERT_EQ(MDBX_NOTFOUND, read_key(env.handle(), kExtraKey, "")) << "the faulted commit must be lost";
 }
@@ -247,9 +278,38 @@ TEST(meta_undo_fault_injection_gh0882, tail_target_write_fault_restores_last_com
   }
   const env_files_guard guard({kDbPath});
   /* the durable mode: fd4meta is the dsync descriptor, and the fault site sits right after the
-   * commit write of either transport (the alias stores or the pwrite pair, by the build's
+   * commit write of either transport (the alias stores or the pwrite protocol, by the build's
    * option) */
   ASSERT_NO_FATAL_FAILURE(tail_target_scenario(kTagWriteFault, /* weak */ false));
+}
+
+TEST(meta_undo_fault_injection_gh0882, tail_target_draft_fault_restores_last_committed) {
+  MDBX_TST_TIMEOUT_SKIP();
+  if (!probe_bus_ready()) {
+    GTEST_SKIP() << "the probe-bus is unavailable (not compiled in or not activated): these cases cannot work";
+    return;
+  }
+  if (MDBX_TST_META_ALIAS_OPTION_PRESENT()) {
+    /* The image-phase site lives in dxb_pwrite_meta_draft_then_commit(): with the alias transport
+     * (the option on, the default cells) the metas go by the alias stores and the site is
+     * unreachable - the leg pins the two-write pwrite protocol and runs on the option-off cells
+     * (tests/AGENTS.md, "Coverage honesty": the alias transport has no per-phase write fault
+     * sites, its phases are the in-place L6 stores). The residual uncovered state is an option-on
+     * build whose alias has degraded or fallen back: the dispatcher takes the pwrite protocol at
+     * runtime and the site is reachable, yet the leg still skips - this gate is the build option,
+     * not the runtime transport; the protocol itself is pinned by the option-off cells. */
+    GTEST_SKIP() << "the alias transport commits the metas in this build: the image-phase fault "
+                    "site of the pwrite protocol is unreachable here";
+    return;
+  }
+  const env_files_guard guard({kDbPath});
+  /* the image-phase fault of the gh1086 two-write protocol: the site fires on the commit's draft
+   * write (the identity write skipped, the commit fails with the landed image under the zeroed
+   * pair - the shape the two-write protocol guarantees), and the undo's single whole-meta write
+   * restores the saved meta - it passes no fault site, so the armed delta is 1. The faulted
+   * commit's pair never becomes selectable: the reopen must show exactly the last committed
+   * state, the metas whole (the target restored) and the faulted key lost. */
+  ASSERT_NO_FATAL_FAILURE(tail_target_scenario(kTagDraftFault, /* weak */ false));
 }
 
 TEST(meta_undo_fault_injection_gh0882, tail_target_fsync_fault_restores_last_committed) {

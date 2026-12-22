@@ -45,8 +45,8 @@ typedef struct dxb_alias_remap {
  *
  * The meta-alias detach/reattach around the un-map/remap (the helpers below) adds one recoverable
  * degradation: a failed reattach retires the alias - the caller logs an ERROR and the environment
- * falls back to the two-write pwrite() transport, which the dispatcher takes on its own (the
- * detach has zeroed the scrambled reference). */
+ * falls back to the master's two-write pwrite() transport, which the dispatcher takes on its own
+ * (the detach has zeroed the scrambled reference). */
 static int windows_remap_lock_exclusive(MDBX_env *env, const unsigned mresize_flags) {
   for (int attempt = 0; attempt < 5; ++attempt) {
     if (imports.srwl_TryAcquireExclusive(&env->remap_lock))
@@ -70,7 +70,8 @@ static int windows_remap_lock_exclusive(MDBX_env *env, const unsigned mresize_fl
  * suspension mechanism (osal_suspend_threads_before_remap()), so a writer may stand between two
  * protocol stores with the decoded alias address in a register - the reattach maps the view again
  * AT THE SAME ADDRESS and such a register value stays valid. A failed reattach is not fatal: the
- * caller logs an ERROR and the environment falls back to the two-write pwrite() transport, whose
+ * caller logs an ERROR and the environment falls back to the master's two-write pwrite()
+ * transport, whose
  * dispatcher the absence of the alias selects on its own (the detach zeroed the scrambled
  * reference); the re-held range stays reserved for the process lifetime, so any stray decoded
  * reference keeps faulting instead of waking into foreign memory. See
@@ -550,7 +551,8 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
     const int alias_rc = meta_rw_alias_relocate_after_move(env);
     if (unlikely(alias_rc != MDBX_SUCCESS)) {
       /* the fallback policy: the failed re-place has already zeroed the scrambled reference, so
-       * the dispatcher takes the two-write pwrite pair from now on; the resize's own outcome is
+       * the dispatcher takes the master's two-write pwrite protocol from now on; the resize's
+       * own outcome is
        * kept - an alias loss only degrades the transport, never the outcome of this resize */
       ERROR("the meta rw alias relocation failed, errcode %d - falling back to the pwrite meta commit", alias_rc);
     }
@@ -577,7 +579,8 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
 bailout:
   /* the reattach runs on every exit past the detach, the error exits included; a failure is not
    * fatal - the fallback policy: the detach has already zeroed the scrambled reference, so the
-   * dispatcher takes the two-write pwrite pair, and both this commit and the whole environment
+   * dispatcher takes the master's two-write pwrite protocol, and both this commit and the whole
+   * environment
    * continue with it until the close. The re-held reservation stays for the process lifetime (a
    * writer frozen between the protocol stores never wakes into foreign memory) and no further
    * detach ever happens (no alias, no remap need). The remap's own rc is kept as is: an alias

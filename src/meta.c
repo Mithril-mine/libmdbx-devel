@@ -210,6 +210,7 @@ static int meta_unsteady(MDBX_env *env, const txnid_t inclusive_upto, const pgno
   size_t bytes = sizeof(meta->sign), offset = ptr_dist(&meta->sign, env->dxb_mmap.base);
   if (env->flags & MDBX_WRITEMAP) {
     unaligned_poke_u64(4, meta->sign, wipe);
+    /* The idempotent sign wipe: the fence insures the kernel-side writer, reader-invisible. */
     osal_fence_producer();
     if (!MDBX_AVOID_MSYNC)
       return MDBX_RESULT_TRUE;
@@ -397,6 +398,8 @@ __cold int __must_check_result meta_override(MDBX_env *env, size_t target, txnid
      * lock of a DB file. So meta-page could be updated directly without
      * clearing consistency flag by mdbx_meta_update_begin() */
     memcpy(pgno2page(env, target), page, env->ps);
+    /* The parity page copy: the fence insures the kernel-side writer (the writeback carries the
+     * copy), reader-invisible. */
     osal_fence_producer();
     rc = dxb_msync(env, target + 1, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
   } else {
@@ -417,9 +420,10 @@ __cold int __must_check_result meta_override(MDBX_env *env, size_t target, txnid
      *    of this function - the exposure the master accepts stands documented here; the alias is
      *    per-process and the option is per-build, so a no-alias build observes exactly the
      *    master's state space.
-     * The commit path's two-phase transports (dxb_alias_meta_commit(),
-     * dxb_pwrite_meta_draft_then_commit()) exist for the ordinary readers running concurrently
-     * with commits - a precondition meta_override() never has; the canonical begin/end shape
+     * The commit path's phased transports (the alias stores of dxb_alias_meta_commit(), the
+     * draft and identity writes of dxb_pwrite_meta_draft_then_commit()) exist for the ordinary
+     * readers running concurrently with commits - a precondition meta_override() never has; the
+     * canonical begin/end shape
      * presumes a pending meta_t with a new selectable identity, which the rollback leg does not
      * even have (it writes the erased meta, txnid below MIN_TXNID). */
     if (MDBX_ENABLE_PGOP_STAT)

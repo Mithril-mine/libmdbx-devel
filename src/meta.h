@@ -103,9 +103,21 @@ MDBX_NOTHROW_PURE_FUNCTION static inline txnid_t constmeta_txnid(const meta_t *m
  * visibility needs no fallback either - a reader samples the pair through meta_snap()'s double-read
  * with mo_AcquireRelease (src/meta.c), which pairs with exactly these release-stores of txnid_a and
  * txnid_b: an intermediate state (a zeroed half-pair) samples as invalid and is never selected, the
- * same contract the WRITEMAP leg has relied on. Hence no additional fence is required here: the
- * alias leg runs literally the same stores as the WRITEMAP leg, and the only fence of the protocol
- * is the producer fence the caller takes before the durability write. */
+ * same contract the WRITEMAP leg has relied on.
+ *
+ * The fences of the protocol (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1086): a
+ * release-store orders only the stores preceding it, so the erase's release-stores leave the image
+ * stores that follow unordered - a reader holding a stale troika could pair the previous identity
+ * with the fresh image (a mixed snapshot). Therefore both in-place legs (the WRITEMAP stores and
+ * the alias stores) take a producer fence between the erase and the image stores, and another one
+ * before the durability write; the pwrite transport of the option-off builds is a separate shape
+ * whose two writes need none - the lemma `@anchor:meta-two-pwrite-update`
+ * (docs/engineering/libmdbx-invariants.md). The readers acquire-anchor the identity through
+ * meta_snap()/meta_txnid() (src/meta.c). The erase-to-image fence is the carve-out of
+ * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants.md): the image is
+ * plain-structured fields, the order is not expressible by atomic accesses - the migration of
+ * these plain image fields is not covered by the open #1050 (the volatile-validation family),
+ * a separate decision. */
 /* Erases the identity (both halves of the pair, the same ENABLE_UBSAN-aware form as the other
  * L6 stores): the undo's starting point, where the current identity may be NEWER than the
  * restored one and the begin-shape's ordering asserts would not hold. */
@@ -198,8 +210,8 @@ MDBX_MAYBE_UNUSED static inline uint64_t meta_pages_retired(const volatile meta_
 /* The read-write alias of the meta-pages region (the lemma meta-rw-alias of
  * docs/engineering/libmdbx-invariants.md): created under the MDBX_META_RW_ALIAS build option
  * for a writable non-WRITEMAP environment, it carries the commit's direct stores, while the
- * readers keep consuming the main mapping. Without the option (the default) no alias exists
- * and the commit runs the two-write pwrite() protocol of the master. */
+ * readers keep consuming the main mapping. Without the option (the non-default builds) no alias
+ * exists and the commit runs the master's two-write pwrite() protocol. */
 
 /* The presence predicate: the non-zero scrambled reference is the live-alias sentinel (the
  * zero is the "no alias" value, see meta_rw_alias_ref_set()). The commit protocol of
