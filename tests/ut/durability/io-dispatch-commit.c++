@@ -66,6 +66,15 @@ constexpr const char *site_msync_range = "osal_io_msync_range";
 constexpr const char *site_flush_whole = "osal_io_flush_whole";
 constexpr const char *site_set_size = "osal_io_set_size";
 constexpr const char *site_commit_tail = "osal_io_commit_tail";
+constexpr const char *site_commit_sign = "osal_io_commit_sign";
+constexpr const char *site_push_sfr = "osal_sfr_write";
+
+/* the sign actions of the commit (the OSAL_SIGN_* values of
+ * src/osal/osal.h; the engine's commit-sign site carries one per commit,
+ * the tests read the site's last value) */
+constexpr size_t sign_steady = 0;
+constexpr size_t sign_keep = 1;
+constexpr size_t sign_weak = 2;
 
 /* the FAULT sites beside the COLLECT ones: the injection points carry the
  * `_err` names in the bus registry */
@@ -93,6 +102,18 @@ void use_sites(const char *const *names) {
      * queries below must not fail on a not-yet-fired one */
     char reply[64];
     const std::string request = "fault " + std::string(names[i]) + " 0";
+    EXPECT_EQ(0, mdbx_probe_ctl(request.c_str(), reply, sizeof reply)) << request << ": " << reply;
+  }
+}
+
+/* Zeroes the scenario sites' counters after a warmup commit: the measured
+ * window's hit assertions read their own deltas alone, not the warmup's
+ * residue. The sequence stamps survive (the resets touch the counters, not
+ * the captured values the order legs compare). */
+void reset_site_counters() {
+  char reply[64];
+  for (unsigned i = 0; i < 8 && scenario_sites[i] != nullptr; ++i) {
+    const std::string request = "reset " + std::string(scenario_sites[i]);
     EXPECT_EQ(0, mdbx_probe_ctl(request.c_str(), reply, sizeof reply)) << request << ": " << reply;
   }
 }
@@ -273,28 +294,40 @@ TEST(CommitShape, DurableFd) {
 }
 
 /* The explicit-write NOMETASYNC leg: the steady-state stream is
- * write_pages -> flush_after_data -> write_meta - the ordering point goes
- * strictly before the meta write (the ordering invariant I1). The
- * meta-sync stays deferred (the meta handle is the buffered one here). */
+ * write_pages -> the per-commit push -> write_meta - ONE operation per
+ * commit, the asynchronous writeback push from offset zero covering the
+ * data pages and the meta pages written before it (the owner's concept of
+ * 22.12: data(N) is pushed by commit N's op, meta(N) by commit N+1's one -
+ * the temporal separation is the order guarantee behind the STEADY sign).
+ * The push goes strictly before the meta write (the ordering invariant
+ * I1), the blocking flush point does not fire, and the meta-sync stays
+ * deferred (the meta handle is the buffered one here). Red-before-green:
+ * on the tree without the push leg the site does not exist and the
+ * expectations read zeros. */
 TEST(CommitShape, NometasyncFd) {
   require_probes();
   const env_files_guard guard({"io-dispatch-nometasync-fd.db"});
   mdbx::env_managed env("io-dispatch-nometasync-fd.db", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         ops(mdbx::env::mode::write_file_io, mdbx::env::durability::half_synchronous_weak_last), false);
-  const char *const sites[] = {site_write_pages, site_flush_data, site_write_meta, nullptr};
+  const char *const sites[] = {site_write_pages, site_push_sfr,    site_flush_data,
+                               site_write_meta,  site_commit_sign, nullptr};
   use_sites(sites);
   commit_small(env, 0);
   /* the second commit is the steady state: the first one's unsynced page
-   * makes the data batch take the buffered descriptor and step#1 order the
-   * flush before the meta write */
+   * makes the data batch take the buffered descriptor and the commit pays
+   * its one op - the push - before the meta write */
   (void)run_commit(env, 1);
   const stream_t st = run_commit(env, 2);
   EXPECT_EQ(1u, st.hits[site_index(site_write_pages)]);
-  EXPECT_EQ(1u, st.hits[site_index(site_flush_data)]);
+  EXPECT_EQ(1u, st.hits[site_index(site_push_sfr)])
+      << "the NOMETASYNC commit's one op is the writeback push from offset zero";
+  EXPECT_EQ(0u, st.hits[site_index(site_flush_data)]) << "no blocking flush for the push-served shape";
   EXPECT_EQ(1u, st.hits[site_index(site_write_meta)]);
-  /* I1: the ordering point strictly before the meta write */
-  EXPECT_LT(value_of(site_flush_data), value_of(site_write_meta));
-  EXPECT_LT(value_of(site_write_pages), value_of(site_flush_data));
+  /* I1: the push (the order step) strictly before the meta write */
+  EXPECT_LT(value_of(site_push_sfr), value_of(site_write_meta));
+  EXPECT_LT(value_of(site_write_pages), value_of(site_push_sfr));
+  /* the STEADY sign rides the temporal separation */
+  EXPECT_EQ(sign_steady, value_of(site_commit_sign));
 }
 
 /* The explicit-write SAFE_NOSYNC leg (which includes the NOMETASYNC bit by
@@ -595,4 +628,146 @@ TEST(PolicyOption, ReSelection) {
   EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_flush_policy, 2 /* auto */));
   const stream_t restored = run_commit(env, 2);
   EXPECT_EQ(1u, restored.hits[site_index("osal_fsync_fdatasync")]);
+}
+
+/* The steady-sign rule (the owner's concept of 22.12): the sign follows the
+ * order guarantee - with the write order preserved the reader either does
+ * not see the new meta, or sees it with its data intact; without the
+ * guarantee the meta signs weak, never steady. The legs:
+ * - DefinitelyNoDurableFd: the user's explicitly-verdict position takes the
+ *   commit's order step away (the flush request is skipped verbatim), the
+ *   commit's buffered data stays unordered - the meta signs WEAK, the
+ *   unsynced accounting keeps the pages, and the reopen reads the weak
+ *   head back (a weak commit is a valid, non-checkpoint head). Red on the
+ *   tree without the rule: the sign site reads steady there.
+ * - DefinitelyNoRestores: `auto` restores the order step - the sign is
+ *   steady again and the accounting resets.
+ * - DefinitelyNoNometasyncFd: the NOMETASYNC commit's one op is the
+ *   writeback push, not a flush request - the temporal separation keeps
+ *   the order guarantee, the sign stays STEADY.
+ * - RamBackedStaysSteady (tmpfs trees only): the survey proved persistence
+ *   impossible - the order question is vacuous there and the steady sign
+ *   stays (the crash-unroll and the bootid recovery cover it). */
+TEST(SteadySign, DefinitelyNoDurableFd) {
+  require_probes();
+  if (tree_is_tmpfs())
+    GTEST_SKIP() << "the build tree is a tmpfs: the RAM-backed proof keeps "
+                    "the steady sign there (see RamBackedStaysSteady)";
+  const env_files_guard guard({"io-dispatch-sign-downgrade.db"});
+  const char *const path = "io-dispatch-sign-downgrade.db";
+  mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        ops(mdbx::env::mode::write_file_io, mdbx::env::durability::robust_synchronous), false);
+  set_writethrough_zero(env);
+  commit_small(env, 0);
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_flush_policy, 0 /* definitely-no */));
+  const char *const sites[] = {site_commit_sign, site_flush_data, "osal_fsync_fdatasync", nullptr};
+  use_sites(sites);
+  reset_site_counters();
+  MDBX_envinfo info;
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &info, sizeof(info)));
+  const uint64_t head_before = info.mi_recent_txnid;
+  (void)run_commit(env, 1);
+  /* the order step is taken away, the meta signs weak, no flush request */
+  EXPECT_EQ(sign_weak, value_of(site_commit_sign)) << "without the order guarantee the meta signs weak, never steady";
+  EXPECT_EQ(0u, hits_of(site_flush_data));
+  EXPECT_EQ(0u, hits_of("osal_fsync_fdatasync")) << "the position is honoured verbatim: no flush request";
+  /* the unsynced accounting keeps the pages (a weak sign resets nothing) */
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &info, sizeof(info)));
+  EXPECT_GT(info.mi_unsync_volume, 0u) << "the weak commit's pages stay in the unsynced accounting";
+
+  /* the weak commit is a valid head: the reopen reads it and the data. The
+   * reopen is read-write on purpose: a weak head leaves the environment in
+   * the steady-sync-needed state, a read-only open answers
+   * MDBX_WANNA_RECOVERY (it cannot perform the recovery), the read-write
+   * one performs the open-path steady sync - which is exactly the weak
+   * semantics, the reader either does not see the meta as steady or sees
+   * it with the data intact. */
+  env.close();
+  {
+    mdbx::env_managed reader(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                             mdbx::operate_parameters().write_file_io(), false);
+    MDBX_envinfo rinfo;
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(reader, nullptr, &rinfo, sizeof(rinfo)));
+    EXPECT_LT(head_before, rinfo.mi_recent_txnid) << "the weak commit moved the head";
+    mdbx::txn_managed txn = reader.start_read();
+    MDBX_dbi dbi = 0;
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi));
+    char keybuf[32];
+    MDBX_val key = {keybuf, size_t(snprintf(keybuf, sizeof keybuf, "k%08u", 1u))};
+    MDBX_val data = {nullptr, 0};
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), dbi, &key, &data));
+  }
+}
+
+/* The restoration leg, in one piece: the same environment, the position
+ * changed back to auto - the order step returns, the sign is steady and
+ * the unsynced accounting resets. (A separate TEST to keep the reopen
+ * above self-contained.) */
+TEST(SteadySign, DefinitelyNoRestores) {
+  require_probes();
+  if (tree_is_tmpfs())
+    GTEST_SKIP() << "the build tree is a tmpfs: the RAM-backed proof keeps "
+                    "the steady sign there (see RamBackedStaysSteady)";
+  const env_files_guard guard({"io-dispatch-sign-restore.db"});
+  mdbx::env_managed env("io-dispatch-sign-restore.db", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        ops(mdbx::env::mode::write_file_io, mdbx::env::durability::robust_synchronous), false);
+  set_writethrough_zero(env);
+  commit_small(env, 0);
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_flush_policy, 0 /* definitely-no */));
+  const char *const sites[] = {site_commit_sign, "osal_fsync_fdatasync", nullptr};
+  use_sites(sites);
+  reset_site_counters();
+  (void)run_commit(env, 1);
+  EXPECT_EQ(sign_weak, value_of(site_commit_sign));
+
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_flush_policy, 2 /* auto */));
+  (void)run_commit(env, 2);
+  EXPECT_EQ(sign_steady, value_of(site_commit_sign)) << "the restored order step signs steady again";
+  EXPECT_EQ(1u, hits_of("osal_fsync_fdatasync")) << "the order step's flush request is back";
+}
+
+/* The NOMETASYNC one op under the user's verdict: the writeback push is
+ * not a flush request, so the temporal separation keeps the order
+ * guarantee and the sign stays steady - the mode's minimum does not grow
+ * back into flushes. */
+TEST(SteadySign, DefinitelyNoNometasyncFd) {
+  require_probes();
+  if (tree_is_tmpfs())
+    GTEST_SKIP() << "the build tree is a tmpfs: the RAM-backed proof keeps "
+                    "the steady sign there (see RamBackedStaysSteady)";
+  const env_files_guard guard({"io-dispatch-sign-nometasync.db"});
+  mdbx::env_managed env("io-dispatch-sign-nometasync.db",
+                        mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        ops(mdbx::env::mode::write_file_io, mdbx::env::durability::half_synchronous_weak_last), false);
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_flush_policy, 0 /* definitely-no */));
+  const char *const sites[] = {site_commit_sign, site_push_sfr, "osal_fsync_fdatasync", nullptr};
+  use_sites(sites);
+  commit_small(env, 0);
+  reset_site_counters();
+  (void)run_commit(env, 1);
+  EXPECT_EQ(1u, hits_of(site_push_sfr)) << "the push is not a flush request: the mode's one op stays";
+  EXPECT_EQ(0u, hits_of("osal_fsync_fdatasync")) << "no blocking flush request is issued";
+  EXPECT_EQ(sign_steady, value_of(site_commit_sign))
+      << "the temporal separation keeps the order guarantee behind the steady sign";
+}
+
+/* The RAM-backed tree keeps the steady sign: the survey proved persistence
+ * impossible, the order question is vacuous there - the flush is pure
+ * waste and the state stays consistent (the crash-unroll and the bootid
+ * recovery cover it). Runs on tmpfs build trees only; the disk cells skip
+ * with the reason. */
+TEST(SteadySign, RamBackedStaysSteady) {
+  require_probes();
+  if (!tree_is_tmpfs())
+    GTEST_SKIP() << "the build tree is disk-backed: the RAM-backed proof needs a tmpfs tree";
+  const env_files_guard guard({"io-dispatch-sign-ram.db"});
+  mdbx::env_managed env("io-dispatch-sign-ram.db", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        ops(mdbx::env::mode::write_file_io, mdbx::env::durability::robust_synchronous), false);
+  set_writethrough_zero(env);
+  commit_small(env, 0);
+  const char *const sites[] = {site_commit_sign, nullptr};
+  use_sites(sites);
+  (void)run_commit(env, 1);
+  EXPECT_EQ(sign_steady, value_of(site_commit_sign))
+      << "the RAM-backed answer keeps the steady sign - the order question is vacuous there";
 }

@@ -1494,6 +1494,10 @@ __cold static void dxb_pwrite_meta_undo_tail(MDBX_env *env, const meta_t *const 
 MDBX_INTERNAL int dxb_meta_write(MDBX_env *env, const osal_io_commit_tail_t *req) {
   meta_t *const pending = req->pending;
   meta_t *const target = req->target;
+  /* the commit-sign site: the sign action of this commit (OSAL_SIGN_*) -
+   * the steady-sign rule's direct witness (the tests read the last value
+   * against the expected sign per mode and flush position) */
+  MPROBE_COLLECT(osal_io_commit_sign, req->sign_action);
   switch (req->sign_action) {
   case OSAL_SIGN_STEADY:
     /* the meta is signed steady only over the order step's success (the

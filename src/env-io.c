@@ -245,6 +245,12 @@ MDBX_INTERNAL int env_io_configure(MDBX_env *env, unsigned reason) {
   staged.write_meta = io_write_meta;
   staged.set_size = io_set_size;
   osal_io_flavor_setup(&staged, env);
+  if (reason != OSAL_IO_CONFIGURE_OPEN)
+    /* the runtime-evidence entry carried across a re-selection: the
+       pointer-swap fallbacks (the push's blocking implementation after a
+       sync_file_range() refusal) are the environment's own evidence - the
+       re-selection keeps them instead of re-attempting the refused call */
+    staged.commit_push = io->commit_push;
   osal_io_probe_target(env, &staged.caps);
   staged.flush_resolved = (uint8_t)osal_io_flush_select(staged.flush_policy, &staged.caps);
   VERBOSE("osal_io-%s: policy %u, resolved %u, caps ram %d battery %d ups %d distrust %d cache %d flush %d probed %d",
@@ -300,18 +306,32 @@ MDBX_INTERNAL int env_io_commit_tail(MDBX_env *env, unsigned flags, meta_t *cons
   env->io_pending_extent = pending->geometry.first_unallocated;
   env->io_pending_grew = pending->geometry.first_unallocated > meta_prefer_steady(env, troika).ptr_c->geometry.now;
 
-  /* the sign action, computed before the point - the master's decision
-   * table of dxb_sync_locked(): the weak-tail commits (ENV_UNSYNC over
-   * unsynced pages, in-core included) carry the weak sign and issue no
-   * durability request at all (the #1073 п.2 fix); the single-page
-   * NOMETASYNC commit is master's skip_lastmeta_sync shortcut - the
-   * pending's own sign rides as is, no flush, no accounting change; the
-   * rest carries steady, whose order step is its success gate inside the
-   * point (the gate never flips the sign) */
-  const bool shortcut = snap_unsynced_pages == 1 && (flags & MDBX_NOMETASYNC) != 0;
-  const unsigned sign_action = shortcut                                                ? OSAL_SIGN_KEEP
-                               : (flags & ENV_UNSYNC) != 0 && snap_unsynced_pages != 0 ? OSAL_SIGN_WEAK
-                                                                                       : OSAL_SIGN_STEADY;
+  /* The steady-sign rule (the owner's concept of 22.12): the sign follows
+   * the order guarantee of this commit's flush path - with the write order
+   * preserved the reader either does not see the new meta, or sees it with
+   * its data intact; without the guarantee the meta signs WEAK, never
+   * steady. The guarantee holds when nothing is unsynced (the data stands
+   * self-synced by the write-through shape's natural order), on the mapped
+   * MS_SYNC leg (it runs per mode, the flush positions are not its
+   * subjects), for the NOMETASYNC push-served shape (the writeback hint is
+   * not a flush request, the temporal separation keeps the order), where
+   * the survey's RAM-backed proof makes the order question vacuous, and -
+   * of course - wherever no explicit verdict removes the order step. The
+   * user's definitely-no verdict is honoured verbatim: the flush request
+   * of the order step is not issued, no order guarantee remains for a
+   * commit whose data sits in the page cache - such metas sign WEAK and
+   * the unsynced accounting keeps growing (the responsibility is the
+   * user's, documented; no flush is sneaked back). */
+  /* @anchor:osal-io-commit-sign-rule */
+  const bool mapped_direct = (flags & MDBX_WRITEMAP) != 0 && !MDBX_AVOID_MSYNC;
+  const bool order_guaranteed = snap_unsynced_pages == 0 || mapped_direct ||
+                                ((flags & MDBX_NOMETASYNC) != 0 && osal_io_push_flush_free(env)) ||
+                                env->osal_io.caps.ram_backed || env->osal_io.flush_policy != FLUSH_POLICY_DEFINITELY_NO;
+  const bool shortcut = order_guaranteed && snap_unsynced_pages == 1 && (flags & MDBX_NOMETASYNC) != 0;
+  const unsigned sign_action = shortcut ? OSAL_SIGN_KEEP
+                               : ((flags & ENV_UNSYNC) != 0 && snap_unsynced_pages != 0) || !order_guaranteed
+                                   ? OSAL_SIGN_WEAK
+                                   : OSAL_SIGN_STEADY;
   const bool weak = sign_action == OSAL_SIGN_WEAK;
   /* the order step is required when the steady shape commits over
    * unsynced pages, except the single-page shortcut above */

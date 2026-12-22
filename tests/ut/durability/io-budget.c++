@@ -53,9 +53,19 @@
 ///   of dxb_resize() (src/dxb-resize.c) is gated on unsynced_pages != 0,
 ///   and WRITEMAP accounts unsynced pages commit-time, in the WRITEMAP
 ///   accounting branch of txn_basal_commit() (src/txn-basal.c);
+/// - the NOMETASYNC per-commit op is the writeback push from offset zero
+///   (the owner's concept of 22.12): the deliberate stream change re-pins
+///   the NOMETASYNC Linux rows from the blocking sync to the
+///   sync_file_range() hint, each re-pinned row carries the
+///   deficiency-fix-proof catalogue in its comment; the NOMETASYNC
+///   scenarios skip with the reason where the libc gate compiles the push
+///   out (bionic lacks the declaration);
 /// - the mid-transaction steady checkpoints of src/gc-get.c (gc-make-steady
 ///   at the growth edge, gc-wipe-steady of UTTERLY_NOSYNC) pay durable sync
-///   calls the doc's request-site map has no rows for;
+///   calls the doc's request-site map has no rows for; the checkpoint's
+///   tail is the durable shape for every mode now (the weak modes'
+///   conversion, the owner's concept) - the SAFE growing rows re-pinned
+///   from one sync to the order + the commit durability pair;
 /// - the NOMETASYNC WRITEMAP forced sync is 1 x msync via meta_sync() (src/meta.c):
 ///   the head is already signed steady in-mapping, nothing unsynced - not
 ///   the doc's 2;
@@ -217,6 +227,10 @@ constexpr probe_site site_msync_size_fsync{"osal_msync_size_fsync"};
 constexpr probe_site site_fsetsize{"osal_fsetsize"};
 constexpr probe_site site_pwrite{"osal_pwrite_bytes"};
 constexpr probe_site site_pwritev{"osal_pwritev_bytes"};
+/* the sync_file_range() writeback push of the NOMETASYNC commit's one-op
+ * shape (src/osal/posix/osal-io.c); compiled in only where the libc gate
+ * allows (bionic lacks the declaration) */
+constexpr probe_site site_sfr{"osal_sfr_write"};
 #if defined(_WIN32)
 /* the Windows classifier probe sites (windows/osal-file.c) */
 constexpr probe_site site_win_data_only{"msync_fsync_data_only"};
@@ -237,6 +251,7 @@ enum class event_id : uint8_t {
   fsetsize,
   pwrite,
   pwritev,
+  sfr,
   /* the Windows classifier grades of windows/osal-file.c
    * (`@anchor:windows-msync-fsync-granularity`): rows reference them only
    * in the Windows table */
@@ -272,6 +287,8 @@ constexpr const char *event_name(event_id id) {
     return "pwrite";
   case event_id::pwritev:
     return "pwritev";
+  case event_id::sfr:
+    return "sync_file_range";
   case event_id::win_data_only:
     return "win-DATA_ONLY";
   case event_id::win_no_sync:
@@ -313,6 +330,8 @@ constexpr const probe_site *event_site(event_id id) {
     return &site_pwrite;
   case event_id::pwritev:
     return &site_pwritev;
+  case event_id::sfr:
+    return &site_sfr;
 #if defined(_WIN32)
   case event_id::win_data_only:
     return &site_win_data_only;
@@ -436,15 +455,28 @@ constexpr budget_row io_budget_rows[] = {
      * on the pwritev2() ones - so step 1 has nothing to sync. The commits whose dirtylist outgrew the threshold paid
      * the doc's step-1 fdatasync: the deterministic count for this fixed workload is 2. */
     {leg_id::file_io, mode_id::durable, phase_id::smalls, event_id::fdatasync, 2, true},
-    /* NOMETASYNC: the first commit is free - it writes through the
-     * write-through shape with unsynced_pages == 0 (no +1 accounting,
-     * the transport shape of txn_basal_commit() (src/txn-basal.c)), so its step 1
-     * sees snap == 0 and syncs nothing, and step 2 accounts the first lazy
-     * meta page. Commits 2..50 then pay step 1's fdatasync each (their
-     * snap is the +1 residue plus their own pages): 49. (The mapped leg's
-     * single skip is the skip_lastmeta_sync mechanism - a different
-     * route to the same per-leg count.) */
-    {leg_id::file_io, mode_id::nometasync, phase_id::smalls, event_id::fdatasync, 49, true},
+    /* NOMETASYNC: one operation per commit - the writeback push from offset
+     * zero (the owner's concept of 22.12, the deliberate stream change).
+     * Re-pinned deliberately (master paid step 1's fdatasync here): the
+     * deficiency one-blocking-fdatasync-per-nometasync-commit - the mode's
+     * minimum needs a push, not a wait; the fix is the per-commit
+     * sync_file_range(fd, 0, end) hint covering the data pages AND the meta
+     * pages written before it (SYNC_FILE_RANGE_WRITE, asynchronous),
+     * src/osal/posix/osal-io.c (`@anchor:posix-nometasync-push`) - data(N)
+     * is pushed by commit N's op, meta(N) by commit N+1's one, the temporal
+     * separation is the order guarantee behind the STEADY sign. The proof
+     * is this very count pair (fdatasync 0 / sync_file_range 49 - the old
+     * expectation reads 0 against the new stream on both rows). The count:
+     * the first commit is free - it writes through the write-through shape
+     * with unsynced_pages == 0 (no +1 accounting, the transport shape of
+     * txn_basal_commit() (src/txn-basal.c)), so its step sees snap == 0 and
+     * pushes nothing, and step 2 accounts the first lazy meta page. Commits
+     * 2..50 then pay the push each (their snap is the +1 residue plus their
+     * own pages): 49. (The mapped leg's single skip is the
+     * skip_lastmeta_sync mechanism - a different route to the same per-leg
+     * count.) */
+    {leg_id::file_io, mode_id::nometasync, phase_id::smalls, event_id::fdatasync, 0, true},
+    {leg_id::file_io, mode_id::nometasync, phase_id::smalls, event_id::sfr, 49, true},
     /* SAFE_NOSYNC/UTTERLY_NOSYNC: 0 - step 1's request is SYNC_NONE
      * (ENV_UNSYNC) and the engine forces MDBX_NOMETASYNC for every NOSYNC
      * mode (combine_durability_flags() (src/cogs.c)), so step 2 is a no-op too (the doc's "0" row). */
@@ -460,16 +492,22 @@ constexpr budget_row io_budget_rows[] = {
      * DURABLE: 2 x msync(MS_SYNC) per commit (steps 1+2, both DATA|IODQ) -
      * the doc's WRITEMAP DURABLE row verbatim. */
     {leg_id::writemap, mode_id::durable, phase_id::smalls, event_id::ms_sync, 100, true},
-    /* NOMETASYNC: 1 x msync(MS_SYNC) per commit (step 1, DATA; the mapped
+    /* NOMETASYNC: one operation per commit - the writeback push from offset
+     * zero, the mapped transport included (the mapping's dirty pages share
+     * the page cache the hint covers). Re-pinned deliberately (master paid
+     * step 1's msync(MS_SYNC) here): the same deficiency as the fd leg's
+     * row above - the mode's minimum needs a push, not a wait; the proof is
+     * this very count pair (msync-sync 0 / sync_file_range 49). The mapped
      * leg's step 2 is a SYNC_NONE no-op and dxb_sync_locked()'s steady pay
-     * resets unsynced_pages to zero, so step 1 always sees exactly the
-     * commit's own dirty-page count). The skip_lastmeta_sync shortcut
+     * resets unsynced_pages to zero, so the push always sees exactly the
+     * commit's own dirty-page count. The skip_lastmeta_sync shortcut
      * (snap == 1 && NOMETASYNC, dxb_sync_locked() (src/dxb.c)) fires for a commit
      * whose dirty-page count is exactly 1 - the workload deterministically
      * produces one such commit (the first small commit's single fresh leaf
      * page; verified per-commit with unsynced_pages snapshots, 10/10 stable
      * runs): 49. */
-    {leg_id::writemap, mode_id::nometasync, phase_id::smalls, event_id::ms_sync, 49, true},
+    {leg_id::writemap, mode_id::nometasync, phase_id::smalls, event_id::ms_sync, 0, true},
+    {leg_id::writemap, mode_id::nometasync, phase_id::smalls, event_id::sfr, 49, true},
     /* SAFE_NOSYNC/UTTERLY_NOSYNC: 0 (the doc's "0" row; combine_durability_flags() (src/cogs.c)
      * makes step 2 a SYNC_NONE request). */
     {leg_id::writemap, mode_id::safe_nosync, phase_id::smalls, event_id::ms_sync, 0, true},
@@ -510,10 +548,19 @@ constexpr budget_row io_budget_rows[] = {
     /* SAFE_NOSYNC deviates (adds): the gc-make-steady checkpoint of
      * the gc-make-steady block of gc_alloc_ex() (src/gc-get.c) - it fires when an allocation hits the growth
      * edge ("num == 0 || newnext >= geo.end_pgno") with no autosync
-     * threshold/period - pays a durable step-1 fdatasync (SAFE is masked
-     * out of the checkpoint's flags, the gc-make-steady call of gc_alloc_ex() (src/gc-get.c); measured 1 for this
-     * fixed workload). */
-    {leg_id::file_io, mode_id::safe_nosync, phase_id::growing, event_id::fdatasync, 1, true},
+     * threshold/period. Re-pinned deliberately (master's checkpoint paid
+     * one fdatasync): the deficiency gc-make-steady-weak-conversion-tail -
+     * the checkpoint carried the forced NOMETASYNC, so its "steady" went
+     * to disk with the meta deferred (the sign claiming more than the
+     * tail delivered); the fix is the durable-shaped conversion tail (the
+     * owner's concept of 22.12: the weak->steady conversion is the
+     * growth-edge checkpoint re-plumbed through the merged commit-tail
+     * point as the durable shape) - the checkpoint's flags drop the
+     * forced NOMETASYNC and the tail pays the order step plus the commit
+     * durability: 2 x fdatasync for this fixed workload (the meta handle
+     * of a SAFE environment is the buffered one, the meta-is-lazy gate of
+     * the merged commit-tail point). */
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::growing, event_id::fdatasync, 2, true},
     {leg_id::file_io, mode_id::safe_nosync, phase_id::growing, event_id::fsync, 0, true},
     {leg_id::file_io, mode_id::safe_nosync, phase_id::growing, event_id::ms_async, 0, true},
     /* UTTERLY_NOSYNC: the steady checkpoint was wiped in the smalls phase,
@@ -538,15 +585,18 @@ constexpr budget_row io_budget_rows[] = {
     {leg_id::writemap, mode_id::nometasync, phase_id::growing, event_id::msync_size_fsync, 1, true},
     {leg_id::writemap, mode_id::nometasync, phase_id::growing, event_id::ms_async, 0, true},
     /* SAFE_NOSYNC deviates (adds): the gc-make-steady checkpoint
-     * (the gc-make-steady block of gc_alloc_ex() (src/gc-get.c), the same growth-edge condition; env->flags
-     * already carries the forced NOMETASYNC, so the checkpoint's step 2 is
-     * SYNC_NONE) pays 1 x msync(MS_SYNC); the checkpoint
+     * (the gc-make-steady block of gc_alloc_ex() (src/gc-get.c), the same growth-edge condition).
+     * Re-pinned deliberately (master's checkpoint paid one msync): the
+     * same gc-make-steady-weak-conversion-tail deficiency as the fd leg's
+     * row above - the conversion tail is the durable shape now, the
+     * checkpoint's order step and commit durability both ride the mapped
+     * transport's point: 2 x msync(MS_SYNC); the checkpoint
      * is durable-shaped, so it also clears unsynced_pages - and with both
      * the kick's preconditions broken (unsynced_pages == 0 after it, and no
      * MAY_UNMAP/MAY_MOVE permissions on the allocation-time growth request,
      * the kick block of dxb_resize() (src/dxb-resize.c)) the doc's "+ 1 x msync(MS_ASYNC)" row does
      * not materialize here either. */
-    {leg_id::writemap, mode_id::safe_nosync, phase_id::growing, event_id::ms_sync, 1, true},
+    {leg_id::writemap, mode_id::safe_nosync, phase_id::growing, event_id::ms_sync, 2, true},
     {leg_id::writemap, mode_id::safe_nosync, phase_id::growing, event_id::msync_size_fsync, 0, true},
     {leg_id::writemap, mode_id::safe_nosync, phase_id::growing, event_id::ms_async, 0, true},
     /* UTTERLY_NOSYNC: the steady checkpoint was already wiped in the smalls
@@ -623,7 +673,11 @@ constexpr budget_row io_budget_rows[] = {
     {leg_id::file_io, mode_id::durable, phase_id::smalls, event_id::pgop_wops, 125, false},
     {leg_id::file_io, mode_id::durable, phase_id::smalls, event_id::pgop_fsync, 2, true},
     {leg_id::file_io, mode_id::nometasync, phase_id::smalls, event_id::pgop_wops, 125, false},
-    {leg_id::file_io, mode_id::nometasync, phase_id::smalls, event_id::pgop_fsync, 49, true},
+    /* the NOMETASYNC per-commit op is the push now (the deliberate stream
+     * change above): a writeback hint is neither an fsync nor an msync, so
+     * the durability-and-wait counters see none of it - re-pinned from 49
+     * (master's step-1 fdatasync count) to 0 with the same catalogue */
+    {leg_id::file_io, mode_id::nometasync, phase_id::smalls, event_id::pgop_fsync, 0, true},
     {leg_id::file_io, mode_id::safe_nosync, phase_id::smalls, event_id::pgop_wops, 100, false},
     {leg_id::file_io, mode_id::safe_nosync, phase_id::smalls, event_id::pgop_fsync, 0, true},
     {leg_id::file_io, mode_id::utterly_nosync, phase_id::smalls, event_id::pgop_wops, 126, false},
@@ -636,16 +690,24 @@ constexpr budget_row io_budget_rows[] = {
     {leg_id::file_io, mode_id::utterly_nosync, phase_id::forced, event_id::pgop_wops, 1, false},
     {leg_id::writemap, mode_id::durable, phase_id::open, event_id::pgop_wops, 1, true},
     {leg_id::writemap, mode_id::durable, phase_id::smalls, event_id::pgop_msync, 100, true},
-    {leg_id::writemap, mode_id::nometasync, phase_id::smalls, event_id::pgop_msync, 49, true},
+    /* re-pinned from 49 with the stream change above (the deliberate one):
+       the NOMETASYNC per-commit op is the push now - a writeback hint is
+       neither an fsync nor an msync call, and the durability-and-wait
+       counters see none of it (the pgop docs name the primitives, and the
+       MS_ASYNC accounting precedent does not stretch to another syscall) */
+    {leg_id::writemap, mode_id::nometasync, phase_id::smalls, event_id::pgop_msync, 0, true},
     {leg_id::writemap, mode_id::safe_nosync, phase_id::smalls, event_id::pgop_msync, 0, true},
     {leg_id::writemap, mode_id::utterly_nosync, phase_id::smalls, event_id::pgop_msync, 1, true},
 
     {leg_id::file_io, mode_id::durable, phase_id::growing, event_id::pgop_fsync, 1, true},
     {leg_id::file_io, mode_id::nometasync, phase_id::growing, event_id::pgop_fsync, 1, true},
-    {leg_id::file_io, mode_id::safe_nosync, phase_id::growing, event_id::pgop_fsync, 1, true},
+    /* the conversion tail is the durable shape now (the growing-commit
+       re-pin above): the checkpoint pays the order step plus the commit
+       durability - 2, the same catalogue */
+    {leg_id::file_io, mode_id::safe_nosync, phase_id::growing, event_id::pgop_fsync, 2, true},
     {leg_id::writemap, mode_id::durable, phase_id::growing, event_id::pgop_msync, 2, true},
     {leg_id::writemap, mode_id::nometasync, phase_id::growing, event_id::pgop_msync, 1, true},
-    {leg_id::writemap, mode_id::safe_nosync, phase_id::growing, event_id::pgop_msync, 1, true},
+    {leg_id::writemap, mode_id::safe_nosync, phase_id::growing, event_id::pgop_msync, 2, true},
     {leg_id::writemap, mode_id::utterly_nosync, phase_id::growing, event_id::pgop_msync, 0, true},
 
     {leg_id::file_io, mode_id::nometasync, phase_id::forced, event_id::pgop_fsync, 2, true},
@@ -1536,6 +1598,15 @@ void report_device_channel(unit_log_file &log, leg_id leg, mode_id mode, const d
  * inert - movement-vs-nothing still cannot prove liveness. */
 bool pgop_stat_configured() { return mdbx_build.options && std::strstr(mdbx_build.options, " PGOP_STAT=1") != nullptr; }
 
+/* The sync_file_range() push leg's presence, detected POSITIVELY from the
+ * loaded library's build options (the token
+ * src/global.c emits into mdbx_build.options, the PGOP_STAT precedent):
+ * the NOMETASYNC rows are derived for the push shape, and the libc gate
+ * (bionic lacks the declaration even with _GNU_SOURCE) compiles the push
+ * out on the other Linux libcs - there the rows' premises do not hold and
+ * the scenario is skipped with the reason (coverage honesty). */
+bool push_leg_build() { return mdbx_build.options && std::strstr(mdbx_build.options, " SYNC_FILE_RANGE=1") != nullptr; }
+
 #if defined(__APPLE__)
 /* The non-default Apple build (MDBX_APPLE_SPEED_INSTEADOF_DURABILITY opts
  * into speed) compiles the IODQ branch of osal_fsync() out - the Apple
@@ -1703,7 +1774,19 @@ TEST(io_budget, writemap_leg) {
   unit_log_file log;
   const bool probes_active = mdbx_tst_probes_active() != 0;
   const bool pgop_configured = pgop_stat_configured();
+#if defined(__linux__)
+  const bool push_leg = push_leg_build();
+#else
+  const bool push_leg = true; /* the Apple NOMETASYNC rows are the blocking-sync shape */
+#endif /* __linux__ */
   for (const mode_id mode : {mode_id::durable, mode_id::nometasync, mode_id::safe_nosync, mode_id::utterly_nosync}) {
+    if (mode == mode_id::nometasync && !push_leg) {
+      log.line("  [nometasync] SKIP: the sync_file_range() push is compiled out "
+               "(the libc gate - bionic lacks the declaration even with "
+               "_GNU_SOURCE) - the NOMETASYNC rows are derived for the push "
+               "shape, the coverage hole is named here");
+      continue;
+    }
     ASSERT_NO_FATAL_FAILURE(run_scenario(log, leg_id::writemap, mode, probes_active, pgop_configured));
     ASSERT_TRUE(log.operator bool()) << "the unit's record file failed";
   }
@@ -1735,7 +1818,19 @@ TEST(io_budget, file_io_leg) {
   unit_log_file log;
   const bool probes_active = mdbx_tst_probes_active() != 0;
   const bool pgop_configured = pgop_stat_configured();
+#if defined(__linux__)
+  const bool push_leg = push_leg_build();
+#else
+  const bool push_leg = true; /* the Apple NOMETASYNC rows are the blocking-sync shape */
+#endif /* __linux__ */
   for (const mode_id mode : {mode_id::durable, mode_id::nometasync, mode_id::safe_nosync, mode_id::utterly_nosync}) {
+    if (mode == mode_id::nometasync && !push_leg) {
+      log.line("  [nometasync] SKIP: the sync_file_range() push is compiled out "
+               "(the libc gate - bionic lacks the declaration even with "
+               "_GNU_SOURCE) - the NOMETASYNC rows are derived for the push "
+               "shape, the coverage hole is named here");
+      continue;
+    }
     ASSERT_NO_FATAL_FAILURE(run_scenario(log, leg_id::file_io, mode, probes_active, pgop_configured));
     ASSERT_TRUE(log.operator bool()) << "the unit's record file failed";
   }

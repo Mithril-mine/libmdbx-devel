@@ -856,7 +856,15 @@ depleted_gc:
       env->lck->pgops.gc_prof.flushes += 1;
 #endif /* MDBX_ENABLE_PROFGC */
       meta_t meta = *recent.ptr_c;
-      ret.err = dxb_sync_locked(env, env->flags & (MDBX_WRITEMAP | MDBX_NOMETASYNC), &meta, &txn->wr.troika);
+      /* The conversion tail is the durable shape (the owner's concept of
+       * 22.12): the checkpoint that unblocks the GC reclaiming is the
+       * weak->steady conversion - its meta must be genuinely durable, so
+       * the forced NOMETASYNC (the weak modes carry it) is dropped here
+       * and the merged commit-tail point pays the order step plus the
+       * commit durability once, at this growth edge. The WRITEMAP bit
+       * rides, the transports stay the environment's own. */
+      /* @anchor:gc-make-steady-durable-shape */
+      ret.err = dxb_sync_locked(env, env->flags & MDBX_WRITEMAP, &meta, &txn->wr.troika);
       DEBUG("gc-make-steady, rc %d", ret.err);
       eASSERT0(env, ret.err != MDBX_RESULT_TRUE);
       if (unlikely(ret.err != MDBX_SUCCESS))

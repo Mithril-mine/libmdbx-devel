@@ -200,6 +200,69 @@ static int io_msync_range(MDBX_env *env, size_t bytes) {
   return osal_msync_granularity(&env->dxb_mmap, bytes, grade, &env->osal_io.caps);
 }
 
+/* The NOMETASYNC commit's one operation (the owner's concept of 22.12):
+ * the writeback push from offset zero covering the data pages AND the meta
+ * pages written before it - data(N) is pushed by commit N's op, meta(N) by
+ * commit N+1's one, the temporal separation is the order guarantee behind
+ * the STEADY sign. The other modes must not include the meta pages in a
+ * range push (the meta is rewritten again after the data push) - this
+ * entry serves the NOMETASYNC shape alone. */
+
+#if MDBX_HAVE_SYNC_FILE_RANGE
+/* the kernel UAPI's values, stable since 2.6.17; the libc headers may
+ * carry none of them (bionic lacks the whole declaration) */
+#ifndef SYNC_FILE_RANGE_WRITE
+#define SYNC_FILE_RANGE_WRITE 2
+#endif
+
+/* The blocking fallback of the push: the single blocking sync op, the
+ * transport's own shape (the mapped range's MS_SYNC, the explicit write's
+ * derived grade - exactly the standard order legs, master's shapes). */
+static int io_commit_push_sync(MDBX_env *env, size_t bytes) {
+  if ((env->flags & MDBX_WRITEMAP) && !MDBX_AVOID_MSYNC)
+    return io_msync_range(env, bytes);
+  return io_flush_after_data(env);
+}
+
+/* @anchor:posix-nometasync-push */
+static int io_commit_push_sfr(MDBX_env *env, size_t bytes) {
+  /* the survey's proof: on a RAM-backed target the writeback hint is pure
+   * waste - and the order question is vacuous there, the steady sign stays
+   * (the crash-unroll and the bootid recovery cover it) */
+  if (env->osal_io.caps.ram_backed)
+    return MDBX_SUCCESS;
+  /* the sequence stamp rides the hint: the tests' order proofs read it
+     against the meta write's one */
+  MPROBE_COLLECT(osal_sfr_write, osal_io_stamp(env));
+  int rc = sync_file_range(env->dxb_mmap.fd, 0, (off_t)bytes, SYNC_FILE_RANGE_WRITE) ? errno : MDBX_SUCCESS;
+  /* the fault site lets the tests drive the fallback swap */
+  MPROBE_FAULT(osal_sfr_err, rc);
+  if (rc == ENOSYS || rc == EOPNOTSUPP) {
+    /* the fallback pattern (the owner's directive): no capability flags -
+     * the entry pointer swaps to the blocking implementation, and the
+     * refusal is not re-tested */
+    env->osal_io.commit_push = io_commit_push_sync;
+    NOTICE("sync_file_range: %d, falling back to the blocking sync op", rc);
+    return io_commit_push_sync(env, bytes);
+  }
+  return rc;
+}
+#endif /* MDBX_HAVE_SYNC_FILE_RANGE */
+
+/* Whether the environment's NOMETASYNC commit-push entry serves the shape
+ * flush-free: the asynchronous hint does, the blocking fallback and the
+ * absent entry (the standard order legs) do not - they are flush requests,
+ * the durability modes' flush positions' subjects. See the declaration in
+ * osal.h. */
+MDBX_INTERNAL bool osal_io_push_flush_free(const MDBX_env *env) {
+#if MDBX_HAVE_SYNC_FILE_RANGE
+  return env->osal_io.commit_push == io_commit_push_sfr;
+#else
+  (void)env;
+  return false;
+#endif /* MDBX_HAVE_SYNC_FILE_RANGE */
+}
+
 /* The merged commit-tail point (the io-dispatch.md design record, the PR
  * B.1 rework): the commit's three tail actions in one call - the order of
  * the data before the meta, the meta write through the engine's callback,
@@ -221,9 +284,16 @@ static int io_commit_tail(MDBX_env *env, const osal_io_commit_tail_t *req) {
   int rc;
   if (req->order) {
     /* the order step: the previously written data reaches stable storage
-     * before the meta write - the mapped transport flushes the pending
-     * extent's range, the explicit-write one pays the derived data grade */
-    if ((req->flags & MDBX_WRITEMAP) && !MDBX_AVOID_MSYNC)
+     * before the meta write. The NOMETASYNC shape pays its one operation -
+     * the flush-free push from offset zero - unless the commit grew the
+     * file (the hint does not carry the file's size writeback, the
+     * blocking leg keeps the size discipline) or no push entry exists (the
+     * standard order legs, master's shapes); the mapped transport flushes
+     * the pending extent's range, the explicit-write one pays the derived
+     * data grade. */
+    if ((req->flags & MDBX_NOMETASYNC) != 0 && !env->io_pending_grew && env->osal_io.commit_push)
+      rc = env->osal_io.commit_push(env, req->order_bytes);
+    else if ((req->flags & MDBX_WRITEMAP) && !MDBX_AVOID_MSYNC)
       rc = io_msync_range(env, req->order_bytes);
     else
       rc = io_flush_after_data(env);
@@ -305,7 +375,9 @@ static int io_commit_tail(MDBX_env *env, const osal_io_commit_tail_t *req) {
 
 /* The flavour's contribution to the dispatch table: the sync-class points
  * above plus the merged commit-tail point (the engine-agnostic ones are
- * filled by the env-level configure, src/env-io.c). */
+ * filled by the env-level configure, src/env-io.c). The NOMETASYNC
+ * commit-push entry exists where the platform's flush-free writeback hint
+ * does - without it the standard order legs serve the shape. */
 void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env) {
   (void)env;
   io->flush_after_data = io_flush_after_data;
@@ -313,6 +385,11 @@ void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env) {
   io->kick = io_kick;
   io->flush_whole = io_flush_whole;
   io->msync_range = io_msync_range;
+#if MDBX_HAVE_SYNC_FILE_RANGE
+  io->commit_push = io_commit_push_sfr;
+#else
+  io->commit_push = nullptr;
+#endif /* MDBX_HAVE_SYNC_FILE_RANGE */
   /* no granular flush primitive on this platform: the latch reports
      "absent" (the osal_flush_granularity() here consumes no caps) */
   io->caps.granular_flush = false;

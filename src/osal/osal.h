@@ -247,6 +247,31 @@ typedef struct osal_mmap {
 #endif /* Linux/bionic */
 #endif /* MDBX_HAVE_PWRITEV2 */
 
+/* The sync_file_range() availability (the owner's concept for the
+ * NOMETASYNC mode, 22.12: one operation per commit - the writeback hint
+ * from offset zero covering the data pages and the meta pages, the
+ * temporal separation carrying the order behind the STEADY sign). The
+ * libc wrapper exists in glibc (2.6+) under _GNU_SOURCE; bionic lacks the
+ * declaration even with _GNU_SOURCE (the Android legs' lesson), so the
+ * gate is the glibc-prereq shape of the pwritev2() ladder above. The
+ * platforms without it serve the shape by the blocking sync legs (master's
+ * shapes, the fallback the refusal swaps to). */
+#ifndef MDBX_HAVE_SYNC_FILE_RANGE
+#if defined(__linux__) || defined(__gnu_linux__)
+#if defined(_GNU_SOURCE) && defined(__GLIBC__) && defined(__GLIBC_PREREQ)
+#if __GLIBC_PREREQ(2, 6)
+#define MDBX_HAVE_SYNC_FILE_RANGE 1
+#else
+#define MDBX_HAVE_SYNC_FILE_RANGE 0
+#endif /* __GLIBC_PREREQ(2, 6) */
+#else
+#define MDBX_HAVE_SYNC_FILE_RANGE 0
+#endif /* _GNU_SOURCE && __GLIBC__ */
+#else
+#define MDBX_HAVE_SYNC_FILE_RANGE 0
+#endif /* Linux */
+#endif /* MDBX_HAVE_SYNC_FILE_RANGE */
+
 typedef struct ior_item {
 #if IS_WINDOWS
   OVERLAPPED ov;
@@ -387,11 +412,11 @@ MDBX_NOTHROW_PURE_FUNCTION MDBX_MAYBE_UNUSED static inline bool osal_fileid_is_s
  * verbatim, `auto` resolves from the capability snapshot by the first-match
  * order of io-dispatch.md. */
 enum osal_flush_policy {
-  FLUSH_POLICY_DEFINITELY_NO = 0, /* flush usage suppressed outright */
+  FLUSH_POLICY_DEFINITELY_NO = 0, /* the user's verdict: flushes unneeded, honoured verbatim */
   FLUSH_POLICY_PROBABLY_NO = 1,   /* engine-tilted against flushing */
   FLUSH_POLICY_AUTO = 2,          /* detect from the storage/power probes */
   FLUSH_POLICY_PROBABLY_YES = 3,  /* engine-tilted towards flushing */
-  FLUSH_POLICY_DEFINITELY_YES = 4 /* no flush elided, probes ignored */
+  FLUSH_POLICY_DEFINITELY_YES = 4 /* force the durable modes' flush usage, probes ignored */
 };
 
 /* Tristate answers of the stage-1 probes: a failure, a missing file or an
@@ -455,12 +480,21 @@ typedef struct osal_io_commit_tail {
    * has nothing to undo (the WRITEMAP stores) */
   const struct meta *undo;
   struct meta *alias; /* the decoded rw-alias of the target, or nullptr */
-  /* the sign action of the commit (decided before the point, applied by
+  /* The sign action of the commit (decided before the point, applied by
    * the meta_write callback between the point's order and durability
-   * steps): STEADY signs the meta steady over the order step's success and
-   * resets the durability accounting, KEEP leaves the pending's own sign
-   * untouched (the single-page NOMETASYNC shortcut - no flush, no
-   * accounting change), WEAK signs it weak (the weak-tail commits) */
+   * steps). The sign follows the order guarantee - the owner's concept of
+   * 22.12: with the write order preserved the reader either does not see
+   * the new meta, or sees it with its data intact; without the guarantee
+   * the meta signs WEAK, never steady. STEADY: the guarantee holds - the
+   * dispatch's barrier for the durable shape, the write-through natural
+   * order when nothing is unsynced, the NOMETASYNC push's temporal
+   * separation - and the durability accounting resets. KEEP: the
+   * single-page NOMETASYNC shortcut rides the pending's own sign (no op,
+   * no accounting change). WEAK: no guarantee (the weak-tail modes, or the
+   * user's definitely-no verdict having taken the order step away) - the
+   * unsynced accounting keeps growing. The survey's RAM-backed proof never
+   * changes the sign: persistence is impossible there, the order question
+   * is vacuous and the steady sign stays (the crash-unroll covers). */
 #define OSAL_SIGN_STEADY 0
 #define OSAL_SIGN_KEEP 1
 #define OSAL_SIGN_WEAK 2
@@ -513,6 +547,19 @@ typedef struct osal_io {
   /* the no-lock kicks of the mapped transport: the spill's and the
    * resize's writeback begins */
   int (*kick)(MDBX_env *env, size_t length_pages);
+  /* The NOMETASYNC commit's one operation (the owner's concept of 22.12):
+   * the writeback push from offset zero covering the data pages AND the
+   * meta pages written before it - data(N) is pushed by commit N's op,
+   * meta(N) by commit N+1's one, the temporal separation is the order
+   * guarantee behind the STEADY sign. The push is a hint, not a flush
+   * request: the durability modes' flush positions leave it in place, and
+   * the survey's RAM-backed proof turns it into a no-op (the order
+   * question is vacuous there, the steady sign stays). Null when the
+   * platform has no flush-free push for the shape - the standard order
+   * legs serve it then (master's shapes); on a refusal the entry swaps to
+   * the blocking implementation (the pointer-swap fallback pattern, no
+   * capability flags). */
+  int (*commit_push)(MDBX_env *env, size_t bytes);
   /* the checkpoint-class whole-file durability flush (the recovery meta
    * sync, the wipe, the override) */
   int (*flush_whole)(MDBX_env *env);
@@ -798,6 +845,16 @@ MDBX_INTERNAL void osal_io_shutdown(MDBX_env *env);
  * syscalls directly. The engine-agnostic points (write_pages, write_meta,
  * set_size) are filled by the env-level configure (src/env-io.c). */
 MDBX_INTERNAL void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env);
+
+/* Whether the environment's NOMETASYNC commit-push entry serves the shape
+ * flush-free: the asynchronous writeback hint (sync_file_range() on Linux)
+ * is not a flush request, so the durability modes' flush positions leave
+ * it in place and the temporal separation keeps the order guarantee behind
+ * the STEADY sign. False when the entry is absent (the standard order legs
+ * serve the shape - they are flush requests, the positions' subjects) or
+ * was swapped to the blocking fallback. Consumed by the commit's
+ * steady-sign rule (env_io_commit_tail(), src/env-io.c). */
+MDBX_INTERNAL bool osal_io_push_flush_free(const MDBX_env *env);
 
 /* The stage-1 capability probes (the osal-sysinfo module, all __cold):
  * fills the tristate answers into `caps` for the environment's datafile -

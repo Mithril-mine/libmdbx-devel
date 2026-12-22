@@ -204,8 +204,8 @@ static int io_msync_range(MDBX_env *env, size_t bytes) {
  * B.1 rework): the commit's three tail actions in one call - the order of
  * the data before the meta, the meta write through the engine's callback,
  * the post-meta durability. The ordering is this point's structural
- * property (the invariant I1): the callback runs between the order and
- * the durability steps. The fault sites of every internal step are
+ * property (the invariant I1): the callback runs between its order and
+ * durability steps. The fault sites of every internal step are
  * preserved (the legs' own osal_io_flush_data_err / osal_io_msync_range_err
  * / osal_io_flush_meta_err and the meta_sync_fsync_fault mutation before
  * the undo callback), the weak-tail commits' stream carries no durability
@@ -223,8 +223,13 @@ static int io_commit_tail(MDBX_env *env, const osal_io_commit_tail_t *req) {
      * before the meta write - the mapped transport flushes the pending
      * extent's range (the derived grade carries the storage sync for
      * every steady-signing commit, the #1073 п.1 fix), the explicit-write
-     * one pays the derived data grade */
-    if ((req->flags & MDBX_WRITEMAP) && !MDBX_AVOID_MSYNC)
+     * one pays the derived data grade. The NOMETASYNC shape has no
+     * flush-free push entry on this platform (its one operation is the
+     * data-sync-only flush, the #1073 п.1 fix's shape - a flush request,
+     * the durability positions' subject), so the standard legs serve. */
+    if ((req->flags & MDBX_NOMETASYNC) != 0 && !env->io_pending_grew && env->osal_io.commit_push)
+      rc = env->osal_io.commit_push(env, req->order_bytes);
+    else if ((req->flags & MDBX_WRITEMAP) && !MDBX_AVOID_MSYNC)
       rc = io_msync_range(env, req->order_bytes);
     else
       rc = io_flush_after_data(env);
@@ -306,7 +311,9 @@ static int io_commit_tail(MDBX_env *env, const osal_io_commit_tail_t *req) {
 
 /* The flavour's contribution to the dispatch table: the sync-class points
  * above plus the merged commit-tail point (the engine-agnostic ones are
- * filled by the env-level configure, src/env-io.c). */
+ * filled by the env-level configure, src/env-io.c). No flush-free push
+ * entry here: the NOMETASYNC one op is the data-sync-only flush (a flush
+ * request, the durability positions' subject). */
 void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env) {
   (void)env;
   io->flush_after_data = io_flush_after_data;
@@ -314,6 +321,7 @@ void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env) {
   io->kick = io_kick;
   io->flush_whole = io_flush_whole;
   io->msync_range = io_msync_range;
+  io->commit_push = nullptr;
   /* the granular flush capability's preset (issue
    * https://github.com/Mithril-mine/libmdbx-devel/issues/1004): without
    * NtFlushBuffersFileEx() there is nothing to attempt - the absence is
@@ -321,6 +329,14 @@ void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env) {
    * per-filesystem refusals latch on the evidence, at the first rejected
    * granular call */
   io->caps.granular_flush = io->caps.granular_flush && imports.NtFlushBuffersFileEx != nullptr;
+}
+
+/* No flush-free push on this platform: the NOMETASYNC shape is served by
+ * the data-sync-only flush - a flush request, the durability positions'
+ * subject. See the declaration in osal.h. */
+MDBX_INTERNAL bool osal_io_push_flush_free(const MDBX_env *env) {
+  (void)env;
+  return false;
 }
 
 /*----------------------------------------------------------------------------*/
