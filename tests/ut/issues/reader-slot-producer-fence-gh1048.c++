@@ -81,8 +81,11 @@
 // isolated by the isolated_db_guard factory, so no foreign rows exist and no tolerance is due.
 //
 // The copies are isolated: the isolated_db_guard factory gives each process its own
-// "<base>.<pid>" instance claimed by the exclusive marker, so the concurrent copies (parallel
-// ctest workers, multi-copy audit runs) neither collide on the path nor share the reader table.
+// "<base>.<pid>.<stamp>" instance claimed by the exclusive marker, and every deletion of
+// the factory runs behind the engine's ENSURE_UNUSED refusal gates (no bare unlink of a
+// live copy's files), so the concurrent copies (parallel ctest workers, multi-copy audit
+// runs) neither collide on the path nor share the reader table
+// (https://github.com/Mithril-mine/libmdbx-devel/issues/1117).
 //
 // The jitter injection (MDBX_DBG_JITTER via mdbx_setup_debug(), which requires an MDBX_DEBUG>0
 // build; in other builds the flag is silently dropped and the unit runs unjittered) widens the

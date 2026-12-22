@@ -28,7 +28,12 @@
 /// `-lck` files and a directory environment as well — so a failed `ASSERT_*`
 /// or `GTEST_SKIP()` leaves nothing behind. In-process cleanup cannot cover a
 /// test that crashes or is killed by its timeout; the constructor-side delete
-/// keeps the next run clean in that case. The holder of the guard must close
+/// keeps the next run clean in that case. The bare unlink carries a residual
+/// risk on shared fixed paths: it is the substrate of the parallel-copies
+/// storm (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1117),
+/// so a scenario with several concurrently running copies of one test on this
+/// guard's paths is inadmissible - such copies take the ENSURE_UNUSED-backed
+/// isolated_db_guard instead. The holder of the guard must close
 /// its environments before the destruction: on Windows a mapped file cannot
 /// be deleted.
 
