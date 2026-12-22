@@ -661,6 +661,49 @@ typedef mode_t mdbx_mode_t;
 
 /*----------------------------------------------------------------------------*/
 
+/* The atomic-capable types below (MDBX_atomic_uint32_t, MDBX_atomic_uint64_t,
+ * MDBX_atomic_size_t) carry the standard-atomic view of their fields where
+ * the compiler provides <stdatomic.h> or <atomic>; elsewhere only the plain
+ * volatile member remains, which preserves the size, the alignment and the
+ * layout in either case. The same conditions gate the library's own atomic
+ * implementation (src/atomics-types.h), so the views are always consistent. */
+
+/** \brief The GNU-extension marker for an anonymous struct member, the same
+ * definition as the library's internal one (src/preface.h), which allows
+ * the split half-word view inside \ref MDBX_atomic_uint64_t. */
+#ifndef __anonymous_struct_extension__
+#if defined(__GNUC__) || defined(__clang__)
+#define __anonymous_struct_extension__ __extension__
+#else
+#define __anonymous_struct_extension__
+#endif /* __anonymous_struct_extension__ */
+#endif /* __anonymous_struct_extension__ */
+
+#if !defined(__BYTE_ORDER__) && (defined(_WIN32) || defined(_WIN64) || defined(__CYGWIN__))
+/* Windows is little-endian by definition and its compilers don't predefine
+ * the byte order macros; the big-endian toolchains outside the GNU family
+ * predefine them the same way. */
+#define __ORDER_LITTLE_ENDIAN__ 1234
+#define __ORDER_BIG_ENDIAN__ 4321
+#define __BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__
+#endif /* __BYTE_ORDER__ */
+
+#if !defined(__cplusplus) &&                                                                                           \
+    (defined(__CODEGEARC__) ||                                                                                         \
+     (defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L || __has_extension(c_atomic)))) &&                     \
+    !defined(__STDC_NO_ATOMICS__) &&                                                                                   \
+    ((defined(__GNUC__) && !defined(__clang__) && (__GNUC__ * 100 + __GNUC_MINOR__ >= 409)) ||                         \
+     (defined(__clang__) && (__clang_major__ * 100 + __clang_minor__ >= 308)) ||                                       \
+     !(defined(__GNUC__) || defined(__clang__)))
+#include <stdatomic.h>
+#define MDBX_ATOMIC_C11A 1
+#elif defined(__cplusplus) && (defined(_MSC_VER) || __cplusplus >= 201103L)
+#include <atomic>
+#define MDBX_ATOMIC_C11A 1
+#endif /* MDBX_ATOMIC_C11A */
+
+/*----------------------------------------------------------------------------*/
+
 /** \addtogroup c_api
  * @{ */
 
@@ -6041,6 +6084,139 @@ LIBMDBX_API int mdbx_get_ex(const MDBX_txn *txn, MDBX_dbi dbi, MDBX_val *key, MD
  * \retval MDBX_EINVAL        An invalid parameter was specified. */
 LIBMDBX_API int mdbx_get_equal_or_great(const MDBX_txn *txn, MDBX_dbi dbi, MDBX_val *key, MDBX_val *data);
 
+/*----------------------------------------------------------------------------*/
+
+/* The split half-word view inside MDBX_atomic_uint64_t is an anonymous struct
+ * member - a nonstandard extension for MSVC (C4201), which is why the
+ * atomic-capable types below are enclosed by the local warning suppression;
+ * the doxygen comments and the layout do not depend on the pragmas. */
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4201) /* nonstandard extension used: nameless struct/union members of the atomic types */
+#endif                          /* _MSC_VER (warnings) */
+
+/** \brief The atomic-capable 32-bit unsigned integer type of the public
+ * structures whose fields the library accesses by atomic operations.
+ * \ingroup c_crud
+ * \see MDBX_cache_entry_t for the usage contract.
+ *
+ * The union carries the plain volatile member to preserve the size, the
+ * alignment and the layout of an ordinary `uint32_t`, and the standard-atomic
+ * view where `<stdatomic.h>` or `<atomic>` is available. Users should not
+ * access such fields directly: the library reads and writes them as atomic
+ * words, and the documented initializer (\ref mdbx_cache_init() for
+ * \ref MDBX_cache_entry_t) is the only legal way to set up them before
+ * the first multithreaded access. */
+typedef union MDBX_atomic_uint32 {
+#if defined(__cplusplus)
+  /* A user-provided empty constructor keeps the union default-constructible
+   * (a non-trivial std::atomic default constructor would delete it) and
+   * leaves it uninitialized, exactly as the plain C view does. */
+  MDBX_atomic_uint32() noexcept {}
+#endif                    /* __cplusplus */
+  volatile uint32_t weak; /**< The plain volatile view, the same width and alignment as `uint32_t`. */
+#if defined(MDBX_ATOMIC_C11A)
+#if defined(__cplusplus)
+  std::atomic<uint32_t> c11a; /**< The standard-atomic view for the library's own use. */
+#else
+  volatile _Atomic uint32_t c11a; /**< The standard-atomic view for the library's own use. */
+#endif
+#endif /* MDBX_ATOMIC_C11A */
+} MDBX_atomic_uint32_t;
+
+/** \brief The atomic-capable 64-bit unsigned integer type of the public
+ * structures whose fields the library accesses by atomic operations.
+ * \ingroup c_crud
+ * \see MDBX_cache_entry_t for the usage contract.
+ *
+ * The union carries the plain volatile member to preserve the width of an
+ * ordinary `uint64_t`, and the standard-atomic view where `<stdatomic.h>` or
+ * `<atomic>` is available. Its 8-byte alignment is a part of the layout
+ * contract: the library's atomic operations on 64-bit values require it even
+ * on the 32-bit platforms where a plain `uint64_t` is 4-byte aligned, so the
+ * alignment of an enclosing structure may be greater than one implied by
+ * `uint64_t` alone. Users should not access such fields directly: the library
+ * reads and writes them as atomic words, and the documented initializer
+ * (\ref mdbx_cache_init() for \ref MDBX_cache_entry_t) is the only legal way
+ * to set up them before the first multithreaded access. */
+typedef union MDBX_atomic_uint64 {
+#if defined(__cplusplus)
+  /* A user-provided empty constructor keeps the union default-constructible
+   * (a non-trivial std::atomic default constructor would delete it) and
+   * leaves it uninitialized, exactly as the plain C view does. */
+  MDBX_atomic_uint64() noexcept {}
+#endif /* __cplusplus */
+#if defined(__cplusplus) && __cplusplus >= 201103L
+  alignas(8) volatile uint64_t weak; /**< The plain volatile view, the same width as `uint64_t`. */
+#elif !defined(__cplusplus) && defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+  _Alignas(8) volatile uint64_t weak; /**< The plain volatile view, the same width as `uint64_t`. */
+#elif defined(_MSC_VER)
+  __declspec(align(8)) volatile uint64_t weak; /**< The plain volatile view, the same width as `uint64_t`. */
+#elif defined(__GNUC__) || defined(__clang__)
+  __attribute__((__aligned__(8))) volatile uint64_t weak; /**< The plain volatile view, the same width as `uint64_t`. */
+#else
+  /* No alignment specifier here: this leg is unreachable for the supported
+   * compilers set (the library refuses such a compiler by #error, see
+   * src/atomics-types.h) and exists only for exotic standalone users of
+   * the header, where the union keeps the plain uint64_t alignment. */
+  volatile uint64_t weak; /**< The plain volatile view, the same width as `uint64_t`. */
+#endif /* alignment */
+#if defined(MDBX_ATOMIC_C11A)
+#if defined(__cplusplus)
+  std::atomic<uint64_t> c11a; /**< The standard-atomic view for the library's own use. */
+#else
+  volatile _Atomic uint64_t c11a; /**< The standard-atomic view for the library's own use. */
+#endif
+#endif /* MDBX_ATOMIC_C11A */
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && defined(__ORDER_BIG_ENDIAN__) &&                    \
+    !defined(__cplusplus)
+  /** The split half-word view for the library's fallback legs on the
+   * platforms without a whole-word atomic access. */
+  __anonymous_struct_extension__ struct {
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    MDBX_atomic_uint32_t low, high;
+#elif __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    MDBX_atomic_uint32_t high, low;
+#else
+#error "FIXME: Unsupported byte order"
+#endif /* __BYTE_ORDER__ */
+  };
+#endif /* __BYTE_ORDER__ */
+} MDBX_atomic_uint64_t;
+
+/** \brief The atomic-capable word-size (as `size_t`) unsigned integer type of
+ * the public structures whose fields the library accesses by atomic
+ * operations. \ingroup c_crud
+ * \see MDBX_cache_entry_t for the usage contract.
+ *
+ * The union follows the host's address-space width and carries the plain
+ * volatile member to preserve the size, the alignment and the layout of an
+ * ordinary `size_t`, and the standard-atomic view where `<stdatomic.h>` or
+ * `<atomic>` is available. Users should not access such fields directly: the
+ * library reads and writes them as atomic words, and the documented
+ * initializer (\ref mdbx_cache_init() for \ref MDBX_cache_entry_t) is the
+ * only legal way to set up them before the first multithreaded access. */
+typedef union MDBX_atomic_size {
+#if defined(__cplusplus)
+  /* A user-provided empty constructor keeps the union default-constructible
+   * (a non-trivial std::atomic default constructor would delete it) and
+   * leaves it uninitialized, exactly as the plain C view does. */
+  MDBX_atomic_size() noexcept {}
+#endif                  /* __cplusplus */
+  volatile size_t weak; /**< The plain volatile view, the same width and alignment as `size_t`. */
+#if defined(MDBX_ATOMIC_C11A)
+#if defined(__cplusplus)
+  std::atomic<size_t> c11a; /**< The standard-atomic view for the library's own use. */
+#else
+  volatile _Atomic size_t c11a; /**< The standard-atomic view for the library's own use. */
+#endif
+#endif /* MDBX_ATOMIC_C11A */
+} MDBX_atomic_size_t;
+
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif /* _MSC_VER (warnings) */
+
 /** \brief Lightweight transparent cache entry structure used by \ref mdbx_cache_get().
  * \ingroup c_crud
  *
@@ -6053,15 +6229,32 @@ LIBMDBX_API int mdbx_get_equal_or_great(const MDBX_txn *txn, MDBX_dbi dbi, MDBX_
  * \note The cache structure allows it to be placed in shared memory and used by multiple processes.
  * However, such interaction and management are not provided by libmdbx in any way yet now.
  *
- * \note An each cache entry must be initialized by \ref mdbx_cache_init() before first use. */
+ * \note An each cache entry must be initialized by \ref mdbx_cache_init() before first use.
+ * Only \ref mdbx_cache_init() is the legal initializer of an entry: it is the only way to set up
+ * the atomic fields \ref MDBX_atomic_uint64_t "trunk_txnid", \ref MDBX_atomic_size_t "offset" and
+ * \ref MDBX_atomic_uint32_t "length" before the first multithreaded access. The library accesses
+ * these three fields as atomic words and publishes/validates them together with
+ * `last_confirmed_txnid`, so users must not read or write them directly
+ * (neither by the plain `weak` view, nor otherwise) while an entry could be
+ * used concurrently.
+ *
+ * \note In C++ the brace `MDBX_cache_entry_t e{}` initialization is NOT a zero-fill
+ * of the entry anymore: the `{}` initializers of the atomic field unions run
+ * their user-provided constructors, which leave the fields uninitialized
+ * (as the default declaration in C does). Use \ref mdbx_cache_init() instead
+ * of the `{}` idiom, which was silently safe while the fields were plain. */
 typedef struct MDBX_cache_entry {
-  uint64_t trunk_txnid;          /**< The transaction/MVCC-snapshot ID of a page or other internal DB structure
-                                  *   that hold the cached data or reflect it state. */
-  uint64_t last_confirmed_txnid; /**< The recent transaction/MVCC-snapshot ID wherein the cache entry
-                                  *   was checked and confirmed. */
-  size_t offset;                 /**< The offset of cached data value for a corresponding key.
-                                  *   The zero value means \ref MDBX_NOTFOUND. */
-  uint32_t length;               /**< The length of cached data value for a corresponding key. */
+  MDBX_atomic_uint64_t trunk_txnid; /**< The transaction/MVCC-snapshot ID of a page or other internal DB structure
+                                     *   that hold the cached data or reflect it state.
+                                     *   The library accesses this field as an atomic word. */
+  uint64_t last_confirmed_txnid;    /**< The recent transaction/MVCC-snapshot ID wherein the cache entry
+                                     *   was checked and confirmed.
+                                     *   The library accesses this field as a 64-bit atomic word. */
+  MDBX_atomic_size_t offset;        /**< The offset of cached data value for a corresponding key.
+                                     *   The zero value means \ref MDBX_NOTFOUND.
+                                     *   The library accesses this field as an atomic word. */
+  MDBX_atomic_uint32_t length;      /**< The length of cached data value for a corresponding key.
+                                     *   The library accesses this field as an atomic word. */
 } MDBX_cache_entry_t;
 
 /** \brief Initializes the cache entry before the first use.
@@ -6069,12 +6262,15 @@ typedef struct MDBX_cache_entry {
  * \see MDBX_cache_entry
  * \see mdbx_cache_get()
  *
+ * \note This is the only legal initializer of a cache entry and it must be
+ * completed before the first multithreaded access to the entry.
+ *
  * \param [out] entry  The address of an \ref MDBX_cache_entry_t structure
  *                     to be initialized. */
 LIBMDBX_INLINE_API(void, mdbx_cache_init, (MDBX_cache_entry_t * entry)) {
-  entry->offset = 0;
-  entry->length = 0;
-  entry->trunk_txnid = 0;
+  entry->offset.weak = 0;
+  entry->length.weak = 0;
+  entry->trunk_txnid.weak = 0;
   entry->last_confirmed_txnid = 0;
 }
 

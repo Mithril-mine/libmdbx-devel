@@ -164,11 +164,16 @@
 #else
 #define __GNUC_PREREQ(maj, min) (0)
 #endif
+/* The macro may already come from the public mdbx.h, whose definition is
+ * guarded the same way: whichever is included first wins, and the bodies
+ * are equivalent, so both include orders yield the same semantics. */
+#ifndef __anonymous_struct_extension__
 #if defined(__GNUC__)
 #define __anonymous_struct_extension__ __extension__
 #else
 #define __anonymous_struct_extension__
 #endif
+#endif /* __anonymous_struct_extension__ */
 /* The Windows SDK's specstrings_strict.h provides its own __fallthrough. */
 #ifndef __fallthrough
 #if defined(__cplusplus) && __cplusplus >= 201703L

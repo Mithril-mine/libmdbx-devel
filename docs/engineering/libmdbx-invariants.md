@@ -491,6 +491,82 @@ release-записи), и исход «старый txnid + свежие дан�
 reader-slot-producer-fence-gh1048
 (tests/ut/issues/reader-slot-producer-fence-gh1048.c++).
 
+<!-- @anchor: cache-entry-seqlock-publication -->
+### Лемма `cache-entry-seqlock-publication`: MT-публикация get-cached — release-записи самих полей и acquire-перечитывания вместо volatile-подглядываний
+
+Правило seqlock-кэша (src/api-get-cached.c): и поля данных `trunk_txnid`/`offset`/`length`,
+и маркер `last_confirmed_txnid` записи кэша (MDBX_cache_entry_t, mdbx.h) — атомарные
+слова, и обе стороны протокола упорядочены доступами самих слов. Писатель
+(`mdbx_cache_get()` на пути `> MDBX_CACHE_HIT`): `safe64_reset_compare()` маркера
+(poison UINT64_MAX) → release-записи полей (`mo_AcquireRelease`: обнуление
+`trunk_txnid`, затем `offset`/`length`, затем валидный `trunk_txnid`) →
+`safe64_write()` маркера (release-store на C11-ноге, `osal_fence_producer()` +
+release-запись старшей половины на fallback-ногах, src/atomics-ops.h). Читатель:
+начальный снапшот — `safe64_read()` маркера (acquire) и relaxed-чтения полей, затем
+в цикле валидации acquire-перечитывания полей (`mo_AcquireRelease`) и финальный
+`safe64_read()` маркера; guard принимает только согласованую тройку «маркер ==
+маркер == третий маркер» при равенстве полей снапшота и перечитываний. Поля —
+атомарно-способные union-типы публичной структуры (MDBX_atomic_uint64_t /
+MDBX_atomic_size_t / MDBX_atomic_uint32_t), той же ширины, выравнивания и
+раскладки, что прежние plain-поля (пины — static_assert в
+tests/ut/api/get-cached/trivia.c++); C++-обёртка mdbx::cache_entry копирует
+записи через объектное представление. Дефект прежней формы: перечитывания полей
+читателем стояли volatile-plain ДО acquire-якоря `safe64_read()` и им не
+упорядочивались, а начальный снапшот был volatile-копией всей структуры — на
+32-битных платформах нецелословной в том числе по маркеру; ложный PASS пары
+«устаревший валидный маркер + свежие поля» давал MDBX_CACHE_HIT на страницу
+будущей MVCC-версии — нарушение snapshot-корректности. Класс тот же, что у
+consumer-края слота читателя
+([#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072), лемма
+`@anchor:reader-slot-double-read-validation-fence`), сайт другой
+([#1088](https://github.com/Mithril-mine/libmdbx-devel/issues/1088)).
+
+Доказательство закрываемого направления — литмус в форме
+[#382](https://github.com/Mithril-mine/libmdbx/issues/382), композиция в точности
+цикла валидации `mdbx_cache_get()`: x = маркер (0 — валидный старый, 1 — poison,
+2 — новая публикация), y = поля (0 — старые, 1 — свежие); P0: `W(x, 1);
+store_release(y, 1); W(x, 2)`; P1: `r1 = load_acquire(x); r2 = load_relaxed(y);
+r3 = load_acquire(x); r4 = load_acquire(y); r5 = load_acquire(x)`, guard принимает
+при `r1 = r3 = r5` и равенстве значений y в снапшоте и перечитывании.
+Опасный исход — «принято при свежих полях (y = 1 в r2 и r4) и устаревшем валидном
+маркере (r1 = r3 = r5 = 0)» — с прежней формой (plain-перечитывания y без
+атомарности) — Sometimes; с release-записью y и acquire-чтением y — Never:
+acquire-чтение r4, увидевшее свежие поля, синхронизируется с release-записью
+(C11 5.1.2.4p11), поэтому предшествующая ей по program order запись маркера
+W(x, 1) видна до r4 и до следующего за ней acquire-перечитывания r5 — старое
+значение r5 = 0 исключено (5.1.2.4p22), и равенства валидации требуют тогда
+старых полей в обоих снапшотах. На TSO пару «свежие поля + старый валидный
+маркер» исключает и порядок store-видимости (следует program order писателя),
+поэтому красной ноги на TSO-целях нет и при прежней форме. Вердикты — по
+модельному анализу, herd7 локально не запускался.
+
+Граница правила. (а) Начальные чтения полей relaxed: направление «свежие поля в
+начальном снапшоте» закрывается не самими relaxed-чтениями, а guard-равенствами —
+relaxed-чтение допустимо ровно потому, что его результат проверяется
+acquire-перечитыванием и финальным acquire-якорем, та же форма
+`mvcc_snapshot_oldest_rw()` (src/mvcc-readers.c), что и в семье слота читателя.
+(б) Producer-ограда между полями и маркером не нужна и не возвращается (снята
+[#1090](https://github.com/Mithril-mine/libmdbx-devel/issues/1090)): порядок
+«поля → маркер» несёт sequenced-before одного потока плюс release-ноги лестницы
+(mo_c11_store отображает mo_AcquireRelease в memory_order_release), маркер
+завершает публикацию release-store'ом на C11-ноге; release-записи полей не
+требуют ограды и перед собой — pair-им с acquire-перечитываниями потребителя.
+(в) Маркер остаётся plain `uint64_t` в публичной структуре: все его MT-доступы
+уже идут через safe64-семью с punning-кастами, целословность и порядок даёт сама
+семья; правило не требует атомарного типа для поля, чьи доступы уже
+упорядочены. (г) Эксклюзивные ноги вне правила: `cache_get()` работает с
+приватной копией снапшота либо с записью пользователя под документированным
+single-threaded контрактом `mdbx_cache_get_SingleThreaded()` — поля там
+доступны plain-видом `weak` (комментарий при cache_get()); `mdbx_cache_init()`
+(mdbx.h) — единственный легальный инициализатор до первого MT-доступа;
+shared-memory-использование несколькими процессами библиотекой не
+предоставляется (note при MDBX_cache_entry_t в mdbx.h). (д) Пин формы —
+стресс-юнит get-cached/multithread
+(tests/ut/api/get-cached/multithread.c++); вероятностная красная нога
+«свежие поля + устаревший маркер» отдельным юнитом не выделена — окно требует
+слабой памяти, на TSO-целях не воспроизводится (как у семьи слота читателя до
+юнита gh1048).
+
 <!-- @anchor: lck-fileid-publication-ordering -->
 ### Лемма `lck-fileid-publication-ordering`: публикация fileid lck-файла — producer-ограда перед plain-стором дескриптора, consumer-ограда после guard-чтения
 
@@ -652,7 +728,7 @@ high + старый low», составленную из разных мгнов
 | INV-E1 | Лестницы mdbx_env_create/open/close освобождают ровно выделенное |
 | INV-CACHE1 | 7-статусная машина get-cached: фильтры `> DIRTY` и `> HIT` корректны по порядку enum; CONFIRMED опирается на INV-P1 (re-stamp root) |
 | INV-CXX1..CXX3 | managed-обёртки C++: матрица null-on-death/keep-on-mismatch на всех выходах; ctor exception safety делегированием; пользовательские исключения пересекают C-границу только через exception_thunk |
-| LEM-V9-CACHE-SEQLOCK | MT-публикация get-cached — корректный seqlock (poison → поля → publish) |
+| LEM-V9-CACHE-SEQLOCK | MT-публикация get-cached — корректный seqlock (poison → поля → publish) — лемма `@anchor:cache-entry-seqlock-publication` |
 | LEM-V9-VSIZE-CAP | `valsize_max ≤ 0x7FF00000` — валидирует `(int)`-геттеры лимитов и uint32-хранение длины кэша |
 | table-absent-in-snapshot-codes | Коды ответов случая «записи именованной таблицы нет в снимке транзакции» (таблица создана после начала снимка либо отсутствует в нём) разделены по классам входов и закреплены контрактом `mdbx.h`. Поиск по имени: `mdbx_dbi_open()` существующей в окружении таблицы без `MDBX_CREATE` и `mdbx_dbi_stat()` отвечают `MDBX_NOTFOUND` — причину видно и можно отличить от прочих ошибок. `mdbx_dbi_flags_ex()` отвечает `MDBX_NOTFOUND` с нулевыми флагами и состоянием (`@anchor:dbi-flags-ex-absent-notfound`, src/api-dbi.c): присутствие записи проверяет `tbl_fetch()` по снимку транзакции, «absent» здесь не нормализуется. Операции с данными и таблицей по хендлу, непригодному в этой транзакции, — `mdbx_get()`/`mdbx_put()`/`mdbx_del()`, операции курсора, `mdbx_dbi_rename()`, `mdbx_dbi_sequence()`, `mdbx_drop()` — отвечают `MDBX_BAD_DBI` (нормализация `tbl_refresh_absent2baddbi()`, src/cogs.h; в читающей транзакции `mdbx_drop()` и `mdbx_dbi_rename()` отказывают `MDBX_EACCESS` из RO-проверки `check_txn_rw()` раньше проверки хендла и снимка, а `mdbx_dbi_sequence()` проверяет хендл раньше RO-отказа — `dbi_check()` с ответом `MDBX_BAD_DBI` по дрейфу последовательности и stale-обновление предшествуют `MDBX_EACCESS` на ненулевом increment (пины — ноги `dead_handle_freed_reader_answers` и `same_flags_recreate_commit_no_stale` юнита table-lifecycle-matrix: мёртвый хендл + RO + increment → `MDBX_BAD_DBI`, валидный хендл → `MDBX_EACCESS`)). При этом чужой зафиксированный `mdbx_drop()` освобождает dbi-слот окружения, так что операции по номеру такого хендла отвечают `MDBX_BAD_DBI` уже из проверки хендла, а снимок читателя продолжает обслуживать таблицу через повторное открытие по имени. Случай «запись в снимке есть, хендл устарел» (таблица удалена и пересоздана под тем же именем, в том числе с другим набором флагов) сохраняет ответ `mdbx_dbi_flags_ex()` ровно прежним — `MDBX_SUCCESS` + `MDBX_DBI_STALE` с флагами из кэша связки хендла (`txn->dbs[dbi]`); штатный способ узнать устаревание хендла. Критерий применимости форм — дрейф последовательности слота: чужой зафиксированный drop освобождает слот (закрытие/перевыпуск), и операции по номеру отвечают `MDBX_BAD_DBI` уже из проверки хендла; drop+re-create под тем же именем в одной транзакции (один commit) слот сохраняет — re-create с иными флагами переключает реестр с новым sequence и делает хендл устаревшим (форма `MDBX_SUCCESS` + `MDBX_DBI_STALE` выше), а same-flags re-create кэш-форму и компараторы не меняет: третья форма — `mdbx_dbi_flags_ex()` отвечает `MDBX_SUCCESS` без `MDBX_DBI_STALE`, и снимок читателя обслуживает собственные данные (пин — нога `same_flags_recreate_commit_no_stale` юнита table-lifecycle-matrix). Контракт проверки присутствия: она не пишет ни кэшированной записи, ни состояния хендла, ни слот хендла — запись `txn->dbs[dbi]` сохраняется до `tbl_fetch()` и безусловно восстанавливается после (сам `tbl_fetch()` пишет в транзакцию только `txn->dbs[dbi]` и делает это до собственной проверки высоты, поэтому восстановление обязательно на всех исходах; чтения страниц под ним — следующая оговорка); как и любое чтение страницы, поиск увеличивает счётчик чтений страниц (`txn->ops_pget`, виден через `mdbx_txn_info()`), а на повреждённой странице помечает транзакцию сломанной (`MDBX_TXN_ERROR`). Иначе запись снимка в кэше разряжает стражи последующих операций: `mdbx_get()`/`mdbx_put()`/`mdbx_del()`, курсоры, `mdbx_dbi_stat()`, `mdbx_dbi_sequence()`, `mdbx_dbi_rename()` отвечали бы `MDBX_SUCCESS` для таблицы, пересозданной с другим набором флагов, где по контракту `mdbx.h` положено `MDBX_INCOMPATIBLE`, а инвариант `dbi_bind()` (`(txn->dbs[dbi].flags | DB_VALID) == env->dbs_flags[dbi]`) нарушался бы на последующем `mdbx_dbi_open()`. Доказательство: юнит `absent-snapshot-table-codes-gh0630` (tests/ut/issues/absent-snapshot-table-codes-gh0630.c++), нога `mdbx_dbi_flags_ex()` красная на базе (было `MDBX_SUCCESS` + `MDBX_DBI_STALE` + флаги реестра), ноги пересоздания с другим набором флагов — читающая — красные на варианте, клавшем запись снимка в кэш транзакции: показаны отказы ноги `flags_ex` (прежний ответ) и `mdbx_get()` (ожидалось `MDBX_INCOMPATIBLE`), после чего инвариант `dbi_bind()` прерывает запуск до ноги с голым `MDBX_DB_ACCEDE`. Достижимая в одном окружении форма устаревшего пишущего хендла — носитель семьи: движок держит единственного писателя, re-create несёт вложенная транзакция, хендл носителя следует за переключением реестра (лемма dropped-table-recreate-honest-binding), и `mdbx_put()` обслуживает свежее воплощение — `MDBX_SUCCESS` с уже переключёнными флагами и без `MDBX_DBI_STALE` (пин — нога `carrier_put_follows_recreate_switch` юнита table-lifecycle-matrix). Ответ `MDBX_INCOMPATIBLE` — форма чужого читателя, закреплённая юнитом gh0630; запись в читающей транзакции отказывает `MDBX_EACCESS` из RO-проверки `check_txn_rw()` раньше проверки хендла и снимка — issue [#630](https://github.com/Mithril-mine/libmdbx-devel/issues/630) |
 | failed-open-keeps-env-handle-state | Неудачный `mdbx_dbi_open()` не меняет состояние хендлов окружения (`env->dbs_flags[]`, `env->kvs[].name`, `env->dbi_seqs[]`, `env->n_dbi`): слот, найденный сканом по имени с `DB_VALID`, — чужой и живой, его владельцы продолжают обслуживаться (`mdbx_dbi_stat()`/`mdbx_get()` отвечают `MDBX_SUCCESS` по снимку с записью таблицы), а имя и номер не освобождаются для перевыделения под тем же номером. Отказ возвращает код (`MDBX_NOTFOUND`, `MDBX_INCOMPATIBLE`, `MDBX_EINVAL`, `MDBX_DANGLING_DBI`, коды отказа-валидации `tbl_fetch()`) и пишет только в собственную копию транзакции (`txn->dbi_state`, `txn->dbi_seqs`, `txn->dbs[dbi]` — импорт ленивого связывания и запись поиска в кэш хендла; их отката нет и не требуется: стражи seq/state перевычисляются при следующем обращении). Нога re-create `dbi_bind()` на слоте, найденном сканом (`drop` в той же транзакции + open с `MDBX_CREATE` и иными флагами, [#1003](https://github.com/Mithril-mine/libmdbx-devel/issues/1003)), с 19.12.2026 пишет сначала N_TREE-запись честного пересоздания (`tbl_create()`/`tbl_rebind()`), и лишь после успеха переключает реестр (`dbi_rebind()`: poison, компараторы, флаги, seq): отказы ноги — отказ записи записи (MAP_FULL и пр.) и out-of-memory узла undo — приходят с нетронутым реестром; отказ над таблицей, удалённой в этой семье транзакций (метка `DBI_SLAIN` — собственный факт семьи, `mdbx_drop()`, а не гипотеза о снимке: отсутствие записи установлено самим drop'ом), на ВСЕХ выходах с ошибкой пути открытия восстанавливает txn-состояние слота к форме drop'а — `DBI_SLAIN` плюс биты «новой таблицы» семьи (`DBI_CREAT\|DBI_FRESH\|DBI_DIRTY`), снятые до сброса ветки скана и `dbi_import()`. Одна точка восстановления — выход `gone:` и ветка `bailout:` `dbi_open_locked()` (форма запомнена до `dbi_check()`, чей ленивый импорт перезаписывает состояние): они покрывают отказ импорта, отказ хвоста `dbi_bind()` (`MDBX_EINVAL` несовпавших компараторов при равных persistent-флагах), `MDBX_INCOMPATIBLE`, отказы ноги re-create `dbi_bind_recreate()` (alloc узла undo, `tbl_create()`, `dbi_rebind()`, висячие курсоры, непустая таблица) и отказ-ссылку `tbl_fetch()` (не `MDBX_NOTFOUND`) — исключений на пути открытия не осталось; для прямых вызывающих `dbi_bind()` без сброса ветки скана (lockfree-fastpath `dbi_open()`) та же восстановление выполняет `dbi_bind_fail_slain()`, вызовы которой в `dbi_bind_recreate()` идемпотентны — commit закрывает слот как после обычного drop'а, abort закрывает его для созданной в семье таблицы, повторный open по имени отвечает кодами slain-хэндла; отсутствие записи в снимке проверяется `tbl_fetch()` напрямую, без `dbi_gone()`, поэтому состояния хэндлов родителей не повреждаются, а при abort переключение реестра откатывается узлами `dbi_rebind_tracking_t` (список мест: `dbi_update()`). Места: `dbi_open_locked()` (src/dbi.c) — метка `gone:` достижима только из ветки скана и не закрывает слот; `bailout:` откатывает registry-записи только для слота, выделенного этим вызовом (`slot_claimed`): poison очищается, а с клоном имени `dbi_close_locked()` освобождает слот через defer-цепочку (bump seq, сжатие `n_dbi`); без клона имя не присваивалось — close находит безымянный слот и не делает ничего, остаются bump seq и рост `n_dbi`, для безымянного свободного слота это безвредно. Незаявленный слот ветки SLAIN+CREATE реестра не трогается и сохраняет метку `DBI_SLAIN` в состоянии транзакции (её перезаписывают сброс ветки скана и `dbi_import()` на пути к `tbl_create()`, поэтому бит восстанавливается): повторный open по имени отвечает кодами slain-хендла — `MDBX_NOTFOUND` без `MDBX_CREATE`, повторная попытка re-create с ним. Drop той же транзакции откладывает закрытие слота до коммита (`mdbx_drop()`, src/api-dbi.c), поэтому метка DBI_SLAIN хендла не означает освобождённый слот; в дефолтных сборках lockfree-fastpath `dbi_open()` сам отвечает `MDBX_NOTFOUND` для SLAIN-хендла, не трогая слот, — разрушительный путь остаётся только в локинг-slowpath, т.е. и в сборках без `MDBX_ENABLE_DBI_LOCKFREE`. Доказательство: юнит `absent-open-anomaly-gh0987` (tests/ut/issues/absent-open-anomaly-gh0987.c++), ноги `incompatible_open_keeps_handle` и `drop_in_same_txn_keeps_handle` красные на базе (чужие читатели получали `MDBX_BAD_DBI`), нога drop — красная в сборке без `MDBX_ENABLE_DBI_LOCKFREE`; ноги `writer_handle_survives_absent_open` и `predating_incompatible_open_keeps_newer_handle` — пин публичного репорта [Mithril-mine/libmdbx#381](https://github.com/Mithril-mine/libmdbx/issues/381) — красные на базе (хендл пишущей транзакции и хендл более свежего читателя получали `MDBX_BAD_DBI`); нога `family_created_enomem_commit_gone` юнита table-lifecycle-matrix (tests/ut/dbi/table-lifecycle-matrix.c++) пинит ENOMEM ноги re-create над семейной таблицей и закрытие её слота коммитом базовой; соседняя лемма table-absent-in-snapshot-codes — issues [#987](https://github.com/Mithril-mine/libmdbx-devel/issues/987), [#630](https://github.com/Mithril-mine/libmdbx-devel/issues/630) |

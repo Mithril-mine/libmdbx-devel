@@ -94,7 +94,7 @@ TEST(cursor_contracts, cache_status_machine) {
     MDBX_val key = key_of(kb, 5), data;
     MDBX_cache_entry_t entry;
     mdbx_cache_init(&entry);
-    entry.trunk_txnid = 5;
+    entry.trunk_txnid.weak = 5;
     entry.last_confirmed_txnid = 3; /* newer than the trunk: impossible */
     const MDBX_cache_result_t r = mdbx_cache_get(reader.handle(), dbi, &key, &data, &entry);
     EXPECT_EQ(MDBX_INVALID, r.errcode);

@@ -99,7 +99,7 @@ bool case3_error_paths(mdbx::env env, get_cached_t get_cached) {
   {
     auto rt = env.start_read();
     mdbx_cache_init(&entry);
-    entry.trunk_txnid = rt.id() + 5;
+    entry.trunk_txnid.weak = rt.id() + 5;
     entry.last_confirmed_txnid = rt.id() + 10;
     r = get_cached(rt, table, mdbx::slice("key"), &data, &entry);
     if (r.status != MDBX_CACHE_BEHIND) {
@@ -112,7 +112,7 @@ bool case3_error_paths(mdbx::env env, get_cached_t get_cached) {
   {
     auto rt = env.start_read();
     mdbx_cache_init(&entry);
-    entry.trunk_txnid = (rt.id() > 2) ? rt.id() - 2 : 1;
+    entry.trunk_txnid.weak = (rt.id() > 2) ? rt.id() - 2 : 1;
     entry.last_confirmed_txnid = rt.id() + 5;
     r = get_cached(rt, table, mdbx::slice("key"), &data, &entry);
     if (r.status != MDBX_CACHE_UNABLE) {
