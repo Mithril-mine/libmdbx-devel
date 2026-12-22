@@ -263,7 +263,9 @@ int txn_ro_start(MDBX_txn *txn, bool prepare_only) {
     eASSERT0(env, txn->n_dbi == 0);
     reader_slot_t *slot = txn->ro.slot;
     if (likely(slot)) {
-      eASSERT0(env, slot->snapshot_pages_used.weak == 0);
+      /* the used field is NOT reset by mvcc_bind_slot(): a recycled slot of a killed process
+       * carries the stale non-zero value here (mvcc_cleanup_dead() zeroes only the pid), so
+       * asserting zero would be a false shot; the store below zeroes it for the prepared txn */
       /* only the owner writes a valid txnid, the marker repels a kick - no concurrent txnid writer is reachable */
       eASSERT0(env, slot->txnid.weak >= SAFE64_INVALID_THRESHOLD);
       atomic_store32(&slot->snapshot_pages_used, 0, mo_Relaxed);
