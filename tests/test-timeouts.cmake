@@ -95,6 +95,7 @@ set(MDBX_TEST_TIMEOUTS
   "dbi-handle-lifetime-gh1003=120"
   "dbi-nested-txn=30"
   "dbi-rename-stale-gh0106=30"
+  "dbi-slot-clc-publication-gh1094=60"
   "dead-owner=60"
   "deepness-clamp-gh0085=30"
   "deferred-shrink-converge-gh0173=120"

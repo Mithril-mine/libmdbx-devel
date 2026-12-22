@@ -329,7 +329,12 @@ static __always_inline int couple_init(cursor_couple_t *couple, const MDBX_txn *
   if (unlikely(*dbi_state & DBI_STALE))
     return tbl_refresh_absent2baddbi(couple->outer.txn, cursor_dbi(&couple->outer));
 
-  return tbl_setup_ifneed(txn->env, kvx, tree);
+  /* cursor_init() передаёт общий слот env->kvs[dbi], проходы walk/copy -
+   * стековый kvx; tbl_setup_ifneed_shared() различает их сравнением
+   * указателя и guarded-заливку выполняет только для общего слота. Номер
+   * слота - арифметика указателя dbi_state (cursor_dbi() здесь нельзя:
+   * сигнатура walk/copy-пар не равна txn_signature). */
+  return tbl_setup_ifneed(txn->env, kvx, tree, (size_t)(dbi_state - txn->dbi_state));
 }
 
 __cold int cursor_init4walk(cursor_couple_t *couple, const MDBX_txn *const txn, tree_t *const tree, kvx_t *const kvx) {
