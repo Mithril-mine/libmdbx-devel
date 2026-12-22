@@ -55,7 +55,10 @@ MDBX_MAYBE_UNUSED static inline void osal_fence_full(void) {
 }
 
 /* A consumer (acquire-side) fence: no later load/store may be reordered
- * before the prior reads. Must be applied after the access being ordered. */
+ * before the prior reads. Must be applied after the access being ordered.
+ * The cost is leg-dependent: the C11/builtin legs emit an acquire fence and
+ * the MSC x86 legs a compiler barrier, but the generic fallback calls
+ * osal_fence_full(), i.e. a full barrier. */
 MDBX_MAYBE_UNUSED static inline void osal_fence_consumer(void) {
 #ifdef MDBX_HAVE_C11ATOMICS
   atomic_thread_fence(memory_order_acquire);
@@ -75,7 +78,9 @@ MDBX_MAYBE_UNUSED static inline void osal_fence_consumer(void) {
 
 /* A producer (release-side) fence: no earlier load/store may be reordered
  * after the subsequent writes. Must be applied before the access being
- * ordered. */
+ * ordered. The cost is leg-dependent: the C11/builtin legs emit a release
+ * fence and the MSC x86 legs a compiler barrier, but the generic fallback
+ * calls osal_fence_full(), i.e. a full barrier. */
 MDBX_MAYBE_UNUSED static inline void osal_fence_producer(void) {
 #ifdef MDBX_HAVE_C11ATOMICS
   atomic_thread_fence(memory_order_release);
