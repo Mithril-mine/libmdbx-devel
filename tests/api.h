@@ -388,6 +388,24 @@ LIBMDBX_API int mdbx_tst_env_steady_checkpoint(const MDBX_env *env, uint64_t *tx
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_dxb_grow(MDBX_env *env, uint64_t used_pgno, uint64_t size_pgno);
 
+/** \brief Reads the slot's sequence counter of the environment's dbi registry
+ * (env->dbi_seqs[dbi]) with acquire semantics - the publication edge the
+ * non-locking dbi consumers pair their config reads with.
+ *
+ * Read-only introspection of the registry's publication edges: a change of
+ * the returned value is how a rebind (dbi_rebind()), a close (dbi_close_locked(),
+ * dbi_update()), a re-issue (the clone leg of dbi_open_locked()) or a
+ * rollback restore (dbi_rebind_rollback()) becomes observable from outside
+ * the library. For the dbi-slot publication legs of the issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1094 unit.
+ *
+ * \param env  The environment to inspect.
+ * \param dbi  The slot number, below the environment's maps limit.
+ * \return The slot's sequence counter value, 0 for a bad handle or an
+ *         out-of-range slot.
+ * \ingroup c_testing */
+LIBMDBX_API uint32_t mdbx_tst_dbi_seq(const MDBX_env *env, size_t dbi);
+
 /** \brief Reads the readahead anchor edge in bytes.
  *
  * The internal readahead anchor packs the enable-bit in its LSB and the

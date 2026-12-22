@@ -758,6 +758,13 @@ __cold int mdbx_tst_env_steady_checkpoint(const MDBX_env *env, uint64_t *txnid, 
   return MDBX_SUCCESS;
 }
 
+__cold uint32_t mdbx_tst_dbi_seq(const MDBX_env *env, size_t dbi) {
+  if (unlikely(!env || dbi >= env->n_dbi))
+    return 0;
+  /* the same acquire form the dbi consumers read the publication edge with (dbi_changed()) */
+  return atomic_load32(&env->dbi_seqs[dbi], mo_AcquireRelease);
+}
+
 __cold int mdbx_tst_dxb_grow(MDBX_env *env, uint64_t used_pgno, uint64_t size_pgno) {
   if (unlikely(!env || !env->dxb_mmap.base || used_pgno > size_pgno))
     return MDBX_EINVAL;
