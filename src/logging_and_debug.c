@@ -521,6 +521,8 @@ struct mprobe_record {
   struct mprobe_record *next;
 };
 
+/* MPROBE_FLAG_FAULT_ONCE is the single-shot fault injection: the next fire
+ * injects once and auto-disarms (semantics in docs/engineering/probe-bus.md). */
 enum mprobe_record_flags { MPROBE_FLAG_ARMED = 1u << 0, MPROBE_FLAG_FAULT_ONCE = 1u << 1 };
 
 /* Global runtime state (single registry per process). Guarded by
@@ -719,8 +721,10 @@ void mdbx_probe_fault(struct mprobe_site *site, void *var) {
    * concurrent fire wins the pending code, the losers observe zero and are
    * counted as plain hits below. A multi-shot rule keeps its code, and a
    * disarmed site keeps a pending code until armed, so the plain load
-   * remains for both. No control-protocol setter yet - the leg is dead
-   * until a "once" ctl op exists. */
+   * remains for both. The ONCE semantics are the documented single-shot
+   * fault injection (see docs/engineering/probe-bus.md); the control
+   * protocol does not expose a "once" op yet, so this leg activates only
+   * when a future ctl op arms the flag. */
   size_t code = atomic_load_size(&rec->fault_code, mo_Relaxed);
   if (armed && once)
     while (code != 0 && !atomic_cas_size(&rec->fault_code, code, 0))
