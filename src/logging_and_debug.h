@@ -377,6 +377,12 @@ LIBMDBX_API void mdbx_probe_fault(struct mprobe_site *site, void *var);
 LIBMDBX_API void mdbx_probe_assert_failed(struct mprobe_site *site, const char *expr);
 LIBMDBX_API void mdbx_assert_ok(struct mprobe_site *site);
 
+/* The seen-counter of the reader-list's zeroed-row skip site (the semantic tag
+ * `reader_list_zeroed_row`): the diagnostics of the lemma
+ * `@anchor:zero-used-never-held-with-valid-txnid` enforcement, read by the
+ * mdbx_tst_reader_list_zeroed_rows() hook of the testing API. */
+LIBMDBX_API uint64_t mdbx_reader_list_zeroed_rows_seen(void);
+
 #ifndef MDBX_MPROBE_CAT_
 #define MDBX_MPROBE_CAT_(a, b) a##b
 #endif

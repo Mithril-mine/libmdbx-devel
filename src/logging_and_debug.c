@@ -668,6 +668,21 @@ static void mprobe_emit(const struct mprobe_record *rec) {
 
 /* Forward decls for the file-IPC drain (see below). */
 static void mprobe_drain_ipc(void);
+/* The seen-counter of the reader-list's zeroed-row skip site: the diagnostics of the lemma
+ * `@anchor:zero-used-never-held-with-valid-txnid` enforcement, read by the
+ * mdbx_tst_reader_list_zeroed_rows() hook of the testing API. */
+LIBMDBX_API uint64_t mdbx_reader_list_zeroed_rows_seen(void) {
+  uint64_t seen = 0;
+  mprobe_lazy_init();
+  mprobe_lock();
+  for (struct mprobe_record *rec = mprobe_registry; rec; rec = rec->next) {
+    if (strcmp(rec->name, "reader_list_zeroed_row") == 0)
+      seen = (uint64_t)atomic_load_size(&rec->seen, mo_Relaxed);
+  }
+  mprobe_unlock();
+  return seen;
+}
+
 static int mdbx_probe_ctl_apply(const char *request, char *reply, size_t reply_size);
 
 /* Mimics a writer's crash: kills the current process the same way the test

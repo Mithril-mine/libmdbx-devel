@@ -74,6 +74,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed an unvalidated retained-pages estimate reaching the MDBX_hsr_func callback's space ([#1049](https://github.com/Mithril-mine/libmdbx-devel/issues/1049)).
     - Fixed fresh reader-slot data pairing with a stale txnid on weakly-ordered CPUs (AArch64/RISC-V) ([#1048](https://github.com/Mithril-mine/libmdbx-devel/issues/1048)).
     - Fixed zeroed reader-slot values in `mdbx_reader_list()`/`mdbx_txn_info()` for a still-live reader ([#1063](https://github.com/Mithril-mine/libmdbx-devel/issues/1063)).
+    - Fixed zeroed reader rows in `mdbx_reader_list()` while a reader slot is recycled ([#1106](https://github.com/Mithril-mine/libmdbx-devel/issues/1106)).
     - Fixed stale reader-slot values in `mdbx_reader_list()` on weakly-ordered CPUs ([#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072)).
     - Fixed a false `MDBX_CACHE_HIT` on data newer than the reader's snapshot in multithreaded lookups ([#1088](https://github.com/Mithril-mine/libmdbx-devel/issues/1088)).
     - Fixed a transient reader-slot race at release and a torn rebind on 32-bit ([#1082](https://github.com/Mithril-mine/libmdbx-devel/issues/1082)).

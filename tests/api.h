@@ -165,6 +165,11 @@ LIBMDBX_API bool mdbx_tst_pv2pages_verify(void);
  * \return The first unallocated page number, or 0 for a bad handle. */
 LIBMDBX_API uint64_t mdbx_tst_geo_first_unallocated(const MDBX_txn *txn);
 
+/** \brief The number of the mdbx_reader_list() rows skipped as the recycle composites (the
+ * zeroed used with a valid txnid) since the process start, i.e. the diagnostics counter of
+ * the lemma `@anchor:zero-used-never-held-with-valid-txnid`'s enforcement. */
+LIBMDBX_API uint64_t mdbx_tst_reader_list_zeroed_rows(void);
+
 /** \brief Restores the mmap limit previously overridden.
  *
  * \param previous  The value returned by mdbx_tst_override_mmap_limit(). */
