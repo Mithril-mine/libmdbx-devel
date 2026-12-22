@@ -278,7 +278,7 @@ struct track_context : public timeout_context {
     for (auto &entry : pool) {
       if (from_mvcc > entry.cache.last_confirmed_txnid)
         return failed(__LINE__);
-      if (entry.cache.trunk_txnid > entry.cache.last_confirmed_txnid)
+      if (entry.cache.trunk_txnid.weak > entry.cache.last_confirmed_txnid)
         return failed(__LINE__);
       const track_point *from_point = nullptr, *to_point = nullptr;
       const auto &track = entry.ref->second.dataset[entry.key];
@@ -356,46 +356,47 @@ struct track_context : public timeout_context {
           return failed(__LINE__);
         if (!to_point || to_point->changed_or_dirtied != to_mvcc)
           return failed(__LINE__);
-        if (entry.cache.trunk_txnid > entry.cache.last_confirmed_txnid)
+        if (entry.cache.trunk_txnid.weak > entry.cache.last_confirmed_txnid)
           return failed(__LINE__);
         break;
       case MDBX_CACHE_HIT:
         if (from_point != to_point)
           return failed(__LINE__);
-        if (to_point && to_point->changed_or_dirtied != entry.cache.trunk_txnid)
+        if (to_point && to_point->changed_or_dirtied != entry.cache.trunk_txnid.weak)
           return failed(__LINE__);
         if (to_mvcc > entry.cache.last_confirmed_txnid)
           return failed(__LINE__);
-        if (to_mvcc < entry.cache.trunk_txnid)
+        if (to_mvcc < entry.cache.trunk_txnid.weak)
           return failed(__LINE__);
-        if (entry.cache.trunk_txnid > entry.cache.last_confirmed_txnid)
+        if (entry.cache.trunk_txnid.weak > entry.cache.last_confirmed_txnid)
           return failed(__LINE__);
         break;
       case MDBX_CACHE_CONFIRMED:
         if (from_point != to_point)
           return failed(__LINE__);
-        if (from_mvcc != entry.cache.trunk_txnid && from_point->changed_or_dirtied != entry.cache.trunk_txnid) {
+        if (from_mvcc != entry.cache.trunk_txnid.weak &&
+            from_point->changed_or_dirtied != entry.cache.trunk_txnid.weak) {
           // debug
           impl(to, entry.ref->first, &entry.key.slice(), &entry.value, &copy);
           return failed(__LINE__);
         }
         if (to_mvcc != entry.cache.last_confirmed_txnid && to.id() != entry.cache.last_confirmed_txnid)
           return failed(__LINE__);
-        if (to_mvcc < entry.cache.trunk_txnid)
+        if (to_mvcc < entry.cache.trunk_txnid.weak)
           return failed(__LINE__);
-        if (entry.cache.trunk_txnid > entry.cache.last_confirmed_txnid)
+        if (entry.cache.trunk_txnid.weak > entry.cache.last_confirmed_txnid)
           return failed(__LINE__);
         break;
       case MDBX_CACHE_REFRESHED:
         if (from_point == to_point)
           return failed(__LINE__);
-        if (to_point && to_point->changed_or_dirtied < entry.cache.trunk_txnid && !to_point->is_erased())
+        if (to_point && to_point->changed_or_dirtied < entry.cache.trunk_txnid.weak && !to_point->is_erased())
           return failed(__LINE__);
-        if (from_point && from_point->changed_or_dirtied >= entry.cache.trunk_txnid)
+        if (from_point && from_point->changed_or_dirtied >= entry.cache.trunk_txnid.weak)
           return failed(__LINE__);
         if (to_mvcc != entry.cache.last_confirmed_txnid && to.id() != entry.cache.last_confirmed_txnid)
           return failed(__LINE__);
-        if (entry.cache.trunk_txnid > entry.cache.last_confirmed_txnid)
+        if (entry.cache.trunk_txnid.weak > entry.cache.last_confirmed_txnid)
           return failed(__LINE__);
         break;
       }
