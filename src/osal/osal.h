@@ -436,16 +436,6 @@ typedef struct osal_io_caps {
   bool distrust;           /* optimistic cache answers must not be trusted */
   bool media_rotational;   /* advisory: rotational media detected */
   bool probed;             /* the snapshot was actually taken */
-  /* the runtime-evidence latch of the granular flush capability (the
-   * dispatch tables latch the per-volume capability, issue
-   * https://github.com/Mithril-mine/libmdbx-devel/issues/1004): the
-   * granular request is attempted while this stands, and the first refusal
-   * of a granular call flips it off - a known-rejected request is not
-   * repeated. Unset means "unknown, attempt". Meaningful on the platforms
-   * with a granular primitive (Windows' NtFlushBuffersFileEx), where the
-   * undocumented per-filesystem refusals (ReFS and the other non-NTFS)
-   * are the case in point. */
-  bool granular_flush;
 } osal_io_caps_t;
 
 /* The resolution of select(policy, snapshot): how the flush points treat the
@@ -569,6 +559,26 @@ typedef struct osal_io {
   int (*msync_range)(MDBX_env *env, size_t bytes);
   /* reserve slots (the clc_t precedent): per-write durability, io_uring */
   void *reserve[2];
+  /* The environment's flush server (the ioapi traits' consumption, the
+   * pointer-swap fallback pattern): the implementation that serves the
+   * env's own flush requests by the platform's primitives - the granular
+   * one where the platform has it (Windows' NtFlushBuffersFileEx), the
+   * blocking classifier elsewhere. The first refusal of the granular call
+   * swaps the entry to the full-flush implementation (the dispatch tables
+   * latch the per-volume capability by the entry's identity, issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1004 - a
+   * known-rejected request is not repeated, no capability flags); the
+   * foreign-fd flushes (the copies) bypass the entry and consult nothing.
+   * Carried across the re-selections as the environment's own evidence. */
+  int (*flush_leg)(MDBX_env *env, mdbx_filehandle_t fd, unsigned grade);
+  /* The environment's data-path write (the same fallback pattern): the
+   * pwritev2() leg where the libc provides it (the RWF_DSYNC flag carries
+   * the write-through shape), the plain write elsewhere; a refusal
+   * (EOPNOTSUPP/ENOSYS) swaps the entry to the plain-write implementation
+   * that keeps the batch's durability by its own explicit flush. Carried
+   * across the re-selections likewise. */
+  int (*dxb_write)(MDBX_env *env, mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt, uint64_t offset,
+                   bool writethrough);
   /* The provisioned handles of the open-mode boundary (osal-owned, filled
    * by the provisioning at the open - the env level's decisions, the osal
    * handle work): the write-through (dsync) descriptor, the handle the
@@ -640,7 +650,8 @@ typedef struct osal_ioring_write_result {
   int err;
   unsigned wops;
 } osal_ioring_write_result_t;
-MDBX_INTERNAL osal_ioring_write_result_t osal_ioring_write(osal_ioring_t *ior, mdbx_filehandle_t fd, bool writethrough);
+MDBX_INTERNAL osal_ioring_write_result_t osal_ioring_write(MDBX_env *env, osal_ioring_t *ior, mdbx_filehandle_t fd,
+                                                           bool writethrough);
 
 MDBX_INTERNAL void osal_ioring_walk(osal_ioring_t *ior, iov_ctx_t *ctx,
                                     void (*callback)(iov_ctx_t *ctx, size_t offset, void *data, size_t bytes));
@@ -786,17 +797,6 @@ MDBX_INTERNAL int osal_pwritev(mdbx_filehandle_t fd, struct iovec *iov, size_t s
 MDBX_INTERNAL int osal_pread(mdbx_filehandle_t fd, void *buf, size_t bytes, uint64_t offset);
 MDBX_INTERNAL int osal_pwrite(mdbx_filehandle_t fd, const void *buf, size_t bytes, uint64_t offset);
 MDBX_INTERNAL int osal_write(mdbx_filehandle_t fd, const void *buf, size_t bytes);
-/* The data-path write of the dispatch (the io-dispatch.md design record,
- * the owner's directive for the Linux data path): the scatter-gather write
- * through pwritev2(), the `writethrough` request carried by the syscall's
- * RWF_DSYNC flag itself - the batch is self-syncing, the order point has
- * nothing left to flush. A single runtime latch on EOPNOTSUPP/ENOSYS
- * falls back to the plain write plus the explicit flush (the fallback
- * keeps the batch's durability by its own fdatasync). On the platforms
- * without pwritev2() this is the plain write - the write-through shape is
- * the write-through descriptor's there. */
-MDBX_INTERNAL int osal_dxb_write(mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt, uint64_t offset,
-                                 bool writethrough);
 /* Auxiliary (stub) writes routed through the handle that owns the per-txn body
  * lock; see the comment at the definitions in osal.c. */
 MDBX_INTERNAL int osal_dxb_write_stub(const MDBX_env *env, const void *buf, size_t bytes, uint64_t offset);
@@ -921,11 +921,59 @@ MDBX_INTERNAL bool osal_io_elided(const MDBX_env *env, const char *point);
 
 /* The shapes-to-syscalls mapping of the raw layer (per flavour, the
  * syscalls are issued directly): the file durability of a grade shape and
- * the mapped range's flush. The dispatch points call these with their
- * derived shapes; the copy and lck-init consumers - with the fixed shapes
- * of their contracts. */
-MDBX_INTERNAL int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade, osal_io_caps_t *caps);
-MDBX_INTERNAL int osal_msync_granularity(osal_mmap_t *map, size_t length, const unsigned grade, osal_io_caps_t *caps);
+ * the mapped range's flush. The raw classifier serves the foreign-fd
+ * consumers (the copies) and the flavours' flush-leg entries; the mapped
+ * range's flush serves the lck init and the mapped dispatch point through
+ * the environment's flush server. No capability flags cross these
+ * boundaries - the granular-choice state is the dispatch table's swapped
+ * entry, not a parameter. */
+MDBX_INTERNAL int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade);
+MDBX_INTERNAL int osal_msync_granularity(MDBX_env *env, osal_mmap_t *map, size_t length, const unsigned grade);
+
+/* The dispatch table's flush-leg and data-write entries (the pointer-swap
+ * fallback pattern, the ioapi traits' consumption): the flavours fill the
+ * implementations at the configure, a refusal swaps the entry in place.
+ * The ioapi traits beside them: what each served shape's primitive reaches
+ * and orders - the bits the configure resolves the durability modes' needs
+ * against, choosing the implementations so the barriers and the fixation
+ * come at the minimal cost and the minimal number of flush operations (the
+ * owner's concept of 22.12). The per-filesystem refinements (the ext4
+ * journal modes through /proc/mounts) are stage 2 - the known gap of the
+ * traits, not this stage's code. */
+enum osal_ioapi_trait_bits {
+  OSAL_IOAPI_REACHES_DEVICE = 1, /* the completion puts the data beyond the volatile caches */
+  OSAL_IOAPI_ORDERS_WRITES = 2   /* the request orders the prior writes against the ones after it */
+};
+enum osal_ioapi_shape {
+  OSAL_IOAPI_SHAPE_PUSH = 0, /* the per-commit writeback push (the NOMETASYNC one op) */
+  OSAL_IOAPI_SHAPE_BARRIER,  /* the write-ordering barrier before the meta */
+  OSAL_IOAPI_SHAPE_FIXATE,   /* the device flush (the commit's durability) */
+  OSAL_IOAPI_SHAPES
+};
+/* The traits of a served shape, the flavour's own table (1-2 bits per
+ * shape; the accessor exists per flavour beside its implementations). */
+MDBX_INTERNAL uint8_t osal_ioapi_traits(unsigned shape);
+#if IS_WINDOWS
+/* The Windows flush-leg entries: the granular attempt (with the swap on a
+ * refusal) and the full-flush serving. */
+MDBX_INTERNAL int io_flush_granular(MDBX_env *env, mdbx_filehandle_t fd, unsigned grade);
+MDBX_INTERNAL int io_flush_full(MDBX_env *env, mdbx_filehandle_t fd, unsigned grade);
+/* The Windows data-write entry: the plain scatter-gather write (the
+ * write-through shape is the provisioned descriptors' own). */
+MDBX_INTERNAL int io_dxb_write_win(MDBX_env *env, mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt,
+                                   uint64_t offset, bool writethrough);
+#else
+/* The POSIX flush-leg entry: the classifier wrapper (no granular
+ * primitive on these platforms, the entry never swaps). */
+MDBX_INTERNAL int io_flush_classifier(MDBX_env *env, mdbx_filehandle_t fd, unsigned grade);
+/* The POSIX data-write entries: the pwritev2() leg (with the swap on a
+ * refusal) and the plain write (its fallback, and the whole shape where
+ * pwritev2() is not available). */
+MDBX_INTERNAL int io_dxb_write_pw2(MDBX_env *env, mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt,
+                                   uint64_t offset, bool writethrough);
+MDBX_INTERNAL int io_dxb_write_plain(MDBX_env *env, mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt,
+                                     uint64_t offset, bool writethrough);
+#endif /* Windows */
 
 /* The data-flush grade of the order point, derived from the commit
  * context (io_pending_extent/io_pending_grew, src/internals.h): no meta

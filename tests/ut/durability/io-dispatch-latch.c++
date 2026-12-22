@@ -10,16 +10,16 @@
 /// whether in an action of contract, tort or otherwise, arising from, out of or in connection with the
 /// software or the use or other dealings in the software.
 ///
-/// The runtime capability latches of the I/O dispatch, in a unit of their
-/// own: the latches are process-global by design (a single latch - the
-/// owner's directive for the data path and issue
-/// https://github.com/Mithril-mine/libmdbx-devel/issues/1004 for the
-/// granular flush), so the legs that trip one must not share a process
-/// with the stream-pinning units (the io-budget and the commit-shape
-/// expectations read the latched-off shapes otherwise).
+/// The runtime capability fallbacks of the I/O dispatch, in a unit of their
+/// own: the fallback pattern is the pointer swap on the environment's
+/// dispatch table (the owner's directive - no static-local capability
+/// flags), so the refusal evidence is per-environment and a leg that trips
+/// one affects its own environment alone. The unit still keeps to its own
+/// environments so the stream-pinning units (the io-budget and the
+/// commit-shape expectations) never observe the swapped shapes.
 ///
-/// - Pwritev2LatchFallback (the Linux data path): the injected refusal of
-///   the first flagged write trips the latch, the commit still succeeds -
+/// - Pwritev2Fallback (the Linux data path): the injected refusal of
+///   the first flagged write swaps the entry, the commit still succeeds -
 ///   the fallback writes the batch and keeps its durability by its own
 ///   fdatasync - and the next commit is written by the plain write with no
 ///   flagged retry, the reopened environment reading the data back.
@@ -27,6 +27,9 @@
 ///   osal_pwritev2_err site does not exist, so the arming itself fails and
 ///   the expectations read zeros (the gh0847 precedent of the honest-red
 ///   proof).
+/// - Pwritev2PerEnvironment: a second environment of the same process
+///   keeps the flagged writes after the first environment's refusal - the
+///   swap is the environment's own evidence, not a process state.
 ///
 /// Registered only where the probe bus is compiled in (the MDBX_PROBES
 /// CMake gate) and activated (the MDBX_PROBES environment the registration
@@ -104,14 +107,14 @@ void reopen_persisted(const char *path, uint64_t head_expected, std::initializer
 
 } /* namespace */
 
-/* The pwritev2 latch's fallback leg (the Linux data path, the owner's
- * directive: one descriptor, the RWF_DSYNC flag carries the batch's
- * durability, a single runtime latch on EOPNOTSUPP/ENOSYS falls back to
- * the plain write + the explicit flush): the injected refusal of the
- * first flagged write trips the latch, the batch is still written (the
- * commit succeeds - the self-syncing contract is kept by the fallback's
- * own fdatasync), and the next commit is written by the plain write
- * without any flagged retry. */
+/* The pwritev2 fallback leg (the Linux data path, the owner's directive:
+ * one descriptor, the RWF_DSYNC flag carries the batch's durability, a
+ * single refusal on EOPNOTSUPP/ENOSYS swaps the table's entry to the
+ * plain write + the explicit flush): the injected refusal of the first
+ * flagged write swaps the entry, the batch is still written (the commit
+ * succeeds - the self-syncing contract is kept by the fallback's own
+ * fdatasync), and the next commit is written by the plain write without
+ * any flagged retry. */
 TEST(IoLatch, Pwritev2Fallback) {
   require_probes();
   {
@@ -135,12 +138,12 @@ TEST(IoLatch, Pwritev2Fallback) {
   {
     mdbx_tst::faults_guard guard_faults({fault_pwritev2});
     mdbx_tst::arm_fault(fault_pwritev2, EOPNOTSUPP);
-    /* the latched refusal: the commit still succeeds - the fallback wrote
+    /* the swapping refusal: the commit still succeeds - the fallback wrote
        the batch and flushed it by itself */
     commit_small(env, 1);
   }
   /* the next commit writes by the plain write: no flagged retry after the
-     latch, the fallback's own fdatasync kept the batch durable */
+     swap, the fallback's own fdatasync kept the batch durable */
   {
     char reply[64];
     ASSERT_EQ(0, mdbx_tst_probe_ctl(("reset " + std::string(site_pwritev2)).c_str(), reply, sizeof reply));
@@ -148,17 +151,59 @@ TEST(IoLatch, Pwritev2Fallback) {
     ASSERT_EQ(0, mdbx_tst_probe_ctl(("reset " + std::string(site_fdatasync)).c_str(), reply, sizeof reply));
     ASSERT_EQ(0, mdbx_tst_probe_ctl(("reset " + std::string(site_fallback_fdatasync)).c_str(), reply, sizeof reply));
     commit_small(env, 2);
-    EXPECT_EQ(0u, hits_of(site_pwritev2)) << "no flagged retry after the latch";
+    EXPECT_EQ(0u, hits_of(site_pwritev2)) << "no flagged retry after the swap";
     EXPECT_GE(hits_of(site_pwrite), 1u) << "the plain write serves the batch";
     EXPECT_GE(hits_of(site_fdatasync), 1u) << "the fallback keeps the batch's durability";
     EXPECT_GE(hits_of(site_fallback_fdatasync), 1u)
         << "the write-through batch's self-sync rides the fallback's own fdatasync";
   }
-  /* nothing of the latched transactions is lost: the head moved and the
+  /* nothing of the swapped transactions is lost: the head moved and the
      data reads back through the reopen */
   EXPECT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &info, sizeof(info)));
   const uint64_t head_after = info.mi_recent_txnid;
   EXPECT_LT(head_before, head_after);
   env.close(true);
   reopen_persisted(path, head_after, {1, 2});
+}
+
+/* The swap is per environment: a second environment of the same process
+ * keeps the flagged writes after the first one's refusal - the evidence
+ * lives in the environment's dispatch table (the entry's identity), not in
+ * any process state. */
+TEST(IoLatch, Pwritev2PerEnvironment) {
+  require_probes();
+  {
+    char reply[64];
+    if (mdbx_tst_probe_ctl(("fault " + std::string(fault_pwritev2) + " 0").c_str(), reply, sizeof reply) != 0)
+      GTEST_SKIP() << "the pwritev2 data-path leg is not compiled in: " << reply;
+  }
+  const env_files_guard guard({"io-latch-pw2-a.db", "io-latch-pw2-b.db"});
+  /* the first environment trips the swap */
+  {
+    mdbx::env_managed env("io-latch-pw2-a.db", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          ops(mdbx::env::mode::write_file_io, mdbx::env::durability::robust_synchronous), false);
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_writethrough_threshold, 0));
+    commit_small(env, 0);
+    {
+      mdbx_tst::faults_guard guard_faults({fault_pwritev2});
+      mdbx_tst::arm_fault(fault_pwritev2, EOPNOTSUPP);
+      commit_small(env, 1);
+    }
+    env.close(true);
+  }
+  /* the second environment writes flagged */
+  {
+    mdbx::env_managed env("io-latch-pw2-b.db", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          ops(mdbx::env::mode::write_file_io, mdbx::env::durability::robust_synchronous), false);
+    EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_writethrough_threshold, 0));
+    char reply[64];
+    ASSERT_EQ(0, mdbx_tst_probe_ctl(("reset " + std::string(site_pwritev2)).c_str(), reply, sizeof reply));
+    ASSERT_EQ(0, mdbx_tst_probe_ctl(("reset " + std::string(site_pwrite)).c_str(), reply, sizeof reply));
+    commit_small(env, 0);
+    commit_small(env, 1);
+    EXPECT_GE(hits_of(site_pwritev2), 1u)
+        << "the second environment's writes stay flagged after the first one's refusal";
+    EXPECT_EQ(0u, hits_of(site_pwrite)) << "no plain-write fallback in the untouched environment";
+    env.close(true);
+  }
 }

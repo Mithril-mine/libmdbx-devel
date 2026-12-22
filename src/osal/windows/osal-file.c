@@ -264,13 +264,15 @@ int osal_pwritev(mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt, uint64_
   return (expected == written) ? MDBX_SUCCESS : MDBX_EIO /* ERROR_WRITE_FAULT */;
 }
 
-/* The data-path write of the dispatch (the io-dispatch.md design record):
- * no pwritev2() here - the write-through shape is the provisioned
+/* The dispatch table's data-write entry (the io-dispatch.md design
+ * record): no pwritev2() here - the write-through shape is the provisioned
  * descriptors' own (the overlapped write-through one for the data, the
  * dsync one for the metas), so the flag is consumed by nothing and the
- * write is the plain scatter-gather one. */
-MDBX_INTERNAL int osal_dxb_write(mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt, uint64_t offset,
-                                 bool writethrough) {
+ * write is the plain scatter-gather one. The entry never swaps (nothing to
+ * fall back from), the signature matches the pattern's shape. */
+MDBX_INTERNAL int io_dxb_write_win(MDBX_env *env, mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt,
+                                   uint64_t offset, bool writethrough) {
+  (void)env;
   (void)writethrough;
   return osal_pwritev(fd, iov, sgvcnt, offset);
 }

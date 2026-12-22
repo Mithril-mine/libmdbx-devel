@@ -187,6 +187,32 @@ static int io_provision(MDBX_env *env) {
 /*----------------------------------------------------------------------------*/
 /* the dispatch table's configuration */
 
+/* The ioapi traits' consumption at the configure (the owner's concept of
+ * 22.12): what each durability mode needs of the path per commit, resolved
+ * against the served shapes' bits - the record the entry choices and the
+ * steady-sign rule follow, so the barriers and the fixation come at the
+ * minimal cost and the minimal number of flush operations. The assertions
+ * pin the flavour's traits tables against the code's reliance: the
+ * fixation reaches the device (the commit durability means something), the
+ * barrier orders writes, and the flush-free push - where the environment's
+ * table has one - carries neither bit (the cheap hint the temporal
+ * separation builds on). */
+static void io_resolve_mode_needs(const MDBX_env *env, const osal_io_t *io) {
+  const uint8_t push = osal_ioapi_traits(OSAL_IOAPI_SHAPE_PUSH);
+  const uint8_t barrier = osal_ioapi_traits(OSAL_IOAPI_SHAPE_BARRIER);
+  const uint8_t fixate = osal_ioapi_traits(OSAL_IOAPI_SHAPE_FIXATE);
+  eASSERT0(env, (fixate & OSAL_IOAPI_REACHES_DEVICE) != 0);
+  eASSERT0(env, (barrier & OSAL_IOAPI_ORDERS_WRITES) != 0);
+  if (io->commit_push)
+    eASSERT0(env, (push & (OSAL_IOAPI_REACHES_DEVICE | OSAL_IOAPI_ORDERS_WRITES)) == 0);
+  VERBOSE("osal_io-ioapi: push %s%s barrier %s%s fixate %s%s -> durable barrier+fixate, nometasync push%s, "
+          "weak-mode none (the conversion is the growth-edge checkpoint's durable-shaped tail)",
+          (push & OSAL_IOAPI_REACHES_DEVICE) ? "R" : "-", (push & OSAL_IOAPI_ORDERS_WRITES) ? "O" : "-",
+          (barrier & OSAL_IOAPI_REACHES_DEVICE) ? "R" : "-", (barrier & OSAL_IOAPI_ORDERS_WRITES) ? "O" : "-",
+          (fixate & OSAL_IOAPI_REACHES_DEVICE) ? "R" : "-", (fixate & OSAL_IOAPI_ORDERS_WRITES) ? "O" : "-",
+          io->commit_push ? " (flush-free)" : " (the barrier serves)");
+}
+
 /* Fills and re-fills the environment's dispatch table (the entries, the
  * capability snapshot and the policy's resolution), see the io-dispatch.md
  * design record: OSAL_IO_CONFIGURE_OPEN at the open - provisions the osal
@@ -218,14 +244,6 @@ MDBX_INTERNAL int env_io_configure(MDBX_env *env, unsigned reason) {
   staged.creatable = io->creatable;
   staged.caps.volatile_cache = OSAL_TRIT_UNKNOWN;
   staged.caps.flush_effective = OSAL_TRIT_UNKNOWN;
-  /* the granular-flush capability latch (the dispatch tables latch the
-   * per-volume capability, issue
-   * https://github.com/Mithril-mine/libmdbx-devel/issues/1004): the
-   * optimistic default at the open, the runtime evidence carried across a
-   * re-selection - the first refusal of a granular call latches it off and
-   * a known-rejected request is not repeated */
-  staged.caps.granular_flush = (reason == OSAL_IO_CONFIGURE_OPEN) ? true : io->caps.granular_flush;
-
   int rc = MDBX_SUCCESS;
   if (reason == OSAL_IO_CONFIGURE_OPEN) {
     /* the provisioning runs once at the open, before the lock file is
@@ -245,12 +263,17 @@ MDBX_INTERNAL int env_io_configure(MDBX_env *env, unsigned reason) {
   staged.write_meta = io_write_meta;
   staged.set_size = io_set_size;
   osal_io_flavor_setup(&staged, env);
-  if (reason != OSAL_IO_CONFIGURE_OPEN)
-    /* the runtime-evidence entry carried across a re-selection: the
+  if (reason != OSAL_IO_CONFIGURE_OPEN) {
+    /* the runtime-evidence entries carried across a re-selection: the
        pointer-swap fallbacks (the push's blocking implementation after a
-       sync_file_range() refusal) are the environment's own evidence - the
-       re-selection keeps them instead of re-attempting the refused call */
+       sync_file_range() refusal, the full flush after a granular
+       NtFlushBuffersFileEx() refusal, the plain write after a pwritev2()
+       refusal) are the environment's own evidence - the re-selection keeps
+       them instead of re-attempting the refused calls */
     staged.commit_push = io->commit_push;
+    staged.flush_leg = io->flush_leg;
+    staged.dxb_write = io->dxb_write;
+  }
   osal_io_probe_target(env, &staged.caps);
   staged.flush_resolved = (uint8_t)osal_io_flush_select(staged.flush_policy, &staged.caps);
   VERBOSE("osal_io-%s: policy %u, resolved %u, caps ram %d battery %d ups %d distrust %d cache %d flush %d probed %d",
@@ -259,6 +282,7 @@ MDBX_INTERNAL int env_io_configure(MDBX_env *env, unsigned reason) {
                                                  : "fallback",
           staged.flush_policy, staged.flush_resolved, staged.caps.ram_backed, staged.caps.on_battery, staged.caps.ups,
           staged.caps.distrust, staged.caps.volatile_cache, staged.caps.flush_effective, staged.caps.probed);
+  io_resolve_mode_needs(env, &staged);
   *io = staged;
   return rc;
 }

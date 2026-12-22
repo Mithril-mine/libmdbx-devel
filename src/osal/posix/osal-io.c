@@ -51,11 +51,7 @@ static int io_fdatasync_leg(mdbx_filehandle_t fd, const unsigned grade) {
 }
 #endif /* _POSIX_SYNCHRONIZED_IO > 0 */
 
-int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade, osal_io_caps_t *caps) {
-  /* no granular primitive on this platform: the latch is consumed by
-     nothing here and reports "no granular flush" through the flavour's
-     setup below */
-  (void)caps;
+int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade) {
 #if defined(__APPLE__) && MDBX_APPLE_SPEED_INSTEADOF_DURABILITY == MDBX_OSX_WANNA_DURABILITY
   /* the Apple durability option: the meta-class shape is served by
      F_FULLFSYNC - the machine's wash of the disk caches included, which
@@ -90,19 +86,48 @@ int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade, osal_io_c
  * when the shape carries it (the size leg's fsync is otherwise invisible to
  * any sync-class counter). The MS_ASYNC kick of the spill/resize writeback
  * is the io_kick point's own leg below, not a shape of this mapper. */
-int osal_msync_granularity(osal_mmap_t *map, size_t length, const unsigned grade, osal_io_caps_t *caps) {
-  (void)caps;
+int osal_msync_granularity(MDBX_env *env, osal_mmap_t *map, size_t length, const unsigned grade) {
   if (!MDBX_MMAP_NEEDS_JOLT && !grade)
     return MDBX_SUCCESS;
   MPROBE_COLLECT(osal_msync_ms_sync, grade);
   if (msync(map->base, length, MS_SYNC))
     return errno;
   if (grade & OSAL_IO_GRADE_SIZE) {
+    /* the size leg rides the environment's flush server: the classifier's
+     * SIZE shape is the same fsync the direct call was */
     MPROBE_COLLECT(osal_msync_size_fsync, grade);
-    if (fsync(map->fd))
-      return errno;
+    const int rc = env->osal_io.flush_leg(env, map->fd, OSAL_IO_GRADE_SIZE);
+    if (unlikely(rc != MDBX_SUCCESS))
+      return rc;
   }
   return MDBX_SUCCESS;
+}
+
+/* The flush-leg entry of this flavour: no granular flush primitive exists
+ * on the POSIX platforms, so the entry is the classifier itself and never
+ * swaps (the granular entry of the pattern lives in the Windows flavour). */
+MDBX_INTERNAL int io_flush_classifier(MDBX_env *env, mdbx_filehandle_t fd, unsigned grade) {
+  (void)env;
+  return osal_flush_granularity(fd, grade);
+}
+
+/* The ioapi traits of this flavour's served shapes (the owner's concept of
+ * 22.12): the push is the flush-free writeback hint (neither bit - the
+ * cheap serving the temporal separation builds on), the barrier and the
+ * fixate are the blocking flush - the barrier-via-flush reality, the
+ * expensive device operation. The configure resolves the durability modes'
+ * needs against these bits. */
+MDBX_INTERNAL uint8_t osal_ioapi_traits(unsigned shape) {
+  static const uint8_t traits[OSAL_IOAPI_SHAPES] = {
+#if MDBX_HAVE_SYNC_FILE_RANGE
+      [OSAL_IOAPI_SHAPE_PUSH] = 0 /* the writeback hint: neither reaches the device nor orders */,
+#else
+      [OSAL_IOAPI_SHAPE_PUSH] = OSAL_IOAPI_REACHES_DEVICE | OSAL_IOAPI_ORDERS_WRITES /* the barrier serves the push */,
+#endif
+      [OSAL_IOAPI_SHAPE_BARRIER] = OSAL_IOAPI_REACHES_DEVICE | OSAL_IOAPI_ORDERS_WRITES /* fdatasync/fsync */,
+      [OSAL_IOAPI_SHAPE_FIXATE] = OSAL_IOAPI_REACHES_DEVICE /* the same flush, the completion matters */,
+  };
+  return traits[shape];
 }
 
 /*----------------------------------------------------------------------------*/
@@ -126,7 +151,7 @@ static int io_flush_after_data(MDBX_env *env) {
   osal_io_dispatch_crosscheck(env, "flush_after_data", false);
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.fsync.weak += 1;
-  return osal_flush_granularity(env->dxb_mmap.fd, grade, &env->osal_io.caps);
+  return env->osal_io.flush_leg(env, env->dxb_mmap.fd, grade);
 }
 
 /* The commit durability after the meta write (the merged commit-tail
@@ -144,7 +169,7 @@ static int io_flush_after_meta(MDBX_env *env) {
     return MDBX_SUCCESS;
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.fsync.weak += 1;
-  return osal_flush_granularity(env->dxb_mmap.fd, OSAL_IO_GRADE_FULL, &env->osal_io.caps);
+  return env->osal_io.flush_leg(env, env->dxb_mmap.fd, OSAL_IO_GRADE_FULL);
 }
 /* The checkpoint-class whole-file durability flush (the recovery meta
  * sync, the wipe, the override): the meta-class shape in every mode - the
@@ -159,7 +184,7 @@ static int io_flush_whole(MDBX_env *env) {
     return MDBX_SUCCESS;
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.fsync.weak += 1;
-  return osal_flush_granularity(env->dxb_mmap.fd, OSAL_IO_GRADE_FULL, &env->osal_io.caps);
+  return env->osal_io.flush_leg(env, env->dxb_mmap.fd, OSAL_IO_GRADE_FULL);
 }
 /* The spill's and the resize's writeback begins: MS_SYNC-less kick, the
  * writeback itself stays the kernel's (MS_ASYNC is a no-op since Linux
@@ -197,7 +222,7 @@ static int io_msync_range(MDBX_env *env, size_t bytes) {
                              : OSAL_IO_GRADE_DATA;
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.msync.weak += 1;
-  return osal_msync_granularity(&env->dxb_mmap, bytes, grade, &env->osal_io.caps);
+  return osal_msync_granularity(env, &env->dxb_mmap, bytes, grade);
 }
 
 /* The NOMETASYNC commit's one operation (the owner's concept of 22.12):
@@ -377,7 +402,10 @@ static int io_commit_tail(MDBX_env *env, const osal_io_commit_tail_t *req) {
  * above plus the merged commit-tail point (the engine-agnostic ones are
  * filled by the env-level configure, src/env-io.c). The NOMETASYNC
  * commit-push entry exists where the platform's flush-free writeback hint
- * does - without it the standard order legs serve the shape. */
+ * does - without it the standard order legs serve the shape. The
+ * flush-leg entry is the classifier (no granular primitive here, no
+ * swap), the data-write entry the pwritev2() leg where the libc provides
+ * it, the plain write otherwise. */
 void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env) {
   (void)env;
   io->flush_after_data = io_flush_after_data;
@@ -385,14 +413,17 @@ void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env) {
   io->kick = io_kick;
   io->flush_whole = io_flush_whole;
   io->msync_range = io_msync_range;
+  io->flush_leg = io_flush_classifier;
+#if MDBX_HAVE_PWRITEV2
+  io->dxb_write = io_dxb_write_pw2;
+#else
+  io->dxb_write = io_dxb_write_plain;
+#endif /* MDBX_HAVE_PWRITEV2 */
 #if MDBX_HAVE_SYNC_FILE_RANGE
   io->commit_push = io_commit_push_sfr;
 #else
   io->commit_push = nullptr;
 #endif /* MDBX_HAVE_SYNC_FILE_RANGE */
-  /* no granular flush primitive on this platform: the latch reports
-     "absent" (the osal_flush_granularity() here consumes no caps) */
-  io->caps.granular_flush = false;
 }
 
 /* > dist-cutoff-begin */

@@ -46,12 +46,14 @@
 // lck-init msync (DATA|SIZE through the mapped twin) pins the delegation.
 //
 // The granular flush is latched per volume (the dispatch tables latch the per-volume capability,
-// issue https://github.com/Mithril-mine/libmdbx-devel/issues/1004): the first refusal of a
-// granular NtFlushBuffersFileEx() call flips caps.granular_flush off, and no granular request is
-// attempted for the volume again - the full flush serves everything after it. The fallback
-// scenario (driven by the msync_fsync_ntflush_err FAULT site, injected with
-// STATUS_INVALID_PARAMETER) pins that latch, so it must run LAST: the latch is process-global,
-// and the earlier scenarios' granular expectations hold only while it stands.
+// issue https://github.com/Mithril-mine/libmdbx-devel/issues/1004) by the pointer-swap fallback
+// pattern: the first refusal of a granular NtFlushBuffersFileEx() call swaps the environment's
+// flush-leg entry to the full-flush implementation, and no granular request is attempted for
+// that environment again - the full flush serves everything after it. The fallback scenario
+// (driven by the msync_fsync_ntflush_err FAULT site, injected with STATUS_INVALID_PARAMETER)
+// pins that swap; the evidence is per-environment (the entry's identity), so the scenario's
+// position in the file is unrestricted - it stays last to keep the swap's effects confined to
+// its own environment's window.
 //
 // The flush legs are observed through the probe-bus COLLECT sites inside the classifier, so the
 // leg assertions need a build with MDBX_PROBES and MDBX_PROBES=1 in the environment. Where the
@@ -379,11 +381,12 @@ TEST(ntflush_granularity_gh0847, flush_legs_follow_syncmode_bits) {
    * count pair: data_sync_only 1 / data_only 0 against the new stream). Each window's counts are
    * exact: the commit-begin presync of txn_basal_commit() is suppressed by
    * need_flush_for_nometasync and no other flush-path caller runs here, so `full` counts the
-   * injected attempt's fallback alone, then the latched request's serving alone. The fault must be disarmed before the
+   * injected attempt's fallback alone, then the swapped request's serving alone. The fault must be disarmed before the
    * second commit: the `fault` op only stores fault_code and the `reset` op clears the seen/hits/suppressed counters
    * (src/logging_and_debug.c), so a mere reset would leave the injection armed and the second
-   * commit would pay the injected failure again. This scenario runs LAST: the latch is
-   * process-global, the earlier scenarios' granular expectations hold only while it stands. */
+   * commit would pay the injected failure again. The scenario keeps to its own environment's
+   * window: the swap is that environment's evidence (the dispatch table's flush-leg entry), the
+   * earlier scenarios' environments are untouched. */
   {
     mdbx::env_managed env(kFallbackPath, mdbx::env_managed::create_parameters().set_geometry(scenario_geometry()),
                           mdbx::operate_parameters().write_file_io().half_synchronous_weak_last(), false);
@@ -400,10 +403,10 @@ TEST(ntflush_granularity_gh0847, flush_legs_follow_syncmode_bits) {
     ASSERT_TRUE(probe_ctl((std::string("fault ") + kSiteFault + " none").c_str())) << "disarm the injected fault";
     reset_flush_sites();
     ASSERT_TRUE(commit_put(env, dbi, "after", kSmallValue));
-    EXPECT_EQ(0, probe_seen(kSiteDataSyncOnly)) << "no granular retry after the latch (issue 1004)";
+    EXPECT_EQ(0, probe_seen(kSiteDataSyncOnly)) << "no granular retry after the swap (issue 1004)";
     EXPECT_EQ(0, probe_seen(kSiteDataOnly)) << "master's data-only shape is gone (the #1073 п.1 fix)";
     EXPECT_EQ(0, probe_seen(kSiteNoSync)) << "no size change, so no metadata flush";
-    EXPECT_EQ(1, probe_seen(kSiteFull)) << "the latched request is served by the full flush alone";
+    EXPECT_EQ(1, probe_seen(kSiteFull)) << "the swapped request is served by the full flush alone";
     ASSERT_NO_THROW(env.close());
   }
 }

@@ -304,30 +304,17 @@ int osal_pwritev(mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt, uint64_
 #endif
 }
 
-/* The runtime latch of the pwritev2() leg: one refusal (EOPNOTSUPP/ENOSYS -
- * a kernel or filesystem without the flags support) flips the whole process
- * to the fallback for good, nothing retries the flagged syscall after it.
- * The plain write is always correct, so the latch is conservative by
- * construction. */
-#if MDBX_HAVE_PWRITEV2
-static bool pwritev2_refused;
-#endif /* MDBX_HAVE_PWRITEV2 */
+/* The runtime capability of the pwritev2() leg is the dispatch table's
+ * swapped entry (the pointer-swap fallback pattern, the owner's
+ * directive): one refusal (EOPNOTSUPP/ENOSYS - a kernel or filesystem
+ * without the flags support) swaps the environment's entry to the plain
+ * implementation for good, nothing retries the flagged syscall after it.
+ * No process-global latch and no static flags - the evidence is
+ * per-environment, and the re-selections carry the swapped entry over. */
 
-MDBX_INTERNAL int osal_dxb_write(mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt, uint64_t offset,
-                                 bool writethrough) {
 #if MDBX_HAVE_PWRITEV2
-  if (unlikely(pwritev2_refused)) {
-    /* the latched fallback: the plain write, the batch's durability by its
-     * own explicit flush - the self-syncing write's contract, kept */
-    int rc = (sgvcnt == 1) ? osal_pwrite(fd, iov[0].iov_base, iov[0].iov_len, offset)
-                           : osal_pwritev(fd, iov, sgvcnt, offset);
-    if (likely(rc == MDBX_SUCCESS) && writethrough) {
-      MPROBE_COLLECT(osal_dxb_write_fallback_fdatasync, OSAL_IO_GRADE_DATA);
-      rc = osal_flush_granularity(fd, OSAL_IO_GRADE_DATA, nullptr);
-    }
-    return rc;
-  }
-
+MDBX_INTERNAL int io_dxb_write_pw2(MDBX_env *env, mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt,
+                                   uint64_t offset, bool writethrough) {
   size_t expected = 0;
   for (size_t i = 0; i < sgvcnt; ++i)
     expected += iov[i].iov_len;
@@ -345,19 +332,37 @@ MDBX_INTERNAL int osal_dxb_write(mdbx_filehandle_t fd, struct iovec *iov, size_t
     }
     rc = errno;
   } while (rc == EINTR);
-  /* The fault site lets the tests drive the latch: the injected refusal
+  /* The fault site lets the tests drive the swap: the injected refusal
    * mutates the outcome exactly as a real one would (the write itself has
    * landed, the fallback below re-issues the same bytes idempotently). */
   MPROBE_FAULT(osal_pwritev2_err, rc);
   if (rc == EOPNOTSUPP || rc == ENOSYS) {
-    pwritev2_refused = true;
+    /* the fallback pattern: no capability flags - the entry pointer swaps
+     * to the plain implementation, and the refusal is not re-tested */
+    env->osal_io.dxb_write = io_dxb_write_plain;
     NOTICE("pwritev2: %d, falling back to the plain write + fdatasync", rc);
-    return osal_dxb_write(fd, iov, sgvcnt, offset, writethrough);
+    return io_dxb_write_plain(env, fd, iov, sgvcnt, offset, writethrough);
   }
   return (written < 0) ? rc : ((rc == MDBX_SUCCESS) ? MDBX_SUCCESS : MDBX_EIO /* a short flagged write */);
+}
+#endif /* MDBX_HAVE_PWRITEV2 */
+
+MDBX_INTERNAL int io_dxb_write_plain(MDBX_env *env, mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt,
+                                     uint64_t offset, bool writethrough) {
+#if MDBX_HAVE_PWRITEV2
+  /* the swapped fallback: the plain write, the batch's durability by its
+   * own explicit flush - the self-syncing write's contract, kept */
+  int rc =
+      (sgvcnt == 1) ? osal_pwrite(fd, iov[0].iov_base, iov[0].iov_len, offset) : osal_pwritev(fd, iov, sgvcnt, offset);
+  if (likely(rc == MDBX_SUCCESS) && writethrough) {
+    MPROBE_COLLECT(osal_dxb_write_fallback_fdatasync, OSAL_IO_GRADE_DATA);
+    rc = env->osal_io.flush_leg(env, fd, OSAL_IO_GRADE_DATA);
+  }
+  return rc;
 #else
   /* No pwritev2() on this platform: the write-through shape is the
    * write-through descriptor's, the write itself is plain. */
+  (void)env;
   (void)writethrough;
   return (sgvcnt == 1) ? osal_pwrite(fd, iov[0].iov_base, iov[0].iov_len, offset)
                        : osal_pwritev(fd, iov, sgvcnt, offset);

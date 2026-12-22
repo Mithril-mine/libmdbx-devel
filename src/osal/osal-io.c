@@ -85,7 +85,7 @@ MDBX_INTERNAL int io_write_pages(MDBX_env *env, iov_ctx_t *ctx) {
    * osal_io_write_through() alongside the handle) - on the pwritev2() leg
    * it is the RWF_DSYNC flag of the write itself, on the dsync-descriptor
    * platforms it was consumed by the descriptor choice already */
-  const osal_ioring_write_result_t r = osal_ioring_write(ctx->ior, ctx->fd, ctx->writethrough);
+  const osal_ioring_write_result_t r = osal_ioring_write(env, ctx->ior, ctx->fd, ctx->writethrough);
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.wops.weak += r.wops;
   int rc = r.err;
@@ -102,7 +102,7 @@ MDBX_INTERNAL int io_write_meta(MDBX_env *env, const void *buf, size_t bytes, ui
    * shape): the kernel reads the buffer, so the const is cast away into
    * the iovec's mutable view */
   struct iovec iov = {(void *)(uintptr_t)buf, bytes};
-  int rc = osal_dxb_write(env->osal_io.fd4meta, &iov, 1, offset, osal_io_meta_write_through(env));
+  int rc = env->osal_io.dxb_write(env, env->osal_io.fd4meta, &iov, 1, offset, osal_io_meta_write_through(env));
   MPROBE_FAULT(osal_io_write_meta_err, rc);
   return rc;
 }
@@ -249,20 +249,20 @@ MDBX_INTERNAL bool osal_io_write_through(const MDBX_env *env, bool force_lazy, s
 }
 
 int osal_io_lck_init_flush(MDBX_env *env, size_t bytes) {
-  return osal_msync_granularity(&env->lck_mmap, bytes, OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE, &env->osal_io.caps);
+  return osal_msync_granularity(env, &env->lck_mmap, bytes, OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE);
 }
 
 int osal_copy_sync_data_fd(mdbx_filehandle_t fd) {
   /* the copy's flush serves a foreign destination file: no capability
      latch is consulted nor set (the environment's own volume is another
      one, and a copy's refusal says nothing about it) */
-  int rc = osal_flush_granularity(fd, OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE, nullptr);
+  int rc = osal_flush_granularity(fd, OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE);
   MPROBE_FAULT(osal_copy_sync_data_err, rc);
   return rc;
 }
 
 int osal_copy_sync_meta_fd(mdbx_filehandle_t fd) {
-  int rc = osal_flush_granularity(fd, OSAL_IO_GRADE_FULL, nullptr);
+  int rc = osal_flush_granularity(fd, OSAL_IO_GRADE_FULL);
   MPROBE_FAULT(osal_copy_sync_meta_err, rc);
   return rc;
 }

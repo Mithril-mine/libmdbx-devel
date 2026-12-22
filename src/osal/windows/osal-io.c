@@ -19,6 +19,31 @@
 #include "../details.h"
 #include "private.h"
 
+/* The granular attempt's shape: the Flags for the grade, the classifier
+ * sites riding the selection, and the NtFlushBuffersFileEx() call with its
+ * fault site - the shared helper of the raw classifier and of the
+ * dispatch's granular entry (one set of registry records). Returns the
+ * NTSTATUS; a non-success means the attempt was refused. */
+static NTSTATUS io_ntflush_attempt(mdbx_filehandle_t fd, const unsigned grade) {
+  ULONG flush_flags = 0;
+  if (grade & OSAL_IO_GRADE_IODQ) {
+    flush_flags = FLUSH_FLAGS_FILE_DATA_SYNC_ONLY;
+    MPROBE_COLLECT(msync_fsync_data_sync_only, flush_flags);
+  } else if (grade & OSAL_IO_GRADE_SIZE) {
+    flush_flags = FLUSH_FLAGS_NO_SYNC;
+    MPROBE_COLLECT(msync_fsync_no_sync, flush_flags);
+  } else {
+    flush_flags = FLUSH_FLAGS_FILE_DATA_ONLY;
+    MPROBE_COLLECT(msync_fsync_data_only, flush_flags);
+  }
+
+  IO_STATUS_BLOCK iosb;
+  NTSTATUS status = imports.NtFlushBuffersFileEx(fd, flush_flags, nullptr, 0, &iosb);
+  /* The fault site allows tests to fail the granular attempt deterministically. */
+  MPROBE_FAULT(msync_fsync_ntflush_err, status);
+  return status;
+}
+
 /*----------------------------------------------------------------------------*/
 /* the shapes-to-calls mapping of the Windows raw layer: the call is issued
  * right here, the classifier sites ride it. The granularity levels
@@ -29,78 +54,98 @@
  *   - DATA | SIZE         => FLUSH_FLAGS_NO_SYNC,
  *   - DATA | IODQ         => FLUSH_FLAGS_FILE_DATA_SYNC_ONLY,
  *   - DATA | SIZE | IODQ  => FlushFileBuffers().
- * Requests that need both the metadata and the sync (SIZE with IODQ) are
- * the full flush, as well as every request when NtFlushBuffersFileEx() is
- * not available (Windows 7 and older, Wine) - the FlushFileBuffers() leg is
- * the single place with a direct FlushFileBuffers() call in the codebase.
- * For a granular request any failure of NtFlushBuffersFileEx() falls back
- * to that same leg: which file systems (ReFS and others non-NTFS) reject
- * which Flags values with which NTSTATUS is undocumented, so the full
- * flush's outcome is returned through the existing conversion, nothing
- * swallowed. The refusal latches the volume's capability into
- * `caps->granular_flush` (the dispatch tables latch the per-volume
- * capability, issue
- * https://github.com/Mithril-mine/libmdbx-devel/issues/1004): the first
- * rejected granular call flips the latch off and no granular request is
- * attempted for the volume again - neither the undocumented per-filesystem
- * refusals are retried per call, nor the absence of NtFlushBuffersFileEx()
- * is re-tested (the flavour's setup presets the latch for that case). A
- * null `caps` (the foreign-fd callers: the copy's flushes) consults and
- * latches nothing.
+ * This raw classifier serves the foreign-fd consumers (the copies): a
+ * copy's destination is not the environment's volume, so no capability
+ * state is consulted nor changed - the granular attempt runs while
+ * NtFlushBuffersFileEx() exists, and any failure of it falls back to the
+ * full flush (which file systems reject which Flags values with which
+ * NTSTATUS is undocumented, so the full flush's outcome is returned
+ * through the existing conversion, nothing swallowed).
  */
-/* @anchor: windows-msync-fsync-granularity */
-int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade, osal_io_caps_t *caps) {
+/* @anchor:windows-msync-fsync-granularity */
+int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade) {
   if (!grade)
     return MDBX_SUCCESS;
-  if (likely(imports.NtFlushBuffersFileEx && grade < (OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE | OSAL_IO_GRADE_IODQ) &&
-             (!caps || caps->granular_flush))) {
-    ULONG flush_flags = 0;
-    if (grade & OSAL_IO_GRADE_IODQ) {
-      flush_flags = FLUSH_FLAGS_FILE_DATA_SYNC_ONLY;
-      MPROBE_COLLECT(msync_fsync_data_sync_only, flush_flags);
-    } else if (grade & OSAL_IO_GRADE_SIZE) {
-      flush_flags = FLUSH_FLAGS_NO_SYNC;
-      MPROBE_COLLECT(msync_fsync_no_sync, flush_flags);
-    } else {
-      flush_flags = FLUSH_FLAGS_FILE_DATA_ONLY;
-      MPROBE_COLLECT(msync_fsync_data_only, flush_flags);
-    }
-
-    IO_STATUS_BLOCK iosb;
-    NTSTATUS status = imports.NtFlushBuffersFileEx(fd, flush_flags, nullptr, 0, &iosb);
-    /* The fault site allows tests to fail the granular attempt deterministically. */
-    MPROBE_FAULT(msync_fsync_ntflush_err, status);
-    if (NT_SUCCESS(status))
+  if (likely(imports.NtFlushBuffersFileEx && grade < (OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE | OSAL_IO_GRADE_IODQ))) {
+    if (NT_SUCCESS(io_ntflush_attempt(fd, grade)))
       return MDBX_SUCCESS;
-    /* Anything but success falls back to the full flush: which systems reject
-     * the Flags with which status is undocumented, so the outcome is the full
-     * flush's own - returned below through the existing conversion. The first
-     * refusal latches the volume's capability (the dispatch tables latch the
-     * per-volume capability, issue
-     * https://github.com/Mithril-mine/libmdbx-devel/issues/1004) - the next
-     * granular request on this volume goes straight to the full flush. */
-    if (caps)
-      caps->granular_flush = false;
+    /* Anything but success falls back to the full flush: which systems
+     * reject the Flags with which status is undocumented, so the outcome
+     * is the full flush's own - returned below through the existing
+     * conversion. */
   }
 
-  /* The FlushFileBuffers() leg: the full flush for the SIZE-with-IODQ requests,
-   * the only serving primitive when NtFlushBuffersFileEx() is unavailable, and
-   * the fallback for a rejected granular attempt. */
+  /* The FlushFileBuffers() leg: the full flush for the SIZE-with-IODQ
+   * requests and the fallback for a rejected granular attempt. */
   MPROBE_COLLECT(msync_fsync_full, 0);
   if (!FlushFileBuffers(fd))
     return (int)GetLastError();
   return MDBX_SUCCESS;
 }
 
+/*----------------------------------------------------------------------------*/
+/* The dispatch's flush-leg entries (the pointer-swap fallback pattern, the
+ * dispatch tables latch the per-volume capability by the entry's identity,
+ * issue https://github.com/Mithril-mine/libmdbx-devel/issues/1004): the
+ * granular entry serves the environment's own requests until the first
+ * refusal - then the entry swaps to the full-flush implementation and no
+ * granular request is attempted for this environment again (neither the
+ * undocumented per-filesystem refusals are retried per call, nor the
+ * absence of NtFlushBuffersFileEx() is re-tested - the flavour's fill
+ * folds that absence in). No capability flags: the entry's identity is the
+ * state, the re-selections carry the swapped entry over. */
+
+MDBX_INTERNAL int io_flush_full(MDBX_env *env, mdbx_filehandle_t fd, unsigned grade) {
+  /* the full flush for every request: the FlushFileBuffers() leg, the
+   * single place with a direct FlushFileBuffers() call in the codebase */
+  (void)env;
+  (void)grade;
+  MPROBE_COLLECT(msync_fsync_full, 0);
+  if (!FlushFileBuffers(fd))
+    return (int)GetLastError();
+  return MDBX_SUCCESS;
+}
+
+MDBX_INTERNAL int io_flush_granular(MDBX_env *env, mdbx_filehandle_t fd, unsigned grade) {
+  if (unlikely(grade >= (OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_SIZE | OSAL_IO_GRADE_IODQ)))
+    /* the SIZE-with-IODQ requests are the full flush by the classifier's
+       mapping - and they must not latch: the refusal of the full-flush
+       shape says nothing about the granular capability */
+    return io_flush_full(env, fd, grade);
+  if (NT_SUCCESS(io_ntflush_attempt(fd, grade)))
+    return MDBX_SUCCESS;
+  /* The refusal swaps the environment's entry (the fallback pattern): the
+   * next request goes straight to the full flush. Which file systems
+   * reject the Flags with which status is undocumented, so this request
+   * itself is served by the full flush's outcome. */
+  env->osal_io.flush_leg = io_flush_full;
+  NOTICE("%s", "NtFlushBuffersFileEx: refused, falling back to the full flush");
+  return io_flush_full(env, fd, grade);
+}
+
+/* The ioapi traits of this flavour's served shapes (the owner's concept of
+ * 22.12): no flush-free push exists here (the NOMETASYNC one op is the
+ * data-sync-only flush - a flush request, reaching the device and
+ * ordering), the barrier and the fixate are the storage syncs. The
+ * configure resolves the durability modes' needs against these bits. */
+MDBX_INTERNAL uint8_t osal_ioapi_traits(unsigned shape) {
+  static const uint8_t traits[OSAL_IOAPI_SHAPES] = {
+      [OSAL_IOAPI_SHAPE_PUSH] = OSAL_IOAPI_REACHES_DEVICE | OSAL_IOAPI_ORDERS_WRITES /* the data-sync-only flush */,
+      [OSAL_IOAPI_SHAPE_BARRIER] = OSAL_IOAPI_REACHES_DEVICE | OSAL_IOAPI_ORDERS_WRITES,
+      [OSAL_IOAPI_SHAPE_FIXATE] = OSAL_IOAPI_REACHES_DEVICE /* FlushFileBuffers */,
+  };
+  return traits[shape];
+}
+
 /* The mapped range's flush: FlushViewOfFile, then the shape's granularity
  * (the same classifier the explicit-write path uses instead of a second
  * copy of the same logic). */
-int osal_msync_granularity(osal_mmap_t *map, size_t length, const unsigned grade, osal_io_caps_t *caps) {
+int osal_msync_granularity(MDBX_env *env, osal_mmap_t *map, size_t length, const unsigned grade) {
   if (!MDBX_MMAP_NEEDS_JOLT && !grade)
     return MDBX_SUCCESS;
   if (!FlushViewOfFile(map->base, length))
     return (int)GetLastError();
-  return osal_flush_granularity(map->fd, grade, caps);
+  return env->osal_io.flush_leg(env, map->fd, grade);
 }
 
 /*----------------------------------------------------------------------------*/
@@ -124,7 +169,7 @@ static int io_flush_after_data(MDBX_env *env) {
   osal_io_dispatch_crosscheck(env, "flush_after_data", false);
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.fsync.weak += 1;
-  return osal_flush_granularity(env->dxb_mmap.fd, grade, &env->osal_io.caps);
+  return env->osal_io.flush_leg(env, env->dxb_mmap.fd, grade);
 }
 
 /* The commit durability after the meta write (the merged commit-tail
@@ -142,7 +187,7 @@ static int io_flush_after_meta(MDBX_env *env) {
     return MDBX_SUCCESS;
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.fsync.weak += 1;
-  return osal_flush_granularity(env->dxb_mmap.fd, OSAL_IO_GRADE_FULL, &env->osal_io.caps);
+  return env->osal_io.flush_leg(env, env->dxb_mmap.fd, OSAL_IO_GRADE_FULL);
 }
 
 /* The checkpoint-class whole-file durability flush (the recovery meta
@@ -158,7 +203,7 @@ static int io_flush_whole(MDBX_env *env) {
     return MDBX_SUCCESS;
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.fsync.weak += 1;
-  return osal_flush_granularity(env->dxb_mmap.fd, OSAL_IO_GRADE_FULL, &env->osal_io.caps);
+  return env->osal_io.flush_leg(env, env->dxb_mmap.fd, OSAL_IO_GRADE_FULL);
 }
 
 /* The spill's and the resize's writeback begins: the mapping's dirty range
@@ -197,7 +242,7 @@ static int io_msync_range(MDBX_env *env, size_t bytes) {
                              : (OSAL_IO_GRADE_DATA | OSAL_IO_GRADE_IODQ);
   if (MDBX_ENABLE_PGOP_STAT)
     env->lck->pgops.msync.weak += 1;
-  return osal_msync_granularity(&env->dxb_mmap, bytes, grade, &env->osal_io.caps);
+  return osal_msync_granularity(env, &env->dxb_mmap, bytes, grade);
 }
 
 /* The merged commit-tail point (the io-dispatch.md design record, the PR
@@ -313,7 +358,12 @@ static int io_commit_tail(MDBX_env *env, const osal_io_commit_tail_t *req) {
  * above plus the merged commit-tail point (the engine-agnostic ones are
  * filled by the env-level configure, src/env-io.c). No flush-free push
  * entry here: the NOMETASYNC one op is the data-sync-only flush (a flush
- * request, the durability positions' subject). */
+ * request, the durability positions' subject). The flush-leg entry is the
+ * granular implementation where NtFlushBuffersFileEx() exists - its
+ * absence is known before the first request and folds into the fill; the
+ * per-filesystem refusals swap the entry on the evidence, at the first
+ * rejected granular call (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1004). */
 void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env) {
   (void)env;
   io->flush_after_data = io_flush_after_data;
@@ -322,13 +372,8 @@ void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env) {
   io->flush_whole = io_flush_whole;
   io->msync_range = io_msync_range;
   io->commit_push = nullptr;
-  /* the granular flush capability's preset (issue
-   * https://github.com/Mithril-mine/libmdbx-devel/issues/1004): without
-   * NtFlushBuffersFileEx() there is nothing to attempt - the absence is
-   * known before the first request and is folded into the latch here; the
-   * per-filesystem refusals latch on the evidence, at the first rejected
-   * granular call */
-  io->caps.granular_flush = io->caps.granular_flush && imports.NtFlushBuffersFileEx != nullptr;
+  io->flush_leg = imports.NtFlushBuffersFileEx != nullptr ? io_flush_granular : io_flush_full;
+  io->dxb_write = io_dxb_write_win;
 }
 
 /* No flush-free push on this platform: the NOMETASYNC shape is served by

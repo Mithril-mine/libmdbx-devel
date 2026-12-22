@@ -1421,7 +1421,9 @@ enum MDBX_tst_io_resolution {
  * source, the mirror of the internal `osal_io_caps_t`; the layout is pinned
  * by `sizeof` and the `offsetof` of every field in tests/api.c. The boolean
  * answers are the MDBX_TST_IO_* tristate values for the tristate fields and
- * 0/1 for the plain flags.
+ * 0/1 for the plain flags. The granular-flush capability is not part of the
+ * snapshot: it is the dispatch table's swapped entry's identity (the
+ * pointer-swap fallback), not a caps bit.
  * \ingroup c_testing */
 typedef struct MDBX_tst_io_caps {
   uint8_t volatile_cache;
@@ -1432,7 +1434,6 @@ typedef struct MDBX_tst_io_caps {
   uint8_t distrust;
   uint8_t media_rotational;
   uint8_t probed;
-  uint8_t granular_flush;
 } MDBX_tst_io_caps_t;
 
 /** \brief Runs the live flush-policy resolution over the given position and
