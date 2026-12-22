@@ -13,6 +13,25 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2015-2026
 #include "common.h++"
 
+#include <cstddef>
+
+/* The ABI pins of the cache entry layout: the atomic-capable union types of
+ * the trunk_txnid/offset/length fields keep the size, the offsets and the
+ * alignment of the former plain ones (the seqlock publication rework), on
+ * both the 64-bit and the 32-bit legs. The 8-byte alignment of
+ * MDBX_atomic_uint64_t is a part of the contract: the library's atomic
+ * operations on 64-bit words require it on the 32-bit platforms too. */
+static_assert(sizeof(MDBX_atomic_uint32_t) == sizeof(uint32_t));
+static_assert(sizeof(MDBX_atomic_uint64_t) == sizeof(uint64_t));
+static_assert(sizeof(MDBX_atomic_size_t) == sizeof(size_t));
+static_assert(alignof(MDBX_atomic_uint64_t) == 8);
+static_assert(offsetof(MDBX_cache_entry_t, trunk_txnid) == 0);
+static_assert(offsetof(MDBX_cache_entry_t, last_confirmed_txnid) == sizeof(uint64_t));
+static_assert(offsetof(MDBX_cache_entry_t, offset) == 2 * sizeof(uint64_t));
+static_assert(offsetof(MDBX_cache_entry_t, length) == 2 * sizeof(uint64_t) + sizeof(size_t));
+static_assert(sizeof(MDBX_cache_entry_t) == (sizeof(size_t) == 8 ? 32 : 24));
+static_assert(alignof(MDBX_cache_entry_t) == 8);
+
 bool case0_trivia(mdbx::env env, get_cached_t get_cached) {
   auto txn = env.start_write();
   txn.drop_map("case0");

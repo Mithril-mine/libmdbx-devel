@@ -19,11 +19,17 @@ class cache_entry : public MDBX_cache_entry_t {
 public:
   /// \brief Constructs the entry and initializes it to the "no cached info" state.
   cache_entry() noexcept { reset(); }
-  /// \brief Copy constructor.
-  cache_entry(const cache_entry &) noexcept = default;
+  /// \brief Copy constructor: the base structure carries atomic fields, so
+  /// the copy goes through the object representation, not the defaulted one.
+  /// \param other  The source entry to be copied.
+  cache_entry(const cache_entry &other) noexcept { *this = other; }
   /// \brief Copy assignment operator.
+  /// \param other  The source entry to be copied.
   /// \returns A reference to this instance.
-  cache_entry &operator=(const cache_entry &) noexcept = default;
+  cache_entry &operator=(const cache_entry &other) noexcept {
+    mdbx::memcpy(this, &other, sizeof(*this));
+    return *this;
+  }
   /// \brief Move constructor: copies the source entry and resets it.
   /// \param other  The source entry to be moved from.
   cache_entry(cache_entry &&other) noexcept {
@@ -40,11 +46,15 @@ public:
   MDBX_CXX14_CONSTEXPR operator bool() const noexcept { return last_confirmed_txnid != 0; }
   /// \brief Returns `true` if the entry caches the "key not found" state.
   /// \returns `true` if the entry caches the "not found" state.
-  MDBX_CXX14_CONSTEXPR bool notfound() const noexcept { return offset == 0; }
+  /* Deliberately not constexpr: it reads the volatile view of the atomic
+   * field, and a volatile lvalue-to-rvalue conversion is not a part of any
+   * constant expression (the C++20 builds reject such a constexpr function).
+   * No user needs a cache_entry in a constant expression. */
+  bool notfound() const noexcept { return offset.weak == 0; }
   /// \brief Returns the transaction/MVCC-snapshot ID of the internal
   /// structure that holds the cached data.
   /// \returns The transaction ID of the internal structure.
-  MDBX_CXX14_CONSTEXPR uint64_t transaction_id() const noexcept { return trunk_txnid; }
+  uint64_t transaction_id() const noexcept { return trunk_txnid.weak; }
   /// \brief Returns the recent transaction/MVCC-snapshot ID wherein the
   /// entry was checked and confirmed.
   /// \returns The transaction ID of the last confirmation.
@@ -52,20 +62,27 @@ public:
 
   /// \brief Constructs the entry as a copy of the given C API structure.
   /// \param ce  The source \ref MDBX_cache_entry_t instance.
-  MDBX_CXX20_CONSTEXPR cache_entry(const MDBX_cache_entry_t &ce) noexcept { mdbx::memcpy(this, &ce, sizeof(*this)); }
+  /* The copy goes through mdbx::memcpy() since the base structure carries the
+   * atomic (non-copyable) union fields. Deliberately not constexpr: the
+   * object-representation copy is not computable in the constant evaluation
+   * (MSVC rejects such a constexpr function by C3615), and no user needs
+   * a cache_entry in a constant expression. */
+  cache_entry(const MDBX_cache_entry_t &ce) noexcept { mdbx::memcpy(this, &ce, sizeof(*this)); }
   /// \brief Assigns the given C API structure to this entry.
   /// \param ce  The source \ref MDBX_cache_entry_t instance.
   /// \returns A reference to this instance.
-  MDBX_CXX20_CONSTEXPR cache_entry &operator=(const MDBX_cache_entry_t &ce) noexcept {
+  cache_entry &operator=(const MDBX_cache_entry_t &ce) noexcept {
     mdbx::memcpy(this, &ce, sizeof(*this));
     return *this;
   };
 
-  friend MDBX_CXX14_CONSTEXPR bool operator==(const cache_entry &a, const cache_entry &b) noexcept {
-    return a.trunk_txnid == b.trunk_txnid && a.last_confirmed_txnid == b.last_confirmed_txnid && a.offset == b.offset &&
-           a.length == b.length;
+  /* Deliberately not constexpr: the comparison reads the volatile views of
+   * the atomic fields, which is not a part of any constant expression. */
+  friend bool operator==(const cache_entry &a, const cache_entry &b) noexcept {
+    return a.trunk_txnid.weak == b.trunk_txnid.weak && a.last_confirmed_txnid == b.last_confirmed_txnid &&
+           a.offset.weak == b.offset.weak && a.length.weak == b.length.weak;
   }
-  friend MDBX_CXX14_CONSTEXPR bool operator!=(const cache_entry &a, const cache_entry &b) noexcept { return !(a == b); }
+  friend bool operator!=(const cache_entry &a, const cache_entry &b) noexcept { return !(a == b); }
 };
 
 //------------------------------------------------------------------------------

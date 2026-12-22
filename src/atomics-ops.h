@@ -111,7 +111,7 @@ MDBX_MAYBE_UNUSED static inline void osal_compiler_barrier(void) {
 #endif /* LCC && C11 atomics && the whole-width gate */
 
 #ifndef atomic_store32
-MDBX_MAYBE_UNUSED static __always_inline uint32_t atomic_store32(mdbx_atomic_uint32_t *p, const uint32_t value,
+MDBX_MAYBE_UNUSED static __always_inline uint32_t atomic_store32(volatile mdbx_atomic_uint32_t *p, const uint32_t value,
                                                                  enum mdbx_memory_order order) {
   STATIC_ASSERT(sizeof(mdbx_atomic_uint32_t) == 4);
 #ifdef MDBX_HAVE_C11ATOMICS
@@ -170,7 +170,7 @@ MDBX_MAYBE_UNUSED static __always_inline mdbx_pid_t atomic_store_pid(mdbx_atomic
  * the fields written here are advisory, fail-closed or re-validated by
  * their readers. Do not "symmetrize" blindly. */
 #ifndef atomic_store64
-MDBX_MAYBE_UNUSED static __always_inline uint64_t atomic_store64(mdbx_atomic_uint64_t *p, const uint64_t value,
+MDBX_MAYBE_UNUSED static __always_inline uint64_t atomic_store64(volatile mdbx_atomic_uint64_t *p, const uint64_t value,
                                                                  enum mdbx_memory_order order) {
   STATIC_ASSERT(sizeof(mdbx_atomic_uint64_t) == 8);
 #if __GNUC_PREREQ(11, 0)

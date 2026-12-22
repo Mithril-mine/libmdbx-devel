@@ -14,7 +14,6 @@
 #endif /* MDBX_64BIT_CAS */
 
 #if defined(__cplusplus)
-#define MDBX_HAVE_C11ATOMICS
 #include <atomic>
 #if defined(__CODEGEARC__)
 /* Embarcadero: Clang falls back to a broken Dinkumware <stdatomic.h>/<cstdatomic>
@@ -56,17 +55,8 @@
 #define memory_order_release __ATOMIC_RELEASE
 #define memory_order_seq_cst __ATOMIC_SEQ_CST
 #endif
-#define MDBX_HAVE_C11ATOMICS
 /* #endif __CODEGEARC__ */
 
-#elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L || __has_extension(c_atomic)) &&                       \
-    !defined(__STDC_NO_ATOMICS__) &&                                                                                   \
-    (__GNUC_PREREQ(4, 9) || __CLANG_PREREQ(3, 8) || !(defined(__GNUC__) || defined(__clang__)))
-#include <stdatomic.h>
-#define MDBX_HAVE_C11ATOMICS
-/* endif C11 atomics */
-
-#elif defined(__GNUC__) || defined(__clang__)
 #elif defined(_MSC_VER)
 #pragma warning(disable : 4163) /* 'xyz': not available as an intrinsic */
 #pragma warning(disable : 4133) /* 'function': incompatible types - from                                               \
@@ -83,11 +73,20 @@
 #include <libkern/OSAtomic.h>
 /* #endif __APPLE__ */
 
-#else
+#elif !defined(__GNUC__) && !defined(__clang__)
 #error FIXME atomic-ops
-#endif
+#endif /* compiler */
 
 #endif /* !__cplusplus */
+
+/* The availability of the standard-atomics and the presence of the `c11a`
+ * members are decided by the public header (mdbx.h, MDBX_ATOMIC_C11A): the
+ * atomic-capable union types are defined there, in one copy for both the
+ * public structures (MDBX_cache_entry_t) and the internal ones, and only
+ * aliased below. */
+#if defined(MDBX_ATOMIC_C11A)
+#define MDBX_HAVE_C11ATOMICS
+#endif /* MDBX_ATOMIC_C11A */
 
 typedef enum mdbx_memory_order {
   mo_Relaxed,
@@ -95,50 +94,15 @@ typedef enum mdbx_memory_order {
   /* , mo_SequentialConsistency */
 } mdbx_memory_order_t;
 
-typedef union {
-  volatile uint32_t weak;
-#if defined(__cplusplus)
-  std::atomic<uint32_t> c11a;
-#elif defined(MDBX_HAVE_C11ATOMICS)
-  volatile _Atomic uint32_t c11a;
-#endif /* MDBX_HAVE_C11ATOMICS */
-} mdbx_atomic_uint32_t;
-
-typedef union {
-  MDBX_ALIGNAS(8) volatile uint64_t weak;
-#if defined(__cplusplus)
-  std::atomic<uint64_t> c11a;
-#else
-#if defined(MDBX_HAVE_C11ATOMICS)
-  volatile _Atomic uint64_t c11a;
-#endif                                    /* MDBX_HAVE_C11ATOMICS */
-#if !MDBX_64BIT_CAS || !MDBX_64BIT_ATOMIC /* || MDBX_WORDBITS < 64 */
-  __anonymous_struct_extension__ struct {
-#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    mdbx_atomic_uint32_t low, high;
-#elif __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-    mdbx_atomic_uint32_t high, low;
-#else
-#error "FIXME: Unsupported byte order"
-#endif /* __BYTE_ORDER__ */
-  };
-#endif /* !MDBX_64BIT_CAS || !MDBX_64BIT_ATOMIC */
-#endif /* __cplusplus */
-} mdbx_atomic_uint64_t;
+typedef MDBX_atomic_uint32_t mdbx_atomic_uint32_t;
+typedef MDBX_atomic_uint64_t mdbx_atomic_uint64_t;
 
 /* Word-size atomic, i.e. 32-bit on 32-bit platforms and 64-bit on 64-bit ones.
  * Derived from size_t so it naturally follows the address-space width: the
  * probe-bus counters and the shared clc slot length constraints only need to
  * track values bounded by the address space / DB geometry, and avoiding a
  * 64-bit RMW on 32-bit platforms keeps the access cheap. */
-typedef union {
-  volatile size_t weak;
-#if defined(__cplusplus)
-  std::atomic<size_t> c11a;
-#elif defined(MDBX_HAVE_C11ATOMICS)
-  volatile _Atomic size_t c11a;
-#endif /* MDBX_HAVE_C11ATOMICS */
-} mdbx_atomic_size_t;
+typedef MDBX_atomic_size_t mdbx_atomic_size_t;
 
 /* Pointer-width atomic, holds a pointer as uintptr_t rather than size_t: a
  * memory model may size pointers wider than size_t, so the atomically
