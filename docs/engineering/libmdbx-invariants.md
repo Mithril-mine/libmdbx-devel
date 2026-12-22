@@ -1,43 +1,57 @@
-# Инварианты libmdbx — сводный чек-лист (S1–S14, ABI, модульные риски)
+#Инварианты libmdbx — сводный чек - лист(S1–S14, ABI, модульные риски)
 
-> Сводный справочник критических инвариантов и границ подсистем libmdbx.
-> Источники: [`deep-dive.ru.md`](../ru/deep-dive/internals.md) (механизмы, §2.3/§2.4/§5.2/§6.2),
-> [`structure.md`](structure.md) (карта модулей), [`module-interfaces.md`](module-interfaces.md).
-> Используется как чек-лист при ревью, написании тестов и рефакторинге;
-> детальная матрица конфликтов подсистем — [`module-lock-matrix.md`](module-lock-matrix.md).
+> Сводный справочник критических инвариантов и границ подсистем libmdbx.> Источники
+    : [`deep - dive.ru.md`](../ ru / deep - dive / internals.md)(механизмы, §2.3 /§2.4 /§5.2 /§6.2),
+    > [`structure.md`](structure.md)(карта модулей),
+    [`module - interfaces.md`](module - interfaces.md).> Используется как чек - лист при ревью,
+    написании тестов и рефакторинге;
+> детальная матрица конфликтов подсистем — [`module - lock - matrix.md`](module - lock - matrix.md)
+            .
 
-## 1. Базовые свойства
+        ##1. Базовые свойства
 
-libmdbx — встраиваемая транзакционная key-value БД, потомок LMDB. Ключевые свойства:
+        libmdbx — встраиваемая транзакционная key
+        - value БД,
+    потомок LMDB.Ключевые свойства :
 
-- **B+tree** — сбалансированные страницы-деревья; поиск спуском корень→лист.
-- **MVCC** — страница помечена `txnid` создания; читатели видят снапшот без блокировок.
-- **CoW (copy-on-write)** — запись создаёт новую версию страницы, видимая не меняется.
-- **Memory-mapped файл** — чтение = обращение к mmap; нет буферного кэша.
-- **Без WAL** — атомарность через двухфазное обновление тройки мета-страниц.
-- **Wait-free читатели, один писатель** — чтение без блокировок, запись сериализована.
-- **Встроенный GC** — освобождённые страницы переиспользуются, когда не видны читателям (детент).
+    -**B
+        + tree ** — сбалансированные страницы - деревья;
+поиск спуском корень→лист.- **MVCC ** — страница помечена `txnid` создания;
+читатели видят снапшот без блокировок.- **CoW(copy - on - write) * * — запись создаёт новую версию страницы,
+    видимая не меняется.- **Memory - mapped файл ** — чтение = обращение к mmap;
+нет буферного кэша.- **Без WAL ** — атомарность через двухфазное обновление тройки мета - страниц.- **Wait -
+    free читатели,
+    один писатель ** — чтение без блокировок,
+    запись сериализована.- **Встроенный GC ** — освобождённые страницы переиспользуются,
+    когда не видны читателям(детент).
 
-## 2. Подсистемы и границы
+        ##2. Подсистемы и границы
 
-| ID | Подсистема | Зона ответственности | Риск при рефакторинге |
-|----|-----------|---------------------|----------------------|
-| S1 | API-поверхность (C/C++) | env/txn/dbi/cursor/value | ABI-совместимость, сигнатуры |
-| S2 | B+tree | поиск/вставка/удаление, split/merge, мультизначения | CoW-инвариант, cursor tracking |
-| S3 | CoW / жизненный цикл страниц | frozen/spilled/shadowed/modified, touch, dirty list | все, кто работает с mmap-страницами |
-| S4 | GC | GC-дерево, детент, LIFO/FIFO, bigfoot, rkl, rp_augment_limit, gc_time_limit | минная зона: RLT, детент, писатель |
-| S5 | Meta-тройка / геометрия | двухфазное обновление, 216 состояний, геометрия | критично: crash recovery |
-| S6 | Транзакции / MVCC | снапшот, RLT, commit pipeline (7 шагов), nested, park/unpark | взаимодействие GC/meta/cursor |
-| S7 | Большие значения / overflow | overflow-страницы, контигуальность, churn, bigfoot | S4 + S2 |
-| S8 | Долговечность / синхронизация | DURABLE/NOMETASYNC/SAFE_NOSYNC/UTTERLY_NOSYNC/WRITEMAP | crash recovery, perf |
-| S9 | Параллелизм / координация | RLT, HSR, файл блокировок, TLS, fork, парковка/вытеснение | межпроцессные примитивы |
-| S10 | Рост и переполнение | непереиспользуемые страницы, MAP_FULL, auto-compaction | S4/S5/S8 |
-| S11 | Курсоры / трекинг | signature-based repoint, lazy repositioning, shadow/couple, dangling | CoW-зависимость |
-| S12 | Сервисные механизмы | backup, chk, defrag, статистика | читающие пути, online |
-| S13 | Get-cached (ленивый кэш) | 7 статусов: HIT/CONFIRMED/REFRESHED/DIRTY/BEHIND/UNABLE/RACE | ABA, race |
-| S14 | WAF / оптимизация записи | path-to-root, батчинг, merge/rebalance, prefer_waf_insteadof_balance | баланс vs WAF |
+        | ID | Подсистема | Зона ответственности | Риск при рефакторинге | | -- --| -- -- -- -- -- -|
+        -- -- -- -- -- -- -- -- -- -- -| -- -- -- -- -- -- -- -- -- -- --| | S1
+        | API - поверхность(C / C++) | env / txn / dbi / cursor / value | ABI - совместимость,
+    сигнатуры | | S2 | B + tree | поиск / вставка / удаление, split / merge, мультизначения | CoW - инвариант,
+    cursor tracking | | S3 | CoW / жизненный цикл страниц | frozen / spilled / shadowed / modified, touch,
+    dirty list | все, кто работает с mmap - страницами | | S4 | GC | GC - дерево, детент, LIFO / FIFO, bigfoot, rkl,
+    rp_augment_limit, gc_time_limit | минная зона : RLT, детент,
+    писатель | | S5 | Meta - тройка / геометрия | двухфазное обновление, 216 состояний,
+    геометрия | критично : crash recovery | | S6 | Транзакции / MVCC | снапшот, RLT, commit pipeline(7 шагов), nested,
+    park / unpark | взаимодействие GC / meta / cursor | | S7 | Большие значения / overflow | overflow - страницы,
+    контигуальность, churn,
+    bigfoot | S4 + S2 | | S8 | Долговечность / синхронизация
+        | DURABLE / NOMETASYNC / SAFE_NOSYNC / UTTERLY_NOSYNC / WRITEMAP | crash recovery,
+    perf | | S9 | Параллелизм / координация | RLT, HSR, файл блокировок, TLS, fork,
+    парковка / вытеснение | межпроцессные примитивы | | S10 | Рост и переполнение | непереиспользуемые страницы,
+    MAP_FULL,
+    auto - compaction | S4 / S5 / S8 | | S11 | Курсоры / трекинг | signature - based repoint, lazy repositioning,
+    shadow / couple, dangling | CoW - зависимость | | S12 | Сервисные механизмы | backup, chk, defrag,
+    статистика | читающие пути,
+    online | | S13 | Get - cached(ленивый кэш) |
+        7 статусов : HIT / CONFIRMED / REFRESHED / DIRTY / BEHIND / UNABLE / RACE | ABA,
+    race | | S14 | WAF / оптимизация записи | path - to - root, батчинг, merge / rebalance,
+    prefer_waf_insteadof_balance | баланс vs WAF |
 
-Полная карта подсистем с ключевыми модулями `src/*` и уровнями риска —
+        Полная карта подсистем с ключевыми модулями `src/*` и уровнями риска —
 [`subsystem-map.md`](subsystem-map.md). Полная карта с терминами —
 `deep-dive.ru.md` (разделы).
 
@@ -449,20 +463,20 @@ UINT64_MAX) записывается первым, затем нули данн�
 (`mvcc_snapshot_oldest_rw()`, src/mvcc-readers.c) равенства валидации пару
 исключают, как и в acquire-форме `mdbx_reader_list()` (src/api-extra.c,
 [#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072)); на TSO
-пару исключает и порядок store-видимости (следует program order писателя),
-поэтому жёсткая нога юнита детерминированна на TSO-целях. Раньше обнуление
+пару исключает и порядок store-видимости (следует program order писателя). Раньше обнуление
 (`mo_Relaxed`) предшествовало маркеру, и
 пара была наблюдаема в архитектурном окне на всех платформах — единицы попаданий за 15-с
 прогон юнита; тот же класс учёт-искажения. В `ro_slot_clean()` зануляется только
 `snapshot_pages_used`, retired остаётся в слоте до следующей публикации слота
 (release-запись retired в `ro_seize()`/`txn_ro_clone()` предшествует записи txnid). Юнит
 reader-slot-producer-fence-gh1048
-(tests/ut/issues/reader-slot-producer-fence-gh1048.c++) держит ногу: строки с
-`bytes_used == 0` — отказ на TSO-целях юнита (классификация kTsoTarget), на
-слабо-упорядоченных — счётчик «release windows» (после закрытия consumer-края
-[#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072) acquire-формой
-`mdbx_reader_list()` пара в этом месте не выражается и счётчик ожидается пустым;
-прежде строки остатка края толерировались). До исправления
+(tests/ut/issues/reader-slot-producer-fence-gh1048.c++): после
+[#1106](https://github.com/Mithril-mine/libmdbx-devel/issues/1106) строки с
+`bytes_used == 0` не выдаются потребителю вовсе — `mdbx_reader_list()` пропускает их с
+диагностическим счётчиком (лемма
+`@anchor:zero-used-never-held-with-valid-txnid` ниже), и юнит проверяет ненарастание
+счётчика за прогон; прежняя жёсткая нога (kTsoTarget-классификация, затем бюджет)
+отозвана вместе с открытием перекрёстно-мгновенной композиции. До исправления
 по трассе потребителей (кредитованный txnid всегда текущий-или-старый ⇒
 оценка oldest только занижается ⇒ GC-detent консервативен; retired идёт в
 учёт/profiling; `mvcc_kick_laggards()` завершается по `!stucked`) пути к
@@ -566,6 +580,59 @@ shared-memory-использование несколькими процесса
 «свежие поля + устаревший маркер» отдельным юнитом не выделена — окно требует
 слабой памяти, на TSO-целях не воспроизводится (как у семьи слота читателя до
 юнита gh1048).
+<!-- @anchor: zero-used-never-held-with-valid-txnid -->
+### Лемма `zero-used-never-held-with-valid-txnid`: слот читателя никогда не удерживает валидный txnid с нулевым used
+
+Состояние «слот читателя с валидным txnid (`txnid < SAFE64_INVALID_THRESHOLD`) и
+`snapshot_pages_used == 0`» — used = 0 при удерживаемом MVCC-снимке — не существует ни на
+одном пути записи; пара «валидный txnid + обнулённый used», наблюдаемая потребителем, есть
+перекрёстно-мгновенная композиция чтений разных мгновений, а не состояние слота. Пути
+записи пары (txnid, used) слота читателя:
+
+- `ro_seize()` (src/txn-ro.c), публикация begin: used (`mo_AcquireRelease`) →
+  txnid (`safe64_write()`, release), маркер (`safe64_reset()`) предшествует обоим.
+  Значение used — `meta_first_unallocated()` головы; мета-страницы всегда заняты, поэтому
+  used > 0 в любой публикации валидного txnid. acquire-чтение валидного txnid видит
+  свежий used (C11 5.1.2.4p11/5.1.2.4p22, лемма
+  `@anchor:reader-slot-double-read-validation-fence`).
+- `ro_slot_clean()` (src/txn-ro.c), unpublish: маркер (`safe64_reset()`) первым, затем
+  used := 0 (`mo_AcquireRelease`) — валидный txnid исключён до нулей (решение владельца
+  [#1063](https://github.com/Mithril-mine/libmdbx-devel/issues/1063), форма той же
+  леммы `@anchor:reader-slot-double-read-validation-fence`).
+- `txn_ro_clone()` (src/txn-ro.c), публикация клона: источник перевалидируется по форме
+  леммы `@anchor:reader-slot-double-read-validation-fence` — acquire-чтения used/retired
+  источника, затем acquire-чтение txnid источника последним — ДО любой записи в слот
+  клона; при несовпадении txnid или used == 0 клон отказывается (`MDBX_OUSTED`,
+  существующий bailout вызывающего). Без этого выборка used/retired источника слабой
+  формой публиковала (T, used = 0) источника, завершающегося параллельно клонированию —
+  doomed-публикацию, наблюдаемую листингом до отката. Откат публикации (как и bailout
+  `mdbx_txn_clone()`, src/api-txn.c) — «маркер первым»
+  (`safe64_reset_compare()`/`safe64_reset()`), затем release-обнуление used/retired.
+- `mvcc_cleanup_dead()` (src/mvcc-readers.c), зачистка мёртвого читателя: обнуляет только
+  pid (used/txnid остаются несинхронизированными), но слот с pid = 0 исключён из
+  листинга до чтения пары.
+- `txn_ro_start()` (src/txn-ro.c), prepare-нога: used := 0 при маркере в txnid
+  (`slot->txnid >= SAFE64_INVALID_THRESHOLD`, см. также снятый ложный ассерт нулевого
+  used сразу после bind) — валидного txnid нет.
+- Остальные пути записи txnid слота — только маркер (после него used не записывается до
+  следующей публикации пары), и к лемме они не относятся: выборка stuck-слота в
+  `mvcc_snapshot_oldest_rw()` (src/mvcc-readers.c), вытеснение и parked-ouster (CAS
+  tid→OUSTED + `safe64_reset_compare()`) в `mvcc_kick_laggards()` (src/mvcc-readers.c),
+  цикл восстановления parked-читателя (`safe64_reset(&slot->txnid, false)` + rebind-loop)
+  в `ro_slot_clean()` (src/txn-ro.c), `ro_slot_release()` и `mvcc_bind_slot()`
+  (src/txn-ro.c, src/mvcc-readers.c) — валидного txnid не возникает, инвариант не
+  затрагивают.
+
+Следствие для потребителей: acquire-чтение валидного txnid читает used > 0; строка
+`mdbx_reader_list()` (src/api-extra.c) с `bytes_used == 0` — перекрёстно-мгновенная
+композиция растянутого revalidation-span читателя, а не состояние слота. Листинг таких
+строк не содержит — `mdbx_reader_list()` пропускает их и считает диагностику
+(счётчик `seen` записи `reader_list_zeroed_row` probe-bus реестра, зонд
+`mdbx_tst_reader_list_zeroed_rows()` tests/api.{h,c}); юнит
+reader-slot-producer-fence-gh1048
+(tests/ut/issues/reader-slot-producer-fence-gh1048.c++) проверяет ненарастание счётчика
+за прогон. Клоны в листинге не участвуют и в судьбу счётчика не вносят: doomed-публикация
+закрыта refusal'ом выше, а легитимная публикация клона несёт used > 0.
 
 <!-- @anchor: lck-fileid-publication-ordering -->
 ### Лемма `lck-fileid-publication-ordering`: публикация fileid lck-файла — producer-ограда перед plain-стором дескриптора, consumer-ограда после guard-чтения
