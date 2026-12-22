@@ -89,7 +89,11 @@ MDBX_MAYBE_UNUSED static inline void osal_compiler_barrier(void) {
   } while (0)
 #endif /* MDBX_HAVE_C11ATOMICS */
 
-#if defined(MDBX_HAVE_C11ATOMICS) && defined(__LCC__)
+/* The whole-word 64-bit macros must follow the same whole-width gate as the
+ * atomic_load64()/atomic_store64() functions they replace below: the 32-bit
+ * macros are width-safe always, so only the width of both sides gates the
+ * 64-bit ones. */
+#if defined(MDBX_HAVE_C11ATOMICS) && defined(__LCC__) && MDBX_64BIT_ATOMIC && MDBX_64BIT_CAS
 #define atomic_store32(p, value, order)                                                                                \
   ({                                                                                                                   \
     const uint32_t value_to_store = (value);                                                                           \
@@ -104,7 +108,7 @@ MDBX_MAYBE_UNUSED static inline void osal_compiler_barrier(void) {
     value_to_store;                                                                                                    \
   })
 #define atomic_load64(p, order) atomic_load_explicit(MDBX_c11a_ro(uint64_t, p), mo_c11_load(order))
-#endif /* LCC && MDBX_HAVE_C11ATOMICS */
+#endif /* LCC && C11 atomics && the whole-width gate */
 
 #ifndef atomic_store32
 MDBX_MAYBE_UNUSED static __always_inline uint32_t atomic_store32(mdbx_atomic_uint32_t *p, const uint32_t value,
@@ -159,6 +163,12 @@ MDBX_MAYBE_UNUSED static __always_inline mdbx_pid_t atomic_store_pid(mdbx_atomic
 #endif
 #endif /* xMDBX_TXNID_STEP */
 
+/* Unlike the width-gated whole-word legs of atomic_load64() (the lemma
+ * `@anchor:atomic64-whole-width-gate`), this store stays whole-word on
+ * every configuration: gating its C11 leg is an open owner decision on
+ * the store side of issue https://github.com/Mithril-mine/libmdbx-devel/issues/1087 -
+ * the fields written here are advisory, fail-closed or re-validated by
+ * their readers. Do not "symmetrize" blindly. */
 #ifndef atomic_store64
 MDBX_MAYBE_UNUSED static __always_inline uint64_t atomic_store64(mdbx_atomic_uint64_t *p, const uint64_t value,
                                                                  enum mdbx_memory_order order) {
@@ -188,19 +198,38 @@ MDBX_MAYBE_UNUSED static
     __always_inline
 #endif /* MDBX_64BIT_ATOMIC */
         uint64_t atomic_load64(const volatile mdbx_atomic_uint64_t *p, enum mdbx_memory_order order) {
-#ifdef MDBX_HAVE_C11ATOMICS
+#if defined(MDBX_HAVE_C11ATOMICS) && MDBX_64BIT_ATOMIC && MDBX_64BIT_CAS
+  /* The whole-word C11 load is legal only when both sides of the word are
+   * lock-free whole-width - here and in the writers. C11 atomics, or even a
+   * lock-free `long long` (MDBX_64BIT_CAS), alone are not enough: at
+   * MDBX_64BIT_ATOMIC 0 the safe64 writers publish by two half-word stores
+   * (low relaxed, then high release) without holding any lock - the
+   * ARMv7/thumb2 case, where MDBX_64BIT_CAS is 1 while MDBX_64BIT_ATOMIC is
+   * 0, as with the lock-based llong of armv5/mips32/ppc32/sparcv8, where
+   * MDBX_64BIT_CAS is 0 and the load's hidden llong lock is not held by the
+   * half-writers. A single whole-word load could latch a cross-instant
+   * "new high + old low" pair, pass SAFE64_INVALID_THRESHOLD with it and
+   * hand out a torn txnid as a valid one - the inflated oldest would let GC
+   * reuse the pages of a live reader (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1087).
+   * The lemma `@anchor:atomic64-whole-width-gate` (docs/engineering/libmdbx-invariants.md) states the rule. */
   return atomic_load_explicit(MDBX_c11a_ro(uint64_t, p), mo_c11_load(order));
-#elif MDBX_64BIT_ATOMIC
+#elif !defined(MDBX_HAVE_C11ATOMICS) && MDBX_64BIT_ATOMIC && MDBX_64BIT_CAS
+  /* the same width rule without C11 atomics: the plain whole-word read is
+   * legal only where the writers do not publish by halves (the lemma
+   * `@anchor:atomic64-whole-width-gate` states the rule) */
   const uint64_t value = p->weak;
   osal_memory_fence(order, false);
   return value;
-#else  /* !MDBX_64BIT_ATOMIC */
-  osal_fence_consumer();
+#else  /* the whole-word width is not guaranteed on both sides: the split-read ladder */
   uint64_t value = (uint64_t)atomic_load32(&p->high, order) << 32;
   jitter4testing(true);
   value |= atomic_load32(&p->low, (order == mo_Relaxed) ? mo_Relaxed : mo_AcquireRelease);
   jitter4testing(true);
   for (;;) {
+    /* the consumer fence follows the first pair (the ladder's rule): it
+     * orders that pair before the re-read and pairs with the writer's
+     * release-store of the high half; ahead of the very first pair there is
+     * nothing to order, so there is no fence */
     osal_fence_consumer();
     uint64_t again = (uint64_t)atomic_load32(&p->high, order) << 32;
     jitter4testing(true);
@@ -211,7 +240,7 @@ MDBX_MAYBE_UNUSED static
     value = again;
     atomic_yield();
   }
-#endif /* !MDBX_64BIT_ATOMIC */
+#endif /* the whole-width gate, otherwise the split-read ladder */
 }
 #endif /* atomic_load64 */
 
@@ -491,26 +520,6 @@ MDBX_MAYBE_UNUSED static __always_inline bool safe64_is_valid_ptr(const mdbx_ato
 #else
   return atomic_load32(&p->high, mo_AcquireRelease) != UINT32_MAX;
 #endif /* MDBX_64BIT_ATOMIC */
-}
-
-/* non-atomic write with safety for reading a half-updated value */
-MDBX_MAYBE_UNUSED static __always_inline void safe64_update(mdbx_atomic_uint64_t *p, const uint64_t v) {
-#if MDBX_64BIT_ATOMIC
-  atomic_store64(p, v, mo_Relaxed);
-#else
-  safe64_reset(p, true);
-  safe64_write(p, v);
-#endif /* MDBX_64BIT_ATOMIC */
-}
-
-/* non-atomic increment with safety for reading a half-updated value */
-MDBX_MAYBE_UNUSED static
-#if MDBX_64BIT_ATOMIC
-    __always_inline
-#endif /* MDBX_64BIT_ATOMIC */
-    void safe64_inc(mdbx_atomic_uint64_t *p, const uint64_t v) {
-  ASSERT(v > 0);
-  safe64_update(p, safe64_read(p) + v);
 }
 
 #endif /* !__cplusplus */
