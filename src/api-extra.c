@@ -66,6 +66,16 @@ __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, voi
                              ? pgno2bytes(env, (pgno_t)(head_pages_retired - reader_pages_retired))
                              : 0;
       }
+      if (unlikely(txnid != 0 && bytes_used == 0)) {
+        /* A held MVCC snapshot always holds pages (the lemma
+         * `@anchor:zero-used-never-held-with-valid-txnid` in docs/engineering/libmdbx-invariants.md):
+         * a coherent-reading row with the zeroed used is the recycle composite - a cross-instant
+         * pairing of the fields of different instants, which no slot ever held as its state.
+         * The listing must not carry such rows; the probe registry counts them for the
+         * diagnostics (see mdbx_tst_reader_list_zeroed_rows()). */
+        MPROBE_WATCH(reader_list_zeroed_row, (unsigned)txnid);
+        continue;
+      }
       rc = func(ctx, ++serial, (unsigned)i, pid, (mdbx_tid_t)((intptr_t)tid), txnid, lag, bytes_used, bytes_retained);
       if (unlikely(rc != MDBX_SUCCESS))
         break;

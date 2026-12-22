@@ -767,6 +767,18 @@ __cold int mdbx_tst_dxb_grow(MDBX_env *env, uint64_t used_pgno, uint64_t size_pg
   return dxb_resize(env, (pgno_t)used_pgno, (pgno_t)size_pgno, limit_pgno, 0);
 }
 
+__cold uint64_t mdbx_tst_reader_list_zeroed_rows(void) {
+/* The counter lives only in the probe-bus registry (the MDBX_PROBES builds): outside them
+ * the skip site is a no-op, the hook reports zero and the unit's check is trivially true
+ * (the coverage honesty, see the unit's comment). The same gate shape as
+ * mdbx_tst_probe_ctl() above. */
+#if defined(MDBX_PROBES)
+  return mdbx_reader_list_zeroed_rows_seen();
+#else
+  return 0;
+#endif /* MDBX_PROBES */
+}
+
 __cold uint64_t mdbx_tst_env_readahead_bytes(const MDBX_env *env) {
   if (unlikely(!env))
     return 0;
