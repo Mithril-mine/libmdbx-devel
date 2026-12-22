@@ -158,6 +158,41 @@
       "expected_sec": 45
     },
     {
+      "id": "linux-gcc-ubuntu-latest-m32",
+      "runs-on": "ubuntu-latest",
+      "env": {
+        "CC": "gcc",
+        "CXX": "g++"
+      },
+      "install": [
+        [
+          "sudo",
+          "apt-get",
+          "update",
+          "-qq"
+        ],
+        [
+          "sudo",
+          "apt-get",
+          "install",
+          "-y",
+          "-qq",
+          "gcc-multilib",
+          "g++-multilib"
+        ]
+      ],
+      "cmake": [
+        "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
+        "-DMDBX_BUILD_CXX:BOOL=ON",
+        "-DMDBX_CHECKING=2",
+        "-DMDBX_DEBUG=1",
+        "-DCMAKE_C_FLAGS=-m32",
+        "-DCMAKE_CXX_FLAGS=-m32"
+      ],
+      "ctest": null,
+      "note": "the linux -m32 gate (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1109): compiles and runs the 64-bit atomic ladder for the 32-bit target - with the auto-detected MDBX_64BIT_ATOMIC=0 the width-gated whole-word legs retire and the split-read ladder runs over the C11 atomic_load32/atomic_store32 legs (the fallback weak+fence whole-word legs stay out, C11 atomics are available); the win-mingw-32 cells execute the same C11 32-bit class (mingw-w64-i686-gcc passes c11_atomics_without_libatomic, run 50608169351) on the Windows carrier and android armeabi-v7a is build-only - this cell adds the Linux carrier, the lock-based-llong mix of MDBX_64BIT_CAS=0 (the armv5/mips32 class) stays uncovered by CI, the analysis is in https://github.com/Mithril-mine/libmdbx-devel/issues/1087 and https://github.com/Mithril-mine/libmdbx-devel/issues/1109; the multilib toolchain via the install step (apt-get gcc-multilib g++-multilib), the -m32 via CMAKE_C/CXX_FLAGS (the mingw-32 precedent); the checked tier; the linux-nightly profile"
+    },
+    {
       "id": "linux-gcc-ubuntu24-release-cxx-off",
       "runs-on": "ubuntu-24.04",
       "env": {
@@ -2841,6 +2876,7 @@
       "linux-gcc-ubuntu26-arm-release-cxx-on",
       "linux-clang-ubuntu-latest-release-cxx-on-profgc",
       "linux-gcc-ubuntu-latest-release-cxx-on-warnings",
+      "linux-gcc-ubuntu-latest-m32",
       "linux-lock-sysv-gcc",
       "linux-lock-1988-clang",
       "linux-lock-2001-gcc",
