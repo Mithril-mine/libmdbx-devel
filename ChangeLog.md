@@ -76,6 +76,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed zeroed reader-slot values in `mdbx_reader_list()`/`mdbx_txn_info()` for a still-live reader ([#1063](https://github.com/Mithril-mine/libmdbx-devel/issues/1063)).
     - Fixed stale reader-slot values in `mdbx_reader_list()` on weakly-ordered CPUs ([#1072](https://github.com/Mithril-mine/libmdbx-devel/issues/1072)).
     - Fixed torn reader-slot reads passing validation on weakly-ordered CPUs (AArch64/RISC-V) ([Mithril-mine/libmdbx#382](https://github.com/Mithril-mine/libmdbx/issues/382)).
+    - Fixed torn 64-bit txnid reads on 32-bit C11 builds ([#1087](https://github.com/Mithril-mine/libmdbx-devel/issues/1087)).
     - Fixed dropped-table handles: other-flags open creates a new table, closes at commit, survives abort ([#1003](https://github.com/Mithril-mine/libmdbx-devel/issues/1003)).
     - Fixed possible use of uninitialized table-handle state when a table is opened by name ([#1056](https://github.com/Mithril-mine/libmdbx-devel/issues/1056)).
     - Fixed spurious NOTFOUND/BAD_DBI for an existing table when its close races a concurrent open ([#1059](https://github.com/Mithril-mine/libmdbx-devel/issues/1059)).
