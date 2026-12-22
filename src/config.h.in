@@ -85,8 +85,9 @@
 #endif /* MDBX_WITHOUT_MSVC_CRT */
 #cmakedefine01 MDBX_NATIVE_SEH
 
-/* MacOS & iOS */
-#cmakedefine01 MDBX_APPLE_SPEED_INSTEADOF_DURABILITY
+/* MacOS & iOS: defined explicitly (the CMake option ON = the speed
+ * position), never by default */
+#cmakedefine MDBX_APPLE_SPEED_INSTEADOF_DURABILITY MDBX_OSX_WANNA_SPEED
 
 /* POSIX */
 #cmakedefine01 MDBX_DISABLE_GNU_SOURCE

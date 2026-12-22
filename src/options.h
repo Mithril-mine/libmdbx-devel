@@ -29,11 +29,12 @@
 /** Using fsync() with chance of data lost on power failure */
 #define MDBX_OSX_WANNA_SPEED 1
 
-#ifndef MDBX_APPLE_SPEED_INSTEADOF_DURABILITY
-/** Choices \ref MDBX_OSX_WANNA_DURABILITY or \ref MDBX_OSX_WANNA_SPEED
- * for OSX & iOS */
-#define MDBX_APPLE_SPEED_INSTEADOF_DURABILITY MDBX_OSX_WANNA_DURABILITY
-#endif /* MDBX_APPLE_SPEED_INSTEADOF_DURABILITY */
+/** The flush-policy's device-flush verdict for OSX & iOS (the choice of
+ * \ref MDBX_OSX_WANNA_DURABILITY or \ref MDBX_OSX_WANNA_SPEED): defined
+ * explicitly by the builder only, no compile-time default preset - it
+ * influences nothing but the device-flush decisions (the F_FULLFSYNC wash
+ * of the storage device's caches versus the plain fsync), see
+ * osal_flush_granularity(). Undefined counts as the durability position. */
 
 /** Controls checking PID against reuse DB environment after the fork() */
 #ifndef MDBX_ENV_CHECKPID

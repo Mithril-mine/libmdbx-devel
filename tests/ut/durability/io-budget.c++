@@ -719,10 +719,11 @@ constexpr budget_row io_budget_rows[] = {
 };
 #elif defined(__APPLE__)
 /* ---- The Apple table (macos arm64, 16 KiB pages, the DEFAULT Apple
- * build: AVOID_MSYNC=0, JOLT=1, MDBX_APPLE_SPEED_INSTEADOF_DURABILITY ==
- * MDBX_OSX_WANNA_DURABILITY so every IODQ-carrying request takes
- * fcntl(F_FULLFSYNC) - the Apple branch of osal_fsync()
- * (src/osal/posix/osal-file.c) - and every SYNC_NONE that reaches
+ * build: AVOID_MSYNC=0, JOLT=1, the Apple option undefined - which counts
+ * as the durability position (== MDBX_OSX_WANNA_DURABILITY in the
+ * preprocessor's arithmetic), so every IODQ-carrying request takes
+ * fcntl(F_FULLFSYNC) - the Apple branch of osal_flush_granularity()
+ * (src/osal/posix/osal-io.c) - and every SYNC_NONE that reaches
  * osal_msync() issues msync(MS_ASYNC), because the jolt defeats the
  * SYNC_NONE early-return (src/osal/posix/osal-mmap.c)). Derived from the
  * code paths with per-row citations; the macos CI cells

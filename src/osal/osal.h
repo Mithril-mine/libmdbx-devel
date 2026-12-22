@@ -982,12 +982,11 @@ MDBX_INTERNAL int io_flush_full(MDBX_env *env, mdbx_filehandle_t fd, unsigned gr
 MDBX_INTERNAL int io_dxb_write_win(MDBX_env *env, mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt,
                                    uint64_t offset, bool writethrough);
 #else
-/* The POSIX flush-leg entry: the classifier wrapper (no granular
- * primitive on these platforms, the entry never swaps). */
-MDBX_INTERNAL int io_flush_classifier(MDBX_env *env, mdbx_filehandle_t fd, unsigned grade);
 /* The POSIX data-write entries: the pwritev2() leg (with the swap on a
  * refusal) and the plain write (its fallback, and the whole shape where
- * pwritev2() is not available). */
+ * pwritev2() is not available). The flush-leg entry of the POSIX flavours
+ * is the granularity itself behind a one-line adapter for the dispatch
+ * table's signature - a file-local one, no raw-layer declaration here. */
 MDBX_INTERNAL int io_dxb_write_pw2(MDBX_env *env, mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt,
                                    uint64_t offset, bool writethrough);
 MDBX_INTERNAL int io_dxb_write_plain(MDBX_env *env, mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt,

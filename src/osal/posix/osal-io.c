@@ -20,66 +20,66 @@
 
 /*----------------------------------------------------------------------------*/
 /* the shapes-to-syscalls mapping of the POSIX raw layer: the syscall is
- * issued right here, the budget's COLLECT site rides the call */
-
-/* The fsync leg: the IODQ-carrying meta-class durability and the
- * SIZE-carrying data flush land here - fsync covers the file's size
- * metadata exactly as the legacy default arm did. */
-static int io_fsync_leg(mdbx_filehandle_t fd, const unsigned grade) {
-  MPROBE_COLLECT(osal_fsync_fsync, grade);
-  while (1) {
-    if (likely(fsync(fd) == 0))
-      return MDBX_SUCCESS;
-    const int rc = errno;
-    if (rc != EINTR)
-      return rc;
-  }
-}
-
-#if defined(_POSIX_SYNCHRONIZED_IO) && _POSIX_SYNCHRONIZED_IO > 0
-/* The fdatasync leg: the plain DATA shape - its barrier is inherent (the
- * #1073 п.1 fix changes no POSIX primitive). */
-static int io_fdatasync_leg(mdbx_filehandle_t fd, const unsigned grade) {
-  MPROBE_COLLECT(osal_fsync_fdatasync, grade);
-  while (1) {
-    if (likely(fdatasync(fd) == 0))
-      return MDBX_SUCCESS;
-    const int rc = errno;
-    if (rc != EINTR)
-      return rc;
-  }
-}
-#endif /* _POSIX_SYNCHRONIZED_IO > 0 */
+ * issued right here, the budget's COLLECT site rides the call. The fsync
+ * and fdatasync legs live inside osal_flush_granularity() - the owner's
+ * line comment: no separate leg helpers, the EINTR loops included. */
 
 int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade) {
+  int rc;
 #if defined(__APPLE__) && MDBX_APPLE_SPEED_INSTEADOF_DURABILITY == MDBX_OSX_WANNA_DURABILITY
-  /* the Apple durability option: the meta-class shape is served by
-     F_FULLFSYNC - the machine's wash of the disk caches included, which
-     the plain fsync does not guarantee there */
+  /* The Apple device-flush decision (the flush-policy's trust verdict, the
+   * owner's line comment: the option is a policy input now - it influences
+   * nothing but the device-flush decisions, and the builder defines it
+   * explicitly, no compile-time default preset): the meta-class shape is
+   * served by F_FULLFSYNC - the machine's wash of the disk caches
+   * included, which the plain fsync does not guarantee there. Undefined
+   * (the default) and WANNA_DURABILITY both count as the durability
+   * position (the preprocessor's undefined identifiers are zero, and
+   * MDBX_OSX_WANNA_DURABILITY is 0); defined as WANNA_SPEED - the plain
+   * fsync. */
   if (grade & OSAL_IO_GRADE_IODQ) {
     MPROBE_COLLECT(osal_fsync_fullfsync, grade);
     while (1) {
       if (likely(fcntl(fd, F_FULLFSYNC) == 0))
         return MDBX_SUCCESS;
-      const int rc = errno;
+      rc = errno;
       if (rc != EINTR)
         return rc;
     }
   }
 #endif /* MacOS */
 #if !(defined(_POSIX_SYNCHRONIZED_IO) && _POSIX_SYNCHRONIZED_IO > 0)
-  /* no fdatasync on this platform: every shape lands on fsync (the
-     legacy default arm) */
-  return io_fsync_leg(fd, grade);
+  /* no fdatasync on this platform: every shape lands on the fsync tail
+     below (the legacy default arm) */
 #else
   /* fsync only when the shape carries the file's metadata writeback (the
      legacy mask was DATA|SIZE); the meta-class IODQ alone changes nothing
      on POSIX - the meta-class shape lands on fdatasync, whose barrier is
      inherent (that is why the Linux budget rows are unchanged) */
-  if (grade & OSAL_IO_GRADE_SIZE)
-    return io_fsync_leg(fd, grade);
-  return io_fdatasync_leg(fd, grade);
+  if (!(grade & OSAL_IO_GRADE_SIZE)) {
+    /* the fdatasync leg: the plain DATA shape - its barrier is inherent
+       (the #1073 п.1 fix changes no POSIX primitive) */
+    MPROBE_COLLECT(osal_fsync_fdatasync, grade);
+    while (1) {
+      if (likely(fdatasync(fd) == 0))
+        return MDBX_SUCCESS;
+      rc = errno;
+      if (rc != EINTR)
+        return rc;
+    }
+  }
 #endif /* _POSIX_SYNCHRONIZED_IO > 0 */
+  /* the fsync tail: the IODQ-carrying meta-class durability and the
+   * SIZE-carrying data flush land here - fsync covers the file's size
+   * metadata exactly as the legacy default arm did */
+  MPROBE_COLLECT(osal_fsync_fsync, grade);
+  while (1) {
+    if (likely(fsync(fd) == 0))
+      return MDBX_SUCCESS;
+    rc = errno;
+    if (rc != EINTR)
+      return rc;
+  }
 }
 
 /* The mapped range's flush: MS_SYNC, plus the file's size metadata writeback
@@ -87,16 +87,22 @@ int osal_flush_granularity(mdbx_filehandle_t fd, const unsigned grade) {
  * any sync-class counter). The MS_ASYNC kick of the spill/resize writeback
  * is the io_kick point's own leg below, not a shape of this mapper. */
 int osal_msync_granularity(MDBX_env *env, osal_mmap_t *map, size_t length, const unsigned grade) {
+  /* the env parameter is the dispatch's flush server's argument - the
+     Windows granular latch's business, nothing consults it here */
+  (void)env;
   if (!MDBX_MMAP_NEEDS_JOLT && !grade)
     return MDBX_SUCCESS;
   MPROBE_COLLECT(osal_msync_ms_sync, grade);
   if (msync(map->base, length, MS_SYNC))
     return errno;
   if (grade & OSAL_IO_GRADE_SIZE) {
-    /* the size leg rides the environment's flush server: the classifier's
-     * SIZE shape is the same fsync the direct call was */
+    /* the size leg: the same fsync the direct call was - the owner's line
+     * comment, osal_flush_granularity() belongs here (no granular
+     * primitive exists on the POSIX platforms, the shape needs no
+     * capability state, the dispatch's flush-leg indirection is the
+     * Windows granular latch's business) */
     MPROBE_COLLECT(osal_msync_size_fsync, grade);
-    const int rc = env->osal_io.flush_leg(env, map->fd, OSAL_IO_GRADE_SIZE);
+    const int rc = osal_flush_granularity(map->fd, OSAL_IO_GRADE_SIZE);
     if (unlikely(rc != MDBX_SUCCESS))
       return rc;
   }
@@ -104,9 +110,12 @@ int osal_msync_granularity(MDBX_env *env, osal_mmap_t *map, size_t length, const
 }
 
 /* The flush-leg entry of this flavour: no granular flush primitive exists
- * on the POSIX platforms, so the entry is the classifier itself and never
- * swaps (the granular entry of the pattern lives in the Windows flavour). */
-MDBX_INTERNAL int io_flush_classifier(MDBX_env *env, mdbx_filehandle_t fd, unsigned grade) {
+ * on the POSIX platforms, so the entry is the granularity itself and never
+ * swaps (the granular entry of the pattern lives in the Windows flavour).
+ * A one-line adapter for the dispatch table's signature - the owner's line
+ * comment (fewer functions and abstractions): the exported symbol and the
+ * raw-layer declaration are gone, the adapter is this TU's own. */
+static int io_flush_classifier(MDBX_env *env, mdbx_filehandle_t fd, unsigned grade) {
   (void)env;
   return osal_flush_granularity(fd, grade);
 }

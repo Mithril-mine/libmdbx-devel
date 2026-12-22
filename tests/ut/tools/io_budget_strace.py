@@ -397,6 +397,8 @@ def main():
         try:
             os.unlink(strace_output)
         except OSError:
+            # nothing actionable: the verdict is already printed and a
+            # failed unlink of the driver's own temp file cannot change it
             pass
 
     def counted(names):

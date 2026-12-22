@@ -347,26 +347,82 @@ MDBX_INTERNAL int io_dxb_write_pw2(MDBX_env *env, mdbx_filehandle_t fd, struct i
 }
 #endif /* MDBX_HAVE_PWRITEV2 */
 
+/* The plain write of the data path by the system pwrite()/pwritev()
+ * directly (the owner's line comments: no osal wrapper chain, and the
+ * writes themselves are not gated on pwritev2's availability - pwritev is
+ * available without pwritev2, the modern Linux included). Only the
+ * write-through shape's explicit flush is the pwritev2() leg's own
+ * fallback semantics: there the flag meant the RWF_DSYNC of the flagged
+ * write, which the plain write lost - the batch's durability by its own
+ * explicit flush, the self-syncing write's contract kept. Where the
+ * write-through shape is the dsync descriptor's own (the platforms
+ * without pwritev2), the flag says the descriptor serves and no flush
+ * follows. */
 MDBX_INTERNAL int io_dxb_write_plain(MDBX_env *env, mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt,
                                      uint64_t offset, bool writethrough) {
+  int rc = MDBX_SUCCESS;
+  if (sgvcnt > 1) {
+    size_t expected = 0;
+    for (size_t i = 0; i < sgvcnt; ++i)
+      expected += iov[i].iov_len;
+    /* testing: the data-transfer volume of the write-call leg, see
+     * docs/engineering/io-durability.md (@anchor:io-budget-workload) */
+    MPROBE_COLLECT(osal_pwritev_bytes, expected);
+#if MDBX_HAVE_PWRITEV
+    intptr_t written;
+    do {
+      STATIC_ASSERT_MSG(sizeof(off_t) >= sizeof(size_t), "libmdbx requires 64-bit file I/O on 64-bit systems");
+      written = pwritev(fd, iov, sgvcnt, offset);
+      if (likely(expected == (size_t)written))
+        return MDBX_SUCCESS;
+      rc = errno;
+    } while (rc == EINTR);
+    return (written < 0) ? rc : MDBX_EIO /* Use which error code? */;
+#endif /* MDBX_HAVE_PWRITEV */
+    /* no pwritev in the libc: the sequential per-iovec writes, the
+       osal_pwritev()'s fallback shape - the loop below serves it */
+  }
+  for (size_t i = 0; i < sgvcnt; ++i) {
+    /* testing: the data-transfer volume of the write-call leg, see
+     * docs/engineering/io-durability.md (@anchor:io-budget-workload) */
+    MPROBE_COLLECT(osal_pwrite_bytes, iov[i].iov_len);
+    const void *buf = iov[i].iov_base;
+    size_t bytes = iov[i].iov_len;
+    uint64_t at = offset;
+    while (true) {
+      STATIC_ASSERT_MSG(sizeof(off_t) >= sizeof(size_t), "libmdbx requires 64-bit file I/O on 64-bit systems");
+      const intptr_t written = pwrite(fd, buf, likely(bytes <= MAX_IO_BYTES) ? bytes : MAX_IO_BYTES, at);
+      if (likely(bytes == (size_t)written))
+        break;
+      if (written < 0) {
+        rc = errno;
+        if (rc != EINTR)
+          break;
+        continue;
+      }
+      bytes -= written;
+      at += written;
+      buf = ptr_disp(buf, written);
+    }
+    if (unlikely(rc != MDBX_SUCCESS))
+      break;
+    offset += iov[i].iov_len;
+  }
 #if MDBX_HAVE_PWRITEV2
-  /* the swapped fallback: the plain write, the batch's durability by its
-   * own explicit flush - the self-syncing write's contract, kept */
-  int rc =
-      (sgvcnt == 1) ? osal_pwrite(fd, iov[0].iov_base, iov[0].iov_len, offset) : osal_pwritev(fd, iov, sgvcnt, offset);
+  /* the swapped fallback of the pwritev2() leg: the write-through flag
+   * meant the RWF_DSYNC the plain write lost - the batch's durability by
+   * its own explicit flush */
   if (likely(rc == MDBX_SUCCESS) && writethrough) {
     MPROBE_COLLECT(osal_dxb_write_fallback_fdatasync, OSAL_IO_GRADE_DATA);
     rc = env->osal_io.flush_leg(env, fd, OSAL_IO_GRADE_DATA);
   }
-  return rc;
 #else
   /* No pwritev2() on this platform: the write-through shape is the
    * write-through descriptor's, the write itself is plain. */
   (void)env;
   (void)writethrough;
-  return (sgvcnt == 1) ? osal_pwrite(fd, iov[0].iov_base, iov[0].iov_len, offset)
-                       : osal_pwritev(fd, iov, sgvcnt, offset);
 #endif /* MDBX_HAVE_PWRITEV2 */
+  return rc;
 }
 
 /* Write an auxiliary (stub) buffer to the database body through the handle that
