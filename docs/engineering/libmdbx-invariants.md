@@ -393,8 +393,8 @@ volatile→atomics —
 [#1015](https://github.com/Mithril-mine/libmdbx-devel/issues/1015)): движок
 держит таблицу семантических I/O-моментов `osal_io_t` (поле `osal_io`
 `MDBX_env`; точки `write_pages`, `write_meta`, `flush_after_data`,
-`commit_tail` — merged-точка хвоста коммита, `kick`, `flush_whole`,
-`set_size`, `msync_range`; два reserve-слота по прецеденту `clc_t`),
+`commit` — точка финала коммита, `kick`, `flush_whole`,
+`set_size`, `msync_range`),
 заполненную env-уровневой оркестрацией (`env_io_configure()` в src/env-io.c;
 реализации — src/osal/{posix,windows}/osal-io.c, osal-слой не зовёт
 `dxb_*`/`env_*` вовсе), и только читает её. Смена поведения — выбор
@@ -415,16 +415,21 @@ steady-чекпоинта (`osal_io_derive_data_grade()` в src/osal/osal-io.c: 
 storage sync для каждого steady-подписывающего коммита); в `src/` вне
 `src/osal/` — ноль констант этого словаря (гейт-критерий). Три действия
 хвоста коммита — порядок данных перед метой, запись меты, durability после
-меты — один indirect-вызов merged-точки `commit_tail`: механика записи меты
+меты — один indirect-вызов точки финала коммита `env->osal_io.commit()`
+(набор реализаций по ногам транспорта и возможностям сборки, выбор — на
+configure; правило знака, выбор цели и сохранение undo-образа — подготовка
+`dxb_commit_prepare()`, а промежуточные действия движка — завершение,
+включая coherency-проверку и troika-tap, — callbacks `meta_write`/`meta_undo`/
+`done`, потребляемые реализациями; src/dxb.c): механика записи меты
 (WRITEMAP-стор, alias, pwrite-транспорт, undo) — в dxb-функции, которую точка
 зовёт обратно между своими шагами, fault-сайт каждого внутреннего шага
-сохранён, периодический full (auto-sync upgrade) — внутри вызова
-(`env_io_commit_tail()`, src/env-io.c). Инвариантный набор (критерии
+сохранён, периодический full (auto-sync upgrade) — решение подготовки в
+dxb_sync_locked(). Инвариантный набор (критерии
 доказательства, матрица ячеек — раздел correctness proofs дизайн-документа;
 здесь — договор и места):
 
 - **I1, порядок.** Мета не подписывается steady до успешной точки порядка:
-  порядок — структурное свойство merged-точки `commit_tail` (порядок →
+  порядок — структурное свойство точки финала коммита (порядок →
   meta_write-callback → durability; отказ любого шага — возврат с ошибкой до
   следующего), в release краем служит естественный порядок кода точки.
   Доказательство в CI: ноги последовательностей io-dispatch-commit
@@ -574,8 +579,9 @@ auto; проводка — src/api-opts.c): пять позиций, `osal_io_fl
 
 Places: точки вызова перечислены в теле коммита диспетчеризации; таблица —
 src/osal/osal.h; env-уровневая оркестрация (configure, резолюция политики,
-правило знака `@anchor:osal-io-commit-sign-rule`, merged-точка хвоста,
-провижининг) — src/env-io.c; osal-точки и дескрипторы —
+провижининг) — src/env-io.c; правило знака
+`@anchor:osal-io-commit-sign-rule`, подготовка и завершение финала коммита —
+src/dxb.c; osal-точки и дескрипторы —
 src/osal/osal-io.c, синхронные точки вкуса —
 src/osal/{posix,windows}/osal-io.c (push NOMETASYNC —
 `@anchor:posix-nometasync-push`, чекпоинт конвертации —

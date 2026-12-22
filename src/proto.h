@@ -64,16 +64,12 @@ MDBX_INTERNAL int __must_check_result dxb_sync_locked(MDBX_env *env, unsigned fl
  * them). The osal layer keeps the platform points, the handles and the
  * narrow inputs, and calls no engine function at all. */
 MDBX_INTERNAL int env_io_configure(MDBX_env *env, unsigned reason);
-/* The commit's tail invocation: the auto-sync upgrade (the periodic full),
- * the sign decision and the target selection here, then ONE indirect call
- * through the dispatch's merged commit-tail point with the engine's
- * meta-write mechanics as the callbacks (dxb.c). The target_out is unset
- * for the already-steady skip - the caller's post-tail checks do not
- * apply, exactly as the master's own early return. */
-MDBX_INTERNAL int env_io_commit_tail(MDBX_env *env, unsigned flags, meta_t *const pending, troika_t *const troika,
-                                     int (*meta_write)(MDBX_env *env, const osal_io_commit_tail_t *req),
-                                     void (*meta_undo)(MDBX_env *env, const osal_io_commit_tail_t *req),
-                                     meta_t **const target_out);
+/* The commit's finale (the io-dispatch.md design record, the PR B.3
+ * rework): the preparation (dxb_commit_prepare(), src/dxb.c - the sign
+ * decision, the target selection, the saved undo image) and the ONE direct
+ * dispatch call env->osal_io.commit() live in dxb_sync_locked() itself;
+ * the commit implementations consume the engine's callbacks from the
+ * request (the meta-write mechanics, the undo, the completion). */
 /* The read-write alias of the meta-pages region (the meta-rw-alias lemma of
  * docs/engineering/libmdbx-invariants.md): the lifecycle for env_close()/rthc_afterfork(), and the
  * coherence check of the alias view against the main mapping for the open and the Windows reattach,

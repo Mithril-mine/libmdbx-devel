@@ -65,7 +65,7 @@ constexpr const char *site_kick = "osal_io_kick";
 constexpr const char *site_msync_range = "osal_io_msync_range";
 constexpr const char *site_flush_whole = "osal_io_flush_whole";
 constexpr const char *site_set_size = "osal_io_set_size";
-constexpr const char *site_commit_tail = "osal_io_commit_tail";
+constexpr const char *site_commit = "osal_io_commit";
 constexpr const char *site_commit_sign = "osal_io_commit_sign";
 constexpr const char *site_push_sfr = "osal_sfr_write";
 
@@ -365,7 +365,7 @@ TEST(CommitShape, SafeNosyncFd) {
   EXPECT_EQ(1u, hits_of(site_flush_meta) - meta_before);
 }
 
-/* The merged commit-tail point's witness: ONE indirect call per commit -
+/* The commit finale's witness: ONE indirect call per commit -
  * the three tail actions (the order of the data, the meta write through
  * the engine's callback, the post-meta durability) served by a single
  * dispatch entry, its internal steps' own sites firing inside. The fd and
@@ -377,11 +377,11 @@ TEST(CommitShape, MergedPoint) {
     const env_files_guard guard({"io-dispatch-merged-fd.db"});
     mdbx::env_managed env("io-dispatch-merged-fd.db", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                           ops(mdbx::env::mode::write_file_io, mdbx::env::durability::robust_synchronous), false);
-    const char *const sites[] = {site_commit_tail, site_write_pages, site_write_meta, nullptr};
+    const char *const sites[] = {site_commit, site_write_pages, site_write_meta, nullptr};
     use_sites(sites);
     commit_small(env, 0);
     const stream_t st = run_commit(env, 1);
-    EXPECT_EQ(1u, st.hits[site_index(site_commit_tail)]) << "one merged-point call per commit";
+    EXPECT_EQ(1u, st.hits[site_index(site_commit)]) << "one commit-finale call per commit";
     EXPECT_EQ(1u, st.hits[site_index(site_write_pages)]);
     EXPECT_EQ(1u, st.hits[site_index(site_write_meta)]);
     EXPECT_LT(value_of(site_write_pages), value_of(site_write_meta)) << "the data before the meta";
@@ -390,11 +390,11 @@ TEST(CommitShape, MergedPoint) {
     const env_files_guard guard({"io-dispatch-merged-wm.db"});
     mdbx::env_managed env("io-dispatch-merged-wm.db", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                           ops(mdbx::env::mode::write_mapped_io, mdbx::env::durability::robust_synchronous), false);
-    const char *const sites[] = {site_commit_tail, site_msync_range, nullptr};
+    const char *const sites[] = {site_commit, site_msync_range, nullptr};
     use_sites(sites);
     commit_small(env, 0);
     const stream_t st = run_commit(env, 1);
-    EXPECT_EQ(1u, st.hits[site_index(site_commit_tail)]) << "one merged-point call per commit";
+    EXPECT_EQ(1u, st.hits[site_index(site_commit)]) << "one commit-finale call per commit";
     EXPECT_EQ(2u, st.hits[site_index(site_msync_range)]) << "the order and the meta flush inside it";
   }
 }

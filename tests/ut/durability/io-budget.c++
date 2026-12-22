@@ -533,7 +533,7 @@ constexpr budget_row io_budget_rows[] = {
      * DURABLE: step 1 = DATA|SIZE|IODQ -> 1 x fsync (the doc's row); step 2
      * deviates: the meta goes write-through (the meta handle is the dsync
      * descriptor, O_DSYNC, on the dsync platforms), so the meta-is-lazy
-     * gate (the osal_io_meta_is_lazy() gate of the merged commit-tail point, src/osal/{posix,windows}/osal-io.c)
+     * gate (the osal_io_meta_is_lazy() gate of the commit finale, src/osal/{posix,windows}/osal-io.c)
      * skips the step-2 fdatasync the doc budgets. The resize kick deviates: it cannot fire on this leg at all - the
      * kick is WRITEMAP-gated (the kick block of dxb_resize() (src/dxb-resize.c)), the doc's fd-table kick row budgets a
      * msync(MS_ASYNC) that cannot happen. */
@@ -554,12 +554,12 @@ constexpr budget_row io_budget_rows[] = {
      * to disk with the meta deferred (the sign claiming more than the
      * tail delivered); the fix is the durable-shaped conversion tail (the
      * owner's concept of 22.12: the weak->steady conversion is the
-     * growth-edge checkpoint re-plumbed through the merged commit-tail
+     * growth-edge checkpoint re-plumbed through the commit finale
      * point as the durable shape) - the checkpoint's flags drop the
      * forced NOMETASYNC and the tail pays the order step plus the commit
      * durability: 2 x fdatasync for this fixed workload (the meta handle
      * of a SAFE environment is the buffered one, the meta-is-lazy gate of
-     * the merged commit-tail point). */
+     * the commit finale). */
     {leg_id::file_io, mode_id::safe_nosync, phase_id::growing, event_id::fdatasync, 2, true},
     {leg_id::file_io, mode_id::safe_nosync, phase_id::growing, event_id::fsync, 0, true},
     {leg_id::file_io, mode_id::safe_nosync, phase_id::growing, event_id::ms_async, 0, true},

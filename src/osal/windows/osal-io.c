@@ -245,98 +245,133 @@ static int io_msync_range(MDBX_env *env, size_t bytes) {
   return osal_msync_granularity(env, &env->dxb_mmap, bytes, grade);
 }
 
-/* The merged commit-tail point (the io-dispatch.md design record, the PR
- * B.1 rework): the commit's three tail actions in one call - the order of
- * the data before the meta, the meta write through the engine's callback,
- * the post-meta durability. The ordering is this point's structural
- * property (the invariant I1): the callback runs between its order and
- * durability steps. The fault sites of every internal step are
- * preserved (the legs' own osal_io_flush_data_err / osal_io_msync_range_err
- * / osal_io_flush_meta_err and the meta_sync_fsync_fault mutation before
- * the undo callback), the weak-tail commits' stream carries no durability
- * request at all (the #1073 п.2 fix's probe witness), and the periodic
- * full (the auto-sync upgrade) is the env level's own decision inside the
- * tail invocation (src/env-io.c). */
-static int io_commit_tail(MDBX_env *env, const osal_io_commit_tail_t *req) {
-  /* the merged point's own site: one fire per commit-tail invocation - the
-     one-indirect-call witness of the legs (the internal steps' own sites
-     ride their primitives inside) */
-  MPROBE_COLLECT(osal_io_commit_tail, osal_io_stamp(env));
+/* The commit finale's implementations (the io-dispatch.md design record,
+ * the PR B.3 rework): one per transport leg - the mapped ranges' one, its
+ * AVOID_MSYNC writeout variant, the explicit-write one - a set selected by
+ * the configure (osal_io_flavor_setup() below), the per-commit shape (the
+ * order step, the sign, the post-meta durability) riding the request. Each
+ * serves the three finale actions in one call: the order of the data
+ * before the meta, the meta write through the engine's callback, the
+ * post-meta durability, then the engine's completion callback. The ordering
+ * is structural (the invariant I1): the callback runs between the order and
+ * the durability steps, so no caller shape can sign or write a meta over
+ * unordered data. The fault sites of every internal step are preserved
+ * (the legs' own osal_io_flush_data_err / osal_io_msync_range_err /
+ * osal_io_flush_meta_err and the meta_sync_fsync_fault mutation before the
+ * undo callback), the weak-tail commits' stream carries no durability
+ * request at all (the #1073 п.2 fix's probe witness), the auto-sync
+ * upgrade (the periodic full) is the preparation's own decision
+ * (dxb_sync_locked(), src/dxb.c). */
+
+/* The mapped transport's finale (the FlushViewOfFile legs): the order step
+ * flushes the pending extent's range (the derived grade carries the
+ * storage sync for every steady-signing commit, the #1073 п.1 fix), the
+ * durable shape's meta pages are flushed after the meta write. No
+ * flush-free push entry exists on this platform (the NOMETASYNC one op is
+ * the data-sync-only flush - a flush request, the durability positions'
+ * subject), so the standard legs serve. */
+static int io_commit_writemap(MDBX_env *env, const osal_io_commit_t *req) {
+  MPROBE_COLLECT(osal_io_commit, osal_io_stamp(env));
   int rc;
   if (req->order) {
-    /* the order step: the previously written data reaches stable storage
-     * before the meta write - the mapped transport flushes the pending
-     * extent's range (the derived grade carries the storage sync for
-     * every steady-signing commit, the #1073 п.1 fix), the explicit-write
-     * one pays the derived data grade. The NOMETASYNC shape has no
-     * flush-free push entry on this platform (its one operation is the
-     * data-sync-only flush, the #1073 п.1 fix's shape - a flush request,
-     * the durability positions' subject), so the standard legs serve. */
     if ((req->flags & MDBX_NOMETASYNC) != 0 && !env->io_pending_grew && env->osal_io.commit_push)
       rc = env->osal_io.commit_push(env, req->order_bytes);
-    else if ((req->flags & MDBX_WRITEMAP) && !MDBX_AVOID_MSYNC)
+    else
       rc = io_msync_range(env, req->order_bytes);
+    if (unlikely(rc != MDBX_SUCCESS))
+      return rc;
+  }
+
+  /* the meta write: the engine's mechanics (the sign application, the
+   * WRITEMAP stores, the write-failure undo) */
+  rc = req->meta_write(env, req);
+  if (unlikely(rc != MDBX_SUCCESS) || req->skip_write)
+    /* the already-steady skip: the callback signed the head's own image
+     * and reset the accounting after the order step - nothing was written,
+     * so there is no durability step and no completion either (the
+     * master's order: its step-1 flush preceded the skip notice) */
+    return rc;
+
+  /* the commit durability after the meta write: sync meta-pages of the
+   * durable shape only - the weak-tail commits carry no durability request
+   * for the metas, their meta stays deferred and the unsynced accounting
+   * unchanged (#1073 п.2 fix; master's SYNC_NONE request reached a
+   * primitive only on the jolt platforms, where it issued msync(MS_ASYNC)
+   * per commit - the request stream and pgops.weak there differ by that
+   * no-op, the Linux stream is identical). */
+  if (!env->incore && req->meta_durability) {
+    MPROBE_COLLECT(commit_meta_sync_begin, 0);
+    rc = io_msync_range(env, pgno_ceil2sp_bytes(env, NUM_METAS));
+    if (likely(rc == MDBX_SUCCESS))
+      MPROBE_COLLECT(commit_meta_sync_done, 0);
+    if (unlikely(rc != MDBX_SUCCESS))
+      return rc;
+  }
+  /* the engine's completion: the coherency check, the meta_sync_txnid
+     store, the troika tap with the writing-txn chain's refresh, the
+     shrink's resize, the oldest-refresh toggle */
+  return req->done(env, req);
+}
+
+/* The mapped leg's writeout variant (MDBX_AVOID_MSYNC): the order step is
+ * the derived data flush, the meta page goes through the write_meta point
+ * (the callback's AVOID_MSYNC leg) and the durable shape's durability
+ * flush follows over the lazy meta handle. */
+static int io_commit_writemap_writeout(MDBX_env *env, const osal_io_commit_t *req) {
+  MPROBE_COLLECT(osal_io_commit, osal_io_stamp(env));
+  int rc;
+  if (req->order) {
+    if ((req->flags & MDBX_NOMETASYNC) != 0 && !env->io_pending_grew && env->osal_io.commit_push)
+      rc = env->osal_io.commit_push(env, req->order_bytes);
     else
       rc = io_flush_after_data(env);
     if (unlikely(rc != MDBX_SUCCESS))
       return rc;
   }
 
-  /* the meta write: the engine's mechanics (the sign application, the
-   * WRITEMAP stores or the alias/pwrite pair, the write-failure undo) */
   rc = req->meta_write(env, req);
-  if (unlikely(rc != MDBX_SUCCESS))
+  if (unlikely(rc != MDBX_SUCCESS) || req->skip_write)
     return rc;
-  if (req->skip_write)
-    /* the already-steady skip: the callback signed the head's own image
-     * and reset the accounting after the order step - nothing was written,
-     * so there is no durability step either (the master's order: its
-     * step-1 flush preceded the skip notice) */
-    return MDBX_SUCCESS;
 
-  /* the commit durability after the meta write, per the transport */
-  if (req->flags & MDBX_WRITEMAP) {
-    if (!env->incore) {
-      if (!MDBX_AVOID_MSYNC) {
-        /* sync meta-pages of the durable shape only: the weak-tail commits
-         * carry no durability request for the metas - their meta stays
-         * deferred and the unsynced accounting unchanged (#1073 п.2 fix;
-         * master's SYNC_NONE request reached a primitive only on the jolt
-         * platforms, where it issued msync(MS_ASYNC) per commit - the
-         * request stream and pgops.weak there differ by that no-op, the
-         * Linux stream is identical). */
-        if ((req->flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) == 0) {
-          MPROBE_COLLECT(commit_meta_sync_begin, 0);
-          rc = io_msync_range(env, pgno_ceil2sp_bytes(env, NUM_METAS));
-          if (likely(rc == MDBX_SUCCESS))
-            MPROBE_COLLECT(commit_meta_sync_done, 0);
-        } else
-          rc = MDBX_SUCCESS /* the weak-tail skip is the no-op success, not
-                               the order step's carry */
-              ;
-        if (unlikely(rc != MDBX_SUCCESS))
-          return rc;
-      } else {
-        /* the write transport carried the meta (the callback's AVOID_MSYNC
-         * leg, its commit_meta_sync_begin fired there): the durability
-         * flush follows for the durable shape over the lazy meta handle */
-        if ((req->flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) == 0 && osal_io_meta_is_lazy(env))
-          rc = io_flush_after_meta(env);
-        if (likely(rc == MDBX_SUCCESS))
-          MPROBE_COLLECT(commit_meta_sync_done, 0);
-        if (unlikely(rc != MDBX_SUCCESS))
-          return rc;
-      }
-    }
-  } else if (osal_io_meta_is_lazy(env) && !env->incore) {
-    /* the explicit-write transports: the meta of the durable shape is
-     * written through the write-through handle already (the meta handle is
-     * the lazy one exactly for the deferred-metas modes), the NOMETASYNC
-     * commit accounts its page instead, the weak-tail pays no durability
-     * request (the #1073 п.2 fix). */
+  if (!env->incore) {
+    /* the write transport carried the meta (the callback's AVOID_MSYNC
+     * leg, its commit_meta_sync_begin fired there): the durability
+     * flush follows for the durable shape over the lazy meta handle */
+    if (req->meta_durability && osal_io_meta_is_lazy(env))
+      rc = io_flush_after_meta(env);
+    if (likely(rc == MDBX_SUCCESS))
+      MPROBE_COLLECT(commit_meta_sync_done, 0);
+    if (unlikely(rc != MDBX_SUCCESS))
+      return rc;
+  }
+  return req->done(env, req);
+}
+
+/* The explicit-write transports' finale: the meta of the durable shape is
+ * written through the write-through handle already (the meta handle is the
+ * lazy one exactly for the deferred-metas modes), the NOMETASYNC commit
+ * accounts its page instead, the weak-tail pays no durability request (the
+ * #1073 п.2 fix). */
+static int io_commit_fd(MDBX_env *env, const osal_io_commit_t *req) {
+  MPROBE_COLLECT(osal_io_commit, osal_io_stamp(env));
+  int rc;
+  if (req->order) {
+    if ((req->flags & MDBX_NOMETASYNC) != 0 && !env->io_pending_grew && env->osal_io.commit_push)
+      rc = env->osal_io.commit_push(env, req->order_bytes);
+    else
+      rc = io_flush_after_data(env);
+    if (unlikely(rc != MDBX_SUCCESS))
+      return rc;
+  }
+
+  rc = req->meta_write(env, req);
+  if (unlikely(rc != MDBX_SUCCESS) || req->skip_write)
+    return rc;
+
+  if (osal_io_meta_is_lazy(env) && !env->incore) {
     if (req->flags & MDBX_NOMETASYNC)
       env->lck->unsynced_pages.weak += 1;
-    else if ((req->flags & ENV_UNSYNC) == 0) {
+    else if (req->meta_durability) {
       MPROBE_COLLECT(commit_meta_sync_begin, 0);
       /* the fault site mutates the returned code after the flush, so the
        * undo sees the meta write complete - the same starting state as the
@@ -351,23 +386,27 @@ static int io_commit_tail(MDBX_env *env, const osal_io_commit_tail_t *req) {
       }
     }
   }
-  return MDBX_SUCCESS;
+  return req->done(env, req);
 }
 
 /* The flavour's contribution to the dispatch table: the sync-class points
- * above plus the merged commit-tail point (the engine-agnostic ones are
- * filled by the env-level configure, src/env-io.c). No flush-free push
- * entry here: the NOMETASYNC one op is the data-sync-only flush (a flush
- * request, the durability positions' subject). The flush-leg entry is the
- * granular implementation where NtFlushBuffersFileEx() exists - its
- * absence is known before the first request and folds into the fill; the
- * per-filesystem refusals swap the entry on the evidence, at the first
- * rejected granular call (issue
+ * above plus the commit finale's set (the engine-agnostic ones are filled
+ * by the env-level configure, src/env-io.c). The finale's implementation is
+ * selected by the durability-mode's transport (the mapped ranges' legs or
+ * the explicit-write one) and the build's mapped/writeout capability
+ * (MDBX_AVOID_MSYNC) - the environment's mode flags are settled before the
+ * configure runs, the constant-folded choice leaves no branch behind. No
+ * flush-free push entry here: the NOMETASYNC one op is the data-sync-only
+ * flush (a flush request, the durability positions' subject). The
+ * flush-leg entry is the granular implementation where
+ * NtFlushBuffersFileEx() exists - its absence is known before the first
+ * request and folds into the fill; the per-filesystem refusals swap the
+ * entry on the evidence, at the first rejected granular call (issue
  * https://github.com/Mithril-mine/libmdbx-devel/issues/1004). */
 void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env) {
-  (void)env;
   io->flush_after_data = io_flush_after_data;
-  io->commit_tail = io_commit_tail;
+  io->commit = (env->flags & MDBX_WRITEMAP) ? (MDBX_AVOID_MSYNC ? io_commit_writemap_writeout : io_commit_writemap)
+                                            : io_commit_fd;
   io->kick = io_kick;
   io->flush_whole = io_flush_whole;
   io->msync_range = io_msync_range;

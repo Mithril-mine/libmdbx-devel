@@ -462,7 +462,8 @@ enum osal_flush_resolution {
  * callback between its order and durability steps, so no caller shape can
  * sign or write a meta over unordered data. */
 struct meta;
-typedef struct osal_io_commit_tail {
+struct troika;
+typedef struct osal_io_commit {
   unsigned flags;       /* the commit's durability mode (dxb_sync_locked()'s argument) */
   struct meta *pending; /* the image to sign and write */
   struct meta *target;  /* the destination meta page */
@@ -500,16 +501,32 @@ typedef struct osal_io_commit_tail {
   /* the bytes of the data extent the order step flushes (the mapped
      transport's range); zero when order is false */
   size_t order_bytes;
+  /* Whether the commit's shape owes the post-meta durability op (the
+     durable shape over the lazy meta handle): the per-commit product of
+     the auto-sync upgrade (the mode bits are the preparation's, the
+     implementation consumes the decision, not the mode flags). */
+  bool meta_durability;
+  /* The engine's completion of the commit: the coherency check of the
+   * written meta, the meta_sync_txnid store, the troika tap with the
+   * writing-txn chain's refresh and the shrink's resize (the preparation's
+   * `shrink_pages` decision) - everything of dxb_sync_locked() that is
+   * logically unrelated to I/O, consumed by the implementation after its
+   * durability step succeeds (never on the skip, never on a failure). */
+  int (*done)(MDBX_env *env, const struct osal_io_commit *req);
+  /* the commit's destination troika (the completion's writer-chain
+     refresh writes it back), and the preparation's shrink decision */
+  struct troika *troika;
+  size_t shrink_pages;
   /* The engine's meta-write mechanics: the sign application and the
    * transport of the meta image, with its own fault sites and the
    * write-failure undo. Called back by the point between its order and
    * durability steps. */
-  int (*meta_write)(MDBX_env *env, const struct osal_io_commit_tail *req);
+  int (*meta_write)(MDBX_env *env, const struct osal_io_commit *req);
   /* The engine's undo of an already-written meta: the durability step's
    * failure path of the fd transports. Best-effort, as the write-failure
    * undo inside the callback. */
-  void (*meta_undo)(MDBX_env *env, const struct osal_io_commit_tail *req);
-} osal_io_commit_tail_t;
+  void (*meta_undo)(MDBX_env *env, const struct osal_io_commit *req);
+} osal_io_commit_t;
 
 /* The dispatch table: one entry per semantic I/O moment of the data path,
  * filled by env_io_configure(), read by the engine. Grade-free by
@@ -528,12 +545,16 @@ typedef struct osal_io {
    * is osal's choice */
   int (*write_meta)(MDBX_env *env, const void *buf, size_t bytes, uint64_t offset);
   /* the order point of the presync (env_sync()'s presync rides it; the
-   * commit's own order step lives inside the merged commit_tail below) */
+   * commit's own order step lives inside the commit finale below) */
   int (*flush_after_data)(MDBX_env *env);
-  /* the merged commit-tail point: the order of the data before the meta,
-   * the meta write (through the engine's callback) and the post-meta
-   * durability - one call, see osal_io_commit_tail_t above */
-  int (*commit_tail)(MDBX_env *env, const osal_io_commit_tail_t *req);
+  /* the commit finale: the step before the meta update (the order of the
+   * data), the meta update itself (through the engine's callback) and the
+   * step after it (the post-meta durability, then the engine's completion
+   * callback) - ONE entry, see osal_io_commit_t above. A set of
+   * implementations per durability-mode x platform capabilities, selected
+   * by the configure (the transport legs, the build's mapped/writeout
+   * capability) and swappable per the fallback pattern. */
+  int (*commit)(MDBX_env *env, const osal_io_commit_t *req);
   /* the no-lock kicks of the mapped transport: the spill's and the
    * resize's writeback begins */
   int (*kick)(MDBX_env *env, size_t length_pages);
@@ -557,8 +578,6 @@ typedef struct osal_io {
   int (*set_size)(MDBX_env *env, uint64_t bytes);
   /* the WRITEMAP leg's mapping flush of a range */
   int (*msync_range)(MDBX_env *env, size_t bytes);
-  /* reserve slots (the clc_t precedent): per-write durability, io_uring */
-  void *reserve[2];
   /* The environment's flush server (the ioapi traits' consumption, the
    * pointer-swap fallback pattern): the implementation that serves the
    * env's own flush requests by the platform's primitives - the granular
@@ -853,7 +872,7 @@ MDBX_INTERNAL void osal_io_flavor_setup(osal_io_t *io, MDBX_env *env);
  * the STEADY sign. False when the entry is absent (the standard order legs
  * serve the shape - they are flush requests, the positions' subjects) or
  * was swapped to the blocking fallback. Consumed by the commit's
- * steady-sign rule (env_io_commit_tail(), src/env-io.c). */
+ * steady-sign rule (dxb_commit_prepare(), src/dxb.c). */
 MDBX_INTERNAL bool osal_io_push_flush_free(const MDBX_env *env);
 
 /* The stage-1 capability probes (the osal-sysinfo module, all __cold):

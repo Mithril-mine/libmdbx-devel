@@ -1491,7 +1491,7 @@ __cold static void dxb_pwrite_meta_undo_tail(MDBX_env *env, const meta_t *const 
  * with the write-failure undo of the fd transports. The already-steady
  * skip returns after the sign: the order step has run, the accounting is
  * reset, and there is nothing to write nor to flush. */
-MDBX_INTERNAL int dxb_meta_write(MDBX_env *env, const osal_io_commit_tail_t *req) {
+MDBX_INTERNAL int dxb_meta_write(MDBX_env *env, const osal_io_commit_t *req) {
   meta_t *const pending = req->pending;
   meta_t *const target = req->target;
   /* the commit-sign site: the sign action of this commit (OSAL_SIGN_*) -
@@ -1628,7 +1628,7 @@ MDBX_INTERNAL int dxb_meta_write(MDBX_env *env, const osal_io_commit_tail_t *req
  * dxb_alias_undo_head()/dxb_alias_undo_tail()/dxb_pwrite_meta_undo_head()/
  * dxb_pwrite_meta_undo_tail() kin above. Best-effort, as the write-failure
  * undo inside dxb_meta_write(). */
-MDBX_INTERNAL void dxb_meta_undo(MDBX_env *env, const osal_io_commit_tail_t *req) {
+MDBX_INTERNAL void dxb_meta_undo(MDBX_env *env, const osal_io_commit_t *req) {
   if (req->head_target) {
     if (req->alias)
       dxb_alias_undo_head(env, req->alias, req->target, req->undo);
@@ -1642,187 +1642,19 @@ MDBX_INTERNAL void dxb_meta_undo(MDBX_env *env, const osal_io_commit_tail_t *req
   }
 }
 
-int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika_t *const troika) {
-  eASSERT0(env, ((env->flags ^ flags) & MDBX_WRITEMAP) == 0);
-  eASSERT0(env, pending->trees.gc.flags == MDBX_INTEGERKEY);
-  eASSERT0(env, check_table_flags(pending->trees.main.flags));
-  const meta_ptr_t head = meta_recent(env, troika);
+/* The engine's completion of the commit (the io-dispatch.md design record,
+ * the PR B.3 rework): everything of dxb_sync_locked() that follows the
+ * commit's I/O and is logically unrelated to it - the coherency check of
+ * the written meta, the meta_sync_txnid store, the troika tap with the
+ * writing-txn chain's refresh (lemma sync-tap-writer-chain of
+ * docs/engineering/module-interfaces.md), the shrink's resize and the
+ * oldest-refresh toggle. Consumed by the commit implementations
+ * (req->done) after their durability step succeeds - never on the
+ * already-steady skip, never on a failure. */
+static int dxb_commit_done(MDBX_env *env, const osal_io_commit_t *req) {
+  meta_t *const pending = req->pending;
+  meta_t *const target = req->target;
   int rc;
-
-  eASSERT0(env, pending < METAPAGE(env, 0) || pending > METAPAGE(env, NUM_METAS));
-  eASSERT0(env, (env->flags & (MDBX_RDONLY | ENV_FATAL_ERROR)) == 0);
-  eASSERT0(env, pending->geometry.first_unallocated <= pending->geometry.now);
-
-  if (flags & ENV_UNSYNC) {
-    /* Check auto-sync conditions */
-    const pgno_t autosync_threshold = atomic_load32(&env->lck->autosync_threshold, mo_Relaxed);
-    const uint64_t autosync_period = atomic_load64(&env->lck->autosync_period, mo_Relaxed);
-    uint64_t eoos_timestamp;
-    if ((autosync_threshold && atomic_load64(&env->lck->unsynced_pages, mo_Relaxed) >= autosync_threshold) ||
-        (autosync_period && (eoos_timestamp = atomic_load64(&env->lck->eoos_timestamp, mo_Relaxed)) &&
-         osal_monotime() - eoos_timestamp >= autosync_period))
-      flags &= MDBX_WRITEMAP | txn_mresize_flags; /* force steady */
-  }
-
-  size_t shrink = 0;
-  if (flags & txn_shrink_allowed) {
-    const size_t filesize_pgno = (size_t)(env->dxb_mmap.filesize >> env->ps2ln);
-
-    /* LY: check conditions to discard unused pages via MADV_DONTNEED (POSIX
-     * only). Gated by `discarded_tail`, a property of this madvise machinery
-     * alone and deliberately NOT used to gate the datafile shrink below. */
-    const size_t prev_discarded_pgno = atomic_load32(&env->lck->discarded_tail, mo_Relaxed);
-    const bool need_discard_scan = prev_discarded_pgno >= pending->geometry.first_unallocated + env->madv_threshold;
-    if (prev_discarded_pgno < pending->geometry.first_unallocated)
-      env->lck->discarded_tail.weak = pending->geometry.first_unallocated;
-
-    /* LY: check conditions to shrink the datafile; see dxb_shrink_maybe()/
-     * dxb_shrink_bottom() for the rationale (real filesize, decoupled from
-     * `discarded_tail`, two-phase). A deferred shrink (a reader holds the
-     * remap-lock, so the mapping cannot be unmapped right now) is re-attempted
-     * by a later commit because the predicate reads the real file size.
-     *
-     * On Windows the OS kernel is unable to shrink a mapped file (a mapped
-     * section cannot be truncated), so the shrink has to un-map/remap and thus
-     * needs the exclusive remap-lock, which an in-process reader may hold
-     * shared for an unbounded time, so
-     * the attempt can be deferred in dxb_resize(). To keep such a deferral
-     * cheap, the `force steady` below is additionally gated on the steady
-     * checkpoint's allocated pages being beyond the new end of the file: once a
-     * shrink has been attempted (whether or not it succeeded) that checkpoint
-     * is no longer beyond `bottom`, so a repeated attempt neither clears
-     * MDBX_NOMETASYNC/ENV_UNSYNC again nor pays another full durable sync. */
-    const bool shrink_maybe = dxb_shrink_maybe(pending, filesize_pgno);
-
-    /* Issue https://github.com/Mithril-mine/libmdbx-devel/issues/170: on Windows a shrink-through-un-map is expensive
-     * and doomed while readers exist (in-process ones hold the remap-lock shared, other processes keep the file
-     * mapped). Skip such an attempt entirely when it is not allowed right now — the throttle/exclusivity check is cheap
-     * and platform-specific: on POSIX it is a no-op that always allows. Deferring here leaves the meta untouched, and
-     * since the shrink predicate above reads the real file size, a later commit re-attempts it naturally. */
-    const bool shrink_now = shrink_maybe && dxb_shrink_attempt_allowed(env);
-
-    /* Both the shrink (Phase B) and the madvise discard need the largest live
-     * snapshot; compute it at most once and share it between the two (issue
-     * https://github.com/Mithril-mine/libmdbx-devel/issues/154). In the common case neither is needed and the
-     * O(readers) scan is skipped entirely. */
-    pgno_t largest_pgno = 0;
-    if (shrink_now || need_discard_scan) {
-      largest_pgno =
-          mvcc_snapshot_largest(env, (head.ptr_c->geometry.first_unallocated > pending->geometry.first_unallocated)
-                                         ? head.ptr_c->geometry.first_unallocated
-                                         : pending->geometry.first_unallocated);
-      eASSERT0(env, largest_pgno >= NUM_METAS);
-    }
-
-    if (shrink_now) {
-      const pgno_t bottom = dxb_shrink_bottom(env, pending, largest_pgno, filesize_pgno);
-      if (bottom) {
-        if (TROIKA_HAVE_STEADY(troika) && meta_prefer_steady(env, troika).ptr_c->geometry.first_unallocated > bottom)
-          /* LY: force steady/sync-meta, but only if steady-checkpoint is present and its allocated pages are beyond the
-           * new end of DXB after shrink. By doing this, we guarantee that at any outcome in the database, either the
-           * former/an old/large MVCC snapshot, or a new one.
-           *
-           * However, if the file cannot be shrinked (for instance, due to Windows limitations), then a second attempt
-           * will not require a new fsync(), since `prev_steady->geometry.first_unallocated > bottom` will be false. */
-          flags &= MDBX_WRITEMAP | txn_mresize_flags;
-        shrink = filesize_pgno - bottom;
-        pending->geometry.now = bottom;
-        if (unlikely(head.txnid == pending->unsafe_txnid)) {
-          const txnid_t txnid = safe64_txnid_next(pending->unsafe_txnid);
-          NOTICE("force-forward pending-txn %" PRIaTXN " -> %" PRIaTXN, pending->unsafe_txnid, txnid);
-          ENSURE_OBJ(env, !env->basal_txn || !env->txn);
-          if (unlikely(txnid > MAX_TXNID)) {
-            rc = MDBX_TXN_FULL;
-            ERROR("txnid overflow, raise %d", rc);
-            goto fail;
-          }
-          meta_set_txnid(env, pending, txnid);
-          eASSERT1(env, coherency_check_meta(env, pending, true));
-        }
-      }
-    }
-
-    if (need_discard_scan) {
-#if defined(ENABLE_MEMCHECK) || defined(__SANITIZE_ADDRESS__)
-      const pgno_t edge = env->poison_edge;
-      if (edge > largest_pgno) {
-        env->poison_edge = largest_pgno;
-        VALGRIND_MAKE_MEM_NOACCESS(ptr_disp(env->dxb_mmap.base, pgno2bytes(env, largest_pgno)),
-                                   pgno2bytes(env, edge - largest_pgno));
-        MDBX_ASAN_POISON_MEMORY_REGION(ptr_disp(env->dxb_mmap.base, pgno2bytes(env, largest_pgno)),
-                                       pgno2bytes(env, edge - largest_pgno));
-      }
-#endif /* ENABLE_MEMCHECK || __SANITIZE_ADDRESS__ */
-
-#if defined(MADV_DONTNEED) || defined(POSIX_MADV_DONTNEED)
-      const size_t discard_edge_pgno = pgno_ceil2os_pgno(env, largest_pgno);
-      if (prev_discarded_pgno >= discard_edge_pgno + env->madv_threshold) {
-        const size_t prev_discarded_bytes = pgno_ceil2os_bytes(env, prev_discarded_pgno);
-        const size_t discard_edge_bytes = pgno2bytes(env, discard_edge_pgno);
-        /* из-за выравнивания prev_discarded_bytes и discard_edge_bytes могут быть равны */
-        if (prev_discarded_bytes > discard_edge_bytes) {
-          NOTICE("shrink-MADV_%s %zu..%zu", "DONTNEED", discard_edge_pgno, prev_discarded_pgno);
-          munlock_after(env, discard_edge_pgno, bytes_ceil2os_bytes(env, env->dxb_mmap.current));
-          const uint32_t munlocks_before = atomic_load32(&env->lck->mlcnt[1], mo_Relaxed);
-#if defined(MADV_DONTNEED)
-          int advise = MADV_DONTNEED;
-#if defined(MADV_FREE) && 0 /* MADV_FREE works for only anonymous vma at the moment */
-          if ((env->flags & MDBX_WRITEMAP) && global.linux_kernel_version > 0x04050000)
-            advise = MADV_FREE;
-#endif /* MADV_FREE */
-          int err = madvise(ptr_disp(env->dxb_mmap.base, discard_edge_bytes), prev_discarded_bytes - discard_edge_bytes,
-                            advise)
-                        ? ignore_enosys_and_eagain(errno)
-                        : MDBX_SUCCESS;
-#else
-          int err = ignore_enosys(posix_madvise(ptr_disp(env->dxb_mmap.base, discard_edge_bytes),
-                                                prev_discarded_bytes - discard_edge_bytes, POSIX_MADV_DONTNEED));
-#endif
-          if (unlikely(MDBX_IS_ERROR(err))) {
-            const uint32_t mlocks_after = atomic_load32(&env->lck->mlcnt[0], mo_Relaxed);
-            /* @anchor: dxb-sync-locked-madvise-einval-ignore */
-            if (err == MDBX_EINVAL) {
-              const int severity = (mlocks_after - munlocks_before) ? MDBX_LOG_NOTICE : MDBX_LOG_WARN;
-              if (LOG_ENABLED(severity))
-                debug_log(severity, __func__, __LINE__,
-                          "%s-madvise: ignore EINVAL (%d) since some pages maybe "
-                          "locked (%u/%u mlcnt-processes)",
-                          "shrink", err, mlocks_after, munlocks_before);
-            } else {
-              ERROR("%s-madvise(%s, %zu, +%zu), %u/%u mlcnt-processes, err %d", "shrink", "DONTNEED",
-                    discard_edge_bytes, prev_discarded_bytes - discard_edge_bytes, mlocks_after, munlocks_before, err);
-              rc = err;
-              goto fail;
-            }
-          } else
-            env->lck->discarded_tail.weak = discard_edge_pgno;
-        }
-      }
-#endif /* MADV_DONTNEED || POSIX_MADV_DONTNEED */
-    }
-  }
-
-  /* LY: the commit's tail - the order of the data before the meta, the
-   * meta write, the post-meta durability - is ONE dispatch call (the
-   * merged commit-tail point, the io-dispatch.md design record): the
-   * auto-sync upgrade, the sign decision, the target selection and the
-   * single dxb_read_header-free invocation are the env level's
-   * (env_io_commit_tail(), src/env-io.c), the meta-write mechanics come
-   * back as the engine's callbacks, and the I1 order (the meta is signed
-   * steady only over the order step's success) is the point's structural
-   * property. The failure of any internal step is the commit's failure
-   * (the fatal-error path below), the fault sites of every step are the
-   * tests' oracle. */
-  meta_t *target = nullptr;
-  rc = env_io_commit_tail(env, flags, pending, troika, dxb_meta_write, dxb_meta_undo, &target);
-  if (unlikely(rc != MDBX_SUCCESS))
-    goto fail;
-  if (unlikely(!target))
-    /* the already-steady skip: the meta is up to date, the order step has
-     * run inside the point and the accounting is reset - nothing was
-     * written, so neither the coherency check nor the troika refresh nor
-     * the shrink below apply (the master's own early return) */
-    return MDBX_SUCCESS;
 
   uint64_t timestamp = 0;
   /* coverity[array_null] */
@@ -1832,12 +1664,13 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
     if (likely(rc == MDBX_SUCCESS))
       break;
     if (unlikely(rc != MDBX_RESULT_TRUE))
-      goto fail;
+      return rc;
   }
 
-  const uint32_t sync_txnid_dist = ((flags & MDBX_NOMETASYNC) == 0)                     ? 0
-                                   : ((flags & MDBX_WRITEMAP) == 0 || MDBX_AVOID_MSYNC) ? MDBX_NOMETASYNC_LAZY_FD
-                                                                                        : MDBX_NOMETASYNC_LAZY_WRITEMAP;
+  const uint32_t sync_txnid_dist = ((req->flags & MDBX_NOMETASYNC) == 0) ? 0
+                                   : ((req->flags & MDBX_WRITEMAP) == 0 || MDBX_AVOID_MSYNC)
+                                       ? MDBX_NOMETASYNC_LAZY_FD
+                                       : MDBX_NOMETASYNC_LAZY_WRITEMAP;
   env->lck->meta_sync_txnid.weak = pending->txnid_a[__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__].weak - sync_txnid_dist;
 
   /* The deliberate whole-troika_t store through the pointer argument, followed by the refresh of
@@ -1851,18 +1684,19 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
    * full-size object that the analysis sizes correctly.
    * Workaround for https://github.com/Mithril-mine/libmdbx-devel/issues/937 */
   const troika_t tap = meta_tap(env);
-  *troika = tap;
+  troika_t *const tap_dest = req->troika;
+  *tap_dest = tap;
   for (MDBX_txn *txn = env->basal_txn; txn; txn = txn->nested)
-    if (troika != &txn->wr.troika)
+    if (tap_dest != &txn->wr.troika)
       txn->wr.troika = tap;
 
   /* LY: shrink datafile if needed */
-  if (unlikely(shrink)) {
-    VERBOSE("shrink to %" PRIaPGNO " pages (-%zu)", pending->geometry.now, shrink);
+  if (unlikely(req->shrink_pages)) {
+    VERBOSE("shrink to %" PRIaPGNO " pages (-%zu)", pending->geometry.now, req->shrink_pages);
     rc = dxb_resize(env, pending->geometry.first_unallocated, pending->geometry.now, pending->geometry.upper,
                     txn_shrink_allowed);
     if (rc != MDBX_SUCCESS && rc != MDBX_EPERM && rc != MDBX_UNABLE_EXTEND_MAPSIZE)
-      goto fail;
+      return rc;
     if (rc == MDBX_SUCCESS) {
       /* The shrink actually succeeded: clear the rate-limit timestamp, so a
        * FOLLOW-UP shrink-warranted commit is not throttled just because it
@@ -1906,6 +1740,360 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
     /* toggle oldest refresh */
     atomic_store32(&lck->rdt_refresh_flag, false, mo_Relaxed);
 
+  return MDBX_SUCCESS;
+}
+
+/* The commit's preparation (the io-dispatch.md design record, the PR B.3
+ * rework): the engine's decisions ahead of the commit finale's ONE dispatch
+ * call - the commit's I/O context (the pending extent and its growth
+ * against the steady checkpoint - the implementations' grade derivation's
+ * inputs), the steady-sign decision, the target selection, the saved undo
+ * image of the fd transports - everything logically unrelated to I/O,
+ * extracted from dxb_sync_locked()'s former inline orchestration into this
+ * dxb function. The request is filled completely: the shape fields, the
+ * callbacks (the meta-write mechanics, the undo, the completion) and the
+ * preparation's products (the troika destination, the shrink decision). */
+static int dxb_commit_prepare(MDBX_env *env, unsigned flags, meta_t *const pending, troika_t *const troika,
+                              size_t shrink_pages, meta_t *const undo_image, osal_io_commit_t *req) {
+  const meta_t *const meta0 = METAPAGE(env, 0);
+  const meta_t *const meta1 = METAPAGE(env, 1);
+  const meta_t *const meta2 = METAPAGE(env, 2);
+  const meta_ptr_t head = meta_recent(env, troika);
+
+  /* the commit's I/O context for the implementations' grade derivation
+   * (the pending extent and its growth against the steady checkpoint -
+   * master's SIZE-bit inputs): the points derive their shapes from it, no
+   * meta taps on the flush path */
+  const uint64_t snap_unsynced_pages = atomic_load64(&env->lck->unsynced_pages, mo_Relaxed);
+  env->io_pending_extent = pending->geometry.first_unallocated;
+  env->io_pending_grew = pending->geometry.first_unallocated > meta_prefer_steady(env, troika).ptr_c->geometry.now;
+
+  /* The steady-sign rule (the owner's concept of 22.12): the sign follows
+   * the order guarantee of this commit's flush path - with the write order
+   * preserved the reader either does not see the new meta, or sees it with
+   * its data intact; without the guarantee the meta signs WEAK, never
+   * steady. The guarantee holds when nothing is unsynced (the data stands
+   * self-synced by the write-through shape's natural order), on the mapped
+   * MS_SYNC leg (it runs per mode, the flush positions are not its
+   * subjects), for the NOMETASYNC push-served shape (the writeback hint is
+   * not a flush request, the temporal separation keeps the order), where
+   * the survey's RAM-backed proof makes the order question vacuous, and -
+   * of course - wherever no explicit verdict removes the order step. The
+   * user's definitely-no verdict is honoured verbatim: the flush request
+   * of the order step is not issued, no order guarantee remains for a
+   * commit whose data sits in the page cache - such metas sign WEAK and
+   * the unsynced accounting keeps growing (the responsibility is the
+   * user's, documented; no flush is sneaked back). */
+  /* @anchor:osal-io-commit-sign-rule */
+  const bool mapped_direct = (flags & MDBX_WRITEMAP) != 0 && !MDBX_AVOID_MSYNC;
+  const bool order_guaranteed = snap_unsynced_pages == 0 || mapped_direct ||
+                                ((flags & MDBX_NOMETASYNC) != 0 && osal_io_push_flush_free(env)) ||
+                                env->osal_io.caps.ram_backed || env->osal_io.flush_policy != FLUSH_POLICY_DEFINITELY_NO;
+  const bool shortcut = order_guaranteed && snap_unsynced_pages == 1 && (flags & MDBX_NOMETASYNC) != 0;
+  const unsigned sign_action = shortcut ? OSAL_SIGN_KEEP
+                               : ((flags & ENV_UNSYNC) != 0 && snap_unsynced_pages != 0) || !order_guaranteed
+                                   ? OSAL_SIGN_WEAK
+                                   : OSAL_SIGN_STEADY;
+  const bool weak = sign_action == OSAL_SIGN_WEAK;
+  /* the order step is required when the steady shape commits over
+   * unsynced pages, except the single-page shortcut above */
+  const bool order_required = snap_unsynced_pages != 0 && !weak && !shortcut;
+
+  eASSERT1(env, coherency_check_meta(env, pending, true));
+
+  /* the target selection: the head's re-commit (the weak-to-steady
+   * upgrade, or the already-steady skip) or the troika's tail */
+  const bool legal4overwrite = head.txnid == pending->unsafe_txnid &&
+                               !memcmp(&head.ptr_c->trees, &pending->trees, sizeof(pending->trees)) &&
+                               !memcmp(&head.ptr_c->canary, &pending->canary, sizeof(pending->canary)) &&
+                               !memcmp(&head.ptr_c->geometry, &pending->geometry, sizeof(pending->geometry));
+  meta_t *target;
+  bool skip_write = false;
+  if (head.txnid == pending->unsafe_txnid) {
+    ENSURE_OBJ(env, legal4overwrite);
+    if (!head.is_steady && !weak)
+      target = (meta_t *)head.ptr_c;
+    else {
+      NOTICE("skip update meta%" PRIaPGNO " for txn#%" PRIaTXN ", since it is already steady",
+             payload2page(head.ptr_c)->pgno, head.txnid);
+      /* the skip still runs the point's order step and the callback's sign
+       * (the steady head's data must reach storage, the accounting must be
+       * reset) - the write and the durability are what is skipped */
+      skip_write = true;
+      target = (meta_t *)head.ptr_c;
+    }
+  } else {
+    const unsigned troika_tail = troika->tail_and_flags & 3;
+    ENSURE_OBJ(env, troika_tail < NUM_METAS && troika_tail != troika->recent && troika_tail != troika->prefer_steady);
+    target = (meta_t *)meta_tail(env, troika).ptr_c;
+  }
+
+  DEBUG("writing meta%" PRIaPGNO " = root %" PRIaPGNO "/%" PRIaPGNO ", geo %" PRIaPGNO "/%" PRIaPGNO "-%" PRIaPGNO
+        "/%" PRIaPGNO " +%u -%u, txn_id %" PRIaTXN ", %s",
+        payload2page(target)->pgno, pending->trees.main.root, pending->trees.gc.root, pending->geometry.lower,
+        pending->geometry.first_unallocated, pending->geometry.now, pending->geometry.upper,
+        pv2pages(pending->geometry.grow_pv), pv2pages(pending->geometry.shrink_pv), pending->unsafe_txnid,
+        durable_caption(pending));
+
+  DEBUG("meta0: %s, %s, txn_id %" PRIaTXN ", root %" PRIaPGNO "/%" PRIaPGNO,
+        (meta0 == head.ptr_c) ? "head"
+        : (meta0 == target)   ? "tail"
+                              : "stay",
+        durable_caption(meta0), constmeta_txnid(meta0), meta0->trees.main.root, meta0->trees.gc.root);
+  DEBUG("meta1: %s, %s, txn_id %" PRIaTXN ", root %" PRIaPGNO "/%" PRIaPGNO,
+        (meta1 == head.ptr_c) ? "head"
+        : (meta1 == target)   ? "tail"
+                              : "stay",
+        durable_caption(meta1), constmeta_txnid(meta1), meta1->trees.main.root, meta1->trees.gc.root);
+  DEBUG("meta2: %s, %s, txn_id %" PRIaTXN ", root %" PRIaPGNO "/%" PRIaPGNO,
+        (meta2 == head.ptr_c) ? "head"
+        : (meta2 == target)   ? "tail"
+                              : "stay",
+        durable_caption(meta2), constmeta_txnid(meta2), meta2->trees.main.root, meta2->trees.gc.root);
+
+  /* the pending's sign is the callback's own first act (between the point's
+     order and durability steps), so the pre-sign state is asserted here by
+     the decision itself; the already-steady skip is master's early return
+     before these asserts, so they are evaluated on the writing path only */
+  if (!skip_write) {
+    eASSERT1(env, pending->unsafe_txnid != constmeta_txnid(meta0) || (!weak && !meta_is_steady(meta0)));
+    eASSERT1(env, pending->unsafe_txnid != constmeta_txnid(meta1) || (!weak && !meta_is_steady(meta1)));
+    eASSERT1(env, pending->unsafe_txnid != constmeta_txnid(meta2) || (!weak && !meta_is_steady(meta2)));
+  }
+
+  eASSERT0(env, ((env->flags ^ flags) & MDBX_WRITEMAP) == 0);
+  ENSURE_OBJ(env, target == head.ptr_c || constmeta_txnid(target) < pending->unsafe_txnid);
+
+  const bool fd_transports = (flags & MDBX_WRITEMAP) == 0;
+  if (fd_transports)
+    /* the saved old image of the target: the fd transports' undo shapes
+     * rewrite it on a failure - the write-failure undo inside the
+     * callback, the durability one through meta_undo. The WRITEMAP stores
+     * have no undo (the master's own shape). The image lives in the
+     * caller's frame (dxb_sync_locked()) - the request's undo pointer must
+     * stay valid across the dispatch call it is consumed in. */
+    *undo_image = *target;
+
+  req->flags = flags;
+  req->pending = pending;
+  req->target = target;
+  req->undo = fd_transports ? undo_image : nullptr;
+  req->alias = fd_transports ? (meta_rw_alias_present(env) ? meta_rw_alias(env, target) : nullptr) : nullptr;
+  req->sign_action = sign_action;
+  req->order = order_required;
+  req->head_target = target == (meta_t *)head.ptr_c;
+  req->skip_write = skip_write;
+  req->meta_durability = (flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) == 0;
+  req->order_bytes = pgno_ceil2sp_bytes(env, pending->geometry.first_unallocated);
+  req->done = dxb_commit_done;
+  req->troika = troika;
+  req->shrink_pages = shrink_pages;
+  req->meta_write = dxb_meta_write;
+  req->meta_undo = dxb_meta_undo;
+  return MDBX_SUCCESS;
+}
+
+/* The preparation's shrink scan (the io-dispatch.md design record, the PR
+ * B.3 rework): the madvise-discard and the datafile-shrink conditions of
+ * dxb_sync_locked() - everything logically unrelated to the commit's I/O,
+ * extracted into this dxb function. May force the steady shape (the
+ * shrink-guarantee argument), may forward the pending's txnid; the
+ * returned count is the completion's resize decision (req->shrink_pages). */
+static int dxb_sync_shrink_scan(MDBX_env *env, unsigned *flags, meta_t *const pending, const meta_ptr_t head,
+                                const troika_t *const troika, size_t *shrink_out) {
+  const size_t filesize_pgno = (size_t)(env->dxb_mmap.filesize >> env->ps2ln);
+
+  /* LY: check conditions to discard unused pages via MADV_DONTNEED (POSIX
+   * only). Gated by `discarded_tail`, a property of this madvise machinery
+   * alone and deliberately NOT used to gate the datafile shrink below. */
+  const size_t prev_discarded_pgno = atomic_load32(&env->lck->discarded_tail, mo_Relaxed);
+  const bool need_discard_scan = prev_discarded_pgno >= pending->geometry.first_unallocated + env->madv_threshold;
+  if (prev_discarded_pgno < pending->geometry.first_unallocated)
+    env->lck->discarded_tail.weak = pending->geometry.first_unallocated;
+
+  /* LY: check conditions to shrink the datafile; see dxb_shrink_maybe()/
+   * dxb_shrink_bottom() for the rationale (real filesize, decoupled from
+   * `discarded_tail`, two-phase). A deferred shrink (a reader holds the
+   * remap-lock, so the mapping cannot be unmapped right now) is re-attempted
+   * by a later commit because the predicate reads the real file size.
+   *
+   * On Windows the OS kernel is unable to shrink a mapped file (a mapped
+   * section cannot be truncated), so the shrink has to un-map/remap and thus
+   * needs the exclusive remap-lock, which an in-process reader may hold
+   * shared for an unbounded time, so
+   * the attempt can be deferred in dxb_resize(). To keep such a deferral
+   * cheap, the `force steady` below is additionally gated on the steady
+   * checkpoint's allocated pages being beyond the new end of the file: once a
+   * shrink has been attempted (whether or not it succeeded) that checkpoint
+   * is no longer beyond `bottom`, so a repeated attempt neither clears
+   * MDBX_NOMETASYNC/ENV_UNSYNC again nor pays another full durable sync. */
+  const bool shrink_maybe = dxb_shrink_maybe(pending, filesize_pgno);
+
+  /* Issue https://github.com/Mithril-mine/libmdbx-devel/issues/170: on Windows a shrink-through-un-map is expensive
+   * and doomed while readers exist (in-process ones hold the remap-lock shared, other processes keep the file
+   * mapped). Skip such an attempt entirely when it is not allowed right now — the throttle/exclusivity check is cheap
+   * and platform-specific: on POSIX it is a no-op that always allows. Deferring here leaves the meta untouched, and
+   * since the shrink predicate above reads the real file size, a later commit re-attempts it naturally. */
+  const bool shrink_now = shrink_maybe && dxb_shrink_attempt_allowed(env);
+
+  /* Both the shrink (Phase B) and the madvise discard need the largest live
+   * snapshot; compute it at most once and share it between the two (issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/154). In the common case neither is needed and the
+   * O(readers) scan is skipped entirely. */
+  pgno_t largest_pgno = 0;
+  if (shrink_now || need_discard_scan) {
+    largest_pgno =
+        mvcc_snapshot_largest(env, (head.ptr_c->geometry.first_unallocated > pending->geometry.first_unallocated)
+                                       ? head.ptr_c->geometry.first_unallocated
+                                       : pending->geometry.first_unallocated);
+    eASSERT0(env, largest_pgno >= NUM_METAS);
+  }
+
+  if (shrink_now) {
+    const pgno_t bottom = dxb_shrink_bottom(env, pending, largest_pgno, filesize_pgno);
+    if (bottom) {
+      if (TROIKA_HAVE_STEADY(troika) && meta_prefer_steady(env, troika).ptr_c->geometry.first_unallocated > bottom)
+        /* LY: force steady/sync-meta, but only if steady-checkpoint is present and its allocated pages are beyond the
+         * new end of DXB after shrink. By doing this, we guarantee that at any outcome in the database, either the
+         * former/an old/large MVCC snapshot, or a new one.
+         *
+         * However, if the file cannot be shrinked (for instance, due to Windows limitations), then a second attempt
+         * will not require a new fsync(), since `prev_steady->geometry.first_unallocated > bottom` will be false. */
+        *flags &= MDBX_WRITEMAP | txn_mresize_flags;
+      *shrink_out = filesize_pgno - bottom;
+      pending->geometry.now = bottom;
+      if (unlikely(head.txnid == pending->unsafe_txnid)) {
+        const txnid_t txnid = safe64_txnid_next(pending->unsafe_txnid);
+        NOTICE("force-forward pending-txn %" PRIaTXN " -> %" PRIaTXN, pending->unsafe_txnid, txnid);
+        ENSURE_OBJ(env, !env->basal_txn || !env->txn);
+        if (unlikely(txnid > MAX_TXNID)) {
+          const int rc = MDBX_TXN_FULL;
+          ERROR("txnid overflow, raise %d", rc);
+          return rc;
+        }
+        meta_set_txnid(env, pending, txnid);
+        eASSERT1(env, coherency_check_meta(env, pending, true));
+      }
+    }
+  }
+
+  if (need_discard_scan) {
+#if defined(ENABLE_MEMCHECK) || defined(__SANITIZE_ADDRESS__)
+    const pgno_t edge = env->poison_edge;
+    if (edge > largest_pgno) {
+      env->poison_edge = largest_pgno;
+      VALGRIND_MAKE_MEM_NOACCESS(ptr_disp(env->dxb_mmap.base, pgno2bytes(env, largest_pgno)),
+                                 pgno2bytes(env, edge - largest_pgno));
+      MDBX_ASAN_POISON_MEMORY_REGION(ptr_disp(env->dxb_mmap.base, pgno2bytes(env, largest_pgno)),
+                                     pgno2bytes(env, edge - largest_pgno));
+    }
+#endif /* ENABLE_MEMCHECK || __SANITIZE_ADDRESS__ */
+
+#if defined(MADV_DONTNEED) || defined(POSIX_MADV_DONTNEED)
+    const size_t discard_edge_pgno = pgno_ceil2os_pgno(env, largest_pgno);
+    if (prev_discarded_pgno >= discard_edge_pgno + env->madv_threshold) {
+      const size_t prev_discarded_bytes = pgno_ceil2os_bytes(env, prev_discarded_pgno);
+      const size_t discard_edge_bytes = pgno2bytes(env, discard_edge_pgno);
+      /* из-за выравнивания prev_discarded_bytes и discard_edge_bytes могут быть равны */
+      if (prev_discarded_bytes > discard_edge_bytes) {
+        NOTICE("shrink-MADV_%s %zu..%zu", "DONTNEED", discard_edge_pgno, prev_discarded_pgno);
+        munlock_after(env, discard_edge_pgno, bytes_ceil2os_bytes(env, env->dxb_mmap.current));
+        const uint32_t munlocks_before = atomic_load32(&env->lck->mlcnt[1], mo_Relaxed);
+#if defined(MADV_DONTNEED)
+        int advise = MADV_DONTNEED;
+#if defined(MADV_FREE) && 0 /* MADV_FREE works for only anonymous vma at the moment */
+        if ((env->flags & MDBX_WRITEMAP) && global.linux_kernel_version > 0x04050000)
+          advise = MADV_FREE;
+#endif /* MADV_FREE */
+        int err =
+            madvise(ptr_disp(env->dxb_mmap.base, discard_edge_bytes), prev_discarded_bytes - discard_edge_bytes, advise)
+                ? ignore_enosys_and_eagain(errno)
+                : MDBX_SUCCESS;
+#else
+        int err = ignore_enosys(posix_madvise(ptr_disp(env->dxb_mmap.base, discard_edge_bytes),
+                                              prev_discarded_bytes - discard_edge_bytes, POSIX_MADV_DONTNEED));
+#endif
+        if (unlikely(MDBX_IS_ERROR(err))) {
+          const uint32_t mlocks_after = atomic_load32(&env->lck->mlcnt[0], mo_Relaxed);
+          /* @anchor: dxb-sync-locked-madvise-einval-ignore */
+          if (err == MDBX_EINVAL) {
+            const int severity = (mlocks_after - munlocks_before) ? MDBX_LOG_NOTICE : MDBX_LOG_WARN;
+            if (LOG_ENABLED(severity))
+              debug_log(severity, __func__, __LINE__,
+                        "%s-madvise: ignore EINVAL (%d) since some pages maybe "
+                        "locked (%u/%u mlcnt-processes)",
+                        "shrink", err, mlocks_after, munlocks_before);
+          } else {
+            ERROR("%s-madvise(%s, %zu, +%zu), %u/%u mlcnt-processes, err %d", "shrink", "DONTNEED", discard_edge_bytes,
+                  prev_discarded_bytes - discard_edge_bytes, mlocks_after, munlocks_before, err);
+            return err;
+          }
+        } else
+          env->lck->discarded_tail.weak = discard_edge_pgno;
+      }
+    }
+#endif /* MADV_DONTNEED || POSIX_MADV_DONTNEED */
+  }
+  return MDBX_SUCCESS;
+}
+
+int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika_t *const troika) {
+  eASSERT0(env, ((env->flags ^ flags) & MDBX_WRITEMAP) == 0);
+  eASSERT0(env, pending->trees.gc.flags == MDBX_INTEGERKEY);
+  eASSERT0(env, check_table_flags(pending->trees.main.flags));
+  const meta_ptr_t head = meta_recent(env, troika);
+  int rc;
+
+  eASSERT0(env, pending < METAPAGE(env, 0) || pending > METAPAGE(env, NUM_METAS));
+  eASSERT0(env, (env->flags & (MDBX_RDONLY | ENV_FATAL_ERROR)) == 0);
+  eASSERT0(env, pending->geometry.first_unallocated <= pending->geometry.now);
+
+  if (flags & ENV_UNSYNC) {
+    /* Check auto-sync conditions (the periodic full of the weak-tail modes:
+     * the upgrade clears the durability bits, so the commit carries the
+     * steady shape - the implementation of the finale consumes the shape
+     * through the request, not the mode flags) */
+    const pgno_t autosync_threshold = atomic_load32(&env->lck->autosync_threshold, mo_Relaxed);
+    const uint64_t autosync_period = atomic_load64(&env->lck->autosync_period, mo_Relaxed);
+    uint64_t eoos_timestamp;
+    if ((autosync_threshold && atomic_load64(&env->lck->unsynced_pages, mo_Relaxed) >= autosync_threshold) ||
+        (autosync_period && (eoos_timestamp = atomic_load64(&env->lck->eoos_timestamp, mo_Relaxed)) &&
+         osal_monotime() - eoos_timestamp >= autosync_period))
+      flags &= MDBX_WRITEMAP | txn_mresize_flags; /* force steady */
+  }
+
+  /* the preparation: the shrink/discard scan (may force the steady shape
+   * again, may forward the pending's txnid), then the commit's decisions
+   * (the sign, the target, the undo image) - everything logically unrelated
+   * to I/O, each in its own dxb function (the io-dispatch.md design record,
+   * the PR B.3 rework) */
+  size_t shrink = 0;
+  meta_t undo_image;
+  if (flags & txn_shrink_allowed) {
+    rc = dxb_sync_shrink_scan(env, &flags, pending, head, troika, &shrink);
+    if (unlikely(rc != MDBX_SUCCESS))
+      goto fail;
+  }
+
+  osal_io_commit_t req;
+  rc = dxb_commit_prepare(env, flags, pending, troika, shrink, &undo_image, &req);
+  if (unlikely(rc != MDBX_SUCCESS))
+    goto fail;
+
+  /* LY: the commit's finale - the step before the meta update (the order of
+   * the data), the meta update itself (the engine's meta_write callback),
+   * the step after it (the post-meta durability, then the engine's
+   * completion callback) - ONE dispatch call (env->osal_io.commit, the
+   * io-dispatch.md design record). A set of implementations per
+   * durability-mode x platform capabilities, selected by the configure; the
+   * I1 order (the meta is signed steady only over the order step's success)
+   * is the point's structural property, the intermediate engine actions of
+   * the former body are the callbacks the implementations consume. The
+   * failure of any internal step is the commit's failure (the fatal-error
+   * path below), the fault sites of every step are the tests' oracle. */
+  rc = env->osal_io.commit(env, &req);
+  if (unlikely(rc != MDBX_SUCCESS))
+    goto fail;
   return MDBX_SUCCESS;
 
 fail:
