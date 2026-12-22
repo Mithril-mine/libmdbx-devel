@@ -467,8 +467,20 @@ int txn_ro_clone(const MDBX_txn *const origin, MDBX_txn *const clone) {
       return MDBX_TXN_OVERLAPPING;
 
     if (likely(clone->ro.slot)) {
-      const uint32_t pages_used = origin->ro.slot ? origin->ro.slot->snapshot_pages_used.weak : 0;
-      const uint64_t pages_retired = origin->ro.slot ? origin->ro.slot->snapshot_pages_retired.weak : 0;
+      /* Revalidate the source pair by the lemma's shape before publishing anything into the
+       * clone's slot: the acquire reads of the source's data fields, then the acquire read of
+       * the source's txnid last. A weak-sampled source or a source whose used is zero would
+       * publish (clone->txnid, used = 0) - the state the lemma
+       * `@anchor:zero-used-never-held-with-valid-txnid` (docs/engineering/libmdbx-invariants.md)
+       * forbids - and the rollback below would only hide it after the fact; refusing here
+       * leaves no doomed publication to observe. The parked-clone fence below keeps its duty
+       * for the plain non-atomic reads of the origin's geo, canary and the dbi array. */
+      eASSERT0(env, origin->ro.slot != nullptr /* a live ro-txn with lck holds a slot */);
+      const uint32_t pages_used = atomic_load32(&origin->ro.slot->snapshot_pages_used, mo_AcquireRelease);
+      const uint64_t pages_retired = atomic_load64(&origin->ro.slot->snapshot_pages_retired, mo_AcquireRelease);
+      const txnid_t source_txnid = safe64_read(&origin->ro.slot->txnid);
+      if (unlikely(source_txnid != clone->txnid || pages_used == 0))
+        return MDBX_OUSTED /* the source snapshot is gone or doomed: no clone */;
       /* the release-stores of the data fields carry the marker→data edge themselves, see
        * ro_seize() and the lemma `@anchor:reader-slot-double-read-validation-fence`
        * (docs/engineering/libmdbx-invariants.md); the clone's slot carries the UINT64_MAX
