@@ -199,6 +199,8 @@ MDBX_INTERNAL int __must_check_result tbl_create(MDBX_txn *txn, MDBX_cursor *mc,
                                                  unsigned db_flags);
 MDBX_INTERNAL int __must_check_result tbl_rebind(MDBX_txn *txn, size_t slot, unsigned db_flags);
 MDBX_INTERNAL int __must_check_result tbl_setup(const MDBX_env *env, volatile kvx_t *const kvx, const tree_t *const db);
+MDBX_INTERNAL int __must_check_result tbl_setup_ifneed_shared(const MDBX_env *env, volatile kvx_t *const kvx,
+                                                              const tree_t *const db, size_t dbi);
 MDBX_INTERNAL int __must_check_result tbl_refresh(MDBX_txn *txn, size_t dbi);
 MDBX_INTERNAL int __must_check_result tbl_purge(MDBX_cursor *mc);
 MDBX_INTERNAL int __must_check_result tbl_stat_summary(const MDBX_txn *txn, MDBX_stat *st);

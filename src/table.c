@@ -49,20 +49,133 @@ int tbl_setup(const MDBX_env *env, volatile kvx_t *const kvx, const tree_t *cons
    * acquire that sequence before re-reading the slot. The ifneed paths
    * (tbl_setup_ifneed() from couple_init(), tbl_refresh() and
    * dbi_bind_recreate()) fill a not-yet-configured slot of the same
-   * incarnation with idempotently-equal values; the seq compare of
-   * dbi_check()/dbi_changed() protects the caller's own answer, not the
-   * shared slot against a concurrent rebind (pre-existing, out of scope),
-   * and no cross-thread edge is claimed for a reader skipping on
-   * lmax != 0 - the pre-existing window, outside this rework's scope.
-   * dbi_rebind_rollback() restores the previously published values under
-   * env->dbi_lock - which orders the restore against the mutex holders
-   * only; the publication of the restored values to the non-locking readers
-   * is a separate, pre-existing concern (not this rework's scope). The
-   * remaining callers (the compacting and the walk passes) fill a
-   * stack-local kvx, nothing to publish. */
+   * incarnation with idempotently-equal values; the shared-slot fills go
+   * through tbl_setup_ifneed_shared(), which brackets the stores with the
+   * acquire reads of the slot's sequence and repairs the slot under
+   * env->dbi_lock when a concurrent rebind/close/rollback has interleaved
+   * (the `@anchor:tbl-setup-ifneed-shared-fill-guard` comment below), and
+   * a skip on lmax != 0 reads no seq and claims no edge; a concurrent repair
+   * re-derives the slot to the live incarnation - idempotent with the skip's
+   * own incarnation, or superseding it under the reader's own dbi_changed()
+   * guard. dbi_rebind_rollback() restores the
+   * previously published values under env->dbi_lock - which orders the
+   * restore against the mutex holders only; the publication of the restored
+   * values to the non-locking readers is carried by the restore's own
+   * release-store of the bumped sequence (see dbi_rebind_rollback() in
+   * src/dbi.c). The remaining callers (the compacting and the walk passes)
+   * fill a stack-local kvx, nothing to publish. */
 
   eASSERT0(env, atomic_load_size(&kvx->clc.k.lmax, mo_Relaxed) >= atomic_load_size(&kvx->clc.k.lmin, mo_Relaxed));
   eASSERT0(env, atomic_load_size(&kvx->clc.v.lmax, mo_Relaxed) >= atomic_load_size(&kvx->clc.v.lmin, mo_Relaxed));
+  return MDBX_SUCCESS;
+}
+
+/* The slowpath repair of a shared slot whose lazy fill was interleaved by a
+ * concurrent registry change (the detected-sequence-drift leg of
+ * tbl_setup_ifneed_shared()): re-derives the limits and the search methods
+ * from the slot's current registry incarnation, under env->dbi_lock.
+ *
+ * The race this closes (the fill thread T2, the recreating writer T3, the
+ * reader T1 of the issue https://github.com/Mithril-mine/libmdbx-devel/issues/1094):
+ * T2's tbl_setup() stores race T3's dbi_rebind() stores (poison, the sequence
+ * bump, the comparators, its own tbl_setup(), the publication). When T2's
+ * stores land after T3's per-field, the slot keeps the old incarnation's
+ * limits/methods published under the new incarnation's sequence, and the
+ * corruption is sticky: every later tbl_setup_ifneed() skips on
+ * lmax != 0, so no other writer ever re-derives the values. T1, holding a
+ * handle imported after T3's publication, then validates keys/values and
+ * searches with the wrong limits/comparators - silently, for the slot's
+ * remaining lifetime. The detection (the sequence drift across the fill)
+ * routes here; the repair makes the slot match whichever incarnation the
+ * registry carries now:
+ *  - a completed rebind/close/rollback: the acquire read of the published
+ *    sequence pairs with its release-store, so the config read below is the
+ *    incarnation's own; the re-derivation is idempotent with what its
+ *    publishing tbl_setup() stored;
+ *  - a rebind still mid-window (dbs_flags == DB_POISON): spin until its
+ *    publication lands, then re-derive - its remaining stores cover only its
+ *    own values and never re-write the fill's interleaved ones;
+ *  - a closed slot (no DB_VALID, not poisoned): nothing to repair, the
+ *    next claim memsets the kvx.
+ * The re-derivation repeats while the sequence keeps moving across the
+ * stores: only the lockfree fastpath's dbi_rebind() runs without
+ * env->dbi_lock, all other sequence writers (dbi_update(), dbi_close_locked(),
+ * dbi_rebind_rollback(), the locked recreate legs) hold it, so a stable pass
+ * leaves the slot with the values of its last read config. Residual (the
+ * two bumps of dbi_rebind() carry distinct values - two dbi_seq_next() calls,
+ * the poison-window bump-store and the publication release-store after its
+ * config stores - so a repair's sequence pre-read can interleave between
+ * them, and plain reads carry no acquire edge of their own): a rebind whose
+ * bump landed before this repair's sequence pre-read and whose publication
+ * lands after the repair's stores may still interleave, the same
+ * accepted-residual class as the dbi_open() fastpath's validation window
+ * (`@anchor:dbi-open-fastpath-consumer-fence`, src/dbi.c). */
+/* @anchor: tbl-setup-ifneed-shared-fill-guard */
+static void tbl_slot_repair(const MDBX_env *const env, const size_t dbi) {
+  MDBX_env *const rw = (MDBX_env *)env; /* the mutex is mutated, the registry reads stay const */
+  eASSERT0(env, dbi < env->n_dbi);
+  ENSURE_OBJ(env, osal_fastmutex_acquire(&rw->dbi_lock) == MDBX_SUCCESS);
+  for (;;) {
+    const uint32_t seq = atomic_load32(&env->dbi_seqs[dbi], mo_AcquireRelease);
+    const unsigned flags = rw->dbs_flags[dbi];
+    if (flags == DB_POISON) {
+      /* a rebind is mid-window: its publication completes without dbi_lock,
+       * yield and re-read - the spin is bounded by the writer's progress */
+      osal_yield();
+      continue;
+    }
+    if ((flags & DB_VALID) == 0)
+      /* the slot was closed while the fill raced it: nothing to repair */
+      break;
+    tree_t repair;
+    memset(&repair, 0, sizeof(repair));
+    /* the dupfix_size stays zero, as every registry-switching publisher's
+     * own tbl_setup() sees it (dbi_rebind() resets the tree, the clone leg
+     * starts fresh, dbi_rebind_rollback() passes a zeroed tree). The honest
+     * exception, documented rather than widened into the fix class: for a
+     * DUPFIXED table this re-derivation publishes dupfix_size == 0, while the
+     * canonical fill of a completed clone incarnation would carry the
+     * non-zero value read from the record body (the clone leg of
+     * dbi_open_locked() does not call tbl_setup(), its limits arrive with the
+     * deferred fill). The divergence is reachable only through the
+     * already-accepted residual misuse class - closing the slot with a live
+     * use, a re-open and the fill race - and is sticky until the incarnation
+     * ends (the later fills skip on lmax != 0); for the dbi_rebind()/
+     * dbi_rebind_rollback() legs zero is correct and the repair is idempotent
+     * with them. */
+    repair.flags = (uint16_t)(flags & DB_PERSISTENT_FLAGS);
+    const int rc = tbl_setup(env, &env->kvs[dbi], &repair);
+    eASSERT0(env, rc == MDBX_SUCCESS);
+    if (likely(seq == atomic_load32(&env->dbi_seqs[dbi], mo_AcquireRelease)))
+      /* the sequence held across the re-derivation: our stores are the
+       * latest writes and carry the config we read */
+      break;
+    /* another bump interleaved the stores: repeat, the next pass either
+     * sees the completed incarnation or a fresh poison window */
+  }
+  ENSURE_OBJ(env, osal_fastmutex_release(&rw->dbi_lock) == MDBX_SUCCESS);
+}
+
+int tbl_setup_ifneed_shared(const MDBX_env *env, volatile kvx_t *const kvx, const tree_t *const db, size_t dbi) {
+  eASSERT0(env, dbi < env->n_dbi);
+  if (kvx != &env->kvs[dbi])
+    /* a stack-local kvx of the walk/copy passes: nothing shared, no guard */
+    return tbl_setup(env, kvx, db);
+  /* The optimistic fill of the shared slot: one acquire read before the
+   * stores and one after, nothing more on the non-raced path. A drifted
+   * sequence means a concurrent rebind/close/rollback interleaved the fill's
+   * stores - the slot's own values may now be a per-field mix of two
+   * incarnations, which no later fill will ever re-derive (the skip on
+   * lmax != 0), so the slot is repaired under env->dbi_lock. The caller's
+   * own answer is a separate matter: its dbi_changed() check (where the
+   * caller has one) still declines its own handle, as before. */
+  const uint32_t seq_before = atomic_load32(&env->dbi_seqs[dbi], mo_AcquireRelease);
+  int rc = tbl_setup(env, kvx, db);
+  if (unlikely(rc != MDBX_SUCCESS))
+    /* tbl_setup() stores nothing on its failure exits */
+    return rc;
+  if (unlikely(seq_before != atomic_load32(&env->dbi_seqs[dbi], mo_AcquireRelease)))
+    tbl_slot_repair(env, dbi);
   return MDBX_SUCCESS;
 }
 
@@ -194,7 +307,7 @@ int tbl_refresh(MDBX_txn *txn, size_t dbi) {
   if (likely(rc != MDBX_SUCCESS))
     return dbi_gone(txn, dbi, rc);
 
-  rc = tbl_setup_ifneed(txn->env, kvx, &txn->dbs[dbi]);
+  rc = tbl_setup_ifneed(txn->env, kvx, &txn->dbs[dbi], dbi);
   if (unlikely(rc != MDBX_SUCCESS))
     return dbi_gone(txn, dbi, rc);
 

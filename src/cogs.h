@@ -201,8 +201,9 @@ static inline bool check_table_flags(unsigned flags) {
 }
 
 MDBX_MAYBE_UNUSED static inline int tbl_setup_ifneed(const MDBX_env *env, volatile kvx_t *const kvx,
-                                                     const tree_t *const db) {
-  return likely(atomic_load_size(&kvx->clc.v.lmax, mo_Relaxed)) ? MDBX_SUCCESS : tbl_setup(env, kvx, db);
+                                                     const tree_t *const db, const size_t dbi) {
+  return likely(atomic_load_size(&kvx->clc.v.lmax, mo_Relaxed)) ? MDBX_SUCCESS
+                                                                : tbl_setup_ifneed_shared(env, kvx, db, dbi);
 }
 
 MDBX_MAYBE_UNUSED static inline int tbl_refresh_absent2baddbi(MDBX_txn *txn, size_t dbi) {

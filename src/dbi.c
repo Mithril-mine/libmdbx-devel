@@ -566,7 +566,7 @@ static __cold int dbi_bind_recreate(MDBX_txn *txn, const size_t dbi, unsigned us
      * пишущих транзакций исключает остальные причины. */
     record_absent = err == MDBX_NOTFOUND;
     if (!record_absent) {
-      err = tbl_setup_ifneed(txn->env, &env->kvs[dbi], &txn->dbs[dbi]);
+      err = tbl_setup_ifneed(txn->env, &env->kvs[dbi], &txn->dbs[dbi], dbi);
       if (unlikely(err != MDBX_SUCCESS))
         return err;
       if (unlikely(dbi_changed(txn, dbi)))
