@@ -988,6 +988,10 @@ template <typename T, size_t N> char (&__ArraySizeHelper(T (&array)[N]))[N];
 #elif defined(_MSC_VER)
 #include <crtdbg.h>
 #define STATIC_ASSERT_MSG(expr, msg) _STATIC_ASSERT(expr)
+#elif defined(__cplusplus) && __cplusplus >= 201103L
+/* C++ has the static_assert keyword itself, including at a file/namespace
+ * scope, where the switch-fallback below would not compile. */
+#define STATIC_ASSERT_MSG(expr, msg) static_assert(expr, msg)
 #elif (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L) || __has_feature(c_static_assert)
 #define STATIC_ASSERT_MSG(expr, msg) _Static_assert(expr, msg)
 #else

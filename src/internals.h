@@ -537,6 +537,16 @@ struct MDBX_env {
 #endif                  /* Windows */
   osal_mmap_t lck_mmap; /* The lock file */
   lck_t *lck;
+  /* This environment's copy of the lock region's wipe-guard (lck_t::wipe_guard,
+   * src/layout-lck.h; the lemma `@anchor:lck-region-wipe-guard` of
+   * docs/engineering/libmdbx-invariants.md): minted by the exclusive seize of
+   * this environment (src/lck.c), adopted from the region at a cooperative
+   * attach, and compared against the region where a reader-table scan runs
+   * (mdbx_reader_list(), src/api-extra.c) - a mismatch means the region was
+   * initialized again while this environment's scan was in flight, the state
+   * of issue https://github.com/Mithril-mine/libmdbx-devel/issues/1117.
+   * Zero until the lck is set up, which the lck-less modes keep forever. */
+  uint64_t lck_wipe_guard;
   /* The cached identities of the opened files: used by the
    * neighbors-check in lck_setup(), which requires no opening of the lck-file. */
   osal_fileid_t lck_fileid, dxb_fileid;
