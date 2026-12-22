@@ -2687,29 +2687,46 @@ typedef enum MDBX_option {
    * \details The durability modes (see \ref sync_modes) say what the engine
    * must make durable; whether the storage device is asked for flushes on
    * the way is a property of the concrete host - its storage class and its
-   * power source. This option encodes that decision, with five positions:
+   * power source. The option forms the engine's trust in how the hardware
+   * works: where the survey's answers let the engine trust that an
+   * expensive flush is not needed, the flush requests are served as no-ops;
+   * where the host needs them, they are forced. Five positions:
    *
    *  - 0 `definitely-no` and 4 `definitely-yes` are honoured verbatim and
-   *    unconditionally, the probes are ignored: the user's explicit decision
+   *    unconditionally, the probes are ignored: the user's explicit verdict
    *    - a need of testing, or a workaround for a defect in the `auto`
-   *    support code. `definitely-yes` forces the flush usage of the
-   *    corresponding durable modes, no flush is elided; `definitely-no`
-   *    suppresses the flush usage outright.
-   *  - 1 `probably-no` and 3 `probably-yes` are the engine-tilted positions:
-   *    they change how the engine argues for or against flushing and where
-   *    it leans.
-   *  - 2 `auto` is the detecting position: the engine determines the storage
-   *    and power characteristics itself, at the open, within a bounded
-   *    unprivileged probe window. The resolution order, first match wins:
-   *    a RAM-backed target (tmpfs/ramfs/ramdisk) - flushes are served as
-   *    no-ops; a device whose flush is provably a no-op (no volatile write
-   *    cache / write-through state, when the transport is trusted) - the
-   *    resolution reports it, the flush elision lands with the per-write
-   *    durability grades (a later stage; the stage-1 flush stream for such
-   *    devices stays the durability mode's one, the buffered writes' data
-   *    lives in the page cache); on battery power (an UPS is not AC) - the
-   *    engine leans against flushing; anything else, every unknown answer -
-   *    flush per the durability mode, as without the option.
+   *    support code - and the responsibility for the consequences is the
+   *    user's, documented. `definitely-yes` forces the flush usage of the
+   *    corresponding durable modes; `definitely-no` says the flushes are
+   *    unneeded, so no flush request is issued. Under `definitely-no` the
+   *    engine keeps its own signs honest: a commit whose order step the
+   *    verdict takes away has no order guarantee, so its meta is signed as
+   *    weak (the reader either does not see such a meta, or sees it with
+   *    its data intact) - no flush is sneaked back in.
+   *  - 1 `probably-no` leans against flushing: a flush may be left out only
+   *    where the environment survey proves the leave-out confidently (a
+   *    storage that keeps nothing beyond the RAM's lifetime, a device whose
+   *    flush provably persists nothing); with doubts the flush stays
+   *    enabled - the durability mode's stream.
+   *  - 3 `probably-yes` leans towards flushing: the flush usage is enabled
+   *    where the hardware survey proves it is needed (a volatile write
+   *    cache on a power-loss-exposed host); with doubts nothing is forced
+   *    beyond the durability mode's stream.
+   *  - 2 `auto` is the detecting position: the engine weighs the evidence
+   *    rationally, at the open, within a bounded unprivileged probe window.
+   *    The resolution order, first match wins: a RAM-backed target
+   *    (tmpfs/ramfs/ramdisk) - the survey proved persistence impossible
+   *    there, a flush is pure waste and the flush requests are served as
+   *    no-ops (the steady signs stay: the state is consistent and the
+   *    crash-unroll covers it); a device whose flush is provably a no-op
+   *    (no volatile write cache / write-through state, when the transport
+   *    is trusted) - the resolution reports the trust; acting on it
+   *    becomes sound with the per-write durability grades (a later stage;
+   *    the stage-1 flush stream for such devices stays the durability
+   *    mode's one, the buffered writes' data lives in the page cache); on
+   *    battery power (an UPS is not AC) - the engine leans against
+   *    flushing; anything else, every unknown answer - flush per the
+   *    durability mode, as without the option.
    *
    * The option value is one of the positions above: minimal/definitely-no 0,
    * probably-no 1, default/auto 2, probably-yes 3, definitely-yes 4.
