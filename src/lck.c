@@ -258,8 +258,17 @@ __cold int lck_setup(MDBX_env *env, mdbx_mode_t mode) {
     }
     /* Re-verify the actuality of the lck-fileid captured early by the pathname stat
      * (a concurrent rename/replace could swap the file in-between), and publish the fileid
-     * before the descriptor, separated by the producer fence: any opener that sees the descriptor
-     * will see the matching fileid after the acquire barrier in the neighbors-check. */
+     * before the descriptor, separated by the producer fence. The consumer side is the
+     * neighbors-check's and the sibling-search's consumer fence, which stands after the
+     * descriptor guard load and orders the guard against the fileid reads (see rthc.c).
+     * On POSIX the unordered read is observable only where the pending identity is unset
+     * (a just-created lck-file) or differs from the opened file's one, as in the WARNING
+     * branch below (the replaced lck-file); on Windows there is no early pathname stat and
+     * the window is every concurrent open: the pre-publication fileid is unset for a fresh
+     * env, while a reused one (env_close() does not clear lck_fileid, a re-open is allowed)
+     * carries its previous identity - reuse only strengthens the fence. The lemma
+     * `@anchor:lck-fileid-publication-ordering`
+     * (docs/engineering/libmdbx-invariants.md) states the rule. */
     /* @anchor: lck-fileid-reverify-posix-only */
     if (osal_fileid_is_set(&previous) && !IS_WINDOWS && !osal_fileid_eq(&env->lck_fileid, &previous)) {
       WARNING("%s", "the lck-file has been replaced after its identity was captured, using the opened one");
