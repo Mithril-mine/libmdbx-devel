@@ -119,7 +119,9 @@ static int ro_slot_clean(MDBX_txn *txn) {
   if (likely((txn->flags & MDBX_TXN_FINISHED) == 0)) {
     if (likely((txn->flags & MDBX_TXN_PARKED) == 0)) {
       ENSURE_OBJ(env, txn->txnid >= /* paranoia is appropriate here */ env->lck->cached_oldest_txnid.weak);
-      eASSERT0(env, txn->txnid == slot->txnid.weak && slot->txnid.weak >= env->lck->cached_oldest_txnid.weak);
+      /* a concurrent hsr-kick resets the slot asynchronously - the atomic read rules out a torn assert */
+      const txnid_t snap_slot_txnid = atomic_load64(&slot->txnid, mo_Relaxed);
+      eASSERT0(env, txn->txnid == snap_slot_txnid && snap_slot_txnid >= env->lck->cached_oldest_txnid.weak);
     } else {
       txn->flags -= MDBX_TXN_PARKED;
       if (safe64_read(&slot->tid) == MDBX_TID_TXN_OUSTED)
