@@ -465,7 +465,7 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
   if (mresize_flags & (MDBX_MRESIZE_MAY_UNMAP | MDBX_MRESIZE_MAY_MOVE)) {
     env_clear_incore_cache(env);
     if ((env->flags & MDBX_WRITEMAP) && env->lck->unsynced_pages.weak) {
-      rc = dxb_msync(env, allocated_pgno, MDBX_SYNC_KICK);
+      rc = env->osal_io.kick(env, allocated_pgno);
       if (unlikely(rc != MDBX_SUCCESS))
         goto bailout;
     }

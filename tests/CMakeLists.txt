@@ -697,6 +697,11 @@ else()
         add_ut(dupfix-addodd SOURCE ut/api/dupfix_addodd.c++)
         set_tests_properties(dupfix-addodd PROPERTIES LABELS "ut;ut.api;ut.dbi")
       endif()
+      # The I/O dispatch's stage-1 units (docs/engineering/io-dispatch.md,
+      # the flush-policy option): the resolution table and the real stage-1
+      # capability probes, both through the testing API's live functions.
+      add_ut(io-dispatch SOURCE ut/details/io-dispatch.c++)
+      set_tests_properties(io-dispatch PROPERTIES LABELS "ut;ut.details")
       add_gtest_merged(t_dbi-capi SOURCES
           ut/dbi/rename_dbi.c++ ut/dbi/nested_drop_abort.c++)
       add_gtest_unit(t_dbi-capi rename-dbi SUITE rename_dbi LABELS "ut;ut.dbi")
@@ -1105,6 +1110,23 @@ else()
               ENVIRONMENT "MDBX_PROBES=1")
           endif()
         endif()
+      endif()
+      # The I/O dispatch's correctness legs (the commit's request stream per
+      # mode x leg, the fault injection at every durability point, the
+      # policy's re-selection): probe-bus driven, so the same gate and the
+      # same runtime activation as lock-events.
+      if(MDBX_PROBES)
+        add_ut(io-dispatch-commit SOURCE ut/durability/io-dispatch-commit.c++ LABELS "ut;ut.durability")
+        target_compile_definitions(t_io-dispatch-commit PRIVATE MDBX_PROBES)
+        set_property(TEST io-dispatch-commit APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
+        # The runtime capability fallbacks in a unit of their own: the
+        # swapped shapes are the environment's own evidence (the
+        # pointer-swap pattern), and the unit keeps to its own environments
+        # so the stream-pinning units (io-dispatch-commit, io-budget) never
+        # observe them - see the unit's header.
+        add_ut(io-dispatch-latch SOURCE ut/durability/io-dispatch-latch.c++ LABELS "ut;ut.durability")
+        target_compile_definitions(t_io-dispatch-latch PRIVATE MDBX_PROBES)
+        set_property(TEST io-dispatch-latch APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
       endif()
       # The I/O-budget characterization (the issue 1015 methodology, the
       # budgets of docs/engineering/io-durability.md and its test recipe):

@@ -13,6 +13,13 @@ struct iov_ctx {
   MDBX_env *env;
   osal_ioring_t *ior;
   mdbx_filehandle_t fd;
+  /* the batch's transport shape (the dispatch's osal_io_write_through()
+   * read-back): the self-syncing batches are written by the RWF_DSYNC
+   * write where the platform carries the durability by the syscall
+   * itself, otherwise through the write-through descriptor - either way
+   * such a batch accounts no unsynced pages, the negation of this is
+   * exactly the legacy `ctx->fd == lazy_fd` check */
+  bool writethrough;
   int err;
 #ifndef MDBX_NEED_WRITTEN_RANGE
 #define MDBX_NEED_WRITTEN_RANGE 1

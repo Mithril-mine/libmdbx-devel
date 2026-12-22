@@ -304,6 +304,71 @@ int osal_pwritev(mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt, uint64_
 #endif
 }
 
+/* The runtime capability of the pwritev2() leg is the dispatch table's
+ * swapped entry (the pointer-swap fallback pattern, the owner's
+ * directive): one refusal (EOPNOTSUPP/ENOSYS - a kernel or filesystem
+ * without the flags support) swaps the environment's entry to the plain
+ * implementation for good, nothing retries the flagged syscall after it.
+ * No process-global latch and no static flags - the evidence is
+ * per-environment, and the re-selections carry the swapped entry over. */
+
+#if MDBX_HAVE_PWRITEV2
+MDBX_INTERNAL int io_dxb_write_pw2(MDBX_env *env, mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt,
+                                   uint64_t offset, bool writethrough) {
+  size_t expected = 0;
+  for (size_t i = 0; i < sgvcnt; ++i)
+    expected += iov[i].iov_len;
+  /* testing: the data-transfer volume of the data-path write leg (the
+   * io-budget contract, docs/engineering/io-durability.md) */
+  MPROBE_COLLECT(osal_pwritev2_bytes, expected);
+  int rc;
+  intptr_t written;
+  do {
+    STATIC_ASSERT_MSG(sizeof(off_t) >= sizeof(size_t), "libmdbx requires 64-bit file I/O on 64-bit systems");
+    written = pwritev2(fd, iov, sgvcnt, (off_t)offset, writethrough ? RWF_DSYNC : 0);
+    if (likely(expected == (size_t)written)) {
+      rc = MDBX_SUCCESS;
+      break;
+    }
+    rc = errno;
+  } while (rc == EINTR);
+  /* The fault site lets the tests drive the swap: the injected refusal
+   * mutates the outcome exactly as a real one would (the write itself has
+   * landed, the fallback below re-issues the same bytes idempotently). */
+  MPROBE_FAULT(osal_pwritev2_err, rc);
+  if (rc == EOPNOTSUPP || rc == ENOSYS) {
+    /* the fallback pattern: no capability flags - the entry pointer swaps
+     * to the plain implementation, and the refusal is not re-tested */
+    env->osal_io.dxb_write = io_dxb_write_plain;
+    NOTICE("pwritev2: %d, falling back to the plain write + fdatasync", rc);
+    return io_dxb_write_plain(env, fd, iov, sgvcnt, offset, writethrough);
+  }
+  return (written < 0) ? rc : ((rc == MDBX_SUCCESS) ? MDBX_SUCCESS : MDBX_EIO /* a short flagged write */);
+}
+#endif /* MDBX_HAVE_PWRITEV2 */
+
+MDBX_INTERNAL int io_dxb_write_plain(MDBX_env *env, mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt,
+                                     uint64_t offset, bool writethrough) {
+#if MDBX_HAVE_PWRITEV2
+  /* the swapped fallback: the plain write, the batch's durability by its
+   * own explicit flush - the self-syncing write's contract, kept */
+  int rc =
+      (sgvcnt == 1) ? osal_pwrite(fd, iov[0].iov_base, iov[0].iov_len, offset) : osal_pwritev(fd, iov, sgvcnt, offset);
+  if (likely(rc == MDBX_SUCCESS) && writethrough) {
+    MPROBE_COLLECT(osal_dxb_write_fallback_fdatasync, OSAL_IO_GRADE_DATA);
+    rc = env->osal_io.flush_leg(env, fd, OSAL_IO_GRADE_DATA);
+  }
+  return rc;
+#else
+  /* No pwritev2() on this platform: the write-through shape is the
+   * write-through descriptor's, the write itself is plain. */
+  (void)env;
+  (void)writethrough;
+  return (sgvcnt == 1) ? osal_pwrite(fd, iov[0].iov_base, iov[0].iov_len, offset)
+                       : osal_pwritev(fd, iov, sgvcnt, offset);
+#endif /* MDBX_HAVE_PWRITEV2 */
+}
+
 /* Write an auxiliary (stub) buffer to the database body through the handle that
  * holds the per-txn body lock: overlapped_fd on Windows when present, otherwise
  * the memory-mapped (lazy) handle.  On Windows byte-range locks are per-handle,
@@ -321,52 +386,6 @@ int osal_dxb_write_stub(const MDBX_env *env, const void *buf, size_t bytes, uint
 
 int osal_dxb_write_stubv(const MDBX_env *env, struct iovec *iov, size_t sgvcnt, uint64_t offset) {
   return osal_pwritev(env->lazy_fd, iov, sgvcnt, offset);
-}
-
-int osal_fsync(mdbx_filehandle_t fd, enum osal_syncmode_bits mode_bits) {
-  /* testing: one COLLECT site per primitive leg actually invoked, the syscall
-   * budget of docs/engineering/io-durability.md (@anchor:io-budget-posix-fd);
-   * the Windows classifier sites are msync_fsync_* of windows/osal-file.c */
-
-#if defined(__APPLE__) && MDBX_APPLE_SPEED_INSTEADOF_DURABILITY == MDBX_OSX_WANNA_DURABILITY
-  if (mode_bits & MDBX_SYNC_IODQ) {
-    MPROBE_COLLECT(osal_fsync_fullfsync, mode_bits);
-    return likely(fcntl(fd, F_FULLFSYNC) != -1) ? MDBX_SUCCESS : errno;
-  }
-#endif /* MacOS */
-
-  /* LY: This approach is always safe and without appreciable performance
-   * degradation, even on a kernel with fdatasync's bug.
-   *
-   * For more info about of a corresponding fdatasync() bug
-   * see http://www.spinics.net/lists/linux-ext4/msg33714.html */
-  while (1) {
-    switch (mode_bits & (MDBX_SYNC_DATA | MDBX_SYNC_SIZE)) {
-    case MDBX_SYNC_NONE:
-    case MDBX_SYNC_KICK:
-      return MDBX_SUCCESS /* nothing to do */;
-#if defined(_POSIX_SYNCHRONIZED_IO) && _POSIX_SYNCHRONIZED_IO > 0
-    case MDBX_SYNC_DATA:
-      MPROBE_COLLECT(osal_fsync_fdatasync, mode_bits);
-      if (likely(fdatasync(fd) == 0))
-        return MDBX_SUCCESS;
-      break /* error */;
-#if defined(__linux__) || defined(__gnu_linux__)
-    case MDBX_SYNC_SIZE:
-      ASSERT(globals.linux_kernel_version >= 0x03060000);
-      return MDBX_SUCCESS /* no syscall: the size sync rides the kernel's writeback */;
-#endif /* Linux */
-#endif /* _POSIX_SYNCHRONIZED_IO > 0 */
-    default:
-      MPROBE_COLLECT(osal_fsync_fsync, mode_bits);
-      if (likely(fsync(fd) == 0))
-        return MDBX_SUCCESS;
-    }
-
-    int rc = errno;
-    if (rc != EINTR)
-      return rc;
-  }
 }
 
 int osal_filesize(mdbx_filehandle_t fd, uint64_t *length) {

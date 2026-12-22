@@ -218,9 +218,7 @@ static int meta_unsteady(MDBX_env *env, const txnid_t inclusive_upto, const pgno
     bytes = env->ps;
   }
 
-  if (MDBX_ENABLE_PGOP_STAT)
-    env->lck->pgops.wops.weak += 1;
-  int err = osal_pwrite(env->fd4meta, ptr, bytes, offset);
+  int err = env->osal_io.write_meta(env, ptr, bytes, offset);
   return likely(err == MDBX_SUCCESS) ? MDBX_RESULT_TRUE : err;
 }
 
@@ -237,9 +235,9 @@ __cold int meta_wipe_steady(MDBX_env *env, txnid_t inclusive_upto) {
   if (!MDBX_IS_ERROR(err) && (err == MDBX_RESULT_TRUE || wiped)) {
     err = MDBX_SUCCESS;
     if (!MDBX_AVOID_MSYNC && (env->flags & MDBX_WRITEMAP))
-      err = dxb_msync(env, NUM_METAS, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
-    else if (env->fd4meta == env->lazy_fd)
-      err = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+      err = env->osal_io.msync_range(env, pgno_ceil2sp_bytes(env, NUM_METAS));
+    else if (osal_io_meta_is_lazy(env))
+      err = env->osal_io.flush_whole(env);
   }
 
   osal_flush_incoherent_mmap(env->dxb_mmap.base, pgno2bytes(env, NUM_METAS), globals.sys_pagesize);
@@ -253,30 +251,28 @@ __cold int meta_wipe_steady(MDBX_env *env, txnid_t inclusive_upto) {
   return err;
 }
 
-int meta_sync(const MDBX_env *env, const meta_ptr_t head) {
+int meta_sync(MDBX_env *env, const meta_ptr_t head) {
   eASSERT0(env, atomic_load32(&env->lck->meta_sync_txnid, mo_Relaxed) != (uint32_t)head.txnid);
   int injected = MDBX_SUCCESS;
   /* The fault site allows tests to fail the meta-pages flush deterministically. */
   MPROBE_FAULT(meta_sync_flush_err, injected);
   if (unlikely(injected != MDBX_SUCCESS))
     return injected;
-  /* Функция может вызываться (в том числе) при (env->flags & MDBX_NOMETASYNC) == 0 и env->fd4meta == env->dsync_fd,
-   * например если предыдущая транзакция была выполненна с флагом MDBX_NOMETASYNC. */
+  /* Функция может вызываться (в том числе) при (env->flags & MDBX_NOMETASYNC) == 0 и когда мета-ручка есть
+   * write-through дескриптор (dsync), например если предыдущая транзакция была выполненна с флагом MDBX_NOMETASYNC. */
 
   int rc = MDBX_RESULT_TRUE;
   if (env->flags & MDBX_WRITEMAP) {
     if (!MDBX_AVOID_MSYNC)
-      rc = dxb_msync(env, NUM_METAS, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+      rc = env->osal_io.msync_range(env, pgno_ceil2sp_bytes(env, NUM_METAS));
     else {
-      if (MDBX_ENABLE_PGOP_STAT)
-        env->lck->pgops.wops.weak += 1;
       const page_t *page = payload2page(head.ptr_c);
-      rc = osal_pwrite(env->fd4meta, page, env->ps, ptr_dist(page, env->dxb_mmap.base));
-      if (likely(rc == MDBX_SUCCESS) && env->fd4meta == env->lazy_fd)
-        rc = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+      rc = env->osal_io.write_meta(env, page, env->ps, ptr_dist(page, env->dxb_mmap.base));
+      if (likely(rc == MDBX_SUCCESS) && osal_io_meta_is_lazy(env))
+        rc = env->osal_io.flush_whole(env);
     }
   } else
-    rc = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+    rc = env->osal_io.flush_whole(env);
 
   if (likely(rc == MDBX_SUCCESS))
     env->lck->meta_sync_txnid.weak = (uint32_t)head.txnid;
@@ -388,9 +384,13 @@ __cold int __must_check_result meta_override(MDBX_env *env, size_t target, txnid
   }
 
   if (env->flags & MDBX_WRITEMAP) {
+    /* the recovery/admin path: the base flow and pgops verbatim. The
+     * override's ranges always cover the meta region (meta_model pins
+     * first_unallocated to NUM_METAS), so the mapped point's derivation is
+     * inert here - the requests equal master's verbatim on every platform. */
     if (MDBX_ENABLE_PGOP_STAT)
       env->lck->pgops.msync.weak += 1;
-    rc = dxb_msync(env, model->geometry.first_unallocated, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+    rc = env->osal_io.msync_range(env, pgno_ceil2sp_bytes(env, model->geometry.first_unallocated));
     if (unlikely(rc != MDBX_SUCCESS))
       return rc;
     /* meta_override() called only while current process have exclusive
@@ -398,7 +398,7 @@ __cold int __must_check_result meta_override(MDBX_env *env, size_t target, txnid
      * clearing consistency flag by mdbx_meta_update_begin() */
     memcpy(pgno2page(env, target), page, env->ps);
     osal_fence_producer();
-    rc = dxb_msync(env, target + 1, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+    rc = env->osal_io.msync_range(env, pgno_ceil2sp_bytes(env, target + 1));
   } else {
     /* The master's one-shot shape, both transports: no L6 walk, no alias leg - the two-phase
      * update is NOT required here. The proof:
@@ -422,11 +422,9 @@ __cold int __must_check_result meta_override(MDBX_env *env, size_t target, txnid
      * with commits - a precondition meta_override() never has; the canonical begin/end shape
      * presumes a pending meta_t with a new selectable identity, which the rollback leg does not
      * even have (it writes the erased meta, txnid below MIN_TXNID). */
-    if (MDBX_ENABLE_PGOP_STAT)
-      env->lck->pgops.wops.weak += 1;
-    rc = osal_pwrite(env->fd4meta, page, env->ps, pgno2bytes(env, target));
-    if (rc == MDBX_SUCCESS && env->fd4meta == env->lazy_fd)
-      rc = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+    rc = env->osal_io.write_meta(env, page, env->ps, pgno2bytes(env, target));
+    if (rc == MDBX_SUCCESS && osal_io_meta_is_lazy(env))
+      rc = env->osal_io.flush_whole(env);
     osal_flush_incoherent_mmap(env->dxb_mmap.base, pgno2bytes(env, NUM_METAS), globals.sys_pagesize);
   }
   eASSERT0(env,

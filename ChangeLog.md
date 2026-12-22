@@ -30,6 +30,9 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - Added the `MDBX_opt_shrink_retry_period` option to rate-limit futile datafile-shrink attempts ([#170](https://github.com/Mithril-mine/libmdbx-devel/issues/170)).
  - Added the non-throwing `slice::try_as_pod<T>()`, empty on a size mismatch ([#144](https://github.com/Mithril-mine/libmdbx-devel/issues/144)).
  - Added the `mdbx.lto` and `mdbx.sanitize` options to the Conan recipe.
+ - Added the `MDBX_opt_flush_policy` option: flush storage only where it
+   helps, decided per host by auto-detection or the user's explicit choice
+   ([#1015](https://github.com/Mithril-mine/libmdbx-devel/issues/1015)).
 
 ### Changed:
 

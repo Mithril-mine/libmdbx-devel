@@ -50,8 +50,6 @@ MDBX_INTERNAL int __must_check_result dxb_read_header(MDBX_env *env, meta_t *met
 MDBX_INTERNAL int __must_check_result dxb_resize(MDBX_env *const env, const pgno_t used_pgno, const pgno_t size_pgno,
                                                  pgno_t limit_pgno, unsigned mresize_flags);
 MDBX_INTERNAL int dxb_set_readahead(const MDBX_env *env, const pgno_t edge, const bool enable, const bool force_whole);
-MDBX_INTERNAL int dxb_msync(const MDBX_env *env, size_t length_pages, enum osal_syncmode_bits mode_bits);
-MDBX_INTERNAL int dxb_fsync(const MDBX_env *env, enum osal_syncmode_bits mode_bits);
 /* Whether the datafile is worth shrinking: the same predicate the commit uses before it truncates the tail, but taken
  * from the geometry of a transaction that has not committed yet. It is a "maybe": the truncation may still be deferred
  * by the platform (Windows unmaps the file, so a reader or another process can postpone it). */
@@ -59,6 +57,23 @@ MDBX_INTERNAL bool dxb_shrink_wanted(const geo_t *geo, pgno_t gc_height, size_t 
 
 MDBX_INTERNAL int __must_check_result dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending,
                                                       troika_t *const troika);
+
+/* env-io.c — the env-level I/O orchestration (the io-dispatch.md design
+ * record): the dispatch table's configuration and the provisioning's
+ * env-level decisions (the open path's single dxb_read_header() among
+ * them). The osal layer keeps the platform points, the handles and the
+ * narrow inputs, and calls no engine function at all. */
+MDBX_INTERNAL int env_io_configure(MDBX_env *env, unsigned reason);
+/* The commit's tail invocation: the auto-sync upgrade (the periodic full),
+ * the sign decision and the target selection here, then ONE indirect call
+ * through the dispatch's merged commit-tail point with the engine's
+ * meta-write mechanics as the callbacks (dxb.c). The target_out is unset
+ * for the already-steady skip - the caller's post-tail checks do not
+ * apply, exactly as the master's own early return. */
+MDBX_INTERNAL int env_io_commit_tail(MDBX_env *env, unsigned flags, meta_t *const pending, troika_t *const troika,
+                                     int (*meta_write)(MDBX_env *env, const osal_io_commit_tail_t *req),
+                                     void (*meta_undo)(MDBX_env *env, const osal_io_commit_tail_t *req),
+                                     meta_t **const target_out);
 /* The read-write alias of the meta-pages region (the meta-rw-alias lemma of
  * docs/engineering/libmdbx-invariants.md): the lifecycle for env_close()/rthc_afterfork(), and the
  * coherence check of the alias view against the main mapping for the open and the Windows reattach,

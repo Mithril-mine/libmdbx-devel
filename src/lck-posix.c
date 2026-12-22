@@ -966,11 +966,15 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
    * be closed. But to avoid false-positive EACCES and EDEADLK from the kernel,
    * locks should be released here explicitly with properly order. */
 
-  /* close dxb and restore lock */
-  if (env->dsync_fd != INVALID_HANDLE_VALUE) {
-    if (unlikely(close(env->dsync_fd) != 0) && rc == MDBX_SUCCESS)
-      rc = errno;
-    env->dsync_fd = INVALID_HANDLE_VALUE;
+  /* close dxb and restore lock: the provisioned handles' teardown is the
+     dispatch's shutdown (the dsync descriptor's close error is the outcome
+     here exactly as it was), the lazy one is the engine's identity below */
+  if (env->osal_io.dsync_fd != INVALID_HANDLE_VALUE) {
+    const int shut_err = osal_closefile(env->osal_io.dsync_fd);
+    if (unlikely(shut_err != MDBX_SUCCESS) && rc == MDBX_SUCCESS)
+      rc = shut_err;
+    env->osal_io.dsync_fd = INVALID_HANDLE_VALUE;
+    env->osal_io.fd4meta = INVALID_HANDLE_VALUE;
   }
   if (env->lazy_fd != INVALID_HANDLE_VALUE) {
     if (unlikely(close(env->lazy_fd) != 0) && rc == MDBX_SUCCESS)

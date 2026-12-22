@@ -1,7 +1,8 @@
 /// \copyright SPDX-License-Identifier: Apache-2.0
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2015-2026
-/// \file osal-mmap.c (POSIX part) — memory mapping: mmap/munmap/mresize/msync
-/// and filesystem checks for a mapped device.
+/// \file osal-mmap.c (POSIX part) — memory mapping: mmap/munmap/mresize and
+/// filesystem checks for a mapped device (the mapped range's flush lives in
+/// the dispatch's osal_msync_granularity(), osal/posix/osal-io.c).
 
 /* > dist-cutoff-begin */
 #include "../platform-gate.h"
@@ -11,39 +12,6 @@
 #include "../../internals.h"
 #include "../details.h"
 #include "../posix/private.h"
-
-int osal_msync(const osal_mmap_t *map, size_t length, enum osal_syncmode_bits mode_bits) {
-  if (!MDBX_MMAP_NEEDS_JOLT && mode_bits == MDBX_SYNC_NONE)
-    return MDBX_SUCCESS;
-
-#if defined(__linux__) || defined(__gnu_linux__)
-  /* Since Linux 2.6.19, MS_ASYNC is in fact a no-op. The kernel properly
-   * tracks dirty pages and flushes ones as necessary. */
-  //
-  // However, this behavior may be changed in custom kernels,
-  // so just leave such optimization to the libc discretion.
-  // NOTE: The MDBX_MMAP_NEEDS_JOLT must be defined to 1 for such cases.
-  //
-  // ASSERT(mdbx.linux_kernel_version > 0x02061300);
-  // if (mode_bits <= MDBX_SYNC_KICK)
-  //   return MDBX_SUCCESS;
-#endif /* Linux */
-  /* testing: the mapped-transport legs of the syscall budget, see
-   * docs/engineering/io-durability.md (@anchor:io-budget-posix-writemap);
-   * the size leg's fsync() is otherwise invisible to any sync-class counter */
-  if (mode_bits & MDBX_SYNC_DATA)
-    MPROBE_COLLECT(osal_msync_ms_sync, mode_bits);
-  else
-    MPROBE_COLLECT(osal_msync_ms_async, mode_bits);
-  if (msync(map->base, length, (mode_bits & MDBX_SYNC_DATA) ? MS_SYNC : MS_ASYNC))
-    return errno;
-  if (mode_bits & MDBX_SYNC_SIZE) {
-    MPROBE_COLLECT(osal_msync_size_fsync, mode_bits);
-    if (fsync(map->fd))
-      return errno;
-  }
-  return MDBX_SUCCESS;
-}
 
 int osal_mmap(const int flags, osal_mmap_t *map, size_t size, const size_t limit, const unsigned options,
               const pathchar_t *pathname4logging) {

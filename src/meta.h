@@ -39,7 +39,7 @@ struct meta_ptr {
 MDBX_INTERNAL meta_ptr_t meta_ptr(const MDBX_env *env, unsigned n);
 MDBX_INTERNAL txnid_t meta_txnid(const volatile meta_t *meta);
 MDBX_INTERNAL txnid_t recent_committed_txnid(const MDBX_env *env);
-MDBX_INTERNAL int meta_sync(const MDBX_env *env, const meta_ptr_t head);
+MDBX_INTERNAL int meta_sync(MDBX_env *env, const meta_ptr_t head);
 
 MDBX_INTERNAL const char *durable_caption(const meta_t *const meta);
 MDBX_INTERNAL void meta_troika_dump(const MDBX_env *env, const troika_t *troika);
@@ -99,7 +99,7 @@ MDBX_NOTHROW_PURE_FUNCTION static inline txnid_t constmeta_txnid(const meta_t *m
  *
  * Failure model: these stores cannot fail - they are plain memory writes through a live mapping or
  * alias view, with no error return at all. Every fallible step of the meta commit sits around this
- * block: the durability pwrite through fd4meta and the meta-sync that follow it, and the reader-side
+ * block: the durability pwrite through the meta handle and the meta-sync that follow it, and the reader-side
  * visibility needs no fallback either - a reader samples the pair through meta_snap()'s double-read
  * with mo_AcquireRelease (src/meta.c), which pairs with exactly these release-stores of txnid_a and
  * txnid_b: an intermediate state (a zeroed half-pair) samples as invalid and is never selected, the

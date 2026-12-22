@@ -229,7 +229,7 @@ if(NOT WIN32 AND NOT APPLE)
     # minimum)
     target_compile_definitions(t_commit-write-error-gh0321 PRIVATE MDBX_TEST_PWRITE_WRAP=1)
     target_link_options(t_commit-write-error-gh0321 PRIVATE "-Wl,--wrap=pwrite" "-Wl,--wrap=pwrite64" "-Wl,--wrap=pwritev"
-                        "-Wl,--wrap=pwritev64")
+                        "-Wl,--wrap=pwritev64" "-Wl,--wrap=pwritev2" "-Wl,--wrap=pwritev64v2")
   endif()
 endif()
 add_ut(mapsize-fail-ro-gh0334 SOURCE "mapsize-fail-ro-gh0334.c++" LABELS "ut;ut.issues")

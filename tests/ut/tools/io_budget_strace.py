@@ -46,19 +46,27 @@ utterly-nosync}):
       reconcile (src/dxb.c) is a no-op syscall-wise, and the initial meta
       image is one pwrite;
   small commits (x50): WRITEMAP durable 2 x msync(MS_SYNC) per commit,
-      WRITEMAP nometasync 1 (one commit takes skip_lastmeta_sync in
+      WRITEMAP nometasync 1 x sync_file_range (the push from offset zero,
+      the NOMETASYNC one-op shape - one commit takes skip_lastmeta_sync in
       dxb_sync_locked()), WRITEMAP safe/utterly 0 (the engine forces
       MDBX_NOMETASYNC in combine_durability_flags(), src/cogs.c);
-      explicit-write durable ~0 (the POSIX dsync_fd write-through routing,
-      the dsync-handle setup of env_open(), src/env.c; two outlier commits
-      pay fdatasync), explicit-write nometasync 1 x fdatasync per commit
-      minus the free first commit; the UTTERLY wipe-steady adds one sync
+      explicit-write durable ~0 (the POSIX write-through routing of the
+      small batches: the dsync descriptor on the dsync platforms, the
+      RWF_DSYNC flag of the data-path write on the pwritev2() ones; two
+      outlier commits pay fdatasync), explicit-write nometasync 1 x
+      sync_file_range per commit minus the free first commit (the same
+      push shape; no fdatasync any more - the deliberate stream change,
+      the owner's concept of 22.12); the UTTERLY wipe-steady adds one sync
       (the gc-wipe-steady branch of gc_alloc_ex(), src/gc-get.c);
   growing commit: one fallocate+ftruncate pair (one growth step covers the
       transaction, the gc_alloc_ex() no_gc branch), explicit-write durable/
-      nometasync 1 x fsync (step 1, the SIZE bit), WRITEMAP durable 2 x
-      msync + the size fsync, WRITEMAP nometasync 1 x msync + the size
-      fsync, the SAFE gc-make-steady checkpoint (src/gc-get.c) 1 sync;
+      nometasync 1 x fsync (step 1, the SIZE bit - the grew NOMETASYNC
+      commit keeps the blocking leg, the hint carries no size writeback),
+      WRITEMAP durable 2 x msync + the size fsync, WRITEMAP nometasync
+      1 x msync + the size fsync, the SAFE gc-make-steady checkpoint
+      (src/gc-get.c) 2 syncs - the conversion tail is the durable shape
+      (the forced NOMETASYNC dropped, the order step + the commit
+      durability);
   forced sync: durable 0 (env_sync bails out), explicit-write nometasync 2
       x fdatasync, WRITEMAP nometasync 1 x msync (meta_sync() via the
       meta_sync tail of env_sync(), src/env.c), SAFE/UTTERLY 2 syncs of
@@ -85,21 +93,27 @@ import sys
 # pwrite/pwritev volume.
 SYNC_CLASSES = ("fdatasync", "fsync", "msync", "sync_file_range")
 EXACT_TOTALS = {
-    # per workload run (x2 repeats in the totals): the WRITEMAP leg pays 0
-    # (its syncs are msyncs); the explicit-write leg pays durable 2 (the
-    # dsync_fd write-through outliers), nometasync 49 + 2 forced, safe
-    # 0 growing + 1 forced, utterly 1 wipe + 2 forced = 58 per run.
-    "fdatasync": 116,
+    # per 4-scenario fd set (x2 repeats in the totals): the WRITEMAP leg
+    # pays 0 (its syncs are msyncs); the explicit-write leg pays durable 2
+    # (the write-through outliers), nometasync 2 forced (the small commits
+    # pay the sync_file_range push - the deliberate stream change), safe
+    # 2 conversion + 1 forced, utterly 1 wipe + 2 forced = 10 per set.
+    "fdatasync": 20,
     # per workload run: the lck init's size-leg fsync (1 per scenario = 8),
     # the WRITEMAP SIZE shapes (durable growing, nometasync growing, safe
     # forced = 3), and the explicit-write growing/forced fsyncs (durable
     # growing, nometasync growing, safe forced = 3): 14 per run.
     "fsync": 28,
-    # WRITEMAP: durable 103, nometasync 52, safe 4, utterly 4 per run (lck
-    # init 1 + the commit rows); fd legs: 1 per scenario (the lck init).
-    "msync": 334,
-    # flushmode-only primitive, master never issues it.
-    "sync_file_range": 0,
+    # WRITEMAP: durable 103, nometasync 3 (the lck init + the growing
+    # commit + the forced sync - the small commits pay the push), safe 5
+    # (the conversion tail's pair at the growth edge), utterly 4 per run
+    # (lck init 1 + the commit rows); fd legs: 1 per scenario (the lck
+    # init) = 119 per run.
+    "msync": 238,
+    # the NOMETASYNC one-op push: 49 small commits + the free first one
+    # excluded, both legs = 98 per run (the deliberate stream change, the
+    # owner's concept of 22.12).
+    "sync_file_range": 196,
     # every scenario: the lck region, the datafile creation and one growth
     # step = 3 fallocate per workload run.
     "fallocate": 48,

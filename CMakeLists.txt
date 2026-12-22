@@ -144,6 +144,7 @@ elseif(
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/dxb.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/dxb-resize.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/env.c"
+  AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/env-io.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/essentials.h"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/gc-get.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/gc-put.c"
@@ -188,6 +189,9 @@ elseif(
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/windows/osal-init.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/details.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/details.h"
+  AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/osal-io.c"
+  AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/windows/osal-io.c"
+  AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/posix/osal-io.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/posix/osal-fs.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/posix/osal-futex.c"
   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/osal/posix/osal-bootid.c"
@@ -911,10 +915,12 @@ mark_as_advanced(MDBX_ENABLE_FAKE_NESTED_READONLY_TRANSACTIONS)
 add_option(MDBX DEBUG_SPILLING "Kind of internal debugging" OFF)
 add_option(MDBX DEBUG_SEARCH_DISPATCHING "Kind of internal debugging" OFF)
 add_option(MDBX DEBUG_SEARCH_BRANCHLESS "Kind of internal debugging" OFF)
+add_option(MDBX DEBUG_IO_DISPATCH "Kind of internal debugging" OFF)
 add_option(MDBX DEBUG_GCU "Kind of internal debugging" OFF)
 mark_as_advanced(MDBX_DEBUG_SPILLING)
 mark_as_advanced(MDBX_DEBUG_SEARCH_DISPATCHING)
 mark_as_advanced(MDBX_DEBUG_SEARCH_BRANCHLESS)
+mark_as_advanced(MDBX_DEBUG_IO_DISPATCH)
 mark_as_advanced(MDBX_DEBUG_GCU)
 
 #> dist-cutoff-begin
@@ -1097,6 +1103,7 @@ elseif(TRUE)
       "${MDBX_SOURCE_DIR}/dxb.c"
       "${MDBX_SOURCE_DIR}/dxb-resize.c"
       "${MDBX_SOURCE_DIR}/env.c"
+      "${MDBX_SOURCE_DIR}/env-io.c"
       "${MDBX_SOURCE_DIR}/essentials.h"
       "${MDBX_SOURCE_DIR}/gc-get.c"
       "${MDBX_SOURCE_DIR}/gc-put.c"
@@ -1118,6 +1125,7 @@ elseif(TRUE)
       "${MDBX_SOURCE_DIR}/node.c"
       "${MDBX_SOURCE_DIR}/node.h"
       "${MDBX_SOURCE_DIR}/options.h"
+      "${MDBX_SOURCE_DIR}/osal/osal-io.c"
       "${MDBX_SOURCE_DIR}/osal/osal.h"
       "${MDBX_SOURCE_DIR}/osal/platform-gate.h"
       "${MDBX_SOURCE_DIR}/osal/details.c"
@@ -1172,6 +1180,7 @@ elseif(TRUE)
         "${MDBX_SOURCE_DIR}/osal/windows/osal-sysinfo.c"
         "${MDBX_SOURCE_DIR}/osal/windows/osal-bootid.c"
         "${MDBX_SOURCE_DIR}/osal/windows/osal-file.c"
+        "${MDBX_SOURCE_DIR}/osal/windows/osal-io.c"
         "${MDBX_SOURCE_DIR}/osal/windows/osal-ioring.c"
         "${MDBX_SOURCE_DIR}/osal/windows/osal-misc.c"
         "${MDBX_SOURCE_DIR}/osal/windows/osal-mmap.c"
@@ -1188,6 +1197,7 @@ elseif(TRUE)
         "${MDBX_SOURCE_DIR}/osal/posix/osal-fs.c"
         "${MDBX_SOURCE_DIR}/osal/posix/osal-futex.c"
         "${MDBX_SOURCE_DIR}/osal/posix/osal-file.c"
+        "${MDBX_SOURCE_DIR}/osal/posix/osal-io.c"
         "${MDBX_SOURCE_DIR}/osal/posix/osal-ioring.c"
         "${MDBX_SOURCE_DIR}/osal/posix/osal-misc.c"
         "${MDBX_SOURCE_DIR}/osal/posix/osal-mmap.c"

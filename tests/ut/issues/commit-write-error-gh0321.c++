@@ -74,6 +74,26 @@ ssize_t __wrap_pwritev64(int fd, const struct iovec *iov, int count, off_t offse
   }
   return __real_pwritev64(fd, iov, count, offset);
 }
+
+ssize_t __real_pwritev2(int fd, const struct iovec *iov, int count, off_t offset, int flags);
+ssize_t __wrap_pwritev2(int fd, const struct iovec *iov, int count, off_t offset, int flags) {
+  if (mdbx_test_io_fail) {
+    errno = EIO;
+    return -1;
+  }
+  return __real_pwritev2(fd, iov, count, offset, flags);
+}
+
+/* the _FILE_OFFSET_BITS=64 builds reference pwritev64v2 (the glibc's
+ * redirect), so the wrap carries the 64-bit twin beside the plain name */
+ssize_t __real_pwritev64v2(int fd, const struct iovec *iov, int count, off_t offset, int flags);
+ssize_t __wrap_pwritev64v2(int fd, const struct iovec *iov, int count, off_t offset, int flags) {
+  if (mdbx_test_io_fail) {
+    errno = EIO;
+    return -1;
+  }
+  return __real_pwritev64v2(fd, iov, count, offset, flags);
+}
 } /* extern "C" */
 
 TEST(commit_write_error_gh0321, commit_reports_write_error_without_heap_corruption) {

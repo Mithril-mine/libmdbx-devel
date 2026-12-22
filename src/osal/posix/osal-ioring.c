@@ -126,23 +126,26 @@ void osal_ioring_walk(osal_ioring_t *ior, iov_ctx_t *ctx,
   }
 }
 
-osal_ioring_write_result_t osal_ioring_write(osal_ioring_t *ior, mdbx_filehandle_t fd) {
+osal_ioring_write_result_t osal_ioring_write(MDBX_env *env, osal_ioring_t *ior, mdbx_filehandle_t fd,
+                                             bool writethrough) {
   osal_ioring_write_result_t r = {MDBX_SUCCESS, 0};
 
   STATIC_ASSERT_MSG(sizeof(off_t) >= sizeof(size_t), "libmdbx requires 64-bit file I/O on 64-bit systems");
   for (ior_item_t *item = ior->pool; item <= ior->last;) {
 #if MDBX_HAVE_PWRITEV
     ASSERT(item->sgvcnt > 0);
-    if (item->sgvcnt == 1)
-      r.err = osal_pwrite(fd, item->sgv[0].iov_base, item->sgv[0].iov_len, item->offset);
-    else
-      r.err = osal_pwritev(fd, item->sgv, item->sgvcnt, item->offset);
+    /* the data-path write of the dispatch (the table's dxb_write entry):
+     * pwritev2() with the batch's RWF_DSYNC where available, the plain
+     * write otherwise - the dsync-descriptor platforms pass the shape by
+     * the descriptor choice, so the flag is consumed by nothing there */
+    r.err = env->osal_io.dxb_write(env, fd, item->sgv, item->sgvcnt, item->offset, writethrough);
 
     // TODO: io_uring_prep_write(sqe, fd, ...);
 
     item = ior_next(item, item->sgvcnt);
 #else
-    r.err = osal_pwrite(fd, item->single.iov_base, item->single.iov_len, item->offset);
+    struct iovec one = {item->single.iov_base, item->single.iov_len};
+    r.err = env->osal_io.dxb_write(env, fd, &one, 1, item->offset, writethrough);
     item = ior_next(item, 1);
 #endif
     r.wops += 1;
