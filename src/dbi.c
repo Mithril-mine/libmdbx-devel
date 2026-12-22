@@ -489,9 +489,15 @@ int dbi_update(MDBX_txn *txn, bool commit) {
           /* the publication of the slot close (all the plain stores above) is
            * carried by the release-store of the sequence itself; the buffer is
            * unreachable as a chain node (next/timestamp) until it is linked
-           * into the defer list, which is read only under dbi_lock; its
-           * dereference through a stale fastpath snapshot is carried by the
-           * >= 1 second dbi_defer_release() delay */
+           * into the defer list, which is read only under dbi_lock. Once
+           * linked, its first bytes are overwritten by the defer-item header
+           * (next/timestamp), and the >= 1 second delay of dbi_defer_release()
+           * merely bounds the hazard window of a dereference through a stale
+           * fastpath snapshot: a time window is not a happens-before, the
+           * delay guarantees neither the content nor the lifetime, and a
+           * thread preempted longer than it dereferences freed memory - the
+           * known misuse-API hazard class, cf. the hazard-loop note in
+           * mdbx_dbi_close() (src/api-dbi.c) */
           atomic_store32(&env->dbi_seqs[dbi], seq, mo_AcquireRelease);
           item->next = defer_chain;
           defer_chain = item;
@@ -1152,6 +1158,13 @@ int dbi_open(MDBX_txn *txn, const MDBX_val *const name, unsigned user_flags, MDB
     struct dbi_snap_result snap = dbi_snap(env, slot);
     const MDBX_val snap_name = env->kvs[slot].name;
     const uint32_t main_seq = atomic_load32(&env->dbi_seqs[MAIN_DBI], mo_AcquireRelease);
+    /* A custom comparator reaches MAIN_DBI only through the pseudo-name leg
+     * of dbi_open() above (nullptr == MDBX_CHK_MAIN): via dbi_bind(MAIN_DBI)
+     * and its recreate leg dbi_bind_recreate() -> dbi_rebind(), which
+     * switches the registry while MAIN_DBI is empty. From then on this
+     * lockfree scan invokes it here on every named-table open, without
+     * dbi_lock and concurrently with other threads - see the purity
+     * contract of MDBX_cmp_func in mdbx.h. */
     const MDBX_cmp_func snap_cmp = env->kvs[MAIN_DBI].clc.k.cmp;
     if (unlikely(!(snap.flags & DB_VALID) || !snap_name.iov_base || !snap_name.iov_len || !snap_cmp))
       /* похоже на столкновение с параллельно работающим обновлением */
@@ -1172,15 +1185,38 @@ int dbi_open(MDBX_txn *txn, const MDBX_val *const name, unsigned user_flags, MDB
      * fence anchors the consequential validation reads below to the
      * snap_cmp() call: the user comparator is an opaque code that may store
      * and even re-enter the API mutating the registry (under dbi_lock), so
-     * these reads must not be performed before the call has completed. The
-     * seq_cst strength is not required: the comparator's own stores have no
-     * cross-thread counterpart, for no observer makes a decision pairing
-     * them with this validation's reads - the registry writers read only the
-     * registry under dbi_lock, so the full fence would just drain the store
-     * buffer (the explicit-fence-last-resort lemma of
-     * docs/engineering/libmdbx-invariants.md). The lifetime of snap_name,
-     * which the comparator dereferences before this validation, rests on the
-     * >= 1 second defer delay of dbi_defer_release(), not on any fence. */
+     * these reads must not be performed before the call has completed.
+     * Neither of the weaker anchors carries this edge: the acquire loads of
+     * the sequences order the validation reads only against the
+     * release-stores publishing the sequences themselves, not against the
+     * comparator's completion - its stores are plain user code without a
+     * release counterpart to synchronize with; the indirect-call boundary
+     * binds the compiler but is not a memory barrier, so on weakly-ordered
+     * CPUs the validation loads may be satisfied from the pre-call registry
+     * state, and a reentrant mutation performed by the comparator (under
+     * dbi_lock) would become visible only after this validation has
+     * accepted the slot - exactly the stale writeback the re-validation
+     * exists to catch. The seq_cst strength is not required: the
+     * comparator's own stores have no cross-thread counterpart, for no
+     * observer makes a decision pairing them with this validation's reads -
+     * the registry writers read only the registry under dbi_lock, so the
+     * full fence would just drain the store buffer; see the lemma
+     * `@anchor:explicit-fence-last-resort`
+     * (docs/engineering/libmdbx-invariants.md). The cost advantage holds
+     * only for the legs where osal_fence_consumer() resolves to an acquire
+     * fence: on the generic fallback leg it calls osal_fence_full() and
+     * costs a full barrier. The >= 1 second defer delay of
+     * dbi_defer_release() bounds
+     * the hazard of dereferencing snap_name, which the comparator
+     * dereferences before this validation, but a time window is not a
+     * happens-before: the delay stabilizes neither the content (linking
+     * overwrites the buffer's first bytes with the defer-item header,
+     * item->next/item->timestamp) nor the lifetime (the delayed osal_free()
+     * reclaims the buffer) - a thread preempted longer than the delay
+     * dereferences freed memory, the known misuse-API hazard class of a
+     * concurrent mdbx_dbi_close(), cf. the hazard-loop note in
+     * src/api-dbi.c. */
+    /* @anchor: dbi-open-fastpath-consumer-fence */
     osal_fence_consumer();
     if (user_flags != MDBX_ACCEDE &&
         (((user_flags ^ snap.flags) & DB_PERSISTENT_FLAGS) || (keycmp && keycmp != env->kvs[slot].clc.k.cmp) ||
@@ -1368,9 +1404,14 @@ static defer_free_item_t *dbi_close_locked(MDBX_env *env, size_t dbi) {
     /* the publication of the slot close (all the plain stores above) is
      * carried by the release-store of the sequence itself; the buffer is
      * unreachable as a chain node (next/timestamp) until it is linked into
-     * the defer list, which is read only under dbi_lock; its dereference
-     * through a stale fastpath snapshot is carried by the >= 1 second
-     * dbi_defer_release() delay */
+     * the defer list, which is read only under dbi_lock. Once linked, its
+     * first bytes are overwritten by the defer-item header (next/timestamp),
+     * and the >= 1 second delay of dbi_defer_release() merely bounds the
+     * hazard window of a dereference through a stale fastpath snapshot: a
+     * time window is not a happens-before, the delay guarantees neither the
+     * content nor the lifetime, and a thread preempted longer than it
+     * dereferences freed memory - the known misuse-API hazard class, cf. the
+     * hazard-loop note in mdbx_dbi_close() (src/api-dbi.c) */
     atomic_store32(&env->dbi_seqs[dbi], seq, mo_AcquireRelease);
     defer_item->next = nullptr;
 
