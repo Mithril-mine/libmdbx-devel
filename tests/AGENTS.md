@@ -741,6 +741,10 @@ skipped the unit is not evidence. Registered does not mean executed.
   goes through the compiler-flag pairs and their i686 toolchain through the
   registry `install` step (the x86_64-w64-mingw32 toolchain of the earlier
   registry had failed them at link stage, run 49458454605, issue #923).
+  The linux-m32 cell rides linux-nightly the same way (issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/1109): the `-m32`
+  word width through the compiler-flag pair, the multilib toolchain
+  through the registry `install` step.
 - **A skip must explain itself**: `GTEST_SKIP()` with the reason and the
   condition; a silent `return` on an unmet precondition is forbidden.
 - **A unit specific to one locking flavor skips through
@@ -760,7 +764,7 @@ skipped the unit is not evidence. Registered does not mean executed.
 - **Green is not evidence by itself**: a new test must be shown to fail on
   the unfixed code (red before green), and the PR body says which leg
   proves it — a 64-bit host proves the 64-bit leg only, the 32-bit leg is
-  proven by the win32/armeabi cells.
+  proven by the win32/armeabi cells and the linux-m32 cell.
 - **The GCC (mingw) 32-bit Windows legs**: the mingw-32 cells are enabled
   by the compiler-flag pairs (`-DCMAKE_C_FLAGS=-m32`/
   `-DCMAKE_CXX_FLAGS=-m32`; a bare `-m32` cmake element fails the
@@ -861,7 +865,8 @@ skipped the unit is not evidence. Registered does not mean executed.
   32-bit (or only on a 64-bit) host is gated by a runtime
   `sizeof(size_t)`/`MDBX_WORDBITS` check mapped to `GTEST_SKIP` or to the
   other branch, so one source covers both legs and the win32/armeabi-v7a
-  cells exercise the narrow one.
+  cells exercise the narrow one (the linux-m32 cell likewise, on the
+  Linux carrier).
 - **A host-width regression proves both legs**: the value is preserved
   where it fits and the case is refused cleanly where it does not. Assert
   the *exact* expected code (`EXPECT_EQ(MDBX_INCOMPATIBLE, rc)`), never
