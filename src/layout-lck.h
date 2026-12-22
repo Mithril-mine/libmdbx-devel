@@ -263,6 +263,41 @@ typedef struct shared_lck {
    * to avoid latency spikes during mdbx_env_sync_ex() in an asynchronous out-of-transaction execution case. */
   atomic_pgno_t presync_threshold;
 
+  /* The wipe-guard of the lock region, the permanent sentinel against a second
+   * initialization of the region under a live reader-table scan - the lemma
+   * `@anchor:lck-region-wipe-guard` of docs/engineering/libmdbx-invariants.md,
+   * the incident of issue https://github.com/Mithril-mine/libmdbx-devel/issues/1117.
+   * A fresh random non-zero value is minted at every exclusive seize, right after
+   * the memset wipe (src/lck.c, `@anchor:lck-region-wipe-guard-mint`), and every
+   * environment holds its own copy (MDBX_env::lck_wipe_guard): minted at its own
+   * seize, adopted from the region at a cooperative attach
+   * (`@anchor:lck-region-wipe-guard-adopt`). A reader-table scan holds no lock,
+   * so a second initialization while it is in flight was architecturally
+   * possible and undetectable - the mid-wipe slot shapes pass every existing
+   * check (the liveness probes see a live pid, the double-read validation sees
+   * a stable state) - now a guard mismatch at a scan proves the second
+   * initialization and panics with both values (src/api-extra.c,
+   * `@anchor:lck-region-wipe-guard-verify`).
+   *
+   * The field lives in the bytes that were the struct's padding before the first
+   * cacheline boundary. The format-neutrality of that placement rests on three
+   * legs: the ordinary placement arithmetic - the field is declared inside the
+   * first section, whose tail the ALIGNAS'd `pgops` rounds up to the cacheline
+   * boundary, so while the section fits, no following offset moves; the
+   * STATIC_ASSERT below pins `offsetof(lck_t, pgops) == MDBX_CACHELINE_SIZE`,
+   * so any growth of the first section - the guard's own widening or a new
+   * member - fails the build instead of silently shifting the boundary and
+   * every offset behind it; and a change of a later member shifts the offsets
+   * that the MDBX_LOCK_FORMAT signature is composed from, caught at attach by
+   * the `os_and_format` check (MDBX_VERSION_MISMATCH). Therefore the lock-file
+   * format does not change and no upgrade path is needed. A region
+   * created by a build without the guard carries zero here until its next
+   * exclusive seize, and an environment attached to it holds the same zero
+   * copy, so a mismatch stays impossible until a guarded build initializes the
+   * region; zero therefore means "no guard yet" and the minted value is never
+   * allowed to be zero. */
+  mdbx_atomic_uint64_t wipe_guard;
+
   MDBX_ALIGNAS(MDBX_CACHELINE_SIZE) /* cacheline ----------------------------*/
 
   /* Statistics of costly ops of all (running, completed and aborted)
@@ -343,5 +378,13 @@ typedef struct shared_lck {
 } lck_t;
 
 #define MDBX_LOCK_MAGIC ((MDBX_MAGIC << 8) + MDBX_LOCK_VERSION)
+
+/* Pins the position of the first cacheline boundary, the one the wipe-guard's
+ * placement relies on: while the first section fits under it, no member after
+ * `pgops` moves, and neither do the offsets that MDBX_LOCK_FORMAT is composed
+ * from nor sizeof(lck_t). Any growth of the first section - the wipe-guard's
+ * own widening or a new member - shifts `pgops` and fails this assert: a build
+ * break here, not a silent format change (the `wipe_guard` comment above). */
+STATIC_ASSERT(offsetof(lck_t, pgops) == MDBX_CACHELINE_SIZE);
 
 #define MDBX_READERS_LIMIT 32767

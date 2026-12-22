@@ -3,6 +3,21 @@
 
 #include "internals.h"
 
+/* Mints a fresh non-zero 64-bit value for the lock region's wipe-guard
+ * (lck_t::wipe_guard, src/layout-lck.h; the lemma
+ * `@anchor:lck-region-wipe-guard` of docs/engineering/libmdbx-invariants.md):
+ * the OS entropy of osal_guid() - a fresh UUID where the OS provides one,
+ * its salted-hash fallback otherwise - folded to one word. Zero is remapped,
+ * for it is the "no guard yet" shape of a region created by a pre-guard
+ * build. Runs at the exclusive seize alone, inside the cold open path. */
+__cold static uint64_t lck_wipe_guard_mint(MDBX_env *env) {
+  const bin128_t guid = osal_guid(env);
+  uint64_t guard = guid.l ^ guid.h;
+  if (unlikely(guard == 0))
+    guard = 1;
+  return guard;
+}
+
 __cold static int lck_setup_locked(MDBX_env *env, int lck_seize_rc) {
   /* The seize is done by the caller (lck_setup) before this rthc-locked section:
    * the seize may wait for the lck, which must not happen with rthc_lock() held. */
@@ -88,7 +103,18 @@ __cold static int lck_setup_locked(MDBX_env *env, int lck_seize_rc) {
     /* @anchor: lck-setup-locked-memset-wipe */
     memset(lck, 0, (size_t)size);
     jitter4testing(false);
+    /* The wipe births a new incarnation of the region: a fresh guard is minted
+     * immediately and published to the region beside the magic, while this
+     * environment's copy takes the same value - so this environment never
+     * holds a copy other than its region's current one. Any scan whose copy
+     * differs from the region's value belongs to an environment of another
+     * incarnation, i.e. it observes the second initialization - the state the
+     * guard exists to catch (issue
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/1117). */
+    /* @anchor: lck-region-wipe-guard-mint */
+    env->lck_wipe_guard = lck_wipe_guard_mint(env);
     lck->magic_and_version = MDBX_LOCK_MAGIC;
+    atomic_store64(&lck->wipe_guard, env->lck_wipe_guard, mo_Relaxed);
   } else {
     if (lck->magic_and_version != MDBX_LOCK_MAGIC) {
       const bool invalid = (lck->magic_and_version >> 8) != MDBX_MAGIC;
@@ -103,6 +129,11 @@ __cold static int lck_setup_locked(MDBX_env *env, int lck_seize_rc) {
             lck->os_and_format, MDBX_LOCK_FORMAT);
       return MDBX_VERSION_MISMATCH;
     }
+    /* A cooperative attach adopts the region's guard as is, zero including
+     * (a region created by a pre-guard build), see the `wipe_guard` comment
+     * in src/layout-lck.h and the lemma `@anchor:lck-region-wipe-guard`. */
+    /* @anchor: lck-region-wipe-guard-adopt */
+    env->lck_wipe_guard = atomic_load64(&lck->wipe_guard, mo_Relaxed);
   }
 
   err = lck_init(env, inprocess_neighbor, lck_seize_rc);

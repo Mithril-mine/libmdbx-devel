@@ -6,6 +6,26 @@
 /*------------------------------------------------------------------------------
  * Readers API */
 
+/* Verifies the lock region's wipe-guard against this environment's copy
+ * (lck_t::wipe_guard and MDBX_env::lck_wipe_guard, the lemma
+ * `@anchor:lck-region-wipe-guard` of docs/engineering/libmdbx-invariants.md).
+ * A reader-table scan holds no lock, so a second initialization of the region
+ * while it is in flight - the manufactured state of the CI parallel-copies
+ * storm, issue https://github.com/Mithril-mine/libmdbx-devel/issues/1117 - was
+ * undetectable before the guard: the mid-wipe slot shapes pass every existing
+ * check (the liveness probes see a live pid, the double-read validation sees a
+ * stable state). A mismatch here proves that second initialization under a
+ * live scan and panics with both values. */
+static __cold void wipe_guard_verify(const MDBX_env *env, const lck_t *lck) {
+  const uint64_t region = atomic_load64(&lck->wipe_guard, mo_Relaxed);
+  if (unlikely(region != env->lck_wipe_guard))
+    panic_fmt(env,
+              "lck-region wipe-guard mismatch: region 0x%016" PRIx64 ", env-copy 0x%016" PRIx64
+              " - the lock region was initialized again under a live reader-table scan"
+              " (docs/engineering/libmdbx-invariants.md, lemma `lck-region-wipe-guard`; issue #1117)",
+              region, env->lck_wipe_guard);
+}
+
 __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, void *ctx) {
   int rc = check_env(env, true);
   if (unlikely(rc != MDBX_SUCCESS))
@@ -18,6 +38,8 @@ __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, voi
   int serial = 0;
   lck_t *const lck = env->lck_mmap.lck;
   if (likely(lck)) {
+    /* @anchor: lck-region-wipe-guard-verify */
+    wipe_guard_verify(env, lck);
     const size_t snap_nreaders = rdt_count(env, lck);
     for (size_t i = 0; i < snap_nreaders; i++) {
       const reader_slot_t *slot = lck->rdt + i;
@@ -44,6 +66,26 @@ __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, voi
                    txnid != safe64_read(&slot->txnid)))
         goto retry_reader;
 
+      /* The guard is re-checked on every listed row: a second initialization
+       * under this scan changes the region's value while the row's bytes may
+       * pass the stability validation above. */
+      wipe_guard_verify(env, lck);
+      /* A raw zero txnid of a slot with a published pid is the mid-wipe shape
+       * of the region's memset (the wipe zeroes txnid's bytes at offset 0
+       * before pid's at offset 16): the engine itself never writes a raw zero
+       * into txnid - the safe64 family stores the UINT64_MAX marker or a real
+       * txnid, and MIN_TXNID > 0 - which is the same premise the eASSERT below
+       * stands on. Permanent and active in release builds, where the eASSERT
+       * compiles out; both mid-wipe shapes (with either the old tid or the
+       * zeroed one) carry txnid == 0, so the check does not depend on the tid
+       * byte's fate and holds for the MDBX_NOSTICKYTHREADS mode too, whose
+       * slots legitimately carry tid == 0 with a published pid. */
+      if (unlikely(txnid == 0))
+        panic_fmt(env,
+                  "reader-slot [%zu] of pid %zu has raw zero txnid - the lock region wipe under a live"
+                  " reader-table scan (docs/engineering/libmdbx-invariants.md, lemma"
+                  " `lck-region-wipe-guard`; issue #1117)",
+                  i, (size_t)pid);
       eASSERT0(env, txnid > 0);
       if (txnid >= SAFE64_INVALID_THRESHOLD)
         txnid = 0;
@@ -80,6 +122,12 @@ __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, voi
       if (unlikely(rc != MDBX_SUCCESS))
         break;
     }
+    /* The exit re-check completes the per-call coverage: a wipe wholly nested
+     * between the pre-loop check and this one is detected even when it left no
+     * shape for the loop's rows (it ended before the scan saw its window), and
+     * the paths that ran no rows - an empty table, a callback-stopped loop -
+     * are covered too. */
+    wipe_guard_verify(env, lck);
   }
 
   return LOG_IFERR(rc);
