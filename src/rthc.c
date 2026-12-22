@@ -22,18 +22,28 @@ static rthc_entry_t *rthc_table = rthc_table_static;
  * or nullptr. Must be called with rthc_lock() held. */
 __cold MDBX_env *rthc_sibling_find(const MDBX_env *const env) {
   eASSERT0(env, osal_fileid_is_set(&env->lck_fileid));
-  /* The consumer fence of the publication this search reads: the neighbors'
-   * fileid is published before their lck descriptor (lck_setup()), and the
-   * guarded load of the fileid below pairs with the producers' fences the
-   * same way rthc_neighbor_check()'s one does - without it a weakly-ordered
-   * leg may service the fileid load before the guard and miss a neighbor
-   * whose descriptor is already published. */
-  osal_fence_consumer();
   for (size_t i = 0; i < rthc_count; ++i) {
     MDBX_env *const scan = rthc_table[i].env;
     if (scan == env || scan->lck_mmap.fd == INVALID_HANDLE_VALUE)
       continue;
-    /* the fileid is published before the descriptor, see lck_setup() */
+    /* The consumer fence of the lck-file publication this search reads: it
+     * stands after the descriptor guard load above, ordering the guard
+     * against the fileid reads below - the fileid is published before the
+     * descriptor (the producer side is lck_setup()'s fence between the
+     * fileid write and the plain descriptor store), and without the fence a
+     * weakly-ordered leg may service the fileid loads before the guard and
+     * read a stale/torn fileid of an already published descriptor. On POSIX
+     * such a read is observable only where the pending identity is unset (a
+     * just-created lck-file) or differs from the opened file's one (the
+     * replaced-lck WARNING of lck_setup()); on Windows there is no early
+     * pathname stat and the window is every concurrent open: the
+     * pre-publication fileid is unset for a fresh env, while a reused one
+     * (env_close() does not clear lck_fileid, a re-open is allowed) carries
+     * its previous identity - reuse only strengthens the fence. The lemma
+     * `@anchor:lck-fileid-publication-ordering`
+     * (docs/engineering/libmdbx-invariants.md) states the rule */
+    /* @anchor: rthc-sibling-find-lck-publication-fence */
+    osal_fence_consumer();
     eASSERT0(env, osal_fileid_is_set(&scan->lck_fileid));
     if (osal_fileid_eq(&scan->lck_fileid, &env->lck_fileid))
       return scan;
@@ -335,10 +345,14 @@ __cold void rthc_thread_dtor(void *rthc) {
 __cold int rthc_neighbor_check(MDBX_env *const env, MDBX_env **const out_neighbor) {
   *out_neighbor = nullptr;
   eASSERT0(env, osal_fileid_is_set(&env->dxb_fileid));
-  /* The neighbors' fileids are formed before their rthc-registration, so their
-   * visibility is ordered by the rthc_lock() of this check. The acquire fence pairs with the
-   * producers' fences at the neighbors' fileid/descriptor publication. */
-  osal_fence_consumer();
+  /* The neighbors' dxb-fileids are formed before their rthc-registration, so
+   * their visibility is ordered by the rthc_lock() of this check; the lck-fileid
+   * is written after the registration, outside the mutex, and its visibility is
+   * carried by the producer-fence/consumer-fence pair of its publication - the
+   * consumer fence stands after the descriptor guard load in the loop below,
+   * see the comment there and the lemma
+   * `@anchor:lck-fileid-publication-ordering`
+   * (docs/engineering/libmdbx-invariants.md). */
   for (size_t i = 0; i < rthc_count; ++i) {
     MDBX_env *const scan = rthc_table[i].env;
     if (scan == env)
@@ -348,7 +362,24 @@ __cold int rthc_neighbor_check(MDBX_env *const env, MDBX_env **const out_neighbo
     if (!osal_fileid_eq(&scan->dxb_fileid, &env->dxb_fileid))
       continue;
     const bool scan_has_lck = scan->lck_mmap.fd != INVALID_HANDLE_VALUE;
-    /* the fileid is published before the descriptor, see lck_setup() */
+    /* The consumer fence of the lck-file publication: it stands after the
+     * descriptor guard load above, ordering the guard against the lck-fileid
+     * reads below - the fileid is published before the descriptor (the
+     * producer side is lck_setup()'s fence between the fileid write and the
+     * plain descriptor store), and without the fence a weakly-ordered leg may
+     * service the fileid loads before the guard and read a stale/torn fileid
+     * of an already published descriptor. On POSIX such a read is observable
+     * only where the pending identity is unset (a just-created lck-file) or
+     * differs from the opened file's one (the replaced-lck WARNING of
+     * lck_setup()); on Windows there is no early pathname stat and the
+     * window is every concurrent open: the pre-publication fileid is unset
+     * for a fresh env, while a reused one (env_close() does not clear
+     * lck_fileid, a re-open is allowed) carries its previous identity -
+     * reuse only strengthens the fence. The lemma
+     * `@anchor:lck-fileid-publication-ordering`
+     * (docs/engineering/libmdbx-invariants.md) states the rule */
+    /* @anchor: rthc-neighbor-check-lck-publication-fence */
+    osal_fence_consumer();
     eASSERT0(env, !scan_has_lck || osal_fileid_is_set(&scan->lck_fileid));
     if (scan_has_lck && osal_fileid_is_set(&env->lck_fileid)) {
       /* both use lck-files: siblings iff the same lck-file, otherwise (one dxb-file with
