@@ -5413,7 +5413,19 @@ LIBMDBX_API int mdbx_canary_get(const MDBX_txn *txn, MDBX_canary *canary);
  *   - However, the custom comparators feature will never be removed.
  *     You have been warned but still can use custom comparators knowing
  *     about the issues noted above. In this case you should ignore `deprecated`
- *     warnings or define `MDBX_DEPRECATED` macro to empty to avoid ones. */
+ *     warnings or define `MDBX_DEPRECATED` macro to empty to avoid ones.
+ *
+ * \note A comparator must be a pure comparison function: it must order the
+ * two values by their content alone, without writing through the pointers
+ * or altering the data referenced by `a` and `b` (the values may be shared
+ * with other threads), and without re-entering the MDBX API. The engine may
+ * call a comparator concurrently from multiple threads, in particular the
+ * key comparator of the MAIN table also compares table names on every
+ * lookup of a named table, including the lockfree paths of
+ * \ref mdbx_dbi_open_ex() and \ref mdbx_dbi_open_ex2(). The engine treats a
+ * comparator conservatively as opaque code (see \ref avoid_custom_comparators),
+ * but no correctness guarantee is provided for usage that violates these
+ * requirements, and it may crash the application. */
 typedef int (*MDBX_cmp_func)(const MDBX_val *a, const MDBX_val *b) MDBX_CXX17_NOEXCEPT;
 
 /** \brief Open or Create a named table in the environment.

@@ -387,6 +387,13 @@ producer-край маркер→данные оградой не выражае
 volatile→atomics —
 [#1050](https://github.com/Mithril-mine/libmdbx-devel/issues/1050).
 
+Второй санкционированный экземпляр — consumer-fence fastpath-ноги
+`dbi_open()` (src/dbi.c, `@anchor:dbi-open-fastpath-consumer-fence`):
+без ограды acquire-загрузки последовательностей и граница косвенного вызова
+не привязывают consequential-чтения перевалидации слота к завершению
+непрозрачного компаратора `snap_cmp()` с его реэнтрентными мутациями
+реестра — обоснование при ограде.
+
 Граница правила: направление «свежие данные + устаревший txnid»
 одной consumer-стороной не закрывается; до producer-края оно оставалось
 возможным при якоре во всех местах: писатель публикует слот как
@@ -529,7 +536,11 @@ acquire-чтениями, снимающая обе ограды, требует
 Классы: (а) C11 acquire-load fence — `osal_memory_fence(mo_AcquireRelease,
 false)` опускается в `atomic_thread_fence(memory_order_acquire)`
 (src/atomics-ops.h), то есть `dmb ishld` на AArch64 и `fence r,rw` на
-RISC-V; (б) producer-нога `osal_memory_fence(mo_AcquireRelease, true)` →
+RISC-V; оговорка: на generic-fallback-ноге (платформы без C11-атомик,
+GNU/Clang builtins и не MSC x86) `osal_fence_consumer()` и
+`osal_fence_producer()` вырождаются в `osal_fence_full()` — полный барьер,
+и «дешевле seq_cst» на таких ногах не выполняется; (б) producer-нога
+`osal_memory_fence(mo_AcquireRelease, true)` →
 `atomic_thread_fence(memory_order_release)` → на AArch64 `dmb ish` — это
 уже класс полного барьера, не только fallback; (в) прямые вызовы
 `osal_fence_full()` встречались и на C11-сборках (src/dbi.c — seq_cst →
