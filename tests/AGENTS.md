@@ -31,6 +31,12 @@
   the unit's engine-record file (§4, "Per-operation logging goes to a file").
 - `tests/support/env-guard.h++` — the `env_files_guard` RAII helper (see the
   "Test hygiene & cleanup" section below).
+- `tests/support/isolated-db-guard.h++` — the `isolated_db_guard` RAII helper of a test
+  that owns its database exclusively: a per-process instance path ("<base>.<pid>") claimed
+  by a marker environment held for the guard's lifetime, the orphan sweep of the same
+  base's unclaimed instances on construction, and the own-instance removal on every exit
+  path — the concurrent copies (parallel ctest workers, multi-copy runs) neither collide
+  nor interfere.
 - `tests/support/tst-getenv.h++` — the shared CRT-deprecation-silencing
   `mdbx_tst_getenv()` lookup: the single copy of the pragma ladder;
   `tests/ut/test-env.h++` includes the leaf instead of carrying its own.
