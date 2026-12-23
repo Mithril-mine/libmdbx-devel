@@ -141,6 +141,7 @@ Cube image `dh-mirror.gitverse.ru/jakoch/cpp-devbox:forky-latest`, max 30m, scri
 over the Infra v3 cell registry (`tests/ci/config.json`, fast scope).
 `ci-dispatch.yml` — change-addressed push gate + nightly full profile.
 `ci-probes.yml` — probe-bus (MDBX_PROBES) runs.
+`ci-linux-control.yml` — the nightly control cell (schedule cron `42 0 * * *` + `workflow_dispatch`): one strictly-sequential run of `make check`, `test-ubsan`, `test-asan` and the C++11 `test-assertion`, its own concurrency group.
 `ci-macos-stochastic.yml` — the nightly `make test-stochastic` leg on `macos-latest` (schedule cron `47 0 * * *` + `workflow_dispatch`): brew bash >= 4.3 installed so the script's darwin leg runs for real, its own concurrency group.
 
 ---
