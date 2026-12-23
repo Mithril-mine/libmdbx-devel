@@ -46,6 +46,9 @@
   environment (the bare-unlink cleanup was the substrate of the parallel-copies storm,
   issue https://github.com/Mithril-mine/libmdbx-devel/issues/1117) — so the concurrent
   copies (parallel ctest workers, multi-copy runs) neither collide nor interfere.
+  A copy killed by its timeout leaves the claim-marked family behind; the
+  hygiene-scan settles such families by the same claim verdicts (§4,
+  "Enforcement") instead of stumbling over bare fixed-path files.
 - `tests/support/tst-getenv.h++` — the shared CRT-deprecation-silencing
   `mdbx_tst_getenv()` lookup: the single copy of the pragma ladder;
   `tests/ut/test-env.h++` includes the leaf instead of carrying its own.
@@ -235,6 +238,17 @@ leave nothing behind on success either. This is enforced, not encouraged.
   `hygiene-scan` ctest test (`ctest -L hygiene`) — invoke it **after**
   the whole corpus, never in parallel with the tests. If it goes red, the
   culprit test is missing its guard or its cleanup arguments.
+  The `*.claim` markers of the `isolated_db_guard` factory speak for the
+  instance families a killed copy leaves behind (a timeout kill bypasses
+  every in-process cleanup): the scan settles a family by its claim's
+  verdict (`@anchor:hygiene-scan-claim-marker-pivot` in
+  `tests/ut/tools/cleanup-tool.c++`) — a dead owner's family is swept (the
+  factory's own `MDBX_ENV_ENSURE_UNUSED` deletion, the instance first, the
+  marker last), a live claim — a process still holding database files after
+  the corpus — and an unprovable verdict are flagged like any leftover, and
+  a `*.claim` name that does not carry the factory's instance token is not
+  the factory's and stays invisible. The scan passes only what it has
+  proven clean or reclaimed.
 - **The license-header lint** (the rule itself lives in CONTRIBUTING.md,
   "License & Copyright" — the suite is proprietary in full,
   `tests/LICENCE`): `tests/ci/check-license-headers.py` (the
