@@ -97,36 +97,75 @@ int tbl_setup(const MDBX_env *env, volatile kvx_t *const kvx, const tree_t *cons
  *    own values and never re-write the fill's interleaved ones;
  *  - a closed slot (no DB_VALID, not poisoned): nothing to repair, the
  *    next claim memsets the kvx.
- * The re-derivation repeats while the sequence keeps moving across the
- * stores: only the lockfree fastpath's dbi_rebind() runs without
- * env->dbi_lock, all other sequence writers (dbi_update(), dbi_close_locked(),
- * dbi_rebind_rollback(), the locked recreate legs) hold it, so a stable pass
- * leaves the slot with the values of its last read config. Residual (the
- * two bumps of dbi_rebind() carry distinct values - two dbi_seq_next() calls,
- * the poison-window bump-store and the publication release-store after its
- * config stores - so a repair's sequence pre-read can interleave between
- * them, and plain reads carry no acquire edge of their own): a rebind whose
- * bump landed before this repair's sequence pre-read and whose publication
- * lands after the repair's stores may still interleave, the same
+ * The loop's shape is the owner's prescription (the review of this fix): the
+ * caller's post-bracket observation arrives in the `seq` argument, dbi_lock
+ * is acquired and released on EVERY iteration, the sequence is re-checked
+ * after the acquisition under the mutex, osal_yield() paces the wait only
+ * outside it. Each registry state maps to exactly one action:
+ *  - the acquisition-time drift (the sequence moved while we waited for the
+ *    mutex): a writer published a newer incarnation - the baseline is
+ *    rebased and the pass re-derives THAT one. A bare exit here would strand
+ *    the fill's interleaved stores above the new publication - the very mix
+ *    this repair closes: the writer's publication orders only its own
+ *    stores, the fill's plain stores are unconstrained against them, and no
+ *    regular path re-derives later (the fills skip on lmax != 0);
+ *  - dbs_flags == DB_POISON: a lockfree rebind is mid-window, its
+ *    poison-bump carries exactly our `seq` (the release-store of the bump
+ *    makes the poison store visible to this acquire read). Its publication
+ *    completes without dbi_lock, so the mutex is released first and the
+ *    yield paces the re-read outside it;
+ *  - no DB_VALID and not poisoned: the slot was closed while the fill raced
+ *    it - nothing to repair, the next claim memsets the kvx and no reader
+ *    can observe the fill's values through a dead slot (the close bumped the
+ *    sequence, foreign handles take the stale answer);
+ *  - a live incarnation: re-derive and publish, then re-check the sequence
+ *    before the unlock - the lockfree fastpath's dbi_rebind() does not take
+ *    dbi_lock, so only that re-check detects its interleaving of the stores.
+ *
+ * Termination: every iteration either returns or is caused by a sequence
+ * event - a completed publication (the drift and the post-check rebase: the
+ * sequence strictly advances, each rebase consumes one finished writer) or a
+ * mid-window poison (the writer's remaining stores are a bounded straight-line
+ * sequence without allocations or locks, every yield surrenders the CPU to
+ * it). Locked writers cannot run while the mutex is held and the lockfree
+ * window does not depend on us, so after the last racing writer's publication
+ * one stable pass completes and returns; endless iteration would take an
+ * endless stream of publications, outside the repair's scope. The flags
+ * checks are not shadowing: DB_POISON (0x7f) never carries DB_VALID (0x80),
+ * so drift/poison/closed/live are disjoint values with one action each.
+ * Residual: a rebind whose poison-bump becomes visible only after the
+ * post-check may still interleave its stores with ours, the same
  * accepted-residual class as the dbi_open() fastpath's validation window
  * (`@anchor:dbi-open-fastpath-consumer-fence`, src/dbi.c). */
 /* @anchor: tbl-setup-ifneed-shared-fill-guard */
-static void tbl_slot_repair(const MDBX_env *const env, const size_t dbi) {
+static void tbl_slot_repair(const MDBX_env *const env, const size_t dbi, uint32_t seq) {
   MDBX_env *const rw = (MDBX_env *)env; /* the mutex is mutated, the registry reads stay const */
   eASSERT0(env, dbi < env->n_dbi);
-  ENSURE_OBJ(env, osal_fastmutex_acquire(&rw->dbi_lock) == MDBX_SUCCESS);
   for (;;) {
-    const uint32_t seq = atomic_load32(&env->dbi_seqs[dbi], mo_AcquireRelease);
+    ENSURE_OBJ(env, osal_fastmutex_acquire(&rw->dbi_lock) == MDBX_SUCCESS);
+    /* the acquire read precedes the flags read: seeing a release-stored bump
+     * makes the paired poison store visible below */
+    const uint32_t now = atomic_load32(&env->dbi_seqs[dbi], mo_AcquireRelease);
     const unsigned flags = rw->dbs_flags[dbi];
+    if (unlikely(now != seq)) {
+      /* a writer published while we waited for the mutex: its incarnation is
+       * the live one, re-derive it - the baseline is stale */
+      ENSURE_OBJ(env, osal_fastmutex_release(&rw->dbi_lock) == MDBX_SUCCESS);
+      seq = now;
+      continue;
+    }
     if (flags == DB_POISON) {
-      /* a rebind is mid-window: its publication completes without dbi_lock,
-       * yield and re-read - the spin is bounded by the writer's progress */
+      /* a lockfree rebind is mid-window: its publication completes without
+       * dbi_lock, yield outside the mutex and re-read */
+      ENSURE_OBJ(env, osal_fastmutex_release(&rw->dbi_lock) == MDBX_SUCCESS);
       osal_yield();
       continue;
     }
-    if ((flags & DB_VALID) == 0)
+    if ((flags & DB_VALID) == 0) {
       /* the slot was closed while the fill raced it: nothing to repair */
-      break;
+      ENSURE_OBJ(env, osal_fastmutex_release(&rw->dbi_lock) == MDBX_SUCCESS);
+      return;
+    }
     tree_t repair;
     memset(&repair, 0, sizeof(repair));
     /* the dupfix_size stays zero, as every registry-switching publisher's
@@ -146,14 +185,16 @@ static void tbl_slot_repair(const MDBX_env *const env, const size_t dbi) {
     repair.flags = (uint16_t)(flags & DB_PERSISTENT_FLAGS);
     const int rc = tbl_setup(env, &env->kvs[dbi], &repair);
     eASSERT0(env, rc == MDBX_SUCCESS);
-    if (likely(seq == atomic_load32(&env->dbi_seqs[dbi], mo_AcquireRelease)))
-      /* the sequence held across the re-derivation: our stores are the
-       * latest writes and carry the config we read */
-      break;
-    /* another bump interleaved the stores: repeat, the next pass either
-     * sees the completed incarnation or a fresh poison window */
+    /* the lockfree fastpath's dbi_rebind() holds no dbi_lock: only this
+     * re-check detects its interleaving of the stores above */
+    const uint32_t post = atomic_load32(&env->dbi_seqs[dbi], mo_AcquireRelease);
+    ENSURE_OBJ(env, osal_fastmutex_release(&rw->dbi_lock) == MDBX_SUCCESS);
+    if (likely(post == seq))
+      /* the sequence held from the acquisition-time check through the stores:
+       * ours are the latest writes and carry the config we read */
+      return;
+    seq = post; /* the interleaving rebind published: re-derive its incarnation */
   }
-  ENSURE_OBJ(env, osal_fastmutex_release(&rw->dbi_lock) == MDBX_SUCCESS);
 }
 
 int tbl_setup_ifneed_shared(const MDBX_env *env, volatile kvx_t *const kvx, const tree_t *const db, size_t dbi) {
@@ -174,8 +215,9 @@ int tbl_setup_ifneed_shared(const MDBX_env *env, volatile kvx_t *const kvx, cons
   if (unlikely(rc != MDBX_SUCCESS))
     /* tbl_setup() stores nothing on its failure exits */
     return rc;
-  if (unlikely(seq_before != atomic_load32(&env->dbi_seqs[dbi], mo_AcquireRelease)))
-    tbl_slot_repair(env, dbi);
+  const uint32_t seq_after = atomic_load32(&env->dbi_seqs[dbi], mo_AcquireRelease);
+  if (unlikely(seq_before != seq_after))
+    tbl_slot_repair(env, dbi, seq_after);
   return MDBX_SUCCESS;
 }
 
