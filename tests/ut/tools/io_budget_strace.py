@@ -73,6 +73,7 @@ fstatfs/EXT4 branch); this driver skips on such kernels instead of
 budgeting the quirk.
 """
 
+import glob
 import os
 import re
 import shutil
@@ -328,17 +329,60 @@ def main():
     # strace wrapper is incompatible.
     child_env_probe = dict(child_env)
     # merge, do not replace: the ctest chain may have exported its own
-    # ASAN_OPTIONS (the APPEND-only chain of cmake/testing.cmake)
+    # ASAN_OPTIONS (the APPEND-only chain of cmake/testing.cmake). The
+    # probe's own log_path goes last - the sanitizer runtime keeps the last
+    # occurrence of a flag - so the death report lands in THIS wrapper's
+    # file: with the ctest chain's log_path=asan.log the report is routed
+    # into a build-tree file, stderr stays empty and the signature check
+    # below would miss the death (the traced unit then dies the same way at
+    # its own exit and the skip never happens).
+    probe_report = os.path.join(os.getcwd(), ".io-budget-lsan-probe.log")
     child_env_probe["ASAN_OPTIONS"] = (
-        child_env.get("ASAN_OPTIONS", "").rstrip(":") + ":detect_leaks=1").lstrip(":")
+        child_env.get("ASAN_OPTIONS", "").rstrip(":") +
+        ":detect_leaks=1:log_path=" + probe_report).lstrip(":")
+    # a leftover of a crashed previous probe: this run owns the name
+    for stale in glob.glob(glob.escape(probe_report) + "*"):
+        os.unlink(stale)
     probe = subprocess.run(["strace", "-c", "-f", "-e", "trace=%s" % (trace_set[0],),
                             binary, "--gtest_list_tests"],
                            env=child_env_probe, capture_output=True, text=True)
-    if probe.returncode != 0 and "LeakSanitizer" in probe.stderr:
+    # the runtime appends .<pid> (and may apply %p) to log_path: the glob
+    # gathers whatever this probe wrote, and the files are this run's own
+    # litter - read then remove, before any exit path
+    reports = glob.glob(glob.escape(probe_report) + "*")
+    report_text = ""
+    for path in reports:
+        try:
+            with open(path, "r") as handle:
+                report_text += handle.read()
+        except OSError:
+            # the reports are best-effort diagnostics: an unreadable file
+            # loses its part of the signature, the skip decision works off
+            # whatever was gathered and must not crash here
+            pass
+    for path in reports:
+        try:
+            os.unlink(path)
+        except OSError:
+            # the litter removal is best-effort: a leftover is harmless
+            # (the next run's stale glob removes it), a cleanup failure
+            # must not turn the tier red
+            pass
+    if probe.returncode != 0 and ("LeakSanitizer" in probe.stderr or
+                                  "LeakSanitizer" in report_text):
         skip("the traced binary is LeakSanitizer-instrumented (an ASan "
              "build): the exit-time leak check does not work under ptrace, "
              "run the io-budget ctest entry without the strace wrapper "
              "there")
+    if probe.returncode != 0:
+        # a probe death without the LeakSanitizer signature is a sanitizer
+        # or environment failure the traced run would repeat at its own
+        # start: fail here with the probe's diagnostics, never proceed to a
+        # doomed trace that would be reported as the unit's failure
+        sys.stdout.write(probe.stdout[-4000:])
+        sys.stderr.write(probe.stderr[-4000:] + report_text[-2000:])
+        fail("the LeakSanitizer probe failed without the LeakSanitizer "
+             "signature (rc=%d): %s" % (probe.returncode, probe.args))
     strace_output = "%s.strace-summary" % binary
     gtest_filter = "io_budget.*"
     excluded = leg_exclusions()
