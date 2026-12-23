@@ -598,6 +598,7 @@ else
 fi
 
 if [[ ${DISABLE_LOG_COMPRESSION} = 'no' ]] && which lz4 >/dev/null; then
+  LOG_FILE=${TESTDB_DIR}/long.log.lz4
   function logger {
     ${SETSID} lz4 -z -c > ${TESTDB_DIR}/long.log.lz4 || echo "FAILED 'lz4 -z -c > ${TESTDB_DIR}/long.log.lz4'" >&2
   }
@@ -610,6 +611,7 @@ if [[ ${DISABLE_LOG_COMPRESSION} = 'no' ]] && which lz4 >/dev/null; then
     fi
   }
 elif [[ ${DISABLE_LOG_COMPRESSION} = 'no' ]] && which gzip >/dev/null; then
+  LOG_FILE=${TESTDB_DIR}/long.log.gz
   function logger {
     ${SETSID} gzip -c -k > ${TESTDB_DIR}/long.log.gz || echo "FAILED 'gzip -c -k > ${TESTDB_DIR}/long.log.gz'" >&2
   }
@@ -622,6 +624,7 @@ elif [[ ${DISABLE_LOG_COMPRESSION} = 'no' ]] && which gzip >/dev/null; then
    fi
   }
 else
+  LOG_FILE=${TESTDB_DIR}/long.log
   function logger {
     cat > ${TESTDB_DIR}/long.log || echo "FAILED 'cat > ${TESTDB_DIR}/long.log'" >&2
   }
@@ -677,6 +680,22 @@ function failed {
     LFD=0
   fi
   if [ ${TAILLOG} -gt 0 ]; then
+    # The logger drains the pipe in a separate process, and its last
+    # flush races with the tail below - on an aborted run the compressor
+    # had not written even its file header by the time the tail was
+    # taken, so a failed run was reported as "no test log". Wait until
+    # the log file stops growing (bounded by the cap) before the tail.
+    # The pid of the process substitution is no good here: with the
+    # setsid(1) of the logger the subshell forks and dies at once.
+    local drain_until=$((SECONDS + 5))
+    local last_size=-1
+    local size
+    while [ ${SECONDS} -lt ${drain_until} ]; do
+      size=$(wc -c < ${LOG_FILE} 2>/dev/null || echo 0)
+      [ ${size} = ${last_size} ] && break
+      last_size=${size}
+      sleep 0.1
+    done
     taillog
   fi
   exit 1
