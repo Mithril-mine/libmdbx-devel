@@ -14,7 +14,7 @@
 
 #include <gtest/gtest.h>
 
-#include "../../support/env-guard.h++"
+#include "../../support/isolated-db-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../probe-ctl.h++"
 #include "../test-env.h++"
@@ -64,9 +64,15 @@ static void accumulate_loose(MDBX_txn *txn, MDBX_dbi dbi, size_t base, size_t co
 }
 
 TEST(nested_loose_count_gh0067, loose_count_stays_consistent_on_alloc_failure) {
-  const env_files_guard guard({"issue67-nested-loosen.mdbx"});
+  /* the per-process instance of the db path (issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1117): the concurrent copies neither collide on the path,
+   * and a copy killed by its timeout leaves the factory's claim-marked
+   * family - reclaimed by the next run's constructor sweep and settled by
+   * the hygiene-scan's claim verdicts - instead of a bare fixed-path file
+   * that redded the same cell's hygiene-scan. */
+  const isolated_db_guard guard("issue67-nested-loosen.mdbx");
   MDBX_TST_TIMEOUT_SKIP();
-  const char *const dbname = "issue67-nested-loosen.mdbx";
+  const char *const dbname = guard.path().c_str();
 
   MDBX_env *env = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
