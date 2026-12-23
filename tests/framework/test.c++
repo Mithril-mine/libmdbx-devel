@@ -394,20 +394,31 @@ void testcase::txn_end(bool abort) {
   if (flipcoin())
     txn_probe_parking();
 
+  /* CLANG/LLVM C++ library could stupidly copy std::set<> item-by-item,
+   * i.e. with insertion(s) & comparison(s), which will cause null dereference
+   * during call mdbx_cmp() with zero txn. So it is the workaround for this:
+   *  - explicitly make copies of the `speculums`;
+   *  - explicitly move relevant copy after transaction commit. */
+  SET speculum_committed_copy(ItemCompare(this)), speculum_copy(ItemCompare(this));
+  if (need_speculum_assign) {
+    speculum_committed_copy = speculum_committed;
+    speculum_copy = speculum;
+  }
+
   MDBX_txn *txn = txn_guard.release();
   if (abort) {
     int err = mdbx_txn_abort(txn);
     if (unlikely(err != MDBX_SUCCESS))
       failure_perror("mdbx_txn_abort()", err);
     if (need_speculum_assign)
-      speculum = speculum_committed;
+      speculum = std::move(speculum_committed_copy);
   } else {
     txn_inject_writefault(txn);
     int err = mdbx_txn_commit(txn);
     if (unlikely(err != MDBX_SUCCESS))
       failure_perror("mdbx_txn_commit()", err);
     if (need_speculum_assign)
-      speculum_committed = speculum;
+      speculum_committed = std::move(speculum_copy);
   }
 
   log_trace("<< txn_end(%s)", abort ? "abort" : "commit");
