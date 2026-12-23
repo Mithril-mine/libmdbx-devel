@@ -1183,18 +1183,18 @@ std::string filesystem_type_of(const char *path) {
     return std::string();
   char buf[32];
   snprintf(buf, sizeof buf, "magic 0x%lx", (unsigned long)sfs.f_type);
-  switch (sfs.f_type) {
-  case 0xEF53 /* EXT4_SUPER_MAGIC, the ext family shares it */:
+  switch ((uint32_t)sfs.f_type) {
+  case UINT32_C(0xEF53) /* EXT4_SUPER_MAGIC, the ext family shares it */:
     return "ext2/3/4";
-  case 0x58465342 /* XFS_SUPER_MAGIC */:
+  case UINT32_C(0x58465342) /* XFS_SUPER_MAGIC */:
     return "xfs";
-  case 0x9123683E /* BTRFS_SUPER_MAGIC */:
+  case UINT32_C(0x9123683E) /* BTRFS_SUPER_MAGIC */:
     return "btrfs";
-  case 0x01021994 /* TMPFS_MAGIC */:
+  case UINT32_C(0x01021994) /* TMPFS_MAGIC */:
     return "tmpfs";
-  case 0x52654973 /* REISERFS_SUPER_MAGIC */:
+  case UINT32_C(0x52654973) /* REISERFS_SUPER_MAGIC */:
     return "reiserfs";
-  case 0x2FC12FC1 /* MSDOS_SUPER_MAGIC */:
+  case UINT32_C(0x2FC12FC1) /* MSDOS_SUPER_MAGIC */:
     return "vfat";
   default:
     return std::string(buf);
