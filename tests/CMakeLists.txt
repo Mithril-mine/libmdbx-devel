@@ -1088,8 +1088,10 @@ else()
           # second copy of it as the holder of the write lock (the way
           # geometry-mapping-gh0315 re-executes itself): executable_dir() has no
           # fallback where the own path is unknown.
-          set_property(TEST dead-owner APPEND PROPERTY
-            ENVIRONMENT "MDBX_TEST_DEAD_OWNER_SELF=$<TARGET_FILE:t_durability-recovery>")
+          if(TARGET t_durability-recovery)
+            set_property(TEST dead-owner APPEND PROPERTY
+              ENVIRONMENT "MDBX_TEST_DEAD_OWNER_SELF=$<TARGET_FILE:t_durability-recovery>")
+          endif()
           # The lck-less read-only guarantees matrix (https://github.com/Mithril-mine/libmdbx-devel/issues/564 cluster E1, the
           # https://github.com/Mithril-mine/libmdbx-devel/issues/401 documented state): POSIX-only (the chmod(2) technique on the
           # lck file), root-gated in the test body.
