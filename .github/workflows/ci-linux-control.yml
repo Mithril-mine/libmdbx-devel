@@ -1,0 +1,62 @@
+name: ci-linux-control
+
+# The nightly control cell: the classic `make check` gate followed, in one
+# strictly-sequential run, by the sanitizer/assertion flavors - `make
+# test-ubsan`, `make test-asan` and the C++11 `make test-assertion`. Each
+# flavor configures and builds its own @cmake-ninja-<flavor> tree and runs
+# the full test corpus (GNUmakefile, "The sanitizer/memcheck/assertions
+# test flavors run as recursive makes"), so the whole cell takes hours -
+# it lives in a dedicated workflow with its own concurrency group: the
+# ci-linux cancel-in-progress fan-outs must not kill a control run.
+# Needs the same ninja and doxygen >= 1.18 as the ci-linux `check` job
+# (`make check` runs the doxygen audit leg).
+
+env:
+  CI: GITHUB
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    - cron: "42 0 * * *"
+      timezone: "Europe/Moscow"
+  workflow_dispatch:
+
+jobs:
+  control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          submodules: true
+      - name: install ninja and doxygen 1.18
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ninja >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+          fi
+          ninja --version
+          VER=1.18.0
+          curl -sSL -o /tmp/doxygen.tar.gz \
+            "https://github.com/doxygen/doxygen/releases/download/Release_${VER//./_}/doxygen-${VER}.linux.bin.tar.gz"
+          sudo tar xzf /tmp/doxygen.tar.gz -C /opt
+          sudo ln -sf "/opt/doxygen-${VER}/bin/doxygen" /usr/local/bin/doxygen
+          doxygen --version
+      - name: make check + test-ubsan + test-asan + C++11 test-assertion
+        shell: bash
+        run: |
+          set -euo pipefail
+          make check
+          make test-ubsan
+          make test-asan
+          CXXSTD=-std=c++11 make test-assertion

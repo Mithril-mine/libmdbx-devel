@@ -165,6 +165,8 @@ remains only as the SourceCraft cube runner.
   | `android-nightly` | `ci-android` schedule (the r26d/r27d build-only matrix + the r29 arm64 gate + the emulator pilot) |
   | `win-nightly` | `ci-windows` schedule (the settled option-deviation cells + the static/CRT/toolset/target legs) |
 
+  The nightly control cell is not a profile: `ci-linux-control.yml` (schedule cron `42 0 * * *` + `workflow_dispatch`) runs `make check`, `test-ubsan`, `test-asan` and the C++11 `test-assertion` in one strictly-sequential run with its own concurrency group.
+
 - **master-config rule**: GitHub `repository_dispatch`/`schedule` fire only if the workflow file
   exists on the default branch and run against its HEAD; SourceCraft reads CI config from
   `master`. Requested refs are passed explicitly and checked out inside the runner. See
