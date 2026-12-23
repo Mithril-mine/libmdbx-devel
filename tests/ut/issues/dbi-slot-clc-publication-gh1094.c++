@@ -78,6 +78,11 @@
 // - and the deterministic red proof lives in the
 // rollback_publishes_restored_config leg below.
 //
+// The bounded waits make every stall a reported early end, not a hang: a slow engine call (a
+// Windows FlushFileBuffers-scale flush on a noisy CI filesystem) is absorbed by one re-armed wait
+// on the racing pair, and a leg's own wait expiry is counted as a stall - never reported as an
+// engine failure, the err() channel carries the engine's return codes only.
+//
 // Residual documented with the fix (the two bumps of dbi_rebind() carry distinct values - two
 // dbi_seq_next() calls: the poison-window bump-store and the publication release-store after its
 // config stores - so a fill's pre-read can interleave between them, and the fill's plain stores
@@ -133,6 +138,11 @@ struct shared_state {
   std::atomic<int> first_err_rc{0};
   std::atomic<unsigned> first_err_round{0};
   std::atomic<unsigned> first_err_who{0}; /* 1 filler, 2 writer */
+  /* the bounded waits' expiries: a slow leg on a noisy CI (a Windows FlushFileBuffers-scale
+   * flush), reported separately - never through the err() channel, which carries engine
+   * return codes only */
+  std::atomic<unsigned> stalls{0};
+  std::atomic<unsigned> first_stall_round{0};
 
   void err(unsigned who, unsigned round, int rc) {
     unsigned expect = 0;
@@ -140,6 +150,11 @@ struct shared_state {
       first_err_rc.store(rc, std::memory_order_relaxed);
       first_err_round.store(round, std::memory_order_relaxed);
     }
+  }
+  void stall(unsigned round) {
+    unsigned expect = 0;
+    first_stall_round.compare_exchange_strong(expect, round, std::memory_order_relaxed);
+    stalls.fetch_add(1, std::memory_order_relaxed);
   }
   void violation(unsigned round, int rc) {
     unsigned expect = 0;
@@ -185,7 +200,7 @@ void filler_loop(shared_state *st) {
         std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(kPhaseWaitSeconds));
     switch (wait_ge(st, st->ctl.created, r + 1, until)) {
     case WAIT_STALL:
-      st->err(1u, r, -1);
+      st->stall(r);
       return;
     case WAIT_STOP:
       return;
@@ -202,7 +217,7 @@ void filler_loop(shared_state *st) {
     const wait_verdict verdict = wait_ge(st, st->ctl.go_fill, r + 1, until);
     if (verdict != WAIT_OK) {
       if (verdict == WAIT_STALL)
-        st->err(1u, r, -1);
+        st->stall(r);
       mdbx_txn_abort(txn);
       return;
     }
@@ -229,7 +244,7 @@ void writer_loop(shared_state *st) {
         std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(kPhaseWaitSeconds));
     switch (wait_ge(st, st->ctl.created, r + 1, until)) {
     case WAIT_STALL:
-      st->err(2u, r, -1);
+      st->stall(r);
       return;
     case WAIT_STOP:
       return;
@@ -246,7 +261,7 @@ void writer_loop(shared_state *st) {
     const wait_verdict verdict = wait_ge(st, st->ctl.go_rebind, r + 1, until);
     if (verdict != WAIT_OK) {
       if (verdict == WAIT_STALL)
-        st->err(2u, r, -1);
+        st->stall(r);
       mdbx_txn_abort(txn);
       return;
     }
@@ -261,8 +276,10 @@ void writer_loop(shared_state *st) {
       return;
     }
     st->ctl.rebind_done.fetch_add(1, std::memory_order_release);
-    if (wait_ge(st, st->ctl.detected, r + 1, until) != WAIT_OK) {
-      st->err(2u, r, -1);
+    const wait_verdict detected = wait_ge(st, st->ctl.detected, r + 1, until);
+    if (detected != WAIT_OK) {
+      if (detected == WAIT_STALL)
+        st->stall(r);
       return;
     }
     rc = mdbx_dbi_close(st->env, dbi);
@@ -332,8 +349,21 @@ TEST(dbi_slot_clc_publication_gh1094, fill_racing_recreate_keeps_slot_config) {
     st.ctl.go_rebind.fetch_add(1, std::memory_order_release);
     spin_ns((uint64_t)(r % kStaggerSteps) * kStaggerStepNs, until);
     st.ctl.go_fill.fetch_add(1, std::memory_order_release);
-    if (wait_ge(&st, st.ctl.fill_done, r + 1, until) != WAIT_OK ||
-        wait_ge(&st, st.ctl.rebind_done, r + 1, until) != WAIT_OK) {
+    wait_verdict raced = wait_ge(&st, st.ctl.fill_done, r + 1, until);
+    if (raced == WAIT_OK)
+      raced = wait_ge(&st, st.ctl.rebind_done, r + 1, until);
+    if (raced != WAIT_OK) {
+      /* one re-armed wait: a single slow engine call (a Windows FlushFileBuffers-scale flush on
+       * a noisy CI filesystem) must not kill the run - the second expiry still ends it, the
+       * legs' own waits check the stop flag so the join cannot hang */
+      const auto until_rearmed =
+          std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(kPhaseWaitSeconds * 2));
+      raced = wait_ge(&st, st.ctl.fill_done, r + 1, until_rearmed);
+      if (raced == WAIT_OK)
+        raced = wait_ge(&st, st.ctl.rebind_done, r + 1, until_rearmed);
+    }
+    if (raced != WAIT_OK) {
+      st.stall(r);
       ADD_FAILURE() << "round " << r << ": the racing legs stalled or stopped";
       break;
     }
@@ -375,7 +405,8 @@ TEST(dbi_slot_clc_publication_gh1094, fill_racing_recreate_keeps_slot_config) {
   std::cout << "[ gh1094-fill ] rounds " << st.rounds.load() << ", fill declined " << st.fill_declined.load()
             << ", violations " << st.violations.load() << " (first at round " << st.first_bad_round.load() << ", rc "
             << st.first_bad_rc.load() << "), first error " << st.first_err_rc.load() << " (round "
-            << st.first_err_round.load() << ", who " << st.first_err_who.load() << ")" << std::endl;
+            << st.first_err_round.load() << ", who " << st.first_err_who.load() << "), stalls " << st.stalls.load()
+            << " (first at round " << st.first_stall_round.load() << ")" << std::endl;
   /* the coarse yield-paced buckets, not ns-accurate: the stagger's spin paces on yield(),
    * whose actual step is microseconds, so the labels name the buckets, not a real ns delay */
   for (unsigned band = 0; band < kStaggerSteps; band += 4) {
