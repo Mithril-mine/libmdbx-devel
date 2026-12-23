@@ -29,6 +29,13 @@
 # at the 30s edge, five Windows release cells died on it with no timing
 # data - ~3x of the one measured reference gives ~80s, conservatively the
 # 120 of 4d7249299 stands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1036).
+# The same shape, flush-heavy: dropped-table-cursor-baddbi-gh0976 runs nine
+# subtests, each its own environment with several flushed commits
+# (write_file_io, the Windows FlushFileBuffers per commit) - ~8ms on the
+# Linux reference, but a single slow flush on a noisy Windows runner is
+# multi-second (the dbi-slot-clc-publication-gh1094 cell's evidence), and
+# the 30s boundary died on win-msvc-v145-shared-off with the same no-timing
+# signature; 120 repeats the gh0067 calibration.
 set(MDBX_TEST_TIMEOUTS
   "absent-open-anomaly-gh0987=30"
   "absent-snapshot-table-codes-gh0630=30"
@@ -116,7 +123,7 @@ set(MDBX_TEST_TIMEOUTS
   "distance-scroll-distribute=90"
   "distribute-invalid-args-gh0033=30"
   "doubtless-positioning=240"
-  "dropped-table-cursor-baddbi-gh0976=30"
+  "dropped-table-cursor-baddbi-gh0976=120"
   "dump-arg-order-gh0071=30"
   "dump-truncation-gh0070=30"
   "dup-cursor-fulldepth-gh0084=60"
