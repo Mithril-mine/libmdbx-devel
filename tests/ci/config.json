@@ -106,6 +106,25 @@
       "coverage": true
     },
     {
+      "id": "linux-gcc-ubuntu-latest-debug-probes-cxx-on",
+      "runs-on": "ubuntu-latest",
+      "env": {
+        "CC": "gcc",
+        "CXX": "g++"
+      },
+      "cmake": [
+        "-DCMAKE_BUILD_TYPE=Debug",
+        "-DMDBX_BUILD_CXX:BOOL=ON",
+        "-DMDBX_PROBES=ON",
+        "-DMDBX_CHECKING=2",
+        "-DMDBX_DEBUG=1"
+      ],
+      "ctest": {
+        "regex": "^probes$|^probes-ipc$|^cut-txn-error$|^stat-readers-lckless-gh0485$|^nested-loose-count-gh0067$|^nested-rollback-restart-gh0103$|^txn-park-clone-gh0104$|^stub-write-errors-gh0203$|^copy-range-fallback-gh0327$|^copy-create-direct-gh0331$|^copy-renew-ousted-gh0337$|^flush-error-fatal-gh0322$|^oldest-reader-scan-gh0325$|^nested-fail-cursors-gh0326$|^mapsize-fail-remap-gh0334$|^nested-begin-geo-undo-gh0448$|^del-put-error-poisons-txn-gh0757$|^reader-lock-failure-gh0332$|^remap-suspend-failure-gh0333$|^sibling-dxb-locks-gh0869$|^nested-commit-dbfull-gh0875$|^reader-slot-producer-fence-gh1048$"
+      },
+      "note": "linux-nightly ubuntu-latest Debug cxx=ON checking=2: the MDBX_PROBES=ON carrier - the probe-gated units (t_details-probes, t_cursor-probes, t_issues-probes/-defs) register only in the probes builds, and the gh1048 zeroed-row pin moves its counter only there; the ctest regex pins exactly that set, --no-tests=error fails the cell when a rename empties it"
+    },
+    {
       "id": "linux-gcc-ubuntu-latest-relwithdebinfo-asan",
       "runs-on": "ubuntu-latest",
       "env": {
@@ -2877,6 +2896,7 @@
       "linux-clang-ubuntu-latest-release-cxx-on-profgc",
       "linux-gcc-ubuntu-latest-release-cxx-on-warnings",
       "linux-gcc-ubuntu-latest-m32",
+      "linux-gcc-ubuntu-latest-debug-probes-cxx-on",
       "linux-lock-sysv-gcc",
       "linux-lock-1988-clang",
       "linux-lock-2001-gcc",
@@ -2913,7 +2933,7 @@
     "Android cells are build-only except the emulator pilot (android-r30-x86-64-emu): boots an API-30 x86_64 AVD and runs smoke-basic/smoke-chk via adb. The android-r29-arm64-v8a-release build joins the push-quick gate (the test framework compile broke on android-21 for three nightly rounds unnoticed); the rest stay in the nightly profiles for the stability signal.",
     "push-quick profile: the linux, macos, android and windows legs (v142 win2022, v145 winlatest, mingw), fast scope, on every push to master and on every pull_request. The macos pair covers the two macOS axes: macos-latest (the current macOS arm64 image) and xcode-27 (macOS 27 + Xcode 27, the temporary forward axis until the macos-latest label migrates to macOS 27); the FUTEX flavor cell (AUTO with deployment target 14.4) stays nightly in mac-nightly. The android build-only leg keeps the android-21 framework/engine compilation gated on every change.",
     "the nightly profiles belong to the platform workflows (ci-linux/ci-windows/ci-macos/ci-android, full scope; ci-windows runs the win-gate and win-nightly profiles); the CI_NIGHTLY marker (GTEST_SHUFFLE) travels via the ci-run.yml nightly input; ci-linux additionally runs the classic `make check` gate.",
-    "Option census accounting (validate-config check-coverage): the option states with no carrier in any scheduled profile, by design - MDBX_TXN_CHECKOWNER=OFF, MDBX_ENABLE_FAKE_NESTED_READONLY_TRANSACTIONS=ON, MDBX_META_RW_GUARD=OFF over ALIAS=ON, MDBX_PROBES=OFF (the dist/amalgamated builds), MDBX_USE_MINCORE=OFF, MDBX_AVOID_FTOK=ON, MDBX_DISABLE_VALIDATION=ON, MDBX_DISABLE_GNU_SOURCE=ON, MDBX_APPLE_SPEED_INSTEADOF_DURABILITY=ON, MDBX_DEBUG_SPILLING=non-zero, MDBX_DEBUG_SEARCH_DISPATCHING=non-zero, MDBX_DEBUG_SEARCH_BRANCHLESS=non-zero, MDBX_DEBUG_GCU=non-zero, MDBX_BUILD_TOOLS=OFF, MDBX_INSTALL_STATIC=ON, MDBX_INSTALL_MANPAGES=OFF, MDBX_LINK_TOOLS_NONSTATIC=ON, and the auto-detected options left unpinned (MDBX_TRUST_RTC, MDBX_ENV_CHECKPID, MDBX_ARCH_TSO, MDBX_MMAP_NEEDS_JOLT, MDBX_USE_OFDLOCKS, MDBX_USE_FALLOCATE) - every other option state must be carried by a scheduled cell."
+    "Option census accounting (validate-config check-coverage): the option states with no carrier in any scheduled profile, by design - MDBX_TXN_CHECKOWNER=OFF, MDBX_ENABLE_FAKE_NESTED_READONLY_TRANSACTIONS=ON, MDBX_META_RW_GUARD=OFF over ALIAS=ON, MDBX_PROBES (the census-default ON is pinned explicitly by the linux-gcc-ubuntu-latest-debug-probes-cxx-on carrier; the OFF state has no scheduled carrier - the dist/amalgamated builds' shape), MDBX_USE_MINCORE=OFF, MDBX_AVOID_FTOK=ON, MDBX_DISABLE_VALIDATION=ON, MDBX_DISABLE_GNU_SOURCE=ON, MDBX_APPLE_SPEED_INSTEADOF_DURABILITY=ON, MDBX_DEBUG_SPILLING=non-zero, MDBX_DEBUG_SEARCH_DISPATCHING=non-zero, MDBX_DEBUG_SEARCH_BRANCHLESS=non-zero, MDBX_DEBUG_GCU=non-zero, MDBX_BUILD_TOOLS=OFF, MDBX_INSTALL_STATIC=ON, MDBX_INSTALL_MANPAGES=OFF, MDBX_LINK_TOOLS_NONSTATIC=ON, and the auto-detected options left unpinned (MDBX_TRUST_RTC, MDBX_ENV_CHECKPID, MDBX_ARCH_TSO, MDBX_MMAP_NEEDS_JOLT, MDBX_USE_OFDLOCKS, MDBX_USE_FALLOCATE) - every other option state must be carried by a scheduled cell."
   ],
   "zones_notes": "CI v3.5 model: change-addressed gate = union(push-quick, win-gate). Push on master and every pull_request run push-quick (fast scope; Windows = v142 on win2022 + v145 on winlatest + mingw). A change touching any common_prefix (src/, CMakeLists.txt, mdbx.h, .github/workflows/, ...) is addressed by change-addressed = push-quick∪win-gate, which covers the full Windows axis matrix (v142/v143/v145, mscl, mingw, x64/win32/arm64, mscrt on/off, shared on/off, debug/release), Linux, macos, android. The repeated stochastic coverage belongs to the platform-nightly full-scope profiles (linux-nightly, win-gate, win-nightly, mac-nightly, android-nightly; ci-linux also runs `make check`); the sizes are the registry's own - tests/ci/select-cells.py --profile <name> answers one. Consistency and axis coverage are enforced by tests/ci/validate-config.py (CI job + make test-ci-config). The win-arm64 profile is dispatch-only (no scheduled workflow consumes it; all of its cells but the v145-arm64-release DLL/CRT cell, which also rides win-nightly, belong to no other profile).",
   "common_prefixes": [

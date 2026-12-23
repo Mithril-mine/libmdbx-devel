@@ -39,6 +39,12 @@ add_gtest_unit(t_issues-txn txn-lifecycle-stress-gh0011 SUITE txn_lifecycle_stre
 add_gtest_unit(t_issues-txn dbi-handle-lifetime-gh1003 SUITE dbi_handle_lifetime_gh1003 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn slain-dirty-basal-commit-gh1023 SUITE slain_dirty_basal_commit_gh1023 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn reader-slot-producer-fence-gh1048 SUITE reader_slot_producer_fence_gh1048 LABELS "ut;ut.issues")
+# The zeroed-row pin of issue https://github.com/Mithril-mine/libmdbx-devel/issues/1106 reads the probe-bus registry
+# through the testing API (mdbx_tst_reader_list_zeroed_rows()): the environment
+# below activates the registry in the probes builds, it is inert elsewhere;
+# without it the fires are gated off and the pin's counter stays trivially
+# still (tests/AGENTS.md, "Coverage honesty").
+set_property(TEST reader-slot-producer-fence-gh1048 APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
 add_gtest_unit(t_issues-txn kick-laggards-retired-revalidate-gh1049 SUITE kick_laggards_retired_revalidate_gh1049 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn dbi-slot-clc-publication-gh1094 SUITE dbi_slot_clc_publication_gh1094 LABELS "ut;ut.issues")
 # The alloc-fault leg of issue https://github.com/Mithril-mine/libmdbx-devel/issues/1003
