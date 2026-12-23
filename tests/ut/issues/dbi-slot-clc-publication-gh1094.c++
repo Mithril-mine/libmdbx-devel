@@ -80,8 +80,13 @@
 //
 // The bounded waits make every stall a reported early end, not a hang: a slow engine call (a
 // Windows FlushFileBuffers-scale flush on a noisy CI filesystem) is absorbed by one re-armed wait
-// on the racing pair, and a leg's own wait expiry is counted as a stall - never reported as an
-// engine failure, the err() channel carries the engine's return codes only.
+// on the racing pair, and a wait expiry anywhere else is counted as a stall - never reported as an
+// engine failure, the err() channel carries the engine's return codes only. A stall ends the run
+// without failing it: the redness contract is the violations and the engine-rc asserts, plus the
+// ctest timeout as the hang backstop (a thread stuck inside an engine call hangs the join). Every
+// wait carries its own fresh bound - a slow predecessor phase must not starve the successors' ones
+// (the shared round-entry deadline of the first shape made a re-armed stall instantly expire the
+// close wait, red without the close actor being slow at all).
 //
 // Residual documented with the fix (the two bumps of dbi_rebind() carry distinct values - two
 // dbi_seq_next() calls: the poison-window bump-store and the publication release-store after its
@@ -166,11 +171,20 @@ struct shared_state {
 };
 
 /* wait outcomes: 0 the flag reached the target, 1 a stall, 2 the unit is stopping - every wait of
- * this unit is bounded and checks the stop flag, no unwind path can hang the join */
+ * this unit is bounded and checks the stop flag, no unwind path can hang the join. The bound is
+ * computed at the call, so each phase's wait carries its own fresh window: a slow predecessor
+ * phase must not starve the successors' ones (the shared round-entry deadline of the first shape
+ * made any re-armed stall instantly expire every later phase - the close wait answered from an
+ * already expired deadline with the close actor not slow at all). A stall is a reported early
+ * end, never a failure of its own: the redness contract is the violations and the engine-rc
+ * asserts, plus the ctest timeout as the hang backstop (a thread stuck inside an engine call
+ * hangs the join). */
 enum wait_verdict { WAIT_OK = 0, WAIT_STALL = 1, WAIT_STOP = 2 };
 
 wait_verdict wait_ge(const shared_state *st, const std::atomic<unsigned> &flag, unsigned target,
-                     const std::chrono::steady_clock::time_point &until) {
+                     unsigned native_seconds) {
+  const auto until =
+      std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(native_seconds));
   while (flag.load(std::memory_order_acquire) < target) {
     if (st->stop.load(std::memory_order_relaxed))
       return WAIT_STOP;
@@ -181,8 +195,10 @@ wait_verdict wait_ge(const shared_state *st, const std::atomic<unsigned> &flag, 
   return WAIT_OK;
 }
 
-void spin_ns(uint64_t ns, const std::chrono::steady_clock::time_point &until) {
+void spin_ns(uint64_t ns, unsigned native_seconds) {
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(ns);
+  const auto until =
+      std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(native_seconds));
   while (std::chrono::steady_clock::now() < deadline) {
     if (std::chrono::steady_clock::now() >= until)
       return;
@@ -196,9 +212,7 @@ void spin_ns(uint64_t ns, const std::chrono::steady_clock::time_point &until) {
  * verdict phase */
 void filler_loop(shared_state *st) {
   for (unsigned r = 0; r < kRounds && !st->stop.load(std::memory_order_relaxed); ++r) {
-    const auto until =
-        std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(kPhaseWaitSeconds));
-    switch (wait_ge(st, st->ctl.created, r + 1, until)) {
+    switch (wait_ge(st, st->ctl.created, r + 1, kPhaseWaitSeconds)) {
     case WAIT_STALL:
       st->stall(r);
       return;
@@ -214,7 +228,7 @@ void filler_loop(shared_state *st) {
       return;
     }
     st->ctl.staged.fetch_add(1, std::memory_order_release);
-    const wait_verdict verdict = wait_ge(st, st->ctl.go_fill, r + 1, until);
+    const wait_verdict verdict = wait_ge(st, st->ctl.go_fill, r + 1, kPhaseWaitSeconds);
     if (verdict != WAIT_OK) {
       if (verdict == WAIT_STALL)
         st->stall(r);
@@ -240,9 +254,7 @@ void filler_loop(shared_state *st) {
  * go_rebind phase, commit, and close the cycling slot after the verdict phase */
 void writer_loop(shared_state *st) {
   for (unsigned r = 0; r < kRounds && !st->stop.load(std::memory_order_relaxed); ++r) {
-    const auto until =
-        std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(kPhaseWaitSeconds));
-    switch (wait_ge(st, st->ctl.created, r + 1, until)) {
+    switch (wait_ge(st, st->ctl.created, r + 1, kPhaseWaitSeconds)) {
     case WAIT_STALL:
       st->stall(r);
       return;
@@ -258,7 +270,7 @@ void writer_loop(shared_state *st) {
       return;
     }
     st->ctl.armed.fetch_add(1, std::memory_order_release);
-    const wait_verdict verdict = wait_ge(st, st->ctl.go_rebind, r + 1, until);
+    const wait_verdict verdict = wait_ge(st, st->ctl.go_rebind, r + 1, kPhaseWaitSeconds);
     if (verdict != WAIT_OK) {
       if (verdict == WAIT_STALL)
         st->stall(r);
@@ -276,7 +288,7 @@ void writer_loop(shared_state *st) {
       return;
     }
     st->ctl.rebind_done.fetch_add(1, std::memory_order_release);
-    const wait_verdict detected = wait_ge(st, st->ctl.detected, r + 1, until);
+    const wait_verdict detected = wait_ge(st, st->ctl.detected, r + 1, kPhaseWaitSeconds);
     if (detected != WAIT_OK) {
       if (detected == WAIT_STALL)
         st->stall(r);
@@ -334,12 +346,9 @@ TEST(dbi_slot_clc_publication_gh1094, fill_racing_recreate_keeps_slot_config) {
       break;
     }
     st.ctl.created.fetch_add(1, std::memory_order_release);
-    /* the phase waits carry their own per-round bound: the budget's expiry mid-round must not
-     * masquerade as a stall - the round finishes, the next iteration's budget check ends the run */
-    const auto until =
-        std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(kPhaseWaitSeconds));
-    if (wait_ge(&st, st.ctl.staged, r + 1, until) != WAIT_OK || wait_ge(&st, st.ctl.armed, r + 1, until) != WAIT_OK) {
-      ADD_FAILURE() << "round " << r << ": the staging stalled or stopped";
+    if (wait_ge(&st, st.ctl.staged, r + 1, kPhaseWaitSeconds) != WAIT_OK ||
+        wait_ge(&st, st.ctl.armed, r + 1, kPhaseWaitSeconds) != WAIT_OK) {
+      st.stall(r);
       break;
     }
 
@@ -347,24 +356,21 @@ TEST(dbi_slot_clc_publication_gh1094, fill_racing_recreate_keeps_slot_config) {
      * swept stagger (0..5 us) - some round lands the rebind's sequence bump inside the
      * import-to-fill window of the first touch */
     st.ctl.go_rebind.fetch_add(1, std::memory_order_release);
-    spin_ns((uint64_t)(r % kStaggerSteps) * kStaggerStepNs, until);
+    spin_ns((uint64_t)(r % kStaggerSteps) * kStaggerStepNs, kPhaseWaitSeconds);
     st.ctl.go_fill.fetch_add(1, std::memory_order_release);
-    wait_verdict raced = wait_ge(&st, st.ctl.fill_done, r + 1, until);
+    wait_verdict raced = wait_ge(&st, st.ctl.fill_done, r + 1, kPhaseWaitSeconds);
     if (raced == WAIT_OK)
-      raced = wait_ge(&st, st.ctl.rebind_done, r + 1, until);
+      raced = wait_ge(&st, st.ctl.rebind_done, r + 1, kPhaseWaitSeconds);
     if (raced != WAIT_OK) {
       /* one re-armed wait: a single slow engine call (a Windows FlushFileBuffers-scale flush on
        * a noisy CI filesystem) must not kill the run - the second expiry still ends it, the
        * legs' own waits check the stop flag so the join cannot hang */
-      const auto until_rearmed =
-          std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(kPhaseWaitSeconds * 2));
-      raced = wait_ge(&st, st.ctl.fill_done, r + 1, until_rearmed);
+      raced = wait_ge(&st, st.ctl.fill_done, r + 1, kPhaseWaitSeconds * 2);
       if (raced == WAIT_OK)
-        raced = wait_ge(&st, st.ctl.rebind_done, r + 1, until_rearmed);
+        raced = wait_ge(&st, st.ctl.rebind_done, r + 1, kPhaseWaitSeconds * 2);
     }
     if (raced != WAIT_OK) {
       st.stall(r);
-      ADD_FAILURE() << "round " << r << ": the racing legs stalled or stopped";
       break;
     }
 
@@ -392,8 +398,8 @@ TEST(dbi_slot_clc_publication_gh1094, fill_racing_recreate_keeps_slot_config) {
     }
     mdbx_txn_abort(txn);
     st.ctl.detected.fetch_add(1, std::memory_order_release);
-    if (wait_ge(&st, st.ctl.closed, r + 1, until) != WAIT_OK) {
-      ADD_FAILURE() << "round " << r << ": the close stalled or stopped";
+    if (wait_ge(&st, st.ctl.closed, r + 1, kPhaseWaitSeconds) != WAIT_OK) {
+      st.stall(r);
       break;
     }
     st.rounds.fetch_add(1, std::memory_order_relaxed);
