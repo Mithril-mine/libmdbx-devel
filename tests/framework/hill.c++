@@ -93,9 +93,17 @@ bool testcase_hill::run() {
     if (unlikely(err != MDBX_SUCCESS)) {
       if (err == MDBX_MAP_FULL && config.params.ignore_dbfull) {
         log_notice("uphill: bailout at insert-a due '%s'", mdbx_strerror(err));
+        /* CLANG/LLVM C++ library could stupidly copy std::set<> item-by-item,
+         * i.e. with insertion(s) & comparison(s), which will cause null dereference
+         * during call mdbx_cmp() with zero txn. So it is the workaround for this:
+         *  - explicitly make copies of the `speculums`;
+         *  - explicitly move relevant copy after transaction end,
+         *    as in the txn_end()/breakable_commit() (test.c++). */
+        SET speculum_committed_copy(ItemCompare(this));
+        speculum_committed_copy = speculum_committed;
         txn_restart(true, false);
         serial_count = committed_serial;
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
       failure_perror("mdbx_put(insert-a.1)", err);
@@ -106,14 +114,18 @@ bool testcase_hill::run() {
     }
 
     if (++txn_nops >= config.params.batch_write) {
+      /* libc++: copy while the txn is alive, move-assign after its end - the txn_end() workaround (test.c++). */
+      SET speculum_committed_copy(ItemCompare(this)), speculum_copy(ItemCompare(this));
+      speculum_committed_copy = speculum_committed;
+      speculum_copy = speculum;
       err = breakable_restart();
       if (unlikely(err != MDBX_SUCCESS)) {
         log_notice("uphill: bailout at commit due '%s'", mdbx_strerror(err));
         serial_count = committed_serial;
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
-      speculum_committed = speculum;
+      speculum_committed = std::move(speculum_copy);
       committed_serial = a_serial;
       txn_nops = 0;
       if (!speculum_verify()) {
@@ -129,9 +141,12 @@ bool testcase_hill::run() {
     if (unlikely(err != MDBX_SUCCESS)) {
       if (err == MDBX_MAP_FULL && config.params.ignore_dbfull) {
         log_notice("uphill: bailout at insert-b due '%s'", mdbx_strerror(err));
+        /* libc++: copy while the txn is alive, move-assign after its end - the txn_end() workaround (test.c++). */
+        SET speculum_committed_copy(ItemCompare(this));
+        speculum_committed_copy = speculum_committed;
         txn_restart(true, false);
         serial_count = committed_serial;
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
       failure_perror("mdbx_put(insert-b)", err);
@@ -142,14 +157,18 @@ bool testcase_hill::run() {
     }
 
     if (++txn_nops >= config.params.batch_write) {
+      /* libc++: copy while the txn is alive, move-assign after its end - the txn_end() workaround (test.c++). */
+      SET speculum_committed_copy(ItemCompare(this)), speculum_copy(ItemCompare(this));
+      speculum_committed_copy = speculum_committed;
+      speculum_copy = speculum;
       err = breakable_restart();
       if (unlikely(err != MDBX_SUCCESS)) {
         log_notice("uphill: bailout at commit due '%s'", mdbx_strerror(err));
         serial_count = committed_serial;
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
-      speculum_committed = speculum;
+      speculum_committed = std::move(speculum_copy);
       committed_serial = a_serial;
       txn_nops = 0;
       if (!speculum_verify()) {
@@ -166,9 +185,12 @@ bool testcase_hill::run() {
     if (unlikely(err != MDBX_SUCCESS)) {
       if (err == MDBX_MAP_FULL && config.params.ignore_dbfull) {
         log_notice("uphill: bailout at update-a due '%s'", mdbx_strerror(err));
+        /* libc++: copy while the txn is alive, move-assign after its end - the txn_end() workaround (test.c++). */
+        SET speculum_committed_copy(ItemCompare(this));
+        speculum_committed_copy = speculum_committed;
         txn_restart(true, false);
         serial_count = committed_serial;
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
       failure_perror("mdbx_replace(update-a: 1->0)", err);
@@ -179,14 +201,18 @@ bool testcase_hill::run() {
     }
 
     if (++txn_nops >= config.params.batch_write) {
+      /* libc++: copy while the txn is alive, move-assign after its end - the txn_end() workaround (test.c++). */
+      SET speculum_committed_copy(ItemCompare(this)), speculum_copy(ItemCompare(this));
+      speculum_committed_copy = speculum_committed;
+      speculum_copy = speculum;
       err = breakable_restart();
       if (unlikely(err != MDBX_SUCCESS)) {
         log_notice("uphill: bailout at commit due '%s'", mdbx_strerror(err));
         serial_count = committed_serial;
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
-      speculum_committed = speculum;
+      speculum_committed = std::move(speculum_copy);
       committed_serial = a_serial;
       txn_nops = 0;
       if (!speculum_verify()) {
@@ -202,9 +228,12 @@ bool testcase_hill::run() {
     if (unlikely(err != MDBX_SUCCESS)) {
       if (err == MDBX_MAP_FULL && config.params.ignore_dbfull) {
         log_notice("uphill: bailout at delete-b due '%s'", mdbx_strerror(err));
+        /* libc++: copy while the txn is alive, move-assign after its end - the txn_end() workaround (test.c++). */
+        SET speculum_committed_copy(ItemCompare(this));
+        speculum_committed_copy = speculum_committed;
         txn_restart(true, false);
         serial_count = committed_serial;
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
       failure_perror("mdbx_del(b)", err);
@@ -215,14 +244,18 @@ bool testcase_hill::run() {
     }
 
     if (++txn_nops >= config.params.batch_write) {
+      /* libc++: copy while the txn is alive, move-assign after its end - the txn_end() workaround (test.c++). */
+      SET speculum_committed_copy(ItemCompare(this)), speculum_copy(ItemCompare(this));
+      speculum_committed_copy = speculum_committed;
+      speculum_copy = speculum;
       err = breakable_restart();
       if (unlikely(err != MDBX_SUCCESS)) {
         log_notice("uphill: bailout at commit due '%s'", mdbx_strerror(err));
         serial_count = committed_serial;
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
-      speculum_committed = speculum;
+      speculum_committed = std::move(speculum_copy);
       committed_serial = a_serial;
       txn_nops = 0;
       if (!speculum_verify()) {
@@ -306,8 +339,16 @@ bool testcase_hill::run() {
     if (unlikely(err != MDBX_SUCCESS)) {
       if (err == MDBX_MAP_FULL && config.params.ignore_dbfull) {
         log_notice("downhill: bailout at update-a due '%s'", mdbx_strerror(err));
+        /* CLANG/LLVM C++ library could stupidly copy std::set<> item-by-item,
+         * i.e. with insertion(s) & comparison(s), which will cause null dereference
+         * during call mdbx_cmp() with zero txn. So it is the workaround for this:
+         *  - explicitly make copies of the `speculums`;
+         *  - explicitly move relevant copy after transaction end,
+         *    as in the txn_end()/breakable_commit() (test.c++). */
+        SET speculum_committed_copy(ItemCompare(this));
+        speculum_committed_copy = speculum_committed;
         txn_end(true);
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
       failure_perror("mdbx_put(update-a: 0->1)", err);
@@ -318,13 +359,17 @@ bool testcase_hill::run() {
     }
 
     if (++txn_nops >= config.params.batch_write) {
+      /* libc++: copy while the txn is alive, move-assign after its end - the txn_end() workaround (test.c++). */
+      SET speculum_committed_copy(ItemCompare(this)), speculum_copy(ItemCompare(this));
+      speculum_committed_copy = speculum_committed;
+      speculum_copy = speculum;
       err = breakable_restart();
       if (unlikely(err != MDBX_SUCCESS)) {
         log_notice("downhill: bailout at commit due '%s'", mdbx_strerror(err));
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
-      speculum_committed = speculum;
+      speculum_committed = std::move(speculum_copy);
       txn_nops = 0;
       if (!speculum_verify()) {
         log_notice("downhill: bailout after update-a, after commit");
@@ -339,8 +384,11 @@ bool testcase_hill::run() {
     if (unlikely(err != MDBX_SUCCESS)) {
       if (err == MDBX_MAP_FULL && config.params.ignore_dbfull) {
         log_notice("downhill: bailout at insert-a due '%s'", mdbx_strerror(err));
+        /* libc++: copy while the txn is alive, move-assign after its end - the txn_end() workaround (test.c++). */
+        SET speculum_committed_copy(ItemCompare(this));
+        speculum_committed_copy = speculum_committed;
         txn_end(true);
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
       failure_perror("mdbx_put(insert-b)", err);
@@ -351,13 +399,17 @@ bool testcase_hill::run() {
     }
 
     if (++txn_nops >= config.params.batch_write) {
+      /* libc++: copy while the txn is alive, move-assign after its end - the txn_end() workaround (test.c++). */
+      SET speculum_committed_copy(ItemCompare(this)), speculum_copy(ItemCompare(this));
+      speculum_committed_copy = speculum_committed;
+      speculum_copy = speculum;
       err = breakable_restart();
       if (unlikely(err != MDBX_SUCCESS)) {
         log_notice("downhill: bailout at commit due '%s'", mdbx_strerror(err));
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
-      speculum_committed = speculum;
+      speculum_committed = std::move(speculum_copy);
       txn_nops = 0;
       if (!speculum_verify()) {
         log_notice("downhill: bailout after insert-b, after commit");
@@ -372,8 +424,11 @@ bool testcase_hill::run() {
     if (unlikely(err != MDBX_SUCCESS)) {
       if (err == MDBX_MAP_FULL && config.params.ignore_dbfull) {
         log_notice("downhill: bailout at delete-a due '%s'", mdbx_strerror(err));
+        /* libc++: copy while the txn is alive, move-assign after its end - the txn_end() workaround (test.c++). */
+        SET speculum_committed_copy(ItemCompare(this));
+        speculum_committed_copy = speculum_committed;
         txn_end(true);
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
       failure_perror("mdbx_del(a)", err);
@@ -384,13 +439,17 @@ bool testcase_hill::run() {
     }
 
     if (++txn_nops >= config.params.batch_write) {
+      /* libc++: copy while the txn is alive, move-assign after its end - the txn_end() workaround (test.c++). */
+      SET speculum_committed_copy(ItemCompare(this)), speculum_copy(ItemCompare(this));
+      speculum_committed_copy = speculum_committed;
+      speculum_copy = speculum;
       err = breakable_restart();
       if (unlikely(err != MDBX_SUCCESS)) {
         log_notice("downhill: bailout at commit due '%s'", mdbx_strerror(err));
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
-      speculum_committed = speculum;
+      speculum_committed = std::move(speculum_copy);
       txn_nops = 0;
       if (!speculum_verify()) {
         log_notice("downhill: bailout after delete-a, after commit");
@@ -405,8 +464,11 @@ bool testcase_hill::run() {
     if (unlikely(err != MDBX_SUCCESS)) {
       if (err == MDBX_MAP_FULL && config.params.ignore_dbfull) {
         log_notice("downhill: bailout at delete-b due '%s'", mdbx_strerror(err));
+        /* libc++: copy while the txn is alive, move-assign after its end - the txn_end() workaround (test.c++). */
+        SET speculum_committed_copy(ItemCompare(this));
+        speculum_committed_copy = speculum_committed;
         txn_end(true);
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
       failure_perror("mdbx_del(b)", err);
@@ -417,13 +479,17 @@ bool testcase_hill::run() {
     }
 
     if (++txn_nops >= config.params.batch_write) {
+      /* libc++: copy while the txn is alive, move-assign after its end - the txn_end() workaround (test.c++). */
+      SET speculum_committed_copy(ItemCompare(this)), speculum_copy(ItemCompare(this));
+      speculum_committed_copy = speculum_committed;
+      speculum_copy = speculum;
       err = breakable_restart();
       if (unlikely(err != MDBX_SUCCESS)) {
         log_notice("downhill: bailout at commit due '%s'", mdbx_strerror(err));
-        speculum = speculum_committed;
+        speculum = std::move(speculum_committed_copy);
         break;
       }
-      speculum_committed = speculum;
+      speculum_committed = std::move(speculum_copy);
       txn_nops = 0;
       if (!speculum_verify()) {
         log_notice("downhill: bailout after delete-b, after commit");
