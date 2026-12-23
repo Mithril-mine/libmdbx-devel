@@ -324,9 +324,12 @@ else()
   set_tests_properties(smoke-fault-cleanup PROPERTIES TIMEOUT 30)
 
   # Enforcement of the test hygiene (issue https://github.com/Mithril-mine/libmdbx-devel/issues/343, item 4): fails when ANY
-  # database file is left in the build tree. Runs only via `ctest -L hygiene`
-  # AFTER the whole corpus (never in parallel with the tests), so it is not
-  # part of the default labels.
+  # database file is left in the build tree. The claim markers of the
+  # isolated_db_guard factory speak for the families a killed copy leaves
+  # behind: a dead owner's family is swept, a live claim or an unprovable
+  # verdict is flagged (tests/AGENTS.md, "Enforcement", the claim-marker
+  # pivot). Runs only via `ctest -L hygiene` AFTER the whole corpus (never
+  # in parallel with the tests), so it is not part of the default labels.
   add_test(NAME hygiene-scan COMMAND $<TARGET_FILE:t_cleanup-tool> --scan ${CMAKE_BINARY_DIR})
   # The testing-API regulation lint (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`, issue https://github.com/Mithril-mine/libmdbx-devel/issues/519): the
   # MDBX_TST_* mirror pins, the sanctioned src/-includes of the gtest units

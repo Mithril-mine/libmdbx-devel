@@ -28,6 +28,16 @@
 /// `mdbx.dat`, `mdbx.lck`). Intended to run as a separate `ctest -L hygiene`
 /// invocation after the whole corpus, when no test is running in parallel.
 /// Symbolic-directory links are not followed to avoid scan cycles.
+///
+/// The claim markers of the isolated_db_guard factory
+/// (tests/support/isolated-db-guard.h++, "<instance>.claim" over a
+/// "<base>.<pid>.<stamp>" instance) are the pivot for the families a killed
+/// copy leaves behind: the scan probes the claim - a dead owner's family is
+/// swept (the factory's own ENSURE-refused deletion, the instance first, the
+/// marker last), a live claim (a process still holding the files after the
+/// corpus) and an unprovable verdict are flagged like any leftover, and a
+/// "<anything>.claim" name that does not carry the factory's instance token
+/// is not the factory's and stays invisible.
 
 #include "mdbx.h"
 
@@ -55,6 +65,93 @@ static int delete_mode(int argc, const char *const argv[]) {
 }
 
 static int scan_failures = 0;
+
+/* The instance-token shape of the isolated_db_guard factory
+ * ("<base>.<pid>.<stamp>"): the trailing run of digits and dots with at least
+ * one digit, bounded by a character that is neither. The named twin of
+ * instance_token_p() in tests/support/isolated-db-guard.h++ - that header
+ * pulls gtest and cannot be included in this tool; the check is deliberately
+ * shape-blind inside those rules for the same reason the twin states: a name
+ * it lets through that no factory instance carries is harmless, the claim
+ * probe and the deletions' ENSURE gates decide what the files actually are. */
+static bool instance_name_token_p(const char *name, size_t length) {
+  size_t begin = length;
+  while (begin > 0 && ((name[begin - 1] >= '0' && name[begin - 1] <= '9') || name[begin - 1] == '.'))
+    --begin;
+  /* the dot joining the base and the token is the base's, not the token's own */
+  if (begin < length && name[begin] == '.')
+    ++begin;
+  if (begin >= length || name[begin] == '.' || name[length - 1] == '.')
+    return false;
+  bool digits = false;
+  for (size_t i = begin; i < length; ++i) {
+    if (name[i] >= '0' && name[i] <= '9')
+      digits = true;
+    else if (name[i] != '.')
+      return false;
+  }
+  return digits;
+}
+
+/* The verdict for the family a claim marker speaks for ("<instance>.claim"
+ * beside "<instance>" and "<instance>-lck"): the marker is probed the
+ * factory's own way (an exclusive read-only open). MDBX_BUSY - a live copy
+ * holds the files after the corpus: exactly what the scan exists to catch,
+ * the family is flagged. MDBX_SUCCESS or MDBX_ENOFILE (already swept between
+ * the readdir and the probe) - the owner is gone and the family is swept the
+ * factory's own way: the instance first, the marker last, every deletion
+ * through MDBX_ENV_ENSURE_UNUSED, so a holder the probe's snapshot missed
+ * answers BUSY and stays for the next scan's flag; the swept families are
+ * reported on the stdout. Any other probe code - no provable verdict, the
+ * family is flagged (the scan passes only what it has proven clean or
+ * reclaimed). A "<anything>.claim" name whose instance part does not carry
+ * the factory's token shape is not the factory's and is left invisible. */
+/* @anchor: hygiene-scan-claim-marker-pivot */
+static void scan_claim_marker(const char *marker_full) {
+  static const char suffix[] = ".claim";
+  const size_t suffix_length = sizeof(suffix) - 1;
+  const size_t marker_length = strlen(marker_full);
+  char instance_full[4096];
+  if (marker_length <= suffix_length || marker_length >= sizeof(instance_full) ||
+      memcmp(marker_full + marker_length - suffix_length, suffix, suffix_length) != 0 ||
+      !instance_name_token_p(marker_full, marker_length - suffix_length))
+    return; /* not the factory's marker shape */
+  memcpy(instance_full, marker_full, marker_length - suffix_length);
+  instance_full[marker_length - suffix_length] = 0;
+
+  MDBX_env *probe = nullptr;
+  int rc = mdbx_env_create(&probe);
+  if (rc == MDBX_SUCCESS)
+    rc = mdbx_env_open(probe, marker_full, MDBX_NOSUBDIR | MDBX_RDONLY | MDBX_EXCLUSIVE, 0);
+  if (probe)
+    mdbx_env_close(probe);
+
+  if (rc == MDBX_BUSY) {
+    fprintf(stderr, "cleanup-tool: leftover database files of a live claim `%s` (instance `%s`)\n", marker_full,
+            instance_full);
+    ++scan_failures;
+    return;
+  }
+  if (rc != MDBX_SUCCESS && rc != MDBX_ENOFILE) {
+    fprintf(stderr, "cleanup-tool: leftover database files behind `%s`, the claim verdict %d (%s)\n", marker_full, rc,
+            mdbx_strerror(rc));
+    ++scan_failures;
+    return;
+  }
+  rc = mdbx_env_delete(instance_full, MDBX_ENV_ENSURE_UNUSED);
+  if (rc != MDBX_SUCCESS && rc != MDBX_RESULT_TRUE && rc != MDBX_ENOFILE) {
+    fprintf(stderr, "cleanup-tool: unable sweep the dead instance `%s`, error %d (%s)\n", instance_full, rc,
+            mdbx_strerror(rc));
+    ++scan_failures;
+  }
+  rc = mdbx_env_delete(marker_full, MDBX_ENV_ENSURE_UNUSED);
+  if (rc != MDBX_SUCCESS && rc != MDBX_RESULT_TRUE && rc != MDBX_ENOFILE) {
+    fprintf(stderr, "cleanup-tool: unable sweep the dead claim `%s`, error %d (%s)\n", marker_full, rc,
+            mdbx_strerror(rc));
+    ++scan_failures;
+  }
+  printf("cleanup-tool: swept the dead instance family of `%s`\n", instance_full);
+}
 
 #ifdef _WIN32
 
@@ -95,6 +192,19 @@ static void scan_dir_w(const wchar_t *path) {
     } else if (is_database_leftover_w(ffd.cFileName)) {
       fwprintf(stderr, L"cleanup-tool: leftover database file `%ls`\n", full.c_str());
       ++scan_failures;
+    } else {
+      const size_t name_length = wcslen(ffd.cFileName);
+      if (name_length > (sizeof(".claim") - 1) &&
+          wcsncmp(ffd.cFileName + name_length - (sizeof(".claim") - 1), L".claim", sizeof(".claim") - 1) == 0) {
+        /* the mdbx calls take the narrow UTF-8 path (env_guard.h++'s preamble
+         * hygiene does not reach this tool, the conversion is explicit) */
+        char narrow[4096];
+        if (WideCharToMultiByte(CP_UTF8, 0, full.c_str(), -1, narrow, sizeof(narrow), NULL, NULL) == 0) {
+          fwprintf(stderr, L"cleanup-tool: unable convert `%ls` to the narrow path\n", full.c_str());
+          ++scan_failures;
+        } else
+          scan_claim_marker(narrow);
+      }
     }
   } while (FindNextFileW(handle, &ffd) != 0);
   FindClose(handle);
@@ -163,6 +273,11 @@ static void scan_dir(const char *path, unsigned depth) {
     } else if (is_database_leftover(entry->d_name, strlen(entry->d_name))) {
       fprintf(stderr, "cleanup-tool: leftover database file `%s`\n", full);
       ++scan_failures;
+    } else {
+      const size_t name_length = strlen(entry->d_name);
+      if (name_length > sizeof(".claim") - 1 &&
+          strcmp(entry->d_name + name_length - (sizeof(".claim") - 1), ".claim") == 0)
+        scan_claim_marker(full);
     }
   }
   closedir(dir);
