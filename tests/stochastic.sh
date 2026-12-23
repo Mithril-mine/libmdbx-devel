@@ -21,7 +21,7 @@
 if [ "${BASH_VERSION}" \< "4.3" ]; then
   echo "Bash-shell 4.3 or later is REQUIRED." >&2
   echo "Present Bash-shell version is '${BASH_VERSION}' (BASH_VERSION)" >&2
-  exit
+  exit 1
 fi
 
 LIST=basic
@@ -195,7 +195,7 @@ do
   ;;
   --pagesize|--page-size)
     case "$2" in
-      min|max|256|512|1024|2048|4096|8192|16386|32768|65536)
+      min|max|256|512|1024|2048|4096|8192|16384|32768|65536)
         PAGESIZE=$2
       ;;
       1|1k|1K|k|K)
@@ -220,7 +220,7 @@ do
         PAGESIZE=$((1024*64))
       ;;
       "default"|"min"|"max")
-        PAGEIZE=$2
+        PAGESIZE=$2
       ;;
       *)
         echo "Invalid page size '$2'"
@@ -447,10 +447,37 @@ case ${UNAME} in
     else
       mkdir -p $TESTDB_DIR && rm -f $TESTDB_DIR/*
     fi
-    pagesize=$(($(LC_ALL=C vm_stat | grep -o 'page size of [0-9]\+ bytes' | cut -d' ' -f 4) / 1024))
-    freepages=$(LC_ALL=C vm_stat | grep '^Pages free:' | grep -o '[0-9]\+\.$' | cut -d'.' -f 1)
-    ram_avail_mb=$((pagesize * freepages / 1024))
-    echo "pagesize ${pagesize}K, freepages ${freepages}, ram_avail_mb ${ram_avail_mb}"
+    # vm_stat names the free pages "Pages free: N." before macOS 14 (Sonoma)
+    # and "Free page count: N" from Sonoma on; both spellings are parsed,
+    # the sysctl probes are the fallback. A failed measurement is reported
+    # loudly below (or silently tolerated with --dont-check-ram-size):
+    # never a zeroed/garbage RAM estimate, which would silently shrink or
+    # blow the test-db geometry.
+    vmstat_out=$(LC_ALL=C vm_stat 2>/dev/null || true)
+    pagesize=$(printf '%s\n' "${vmstat_out}" | grep -o 'page size of [0-9]\+ bytes' | cut -d' ' -f 4 || true)
+    freepages=$(printf '%s\n' "${vmstat_out}" | grep '^Pages free:' | grep -o '[0-9]\+\.$' | cut -d'.' -f 1 || true)
+    [ -n "${freepages:-}" ] || freepages=$(printf '%s\n' "${vmstat_out}" | grep '^Free page count:' | grep -o '[0-9]\+$' || true)
+    [ -n "${pagesize:-}" ] || pagesize=$(sysctl -n hw.pagesize 2>/dev/null || true)
+    [ -n "${freepages:-}" ] || freepages=$(sysctl -n vm.page_free_count 2>/dev/null || true)
+    if [ -n "${pagesize:-}" ] && [ -n "${freepages:-}" ]; then
+      pagesize=$((pagesize / 1024))
+      ram_avail_mb=$((pagesize * freepages / 1024))
+      echo "pagesize ${pagesize}K, freepages ${freepages}, ram_avail_mb ${ram_avail_mb}"
+    elif [ "$DONT_CHECK_RAM" = yes ]; then
+      echo "WARNING: the Darwin RAM probe (vm_stat/sysctl) measured nothing, going on (--dont-check-ram-size)" >&2
+      ram_avail_mb=0
+    else
+      echo "=== ERROR: failed to measure the available RAM on Darwin (vm_stat and sysctl probes)" >&2
+      echo "--- raw vm_stat:" >&2
+      printf '%s\n' "${vmstat_out}" | head -n 20 >&2
+      echo "--- sysctl -n hw.pagesize:" >&2
+      probe_out=$(sysctl -n hw.pagesize 2>&1 || true)
+      printf '%s\n' "${probe_out}" >&2
+      echo "--- sysctl -n vm.page_free_count:" >&2
+      probe_out=$(sysctl -n vm.page_free_count 2>&1 || true)
+      printf '%s\n' "${probe_out}" >&2
+      exit 4
+    fi
   ;;
 
   MSYS*|MINGW*)
@@ -821,7 +848,20 @@ function pass {
 
     seed=$(($(date +%s) + RANDOM))
     subcase=0
-    for id in $(seq 1 ${cases} | shuf); do
+    # Fisher-Yates over the ids 1..cases, $RANDOM only: the previous
+    # `seq | shuf` needed the GNU coreutils that a stock macOS lacks, and
+    # their absence silently ran zero probes under the green "ALL DONE".
+    ids=()
+    for ((i = 1; i <= cases; ++i)); do
+      ids[i-1]=$i
+    done
+    for ((i = cases - 1; i > 0; --i)); do
+      j=$((RANDOM % (i + 1)))
+      tmp=${ids[i]}
+      ids[i]=${ids[j]}
+      ids[j]=$tmp
+    done
+    for id in "${ids[@]}"; do
       caption="$((++count)) ${caseset_id2caption[${id}]}, case $((++subcase))/${id} of ${cases}" probe \
         --prng-seed=${seed} --pagesize=${PAGESIZE} --size-upper-upto=${db_size_mb}M ${caseset_id2args[${id}]} --nops=$nops --batch.write=$wbatch
       if [[ ${whole_timeout} != "" && $(date +%s) > ${whole_timeout} ]]; then

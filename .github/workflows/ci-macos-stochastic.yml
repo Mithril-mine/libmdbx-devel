@@ -1,0 +1,66 @@
+name: ci-macos-stochastic
+
+# The `make test-stochastic` leg on macOS: tests/stochastic.sh really runs
+# the multi-process mdbx_test probes there. It silently went green without
+# a single probe before - the bash<4.3 guard exited 0, the probe loop fed
+# by the absent seq/shuf was empty, and the Sonoma vm_stat broke the RAM
+# probe; the darwin leg of the script is fixed to run for real, and this
+# job pins it nightly. Needs bash >= 4.3: the stock /bin/bash of the macOS
+# images is 3.2, so Homebrew's bash is installed and both make's probe
+# (`env bash`) and the script's `#!/usr/bin/env bash` take it from PATH.
+# A dedicated workflow with its own concurrency group: the ci-macos
+# cancel-in-progress nightly fan-outs must not cancel it (and vice versa).
+
+env:
+  CI: GITHUB
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    - cron: "47 0 * * *"
+      timezone: "Europe/Moscow"
+  workflow_dispatch:
+
+jobs:
+  stochastic:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          submodules: true
+      - name: install build prerequisites (bash >= 4.3, cmake, ninja)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A bare `command -v bash` is not enough: the /bin/bash 3.2 of the
+          # image answers it, and GNUmakefile turns test-stochastic back
+          # into the echo-skip for a bash < 4.3 - hence the version guard.
+          bash_ok=no
+          if command -v bash >/dev/null 2>&1; then
+            bash_ok=yes
+            [ "$(bash -c 'echo "${BASH_VERSION%%.*}"')" -ge 4 ] || bash_ok=no
+          fi
+          if [ "${bash_ok}" = no ]; then
+            brew install bash
+          fi
+          command -v cmake >/dev/null 2>&1 || brew install cmake
+          command -v ninja >/dev/null 2>&1 || brew install ninja
+          bash --version | head -n 1
+          cmake --version | head -n 1
+          ninja --version
+      - name: make test-stochastic
+        shell: bash
+        run: |
+          set -euo pipefail
+          make test-stochastic

@@ -144,6 +144,8 @@ that the registry does not have.
 | `android-nightly` | `ci-android` schedule (the r26d/r27d build-only matrix + the r29 arm64 gate + the emulator pilot) |
 | `win-nightly` | `ci-windows` schedule (the settled option-deviation cells + the static/CRT/toolset/target legs) |
 
+The nightly macOS stochastic leg stands beside the profiles: `ci-macos-stochastic.yml` (schedule cron `47 0 * * *` + `workflow_dispatch`) runs `make test-stochastic` on `macos-latest` with its own concurrency group; the job installs the brew bash >= 4.3 that both make and the script's shebang take from PATH — without it (and before the script's darwin-leg fixes) the run silently went green without a single probe.
+
 `ci-windows` nightly runs the `win-nightly-gate` composition (the `win-gate` and `win-nightly` profiles); the platform workflows also
 consume `repository_dispatch {dispatch-event}` (payload `ref`) — the shared agent
 fan-out signal (together with `ci-dispatch` and `ci-mcp-shared-graph-memory`).
