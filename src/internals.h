@@ -563,6 +563,30 @@ struct MDBX_env {
     int probe_err, wait_err;
   } tst_lck_inject;
   /*< dist-cutoff-end */
+  /*> dist-cutoff-begin */
+  /* The dbi registry's hold injectors armed by the testing API alone
+   * (tests/api.{h,c}, mdbx_tst_dbi_fill_hold_arm()/mdbx_tst_dbi_rebind_hold_arm()):
+   * the next shared-slot fill (tbl_setup_ifneed_shared(), src/table.c) and the
+   * next dbi_rebind() (src/dbi.c) freeze at their armed windows - the fill right
+   * after its baseline sequence read, the rebind right after its poison-window
+   * bump - report themselves by the hit words and spin until the release words,
+   * so a regression unit lands the other actor's complete run inside the held
+   * window (the fill-vs-rebind interleave of the issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1094, the lck hooks
+   * precedent of first-open-choice-race-gh0891). Zero armed words when unarmed -
+   * one relaxed load and an untaken branch on these cold paths alone, inert
+   * unless called (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`).
+   * A debug instrument (the TST_RDT_JOURNAL tier discipline): compiled only at
+   * MDBX_DEBUG > 0 - at MDBX_DEBUG < 1 no state in the structure, no traces in
+   * the executable code. The env is calloc'd (src/api-env.c), the zeroed state
+   * is the unarmed one. */
+#if MDBX_DEBUG > 0
+  struct {
+    mdbx_atomic_uint32_t fill_armed, fill_hit, fill_release;
+    mdbx_atomic_uint32_t rebind_armed, rebind_hit, rebind_release;
+  } tst_dbi_hold;
+#endif /* MDBX_DEBUG > 0 */
+  /*< dist-cutoff-end */
 
   uint16_t leaf_nodemax;   /* max size of a leaf-node */
   uint16_t branch_nodemax; /* max size of a branch-node */

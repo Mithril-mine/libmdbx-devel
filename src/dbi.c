@@ -440,6 +440,87 @@ static __cold void dbi_rebind_tracking_discharge(MDBX_env *const env, MDBX_txn *
     }
   }
 }
+/*> dist-cutoff-begin */
+/* The tests' hold of the next shared-slot fill and of the next rebind, armed
+ * through the testing API (mdbx_tst_dbi_fill_hold_arm()/
+ * mdbx_tst_dbi_rebind_hold_arm(), tests/api.h): the entrant that finds the arm
+ * consumes it, reports itself by the hit word and spins until the release
+ * (mdbx_tst_dbi_fill_hold_release()/mdbx_tst_dbi_rebind_hold_release()),
+ * holding its window - the fill's between its baseline sequence read and its
+ * stores (the consult lives beside it, src/table.c
+ * tst_dbi_fill_hold_consult()), the rebind's between its poison-window bump
+ * and its config stores, so the consult below sits right after the bump. The
+ * regression units land the other actor's complete run inside the held
+ * window, forcing the fill-vs-rebind interleave of the issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1094 deterministically
+ * (the lck hooks precedent of first-open-choice-race-gh0891). Dev-only: the
+ * only caller of these six is tests/api.c, cut from the amalgamated sources;
+ * the consult costs one relaxed load on this cold path of the dev tree, and
+ * in the amalgamated sources neither these functions nor the state
+ * (MDBX_env::tst_dbi_hold, src/internals.h) nor the call sites remain. A
+ * debug instrument (the TST_RDT_JOURNAL tier discipline): compiled only at
+ * MDBX_DEBUG > 0 - at MDBX_DEBUG < 1 no symbols, no state, no call sites
+ * (the call sites go through the gate macros of src/proto.h); the CHECKING
+ * tiers carry none of it, the injectors add no assert checks of their own. */
+#if MDBX_DEBUG > 0
+MDBX_INTERNAL int dbi_tst_fill_hold_arm(MDBX_env *const env) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+  atomic_store32(&env->tst_dbi_hold.fill_release, 0, mo_Relaxed);
+  atomic_store32(&env->tst_dbi_hold.fill_hit, 0, mo_Relaxed);
+  atomic_store32(&env->tst_dbi_hold.fill_armed, 1, mo_AcquireRelease);
+  return MDBX_SUCCESS;
+}
+
+MDBX_INTERNAL int dbi_tst_fill_hold_hit(const MDBX_env *const env) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+  return atomic_load32(&env->tst_dbi_hold.fill_hit, mo_AcquireRelease) ? MDBX_RESULT_TRUE : MDBX_RESULT_FALSE;
+}
+
+MDBX_INTERNAL int dbi_tst_fill_hold_release(MDBX_env *const env) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+  atomic_store32(&env->tst_dbi_hold.fill_release, 1, mo_AcquireRelease);
+  return MDBX_SUCCESS;
+}
+
+MDBX_INTERNAL int dbi_tst_rebind_hold_arm(MDBX_env *const env) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+  atomic_store32(&env->tst_dbi_hold.rebind_release, 0, mo_Relaxed);
+  atomic_store32(&env->tst_dbi_hold.rebind_hit, 0, mo_Relaxed);
+  atomic_store32(&env->tst_dbi_hold.rebind_armed, 1, mo_AcquireRelease);
+  return MDBX_SUCCESS;
+}
+
+MDBX_INTERNAL int dbi_tst_rebind_hold_hit(const MDBX_env *const env) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+  return atomic_load32(&env->tst_dbi_hold.rebind_hit, mo_AcquireRelease) ? MDBX_RESULT_TRUE : MDBX_RESULT_FALSE;
+}
+
+MDBX_INTERNAL int dbi_tst_rebind_hold_release(MDBX_env *const env) {
+  if (unlikely(!env))
+    return MDBX_EINVAL;
+  atomic_store32(&env->tst_dbi_hold.rebind_release, 1, mo_AcquireRelease);
+  return MDBX_SUCCESS;
+}
+
+static __always_inline void tst_dbi_rebind_hold_consult(MDBX_env *const env) {
+  /* The relaxed load gates the CAS: one relaxed load on every call, the
+   * locked RMW only when the arm is found. The relaxed order is enough: a
+   * stale zero only skips the CAS - the same state as a failed one - and
+   * the CAS carries the ordering of the armed path itself. */
+  if (unlikely(atomic_load32(&env->tst_dbi_hold.rebind_armed, mo_Relaxed) != 0) &&
+      atomic_cas32(&env->tst_dbi_hold.rebind_armed, 1, 0)) {
+    atomic_store32(&env->tst_dbi_hold.rebind_hit, 1, mo_AcquireRelease);
+    while (atomic_load32(&env->tst_dbi_hold.rebind_release, mo_AcquireRelease) == 0)
+      atomic_yield();
+  }
+}
+#endif /* MDBX_DEBUG > 0 */
+/*< dist-cutoff-end */
 
 /* Переключение реестра окружения на пересозданную таблицу: «отравление»
  * слота, новые компараторы, флаги и пределы, новый sequence. Не может
@@ -452,6 +533,12 @@ static __cold int dbi_rebind(MDBX_txn *txn, const size_t dbi, unsigned user_flag
   MDBX_env *const env = txn->env;
   env->dbs_flags[dbi] = DB_POISON;
   atomic_store32(&env->dbi_seqs[dbi], dbi_seq_next(env, dbi), mo_AcquireRelease);
+  /*> dist-cutoff-begin */
+  /* the tests' mid-rebind hold: dbs_flags here reads DB_POISON and the slot's
+   * sequence is the bump's, so the raced fill's repair (tbl_slot_repair(),
+   * src/table.c) takes its poison-wait leg while the held window keeps it */
+  TST_DBI_REBIND_HOLD_CONSULT(env);
+  /*< dist-cutoff-end */
 
   const uint32_t seq = dbi_seq_next(env, dbi);
   const uint16_t db_flags = user_flags & DB_PERSISTENT_FLAGS;

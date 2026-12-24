@@ -206,6 +206,52 @@ MDBX_INTERNAL int __must_check_result tbl_purge(MDBX_cursor *mc);
 MDBX_INTERNAL int __must_check_result tbl_stat_summary(const MDBX_txn *txn, MDBX_stat *st);
 MDBX_NOTHROW_PURE_FUNCTION MDBX_INTERNAL txnid_t tbl_root_txnid(const MDBX_txn *txn, const size_t dbi);
 
+/*> dist-cutoff-begin */
+/* The tests' hold injectors of the dbi registry's fill-vs-rebind window
+ * (issues https://github.com/Mithril-mine/libmdbx-devel/issues/1094 and
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1133): the arm/hit/
+ * release triple of each of the two windows - the shared-slot fill
+ * (tbl_setup_ifneed_shared(), src/table.c, between its baseline sequence read
+ * and its stores) and the rebind (dbi_rebind(), src/dbi.c, between its
+ * poison-window bump and its config stores). The entrant that finds the arm
+ * consumes it, reports itself by the hit word and spins until the release,
+ * so a regression unit lands the other actor's complete run inside the held
+ * window. Dev-only: the only caller is tests/api.c, cut from the amalgamated
+ * sources; the armed state lives in MDBX_env::tst_dbi_hold
+ * (src/internals.h), zero = unarmed, inert unless called.
+ *
+ * The tier discipline (the owner's directive, the TST_RDT_JOURNAL pattern of
+ * src/logging_and_debug.h, `@anchor:tests-agents-md-dbi-holds` of
+ * tests/AGENTS.md): a debug instrument gated by MDBX_DEBUG at the build
+ * level, the gates live in the macros themselves - no #if at the call sites.
+ * At MDBX_DEBUG < 1 the consult macros resolve to the void-cast no-ops and
+ * neither these declarations, nor the state, nor the definitions (src/dbi.c)
+ * compile: the compiler deletes the sites, no traces of the injectors in the
+ * engine's executable code. The CHECKING tiers carry none of it: the
+ * injectors add no assert checks of their own. */
+#if MDBX_DEBUG > 0
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int dbi_tst_fill_hold_arm(MDBX_env *env);
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int dbi_tst_fill_hold_hit(const MDBX_env *env);
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int dbi_tst_fill_hold_release(MDBX_env *env);
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int dbi_tst_rebind_hold_arm(MDBX_env *env);
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int dbi_tst_rebind_hold_hit(const MDBX_env *env);
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int dbi_tst_rebind_hold_release(MDBX_env *env);
+
+/* The call sites' gate macros: at MDBX_DEBUG > 0 the consult costs one
+ * relaxed load and an untaken branch on these cold paths, the CAS runs only
+ * when that load finds the arm. The consults are the file-statics of their
+ * home modules (tst_dbi_fill_hold_consult() of src/table.c,
+ * tst_dbi_rebind_hold_consult() of src/dbi.c) - the macro's only users. */
+#define TST_DBI_FILL_HOLD_CONSULT(env) tst_dbi_fill_hold_consult(env)
+#define TST_DBI_REBIND_HOLD_CONSULT(env) tst_dbi_rebind_hold_consult(env)
+#else
+/* At MDBX_DEBUG < 1 the sites resolve to these void-cast no-ops: no state to
+ * read, no branch to take, the compiler deletes them whole. */
+#define TST_DBI_FILL_HOLD_CONSULT(env) ((void)(env))
+#define TST_DBI_REBIND_HOLD_CONSULT(env) ((void)(env))
+#endif /* MDBX_DEBUG > 0 */
+/*< dist-cutoff-end */
+
 /* coherency.c */
 MDBX_INTERNAL bool coherency_check_meta(const MDBX_env *env, const volatile meta_t *meta, bool report);
 MDBX_INTERNAL int coherency_fetch_head(MDBX_txn *txn, const meta_ptr_t head, uint64_t *timestamp);
