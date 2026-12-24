@@ -204,21 +204,41 @@ static __cold void dbi_rename_undo_discharge(MDBX_env *const env, MDBX_txn *cons
     /* abort: имена восстанавливаются в kvs. Переименованное имя могло не
      * дожить до commit и не покидать транзакцию: слот мог быть уже slain
      * dbi_update() (таблица создана и переименована в одной abort-транзакции)
-     * — установка старого имени в slain-слот намеренна, освобождение
-     * нулевого текущего буфера безвредно. */
+     * — установка старого имени в slain-слот намеренна, нулевой текущий
+     * буфер просто не попадает в defer-цепочку. */
     ENSURE_OBJ(env, osal_fastmutex_acquire(&env->dbi_lock) == MDBX_SUCCESS);
+    defer_free_item_t *defer_chain = nullptr;
     while (undo) {
       dbi_rename_undo_t *next = undo->next;
       if (likely(undo->dbi < env->n_dbi)) {
-        osal_free(env->kvs[undo->dbi].name.iov_base);
+        defer_free_item_t *item = env->kvs[undo->dbi].name.iov_base;
         env->kvs[undo->dbi].name.iov_base = undo->name_item;
         env->kvs[undo->dbi].name.iov_len = undo->name_len;
-      } else
-        osal_free(undo->name_item);
+        if (item) {
+          item->next = defer_chain;
+          defer_chain = item;
+        }
+      } else {
+        /* the slot is closed (n_dbi shrank) and its old name buffer is detached
+         * from the kvs, but it was published there before the rename - the
+         * lockfree scan may still hold its copy, so it goes to the same defer
+         * chain: a direct free here would be the same UAF as for the replaced
+         * buffers above */
+        undo->name_item->next = defer_chain;
+        defer_chain = undo->name_item;
+      }
       osal_free(undo);
       undo = next;
     }
-    ENSURE_OBJ(env, osal_fastmutex_release(&env->dbi_lock) == MDBX_SUCCESS);
+    /* The lockfree dbi_open scan copies the name pointer and dereferences it
+     * before its re-check - a direct free here races that scan (the UAF,
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/1129), so all these
+     * buffers go to the 1-second defer chain, as in the other name-release
+     * paths: the delay merely bounds the hazard window of a stale fastpath
+     * snapshot, it is not a happens-before (see the slot-close notes below).
+     * dbi_defer_release() releases dbi_lock on every outcome, also with an
+     * empty chain. */
+    dbi_defer_release(env, defer_chain);
   } else if (txn->parent) {
     /* commit вложенной транзакции: обязательство отката переходит к родителю
      * вместе с изменениями вложенной, undo вложенной предшествует по времени
