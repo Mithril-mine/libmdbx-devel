@@ -24,9 +24,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <cinttypes>
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <string>
 #include <thread>
 
 // Regression test for https://github.com/Mithril-mine/libmdbx-devel/issues/1048,
@@ -86,6 +90,21 @@
 // live copy's files), so the concurrent copies (parallel ctest workers, multi-copy audit
 // runs) neither collide on the path nor share the reader table
 // (https://github.com/Mithril-mine/libmdbx-devel/issues/1117).
+//
+// The slot-owner journal (the same issue's next-level instrument): the CI cells still
+// see the wipe-guard panic fire - the "published pid with a raw zero txnid" shape no
+// engine path produces - and the panic's message names the slot and the pid but not
+// the slot's recent history. The journal (see slot_journal below the shared state)
+// brackets every choreography engine call with a role event carrying the transaction's
+// txnid, and an audit thread snapshots the raw reader table and the lock region's
+// wipe-guard pair through the guardless testing-API instruments
+// (mdbx_tst_reader_slots()/mdbx_tst_lck_wipe_guards()) - the per-slot delta rows join
+// slot<->txnid, a wipe-guard change marks the second initialization itself, and the
+// hunted shape is journalled the tick it appears. The ring's newest window is dumped
+// in place into the unit's own per-copy ".slot-journal.<pid>.<body>.log" every ~20 ms
+// (immediately on the wipe and the first form tick), so the record survives the abort,
+// the parallel copies of an audit run do not overwrite each other's snapshots, and the
+// harness collects the files into the red cell's artifacts.
 //
 // The jitter injection (MDBX_DBG_JITTER via mdbx_setup_debug(), which requires an MDBX_DEBUG>0
 // build; in other builds the flag is silently dropped and the unit runs unjittered) widens the
@@ -184,6 +203,325 @@ struct shared_state {
   }
 };
 
+/* ---------------------------------------------------------------------------
+ * The slot-owner journal (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1117),
+ * the next-level instrument of the CI-abort investigation: the wipe-guard panic of
+ * mdbx_reader_list() names the suffering slot and its pid, but not the slot's recent
+ * history - who owned it last, in which phase the slot was between, and whether the
+ * lock region was re-initialized under the run. This journal answers exactly that.
+ *
+ * The unit side cannot observe the engine's slot transitions from inside (no engine
+ * instrumentation, mvcc_bind_slot() is not a place a test touches), so the journal
+ * brackets the choreography's engine calls: after every mdbx_txn_begin/abort/clone/
+ * info/reader_list/commit the role pushes an event carrying its transaction's txnid
+ * (mdbx_txn_id(), a plain field read). The public API exposes no reader-slot number,
+ * so the role events carry the txnid only (slot == kSlotUnknown) and the correlation
+ * slot<->txnid is the job of the audit thread below, which snapshots the raw reader
+ * table through mdbx_tst_reader_slots() - the guardless testing-API instrument - and
+ * journals every slot's state change as a row with the full raw shape (pid, tid, the
+ * raw txnid word, used, retired). The same scan watches the lock region's wipe-guard
+ * pair (mdbx_tst_lck_wipe_guards()): a change of the region's value is the second
+ * initialization itself - the wipe - journalled with both values. The hunted shape
+ * (a published pid with a raw zero txnid) is journalled every tick it persists and
+ * triggers an immediate dump.
+ *
+ * The dump: a text snapshot of the ring's newest window, rewritten in place into one
+ * file every ~20 ms (and immediately on the wipe and the first form tick) - the
+ * mechanism chosen over any in-death handler (a SIGABRT handler cannot reliably
+ * format the record, and std::set_terminate does not fire on the engine's
+ * assert->osal_panic->abort path; a periodic dump also survives a SIGKILL, e.g. the
+ * timeout harness's kill). The file is the unit's own `.slot-journal.log` derived
+ * from the registration's unit name, so it survives the run (tests/AGENTS.md: a log
+ * is part of the evidence, not a database file) and the harness collects it into the
+ * `cell-failure` artifact of a red cell.
+ *
+ * The append is a lock-free MPSC ticket: one fetch_add + the payload stores + one
+ * release store per event, no syscalls, no blocking - a mutex here would inject
+ * futex wakeups and dump-thread serialization into exactly the choreography timing
+ * the investigation measures. A preempted writer whose ring position is reused (a
+ * stall across a full wrap) cannot produce a misleading row: the checksum is
+ * computed from the append's arguments, stored before the seq, and the dump
+ * validates both the seq against the expected ticket and the checksum against the
+ * stored payload - an inconsistent (torn or mixed) row is skipped and counted.
+ * The engine is untouched; the choreography's per-call cost is one field read and
+ * one ring append. */
+
+enum journal_event : uint8_t {
+  je_begin,      /* a read transaction began: the slot's seize and bind bracketed by the call */
+  je_begin_rw,   /* a write transaction began */
+  je_clone,      /* the clone published its own slot */
+  je_info,       /* the role's mdbx_txn_info() returned */
+  je_list_enter, /* mdbx_reader_list() entered - the scan is in flight */
+  je_list_exit,  /* mdbx_reader_list() returned */
+  je_abort,      /* the transaction aborted: the slot released */
+  je_commit,     /* the write transaction committed */
+  je_fail,       /* an engine call refused; the txnid column carries the rc */
+  je_audit,      /* the audit's per-slot delta row: the raw slot state after the change */
+  je_guard,      /* the lock region's wipe-guard changed - the wipe; txnid is the region's
+                    value, retired the environment's adopted copy */
+  je_form,       /* the hunted shape: a published pid with a raw zero txnid */
+};
+
+enum journal_role : uint8_t { jr_writer, jr_publisher, jr_cloner, jr_observer, jr_ledger, jr_audit };
+
+/* The single letters of the dump's rows, in the events' and roles' enum order:
+ * B begin, W begin-rw, C clone, I info, L list-enter, E list-exit, A abort, M commit,
+ * X fail, D slot-audit, G wipe-guard, F form; w writer, p publisher, c cloner,
+ * o observer, l ledger, a audit. */
+static inline char journal_event_letter(journal_event e) {
+  static const char letters[] = "BWCILEAMXDGF";
+  return letters[e];
+}
+static inline char journal_role_letter(journal_role r) {
+  static const char letters[] = "wpcola";
+  return letters[r];
+}
+
+constexpr unsigned kJournalCapacity = 4096; /* the ring's entries, a power of two */
+constexpr uint16_t kSlotUnknown = 0xFFFF;   /* the role events' slot: no slot number in the API */
+constexpr unsigned kAuditSlotsCap = 64;     /* >= the unit's kMaxReaders, the raw snapshot's rows */
+constexpr unsigned kAuditTickMs = 5;        /* the audit's cadence */
+constexpr unsigned kDumpPeriodTicks = 4;    /* the dump every 4th tick, ~20 ms */
+
+struct journal_entry {
+  std::atomic<uint32_t> seq; /* the append ticket + 1, release-stored last */
+  uint32_t checksum;         /* the payload's fold, stored just before the seq */
+  uint32_t tick_ms;
+  uint8_t event;
+  uint8_t role;
+  uint16_t slot;
+  uint64_t txnid; /* the role's txnid / the raw slot word of the audit rows */
+  uint64_t tid;
+  uint32_t pid;
+  uint32_t used;
+  uint64_t retired;
+};
+static_assert(sizeof(journal_entry) == 48, "the journal entry's packed layout");
+
+static inline uint32_t journal_checksum(uint32_t tick, uint8_t event, uint8_t role, uint16_t slot, uint64_t txnid,
+                                        uint64_t tid, uint32_t pid, uint32_t used, uint64_t retired) {
+  uint32_t acc = tick ^ (uint32_t(event) << 24) ^ (uint32_t(role) << 16) ^ (uint32_t(slot) << 8);
+  const auto fold = [&acc](uint64_t w) {
+    acc = (acc << 3) | (acc >> 29);
+    acc ^= uint32_t(w);
+    acc = (acc << 15) | (acc >> 17);
+    acc ^= uint32_t(w >> 32);
+  };
+  fold(txnid);
+  fold(tid);
+  fold(retired);
+  return (acc * 31 + pid) ^ (used * 0x9E3779B9u);
+}
+
+/* The dump file's name: derived from the registration's unit name (the record-path
+ * derivation of tests/support/log-file.h++), with the journal's own per-copy token -
+ * the engine record and this journal stay apart (the single-writer-per-file rule), and
+ * the parallel copies of a multi-copy audit run, which share the working directory and
+ * the unit's name, neither collide on the file nor overwrite each other's snapshots:
+ * the abort's pid names its own file ("<unit>.slot-journal.<pid>.<body>.log"). */
+static std::string slot_journal_path() {
+  static std::atomic<unsigned> body{0};
+  std::string name =
+      unit_log_file::derive_record_name(mdbx_tst_getenv(unit_log_file::kUnitNameEnv), ::testing::internal::GetArgvs());
+  if (name.size() > 4 && name.compare(name.size() - 4, 4, ".log") == 0)
+    name.resize(name.size() - 4);
+  return name + ".slot-journal." + std::to_string(mdbx_tst::process_id()) + "." +
+         std::to_string(body.fetch_add(1, std::memory_order_relaxed)) + ".log";
+}
+
+class slot_journal {
+  journal_entry ring[kJournalCapacity];
+  std::atomic<uint64_t> tail{0};
+  const std::chrono::steady_clock::time_point start;
+  const mdbx_pid_t self_pid;
+  FILE *file = nullptr;
+  std::string path;
+  bool failed = false;
+  bool reported = false;
+  bool form_dumped = false;
+  /* the run's counters for the dump's header, set at the teardown */
+  bool has_counters = false;
+  uint64_t n_commits{0}, n_publications{0}, n_clones{0}, n_observations{0};
+
+  uint32_t tick_now() const {
+    return uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start)
+                        .count());
+  }
+  /* the one-shot failure report (the record contract of tests/AGENTS.md: a unit
+   * does not pass with a lost record) */
+  void latch(const char *what) {
+    if (!reported) {
+      fprintf(stderr, "slot_journal: %s `%s`: %s\n", what, path.c_str(), std::strerror(errno));
+      fflush(stderr);
+      reported = true;
+    }
+    failed = true;
+  }
+
+public:
+  slot_journal() : start(std::chrono::steady_clock::now()), self_pid(mdbx_tst::process_id()) {
+    path = slot_journal_path();
+    file = fopen(path.c_str(), "w+b");
+    if (!file) {
+      latch("cannot open");
+      return;
+    }
+    if (setvbuf(file, nullptr, _IOFBF, 1 << 20) != 0)
+      fprintf(stderr, "slot_journal: cannot enlarge the buffer of `%s`\n", path.c_str());
+    dump() /* the format's birth record: the header, an empty window */;
+  }
+  slot_journal(const slot_journal &) = delete;
+  slot_journal &operator=(const slot_journal &) = delete;
+  ~slot_journal() {
+    dump();
+    if (file && fclose(file) != 0)
+      latch("close error on");
+    if (failed)
+      ADD_FAILURE() << "slot_journal: the record was lost (" << path << ")";
+  }
+
+  /* The MPSC append: the ticket buys the position, the payload and the checksum
+   * (from the arguments, not the ring) are stored first, the seq publishes last. */
+  void push(journal_event event, journal_role role, uint16_t slot, uint64_t txnid, uint64_t tid, uint32_t pid,
+            uint32_t used, uint64_t retired) noexcept {
+    const uint64_t ticket = tail.fetch_add(1, std::memory_order_relaxed);
+    journal_entry &e = ring[ticket & (kJournalCapacity - 1)];
+    const uint32_t tick = tick_now();
+    e.tick_ms = tick;
+    e.event = uint8_t(event);
+    e.role = uint8_t(role);
+    e.slot = slot;
+    e.txnid = txnid;
+    e.tid = tid;
+    e.pid = pid;
+    e.used = used;
+    e.retired = retired;
+    e.checksum = journal_checksum(tick, e.event, e.role, slot, txnid, tid, pid, used, retired);
+    e.seq.store(uint32_t(ticket + 1), std::memory_order_release);
+  }
+  /* a role's event around an engine call: the role's txnid, no slot number */
+  void role(journal_event event, journal_role who, uint64_t txnid) noexcept {
+    push(event, who, kSlotUnknown, txnid, 0, uint32_t(self_pid), 0, 0);
+  }
+  /* the audit's row of a raw slot */
+  void slot_row(journal_event event, const MDBX_tst_reader_slot_t &row) noexcept {
+    push(event, jr_audit, uint16_t(row.slot), row.txnid_raw, row.tid, row.pid, row.pages_used, row.pages_retired);
+  }
+
+  /* The snapshot of the ring's newest window: rewritten in place, the sentinel line
+   * bounds the previous longer dump's stale tail. */
+  void dump() noexcept {
+    if (!file || failed)
+      return;
+    if (fseek(file, 0, SEEK_SET) != 0) {
+      latch("seek error on");
+      return;
+    }
+    fprintf(file,
+            "# gh1048 slot journal v1: pid %d, capacity %u, audit tick %u ms, dump every %u ticks\n"
+            "# columns: seq tick slot event role txnid tid pid used retired\n"
+            "# slot 65535 = unknown (a role event), txnid 0x... a raw word, D/G/F rows carry the raw shapes\n",
+            int(self_pid), kJournalCapacity, kAuditTickMs, kDumpPeriodTicks);
+    if (has_counters)
+      fprintf(file,
+              "# run counters: commits %" PRIu64 ", publications %" PRIu64 ", clones %" PRIu64 ", observations %" PRIu64
+              "\n",
+              n_commits, n_publications, n_clones, n_observations);
+    const uint64_t t_tail = tail.load(std::memory_order_relaxed);
+    const uint64_t first = t_tail > kJournalCapacity ? t_tail - kJournalCapacity : 0;
+    uint64_t rows = 0, torn = 0;
+    for (uint64_t t = first; t < t_tail; ++t) {
+      const journal_entry &e = ring[t & (kJournalCapacity - 1)];
+      const uint32_t s = e.seq.load(std::memory_order_acquire);
+      if (s != uint32_t(t + 1) ||
+          e.checksum != journal_checksum(e.tick_ms, e.event, e.role, e.slot, e.txnid, e.tid, e.pid, e.used, e.retired)) {
+        ++torn /* a torn or overwritten row: skipped */;
+        continue;
+      }
+      fprintf(file, "%u %u %u %c %c 0x%016" PRIx64 " 0x%016" PRIx64 " %u %u 0x%016" PRIx64 "\n", unsigned(s), e.tick_ms,
+              unsigned(e.slot), journal_event_letter(journal_event(e.event)),
+              journal_role_letter(journal_role(e.role)), e.txnid, e.tid, e.pid, e.used, e.retired);
+      ++rows;
+    }
+    fprintf(file, "# end of dump: tail %" PRIu64 ", rows %" PRIu64 ", torn %" PRIu64 "\n", t_tail, rows, torn);
+    if (fflush(file) != 0)
+      latch("flush error on");
+  }
+  /* the teardown's snapshot: the counters join the header of this and any later dump */
+  void final_dump(uint64_t commits, uint64_t publications, uint64_t clones, uint64_t observations) noexcept {
+    has_counters = true;
+    n_commits = commits;
+    n_publications = publications;
+    n_clones = clones;
+    n_observations = observations;
+    dump();
+  }
+  void dump_on_first_form() noexcept {
+    if (!form_dumped) {
+      form_dumped = true;
+      dump();
+    }
+  }
+};
+
+/* The audit thread: the guardless raw snapshots of the reader table and of the wipe-guard
+ * pair, the per-slot delta rows, the hunted form's detection and the periodic dump. The
+ * scan holds no engine lock and can neither panic nor block the choreography; the thread
+ * must be joined before the environment closes (the thread_releaser covers it). */
+void audit_loop(shared_state *st, slot_journal *jr) {
+  MDBX_tst_reader_slot_t rows[kAuditSlotsCap];
+  MDBX_tst_reader_slot_t prev[kAuditSlotsCap];
+  bool have_prev[kAuditSlotsCap] = {};
+  uint64_t prev_region = 0;
+  bool have_region = false;
+  for (unsigned tick = 0; !st->stop.load(std::memory_order_relaxed); ++tick) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(kAuditTickMs));
+    if (st->stop.load(std::memory_order_relaxed))
+      break;
+    uint64_t region = 0, env_copy = 0;
+    int rc = mdbx_tst_lck_wipe_guards(st->env, &region, &env_copy);
+    if (rc != MDBX_SUCCESS) {
+      st->fail(0u, 0, 0, (uint64_t)rc);
+      continue;
+    }
+    if (!have_region || region != prev_region) {
+      /* a second initialization of the lock region - the wipe itself - in this window */
+      jr->push(je_guard, jr_audit, kSlotUnknown, region, 0, 0, 0, env_copy);
+      jr->dump();
+    }
+    prev_region = region;
+    have_region = true;
+    size_t filled = 0;
+    rc = mdbx_tst_reader_slots(st->env, rows, kAuditSlotsCap, &filled);
+    if (rc != MDBX_SUCCESS) {
+      st->fail(0u, 0, 0, (uint64_t)rc);
+      continue;
+    }
+    bool form = false;
+    for (size_t r = 0; r < filled; ++r) {
+      const MDBX_tst_reader_slot_t &row = rows[r];
+      const bool changed =
+          !have_prev[row.slot] || prev[row.slot].pid != row.pid || prev[row.slot].tid != row.tid ||
+          prev[row.slot].txnid_raw != row.txnid_raw || prev[row.slot].pages_used != row.pages_used ||
+          prev[row.slot].pages_retired != row.pages_retired;
+      if (row.pid != 0 && row.txnid_raw == 0) {
+        /* the hunted shape, journalled every tick it persists (the resample evidence:
+         * a raw zero with a published pid is not a transient) */
+        jr->slot_row(je_form, row);
+        form = true;
+      } else if (changed) {
+        jr->slot_row(je_audit, row);
+      }
+      prev[row.slot] = row;
+      have_prev[row.slot] = true;
+    }
+    if (form)
+      jr->dump_on_first_form();
+    if (tick % kDumpPeriodTicks == kDumpPeriodTicks - 1)
+      jr->dump();
+  }
+}
+
 /* The reader_list callback's context: the ledger pass over all rows, and the round-trip pass
  * against the observer's own live snapshot when it is active. */
 struct observe_ctx_t {
@@ -223,84 +561,110 @@ int observe_row(void *ctx, int num, int slot, mdbx_pid_t pid, mdbx_tid_t thread,
 }
 
 /* One quiet read transaction: its own snapshot's (txnid, used bytes) for the ledger. */
-void record_ro_snapshot(shared_state *st) {
+void record_ro_snapshot(shared_state *st, slot_journal *jr) {
   MDBX_txn *txn = nullptr;
   const int rc = mdbx_txn_begin(st->env, nullptr, MDBX_TXN_RDONLY, &txn);
   if (rc != MDBX_SUCCESS) {
+    jr->role(je_fail, jr_ledger, (uint64_t)rc);
     st->fail(0u, 0, 0, (uint64_t)rc);
     return;
   }
+  const uint64_t id = mdbx_txn_id(txn);
+  jr->role(je_begin, jr_ledger, id);
   MDBX_txn_info info{};
   const int info_rc = mdbx_txn_info(txn, &info, false);
+  jr->role(je_info, jr_ledger, id);
   if (info_rc == MDBX_SUCCESS)
     st->ledger.record(info.txn_id, info.txn_space_used);
   else
     st->fail(0u, 0, 0, (uint64_t)info_rc);
   mdbx_txn_abort(txn);
+  jr->role(je_abort, jr_ledger, id);
 }
 
-void publisher_loop(shared_state *st) {
+void publisher_loop(shared_state *st, slot_journal *jr) {
   while (!st->stop.load(std::memory_order_relaxed)) {
     MDBX_txn *txn = nullptr;
     const int rc = mdbx_txn_begin(st->env, nullptr, MDBX_TXN_RDONLY, &txn);
     if (rc != MDBX_SUCCESS) {
+      jr->role(je_fail, jr_publisher, (uint64_t)rc);
       st->fail(0u, 0, 0, (uint64_t)rc);
       std::this_thread::yield();
       continue;
     }
+    const uint64_t id = mdbx_txn_id(txn);
+    jr->role(je_begin, jr_publisher, id);
     st->publications.fetch_add(1, std::memory_order_relaxed);
     mdbx_txn_abort(txn);
+    jr->role(je_abort, jr_publisher, id);
   }
 }
 
-void clone_loop(shared_state *st) {
+void clone_loop(shared_state *st, slot_journal *jr) {
   while (!st->stop.load(std::memory_order_relaxed)) {
     MDBX_txn *origin = nullptr;
     int rc = mdbx_txn_begin(st->env, nullptr, MDBX_TXN_RDONLY, &origin);
     if (rc != MDBX_SUCCESS) {
+      jr->role(je_fail, jr_cloner, (uint64_t)rc);
       st->fail(0u, 0, 0, (uint64_t)rc);
       std::this_thread::yield();
       continue;
     }
+    const uint64_t origin_id = mdbx_txn_id(origin);
+    jr->role(je_begin, jr_cloner, origin_id);
     MDBX_txn *clone = nullptr;
     rc = mdbx_txn_clone(origin, &clone, nullptr);
     if (rc == MDBX_SUCCESS && clone) {
+      const uint64_t clone_id = mdbx_txn_id(clone);
+      jr->role(je_clone, jr_cloner, clone_id);
       st->clones.fetch_add(1, std::memory_order_relaxed);
       mdbx_txn_abort(clone);
+      jr->role(je_abort, jr_cloner, clone_id);
     } else if (rc == MDBX_OUSTED || rc == MDBX_MVCC_RETARDED) {
       /* a legit outcome under the churn: the origin's snapshot aged out mid-clone, and the
        * doomed source (issue #1106) is refused before any publication */
+      jr->role(je_fail, jr_cloner, (uint64_t)rc);
       st->clone_bailouts.fetch_add(1, std::memory_order_relaxed);
     } else {
+      jr->role(je_fail, jr_cloner, (uint64_t)rc);
       st->fail(0u, 0, 0, (uint64_t)rc);
     }
     mdbx_txn_abort(origin);
+    jr->role(je_abort, jr_cloner, origin_id);
   }
 }
 
-void observer_loop(shared_state *st) {
+void observer_loop(shared_state *st, slot_journal *jr) {
   while (!st->stop.load(std::memory_order_relaxed)) {
     MDBX_txn *txn = nullptr;
     int rc = mdbx_txn_begin(st->env, nullptr, MDBX_TXN_RDONLY, &txn);
     if (rc != MDBX_SUCCESS) {
+      jr->role(je_fail, jr_observer, (uint64_t)rc);
       st->fail(0u, 0, 0, (uint64_t)rc);
       std::this_thread::yield();
       continue;
     }
+    const uint64_t id = mdbx_txn_id(txn);
+    jr->role(je_begin, jr_observer, id);
     MDBX_txn_info info{};
     rc = mdbx_txn_info(txn, &info, false);
+    jr->role(je_info, jr_observer, id);
     if (rc != MDBX_SUCCESS) {
       st->fail(0u, 0, 0, (uint64_t)rc);
       mdbx_txn_abort(txn);
+      jr->role(je_abort, jr_observer, id);
       continue;
     }
     observe_ctx_t ctx = {st, true, info.txn_id, info.txn_space_used, 0, 0};
+    jr->role(je_list_enter, jr_observer, id);
     rc = mdbx_reader_list(st->env, observe_row, &ctx);
+    jr->role(je_list_exit, jr_observer, id);
     if (rc != MDBX_SUCCESS && rc != MDBX_RESULT_TRUE)
       st->fail(0u, 0, 0, (uint64_t)rc);
     if (ctx.own_rows == 0)
       st->fail(4u, info.txn_id, info.txn_space_used, 0);
     mdbx_txn_abort(txn);
+    jr->role(je_abort, jr_observer, id);
     st->observations.fetch_add(1, std::memory_order_relaxed);
   }
 }
@@ -330,6 +694,10 @@ TEST(reader_slot_producer_fence_gh1048, reader_list_pairs_stay_coherent) {
 
   shared_state st;
   st.env = env.handle();
+  /* the slot-owner journal: the roles and the audit thread append into it, the
+   * periodic dump keeps the file current (declared before the threads, whose
+   * lifetime the releaser below bounds) */
+  slot_journal journal;
   {
     MDBX_txn *txn = nullptr;
     ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(st.env, nullptr, MDBX_TXN_READWRITE, &txn));
@@ -337,10 +705,10 @@ TEST(reader_slot_producer_fence_gh1048, reader_list_pairs_stay_coherent) {
     ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
   }
   /* the ledger base: any slot txnid of the run is this snapshot or a later one */
-  record_ro_snapshot(&st);
+  record_ro_snapshot(&st, &journal);
 
-  std::thread threads[3] = {std::thread(publisher_loop, &st), std::thread(clone_loop, &st),
-                            std::thread(observer_loop, &st)};
+  std::thread threads[4] = {std::thread(publisher_loop, &st, &journal), std::thread(clone_loop, &st, &journal),
+                            std::thread(observer_loop, &st, &journal), std::thread(audit_loop, &st, &journal)};
   mdbx_tst::thread_releaser releaser(threads, st.stop);
 
   const auto deadline =
@@ -354,6 +722,8 @@ TEST(reader_slot_producer_fence_gh1048, reader_list_pairs_stay_coherent) {
       ADD_FAILURE() << "mdbx_txn_begin(rw) " << mdbx_strerror(rc);
       break;
     }
+    const uint64_t txn_id = mdbx_txn_id(txn);
+    journal.role(je_begin_rw, jr_writer, txn_id);
     uint8_t key[8];
     for (int i = 0; i < 8; ++i)
       key[i] = (uint8_t)(n >> (56 - i * 8));
@@ -364,22 +734,29 @@ TEST(reader_slot_producer_fence_gh1048, reader_list_pairs_stay_coherent) {
     else
       mdbx_txn_abort(txn);
     if (rc == MDBX_MAP_FULL) {
+      journal.role(je_fail, jr_writer, (uint64_t)rc);
       /* the geometry upper reached on a leg faster or longer-budgeted than the reference one:
        * the growth stops, the budget ends gracefully - the pair property held all the way
        * (failures 0) and the run's non-emptiness is asserted below */
       break;
     }
     if (rc != MDBX_SUCCESS) {
+      journal.role(je_fail, jr_writer, (uint64_t)rc);
       ADD_FAILURE() << "the writer loop " << mdbx_strerror(rc);
       break;
     }
+    journal.role(je_commit, jr_writer, txn_id);
     /* the known state of the just-committed snapshot, before the next commit moves the head */
-    record_ro_snapshot(&st);
+    record_ro_snapshot(&st, &journal);
     st.commits.fetch_add(1, std::memory_order_relaxed);
   }
 
   st.stop.store(true, std::memory_order_relaxed);
   releaser.release_and_join();
+
+  /* the teardown snapshot: the counters row precedes the last window of the ring
+   * (the audit thread is joined, the file has its single writer back) */
+  journal.final_dump(st.commits.load(), st.publications.load(), st.clones.load(), st.observations.load());
 
   std::cout << "[ gh1048 ] commits " << st.commits.load() << ", publications " << st.publications.load() << ", clones "
             << st.clones.load() << " (bailouts " << st.clone_bailouts.load() << "), observations "
