@@ -568,6 +568,20 @@ cross-file includes (`mdbx.h`, `mdbx.h++`, `mdbx-internals.h`).
   stores in `env_sync()` (`src/env.c`), `meta_wipe_steady()` (`src/meta.c`), `basal_start_locked()`
   (`src/txn-basal.c`), `mdbx_env_set_geometry()` (`src/api-env.c`) warn nowhere today — do not
   widen without evidence ([issue #937](https://github.com/Mithril-mine/libmdbx-devel/issues/937)).
+  <!-- @anchor: gcc-stringop-overflow-string-move-ctor -->
+- GCC 14/15's `-Wstringop-overflow` fires at the LTO link with `-O2 -flto=auto` on two test
+  targets (`t_issues-env-io`, `t_issues-probes-defs`): lto1 flags a `__builtin_memcpy` into a
+  16-byte `std::string` SSO buffer at the DEAD small-buffer leg of the libstdc++
+  move-constructor, after an `operator+` whose temporary the same IL window proves
+  heap-allocated (a constant `_M_allocated_capacity`) — nothing is wrong at run time, the
+  affected units pass. The RelWithDebInfo cells trigger it while believing they run `-O3`:
+  the config's `-O2` follows the user's `-O3` on the command line and wins. No repository code
+  is involved — a same-shape reproducer with every mdbx call replaced by an opaque extern "C"
+  stub fails byte-identically (the unrelated-pointers UB class of the `mdbx::buffer<>` cures
+  is not the cause); GCC 16 is clean. The house cure: the warning is scoped out on the two
+  targets (`-Wno-stringop-overflow` PRIVATE on the compile and the link options — lto1 takes
+  the warning flags from the link invocation), to be dropped when the toolchain is GCC 16 or
+  newer ([issue #1107](https://github.com/Mithril-mine/libmdbx-devel/issues/1107)).
   <!-- @anchor: cold-helper-lto-maybe-uninitialized -->
 - A `__cold` engine helper that stores its out-parameter on some of its
   paths only breeds a false `-Werror=maybe-uninitialized` at its caller in

@@ -148,6 +148,32 @@ add_gtest_merged(t_issues-env-io SOURCES
         "nonwritemap-meta-torn-read-gh0710.c++"
         "ntflush-granularity-gh0847.c++"
         "meta-undo-fault-injection-gh0882.c++")
+# The GCC LTO -Wstringop-overflow false positive is scoped out of this target
+# (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1107). Proof that
+# it is a false positive at exactly this place: with `-O2 -flto=auto` (the
+# RelWithDebInfo config's `-O2` follows any user's `-O3`, so -O2 wins) lto1
+# reports a `__builtin_memcpy` of 18 bytes (the 17 chars plus the terminator)
+# into a region of size 16 at offset 16 into the `std::string lck_path`
+# object — the copy-onto-self-gh0450 unit's `std::string(kDb) + "-lck"`.
+# That is the DEAD small-buffer leg of the
+# libstdc++ move-constructor: the same IL window carries the temporary's
+# heap-allocation proof (a constant `_M_allocated_capacity`), the leg is
+# unreachable, and no repo code is involved — the same-shape minimal reproducer
+# with every mdbx call replaced by an opaque extern "C" stub (no mdbx headers)
+# fails byte-identically, and the affected units pass at run time (no
+# overflow). The unrelated-pointers UB class (fixed by
+# https://github.com/Mithril-mine/libmdbx-devel/issues/1005 and
+# https://github.com/Mithril-mine/libmdbx-devel/issues/1009) is not the cause:
+# the remaining raw pointer subtractions of mdbx++ are same-array by contract.
+# The GCC-14/-15 bug family (gcc bugzilla 118817/105651/94335 class) is gone in
+# GCC 16: remove this option once the cells' toolchain is GCC 16 or newer.
+# The warning fires at the LTO link (lto1 takes the warning flags from the
+# link invocation, not from the objects), hence both the compile and the link
+# options carry it.
+if(TARGET t_issues-env-io AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  target_compile_options(t_issues-env-io PRIVATE "-Wno-stringop-overflow")
+  target_link_options(t_issues-env-io PRIVATE "-Wno-stringop-overflow")
+endif()
 add_gtest_unit(t_issues-env-io writemap-nosync-flush-gh0065 SUITE writemap_nosync_flush_gh0065 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree append-positioning-gh0066 SUITE append_positioning_gh0066 LABELS "ut;ut.issues")
 # t_issues-gc-defrag: the thematic merged cluster (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656).
@@ -544,6 +570,32 @@ if(MDBX_PROBES)
   # target (the five standalone targets carried it individually).
   if(TARGET t_issues-probes-defs)
     target_compile_definitions(t_issues-probes-defs PRIVATE MDBX_PROBES)
+  endif()
+  # The GCC LTO -Wstringop-overflow false positive is scoped out of this target
+  # (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1107). Proof that
+  # it is a false positive at exactly this place: with `-O2 -flto=auto` (the
+  # RelWithDebInfo config's `-O2` follows any user's `-O3`, so -O2 wins) lto1
+  # reports a `__builtin_memcpy` of 25 bytes into a region of size 16 at offset
+  # 16 into the `std::string request` object — probe-ctl.h++ site_hits()'s
+  # `"query " + std::string(site)` as inlined into the mapsize-fail-remap-gh0334
+  # unit. That is the DEAD small-buffer leg of the libstdc++ move-constructor:
+  # the same IL window carries the temporary's heap-allocation proof (a constant
+  # `_M_allocated_capacity`), the leg is unreachable, and no repo code is
+  # involved — the same-shape minimal reproducer with every mdbx call replaced
+  # by an opaque extern "C" stub (no mdbx headers) fails byte-identically, and
+  # the affected units pass at run time (no overflow). The unrelated-pointers
+  # UB class (fixed by https://github.com/Mithril-mine/libmdbx-devel/issues/1005
+  # and https://github.com/Mithril-mine/libmdbx-devel/issues/1009) is not the
+  # cause: the remaining raw pointer subtractions of mdbx++ are same-array by
+  # contract. The GCC-14/-15 bug family (gcc bugzilla 118817/105651/94335
+  # class) is gone in GCC 16: remove this option once the cells' toolchain is
+  # GCC 16 or newer. The warning
+  # fires at the LTO link (lto1 takes the warning flags from the link
+  # invocation, not from the objects), hence both the compile and the link
+  # options carry it.
+  if(TARGET t_issues-probes-defs AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(t_issues-probes-defs PRIVATE "-Wno-stringop-overflow")
+    target_link_options(t_issues-probes-defs PRIVATE "-Wno-stringop-overflow")
   endif()
   add_gtest_unit(t_issues-probes-defs flush-error-fatal-gh0322 SUITE flush_error_fatal_gh0322 LABELS "ut;ut.issues")
   set_property(TEST flush-error-fatal-gh0322 APPEND PROPERTY
