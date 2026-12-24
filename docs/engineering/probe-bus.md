@@ -90,9 +90,11 @@ fault_code  инъектируемый код (0 = нет)
 не потерять бит, заново выставленный протоколом управления. Без ONCE
 правило multi-shot: код сохраняется и инъекция повторяется на каждом
 срабатывании; разоружённый сайт сохраняет pending-код до вооружения.
-Статус управления: ctl-протокол пока не выставляет ONCE-бит (сеттера
-нет) — флаг зарезервирован под будущий ctl-op «once», и сценарии не
-могут вооружить его до появления такого op.
+Статус управления: ctl-оп «arm-once» выставляет ARMED+ONCE на
+совпавших тегах — однократная инжекция доступна сценариям
+(issue https://github.com/Mithril-mine/libmdbx-devel/issues/1134);
+«arm» сбрасывает ONCE-бит, т.е. последняя команда вооружения
+детерминированно выбирает режим сайта.
 
 Регистрация ленивая, без аллокаций (структуры статические per-call-site),
 ограничена `MPROBE_MAX_SITES` (512). Счётчики — `mdbx_atomic_size_t`
@@ -107,7 +109,8 @@ fault_code  инъектируемый код (0 = нет)
 | op | аргументы | действие |
 | --- | --- | --- |
 | `list` | — | перечислить зарегистрированные теги |
-| `arm` / `disarm` | `<pattern>` | взвести/снять ARMED на совпавших тегах (`*` = суффикс-глоб) |
+| `arm` / `disarm` | `<pattern>` | взвести/снять ARMED на совпавших тегах (`*` = суффикс-глоб); `arm` сбрасывает ONCE |
+| `arm-once` | `<pattern>` | взвести ARMED+FAULT_ONCE: очередное срабатывание инъектирует pending-код один раз и авторазряжает сайт (однократная инжекция для сценариев) |
 | `mode` | `panic`\|`log`\|`count` | глобальный режим действия для assert |
 | `fault` | `<pattern> <code>\|<none>` | задать/снять инъекцию кода возврата на FAULT-точках |
 | `kill` | `<pattern> <N>\|<none>` | убить процесс (SIGKILL/`TerminateProcess`, как крах писателя) на N-м хите совпавших точек — механизм тестов «окон краха» коммита |
@@ -197,8 +200,8 @@ Per-site USDT-маркеры для внешней трассировки опи
 
 | Тест | Что проверяет |
 | --- | --- |
-| `extra_probes` (`tests/ut/details/probes.c`) | реестр/list/query/reset/arm/disarm, fault-инъекция кода, alloc-fault, mode count, DEV_ASSERT-подсчёт |
-| `extra_probes_ipc` (`tests/ut/details/probes_ipc.c`) | файловое IPC round-trip (cmd→sync→rep) |
+| `extra_probes` (`tests/ut/details/probes.c++`) | реестр/list/query/reset/arm/arm-once/disarm, fault-инъекция кода (multi-shot и однократная), alloc-fault, mode count, DEV_ASSERT-подсчёт |
+| `extra_probes_ipc` (`tests/ut/details/probes_ipc.c++`) | файловое IPC round-trip (cmd→sync→rep) |
 
 CI: `.github/workflows/ci-probes.yml` (ubuntu/windows/macos).
 

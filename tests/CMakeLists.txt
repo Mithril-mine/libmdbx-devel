@@ -637,6 +637,13 @@ else()
       # per-unit WIN32 DISABLED marks survive as the caller's properties.
       add_gtest_merged(t_details-probes SOURCES
           ut/details/probes.c++ ut/details/probes_ipc.c++)
+      # The fault_once_arm_once leg's exit-path guard is probe-ctl.h++'s
+      # faults_guard, whose declarations gate on the compile definition - the
+      # t_cursor-probes scheme below: propagate the define for the C++ TUs,
+      # the config one does not reach them.
+      if(TARGET t_details-probes)
+        target_compile_definitions(t_details-probes PRIVATE MDBX_PROBES)
+      endif()
       add_gtest_unit(t_details-probes probes SUITE probes LABELS "ut;ut.details")
       if(WIN32)
         # The probe-page/IPC handshake hangs on Windows (the probe tests

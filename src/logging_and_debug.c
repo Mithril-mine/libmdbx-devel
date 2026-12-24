@@ -737,9 +737,8 @@ void mdbx_probe_fault(struct mprobe_site *site, void *var) {
    * counted as plain hits below. A multi-shot rule keeps its code, and a
    * disarmed site keeps a pending code until armed, so the plain load
    * remains for both. The ONCE semantics are the documented single-shot
-   * fault injection (see docs/engineering/probe-bus.md); the control
-   * protocol does not expose a "once" op yet, so this leg activates only
-   * when a future ctl op arms the flag. */
+   * fault injection (see docs/engineering/probe-bus.md); the ctl "arm-once"
+   * op sets the flag and the plain "arm" clears it. */
   size_t code = atomic_load_size(&rec->fault_code, mo_Relaxed);
   if (armed && once)
     while (code != 0 && !atomic_cas_size(&rec->fault_code, code, 0))
@@ -1037,17 +1036,26 @@ static int mdbx_probe_ctl_apply(const char *request, char *reply, size_t reply_s
     }
     mprobe_unlock();
     out = mprobe_reply(out, end, "ok\n");
-  } else if (strcmp(op, "arm") == 0 || strcmp(op, "disarm") == 0) {
+  } else if (strcmp(op, "arm") == 0 || strcmp(op, "disarm") == 0 || strcmp(op, "arm-once") == 0) {
     mprobe_lazy_init();
+    /* "arm-once" is "arm" with the FAULT_ONCE bit set: the next fire injects
+     * the pending code once and auto-disarms (docs/engineering/probe-bus.md).
+     * A plain "arm" clears the bit, so the last arming command selects the
+     * site's mode deterministically instead of inheriting a stale ONCE one. */
     mprobe_lock();
     mprobe_precreate_locked(arg);
     const bool arm = (op[0] == 'a');
+    const bool once = (strcmp(op, "arm-once") == 0);
     for (struct mprobe_record *rec = mprobe_registry; rec; rec = rec->next) {
       if (mprobe_match(arg, rec->name)) {
         uint32_t flags = atomic_load32(&rec->flags, mo_Relaxed);
-        if (arm)
+        if (arm) {
           flags |= MPROBE_FLAG_ARMED;
-        else
+          if (once)
+            flags |= MPROBE_FLAG_FAULT_ONCE;
+          else
+            flags &= ~MPROBE_FLAG_FAULT_ONCE;
+        } else
           flags &= ~MPROBE_FLAG_ARMED;
         atomic_store32(&rec->flags, flags, mo_AcquireRelease);
       }
