@@ -786,6 +786,54 @@ __cold uint64_t mdbx_tst_reader_list_zeroed_rows(void) {
 #endif /* MDBX_PROBES */
 }
 
+__cold int mdbx_tst_reader_slots(const MDBX_env *env, MDBX_tst_reader_slot_t *out, size_t max, size_t *filled) {
+  if (unlikely(!env || !out || !filled || max == 0))
+    return MDBX_EINVAL;
+  *filled = 0;
+  const lck_t *lck = env->lck_mmap.lck;
+  if (!lck)
+    return MDBX_SUCCESS /* no reader table: the exclusive mode */;
+  /* The same clamped length the engine's scan walks; the rows are the bare field
+   * loads of the raw instrument (no stability revalidation, no wipe-guard checks,
+   * no panics - see the header's contract): a torn row is the caller's to interpret.
+   * The txnid goes through safe64_read() - the engine's own reader of the word, whose
+   * 32-bit split-ladder converges on every shape the wipe produces (a zero and the
+   * UINT64_MAX marker have equal halves); the other fields are the plain acquire
+   * loads, single words on every width. */
+  const size_t count = rdt_count(env, lck);
+  for (size_t i = 0; i < count && *filled < max; ++i) {
+    const reader_slot_t *slot = lck->rdt + i;
+    MDBX_tst_reader_slot_t *const row = out + (*filled)++;
+    row->slot = (unsigned)i;
+    row->pid = atomic_load_pid(&slot->pid, mo_AcquireRelease);
+    row->tid = atomic_load64(&slot->tid, mo_AcquireRelease);
+    row->txnid_raw = safe64_read(&slot->txnid);
+    row->pages_used = atomic_load32(&slot->snapshot_pages_used, mo_AcquireRelease);
+    row->pages_retired = atomic_load64(&slot->snapshot_pages_retired, mo_AcquireRelease);
+  }
+  return MDBX_SUCCESS;
+}
+
+__cold int mdbx_tst_lck_wipe_guards(const MDBX_env *env, uint64_t *region_value, uint64_t *env_copy) {
+  if (unlikely(!env || !region_value || !env_copy))
+    return MDBX_EINVAL;
+  const lck_t *lck = env->lck_mmap.lck;
+  if (!lck) {
+    *region_value = 0;
+    *env_copy = env->lck_wipe_guard;
+    return MDBX_SUCCESS /* no reader table: the exclusive mode */;
+  }
+  *region_value = atomic_load64(&lck->wipe_guard, mo_Relaxed);
+  *env_copy = env->lck_wipe_guard;
+  return MDBX_SUCCESS;
+}
+
+/* The raw-slot snapshot's pin: the consumers that walk the reader table through this
+ * instrument (the gh1048 unit's journal) must match the live definition. */
+STATIC_ASSERT_MSG(sizeof(MDBX_tst_reader_slot_t) == 40, "reader-slot snapshot size");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_reader_slot_t, txnid_raw) == 16, "reader-slot snapshot txnid offset");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_reader_slot_t, pages_retired) == 32, "reader-slot snapshot retired offset");
+
 __cold uint64_t mdbx_tst_env_readahead_bytes(const MDBX_env *env) {
   if (unlikely(!env))
     return 0;
