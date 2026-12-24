@@ -627,7 +627,7 @@ bailout:
       eASSERT0(env, env->dxb_mmap.limit >= env->dxb_mmap.current);
     }
     if (!env->dxb_mmap.base) {
-      env->flags |= ENV_FATAL_ERROR;
+      env_set_fatal_error(env);
       if (env->txn)
         env->txn->flags |= MDBX_TXN_ERROR;
       rc = MDBX_PANIC;

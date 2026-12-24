@@ -47,6 +47,8 @@
   __c11_atomic_compare_exchange_strong((obj), (exp), (val), __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)
 #undef atomic_fetch_add
 #define atomic_fetch_add(obj, val) __c11_atomic_fetch_add((obj), (val), __ATOMIC_SEQ_CST)
+#undef atomic_fetch_or
+#define atomic_fetch_or(obj, val) __c11_atomic_fetch_or((obj), (val), __ATOMIC_SEQ_CST)
 #undef atomic_thread_fence
 #define atomic_thread_fence(ord) __c11_atomic_thread_fence(ord)
 #ifndef memory_order_relaxed
@@ -67,6 +69,7 @@
                                    'long', possible loss of data */
 #pragma intrinsic(_InterlockedExchangeAdd, _InterlockedCompareExchange)
 #pragma intrinsic(_InterlockedExchangeAdd64, _InterlockedCompareExchange64)
+#pragma intrinsic(_InterlockedOr)
 /* #endif _MSC_VER */
 
 #elif defined(__APPLE__)

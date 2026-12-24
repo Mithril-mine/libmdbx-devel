@@ -138,7 +138,7 @@ retry:;
           /* As in dxb_sync_locked(): after a failed flush the OS may drop the
            * unwritten pages and report the error only once (Linux does), so a
            * retry would succeed and sign a steady meta over the lost pages. */
-          env->flags |= ENV_FATAL_ERROR;
+          env_set_fatal_error(env);
           return err;
         }
 
@@ -197,7 +197,7 @@ retry:;
     if (unlikely(rc != MDBX_SUCCESS)) {
       /* as below in dxb_sync_locked(): a retry could record the meta page
        * as synced although it never reached the disk */
-      env->flags |= ENV_FATAL_ERROR;
+      env_set_fatal_error(env);
     }
   }
 
@@ -573,6 +573,11 @@ __cold int env_open(MDBX_env *env, mdbx_mode_t mode) {
 
 __cold int env_close(MDBX_env *env, bool resurrect_after_fork) {
   const unsigned flags = env->flags;
+  /* The plain clear is teardown, not the concurrent-update class of the
+   * ENV_FATAL_ERROR: the callers run after the close's signature CAS or in
+   * the single-threaded open/fork-handler contexts - no running environment
+   * is left whose lost internal flag could keep it running (see
+   * env_set_fatal_error() in cogs.h). */
   env->flags &= ~ENV_INTERNAL_FLAGS;
   if (flags & ENV_TXKEY) {
     thread_key_delete(env->me_txkey);

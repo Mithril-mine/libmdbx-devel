@@ -875,7 +875,7 @@ static int dbi_open_locked(MDBX_txn *txn, cursor_couple_t *maindb_cx, unsigned u
     if (unlikely(rc != MDBX_SUCCESS)) {
       txn->dbi_state[MAIN_DBI] = DBI_LINDO;
       txn->flags |= MDBX_TXN_ERROR;
-      env->flags |= ENV_FATAL_ERROR;
+      env_set_fatal_error(env);
       return rc;
     }
     env->dbs_flags[MAIN_DBI] = (uint8_t)main_flags | DB_VALID;

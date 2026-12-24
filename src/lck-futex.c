@@ -676,7 +676,7 @@ __cold int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const int err
     return rc;
   }
   ERROR("mutex (un)lock failed, %s", mdbx_strerror(err));
-  env->flags |= ENV_FATAL_ERROR;
+  env_set_fatal_error(env);
   return err;
 }
 

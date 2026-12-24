@@ -295,6 +295,29 @@ MDBX_MAYBE_UNUSED static __always_inline uint32_t atomic_add32(mdbx_atomic_uint3
 
 #define atomic_sub32(p, v) atomic_add32(p, 0 - (v))
 
+/* The atomic OR for whole-word 32-bit objects, returns the previous value.
+ * Unlike the helpers above it takes a plain volatile pointer, for its user is
+ * the plain uint32_t env->flags (the ENV_FATAL_ERROR bit, see the
+ * env_set_fatal_error() helper in cogs.h); a union-backed user passes &x.weak.
+ * Casting a plain object's pointer to the C11 _Atomic-qualified one is
+ * formally UB, practically every compiler lowers the fetch-or to the same
+ * lock-free RMW instruction as for an _Atomic-qualified object. */
+MDBX_MAYBE_UNUSED static __always_inline uint32_t atomic_or32(volatile uint32_t *p, uint32_t v) {
+#ifdef MDBX_HAVE_C11ATOMICS
+  STATIC_ASSERT(sizeof(int) >= sizeof(uint32_t));
+  return atomic_fetch_or((volatile _Atomic uint32_t *)p, v);
+#elif defined(__GNUC__) || defined(__clang__)
+  return __sync_fetch_and_or(p, v);
+#elif defined(_MSC_VER)
+  STATIC_ASSERT(sizeof(volatile long) == sizeof(volatile uint32_t));
+  return (uint32_t)_InterlockedOr((volatile long *)p, v);
+#elif defined(__APPLE__)
+  return (uint32_t)OSAtomicOr32OrigBarrier(v, (volatile int32_t *)p);
+#else
+#error FIXME: Unsupported compiler
+#endif
+}
+
 /* Word-size atomic helpers (mdbx_atomic_size_t): 32-bit RMW on 32-bit
  * platforms, 64-bit on 64-bit ones. Used by the probe-bus counters and the
  * shared clc slot length constraints. */
