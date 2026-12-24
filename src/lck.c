@@ -110,7 +110,12 @@ __cold static int lck_setup_locked(MDBX_env *env, int lck_seize_rc) {
      * differs from the region's value belongs to an environment of another
      * incarnation, i.e. it observes the second initialization - the state the
      * guard exists to catch (issue
-     * https://github.com/Mithril-mine/libmdbx-devel/issues/1117). */
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/1117). The mint and
+     * the cooperative attach's adopt (below) are unconditional at every
+     * MDBX_CHECKING level - the guard's region semantics and layout cost these
+     * couple of stores/loads alone - while the scan-side verification
+     * (mdbx_reader_list(), src/api-extra.c) is compiled in at
+     * MDBX_CHECKING >= 1 only. */
     /* @anchor: lck-region-wipe-guard-mint */
     env->lck_wipe_guard = lck_wipe_guard_mint(env);
     lck->magic_and_version = MDBX_LOCK_MAGIC;

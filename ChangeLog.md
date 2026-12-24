@@ -30,7 +30,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - Added the `MDBX_opt_shrink_retry_period` option to rate-limit futile datafile-shrink attempts ([#170](https://github.com/Mithril-mine/libmdbx-devel/issues/170)).
  - Added the non-throwing `slice::try_as_pod<T>()`, empty on a size mismatch ([#144](https://github.com/Mithril-mine/libmdbx-devel/issues/144)).
  - Added the `mdbx.lto` and `mdbx.sanitize` options to the Conan recipe.
- - Added the lock-region wipe-guard: a re-initialization under a live reader scan now panics
+ - Added the lock-region wipe-guard: a live scan panics on re-initialization at `MDBX_CHECKING >= 1`
    ([#1117](https://github.com/Mithril-mine/libmdbx-devel/issues/1117)).
 
 ### Changed:
