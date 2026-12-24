@@ -235,7 +235,7 @@ static __cold void dbi_rename_undo_discharge(MDBX_env *const env, MDBX_txn *cons
      * https://github.com/Mithril-mine/libmdbx-devel/issues/1129), so all these
      * buffers go to the 1-second defer chain, as in the other name-release
      * paths: the delay merely bounds the hazard window of a stale fastpath
-     * snapshot, it is not a happens-before (see the slot-close notes below).
+     * snapshot, it is not a happens-before (see the slot-close notes above).
      * dbi_defer_release() releases dbi_lock on every outcome, also with an
      * empty chain. */
     dbi_defer_release(env, defer_chain);
