@@ -113,17 +113,45 @@ int mdbx_dbi_sequence(MDBX_txn *txn, MDBX_dbi dbi, uint64_t *result, uint64_t in
   return MDBX_SUCCESS;
 }
 
+/* The reader-side of the dbi-slot's publication edge: the slot's comparators
+ * are swapped by a concurrent re-creation or rollback-restore, and the plain
+ * load of the comparator in the callers below must be ordered after the
+ * writer's release-store of the bumped sequence (dbi_rebind(),
+ * dbi_rebind_rollback() of src/dbi.c - the writer-side of #1094/#1116).
+ * Without the acquire read of the sequence a release-build reader could
+ * dereference the comparator in a state unboundedly stale relative to that
+ * store (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1132,
+ * ADD-5 of the atomics audit: the edge must exist on both sides). The acquire
+ * load is the always-on barrier: in the release builds the tASSERT0() wrapper
+ * compiles away, and here it carries the coherence check only - the
+ * comparison with the txn's snapshot mirrors dbi_changed() (dbi.h), so a
+ * stale handle keeps its debug-time refusal while the release one
+ * dereferences the coherently published configuration. The cost is one
+ * acquire load per public call, justified by the same argument as
+ * dbi_check()'s edge on the other public entry points (§8.4): the comparators
+ * serve the API's cold side, and the load hits the clc line the call
+ * dereferences immediately after. The poison window of a plain open's re-create
+ * (a poison-seq load does not order the clc writes) stays the documented
+ * residual class of the gh1094 fill leg. */
+/* @anchor: mdbx-cmp-reader-publication-edge */
+static inline void dbi_cmp_reader_edge(const MDBX_txn *txn, const size_t dbi) {
+  const uint32_t snap_seq = atomic_load32(&txn->env->dbi_seqs[dbi], mo_AcquireRelease);
+  tASSERT0(txn, snap_seq == txn->dbi_seqs[dbi]);
+}
+
 int mdbx_cmp(const MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val *a, const MDBX_val *b) {
   tASSERT0(txn, txn->signature == txn_signature);
-  tASSERT0(txn, (dbi_state(txn, dbi) & DBI_VALID) && !dbi_changed(txn, dbi));
-  tASSERT0(txn, dbi < txn->env->n_dbi && (txn->env->dbs_flags[dbi] & DB_VALID) != 0);
+  tASSERT0(txn, dbi_state(txn, dbi) & DBI_VALID);
+  tASSERT0(txn, dbi < txn->env->n_dbi && (txn->env->dbs_flags[dbi] & DB_VALID));
+  dbi_cmp_reader_edge(txn, dbi);
   return txn->env->kvs[dbi].clc.k.cmp(a, b);
 }
 
 int mdbx_dcmp(const MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val *a, const MDBX_val *b) {
   tASSERT0(txn, txn->signature == txn_signature);
-  tASSERT0(txn, (dbi_state(txn, dbi) & DBI_VALID) && !dbi_changed(txn, dbi));
+  tASSERT0(txn, dbi_state(txn, dbi) & DBI_VALID);
   tASSERT0(txn, dbi < txn->env->n_dbi && (txn->env->dbs_flags[dbi] & DB_VALID));
+  dbi_cmp_reader_edge(txn, dbi);
   return txn->env->kvs[dbi].clc.v.cmp(a, b);
 }
 
