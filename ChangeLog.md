@@ -74,6 +74,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 ### Fixed:
 
  - Data safety and durability:
+    - Fixed a use-after-free of a table name when a renaming transaction aborted ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).
     - Fixed a table serving stale limits/comparators after a raced re-creation or its rollback ([#1094](https://github.com/Mithril-mine/libmdbx-devel/issues/1094)).
     - Fixed an unvalidated retained-pages estimate reaching the MDBX_hsr_func callback's space ([#1049](https://github.com/Mithril-mine/libmdbx-devel/issues/1049)).
     - Fixed fresh reader-slot data pairing with a stale txnid on weakly-ordered CPUs (AArch64/RISC-V) ([#1048](https://github.com/Mithril-mine/libmdbx-devel/issues/1048)).
