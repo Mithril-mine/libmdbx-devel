@@ -30,11 +30,11 @@
 //
 // Without MDBX_WRITEMAP the meta commit goes by one of the two transports, chosen by the
 // presence of the read-write alias of the meta pages, i.e. by the MDBX_META_RW_ALIAS build
-// option: with the alias (the option on) the commit writes through it (dxb_alias_meta_commit()) -
+// option: with the alias (the option on) the commit writes through it (the commit's alias arm) -
 // the identity is erased, the complete image follows, the release-store of txnid_b commits it -
 // and one idempotent pwrite of the same image through fd4meta carries the durability; without it
-// (the option off, the non-default builds) the master's two-write pwrite protocol of
-// dxb_pwrite_meta_draft_then_commit() writes the same shape by two ordered copies (the draft with
+// (the option off, the non-default builds) the master's two-write pwrite protocol (the commit's
+// pwrite arm) writes the same shape by two ordered copies (the draft with
 // the identity erased, the identity). On a failure of
 // the write itself or of the dxb_fsync() at the meta-sync tail the code restores the previous
 // meta at the tail target - the undo paths of dxb_sync_locked() (the dxb_alias_undo_tail() shape
@@ -56,7 +56,8 @@
 // The failures are injected at the MPROBE_FAULT sites: the three sites of dxb_sync_locked()'s
 // non-WRITEMAP branch (meta_commit_write_fault, meta_commit_sign_fault, meta_sync_fsync_fault -
 // the identical tags of both transports) and the image-phase site of the pwrite transport alone
-// (meta_commit_draft_fault, inside dxb_pwrite_meta_draft_then_commit(), the gh1086 leg below). A
+// (meta_commit_draft_fault, the pwrite arm of dxb_sync_locked()'s tail commit, the gh1086 leg
+// below). A
 // site mutates
 // the returned code after the real writes/flush, so every undo starts with the page the failure
 // left - the pending identity already on disk, or the draft's zeroed pair - and rewrites the saved
@@ -97,7 +98,8 @@ namespace {
 constexpr const char *kDbPath = "issue0882.mdbx";
 /* The fault sites of the non-WRITEMAP meta commit, in the commit's order: the three shared ones
  * of dxb_sync_locked() and the image-phase one of the pwrite transport (inside
- * dxb_pwrite_meta_draft_then_commit(), between the draft and the identity write). */
+ * the pwrite arm of dxb_sync_locked()'s tail commit, between the draft and the identity
+ * write). */
 constexpr const char *kTagWriteFault = "meta_commit_write_fault";
 constexpr const char *kTagDraftFault = "meta_commit_draft_fault";
 constexpr const char *kTagSignFault = "meta_commit_sign_fault";
@@ -301,7 +303,8 @@ TEST(meta_undo_fault_injection_gh0882, tail_target_draft_fault_restores_last_com
     return;
   }
   if (MDBX_TST_META_ALIAS_OPTION_PRESENT()) {
-    /* The image-phase site lives in dxb_pwrite_meta_draft_then_commit(): with the alias transport
+    /* The image-phase site lives in the commit's pwrite arm (dxb_sync_locked()): with the alias
+     * transport
      * (the option on, the default cells) the metas go by the alias stores and the site is
      * unreachable - the leg pins the two-write pwrite protocol and runs on the option-off cells
      * (tests/AGENTS.md, "Coverage honesty": the alias transport has no per-phase write fault

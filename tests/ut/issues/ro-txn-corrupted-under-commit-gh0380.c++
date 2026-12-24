@@ -37,7 +37,7 @@
 // txnid for parent-page' txnid" — the failed transaction's own id equals the page's txnid, and
 // the parent's is three commits older, the three-meta-page rotation). The fix writes the meta
 // without MDBX_WRITEMAP through the read-write ALIAS mapping of the meta-pages region
-// (dxb_alias_meta_commit(), the direct ordered stores) on all architectures: the identity is
+// (the commit's alias arm, the direct ordered stores) on all architectures: the identity is
 // erased first (both halves of the txnid pair), the complete image follows, and the release-store
 // of txnid_b commits it for the readers; a single idempotent pwrite through fd4meta carries the
 // durability. A reader consumes a meta only through the troika selection, which takes

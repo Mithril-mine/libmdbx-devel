@@ -23,8 +23,8 @@
 #include <cstring>
 
 // The read-write meta alias for https://github.com/Mithril-mine/libmdbx/issues/380: without MDBX_WRITEMAP the commit
-// writes the metas through the read-write ALIAS mapping of the meta-pages region (dxb_alias_meta_commit(),
-// the direct ordered stores), with a single idempotent pwrite through fd4meta for the durability. The alias
+// writes the metas through the read-write ALIAS mapping of the meta-pages region (the commit's
+// alias arm, the direct ordered stores), with a single idempotent pwrite through fd4meta for the durability. The alias
 // exists only under the MDBX_META_RW_ALIAS build option (ON by default), so an option-off build self-skips it.
 //
 // On Windows the MDBX_EXCLUSIVE mode enforces exclusivity by the persistent per-handle byte-range locks
