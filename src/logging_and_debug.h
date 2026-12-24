@@ -352,6 +352,8 @@ enum mprobe_action_mode {
  * Requests are NUL-terminated lines, ops:
  *   list                                     - list all registered sites
  *   arm <tag-pattern> / disarm <tag-pattern> - control individual sites
+ *   arm-once <tag-pattern>                   - "arm" plus the FAULT_ONCE
+ *                                              single-shot injection bit
  *   mode <panic|log|count>                   - global action mode
  *   fault <tag-pattern> <code>|<none>        - inject error return at FAULT sites
  *   alloc-fault <count>|<none>               - fail next N allocations

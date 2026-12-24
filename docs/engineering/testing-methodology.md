@@ -410,7 +410,7 @@ Probe-bus не требует внешних трассировщиков/биб
 ### 10.3. Таргеты
 
 - `probes` — самопроверка in-process контроля (реестр, счётчики, arm/
-  disarm, fault, alloc-fault, mode); CTest: `ctest -R '^probes$'`.
+  arm-once, disarm, fault, alloc-fault, mode); CTest: `ctest -R '^probes$'`.
 - `probes-ipc` — файловое IPC round-trip (cmd/rep); CTest:
   `ctest -R '^probes-ipc$'`.
 

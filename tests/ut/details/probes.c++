@@ -23,6 +23,7 @@
  */
 
 #include "../../support/timeout-skip.h++"
+#include "../probe-ctl.h++"
 #include "../test-env.h++"
 
 #include "mdbx.h"
@@ -140,4 +141,87 @@ TEST(probes, bus_end_to_end) {
   do_ctl("mode panic", reply, sizeof(reply));
   do_ctl("query test_assert_site", reply, sizeof(reply));
   EXPECT_NE(strstr(reply, "site test_assert_site"), nullptr);
+}
+
+/* The ctl "arm-once" op
+ * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1134): the
+ * single-shot FAULT_ONCE arming of a FAULT site. The leg runs on this test's
+ * own tag - the residue of bus_end_to_end (its test_fault rule stays armed)
+ * cannot interfere - and the counters read below are this test's own. */
+TEST(probes, fault_once_arm_once) {
+  MDBX_TST_TIMEOUT_SKIP();
+  char reply[1024];
+  /* The exit-path guard zeroes the pending code when the test ends or dies
+   * on an assertion; the site is left disarmed by its last single-shot
+   * injection itself. */
+  mdbx_tst::faults_guard once_guard({"test_once_fault"});
+  MDBX_tst_mprobe_site_t site = {"test_once_fault", __FILE__, __LINE__, MDBX_TST_MPROBE_KIND_FAULT, 0};
+  int injected = MDBX_SUCCESS;
+
+  /* 1. arm-once with a pending code: the fire injects it exactly once and the
+   * site auto-disarms - the second fire is observed, but injects nothing. */
+  do_ctl("fault test_once_fault 12345", reply, sizeof(reply));
+  do_ctl("arm-once test_once_fault", reply, sizeof(reply));
+  mdbx_tst_probe_fault(&site, &injected);
+  EXPECT_EQ(12345, injected);
+  injected = MDBX_SUCCESS;
+  mdbx_tst_probe_fault(&site, &injected);
+  EXPECT_EQ(MDBX_SUCCESS, injected) << "the second fire must not inject: the site auto-disarmed";
+
+  /* The first fire counted as a hit (the injection), the second one - as a
+   * suppression of the disarmed site; ARMED stands cleared. */
+  do_ctl("query test_once_fault", reply, sizeof(reply));
+  {
+    unsigned kind = 0, armed = 1;
+    size_t seen = 0, hits = 0, suppressed = 0;
+    const char *line = strstr(reply, "site test_once_fault");
+    ASSERT_NE(nullptr, line) << reply;
+    EXPECT_EQ(5, sscanf(line, "site %*s %u %u %zu %zu %zu", &kind, &armed, &seen, &hits, &suppressed));
+    EXPECT_EQ(0u, armed);
+    EXPECT_EQ(2u, seen);
+    EXPECT_EQ(1u, hits);
+    EXPECT_EQ(1u, suppressed);
+  }
+
+  /* 2. Re-arming with the plain arm: the consumed pending code stays zero, so
+   * the armed fire is a plain hit without an injection. */
+  do_ctl("arm test_once_fault", reply, sizeof(reply));
+  mdbx_tst_probe_fault(&site, &injected);
+  EXPECT_EQ(MDBX_SUCCESS, injected);
+
+  /* A fresh pending code now injects on EVERY fire and the site stays armed:
+   * the plain arm has cleared the ONCE bit, so the mode is multi-shot - with
+   * the bit inherited, the first injection would have disarmed the site and
+   * consumed the code, and this second fire would answer MDBX_SUCCESS. */
+  do_ctl("fault test_once_fault 111", reply, sizeof(reply));
+  mdbx_tst_probe_fault(&site, &injected);
+  EXPECT_EQ(111, injected);
+  injected = MDBX_SUCCESS;
+  mdbx_tst_probe_fault(&site, &injected);
+  EXPECT_EQ(111, injected) << "the multi-shot rule repeats the injection: the plain arm cleared the ONCE bit";
+
+  /* 3. Re-arming the single-shot: the cycle repeats deterministically. */
+  do_ctl("fault test_once_fault 54321", reply, sizeof(reply));
+  do_ctl("arm-once test_once_fault", reply, sizeof(reply));
+  mdbx_tst_probe_fault(&site, &injected);
+  EXPECT_EQ(54321, injected);
+  injected = MDBX_SUCCESS;
+  mdbx_tst_probe_fault(&site, &injected);
+  EXPECT_EQ(MDBX_SUCCESS, injected);
+
+  /* The ledger of the seven fires above: seen 2 + 1 + 2 + 2, hits 1 + 1 + 2 + 1
+   * (the injections and the plain hit), suppressed 1 + 1 (the auto-disarmed
+   * sites' fires); the site stands disarmed after the last injection. */
+  do_ctl("query test_once_fault", reply, sizeof(reply));
+  {
+    unsigned kind = 0, armed = 1;
+    size_t seen = 0, hits = 0, suppressed = 0;
+    const char *line = strstr(reply, "site test_once_fault");
+    ASSERT_NE(nullptr, line) << reply;
+    EXPECT_EQ(5, sscanf(line, "site %*s %u %u %zu %zu %zu", &kind, &armed, &seen, &hits, &suppressed));
+    EXPECT_EQ(0u, armed);
+    EXPECT_EQ(7u, seen);
+    EXPECT_EQ(5u, hits);
+    EXPECT_EQ(2u, suppressed);
+  }
 }
