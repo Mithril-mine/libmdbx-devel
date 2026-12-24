@@ -170,6 +170,55 @@ LIBMDBX_API uint64_t mdbx_tst_geo_first_unallocated(const MDBX_txn *txn);
  * the lemma `@anchor:zero-used-never-held-with-valid-txnid`'s enforcement. */
 LIBMDBX_API uint64_t mdbx_tst_reader_list_zeroed_rows(void);
 
+/** \brief The raw snapshot of one reader-table slot, for the tests' own lock-region
+ * diagnostics.
+ *
+ * Unlike mdbx_reader_list(), this is a bare field snapshot: no stability revalidation,
+ * no wipe-guard checks, no panics - a test's scanner must be able to observe the table
+ * (the recycle composites included) without the engine's guards killing the process
+ * first, so a journal around an aborting scan survives. The fields are independent
+ * loads: a torn row pairs the words of different instants and is the caller's to
+ * interpret. The txnid is the raw word: a value at or below MDBX_TST_MAX_TXNID is a
+ * real or committed txnid, above it - the unpublish marker's family, and a raw zero
+ * with a published pid is the lock-region wipe shape the engine never produces. */
+typedef struct MDBX_tst_reader_slot {
+  /** The slot's index in the reader table. */
+  unsigned slot;
+  /** The published owner process id, 0 for a free slot. */
+  uint32_t pid;
+  /** The owner's thread id (0 with MDBX_NOSTICKYTHREADS). */
+  uint64_t tid;
+  /** The raw txnid word (the marker and the wipe shapes included, see above). */
+  uint64_t txnid_raw;
+  /** The snapshot's first-unallocated page number. */
+  uint32_t pages_used;
+  /** The retired pages at the snapshot's begin. */
+  uint64_t pages_retired;
+} MDBX_tst_reader_slot_t;
+
+/** \brief The raw snapshot of the reader-table slots, without the engine's guards.
+ *
+ * \param env     The environment whose reader table to snapshot.
+ * \param out     The rows to fill, at least \p max elements.
+ * \param max     The capacity of \p out.
+ * \param filled  Receives the number of rows written (never above \p max).
+ * \return MDBX_SUCCESS (including the no-reader-table exclusive case, \p filled 0)
+ *   or an error code for a bad handle. */
+LIBMDBX_API int mdbx_tst_reader_slots(const MDBX_env *env, MDBX_tst_reader_slot_t *out, size_t max, size_t *filled);
+
+/** \brief The lock region's wipe-guard pair: the region's current value and the
+ * environment's adopted copy (lck_t::wipe_guard and MDBX_env::lck_wipe_guard, the lemma
+ * `@anchor:lck-region-wipe-guard` of docs/engineering/libmdbx-invariants.md).
+ *
+ * A region value that differs from the environment's copy means the lock region was
+ * initialized again after this environment adopted it - the wipe the reader-table scan
+ * guards panic on. No checks, no panics: the raw diagnostic pair for a test's scanner.
+ *
+ * \param env           The environment to inspect.
+ * \param region_value  Receives the region's current wipe-guard value.
+ * \param env_copy      Receives the environment's adopted copy. */
+LIBMDBX_API int mdbx_tst_lck_wipe_guards(const MDBX_env *env, uint64_t *region_value, uint64_t *env_copy);
+
 /** \brief Restores the mmap limit previously overridden.
  *
  * \param previous  The value returned by mdbx_tst_override_mmap_limit(). */
