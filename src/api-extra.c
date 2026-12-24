@@ -6,6 +6,49 @@
 /*------------------------------------------------------------------------------
  * Readers API */
 
+/* The whole wipe-guard instrument - the verifier, the renderer and the
+ * scan-side calls below - is compiled in at MDBX_CHECKING >= 1 alone (the
+ * house `#if MDBX_CHECKING > 0` cut, as in src/dpl.c, src/cursor.h and the
+ * other level-1 debug blocks): the owner's review demands no trace of such
+ * debug checks in the executable below that level. The level follows the
+ * CHECK0()/eASSERT0() family (CHECKS0_ENABLED(), src/logging_and_debug.h),
+ * which compiles in exactly there - the scan-side cost, one relaxed load and
+ * compare per row of the already __cold mdbx_reader_list(), is of the same
+ * "lite-costs" class, so the runtime-controlled higher levels
+ * (MDBX_CHECKING > 1) are not due; the heavy diagnostics - the resample, the
+ * table rendering, the 2 KiB buffers - sit on the terminal panic path only.
+ * At lower levels the calls cut out with no trace, the eASSERT0(txnid > 0)
+ * of the same level included. The guard itself (lck_t::wipe_guard, its
+ * mint/adopt in src/lck.c, the layout pin of src/layout-lck.h) is
+ * unconditional at every level: the region's semantics do not depend on the
+ * checking level, only the scan-side verification does. */
+#if MDBX_CHECKING > 0
+
+/* Renders the reader-table's slots for the wipe-guard panic report (relaxed
+ * loads, the panic is terminal): "[i]{pid, tid, txnid, used, retired}" per
+ * slot, at most wipe_guard_slots_dump_max entries. The reloaded values are
+ * taken at the panic instant, AFTER the scan's validated pair - a slot whose
+ * fields differ between the two instants changed under the scan, which alone
+ * discriminates a racing writer from a persisted shape. */
+#define wipe_guard_slots_dump_max 16
+__cold static void wipe_guard_render_slots(const lck_t *lck, size_t n, char *const buf, const size_t size) {
+  if (n > wipe_guard_slots_dump_max)
+    n = wipe_guard_slots_dump_max;
+  size_t pos = 0;
+  for (size_t i = 0; i < n; ++i) {
+    const reader_slot_t *const slot = lck->rdt + i;
+    const int written = snprintf(
+        buf + pos, size - pos,
+        "%s[%zu]{pid %zu, tid 0x%016" PRIx64 ", txnid 0x%016" PRIx64 ", used %" PRIu64 ", retired %" PRIu64 "}",
+        i ? ", " : "", i, (size_t)atomic_load_pid(&slot->pid, mo_Relaxed), atomic_load64(&slot->tid, mo_Relaxed),
+        atomic_load64(&slot->txnid, mo_Relaxed), (uint64_t)atomic_load32(&slot->snapshot_pages_used, mo_Relaxed),
+        atomic_load64(&slot->snapshot_pages_retired, mo_Relaxed));
+    if (written < 0 || (size_t)written >= size - pos)
+      break /* buffer exhausted, the head of the table is enough */;
+    pos += (size_t)written;
+  }
+}
+
 /* Verifies the lock region's wipe-guard against this environment's copy
  * (lck_t::wipe_guard and MDBX_env::lck_wipe_guard, the lemma
  * `@anchor:lck-region-wipe-guard` of docs/engineering/libmdbx-invariants.md).
@@ -15,16 +58,54 @@
  * undetectable before the guard: the mid-wipe slot shapes pass every existing
  * check (the liveness probes see a live pid, the double-read validation sees a
  * stable state). A mismatch here proves that second initialization under a
- * live scan and panics with both values. */
-static __cold void wipe_guard_verify(const MDBX_env *env, const lck_t *lck) {
+ * live scan and panics with both values.
+ *
+ * The panic is self-diagnosing (the diagnostic extension of issue #1117, whose
+ * cause is not localized yet): beside both guard values the message carries
+ * the environment's path, the scanning process's own pid, the lock file's
+ * fileid (MDBX_env::lck_fileid, the system-level identity of the lck-file, the
+ * same key the classic-sibling refusals match), the region's rdt_length, the
+ * whole table's snapshot (see wipe_guard_render_slots()) and,
+ * when the scan has a current row (slot_index >= 0), that slot's raw shape -
+ * pid, tid, the pre-mapping txnid, the snapshot pages used/retired - the
+ * scan's validated pair, to be compared with the table snapshot reloaded at
+ * the panic instant. A negative slot_index renders the pre-loop and exit
+ * re-checks, which have no current row. The `wipe-guard:` mark selects these
+ * reports in the CI logs. */
+static __cold void wipe_guard_verify(const MDBX_env *env, const lck_t *lck, const intptr_t slot_index) {
   const uint64_t region = atomic_load64(&lck->wipe_guard, mo_Relaxed);
-  if (unlikely(region != env->lck_wipe_guard))
-    panic_fmt(env,
-              "lck-region wipe-guard mismatch: region 0x%016" PRIx64 ", env-copy 0x%016" PRIx64
-              " - the lock region was initialized again under a live reader-table scan"
-              " (docs/engineering/libmdbx-invariants.md, lemma `lck-region-wipe-guard`; issue #1117)",
-              region, env->lck_wipe_guard);
+  if (likely(region == env->lck_wipe_guard))
+    return;
+
+  mdbx_pid_t slot_pid = 0;
+  uint64_t slot_tid = 0, slot_txnid = 0, slot_used = 0, slot_retired = 0;
+  if (slot_index >= 0) {
+    const reader_slot_t *const slot = lck->rdt + slot_index;
+    slot_pid = atomic_load_pid(&slot->pid, mo_Relaxed);
+    slot_txnid = atomic_load64(&slot->txnid, mo_Relaxed);
+    slot_tid = atomic_load64(&slot->tid, mo_Relaxed);
+    slot_used = atomic_load32(&slot->snapshot_pages_used, mo_Relaxed);
+    slot_retired = atomic_load64(&slot->snapshot_pages_retired, mo_Relaxed);
+  }
+  char table[2048];
+  wipe_guard_render_slots(lck, atomic_load32(&lck->rdt_length, mo_Relaxed), table, sizeof(table));
+
+  /* `MDBX_PRIsPATH` is the bare conversion ("s" on POSIX, "ls" on Windows) without
+   * the leading `%` - the `%` is written by the caller, as at every logging-path
+   * site; a missing one leaves the path's argument without a directive and shifts
+   * every following one (the -Wformat-extra-args failure of the first dispatch). */
+  panic_fmt(env,
+            "wipe-guard: env `%" MDBX_PRIsPATH "', self-pid %zu, lck-fileid 0x%016" PRIx64 "/0x%016" PRIx64
+            ", rdt_length %zu, guard region 0x%016" PRIx64 ", guard env-copy 0x%016" PRIx64
+            ", slot [%li] {pid %zu, tid 0x%016" PRIx64 ", txnid_raw 0x%016" PRIx64 ", used %" PRIu64
+            ", retired %" PRIu64 "}, table: %s - the lock region was initialized again under a live"
+            " reader-table scan (docs/engineering/libmdbx-invariants.md, lemma `lck-region-wipe-guard`; issue #1117)",
+            env->pathname.specified, (size_t)osal_getpid(), env->lck_fileid.a, env->lck_fileid.b,
+            (size_t)atomic_load32(&lck->rdt_length, mo_Relaxed), region, env->lck_wipe_guard, (long)slot_index,
+            (size_t)slot_pid, slot_tid, slot_txnid, slot_used, slot_retired, table);
 }
+
+#endif /* MDBX_CHECKING > 0 */
 
 __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, void *ctx) {
   int rc = check_env(env, true);
@@ -39,7 +120,9 @@ __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, voi
   lck_t *const lck = env->lck_mmap.lck;
   if (likely(lck)) {
     /* @anchor: lck-region-wipe-guard-verify */
-    wipe_guard_verify(env, lck);
+#if MDBX_CHECKING > 0
+    wipe_guard_verify(env, lck, -1);
+#endif /* MDBX_CHECKING > 0 */
     const size_t snap_nreaders = rdt_count(env, lck);
     for (size_t i = 0; i < snap_nreaders; i++) {
       const reader_slot_t *slot = lck->rdt + i;
@@ -69,23 +152,73 @@ __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, voi
       /* The guard is re-checked on every listed row: a second initialization
        * under this scan changes the region's value while the row's bytes may
        * pass the stability validation above. */
-      wipe_guard_verify(env, lck);
-      /* A raw zero txnid of a slot with a published pid is the mid-wipe shape
-       * of the region's memset (the wipe zeroes txnid's bytes at offset 0
-       * before pid's at offset 16): the engine itself never writes a raw zero
-       * into txnid - the safe64 family stores the UINT64_MAX marker or a real
-       * txnid, and MIN_TXNID > 0 - which is the same premise the eASSERT below
-       * stands on. Permanent and active in release builds, where the eASSERT
-       * compiles out; both mid-wipe shapes (with either the old tid or the
-       * zeroed one) carry txnid == 0, so the check does not depend on the tid
-       * byte's fate and holds for the MDBX_NOSTICKYTHREADS mode too, whose
-       * slots legitimately carry tid == 0 with a published pid. */
-      if (unlikely(txnid == 0))
+#if MDBX_CHECKING > 0
+      wipe_guard_verify(env, lck, (intptr_t)i);
+#endif /* MDBX_CHECKING > 0 */
+       /* A raw zero txnid of a slot with a published pid: the engine's own
+        * write-set never stores a raw zero into txnid - the safe64 family
+        * stores the UINT64_MAX marker or a real txnid, and MIN_TXNID > 0 -
+        * while the region's wipe (a second initialization) zeroes the guard's
+        * bytes before the rdt array, so a mid-wipe shape mismatches the canary
+        * re-checked above. The CI fire of issue
+        * https://github.com/Mithril-mine/libmdbx-devel/issues/1117 (the
+        * avoid-msync cell) printed such a row with the matching canaries and a
+        * NOSTICKYTHREADS shape (pid == self, tid == 0, used/retired non-zero),
+        * so the mid-wipe explanation is refuted for that class and the cause is
+        * not localized yet: the panic stays as the instrument and carries the
+        * table snapshot for the next fire. Compiled in at MDBX_CHECKING >= 1
+        * together with the whole wipe-guard instrument (see the gate comment
+        * above wipe_guard_verify()) - the same level the eASSERT below stands
+        * at, since CHECK0()/eASSERT0() compile in exactly there; below it the
+        * branch cuts out with no trace and the eASSERT with it. The check does
+        * not depend on the tid byte's fate and holds for the
+        * MDBX_NOSTICKYTHREADS mode too, whose slots legitimately carry tid == 0
+        * with a published pid. */
+#if MDBX_CHECKING > 0
+      if (unlikely(txnid == 0)) {
+        /* The panic is self-diagnosing (the diagnostic extension of issue
+         * #1117, whose cause is not localized yet): the guard's both values
+         * are re-read at the panic instant - the per-row re-check above
+         * validated the pre-fire instant and the region may have changed
+         * since - while the row's raw shape is the scan's validated pair, to
+         * be compared with the table snapshot reloaded at the panic instant
+         * (a difference proves a writer under the scan). The `wipe-guard:`
+         * mark selects these reports in the CI logs; the `%` of
+         * `MDBX_PRIsPATH` is written by the caller (wipe_guard_verify() above
+         * carries the why). */
+        char table[2048];
+        wipe_guard_render_slots(lck, atomic_load32(&lck->rdt_length, mo_Relaxed), table, sizeof(table));
+        /* The fired word's resample: the scan's validated pair may sit inside a
+         * jitter-widened bind-to-seize window, whose expected word is the
+         * UINT64_MAX marker (bind's safe64_reset) until the owner's seize
+         * publishes a real txnid - so a protocol writer closing the window
+         * shows up as the word leaving zero (a marker or a real txnid), a
+         * concurrent release as the pid dropping to zero; a zero persisted
+         * across the yields is no protocol shape at all. */
+        char resample[320];
+        unsigned pos = 0;
+        for (unsigned sample = 0; sample < 8; ++sample) {
+          atomic_yield();
+          const int written =
+              snprintf(resample + pos, sizeof(resample) - pos, "%s0x%016" PRIx64 "/pid %u", sample ? "/" : "",
+                       atomic_load64(&slot->txnid, mo_Relaxed), atomic_load_pid(&slot->pid, mo_Relaxed));
+          if (written < 0 || (unsigned)written >= sizeof(resample) - pos)
+            break;
+          pos += (unsigned)written;
+        }
         panic_fmt(env,
-                  "reader-slot [%zu] of pid %zu has raw zero txnid - the lock region wipe under a live"
-                  " reader-table scan (docs/engineering/libmdbx-invariants.md, lemma"
+                  "wipe-guard: env `%" MDBX_PRIsPATH "', self-pid %zu, lck-fileid 0x%016" PRIx64 "/0x%016" PRIx64
+                  ", rdt_length %zu, guard region 0x%016" PRIx64 ", guard env-copy 0x%016" PRIx64
+                  ", slot [%zu] {pid %zu, tid 0x%016" PRIx64 ", txnid_raw 0x%016" PRIx64 ", used %" PRIu64
+                  ", retired %" PRIu64 "}, resample: %s, table: %s"
+                  " - raw zero txnid of a published-pid slot (docs/engineering/libmdbx-invariants.md, lemma"
                   " `lck-region-wipe-guard`; issue #1117)",
-                  i, (size_t)pid);
+                  env->pathname.specified, (size_t)osal_getpid(), env->lck_fileid.a, env->lck_fileid.b,
+                  (size_t)atomic_load32(&lck->rdt_length, mo_Relaxed), atomic_load64(&lck->wipe_guard, mo_Relaxed),
+                  env->lck_wipe_guard, i, (size_t)pid, tid, txnid, (uint64_t)pages_used, reader_pages_retired, resample,
+                  table);
+      }
+#endif /* MDBX_CHECKING > 0 */
       eASSERT0(env, txnid > 0);
       if (txnid >= SAFE64_INVALID_THRESHOLD)
         txnid = 0;
@@ -127,7 +260,9 @@ __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, voi
      * shape for the loop's rows (it ended before the scan saw its window), and
      * the paths that ran no rows - an empty table, a callback-stopped loop -
      * are covered too. */
-    wipe_guard_verify(env, lck);
+#if MDBX_CHECKING > 0
+    wipe_guard_verify(env, lck, -1);
+#endif /* MDBX_CHECKING > 0 */
   }
 
   return LOG_IFERR(rc);
