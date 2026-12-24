@@ -85,31 +85,37 @@
 namespace {
 
 constexpr unsigned kKeys = 10, kDups = 5;
+/* "k"/"v" + the digits of the largest unsigned + NUL = 12 bytes; 16 is the
+ * cut_model.h++ key_of() bound: any unsigned argument fits whole, which the
+ * GCC -m32 range analysis (k up to 536870910 from nvals.size(), the m32
+ * build break of the issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1137) proves possible */
+constexpr unsigned kTextBuf = 16;
 const char *kDb = "delete-range.mdbx";
 
 MDBX_val key_of(char *buf, unsigned k) {
-  std::snprintf(buf, 8, "k%02u", k);
+  std::snprintf(buf, kTextBuf, "k%02u", k);
   return MDBX_val{buf, std::strlen(buf)};
 }
 
 MDBX_val dup_of(char *buf, unsigned v) {
-  std::snprintf(buf, 8, "v%u", v);
+  std::snprintf(buf, kTextBuf, "v%u", v);
   return MDBX_val{buf, std::strlen(buf)};
 }
 
 /* positions the cursor exactly on (key, dup) via GET_BOTH */
 void must_position(MDBX_cursor *mc, unsigned k, unsigned v) {
-  char kb[8], vb[8];
+  char kb[kTextBuf], vb[kTextBuf];
   MDBX_val key = key_of(kb, k), dup = dup_of(vb, v);
   ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(mc, &key, &dup, MDBX_GET_BOTH));
 }
 
 void fill_table(MDBX_txn *txn, MDBX_dbi dbi) {
   for (unsigned k = 0; k < kKeys; ++k) {
-    char kb[8];
+    char kb[kTextBuf];
     const MDBX_val key = key_of(kb, k);
     for (unsigned v = 0; v < kDups; ++v) {
-      char vb[8];
+      char vb[kTextBuf];
       MDBX_val dup = dup_of(vb, v);
       ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, const_cast<MDBX_val *>(&key), &dup, MDBX_APPENDDUP));
     }
@@ -134,7 +140,7 @@ void expect_content(const mdbx::txn &txn, MDBX_dbi dbi, const model_t &model) {
   int rc = mdbx_cursor_get(mc.handle(), &key, &data, MDBX_FIRST);
   while (rc == MDBX_SUCCESS) {
     ASSERT_LT(i, model.size());
-    char kb[8], vb[8];
+    char kb[kTextBuf], vb[kTextBuf];
     const MDBX_val want_key = key_of(kb, model[i].first);
     const MDBX_val want_dup = dup_of(vb, model[i].second);
     EXPECT_EQ(0, std::memcmp(want_key.iov_base, key.iov_base, key.iov_len));
@@ -437,14 +443,14 @@ TEST(delete_range_contracts, bunch_actions) {
 namespace {
 
 MDBX_val val_of(char *buf, unsigned k) {
-  std::snprintf(buf, 8, "v%02u", k);
+  std::snprintf(buf, kTextBuf, "v%02u", k);
   return MDBX_val{buf, std::strlen(buf)};
 }
 
 /* fills a plain table with `count` records "kNN" -> "vNN" */
 void fill_plain(MDBX_txn *txn, MDBX_dbi dbi, unsigned count) {
   for (unsigned k = 0; k < count; ++k) {
-    char kb[8], vb[8];
+    char kb[kTextBuf], vb[kTextBuf];
     MDBX_val key = key_of(kb, k), data = val_of(vb, k);
     ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, const_cast<MDBX_val *>(&key), &data, MDBX_UPSERT));
   }
@@ -458,7 +464,7 @@ void expect_plain(const mdbx::txn &txn, MDBX_dbi dbi, const std::vector<unsigned
   int rc = mdbx_cursor_get(mc.handle(), &key, &data, MDBX_FIRST);
   while (rc == MDBX_SUCCESS) {
     ASSERT_LT(i, keys.size());
-    char kb[8];
+    char kb[kTextBuf];
     const MDBX_val want = key_of(kb, keys[i]);
     EXPECT_EQ(want.iov_len, key.iov_len);
     EXPECT_EQ(0, std::memcmp(want.iov_base, key.iov_base, key.iov_len));
@@ -472,10 +478,10 @@ void expect_plain(const mdbx::txn &txn, MDBX_dbi dbi, const std::vector<unsigned
 /* fills a DUPSORT table: key "kNN" carries dups "v0".."v<n-1>" per nvals[] */
 void fill_bushes(MDBX_txn *txn, MDBX_dbi dbi, const std::vector<unsigned> &nvals) {
   for (unsigned k = 0; k < nvals.size(); ++k) {
-    char kb[8];
+    char kb[kTextBuf];
     const MDBX_val key = key_of(kb, k);
     for (unsigned v = 0; v < nvals[k]; ++v) {
-      char vb[16];
+      char vb[kTextBuf];
       std::snprintf(vb, sizeof vb, "v%u", v);
       MDBX_val dup = MDBX_val{vb, std::strlen(vb)};
       ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, const_cast<MDBX_val *>(&key), &dup, MDBX_APPENDDUP));
@@ -491,7 +497,7 @@ void expect_bushes(const mdbx::txn &txn, MDBX_dbi dbi, const std::vector<std::pa
   int rc = mdbx_cursor_get(mc.handle(), &key, &data, MDBX_FIRST);
   while (rc == MDBX_SUCCESS) {
     ASSERT_LT(i, model.size());
-    char kb[8], vb[16];
+    char kb[kTextBuf], vb[kTextBuf];
     const MDBX_val want_key = key_of(kb, model[i].first);
     std::snprintf(vb, sizeof vb, "v%u", model[i].second);
     const MDBX_val want_dup = MDBX_val{vb, std::strlen(vb)};
@@ -536,7 +542,7 @@ TEST(delete_range_contracts, bunch_edge_states_plain) {
     MDBX_dbi dbi = 0;
     fresh_txn(txn, dbi, true);
     mdbx::cursor_managed mc = txn.open_cursor(dbi);
-    char kb[8];
+    char kb[kTextBuf];
     MDBX_val key = key_of(kb, 99);
     ASSERT_EQ(MDBX_NOTFOUND, mdbx_cursor_get(mc.handle(), &key, nullptr, MDBX_SET));
     uint64_t affected = 777;
@@ -552,7 +558,7 @@ TEST(delete_range_contracts, bunch_edge_states_plain) {
     MDBX_dbi dbi = 0;
     fresh_txn(txn, dbi, true);
     mdbx::cursor_managed mc = txn.open_cursor(dbi);
-    char kb[8];
+    char kb[kTextBuf];
     MDBX_val key = key_of(kb, 0);
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(mc.handle(), &key, nullptr, MDBX_SET));
     key = key_of(kb, 99);
@@ -574,7 +580,7 @@ TEST(delete_range_contracts, bunch_edge_states_plain) {
     MDBX_dbi dbi = 0;
     fresh_txn(txn, dbi, true);
     mdbx::cursor_managed mc = txn.open_cursor(dbi);
-    char kb[8];
+    char kb[kTextBuf];
     MDBX_val key = key_of(kb, 0);
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(mc.handle(), &key, nullptr, MDBX_SET));
     key = key_of(kb, 99);
@@ -596,7 +602,7 @@ TEST(delete_range_contracts, bunch_edge_states_plain) {
     MDBX_dbi dbi = 0;
     fresh_txn(txn, dbi, true);
     mdbx::cursor_managed mc = txn.open_cursor(dbi);
-    char kb[8];
+    char kb[kTextBuf];
     MDBX_val key = key_of(kb, 99);
     ASSERT_EQ(MDBX_NOTFOUND, mdbx_cursor_get(mc.handle(), &key, nullptr, MDBX_SET_RANGE));
     uint64_t affected = 777;
@@ -613,7 +619,7 @@ TEST(delete_range_contracts, bunch_edge_states_plain) {
     MDBX_dbi dbi = 0;
     fresh_txn(txn, dbi, true);
     mdbx::cursor_managed mc = txn.open_cursor(dbi);
-    char kb[8];
+    char kb[kTextBuf];
     MDBX_val key = key_of(kb, 2);
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(mc.handle(), &key, nullptr, MDBX_SET));
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.handle(), MDBX_CURRENT));
@@ -631,7 +637,7 @@ TEST(delete_range_contracts, bunch_edge_states_plain) {
     MDBX_dbi dbi = 0;
     fresh_txn(txn, dbi, true);
     mdbx::cursor_managed mc = txn.open_cursor(dbi);
-    char kb[8];
+    char kb[kTextBuf];
     MDBX_val key = key_of(kb, 2);
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(mc.handle(), &key, nullptr, MDBX_SET));
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.handle(), MDBX_CURRENT));
@@ -649,7 +655,7 @@ TEST(delete_range_contracts, bunch_edge_states_plain) {
     MDBX_dbi dbi = 0;
     fresh_txn(txn, dbi, true);
     mdbx::cursor_managed mc = txn.open_cursor(dbi);
-    char kb[8];
+    char kb[kTextBuf];
     MDBX_val key = key_of(kb, 3);
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(mc.handle(), &key, nullptr, MDBX_SET));
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.handle(), MDBX_CURRENT));
@@ -684,7 +690,7 @@ TEST(delete_range_contracts, bunch_edge_states_plain) {
     MDBX_dbi dbi = 0;
     fresh_txn(txn, dbi, true);
     mdbx::cursor_managed mc = txn.open_cursor(dbi);
-    char kb[8];
+    char kb[kTextBuf];
     MDBX_val key = key_of(kb, 1);
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(mc.handle(), &key, nullptr, MDBX_SET));
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.handle(), MDBX_CURRENT));
@@ -708,7 +714,7 @@ TEST(delete_range_contracts, bunch_edge_states_plain) {
     MDBX_dbi dbi = 0;
     fresh_txn(txn, dbi, true);
     mdbx::cursor_managed mc = txn.open_cursor(dbi);
-    char kb[8];
+    char kb[kTextBuf];
     MDBX_val key = key_of(kb, 4);
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(mc.handle(), &key, nullptr, MDBX_SET));
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_del(mc.handle(), MDBX_CURRENT));
@@ -958,7 +964,7 @@ TEST(delete_range_contracts, nothing_after_keeps_cursor_usable) {
           fill_plain(txn.handle(), dbi, 5);
         mdbx::cursor_managed mc = txn.open_cursor(dbi);
         MDBX_val key, data;
-        char kb[8];
+        char kb[kTextBuf];
         if (by_last) {
           if (f.dup) {
             key = key_of(kb, 2);
@@ -986,7 +992,7 @@ TEST(delete_range_contracts, nothing_after_keeps_cursor_usable) {
           EXPECT_EQ(want_key.iov_len, key.iov_len);
           EXPECT_EQ(0, std::memcmp(want_key.iov_base, key.iov_base, key.iov_len));
           if (f.dup) {
-            char vb[16];
+            char vb[kTextBuf];
             std::snprintf(vb, sizeof vb, "v%u", 1);
             EXPECT_EQ(std::strlen(vb), data.iov_len);
             EXPECT_EQ(0, std::memcmp(vb, data.iov_base, data.iov_len));
@@ -1015,7 +1021,7 @@ TEST(delete_range_contracts, delete_range_edge_states) {
     ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "dr-edge", MDBX_CREATE, &dbi));
     fill_plain(txn.handle(), dbi, 5);
     mdbx::cursor_managed begin = txn.open_cursor(dbi), end = txn.open_cursor(dbi);
-    char kb[8];
+    char kb[kTextBuf];
     MDBX_val key = key_of(kb, 1);
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(begin.handle(), &key, nullptr, MDBX_SET));
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_del(begin.handle(), MDBX_CURRENT));
@@ -1037,7 +1043,7 @@ TEST(delete_range_contracts, delete_range_edge_states) {
     ASSERT_EQ(MDBX_SUCCESS, mdbx_drop(txn.handle(), dbi, false));
     fill_plain(txn.handle(), dbi, 5);
     mdbx::cursor_managed begin = txn.open_cursor(dbi), end = txn.open_cursor(dbi);
-    char kb[8];
+    char kb[kTextBuf];
     MDBX_val key = key_of(kb, 0);
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(begin.handle(), &key, nullptr, MDBX_SET));
     key = key_of(kb, 4);
@@ -1066,7 +1072,7 @@ TEST(delete_range_contracts, delete_range_edge_states) {
     mdbx::cursor_managed begin = txn.open_cursor(dbi), end = txn.open_cursor(dbi);
     must_position(begin.handle(), 3, 3);
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_del(begin.handle(), MDBX_CURRENT));
-    char kb[8];
+    char kb[kTextBuf];
     MDBX_val key = key_of(kb, 99);
     ASSERT_EQ(MDBX_NOTFOUND, mdbx_cursor_get(end.handle(), &key, nullptr, MDBX_SET));
     uint64_t affected = 777;
@@ -1089,7 +1095,7 @@ TEST(delete_range_contracts, delete_range_edge_states) {
     mdbx::cursor_managed begin = txn.open_cursor(dbi), end = txn.open_cursor(dbi);
     must_position(end.handle(), 3, 3);
     ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_del(end.handle(), MDBX_CURRENT));
-    char kb[8];
+    char kb[kTextBuf];
     MDBX_val key = key_of(kb, 99);
     ASSERT_EQ(MDBX_NOTFOUND, mdbx_cursor_get(begin.handle(), &key, nullptr, MDBX_SET));
     uint64_t affected = 777;
