@@ -65,6 +65,7 @@ set(MDBX_TEST_TIMEOUTS
   "chk-exit=150"
   "chk-tables-reset-gh0093=30"
   "chk-verdicts=90"
+  "cmp-acquire-edge-gh1132=60"
   "commit-latency=30"
   "commit-write-error-gh0321=30"
   "compact-copy-pipe-gh0309=30"
