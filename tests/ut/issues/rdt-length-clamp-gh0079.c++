@@ -87,7 +87,9 @@ TEST(rdt_length_clamp_gh0079, oversized_rdt_length_clamped) {
   const env_files_guard guard({"issue79.mdbx", "issue79-envinfo.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue79.mdbx";
-  const std::string lck_path = testdb + "-lck";
+  // not `operator+`: GCC-14/15 -O2+LTO dead-SSO-leg FP (https://github.com/Mithril-mine/libmdbx-devel/issues/1107)
+  std::string lck_path(testdb);
+  lck_path += "-lck";
   MDBX_env *env = create_open_env(testdb, lck_path);
   ASSERT_NE(nullptr, env);
 
@@ -107,7 +109,9 @@ TEST(rdt_length_clamp_gh0079, env_info_clamps_rdt_length) {
   const env_files_guard guard({"issue79.mdbx", "issue79-envinfo.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
   const std::string testdb = "issue79-envinfo.mdbx";
-  const std::string lck_path = testdb + "-lck";
+  // not `operator+`: GCC-14/15 -O2+LTO dead-SSO-leg FP (https://github.com/Mithril-mine/libmdbx-devel/issues/1107)
+  std::string lck_path(testdb);
+  lck_path += "-lck";
   MDBX_env *env = create_open_env(testdb, lck_path);
   ASSERT_NE(nullptr, env);
 

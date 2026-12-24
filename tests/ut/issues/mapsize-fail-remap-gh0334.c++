@@ -132,11 +132,16 @@ TEST(mapsize_fail_remap_gh0334, failed_remap_keeps_size_within_mapping) {
     const mdbx_tst::faults_guard faults{kSites};
     char reply[256];
     for (const char *site : kSites) {
-      const std::string reset = std::string("reset ") + site;
+      // not `operator+`: GCC-14/15 -O2+LTO dead-SSO-leg FP (https://github.com/Mithril-mine/libmdbx-devel/issues/1107)
+      std::string reset("reset ");
+      reset += site;
       ASSERT_EQ(0, mdbx_probe_ctl(reset.c_str(), reply, sizeof reply)) << reply;
     }
-    const std::string efault = "fault mresize_mremap_errno " + std::to_string(EFAULT);
-    const std::string enomem = "fault mresize_mmap_errno " + std::to_string(ENOMEM);
+    // not `operator+`: GCC-14/15 -O2+LTO dead-SSO-leg FP (https://github.com/Mithril-mine/libmdbx-devel/issues/1107)
+    std::string efault("fault mresize_mremap_errno ");
+    efault += std::to_string(EFAULT);
+    std::string enomem("fault mresize_mmap_errno ");
+    enomem += std::to_string(ENOMEM);
     ASSERT_EQ(0, mdbx_probe_ctl(efault.c_str(), reply, sizeof reply)) << reply;
     ASSERT_EQ(0, mdbx_probe_ctl(enomem.c_str(), reply, sizeof reply)) << reply;
     /* grow past the limit: mremap() fails, the append fails at the busy address, mapping the whole range fails,
