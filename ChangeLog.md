@@ -251,6 +251,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed `MDBX_FIRST_DUP`/`MDBX_LAST_DUP` after a delete leaving `MDBX_GET_CURRENT` on a stale state ([#713](https://github.com/Mithril-mine/libmdbx-devel/issues/713)).
 
  - Platform-specific:
+    - Fixed incomplete thread synchronization on AIX/PPC builds ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).
     - Fixed `MDBX_NOMETASYNC` commits on Windows being several times slower for small transactions ([#847](https://github.com/Mithril-mine/libmdbx-devel/issues/847)).
     - Fixed the batched writes on Windows after a mid-batch write failure: the cancelled requests are now drained before the ring's resources are reused ([#449](https://github.com/Mithril-mine/libmdbx-devel/issues/449)).
     - Fixed the failing writes into database files on 32-bit Windows builds built by MinGW ([#944](https://github.com/Mithril-mine/libmdbx-devel/issues/944)).

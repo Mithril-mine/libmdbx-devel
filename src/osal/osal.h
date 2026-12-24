@@ -48,7 +48,10 @@ MDBX_MAYBE_UNUSED static inline void osal_fence_full(void) {
 #elif (defined(_HPUX_SOURCE) || defined(__hpux) || defined(__HP_aCC)) && (defined(HP_IA64) || defined(__ia64))
   _Asm_mf();
 #elif defined(_AIX) || defined(__ppc__) || defined(__powerpc__) || defined(__ppc64__) || defined(__powerpc64__)
-  __lwsync();
+  /* lwsync does not order store-loads; the full fence requires sync
+   * (the external audit's point,
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1129) */
+  __sync();
 #else
 #error "Could not guess the kind of compiler, please report to us."
 #endif
