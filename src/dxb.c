@@ -1379,26 +1379,12 @@ __cold static int dxb_alias_meta_undo(MDBX_env *env, meta_t *const alias, const 
   return osal_pwrite(env->fd4meta, src, sizeof(meta_t), ptr_dist(target, env->dxb_mmap.base));
 }
 
-/* The two undo shapes of the alias commit's failure paths, called from both failure sites of
+/* The undo shape of the alias commit's failure paths, called from both failure sites of
  * dxb_sync_locked() (the commit's write failure and the fsync failure after it) so that the
- * shapes stay beside their kin instead of a backward jump into another branch's block. Both are
- * best-effort: their own failures are logged and the commit's original rc keeps propagating. */
-__cold static void dxb_alias_undo_head(MDBX_env *env, meta_t *const alias, const meta_t *const target,
-                                       const meta_t *const undo_meta) {
-  /* The head target's undo: the only way here is a failed fsync after a successful sign-only
-   * write, so the head holds the complete steady image - the newest, selectable meta. Erasing
-   * its identity, as the tail's undo does, would transiently invalidate the newest meta and make
-   * a reader miss the data this thread has just committed (the effect measured and reported on
-   * the issue's thread). The old and new images differ by the sign alone and both signs of a
-   * complete image are legitimate, so the head's undo is a single write of the old weak sign -
-   * no identity erasure, no invalidation window. */
-  memcpy(alias->sign, undo_meta->sign, 8);
-  /* The idempotent parity pwrite of the sign: the fence insures the kernel-side writer,
-   * reader-invisible. */
-  osal_fence_producer();
-  LOG_IFERR(
-      osal_pwrite(env->fd4meta, undo_meta->sign, sizeof(undo_meta->sign), ptr_dist(target->sign, env->dxb_mmap.base)));
-}
+ * shape stays beside its kin instead of a backward jump into another branch's block. It is
+ * best-effort: its own failure is logged and the commit's original rc keeps propagating. The
+ * sign-only head target has no undo - its page stays a complete meta with either sign (see the
+ * failure sites of dxb_sync_locked()). */
 __cold static void dxb_alias_undo_tail(MDBX_env *env, meta_t *const alias, const meta_t *const target,
                                        const meta_t *const undo_meta) {
   /* On a failure, the pagecache still contains the new data: write some old data back, to
@@ -1467,18 +1453,11 @@ static int dxb_pwrite_meta_draft_then_commit(MDBX_env *env, const meta_t *const 
   return rc;
 }
 
-/* The two undo shapes of the pwrite commit's failure paths, the pwrite counterparts of
- * dxb_alias_undo_head()/dxb_alias_undo_tail() above with the same head/tail semantics: called
- * from both failure sites of dxb_sync_locked() (the commit's write failure and the fsync failure
- * after it) so that the shapes stay beside their kin. Both are best-effort: their own failures
- * are logged and the commit's original rc keeps propagating. */
-__cold static void dxb_pwrite_meta_undo_head(MDBX_env *env, const meta_t *const target, const meta_t *const undo_meta) {
-  /* The head target's undo: the rationale is stated at dxb_alias_undo_head() above and applies
-   * here verbatim (the same head/tail undo semantics, the same single sign write) - this pwrite
-   * shape only lacks the alias store, for it has no alias view to store through. */
-  LOG_IFERR(
-      osal_pwrite(env->fd4meta, undo_meta->sign, sizeof(undo_meta->sign), ptr_dist(target->sign, env->dxb_mmap.base)));
-}
+/* The undo shape of the pwrite commit's failure paths, the pwrite counterpart of
+ * dxb_alias_undo_tail() above with the same tail semantics: called from both failure sites of
+ * dxb_sync_locked() (the commit's write failure and the fsync failure after it) so that the
+ * shape stays beside its kin. It is best-effort: its own failure is logged and the commit's
+ * original rc keeps propagating. */
 __cold static void dxb_pwrite_meta_undo_tail(MDBX_env *env, const meta_t *const target, const meta_t *const undo_meta) {
   /* On a failure, write the saved old meta back - one write of the structurally whole undo_meta
    * (the lemma `@anchor:meta-two-pwrite-update`, docs/engineering/libmdbx-invariants.md). The two
@@ -1838,8 +1817,9 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
      * directly): with the alias the metas go by the direct ordered stores through it
      * (dxb_alias_meta_commit()), without it - by the master's two-write pwrite() protocol
      * (dxb_pwrite_meta_draft_then_commit()). Both transports share the durability write of the
-     * complete image and the failure handling below, whose undo shapes differ by the target
-     * (head/tail) and by the transport. The decoded alias pointer exists only as this frame's
+     * complete image and the failure handling below, whose undo (the tail target only - the
+     * sign-only head needs none) differs by the transport. The decoded alias pointer exists only
+     * as this frame's
      * local: it never outlives the commit, nothing stores it, and it stays valid across a
      * Windows remap only because the reattach maps the alias view again at the same address. */
     meta_t *const alias = meta_rw_alias_present(env) ? meta_rw_alias(env, target) : nullptr;
@@ -1857,7 +1837,9 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
        * protocols below are for the troika's tail; this page is the head. With the alias, the
        * sign is first stored through it, so the mapping's readers see it at once. A failed write
        * leaves the old weak sign of a complete meta on the disk (the steady sign of the fsynced
-       * data reads as the steady-sync-needed state), there is nothing to undo. */
+       * data reads as the steady-sync-needed state), there is nothing to undo - and a failed
+       * fsync after the write likewise leaves the page the complete meta with either sign, so
+       * the fsync-failure site has nothing to undo either. */
       if (alias) {
         memcpy(alias->sign, pending->sign, 8);
         /* The idempotent parity pwrite of the sign: the fence insures the kernel-side writer,
@@ -1902,12 +1884,12 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
           MPROBE_COLLECT(commit_meta_sync_done, 0);
         if (rc != MDBX_SUCCESS) {
           DEBUG("%s", "write failed, disk error?");
-          if (target == head.ptr_c) {
-            if (alias)
-              dxb_alias_undo_head(env, alias, target, &undo_meta);
-            else
-              dxb_pwrite_meta_undo_head(env, target, &undo_meta);
-          } else {
+          /* The sign-only target (the head) needs no undo: its page stays a complete meta with
+           * either sign, both legitimate for the readers (the data was fsynced before the meta
+           * write by the protocol) - there is nothing to undo, and erasing the identity as the
+           * tail's undo does would only open a transient invalidation window on the newest,
+           * selectable meta. */
+          if (target != head.ptr_c) {
             if (alias)
               dxb_alias_undo_tail(env, alias, target, &undo_meta);
             else
