@@ -1115,8 +1115,13 @@ create:
 dbi_bind(). */
   }
   if (env->dbs_flags[slot] != (txn->dbs[slot].flags | DB_VALID)) {
-    txn->dbi_seqs[slot] = atomic_store32(&env->dbi_seqs[slot], seq, mo_AcquireRelease);
+    /* the publication order is symmetric with dbi_rebind() (flags first, the
+     * seq's release-store last): a reader seeing the new seq sees the valid
+     * flags - the window of the {new seq, stale flags} pair is zero-width
+     * (the external audit's point,
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/1129) */
     env->dbs_flags[slot] = (uint8_t)txn->dbs[slot].flags | DB_VALID;
+    txn->dbi_seqs[slot] = atomic_store32(&env->dbi_seqs[slot], seq, mo_AcquireRelease);
   }
 
 done:
