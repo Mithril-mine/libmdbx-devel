@@ -281,7 +281,7 @@ S2/S3/S4/S6/S7/S11/S14 (B+tree↔CoW↔GC↔Txn↔Cursor↔Overflow↔WAF) —
 
 | ID | Инвариант |
 |----|-----------|
-| Two-phase-reader-safety | Читатель через `meta_snap()` (двойное чтение a/b + acq/rel) видит цельную старую или новую мету при всех трёх транспортах записи; false-valid требует `new ≡ old (mod 2³²)` — невозможно при +1/+2 инкрементах. Запись меты вне WRITEMAP — L6-записи через read-write ALIAS мета-страниц (лемма `meta-rw-alias` ниже; под CMake-опцией `MDBX_META_RW_ALIAS`, умолч. ON — без неё транспорт тот же двухзаписный pwrite-протокол мастера (draft с нулевой парой → идентичность; лемма `@anchor:meta-two-pwrite-update`); sign-only head — одна запись знака, undo нет; undo tail-цели — одна запись цельного undo_meta (undo-абзац леммы `@anchor:meta-two-pwrite-update`)): стирается идентичность (пара txnid'ов, mo_AcquireRelease), затем полный образ, затем release-store `txnid_b`; обновляемая страница — tail тройки (старейшая), поэтому при читаемой исходной паре она не избирается поверх валидной альтернативы (гарантированно есть более новые мета-страницы), обнулённая пара читается txnid'ом нулём (< MIN_TXNID), а полуобнулённая — как `a != b`; когда валидной альтернативы нет вовсе — tap, растянутый `jitter4testing()` в Debug-сборке, ловит разные страницы в окнах стирания последовательных коммитов и все три сэмпла нулевые, — тройка избирает нулевую страницу по tie-break, и такая голова отсекается guard'ом `ro_seize()` (лемма `@anchor:reader-slot-txnid-minimum` ниже). Один идемпотентный `pwrite()` того же образа через `fd4meta` несёт только долговечность. Путь отката (`dxb_alias_meta_undo()`) начинается с отдельного release-обнуления `txnid_b`: цель там может нести pending-идентичность — наибольший валидный txnid, избираемый — после отказа записи или мета-sync; после обнуления все состояния невалидны и не избираются поверх валидной альтернативы, и финальные записи восстанавливают старейшую пару на уже-полный старый образ. Копия `pwrite()` не упорядочена (fast-string stores вне адресного порядка, TSO включительно); при опции OFF двухзаписный протокол делает промежуточные состояния невыбираемыми поверх валидной альтернативы или невалидными (draft несёт нулевую пару, цель невыбираема, пока несёт прежнюю пару — предусловие «pending больше всех» леммы `@anchor:meta-two-pwrite-update`), порядок записей несёт граница syscall'ов; undo-нога одно-записной формы ограничена симметрично: промежуточные состояния undo ограничены уже-видимым pending-состоянием, либо невалидны/проигрывают голове восстановленной (K,K)-парой (undo-абзац леммы `@anchor:meta-two-pwrite-update`); алиас выводит копию из читательского пути, issues [#710](https://github.com/Mithril-mine/libmdbx-devel/issues/710), [#380](https://github.com/Mithril-mine/libmdbx/issues/380). Квалификация модели памяти — читательское окно r1→копия→r2 (`coherency_fetch_head()`, src/coherency.c: выбор head по acquire, затем plain-копия образа geo/trees/canary, затем acquire-перепроверка txnid): аргумент «обновляемая страница — tail, потому неизбираема» покрывает выбор пары читателем, но не окно после выбора — acquire не упорядочивает предшествующие чтения (лемма `@anchor:reader-slot-double-read-validation-fence`), и копия могла бы исполниться уже после перепроверки, прочитав образ, который страница несёт, ротировав в tail за два коммита и будучи переписана следующим; при совпадении txnid'ов (r1 = r2 = N) принимался снимок N по дереву более нового коммита — чужие данные или ложные CORRUPTED, чтение без порчи на диске. Край несёт acquire-ограда между копией и перепроверкой (`@anchor:coherency-fetch-head-image-copy-fence`, лемма `@anchor:explicit-fence-last-resort`): release-публикация txnid синхронизируется с оградой через acquire-перепроверку (C11 5.1.2.4, форма fence-синхронизации), копия не опускается ниже неё. Литмус-форма края — r1/acquire → plain-копия → ограда → r2/acquire, `exists (r1 = старое ∧ r2 = старое ∧ копия = новое)`; модельные вердикты этой формы и статус прогона — открытый вопрос раздела known gaps ([#1085](https://github.com/Mithril-mine/libmdbx-devel/issues/1085)) |
+| Two-phase-reader-safety | Читатель через `meta_snap()` (двойное чтение a/b + acq/rel) видит цельную старую или новую мету при всех трёх транспортах записи; false-valid требует `new ≡ old (mod 2³²)` — невозможно при +1/+2 инкрементах. Запись меты вне WRITEMAP — L6-записи через read-write ALIAS мета-страниц (лемма `meta-rw-alias` ниже; под CMake-опцией `MDBX_META_RW_ALIAS`, умолч. ON — без неё транспорт тот же двухзаписный pwrite-протокол мастера (draft с нулевой парой → идентичность; лемма `@anchor:meta-two-pwrite-update`); sign-only head — одна запись знака, undo нет; undo tail-цели — одна запись цельного undo_meta (undo-абзац леммы `@anchor:meta-two-pwrite-update`)): стирается идентичность (пара txnid'ов, mo_AcquireRelease), затем полный образ, затем release-store `txnid_b`; обновляемая страница — tail тройки (старейшая), поэтому при читаемой исходной паре она не избирается поверх валидной альтернативы (гарантированно есть более новые мета-страницы), обнулённая пара читается txnid'ом нулём (< MIN_TXNID), а полуобнулённая — как `a != b`; когда валидной альтернативы нет вовсе — tap, растянутый `jitter4testing()` в Debug-сборке, ловит разные страницы в окнах стирания последовательных коммитов и все три сэмпла нулевые, — тройка избирает нулевую страницу по tie-break, и такая голова отсекается guard'ом `ro_seize()` (лемма `@anchor:reader-slot-txnid-minimum` ниже). Один идемпотентный `pwrite()` того же образа через `fd4meta` несёт только долговечность. Путь отката (`dxb_alias_meta_undo()`) начинается с отдельного release-обнуления `txnid_b`: цель там может нести pending-идентичность — наибольший валидный txnid, избираемый — после отказа записи или мета-sync; после обнуления все состояния невалидны и не избираются поверх валидной альтернативы, и финальные записи восстанавливают старейшую пару на уже-полный старый образ. Копия `pwrite()` не упорядочена (fast-string stores вне адресного порядка, TSO включительно); при опции OFF двухзаписный протокол делает промежуточные состояния невыбираемыми поверх валидной альтернативы или невалидными (draft несёт нулевую пару, цель невыбираема, пока несёт прежнюю пару — предусловие «pending больше всех» леммы `@anchor:meta-two-pwrite-update`), порядок записей несёт граница syscall'ов; undo-нога одно-записной формы ограничена симметрично: промежуточные состояния undo ограничены уже-видимым pending-состоянием, либо невалидны/проигрывают голове восстановленной (K,K)-парой (undo-абзац леммы `@anchor:meta-two-pwrite-update`); алиас выводит копию из читательского пути, issues [#710](https://github.com/Mithril-mine/libmdbx-devel/issues/710), [#380](https://github.com/Mithril-mine/libmdbx/issues/380). Квалификация модели памяти — читательское окно r1→копия→r2 потребления образа (`coherency_fetch_head()`, src/coherency.c): граница применимости аргумента «tail неизбираема» (покрывает выбор пары, но не окно после выбора), край копия→перепроверка и его литмус-форма — лемма `@anchor:two-phase-reader-window-model`; модельные вердикты этой формы и статус прогона — открытый вопрос раздела known gaps ([#1085](https://github.com/Mithril-mine/libmdbx-devel/issues/1085)) |
 | meta-rw-alias | Read-write ALIAS первых NUM_METAS страниц файла данных: создаётся только при опции сборки `MDBX_META_RW_ALIAS` (умолч. ON: без неё никакой алиас нет, `meta_rw.scrambled == 0`, и коммиты не-WRITEMAP идут двухзаписным pwrite-протоколом мастера (undo — одна запись цельного undo_meta, `dxb_pwrite_meta_undo_tail()`, см. лемму `@anchor:meta-two-pwrite-update`) — ветвление в `dxb_sync_locked()` по предикату наличия `meta_rw_alias_present()`, не по опции) у записываемого не-WRITEMAP окружения (in-core включительно) в `dxb_setup()` сразу после основного mmap и до любых внутренних записей меты; разрушается в `env_close()`/`rthc_afterfork()` (POSIX: MADV_DONTFORK). Секретность: в `MDBX_env` хранится только XOR-скремблированный базовый адрес (`meta_rw.scrambled = base ^ secret`, секрет из `osal_guid()`, никогда не логируется; минтится ДО основного mmap, `meta_rw_secret_mint()` в `src/dxb.c`, — источники энтропии ОС оставляют после себя отображённые регионы (CoCreateGuid/CryptoAPI sections на Windows), и дамп CI отказа geometry-raise показывает именно их в комнате роста над основным view; минт до mmap ОЖИДАЕМО кладёт их ниже позднейшего основного mapping (наблюдаемый bottom-up порядок, который слот-нога проверяет), — assumption, а не гарантия ОС), декодирование — только в локальную переменную пути коммита/жизненного цикла (`meta_rw_alias()` в `src/meta.h` с range-assert); скремблирование АБСОЛЮТНОЕ, не смещение: POSIX mremap MAYMOVE и Windows unmap+re-map двигают/пересоздают основной view, а alias — независимый VMA того же файла. Записи — только одним писателем под writer lock (CAS не нужен), mo_AcquireRelease через `src/atomics-ops.h` и лестницу `osal_fence_*`; читатели не менялись (основной read-only view), связность views одного file mapping object доказана memcmp'ом NUM_METAS страниц при открытии и после каждого Windows reattach (MS Learn, CreateFileMapping: views одного section когерентны). Неизменяемые поля заголовка (stamp, reserve, validator_id, dxbid) копируются в begin-фазе (`meta_alias_header_stores()` в `src/meta.h`), пока мета не избирается поверх валидной альтернативы с момента стирания идентичности: view alias'а всегда несёт полный образ, и идемпотентный durability-pwrite не вносит правок, неся только parity записи. Windows: alias — второй view той же section (SECTION_MAP_WRITE на обоих сайтах NtCreateSection), усечение section требует отмапирования ВСЕХ views — detach (unmap alias-views + hold адреса) → существующее окно unmap+remap `dxb_resize()` → reattach ТОЧНО ПО ТОМУ ЖЕ АДРЕСУ с проверкой факта посадки (WriteTxnOwner заморожен механизмом suspension `lck-windows.c`, регистр с декодированным адресом остаётся валидным); любой отказ reattach (отказ map, несовпадение адреса, несвязность) выводит алиас из строя по политике fallback: `ERROR`-лог, скремблированная ссылка уже обнулена при detach — диспетчер сам уходит на двухзаписный pwrite-транспорт, транзакция и окружение продолжают работу до закрытия (remap от этого не меняет исход), hold держит диапазон недоступным до конца жизни процесса — замороженный между store'ами писатель не попадает в чужую память; NtExtendSection in-place alias не трогает. Релокация основного view при raise (move разрешён) доступна только без живой write-txn и живых читателей процесса (вето в `dxb_resize()`), поэтому замороженного между store'ами протокола писателя и его регистрового адреса там нет — регистровое обоснование прежнего адреса относится к другим remap'ам с активной write-txn (например, усечению при коммите), когда WriteTxnOwner заморожен механизмом suspension; Windows после перемещения базы reattach'ит alias по прежнему адресу и НЕ пересоздаёт его относительно нового основания — алиас остаётся на прежнем адресе; рейз с разрешением unmap/move отцепляет алиас до remap'а и не ограничивается им; обычный рост (включая принятие чужого увеличения на старте транзакции) не отцепляет и может отказывать из-за алиаса, пока такой рейз не пройдёт; reattach, не севший на прежний адрес, выводит алиас из строя (fallback). Неудача посадки новой view после unmap'а откатывает remap (`osal_mresize()` в `src/osal/windows/osal-mmap.c`): прежний mapping восстанавливается по сохранённому до unmap'а старому основанию без касания файла данных — файл может остаться длиннее mapping'а (лишний хвост вберёт следующий shrink), отказ `MDBX_UNABLE_EXTEND_MAPSIZE` повторяем, окружение остаётся живым. POSIX: после смещения base алиас пересоздаётся относительно новой базы — `meta_rw_alias_relocate_after_move()` (`src/dxb.c`), та же длина и span-принцип, четыре кандидата ниже новой базы, системный выбор как последнее средство; без этого старый адрес alias'а, оказавшись над новым основанием, ограничивал бы рост, включая принятие чужого увеличения предела на старте транзакции (`txn_setup_primal()`), вопреки контракту `mdbx.h`. Записи через alias обходят byte-range lock'и: «Locking a region of a file does not prevent reading or writing from a mapped file view» (MS Learn, LockFileEx). CMake-опция `MDBX_META_RW_GUARD` (умолч. ON, зависима от `MDBX_META_RW_ALIAS` — без него прижата в OFF) ставит alias в span `[guard 256KiB | view | guard]` недоступных страниц. Область действия `MDBX_META_RW_ALIAS` — только транспорт коммита меты: семантики raise'а — релокация базы, когда комната над занята, вето читателей/живой write-транзакции на перенос и безусловный отказ в перемещении под `MDBX_NOSTICKYTHREADS` (`dxb_resize()`) — собственное поведение мастера, алиасом не вводятся и не меняются; жизненный цикл алиаса им служит — виндовый detach/reattach вокруг remap-окна и POSIX-перепостановка ниже сместившейся базы (`meta_rw_alias_relocate_after_move()`). Восстановительная запись `meta_override()` вне WRITEMAP (откат setup / обновление формата / восстановление) алиасом не идёт: все её вызовы — под эксклюзивностью lock-file (`lck_rc == MDBX_RESULT_TRUE` в `dxb_setup()`, режим `MDBX_EXCLUSIVE` в `mdbx_env_turn_for_recovery()`), обычных читателей нет, наблюдатели — только lck-less читатели, для которых one-shot неупорядоченная копия мастера и была всегда видимой; поэтому двухфазный транспорт ей не требуется, и она сохраняет one-shot-форму мастера для обоих транспортов — доказательство (вызывающие, режимы блокировок, наблюдатели) в комментарии `meta_override()` в `src/meta.c` |
 | L6 | Протокол `meta_update_begin/end`: `txnid_b←0` → `txnid_a←txnid` → `txnid_b←txnid`; bootid пишется до release-store `txnid_b`. Носитель — общие L6-записи `meta_update_begin_stores`/`meta_update_end_stores` в `src/meta.h`, используемые обеими ногами: основной mapping (WRITEMAP, `meta_update_begin/-end`) и read-write alias (`meta_alias_update_begin/-end`, лемма `meta-rw-alias`); читатель семплирует пару через `meta_snap()` (`src/meta.c`, двойное чтение + acq/rel), пара к release-store'ам обеих ног. Край erase→image (issue [#1086](https://github.com/Mithril-mine/libmdbx-devel/issues/1086)): release-store упорядочивает лишь предшествующее, поэтому plain-поля образа (заголовок, geometry, trees, canary, pages_retired, sign) без ограды не упорядочены за стиранием — читатель с устаревшей troika в окне ротации (meta_tap → coherency_fetch_head) принял бы старую идентичность со свежим образом (смешанный снимок). Порядок несёт producer-ограда `osal_fence_producer()` между стиранием и образом на каждой in-place ноге — якорь `@anchor:meta-commit-erase-image-fence` (src/dxb.c, WRITEMAP-нога), те же ограды в alias-плечах коммита и отката (коммит — инлайн в `dxb_sync_locked()`, откат — `dxb_alias_meta_undo()`); pwrite-транспорт опции OFF — отдельная двухзаписная форма без стирания и без оград (лемма `@anchor:meta-two-pwrite-update`). Оговорка WRITEMAP-ноги: poke слабого знака `unaligned_poke_u64(4, target->sign, DATASIGN_WEAK)` стоит до ограды намеренно — свежих полей образа он не несёт, а ограда ставит его раньше всех образ-сторов, так что его видимость на фоне старой идентичности (N,N) и старого образа даёт лишь исторически легитимное переходное состояние (страница покоится в слабознаковой форме между собственным коммитом и steady-перезаписью), смесь «старая идентичность ∧ свежий образ» не образуется; carve-out — лемма `@anchor:explicit-fence-last-resort` |
 | meta-validate-branches | Все 14 reject/skip-ветвей `meta_validate()` полны; цепочка коррекций геометрии сохраняет `lower ≤ upper`, `fua ≤ now ≤ upper`; эквивалентности height/root/leaf/branch (issue [#454](https://github.com/Mithril-mine/libmdbx-devel/issues/454)) полны |
@@ -621,7 +621,8 @@ shared-memory-использование несколькими процесса
   цикл восстановления parked-читателя (`safe64_reset(&slot->txnid, false)` + rebind-loop)
   в `ro_slot_clean()` (src/txn-ro.c), `ro_slot_release()` и `mvcc_bind_slot()`
   (src/txn-ro.c, src/mvcc-readers.c) — валидного txnid не возникает, инвариант не
-  затрагивают.
+  затрагивают; полное перечисление писателей слова txnid — лемма
+  `@anchor:reader-slot-txnid-writer-set`.
 
 Следствие для потребителей: acquire-чтение валидного txnid читает used > 0; строка
 `mdbx_reader_list()` (src/api-extra.c) с `bytes_used == 0` — перекрёстно-мгновенная
@@ -639,6 +640,70 @@ run 51455121057, job 159006911041, 2026-12-22), на 32-бит split-ladder ~1.5
 лестницы растягивает revalidation-span); естественную скорость ловят вердикты ledger'а,
 own-row-учёт и round-trip. Клоны в листинге не участвуют и в судьбу счётчика не вносят:
 doomed-публикация закрыта refusal'ом выше, а легитимная публикация клона несёт used > 0.
+
+<!-- @anchor: reader-slot-txnid-writer-set -->
+### Лемма `reader-slot-txnid-writer-set`: множество писателей слова txnid слота читателя и непроизводимость сырого нуля
+
+Утверждение. Каждый писатель слова `txnid` слота читателя (`reader_slot_t::txnid`,
+src/layout-lck.h) идёт через семью safe64 (src/atomics-ops.h), и ни один из них не
+оставляет слову сырой ноль: значение слова — либо маркер (≥ SAFE64_INVALID_THRESHOLD
+= 0xffffFFFF00000000, src/atomics-types.h; ровно UINT64_MAX на 64-битных atomic-ногах,
+high-половина UINT32_MAX на 32-битных), либо реальный txnid ≥ MIN_TXNID = 1
+(src/layout-dxb.h); композиция (high = 0, low = 0), которую whole-word чтение
+(`atomic_load64()`/`safe64_read()`, на 32-битных ногах — лестница, требующая двух
+подряд согласованных половин) приняла бы за «валидный txnid нуль», не порождается.
+Единственный писатель сырого нуля стоит вне семьи и вне путей публикации слота —
+memset всего lock-региона при эксклюзивном захвате
+(`@anchor:lck-setup-locked-memset-wipe`, src/lck.c), — и именно его след под живым
+сканом распознаёт сторож второго инициализации региона
+(лемма `@anchor:lck-region-wipe-guard`).
+
+Места — 13: заявка слота в `mvcc_bind_slot()` (src/mvcc-readers.c) идёт под
+мьютексом таблицы читателей (`lck_rdt_lock`), остальные — без общей блокировки,
+от имени владельца слота (begin/end/парковка/восстановление), писателя
+(вытеснение hsr) или клонирующего потока. `safe64_reset()` (маркер) — 7:
+`ro_slot_release()` (src/txn-ro.c, single_writer = false — конкурентный hsr-kick
+возможен); петля восстановления припаркованного читателя и marker-first unpublish
+в `ro_slot_clean()` (src/txn-ro.c); маркер перед публикацией в `ro_seize()`
+(src/txn-ro.c); заявка слота в `mvcc_bind_slot()` (src/mvcc-readers.c); нога
+«процесс читателя убит — слот очищен» в `mvcc_kick_laggards()`
+(src/mvcc-readers.c); bailout marker-first unpublish `mdbx_txn_clone()`
+(src/api-txn.c). `safe64_write()` (публикация реального txnid) — 2: публикация
+`head.txnid` в `ro_seize()` и публикация `clone->txnid` в слот клона в
+`txn_ro_clone()` (src/txn-ro.c). `safe64_reset_compare()` (CAS в маркер) — 4: kick
+застрявшего читателя в `mvcc_snapshot_oldest_rw()`, вытеснение припаркованного
+(«ouster») и нога «hsr сообщил асинхронный abort» в `mvcc_kick_laggards()`
+(src/mvcc-readers.c), откат публикации клона в `txn_ro_clone()` (src/txn-ro.c).
+
+Механика непроизводимости. `safe64_reset()` каждый своей ногой завершает
+записью high-половины UINT32_MAX: целым словом UINT64_MAX на 64-битных
+atomic-ногах, одной половиной на 32-битных; нога без CAS (путь
+single_writer = false) оборачивает два приращения low вокруг записи high
+(защита от ABA для
+`safe64_reset_compare()`, STATIC_ASSERT(xMDBX_TXNID_STEP > 1)), так что во всех
+мгновенных состояниях всех ног значение ≥ порога. `safe64_reset_compare()` пишет
+только маркер: CAS целого слова в UINT64_MAX, а нога без CAS — high := UINT32_MAX
+под гейтом low, с откатом high к выборке при конкурентном сдвиге low; иных
+исходов, кроме «слово не изменилось» и «маркер», нет. `safe64_write()` публикует
+реальный txnid из предусловия «слово несёт маркер» (assert ≥ порога): на
+64-битной ноге — целый store; на 32-битных — low перед high, переходное состояние
+(UINT32_MAX, low) остаётся ≥ порога, а финальная композиция равна записанному
+значению — нулём она была бы лишь при txnid = 0, исключённом местами вызова
+(`head.txnid` и `clone->txnid`, оба ≥ MIN_TXNID).
+
+Следствие. Чтение сырого нуля слова txnid при опубликованном pid — запись из-за
+пределов движковых путей (след memset'а wipe), а не состояние, которое движок
+может опубликовать сам: это посылка постоянной, release-активной проверки сторожа
+«pid опубликован, txnid == 0 сырым нулём → PANIC» в `mdbx_reader_list()` (лемма
+`@anchor:lck-region-wipe-guard`; расследование
+[#1117](https://github.com/Mithril-mine/libmdbx-devel/issues/1117), партия
+[#1118](https://github.com/Mithril-mine/libmdbx-devel/issues/1118); форма
+подтверждена первым же CI-броском прибора) и соседнего eASSERT `txnid > 0`.
+Перечисление — инвентаризация всех писателей слова на master 3e9971144
+(2026-12-25, после партий
+[#1090](https://github.com/Mithril-mine/libmdbx-devel/issues/1090)–
+[#1118](https://github.com/Mithril-mine/libmdbx-devel/issues/1118)): писателей
+вне семьи safe64 нет; добавление нового писателя мимо семьи — нарушение леммы.
 
 <!-- @anchor: lck-fileid-publication-ordering -->
 ### Лемма `lck-fileid-publication-ordering`: публикация fileid lck-файла — producer-ограда перед plain-стором дескриптора, consumer-ограда после guard-чтения
@@ -790,6 +855,51 @@ ro_seize:publish`, issue
 (tests/ut/issues/reader-slot-producer-fence-gh1048.c++) держит форму с
 guard'ом на обеих проверенных конфигурациях (Debug; RelWithDebInfo с
 `MDBX_AVOID_MSYNC=ON` и `MDBX_DEBUG=1`).
+
+<!-- @anchor: two-phase-reader-window-model -->
+### Лемма `two-phase-reader-window-model`: читательское окно потребления образа меты — выбор, копия, перепроверка
+
+Модель. Читатель потребляет мета-страницу последовательностью трёх шагов — окно
+r1→копия→r2: r1 — выбор head-пары по acquire (`meta_tap()`/`meta_snap()`,
+двойное чтение a/b + acq/rel); копия — plain-загрузки образа (geometry, trees,
+canary) через не-volatile `ptr_c`; r2 — acquire-перепроверка идентичности
+(`meta_txnid(head.ptr_v)` против выборки) и value-guard'ы `coherency_check()`.
+Носитель окна — `coherency_fetch_head()` (src/coherency.c), три места вызова:
+`ro_seize()` (src/txn-ro.c, begin читателя), fetch снимка пишущей транзакции
+(src/txn-basal.c) и применение параметров к открытому окружению (src/api-env.c);
+цикл выборки с байлаутом по таймауту несёт `coherency_timeout()` — yield с
+повторной валидацией вызывающим, собственной память-модели роли не имеющий
+(лемма `@anchor:explicit-fence-last-resort`).
+
+Граница аргумента «tail неизбираема». Аргумент двухфазной записи (строка
+Two-phase-reader-safety, лемма `@anchor:meta-two-pwrite-update`) покрывает
+только шаг r1: обновляемая страница — tail тройки, и выбор пары её не избирает.
+Шаги копия и r2 им не покрыты: acquire не упорядочивает предшествующие чтения
+(принцип леммы `@anchor:reader-slot-double-read-validation-fence`), поэтому без
+края между копией и перепроверкой слабый CPU мог бы обслужить перепроверку
+раньше копии — принять снимок head.txnid по дереву страницы, которая ротировала
+в tail за два коммита и была переписана следующим: при r1 = r2 = N снимок N
+принимался по дереву более нового коммита — чужие данные или ложный CORRUPTED
+при порче, отсутствующей на диске (issue
+[#1085](https://github.com/Mithril-mine/libmdbx-devel/issues/1085); producer-сторона
+того же окна — край erase→image леммы L6,
+`@anchor:meta-commit-erase-image-fence`).
+
+Край несёт acquire-ограда между копией и перепроверкой
+(`@anchor:coherency-fetch-head-image-copy-fence`, src/coherency.c; санкция —
+carve-out «consumer-сторона однородной plain-группы» леммы
+`@anchor:explicit-fence-last-resort`, где acquire-якорь для неатомарных
+plain-загрузок образа невыразим в принципе): release-публикация txnid писателем
+синхронизируется с acquire-перепроверкой (C11 5.1.2.4p11/p22), копия не
+опускается ниже неё. Для групп, где поля атомарны, тот же край выражается
+якорями acquire/release без ограды — форма семьи валидаций.
+
+Литмус-форма края — r1/acquire → plain-копия → ограда → r2/acquire,
+`exists (r1 = старое ∧ r2 = старое ∧ копия = новое)`; модельные вердикты этой
+формы и статус прогона litmus — открытый вопрос раздела known gaps
+([#1085](https://github.com/Mithril-mine/libmdbx-devel/issues/1085), методология
+[#382](https://github.com/Mithril-mine/libmdbx/issues/382)) — до прогона они
+держатся там, а не в теле леммы.
 
 <!-- @anchor: explicit-fence-last-resort -->
 ### Лемма `explicit-fence-last-resort`: явный fence — последнее средство
@@ -999,11 +1109,10 @@ bind, `mdbx_reader_check()`, `mvcc_kick_laggards()`, recovery умершего
 
 Проверка слота. Рядом с assert стоит постоянная, release-активная проверка
 «pid опубликован, txnid == 0 сырым нулём → PANIC»: движок никогда не пишет
-сырой ноль в txnid — семейство safe64 пишет маркер UINT64_MAX или реальный
-txnid (MIN_TXNID = 1, src/layout-dxb.h), на 32-битной ветви `safe64_read()`
-требует двух подряд согласованных композиций (src/atomics-ops.h), а
-состояние (high = 0, low = 0) не порождается ни маркером, ни реальным txnid —
-та же посылка, на которой стоит соседний eASSERT. Обе формы окна wipe (со
+сырой ноль в txnid — множество писателей слова txnid слота и механика
+непроизводимости сырого нуля — лемма
+`@anchor:reader-slot-txnid-writer-set`; посылка та же, на которой стоит
+соседний eASSERT. Обе формы окна wipe (со
 старым tid и с затёртым) несут txnid == 0, поэтому проверка не зависит от
 судьбы байта tid и держится в режиме MDBX_NOSTICKYTHREADS, слоты которого
 легально несут tid == 0 при опубликованном pid (`mvcc_bind_slot()`,
@@ -1059,7 +1168,7 @@ issue [#1117](https://github.com/Mithril-mine/libmdbx-devel/issues/1117)).
 
 | ID | Инвариант |
 |----|-----------|
-| INV-CC1..CC3 | walk containment (z_pagecheck), dbi seq-last публикация (одно seq-first исключение), temp-курсоры самозациклены |
+| INV-CC1..CC3 | walk containment (z_pagecheck), dbi seq-last публикация (единственное seq-first исключение — нога пересоздания/клона `dbi_bind()` (src/dbi.c): последовательность store'ится перед публикацией DB_VALID-квалифицированных флагов слота; безопасно — до публикации DB_VALID lockfree-fastpath скан слот пропускает, а несовпадение снимка последовательности/флагов уводит читателя в locking slowpath), temp-курсоры самозациклены |
 | INV-E1 | Лестницы mdbx_env_create/open/close освобождают ровно выделенное |
 | INV-CACHE1 | 7-статусная машина get-cached: фильтры `> DIRTY` и `> HIT` корректны по порядку enum; CONFIRMED опирается на INV-P1 (re-stamp root) |
 | INV-CXX1..CXX3 | managed-обёртки C++: матрица null-on-death/keep-on-mismatch на всех выходах; ctor exception safety делегированием; пользовательские исключения пересекают C-границу только через exception_thunk |
@@ -1120,6 +1229,6 @@ GBR на одиночном ключе сведён к `H` — лемма `curso
 «Sometimes на слабых моделях без ограды, Never с ней и на TSO, где окно
 закрывал сам порядок load-load; до ограды окно открыто на слабых моделях» —
 сформулированы модельным анализом и записаны здесь, а не в теле леммы
-`Two-phase-reader-safety`, до прогона litmus (arm/riscv cats, методология
+`two-phase-reader-window-model`, до прогона litmus (arm/riscv cats, методология
 [#382](https://github.com/Mithril-mine/libmdbx/issues/382)); herd7 локально
 недоступен, красной ноги тестом не даёт и TSO-цель.
