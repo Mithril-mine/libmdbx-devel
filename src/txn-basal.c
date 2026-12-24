@@ -373,7 +373,7 @@ int txn_basal_commit(MDBX_txn *txn, struct commit_timestamp *ts) {
       if (unlikely(err != MDBX_SUCCESS)) {
         /* as in dxb_sync_locked(): a retry could record a meta page as synced
          * although it never reached the disk */
-        env->flags |= ENV_FATAL_ERROR;
+        env_set_fatal_error(env);
         ERROR("txn-%s: error %d", "presync-meta", err);
         return err;
       }
@@ -509,7 +509,7 @@ int txn_basal_commit(MDBX_txn *txn, struct commit_timestamp *ts) {
   if (ts)
     ts->sync = osal_monotime();
   if (unlikely(rc != MDBX_SUCCESS)) {
-    env->flags |= ENV_FATAL_ERROR;
+    env_set_fatal_error(env);
     ERROR("txn-%s: error %d", "sync", rc);
     return rc;
   }

@@ -1986,6 +1986,6 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
   return MDBX_SUCCESS;
 
 fail:
-  env->flags |= ENV_FATAL_ERROR;
+  env_set_fatal_error(env);
   return rc;
 }

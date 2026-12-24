@@ -352,7 +352,7 @@ __cold int lck_ipclock_ownerdead_hosed(MDBX_env *env, const osal_ipclock_t *ipc)
   const bool rlocked = ipc == &env->lck->rdt_lock;
   int rc = MDBX_SUCCESS;
   if (!rlocked && unlikely(env->txn)) {
-    env->flags |= ENV_FATAL_ERROR;
+    env_set_fatal_error(env);
     env->txn = nullptr;
     rc = MDBX_PANIC;
   }

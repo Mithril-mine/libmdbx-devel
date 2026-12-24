@@ -672,6 +672,8 @@ __cold int mdbx_env_openW(MDBX_env *env, const wchar_t *pathname, MDBX_env_flags
 #endif /* MDBX_MMAP_INCOHERENT_FILE_WRITE */
   }
 
+  /* The init-time assignment, before the env is shared with any other thread:
+   * no concurrent fatal-update to lose (see env_set_fatal_error() in cogs.h). */
   env->flags = (flags & ~ENV_FATAL_ERROR);
   rc = env_handle_pathname(env, pathname, mode);
   if (unlikely(rc != MDBX_SUCCESS))
@@ -720,6 +722,8 @@ __cold int mdbx_env_openW(MDBX_env *env, const wchar_t *pathname, MDBX_env_flags
     dxb_sanitize_tail(env, nullptr);
   } else {
   bailout:
+    /* The open-path restore after the teardown, the env has no concurrent
+     * users here (see env_set_fatal_error() in cogs.h). */
     if (likely(env_close(env, false) == MDBX_SUCCESS)) {
       env->flags = saved_me_flags;
     } else {
@@ -762,7 +766,7 @@ __cold int mdbx_env_resurrect_after_fork(MDBX_env *env) {
     rc = (env->flags & MDBX_EXCLUSIVE) ? MDBX_BUSY : env_open(env, 0);
     if (unlikely(rc != MDBX_SUCCESS && env_close(env, false) != MDBX_SUCCESS)) {
       rc = MDBX_PANIC;
-      env->flags |= ENV_FATAL_ERROR;
+      env_set_fatal_error(env);
     }
   }
   return LOG_IFERR(rc);
@@ -785,7 +789,7 @@ __cold int mdbx_env_close_ex(MDBX_env *env, bool dont_sync) {
    * This is required to legitimize a call after fork()
    * from a child process, that should be allowed to free resources. */
   if (unlikely(env->pid != osal_getpid()))
-    env->flags |= ENV_FATAL_ERROR;
+    env_set_fatal_error(env);
 #endif /* MDBX_ENV_CHECKPID */
 
   if (env->dxb_mmap.base && (env->flags & (MDBX_RDONLY | ENV_FATAL_ERROR)) == 0 && env->basal_txn) {

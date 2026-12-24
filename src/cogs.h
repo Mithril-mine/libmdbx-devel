@@ -411,6 +411,27 @@ MDBX_MAYBE_UNUSED MDBX_CONST_FUNCTION static inline int ignore_enosys_and_eremot
 
 #endif /* IS_WINDOWS */
 
+/* All the ENV_FATAL_ERROR updates go through this helper: the flag is set from
+ * concurrent threads (failed syncs and meta-syncs, lck recoveries, in-process
+ * siblings bookkeeping), and a plain `flags |= ENV_FATAL_ERROR` is a non-atomic
+ * read-modify-write - two RMW from different threads lose each other's update
+ * and the environment keeps running after a fatal state (the external
+ * weak-ordering audit's point, issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1129); the atomic
+ * fetch-or closes it. The readers need no more than the whole-word load an
+ * aligned uint32_t carries. The other env->flags bits are not this defect's
+ * class: their plain updates run under their owners' exclusivity (the
+ * writer-lock of mdbx_env_set_flags(), the single-threaded open/create/
+ * fork-handler contexts). The one known exception is that set_flags' plain
+ * store may overwrite the fatal bit set on the same writer-lock's
+ * ipclock-failure path - a pre-existing narrow edge, and the fetch-or here
+ * removes the far wider class of the concurrent RMW. env_close() clears the
+ * internal flags after the close's signature CAS - no running environment is
+ * left whose fatal state could be lost. Atomic operations before fences - the
+ * lemma `@anchor:explicit-fence-last-resort` of
+ * docs/engineering/libmdbx-invariants.md. */
+static __always_inline void env_set_fatal_error(MDBX_env *env) { atomic_or32(&env->flags, ENV_FATAL_ERROR); }
+
 static inline int check_env(const MDBX_env *env, const bool wanna_active) {
   if (unlikely(!env))
     return MDBX_EINVAL;
@@ -424,7 +445,7 @@ static inline int check_env(const MDBX_env *env, const bool wanna_active) {
   if (wanna_active) {
 #if MDBX_ENV_CHECKPID
     if (unlikely(env->pid != osal_getpid()) && env->pid) {
-      ((MDBX_env *)env)->flags |= ENV_FATAL_ERROR;
+      env_set_fatal_error((MDBX_env *)env);
       return MDBX_PANIC;
     }
 #endif /* MDBX_ENV_CHECKPID */

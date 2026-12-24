@@ -521,7 +521,7 @@ int mdbx_txn_info(const MDBX_txn *txn, MDBX_txn_info *info, bool scan_rlt) {
   MDBX_env *const env = txn->env;
 #if MDBX_ENV_CHECKPID
   if (unlikely(env->pid != osal_getpid())) {
-    env->flags |= ENV_FATAL_ERROR;
+    env_set_fatal_error(env);
     return LOG_IFERR(MDBX_PANIC);
   }
 #endif /* MDBX_ENV_CHECKPID */

@@ -500,7 +500,7 @@ static int nested_undo(MDBX_txn *nested) {
       mdbx_txn_break(env->basal_txn);
       parent->flags |= MDBX_TXN_ERROR;
       if (!env->dxb_mmap.base)
-        env->flags |= ENV_FATAL_ERROR;
+        env_set_fatal_error(env);
     }
   }
   return MDBX_SUCCESS;

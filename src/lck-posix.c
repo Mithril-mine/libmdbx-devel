@@ -848,7 +848,7 @@ __cold int lck_sibling_restore(MDBX_env *const sibling) {
   if (rc == MDBX_SUCCESS)
     rc = lck_op(sibling->lck_mmap.fd, op_setlkw(), F_RDLCK, 0, 1);
   if (unlikely(rc != MDBX_SUCCESS)) {
-    sibling->flags |= ENV_FATAL_ERROR;
+    env_set_fatal_error(sibling);
     ERROR("%s, err %u", "the file locks of an in-process sibling are not restored after a lck-descriptor close", rc);
   }
   return rc;
@@ -1035,7 +1035,7 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
           break;
         const int err = lck_dxb_form_take(neighbor, pass == 0);
         if (unlikely(err != MDBX_SUCCESS)) {
-          neighbor->flags |= ENV_FATAL_ERROR;
+          env_set_fatal_error(neighbor);
           ERROR("%s, err %u", "the data-file locks of an in-process sibling are not restored after a close", err);
           if (rc == MDBX_SUCCESS)
             rc = err;
@@ -1502,7 +1502,7 @@ __cold int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const int err
 
   ERROR("mutex (un)lock failed, %s", mdbx_strerror(err));
   if (rc != EDEADLK)
-    env->flags |= ENV_FATAL_ERROR;
+    env_set_fatal_error(env);
   return rc;
 }
 #endif /* MDBX_LOCKING != MDBX_LOCKING_FUTEX */
