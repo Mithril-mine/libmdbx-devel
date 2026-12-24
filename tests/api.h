@@ -556,6 +556,82 @@ LIBMDBX_API int mdbx_tst_dxb_grow(MDBX_env *env, uint64_t used_pgno, uint64_t si
  * \ingroup c_testing */
 LIBMDBX_API uint32_t mdbx_tst_dbi_seq(const MDBX_env *env, size_t dbi);
 
+/** \brief Arms the hold of the environment's next shared-slot fill
+ * (tbl_setup_ifneed_shared(), src/table.c): the entrant that finds the arm
+ * consumes it, reports itself via \ref mdbx_tst_dbi_fill_hold_hit() and spins
+ * until \ref mdbx_tst_dbi_fill_hold_release(), holding the window between the
+ * fill's baseline read of the slot's sequence and its stores - so the unit
+ * (dbi-slot-clc-publication-gh1094, the issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1094) lands a complete
+ * concurrent rebind inside it, forcing the fill-vs-rebind interleave
+ * deterministically: the resumed fill's plain stores land after the rebind's
+ * per-field ones and the post-bracket sequence read detects the drift.
+ * Arming resets the hit and release words. The hold is honored by an entrant
+ * whose fill happens-after this arming (the consult's relaxed load may miss
+ * an arm raised concurrently with an entrant already in flight): start or
+ * release the victim's trigger after arming, as the unit does.
+ *
+ * The injectors are a debug instrument: the engine's machinery exists only in
+ * the MDBX_DEBUG > 0 builds (the TST_RDT_JOURNAL tier discipline of
+ * `@anchor:tests-agents-md-dbi-holds`, tests/AGENTS.md) - at MDBX_DEBUG < 1
+ * the arm/hit/release trio answers MDBX_ENOSYS and the units degrade to the
+ * unforced legs (the honest injectors-off leg marker).
+ * \param env  The environment whose fills to hold.
+ * \return MDBX_SUCCESS, or MDBX_EINVAL for a null environment.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_dbi_fill_hold_arm(MDBX_env *env);
+
+/** \brief Reports whether the entrant armed by \ref mdbx_tst_dbi_fill_hold_arm()
+ * has reached the hold inside the shared-slot fill already. The test polls it
+ * with a deadline of its own - the held entrant waits for the release, not
+ * for the poll.
+ * \return MDBX_RESULT_TRUE once the held entrant reported itself,
+ *   MDBX_RESULT_FALSE until then, or MDBX_EINVAL for a null environment.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_dbi_fill_hold_hit(const MDBX_env *env);
+
+/** \brief Releases the hold armed by \ref mdbx_tst_dbi_fill_hold_arm(): the
+ * held fill resumes, its stores landing after whatever the test ran inside
+ * the held window. Releasing with no hold pending is harmless.
+ * \return MDBX_SUCCESS, or MDBX_EINVAL for a null environment.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_dbi_fill_hold_release(MDBX_env *env);
+
+/** \brief Arms the hold of the environment's next rebind (dbi_rebind(),
+ * src/dbi.c): the entrant that finds the arm consumes it, reports itself via
+ * \ref mdbx_tst_dbi_rebind_hold_hit() and spins until
+ * \ref mdbx_tst_dbi_rebind_hold_release(), holding the mid-rebind window
+ * between the poison-window bump of the slot's sequence and the rebind's
+ * config stores - the slot reads DB_POISON with the bumped sequence while
+ * the hold keeps, so the unit lands the raced fill (and its repair's
+ * poison-wait leg, tbl_slot_repair()) inside it. Arming resets the hit and
+ * release words. The hold is honored by an entrant whose rebind
+ * happens-after this arming: start the victim after arming, as the unit does.
+ *
+ * The injectors are a debug instrument: at MDBX_DEBUG < 1 the arm/hit/release
+ * trio answers MDBX_ENOSYS (see the fill hold above and
+ * `@anchor:tests-agents-md-dbi-holds` of tests/AGENTS.md).
+ * \param env  The environment whose rebinds to hold.
+ * \return MDBX_SUCCESS, or MDBX_EINVAL for a null environment.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_dbi_rebind_hold_arm(MDBX_env *env);
+
+/** \brief Reports whether the entrant armed by
+ * \ref mdbx_tst_dbi_rebind_hold_arm() has reached the hold inside dbi_rebind()
+ * already. The test polls it with a deadline of its own - the held entrant
+ * waits for the release, not for the poll.
+ * \return MDBX_RESULT_TRUE once the held entrant reported itself,
+ *   MDBX_RESULT_FALSE until then, or MDBX_EINVAL for a null environment.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_dbi_rebind_hold_hit(const MDBX_env *env);
+
+/** \brief Releases the hold armed by \ref mdbx_tst_dbi_rebind_hold_arm(): the
+ * held rebind resumes its config stores and publication. Releasing with no
+ * hold pending is harmless.
+ * \return MDBX_SUCCESS, or MDBX_EINVAL for a null environment.
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_dbi_rebind_hold_release(MDBX_env *env);
+
 /** \brief Reads the readahead anchor edge in bytes.
  *
  * The internal readahead anchor packs the enable-bit in its LSB and the

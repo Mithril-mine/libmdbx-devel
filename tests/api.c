@@ -771,6 +771,59 @@ __cold uint32_t mdbx_tst_dbi_seq(const MDBX_env *env, size_t dbi) {
   return atomic_load32(&env->dbi_seqs[dbi], mo_AcquireRelease);
 }
 
+/* The dbi registry's hold injectors (the fill-vs-rebind window of the issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1094): thin forwards of
+ * the engine's arm/hit/release (src/dbi.c, declared in src/proto.h), one per
+ * window - the shared-slot fill's consult lives beside it in src/table.c.
+ * The tier discipline (`@anchor:tests-agents-md-dbi-holds` of tests/AGENTS.md):
+ * the engine's machinery is compiled only at MDBX_DEBUG > 0 (no traces below
+ * it), so at MDBX_DEBUG < 1 the forwards answer MDBX_ENOSYS - the lck hooks'
+ * stub-family precedent - and the units degrade to the unforced legs (the
+ * honest injectors-off leg marker). */
+#if MDBX_DEBUG > 0
+__cold int mdbx_tst_dbi_fill_hold_arm(MDBX_env *env) { return dbi_tst_fill_hold_arm(env); }
+
+__cold int mdbx_tst_dbi_fill_hold_hit(const MDBX_env *env) { return dbi_tst_fill_hold_hit(env); }
+
+__cold int mdbx_tst_dbi_fill_hold_release(MDBX_env *env) { return dbi_tst_fill_hold_release(env); }
+
+__cold int mdbx_tst_dbi_rebind_hold_arm(MDBX_env *env) { return dbi_tst_rebind_hold_arm(env); }
+
+__cold int mdbx_tst_dbi_rebind_hold_hit(const MDBX_env *env) { return dbi_tst_rebind_hold_hit(env); }
+
+__cold int mdbx_tst_dbi_rebind_hold_release(MDBX_env *env) { return dbi_tst_rebind_hold_release(env); }
+#else
+__cold int mdbx_tst_dbi_fill_hold_arm(MDBX_env *env) {
+  (void)env;
+  return MDBX_ENOSYS;
+}
+
+__cold int mdbx_tst_dbi_fill_hold_hit(const MDBX_env *env) {
+  (void)env;
+  return MDBX_ENOSYS;
+}
+
+__cold int mdbx_tst_dbi_fill_hold_release(MDBX_env *env) {
+  (void)env;
+  return MDBX_ENOSYS;
+}
+
+__cold int mdbx_tst_dbi_rebind_hold_arm(MDBX_env *env) {
+  (void)env;
+  return MDBX_ENOSYS;
+}
+
+__cold int mdbx_tst_dbi_rebind_hold_hit(const MDBX_env *env) {
+  (void)env;
+  return MDBX_ENOSYS;
+}
+
+__cold int mdbx_tst_dbi_rebind_hold_release(MDBX_env *env) {
+  (void)env;
+  return MDBX_ENOSYS;
+}
+#endif /* MDBX_DEBUG > 0 */
+
 __cold int mdbx_tst_dxb_grow(MDBX_env *env, uint64_t used_pgno, uint64_t size_pgno) {
   if (unlikely(!env || !env->dxb_mmap.base || used_pgno > size_pgno))
     return MDBX_EINVAL;

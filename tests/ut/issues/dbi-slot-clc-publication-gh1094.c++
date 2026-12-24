@@ -72,7 +72,11 @@
 // (hundreds of thousands of rounds, the jitter leg included: MDBX_DBG_JITTER, a no-op where the
 // build carries no MDBX_DEBUG, silently dropped as in reader-slot-producer-fence-gh1048); the
 // interleaving cannot be forced from outside the library, for the testing API carries no dbi-side
-// delay injectors, unlike the lck hooks of first-open-choice-race-gh0891. What the suite asserts
+// delay injectors, unlike the lck hooks of first-open-choice-race-gh0891. (Since the issue
+// https://github.com/Mithril-mine/libmdbx-devel/issues/1133 it does: the dbi registry's hold
+// injectors mdbx_tst_dbi_fill_hold_arm()/mdbx_tst_dbi_rebind_hold_arm() freeze the fill and the
+// rebind at their raced windows, and the two deterministic legs below drive them - the stress leg
+// above stays the genuine unsynchronized race it was designed to be.) What the suite asserts
 // deterministically is the green direction - the verdict of every settled round, with the racing
 // fills genuinely exercised (thousands of declined first-touches per run are the race's footprint)
 // - and the deterministic red proof lives in the
@@ -83,7 +87,9 @@
 // on the racing pair, and a wait expiry anywhere else is counted as a stall - never reported as an
 // engine failure, the err() channel carries the engine's return codes only. A stall ends the run
 // without failing it: the redness contract is the violations and the engine-rc asserts, plus the
-// ctest timeout as the hang backstop (a thread stuck inside an engine call hangs the join). Every
+// ctest timeout as the hang backstop (a thread stuck inside an engine call hangs the join) - a
+// fully starved leg (zero rounds against recorded stalls) ends in the honest skip of the three-way
+// sanity below. Every
 // wait carries its own fresh bound - a slow predecessor phase must not starve the successors' ones
 // (the shared round-entry deadline of the first shape made a re-armed stall instantly expire the
 // close wait, red without the close actor being slow at all).
@@ -533,4 +539,335 @@ TEST(dbi_slot_clc_publication_gh1094, rollback_publishes_restored_config) {
   EXPECT_EQ(MDBX_BAD_DBI, mdbx_dbi_stat(rd, dbi, &ms, sizeof(ms)))
       << "the handle imported in the rebind window kept validating against the restored slot";
   mdbx_txn_abort(rd);
+}
+
+/*> The deterministic legs (the issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1133): the testing API's dbi-side hold
+ * injectors (mdbx_tst_dbi_fill_hold_arm()/mdbx_tst_dbi_rebind_hold_arm()) freeze the fill and the
+ * rebind at their raced windows, so the interleave the stress leg above could only sweep for is
+ * forced exactly, round after round.
+ *
+ * The injectors are a debug instrument (the TST_RDT_JOURNAL tier discipline): the engine-side
+ * machinery is compiled only at MDBX_DEBUG > 0, and at MDBX_DEBUG < 1 the arm answers
+ * MDBX_ENOSYS. Both legs then run the same choreography with no window forced - the benign
+ * shape the rebind leg's comment below describes - and assert the same verdicts, so the unit
+ * stays green and registered everywhere; the forced interleave exists only on the MDBX_DEBUG > 0
+ * builds (the injectors-on leg, the honest "[ gh1094-hold ] leg injectors-on/off" marker of the
+ * run's log tells the legs apart - the '# leg:' precedent of the slot journal). */
+
+namespace {
+
+constexpr unsigned kHoldRounds = 16; /* the deterministic legs' rounds: every one lands the same shape */
+/* the deterministic legs' incarnations, inverted against the stress leg's: the base incarnation is
+ * INTEGERKEY (keysize_min() == 4) - the limits its fill carries stale - and the re-creation is
+ * default-flags, so the verdict's 2-byte key is ACCEPTED through a correctly derived slot and its
+ * refusal (MDBX_BAD_VALSIZE, k_lmin 4 > 2) is the raced fill's stale limits standing unrepaired.
+ * The short-key put against an INTEGERKEY incarnation cannot serve the other direction:
+ * check_key()'s tree-flags leg (src/cogs.h) refuses any non-4/8-byte key of an INTEGERKEY tree
+ * regardless of the slot's limits, so a refusal there pins the incarnation, not the slot. */
+constexpr MDBX_db_flags_t kHoldBaseFlags = MDBX_INTEGERKEY;
+
+/* the hold-hit wait, the poll the testing API docs prescribe: the held entrant
+ * waits for the release, not for the poll, so the bound is the poll's own */
+template <typename HIT> bool hold_hit_within(MDBX_env *h, HIT hit, unsigned native_seconds) {
+  const auto until =
+      std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(native_seconds));
+  while (hit(h) != MDBX_RESULT_TRUE) {
+    if (std::chrono::steady_clock::now() >= until)
+      return false;
+    std::this_thread::yield();
+  }
+  return true;
+}
+
+/* the round's create leg: the fresh empty INTEGERKEY table - the clone/create leg stores no
+ * limits, the slot is fill-eligible, and its incarnation's limits (k_lmin 4) are what a raced
+ * fill would carry stale */
+int hold_round_create(MDBX_env *h, const char *name, MDBX_dbi &dbi) {
+  MDBX_txn *txn = nullptr;
+  int rc = mdbx_txn_begin(h, nullptr, MDBX_TXN_READWRITE, &txn);
+  if (rc == MDBX_SUCCESS) {
+    rc = mdbx_dbi_open(txn, name, MDBX_CREATE | kHoldBaseFlags, &dbi);
+    if (rc == MDBX_SUCCESS)
+      rc = mdbx_txn_commit(txn);
+    else
+      mdbx_txn_abort(txn);
+  }
+  return rc;
+}
+
+/* the round's re-creation leg: the empty table re-created with the default flags - the honest
+ * dbi_rebind() leg, lockfree in the dbi_open() fastpath */
+int hold_round_recreate(MDBX_env *h, const char *name, MDBX_dbi &dbi) {
+  MDBX_txn *txn = nullptr;
+  int rc = mdbx_txn_begin(h, nullptr, MDBX_TXN_READWRITE, &txn);
+  if (rc == MDBX_SUCCESS) {
+    rc = mdbx_dbi_open(txn, name, MDBX_CREATE, &dbi);
+    if (rc == MDBX_SUCCESS)
+      rc = mdbx_txn_commit(txn);
+    else
+      mdbx_txn_abort(txn);
+  }
+  return rc;
+}
+
+/* the settled verdict, inverted against the stress leg's: the default-flags incarnation is live
+ * and committed, so a fresh writer's 2-byte key put must be ACCEPTED - k_lmin of the default
+ * flags is 0 and the tree-flags leg passes any length - and its MDBX_BAD_VALSIZE means the shared
+ * slot serves the stale INTEGERKEY limits (k_lmin 4), i.e. the raced fill's stores stand
+ * unrepaired. */
+::testing::AssertionResult hold_round_verdict(MDBX_env *h, const char *name, MDBX_dbi &dbi) {
+  MDBX_txn *txn = nullptr;
+  int rc = mdbx_txn_begin(h, nullptr, MDBX_TXN_READWRITE, &txn);
+  if (rc != MDBX_SUCCESS)
+    return ::testing::AssertionFailure() << "mdbx_txn_begin(verdict) " << mdbx_strerror(rc);
+  rc = mdbx_dbi_open(txn, name, MDBX_DB_DEFAULTS, &dbi);
+  if (rc == MDBX_SUCCESS) {
+    MDBX_val key = {const_cast<uint8_t *>(kShortKey), sizeof(kShortKey)};
+    MDBX_val val = {const_cast<uint8_t *>(kValue), sizeof(kValue)};
+    rc = mdbx_put(txn, dbi, &key, &val, MDBX_UPSERT);
+  }
+  mdbx_txn_abort(txn);
+  if (rc == MDBX_SUCCESS)
+    return ::testing::AssertionSuccess();
+  return ::testing::AssertionFailure() << "the shared slot does not serve the default-flags limits (put answered "
+                                       << mdbx_strerror(rc) << " - the raced fill's stale limits stand)";
+}
+
+} /* namespace */
+
+// The fill leg: the corrupting shape itself, forced. The fill freezes right after its baseline
+// sequence read (mdbx_tst_dbi_fill_hold_arm()), a complete re-creation with other flags -
+// dbi_rebind(), publication and commit included - runs inside the held window, and the released
+// fill's plain stores land after the rebind's per-field ones: the slot would keep the old
+// incarnation's limits under the new sequence, and the fill's post-bracket read detects the drift,
+// routing to the repair (tbl_slot_repair()). The verdict is the accepted put above - here every
+// round lands the interleave, deterministically.
+//
+// This is the red-before-green leg: on the tree without the fill-guard cure (the commit
+// d7cca4bbc's guard) nothing re-derives the fill's interleaved stores - the later fills skip on
+// lmax != 0 - so the verdict put is refused by the stale INTEGERKEY limits (k_lmin 4 > 2), and the
+// unit ran red there (the guard-disabled run of this very file). On the cured tree the repair
+// re-derives the slot under env->dbi_lock and the verdict holds in every round.
+TEST(dbi_slot_clc_publication_gh1094, fill_hold_racing_recreate_repair_deterministic) {
+  MDBX_TST_TIMEOUT_SKIP();
+  const env_files_guard guard({"issue1094-fill-hold.mdbx"});
+  /* the engine's own records route into the unit's file, not the captured stdout */
+  unit_engine_logger engine_log;
+
+  mdbx::env_managed env("issue1094-fill-hold.mdbx", mdbx::env_managed::create_parameters(),
+                        mdbx::operate_parameters().set_max_maps(kMaxMaps).no_sticky_threads().write_file_io(), false);
+  MDBX_env *const h = env.handle();
+  unsigned violated_rounds = 0;
+
+  /* The injectors are a debug instrument compiled only at MDBX_DEBUG > 0 (the
+   * TST_RDT_JOURNAL tier discipline): their availability is the arm's own
+   * answer - MDBX_ENOSYS when the debug tier carries none. The off leg runs
+   * the same choreography with no window forced and asserts the same benign
+   * verdicts; the marker below tells the legs apart (the '# leg:' precedent
+   * of the slot journal). */
+  const bool injectors_on = (mdbx_tst_dbi_fill_hold_arm(h) == MDBX_SUCCESS);
+  if (injectors_on)
+    /* neutralize the probe's arm: the rounds re-arm, and an unconsumed arm
+     * with the release word down would freeze an in-flight fill forever */
+    mdbx_tst_dbi_fill_hold_release(h);
+  std::cout << "[ gh1094-hold ] leg injectors-" << (injectors_on ? "on" : "off") << std::endl;
+
+  for (unsigned r = 0; r < kHoldRounds; ++r) {
+    char name[32];
+    snprintf(name, sizeof(name), "gh1094-hold-%04u", r);
+    MDBX_dbi dbi = 0;
+    ASSERT_EQ(MDBX_SUCCESS, hold_round_create(h, name, dbi)) << "round " << r << ": the create leg";
+
+    /* the filler: its first touch freezes inside the shared-slot fill, right after the baseline
+     * sequence read - before any of its stores */
+    if (injectors_on) {
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_dbi_fill_hold_arm(h));
+    }
+    std::atomic<unsigned> fill_done{0};
+    std::atomic<int> fill_rc{MDBX_SUCCESS};
+    mdbx_tst::thread_joiner filler{[&]() {
+      MDBX_txn *t = nullptr;
+      const int begin_rc = mdbx_txn_begin(h, nullptr, MDBX_TXN_RDONLY, &t);
+      if (begin_rc != MDBX_SUCCESS) {
+        fill_rc.store(begin_rc, std::memory_order_release);
+        return;
+      }
+      MDBX_cursor *cursor = nullptr;
+      /* the lazy fill of the shared slot: freezes at the armed window, resumes after the release,
+       * detects the drift and repairs on the engine's own side */
+      const int rc = mdbx_cursor_open(t, dbi, &cursor);
+      if (rc == MDBX_SUCCESS)
+        mdbx_cursor_close(cursor);
+      else
+        fill_rc.store(rc, std::memory_order_release);
+      mdbx_txn_abort(t);
+      fill_done.fetch_add(1, std::memory_order_release);
+    }};
+    if (injectors_on &&
+        !hold_hit_within(h, [](MDBX_env *e) { return mdbx_tst_dbi_fill_hold_hit(e); }, kPhaseWaitSeconds)) {
+      /* the entrant never reported: release whatever froze and stop - the break ends the round
+       * and takes its verdict with it */
+      mdbx_tst_dbi_fill_hold_release(h);
+      filler.join_now();
+      ADD_FAILURE() << "round " << r << ": the fill never reached the armed window (fill_done " << fill_done.load()
+                    << ", fill_rc " << mdbx_strerror(fill_rc.load()) << ")";
+      break;
+    }
+
+    /* the re-creation runs to completion inside the held window: the INTEGERKEY incarnation is
+     * published and committed while the fill sits at its baseline */
+    const int rebind_rc = hold_round_recreate(h, name, dbi);
+    if (rebind_rc != MDBX_SUCCESS) {
+      /* non-fatal: the frozen filler waits for this release, so every exit from the armed window
+       * releases and joins before the round is abandoned */
+      if (injectors_on)
+        mdbx_tst_dbi_fill_hold_release(h);
+      filler.join_now();
+      ADD_FAILURE() << "round " << r << ": the rebind leg answered " << mdbx_strerror(rebind_rc);
+      break;
+    }
+
+    /* the release: the resumed fill's stores land after the rebind's per-field ones, the drift
+     * routes to the repair */
+    if (injectors_on) {
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_dbi_fill_hold_release(h));
+    }
+    filler.join_now();
+    ASSERT_EQ(fill_done.load(), 1u) << "round " << r << ": the filler did not finish (fill_rc "
+                                    << mdbx_strerror(fill_rc.load()) << ")";
+
+    const auto verdict = hold_round_verdict(h, name, dbi);
+    if (!verdict)
+      ++violated_rounds;
+    EXPECT_TRUE(verdict) << "round " << r << ": " << verdict.message();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_close(h, dbi)) << "round " << r << ": the slot close";
+  }
+  EXPECT_EQ(violated_rounds, 0u) << "the forced interleave survived unrepaired";
+}
+
+// The rebind leg: the repair's poison-wait. Both holds freeze the pair - the fill at its baseline,
+// the rebind mid-window, where the slot reads DB_POISON under the bumped sequence - and the fill
+// released first lands its stores inside the poison window: the drift sends the repair into its
+// poison-wait leg (tbl_slot_repair()'s DB_POISON arm), which re-derives the slot once the rebind's
+// publication lands. The verdict is the same accepted put.
+//
+// Unlike the fill leg, this shape is benign even on the reverted tree - the rebind's own stores
+// land last and overwrite the fill's whole - so it pins the poison-wait leg of the repair rather
+// than the defect. And the poison-wait itself is entered only when the scheduler runs the released
+// fill before the rebind's release: the paced gap below makes that the overwhelmingly likely
+// order, not a guaranteed one - the deterministic part is the verdict and the absence of hangs,
+// not which repair arm the round observes.
+TEST(dbi_slot_clc_publication_gh1094, rebind_hold_poison_window_repair_deterministic) {
+  MDBX_TST_TIMEOUT_SKIP();
+  const env_files_guard guard({"issue1094-rebind-hold.mdbx"});
+  unit_engine_logger engine_log;
+
+  mdbx::env_managed env("issue1094-rebind-hold.mdbx", mdbx::env_managed::create_parameters(),
+                        mdbx::operate_parameters().set_max_maps(kMaxMaps).no_sticky_threads().write_file_io(), false);
+  MDBX_env *const h = env.handle();
+  unsigned violated_rounds = 0;
+
+  /* The injectors' availability is the arm's own answer (the tier discipline
+   * of the deterministic legs' preamble above): the off leg runs the same
+   * choreography with no window forced, the marker tells the legs apart. */
+  const bool injectors_on = (mdbx_tst_dbi_fill_hold_arm(h) == MDBX_SUCCESS);
+  if (injectors_on)
+    mdbx_tst_dbi_fill_hold_release(h); /* neutralize the probe's arm, the rounds re-arm */
+  std::cout << "[ gh1094-hold ] leg injectors-" << (injectors_on ? "on" : "off") << std::endl;
+
+  for (unsigned r = 0; r < kHoldRounds; ++r) {
+    char name[32];
+    snprintf(name, sizeof(name), "gh1094-hold-%04u", r);
+    MDBX_dbi dbi = 0;
+    ASSERT_EQ(MDBX_SUCCESS, hold_round_create(h, name, dbi)) << "round " << r << ": the create leg";
+
+    /* the filler starts first and the writer only after the fill's hit (the injectors-on leg's
+     * ordering): the writer must not complete its rebind before the fill freezes at its baseline
+     * (an entrant that outruns the freeze leaves the fill's import stale-declined and the arm
+     * unconsumed) */
+    if (injectors_on) {
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_dbi_fill_hold_arm(h));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_dbi_rebind_hold_arm(h));
+    }
+    std::atomic<unsigned> fill_done{0}, rebind_done{0};
+    std::atomic<int> fill_rc{MDBX_SUCCESS}, rebind_rc{MDBX_SUCCESS};
+    std::atomic<uint32_t> rebind_seq_was{0}, rebind_seq_now{0};
+    mdbx_tst::thread_joiner filler{[&]() {
+      MDBX_txn *t = nullptr;
+      const int begin_rc = mdbx_txn_begin(h, nullptr, MDBX_TXN_RDONLY, &t);
+      if (begin_rc != MDBX_SUCCESS) {
+        fill_rc.store(begin_rc, std::memory_order_release);
+        return;
+      }
+      MDBX_cursor *cursor = nullptr;
+      const int rc = mdbx_cursor_open(t, dbi, &cursor);
+      if (rc == MDBX_SUCCESS)
+        mdbx_cursor_close(cursor);
+      else
+        fill_rc.store(rc, std::memory_order_release);
+      mdbx_txn_abort(t);
+      fill_done.fetch_add(1, std::memory_order_release);
+    }};
+    if (injectors_on &&
+        !hold_hit_within(h, [](MDBX_env *e) { return mdbx_tst_dbi_fill_hold_hit(e); }, kPhaseWaitSeconds)) {
+      mdbx_tst_dbi_fill_hold_release(h);
+      filler.join_now();
+      ADD_FAILURE() << "round " << r << ": the fill never reached the armed window (fill_done " << fill_done.load()
+                    << ", fill_rc " << mdbx_strerror(fill_rc.load()) << ")";
+      break;
+    }
+    mdbx_tst::thread_joiner writer{[&]() {
+      MDBX_txn *t = nullptr;
+      if (mdbx_txn_begin(h, nullptr, MDBX_TXN_READWRITE, &t) != MDBX_SUCCESS)
+        return;
+      MDBX_dbi d = 0;
+      /* the rebind, frozen mid-window; the slot's sequence pins the re-creation actually having
+       * taken the dbi_rebind() leg (its poison-window bump and publication carry it two steps) */
+      rebind_seq_was.store(mdbx_tst_dbi_seq(h, dbi), std::memory_order_release);
+      int rc = mdbx_dbi_open(t, name, MDBX_CREATE, &d);
+      rebind_seq_now.store(mdbx_tst_dbi_seq(h, dbi), std::memory_order_release);
+      if (rc == MDBX_SUCCESS)
+        rc = mdbx_txn_commit(t);
+      else
+        mdbx_txn_abort(t);
+      rebind_rc.store(rc, std::memory_order_release);
+      rebind_done.fetch_add(1, std::memory_order_release);
+    }};
+    if (injectors_on &&
+        !hold_hit_within(h, [](MDBX_env *e) { return mdbx_tst_dbi_rebind_hold_hit(e); }, kPhaseWaitSeconds)) {
+      mdbx_tst_dbi_fill_hold_release(h);
+      mdbx_tst_dbi_rebind_hold_release(h);
+      filler.join_now();
+      writer.join_now();
+      ADD_FAILURE() << "round " << r << ": the rebind never reached the armed window (rebind_done "
+                    << rebind_done.load() << ", rc " << mdbx_strerror(rebind_rc.load()) << ")";
+      break;
+    }
+
+    /* the fill released first: its stores land inside the poison window and the repair's
+     * poison-wait leg takes them; the paced gap lets the repair reach the wait before the
+     * rebind's release - best-effort, as the test's comment above states */
+    if (injectors_on) {
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_dbi_fill_hold_release(h));
+      spin_ns(2000000, kPhaseWaitSeconds);
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_dbi_rebind_hold_release(h));
+    }
+    filler.join_now();
+    writer.join_now();
+    ASSERT_EQ(fill_done.load(), 1u) << "round " << r << ": the filler did not finish (fill_rc "
+                                    << mdbx_strerror(fill_rc.load()) << ")";
+    ASSERT_EQ(rebind_done.load(), 1u) << "round " << r << ": the writer did not finish";
+    EXPECT_NE(rebind_seq_now.load(), rebind_seq_was.load())
+        << "round " << r << ": the re-creation did not take the dbi_rebind() leg";
+    ASSERT_EQ(rebind_rc.load(), MDBX_SUCCESS)
+        << "round " << r << ": the rebind leg answered " << mdbx_strerror(rebind_rc.load());
+
+    const auto verdict = hold_round_verdict(h, name, dbi);
+    if (!verdict)
+      ++violated_rounds;
+    EXPECT_TRUE(verdict) << "round " << r << ": " << verdict.message();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_close(h, dbi)) << "round " << r << ": the slot close";
+  }
+  EXPECT_EQ(violated_rounds, 0u) << "the forced interleave survived unrepaired";
 }
