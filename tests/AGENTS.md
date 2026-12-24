@@ -634,7 +634,11 @@ with fault injection (the probe-bus/MPROBE family).
   EINTR is poisoned (src/osal/windows/push-posix-macros.h) - and one
   `MDBX_LOCKING > 0`, the `mdbx_tst_lck_wrt_lock_bytes()` report, whose
   `wrt_lock` field exists only where the lock region has one); a mismatch
-  is a subject of the review. The incidents behind it:
+  is a subject of the review. The same accounting covers the gates on the
+  build options: one `MDBX_DEBUG > 0` pair gates the dbi holds' forwards
+  (the debug tier's forwards above it, the `MDBX_ENOSYS` stubs below it -
+  the engine's machinery exists only at `MDBX_DEBUG > 0`,
+  `@anchor:tests-agents-md-dbi-holds`). The incidents behind it:
   https://github.com/Mithril-mine/libmdbx-devel/issues/733 - the
   busy-ladders' hooks of
   https://github.com/Mithril-mine/libmdbx-devel/pull/873 needed the
@@ -1086,6 +1090,33 @@ it is extended and refactored as part of that work, not postponed.
   bus is not built in, while its write-lock legs are FAULT-driven and skip
   there. Named hole (§8.2/§9): no CI cell runs with `MDBX_PROBES=OFF`, so
   the hooks' no-probes leg is exercised by development builds alone.
+  <!-- @anchor: tests-agents-md-dbi-holds -->
+- **The dbi registry's hold injectors** (`mdbx_tst_dbi_fill_hold_arm()`/
+  `mdbx_tst_dbi_rebind_hold_arm()` with their `hit`/`release` pairs, the
+  testing API): the same one-shot arm/consume/spin-until-release shape as the
+  lck op-hold, per environment - the next shared-slot fill freezes right
+  after its baseline sequence read (the consult beside it in
+  `tbl_setup_ifneed_shared()`, src/table.c) and the next `dbi_rebind()` right
+  after its poison-window bump, so the regression unit lands the other
+  actor's complete run inside the held window (the fill-vs-rebind
+  deterministic legs of dbi-slot-clc-publication-gh1094). No flavor: the
+  hooks are dev-only material under the dist-cutoff markers. Tier
+  discipline (the owner's directive, the TST_RDT_JOURNAL pattern of
+  src/logging_and_debug.h): a debug instrument gated by `MDBX_DEBUG` at the
+  build level - at `MDBX_DEBUG > 0` the unarmed cost is one relaxed load and
+  an untaken branch per fill/rebind call of the dev tree's cold paths (the
+  CAS runs only when the load finds the arm), and the CHECKING tiers carry
+  none of it: the injectors add no assert checks of their own. At
+  `MDBX_DEBUG < 1` there are no traces in the executable code - no symbols,
+  no state in `MDBX_env::tst_dbi_hold`, no call sites (the gates live in the
+  `TST_DBI_FILL_HOLD_CONSULT`/`TST_DBI_REBIND_HOLD_CONSULT` macros of
+  src/proto.h, no `#if` at the call sites), and the arm/hit/release trio
+  answers `MDBX_ENOSYS` (the lck hooks' stub-family precedent). The units
+  degrade to the unforced legs and stay green on them (the honest
+  injectors-on/off leg marker in the run's log, the `# leg:` precedent of the
+  slot journal): the forced fill-vs-rebind interleave exists only on the
+  `MDBX_DEBUG > 0` builds - a declared property, not a coverage loss, and
+  the unit registration stays ungated.
 - **Descriptors, pipes, threads and children**
   ([tests/support/fd-guard.h++](support/fd-guard.h++),
   [tests/support/thread-guard.h++](support/thread-guard.h++),

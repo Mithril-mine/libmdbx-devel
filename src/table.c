@@ -197,6 +197,43 @@ static void tbl_slot_repair(const MDBX_env *const env, const size_t dbi, uint32_
   }
 }
 
+/*> dist-cutoff-begin */
+/* The tests' hold of the next shared-slot fill, armed through the testing API
+ * (mdbx_tst_dbi_fill_hold_arm(), tests/api.h): the entrant that finds the arm
+ * consumes it, reports itself by the hit word and spins until the release
+ * (mdbx_tst_dbi_fill_hold_release()), holding the window between the fill's
+ * baseline sequence read and its stores - the regression unit lands a complete
+ * dbi_rebind() inside it, forcing the fill-vs-rebind interleave of the issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1094 deterministically:
+ * the resumed fill's plain stores land after the rebind's per-field ones, the
+ * post-bracket sequence read detects the drift and routes to tbl_slot_repair()
+ * above. Dev-only: the consult costs one relaxed load on this cold path of the
+ * dev tree - the CAS runs only when that load finds the arm - and in the
+ * amalgamated sources neither the state (MDBX_env::tst_dbi_hold, src/internals.h)
+ * nor the consult nor the call below remain. A debug instrument (the
+ * TST_RDT_JOURNAL tier discipline): compiled only at MDBX_DEBUG > 0 - at
+ * MDBX_DEBUG < 1 the call site goes through the void-cast no-op macro
+ * (TST_DBI_FILL_HOLD_CONSULT of src/proto.h) and neither the state, nor the
+ * consult, nor the call compile: no traces in the executable code. */
+#if MDBX_DEBUG > 0
+static __always_inline void tst_dbi_fill_hold_consult(const MDBX_env *const env) {
+  /* The armed state is mutated, the fill's own reads stay const (as the
+   * mutex in tbl_slot_repair() above). */
+  MDBX_env *const rw = (MDBX_env *const)env;
+  /* The relaxed load gates the CAS: one relaxed load on every call, the
+   * locked RMW only when the arm is found. The relaxed order is enough: a
+   * stale zero only skips the CAS - the same state as a failed one - and
+   * the CAS carries the ordering of the armed path itself. */
+  if (unlikely(atomic_load32(&rw->tst_dbi_hold.fill_armed, mo_Relaxed) != 0) &&
+      atomic_cas32(&rw->tst_dbi_hold.fill_armed, 1, 0)) {
+    atomic_store32(&rw->tst_dbi_hold.fill_hit, 1, mo_AcquireRelease);
+    while (atomic_load32(&rw->tst_dbi_hold.fill_release, mo_AcquireRelease) == 0)
+      atomic_yield();
+  }
+}
+#endif /* MDBX_DEBUG > 0 */
+/*< dist-cutoff-end */
+
 int tbl_setup_ifneed_shared(const MDBX_env *env, volatile kvx_t *const kvx, const tree_t *const db, size_t dbi) {
   eASSERT0(env, dbi < env->n_dbi);
   if (kvx != &env->kvs[dbi])
@@ -211,6 +248,9 @@ int tbl_setup_ifneed_shared(const MDBX_env *env, volatile kvx_t *const kvx, cons
    * own answer is a separate matter: its dbi_changed() check (where the
    * caller has one) still declines its own handle, as before. */
   const uint32_t seq_before = atomic_load32(&env->dbi_seqs[dbi], mo_AcquireRelease);
+  /*> dist-cutoff-begin */
+  TST_DBI_FILL_HOLD_CONSULT(env);
+  /*< dist-cutoff-end */
   int rc = tbl_setup(env, kvx, db);
   if (unlikely(rc != MDBX_SUCCESS))
     /* tbl_setup() stores nothing on its failure exits */
