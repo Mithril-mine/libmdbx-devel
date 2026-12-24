@@ -76,6 +76,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - Data safety and durability:
     - Fixed losing the fatal-error state on concurrent updates, which left a failed environment running ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).
     - Fixed a use-after-free of a table name when a renaming transaction aborted ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).
+    - Fixed a table serving stale flags when its re-open races a concurrent scan ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).
     - Fixed a comparator data race of `mdbx_cmp()`/`mdbx_dcmp()` with a concurrent table re-creation ([#1132](https://github.com/Mithril-mine/libmdbx-devel/issues/1132)).
     - Fixed a table serving stale limits/comparators after a raced re-creation or its rollback ([#1094](https://github.com/Mithril-mine/libmdbx-devel/issues/1094)).
     - Fixed an unvalidated retained-pages estimate reaching the MDBX_hsr_func callback's space ([#1049](https://github.com/Mithril-mine/libmdbx-devel/issues/1049)).
