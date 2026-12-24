@@ -189,7 +189,7 @@ txn-lifecycle-stress-gh0011; нет прямых сценариев LRU/прио
    мета двухфазно; не-WRITEMAP — L6-записи меты через read-write alias мета-страниц
    (стирание идентичности → полный образ → release-store txnid_b) и один идемпотентный
    pwrite полного образа через fd4meta для долговечности (алиас — под опцией сборки
-   `MDBX_META_RW_ALIAS`; без неё — двухзаписный pwrite-протокол `dxb_pwrite_meta_draft_then_commit()`
+   `MDBX_META_RW_ALIAS`; без неё — двухзаписный pwrite-протокол
    с теми же фазами идентичности).
 4. Прогнать с `MDBX_CHECKING=2` — аудит коммита не сообщает о расхождениях.
 

@@ -40,7 +40,7 @@
 // particular failure to this tearing is not proven. The fix of the original issue wrote the meta in
 // two steps on the non-TSO architectures only; https://github.com/Mithril-mine/libmdbx/issues/380
 // showed the same tearing on the TSO CPUs and the fix is extended to every architecture: the
-// draft-then-commit write of dxb_pwrite_meta_draft_then_commit() was the fix's first step, and the
+// draft-then-commit two-write pwrite protocol was the fix's first step, and the
 // read-write meta alias replaced it under the MDBX_META_RW_ALIAS build option - the meta is then
 // committed by the direct ordered stores through the alias of the meta pages (the L6 protocol of
 // meta_update_begin/-end), with a single idempotent pwrite through fd4meta for the durability only.

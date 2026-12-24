@@ -420,12 +420,12 @@ __cold int __must_check_result meta_override(MDBX_env *env, size_t target, txnid
      *    of this function - the exposure the master accepts stands documented here; the alias is
      *    per-process and the option is per-build, so a no-alias build observes exactly the
      *    master's state space.
-     * The commit path's phased transports (the alias stores of dxb_alias_meta_commit(), the
-     * draft and identity writes of dxb_pwrite_meta_draft_then_commit()) exist for the ordinary
-     * readers running concurrently with commits - a precondition meta_override() never has; the
-     * canonical begin/end shape
-     * presumes a pending meta_t with a new selectable identity, which the rollback leg does not
-     * even have (it writes the erased meta, txnid below MIN_TXNID). */
+     * The commit path's phased transports (the alias stores, the draft and identity writes of
+     * the two-write pwrite protocol - both arms inlined in dxb_sync_locked()) exist for the
+     * ordinary readers running concurrently with commits - a precondition meta_override() never
+     * has; the canonical begin/end shape presumes a pending meta_t with a new selectable
+     * identity, which the rollback leg does not even have (it writes the erased meta, txnid
+     * below MIN_TXNID). */
     if (MDBX_ENABLE_PGOP_STAT)
       env->lck->pgops.wops.weak += 1;
     rc = osal_pwrite(env->fd4meta, page, env->ps, pgno2bytes(env, target));

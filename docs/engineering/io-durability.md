@@ -847,7 +847,7 @@ Counting conventions:
   the sign-only re-commit of the head meta, 1 idempotent parity `pwrite` with the
   `MDBX_META_RW_ALIAS`-enabled build (the alias stores go to the mapping, the
   single `pwrite` carries the durability)
-  — `src/dxb.c`, `dxb_pwrite_meta_draft_then_commit()` and the sign-only
+  — `src/dxb.c`, the tail commit and the sign-only
   branch of `dxb_sync_locked()`;
 - the close-time `ftruncate(lck, 0)` of `src/lck-posix.c` (`lck_destroy()` of
   the last process, once the lck pages are synced) is a size syscall, not a
