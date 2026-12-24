@@ -33,7 +33,8 @@ add_gtest_merged(t_issues-txn SOURCES
         "slain-dirty-basal-commit-gh1023.c++"
         "reader-slot-producer-fence-gh1048.c++"
         "kick-laggards-retired-revalidate-gh1049.c++"
-        "dbi-slot-clc-publication-gh1094.c++")
+        "dbi-slot-clc-publication-gh1094.c++"
+        "cmp-acquire-edge-gh1132.c++")
 add_gtest_unit(t_issues-txn nested-spill-abort-gh0010 SUITE nested_spill_abort_gh0010 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn txn-lifecycle-stress-gh0011 SUITE txn_lifecycle_stress_gh0011 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn dbi-handle-lifetime-gh1003 SUITE dbi_handle_lifetime_gh1003 LABELS "ut;ut.issues")
@@ -47,6 +48,7 @@ add_gtest_unit(t_issues-txn reader-slot-producer-fence-gh1048 SUITE reader_slot_
 set_property(TEST reader-slot-producer-fence-gh1048 APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
 add_gtest_unit(t_issues-txn kick-laggards-retired-revalidate-gh1049 SUITE kick_laggards_retired_revalidate_gh1049 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn dbi-slot-clc-publication-gh1094 SUITE dbi_slot_clc_publication_gh1094 LABELS "ut;ut.issues")
+add_gtest_unit(t_issues-txn cmp-acquire-edge-gh1132 SUITE cmp_acquire_edge_gh1132 LABELS "ut;ut.issues")
 # The alloc-fault leg of issue https://github.com/Mithril-mine/libmdbx-devel/issues/1003
 # (recreate_open_enomem_keeps_slot_doomed) drives the probe-bus alloc-fault injection
 # through the testing API seam and self-skips at runtime where the bus is not built in
@@ -638,8 +640,9 @@ set_property(TEST actor-prng-seed-gh0658 APPEND PROPERTY ENVIRONMENT "MDBX_TEST_
 mdbx_scale_dir_test_timeouts()
 
 # The in-test soft budget (tests/AGENTS.md, "Test timeouts"): the
-# nested-loose-count-gh0067 unit carries the MDBX_TST_TIMEOUT_SKIP() preamble,
-# so the export must follow the call above - the shared helper derives it from
-# the final (scaled) TIMEOUT, the same 3/4 share as the heavy units' loop at
-# the bottom of tests/CMakeLists.txt.
+# nested-loose-count-gh0067 and cmp-acquire-edge-gh1132 units carry the
+# MDBX_TST_TIMEOUT_SKIP() preamble, so the export must follow the call above -
+# the shared helper derives it from the final (scaled) TIMEOUT, the same 3/4
+# share as the heavy units' loop at the bottom of tests/CMakeLists.txt.
 mdbx_set_gtest_runtime_limit(nested-loose-count-gh0067)
+mdbx_set_gtest_runtime_limit(cmp-acquire-edge-gh1132)
