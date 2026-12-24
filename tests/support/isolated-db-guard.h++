@@ -92,10 +92,11 @@ class isolated_db_guard {
    * MDBX_BUSY and nothing is unlinked. Returns false when the files were left in place.
    * The sweep phase reports any failure through stderr (a foreign holder is not this
    * test's defect, and the files stay covered by the holder's own teardown or by the next
-   * constructor sweep); the teardown of the own files fails the TEST. */
-  static bool delete_env_files(const std::string &path, bool in_teardown) {
+   * constructor sweep); the teardown of the own files fails the TEST - with the one
+   * `busy_is_success` exception of the own marker after the claim closed. */
+  static bool delete_env_files(const std::string &path, bool in_teardown, bool busy_is_success = false) {
     const int rc = mdbx_env_delete(path.c_str(), MDBX_ENV_ENSURE_UNUSED);
-    if (rc == MDBX_SUCCESS || rc == MDBX_RESULT_TRUE)
+    if (rc == MDBX_SUCCESS || rc == MDBX_RESULT_TRUE || (busy_is_success && rc == MDBX_BUSY))
       return true;
     if (!in_teardown)
       fprintf(stderr, "isolated_db_guard: `%s` is left in place, delete failed %d %s\n", path.c_str(), rc,
@@ -237,8 +238,11 @@ public:
     for (const auto &orphan_marker : orphan_markers()) {
       if (!claim_is_free(orphan_marker))
         continue;
-      /* the instance is long gone (this is what makes the marker an orphan): the marker
-       * alone remains, and its ENSURE-verified removal takes the .claim-lck companion */
+      /* the instance may be long gone (the marker alone remains) - or its owner may be
+       * alive, mid-open in the claim window with the marker created but not locked yet:
+       * the probe wins up to byte-0 there, and the ENSURE gates answer BUSY to whatever
+       * the owner already locks, so a live copy's files stay protected either way; a
+       * true orphan's marker is removed with its .claim-lck companion */
       delete_env_files(orphan_marker, false);
     }
   }
@@ -255,9 +259,18 @@ public:
       mdbx_env_close(claim);
     /* With the instance still held (its deletion refused), the marker stays: it keeps the
      * leftover visible to the next constructor sweep, whose claim probe and ENSURE gates
-     * decide once the holder is gone. */
+     * decide once the holder is gone.
+     *
+     * BUSY on the own marker is success (issue
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/1136): here the claim is
+     * closed and the instance is gone, so the only possible holder of the marker's
+     * whole-file locks is a foreign constructor sweep - it probed the marker free (only
+     * possible since the claim closed) and is deleting it right now, mid-probe with the
+     * exclusive locks of its claim_is_free env, or mid-deletion with the ENSURE locks.
+     * Either way the peer completes the removal - it is doing our work, and a marker
+     * already swept answers MDBX_RESULT_TRUE as "nothing there". */
     if (instance_gone)
-      delete_env_files(marker, true);
+      delete_env_files(marker, true, true);
   }
 
   /// \brief The instance path for this process: open the test's environment on it.
