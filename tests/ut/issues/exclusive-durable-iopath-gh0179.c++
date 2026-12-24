@@ -82,7 +82,9 @@ static bool running_under_wine() {
 #endif
 
 static void cleanup(const char *path) {
-  std::string lck = std::string(path) + "-lck";
+  // not `operator+`: GCC-14/15 -O2+LTO dead-SSO-leg FP (https://github.com/Mithril-mine/libmdbx-devel/issues/1107)
+  std::string lck(path);
+  lck += "-lck";
   std::remove(path);
   std::remove(lck.c_str());
 }
@@ -369,9 +371,12 @@ TEST(exclusive_durable_iopath_gh0179, exclusive_via_hardlink_is_rejected_with_bu
   const env_files_guard guard({"issue179.mdbx", "issue179.mdbx.link"});
   MDBX_TST_TIMEOUT_SKIP();
   cleanup(kDbPath);
-  const std::string link = std::string(kDbPath) + ".link";
+  // not `operator+`: GCC-14/15 -O2+LTO dead-SSO-leg FP (https://github.com/Mithril-mine/libmdbx-devel/issues/1107)
+  std::string link(kDbPath);
+  link += ".link";
   std::remove(link.c_str());
-  std::string link_lck = link + "-lck";
+  std::string link_lck(link);
+  link_lck += "-lck";
   std::remove(link_lck.c_str());
 
   MDBX_env *first = open_env(kDbPath, MDBX_EXCLUSIVE | MDBX_SYNC_DURABLE);

@@ -77,7 +77,9 @@ TEST(copy_onto_self_gh0450, copy_onto_own_live_dxb_rejected) {
   EXPECT_EQ(MDBX_EINVAL, mdbx_env_copy(env.handle(), kDb, MDBX_CP_COMPACT));
 
   /* and onto the lock file too (NOSUBDIR: the "<db>-lck" file) */
-  const std::string lck_path = std::string(kDb) + "-lck";
+  // not `operator+`: GCC-14/15 -O2+LTO dead-SSO-leg FP (https://github.com/Mithril-mine/libmdbx-devel/issues/1107)
+  std::string lck_path(kDb);
+  lck_path += "-lck";
   EXPECT_EQ(MDBX_EINVAL, mdbx_env_copy(env.handle(), lck_path.c_str(), MDBX_CP_OVERWRITE));
 
   /* the live database must be intact */

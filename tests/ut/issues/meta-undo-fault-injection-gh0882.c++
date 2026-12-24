@@ -116,14 +116,21 @@ bool probe_bus_ready() {
  * record, so the site need not have run yet. */
 void arm_fault(const char *tag) {
   char reply[512];
-  const std::string request = std::string("fault ") + tag + " " + std::to_string(int(MDBX_EIO));
+  // not `operator+`: GCC-14/15 -O2+LTO dead-SSO-leg FP (https://github.com/Mithril-mine/libmdbx-devel/issues/1107)
+  std::string request("fault ");
+  request += tag;
+  request += " ";
+  request += std::to_string(int(MDBX_EIO));
   ASSERT_EQ(0, mdbx_tst_probe_ctl(request.c_str(), reply, sizeof reply)) << request << ": " << reply;
 }
 
 /* Disarms the injected fault; the site's counters stay readable. */
 void disarm_fault(const char *tag) {
   char reply[64];
-  const std::string request = std::string("fault ") + tag + " none";
+  // not `operator+`: GCC-14/15 -O2+LTO dead-SSO-leg FP (https://github.com/Mithril-mine/libmdbx-devel/issues/1107)
+  std::string request("fault ");
+  request += tag;
+  request += " none";
   EXPECT_EQ(0, mdbx_tst_probe_ctl(request.c_str(), reply, sizeof reply)) << request << ": " << reply;
 }
 
@@ -138,7 +145,9 @@ struct fault_disarm_guard {
 /* The hits of the site, 0 when the query fails - the proof the injected failure really fired. */
 size_t probe_hits(const char *tag) {
   char reply[512];
-  const std::string request = std::string("query ") + tag;
+  // not `operator+`: GCC-14/15 -O2+LTO dead-SSO-leg FP (https://github.com/Mithril-mine/libmdbx-devel/issues/1107)
+  std::string request("query ");
+  request += tag;
   if (mdbx_tst_probe_ctl(request.c_str(), reply, sizeof reply) != 0)
     return 0;
   /* site <name> <kind> <armed> <seen> <hits> <suppressed> <value> <file:line> */

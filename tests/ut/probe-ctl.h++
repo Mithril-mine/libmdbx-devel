@@ -41,7 +41,11 @@ namespace mdbx_tst {
 /// hits, the site's own answer stands. A refused request fails the test.
 inline void arm_fault(const char *site, int code) {
   char reply[512];
-  const std::string request = "fault " + std::string(site) + " " + std::to_string(code);
+  // not `operator+`: GCC-14/15 -O2+LTO dead-SSO-leg FP (https://github.com/Mithril-mine/libmdbx-devel/issues/1107)
+  std::string request("fault ");
+  request += site;
+  request += " ";
+  request += std::to_string(code);
   EXPECT_EQ(0, mdbx_probe_ctl(request.c_str(), reply, sizeof reply)) << request << ": " << reply;
 }
 
@@ -57,7 +61,9 @@ inline void arm_fault(const char *site, int code) {
 ///   hits comparison.
 inline size_t site_hits(const char *site) {
   char reply[512];
-  const std::string request = "query " + std::string(site);
+  // not `operator+`: GCC-14/15 -O2+LTO dead-SSO-leg FP (https://github.com/Mithril-mine/libmdbx-devel/issues/1107)
+  std::string request("query ");
+  request += site;
   if (mdbx_probe_ctl(request.c_str(), reply, sizeof reply) != 0) {
     ADD_FAILURE() << request << ": " << reply;
     return 0;
@@ -89,7 +95,10 @@ struct faults_guard {
   ~faults_guard() {
     char reply[64];
     for (const std::string &site : sites) {
-      const std::string request = "fault " + site + " none";
+      // not `operator+`: GCC-14/15 -O2+LTO dead-SSO-leg FP (https://github.com/Mithril-mine/libmdbx-devel/issues/1107)
+      std::string request("fault ");
+      request += site;
+      request += " none";
       EXPECT_EQ(0, mdbx_probe_ctl(request.c_str(), reply, sizeof reply)) << request << ": " << reply;
     }
   }
@@ -100,7 +109,9 @@ struct faults_guard {
 /// A failed request fails the test.
 inline void reset_counters(const char *site) {
   char reply[64];
-  const std::string request = "reset " + std::string(site);
+  // not `operator+`: GCC-14/15 -O2+LTO dead-SSO-leg FP (https://github.com/Mithril-mine/libmdbx-devel/issues/1107)
+  std::string request("reset ");
+  request += site;
   EXPECT_EQ(0, mdbx_probe_ctl(request.c_str(), reply, sizeof reply)) << request << ": " << reply;
 }
 
