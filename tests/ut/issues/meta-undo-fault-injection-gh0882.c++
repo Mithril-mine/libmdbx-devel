@@ -23,7 +23,8 @@
 #include <cstring>
 #include <string>
 
-// The fault-injection unit of the undo paths of the meta commit without MDBX_WRITEMAP
+// The fault-injection unit of the undo paths of the meta commit without MDBX_WRITEMAP - the tail
+// target's undo and the sign-only head target's no-undo
 // (https://github.com/Mithril-mine/libmdbx-devel/issues/882, a follow-up of the fix of
 // https://github.com/Mithril-mine/libmdbx/issues/380).
 //
@@ -36,9 +37,9 @@
 // dxb_pwrite_meta_draft_then_commit() writes the same shape by two ordered copies (the draft with
 // the identity erased, the identity). On a failure of
 // the write itself or of the dxb_fsync() at the meta-sync tail the code restores the previous
-// meta - the undo paths of dxb_sync_locked() (the dxb_alias_undo_head/-tail() shapes through the
-// alias, the dxb_pwrite_meta_undo_head/-tail() ones otherwise) - and the restore differs by
-// the target:
+// meta at the tail target - the undo paths of dxb_sync_locked() (the dxb_alias_undo_tail() shape
+// through the alias, the dxb_pwrite_meta_undo_tail() one otherwise); the sign-only head target
+// needs no undo:
 //  - the tail target (a regular commit, the troika's oldest meta): the pending identity may have
 //    already landed when the failure is detected, so the undo restores the saved old image - one
 //    write of the whole saved meta in the pwrite transport (either the failure left the draft
@@ -46,10 +47,11 @@
 //    release-store zeroing plus the stores through the alias in the alias transport (the old
 //    bootid restored from the saved image, not stamped anew);
 //  - the head target (the weak-to-steady re-commit of the same txnid, `legal4overwrite`): the image
-//    differs by the 8-byte sign alone, and both on the commit path and on the undo path a single
-//    sign write suffices - erasing the head's identity would transiently invalidate the newest,
-//    selectable meta and make a reader miss the data its own thread has just committed (the
-//    read-own-commit hazard).
+//    differs by the 8-byte sign alone and a single sign write suffices, and the page stays a
+//    complete meta with either sign, both legitimate for the readers (the data was fsynced before
+//    the meta write by the protocol) - there is nothing to undo; erasing the head's identity, as
+//    the tail's undo does, would transiently invalidate the newest, selectable meta and make a
+//    reader miss the data its own thread has just committed (the read-own-commit hazard).
 //
 // The failures are injected at the MPROBE_FAULT sites: the three sites of dxb_sync_locked()'s
 // non-WRITEMAP branch (meta_commit_write_fault, meta_commit_sign_fault, meta_sync_fsync_fault -
@@ -379,9 +381,10 @@ TEST(meta_undo_fault_injection_gh0882, head_target_fsync_fault_keeps_identity) {
    * inherit the earlier one's hits */
   const size_t hits_before = probe_hits(kTagFsyncFault);
   ASSERT_NO_FATAL_FAILURE(arm_fault(kTagFsyncFault));
-  /* the sign write succeeds, the tail fsync "fails": the head's undo must restore the old weak sign
-   * by a single sign write too, without erasing the identity - the head holds the newest, selectable
-   * meta, and erasing its identity would invalidate it */
+  /* the sign write succeeds, the tail fsync "fails": there is nothing to undo - the page stays the
+   * complete meta with either sign, both legitimate for the readers (the data was fsynced before
+   * the meta write by the protocol), so the identity is never erased and the head keeps holding
+   * the newest, selectable meta */
   ASSERT_EQ(MDBX_EIO, mdbx_env_sync_ex(env.handle(), true, false)) << "the injected EIO must be reported by the sync";
   ASSERT_GE(probe_hits(kTagFsyncFault), hits_before + 1) << "the fault site must actually fire in this scenario";
   disarm_fault(kTagFsyncFault);
