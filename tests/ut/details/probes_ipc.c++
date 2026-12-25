@@ -44,16 +44,9 @@ constexpr const char kDir[] = "probes-ipc";
 constexpr const char kCtl[] = "MDBX_PROBE_CTL";
 
 void set_ctl_env(const char *dir) {
-#if defined(_WIN32)
-  ASSERT_TRUE(SetEnvironmentVariableA(kCtl, dir));
-#else
-  /* putenv() keeps the pointer, so the buffer must outlive the call - hence
-   * the static storage (the original used a main()'s local for the same
-   * reason). */
-  static char ctl_env[1024];
-  snprintf(ctl_env, sizeof(ctl_env), "%s=%s", kCtl, dir);
-  ASSERT_EQ(0, putenv(ctl_env));
-#endif /* _WIN32 */
+  /* The helper puts the variable into the environment block the engine
+   * reads (GetEnvironmentVariableA on Windows), on both platforms. */
+  mdbx_tst_setenv(kCtl, dir);
 }
 
 } /* namespace */
@@ -66,10 +59,10 @@ TEST(probes_ipc, file_round_trip) {
   ASSERT_TRUE(fs::create_directories(kDir));
   const std::string dir = fs::absolute(kDir).string();
 
-  /* The driver must set MDBX_PROBE_CTL before any probe fires.
-   * NB: on Windows the engine reads env via GetEnvironmentVariableA (Win32
-   * process environment block), while CRT putenv() only updates the CRT table
-   * - the two diverge, so use the Win32 API here. */
+  /* The driver must set MDBX_PROBE_CTL before any probe fires; the helper
+   * delivers it into the environment block the engine reads on both
+   * platforms (on Windows the Win32 block behind GetEnvironmentVariableA,
+   * not the CRT table). */
   set_ctl_env(dir.c_str());
 
   char path[1024];

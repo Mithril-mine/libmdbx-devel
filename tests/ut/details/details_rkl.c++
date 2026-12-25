@@ -782,19 +782,14 @@ static int probe_ctl_ok(const char *request) {
   return 0;
 }
 
-/* Включить runtime-активацию (если не задано окружением теста).
- * NB: на Windows движок читает env через GetEnvironmentVariableA (Win32
- * process environment block), а CRT _putenv_s обновляет только CRT-таблицу —
- * они расходятся, поэтому используем Win32 API. */
+/* Включить runtime-активацию (если не задано окружением теста): хелпер
+ * кладёт переменную в тот блок окружения, который движок читает
+ * (GetEnvironmentVariableA), и одно и то же выражение работает на обеих
+ * платформах. */
 static void probe_activate(void) {
   const char *value = mdbx_tst_getenv("MDBX_PROBES");
-  if (!value || !*value || strcmp(value, "1") != 0) {
-#if defined(_WIN32)
-    SetEnvironmentVariableA("MDBX_PROBES", "1");
-#else
-    setenv("MDBX_PROBES", "1", 0);
-#endif
-  }
+  if (!value || !*value || strcmp(value, "1") != 0)
+    mdbx_tst_setenv("MDBX_PROBES", "1");
 }
 
 /* The probe-bus reads MDBX_PROBES at its first fire, and the probes fire

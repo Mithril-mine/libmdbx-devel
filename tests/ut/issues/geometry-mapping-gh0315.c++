@@ -284,15 +284,12 @@ const char *const kChildVar = "MDBX_TEST_GH315_CHILD";
 /* Sets the variable that marks the child process, and clears it on every exit path. */
 struct child_var_scope {
   static void set(bool on) {
-#if defined(_WIN32)
-    /* the Win32 environment block, which CreateProcess() passes to the child */
-    SetEnvironmentVariableA(kChildVar, on ? "1" : nullptr);
-#else
+    /* the helper reaches the environment block the child inherits from
+     * CreateProcess() on Windows and from execvp() on POSIX */
     if (on)
-      setenv(kChildVar, "1", 1);
+      mdbx_tst_setenv(kChildVar, "1");
     else
-      unsetenv(kChildVar);
-#endif
+      mdbx_tst_unsetenv(kChildVar);
   }
   child_var_scope() { set(true); }
   ~child_var_scope() { set(false); }

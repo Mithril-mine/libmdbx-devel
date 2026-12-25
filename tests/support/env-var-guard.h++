@@ -24,10 +24,10 @@
  * included - so a TEST that sets a variable inside the guard's scope
  * cannot leak it into the next unit of a merged binary. The saved value is
  * a COPY, not the pointer: POSIX does not promise that the pointer returned
- * by getenv() survives a setenv(), and the MSVC CRT reallocates its environ
- * table on _putenv_s(). The tests set and clear the variable themselves
- * inside the window (through mdbx_tst_setenv()/mdbx_tst_unsetenv() of
- * tst-getenv.h++). */
+ * by getenv() survives a setenv(), and the CRT may reallocate its environ
+ * table when the environment changes. The tests set and clear the variable
+ * themselves inside the window (through mdbx_tst_setenv()/
+ * mdbx_tst_unsetenv() of tst-getenv.h++). */
 
 class env_var_guard {
   const char *const name;

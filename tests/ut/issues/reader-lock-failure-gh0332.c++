@@ -100,14 +100,15 @@ TEST(reader_lock_failure_gh0332, failed_reader_lock_does_not_block_other_threads
   ASSERT_TRUE(n > 0 && n < MAX_PATH) << "GetModuleFileNameA() failed: " << GetLastError();
   std::string cmdline = "\"" + std::string(exe) +
                         "\" --gtest_filter=reader_lock_failure_gh0332.DISABLED_child --gtest_also_run_disabled_tests";
-  ASSERT_TRUE(SetEnvironmentVariableA(kChildVar, "1"));
+  /* the helper reaches the environment block this CreateProcess() child inherits */
+  mdbx_tst_setenv(kChildVar, "1");
   STARTUPINFOA si{};
   si.cb = sizeof(si);
   PROCESS_INFORMATION pi{};
   /* the handles are inherited, so the child's output goes to the same place as ours */
   const BOOL started = CreateProcessA(exe, &cmdline[0], nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi);
   const DWORD start_error = GetLastError();
-  SetEnvironmentVariableA(kChildVar, nullptr);
+  mdbx_tst_unsetenv(kChildVar);
   ASSERT_TRUE(started) << "CreateProcessA() failed: " << start_error;
 
   const bool hung = WaitForSingleObject(pi.hProcess, kChildTimeoutMs) == WAIT_TIMEOUT;
