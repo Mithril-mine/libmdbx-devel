@@ -210,6 +210,25 @@ remains only as the SourceCraft cube runner.
   the registry of the PR merge commit, while the cell jobs check out the PR head SHA
   (`PR_HEAD_SHA` travels through the same `ref` output). Why the selection reads the default
   branch's registry: the master-config rule above.
+<!-- @anchor: ci-smoke-writemap-hang-diag-workflow -->
+- **Diagnostic dispatch workflow** — `.github/workflows/ci-smoke-writemap-hang.yml`, the
+  dedicated runner of the smoke-writemap hang investigation
+  ([#1162](https://github.com/Mithril-mine/libmdbx-devel/issues/1162)): `repository_dispatch`
+  only (the shared `dispatch-event` action and `{cell, ref}` payload), gated on a hard-coded
+  allow-list of the diagnostic cell ids — the `SMOKE_EXTRA` carriers of the instrument
+  branch `smoke-writemap-hang-instrument`'s registry (the start-handshake journals), which is
+  also the `ref` every dispatch of the investigation must name. One cell per dispatch, no
+  profiles and no matrix: the selection (`runs-on`, scope, coverage, ndk) resolves from the
+  default branch's registry like every `resolve` job (the two-ref dispatch contract,
+  `@anchor:ci-two-ref-dispatch-contract`), and the cell itself is the usual `ci-run.yml` leg —
+  a hang dies at the ctest timeout and the journals land in the `cell-failure-<cell>` artifact
+  ci-run.yml uploads on failure. Its concurrency group is per cell
+  (`smoke-writemap-hang-diag-<cell>`, cancel-in-progress) and deliberately not the platform
+  workflows' whole-workflow group: a diagnostic re-dispatch cancels only its own stale run,
+  and a nightly gate is neither cancelled nor cancelling. Bootstrap: `repository_dispatch`
+  executes the default branch's version of a workflow (the master-config rule above), so the
+  workflow activates when this file merges to `master`, and the first dispatch must come after
+  that merge.
 
 ## 5. Code review & merge (SourceCraft)
 
