@@ -706,7 +706,9 @@ Run this before requesting review; the related skills
 - [ ] the hot path is untouched, or its cost is accounted for in the commit
   (§8.4);
 - [ ] `-Wall -Wextra -Werror` clean and `tests/ci/check-clang-format.sh` clean;
-- [ ] every moved/renamed path is updated in comments, docs and lint pins;
+- [ ] every moved/renamed path is updated in comments, docs and lint pins — the
+  commit message is part of the change's documentation, and its account of the move
+  is read against the base;
 - [ ] a place inside a function is cited by a resolving anchor, never by a line
       number;
 - [ ] the interrelations of the change were enumerated before the code (§8.7)
