@@ -887,7 +887,12 @@ list temporarily and must unregister on every exit (INV-CC4/CC5).
   the log's `state` column. The regression contract
   is implemented by the per-phase golden digests asserted inline at the end
   of each phase TEST: any behaviour change breaks a phase digest until the
-  doc is updated.
+  doc is updated. The contract is separated from the measurement and does
+  not depend on the budget: after all the tests a global test-environment
+  listener (which never skips, the test order does not matter) verifies all
+  five phases against the committed constants - a phase skipped or truncated
+  by the RUNTIME_LIMIT fails the unit instead of passing as a silent green
+  skip ([#746](https://github.com/Mithril-mine/libmdbx-devel/issues/746)).
 - **Test derivation**: every row of the tables is a test postcondition: a
   pre-state recipe (as in the harness) → the operation → an assert on
   `(rc, ret, the probe set)`. The scenario generator: enumerate the table
