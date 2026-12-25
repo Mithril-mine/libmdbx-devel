@@ -447,7 +447,7 @@ change therefore runs one cycle, proportionately to what it touches.
   | Units and layouts | the helpers that already convert; the struct and on-disk layout with its `STATIC_ASSERT`s | §8.3 |
   | Pinning tests | the tests, golden files and stubs modelling the behaviour; the CI cells reaching it | `coverage_symbols`, `ctest -N -L` |
   | Build structure | CMake registration, amalgamation, lint pin lists, the timeouts manifest, CI cells | tests/AGENTS.md, `@anchor:tests-agents-md-coverage-honesty` |
-  | Recorded knowledge | the decisions, facts, bugs and procedures already stored | shared graph memory `search`/`recall`/`graph` ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "The MCP servers"); [skynet/knowledge-map.md](skynet/knowledge-map.md) |
+  | Recorded knowledge | the decisions, facts, bugs and procedures already stored | shared graph memory `search`/`recall`/`graph` ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "The MCP servers"); the tracker — the open issues and pull requests found by search (`gh issue list --search`, `gh pr list --search`) and the issues a related item links; [skynet/knowledge-map.md](skynet/knowledge-map.md) |
 
 - **A local fix** names its callers, its twins and the tests that pin it; a
   change to a contract, a state machine, a public behaviour or a build
