@@ -10,12 +10,27 @@ name: ci-windows
 #
 # NOT a duplicate: ci-dispatch handles push-quick and manual/agent profile
 # dispatches; the nightly ownership belongs to the four platform workflows.
+#
+# The weekly compat-audit night (the Thursday schedule entry, two hours
+# before the nightly leg on the same clock): when the event's schedule is
+# the compat cron, the resolve step selects the compat-audit-windows
+# profile — the registry's profile-less win-cxx standard-matrix cells, the
+# on-demand compatibility capacity run as a periodic gate — and the run
+# carries its own concurrency group, so a long audit is never cancelled in
+# progress by the nightly leg firing two hours later; the audit's reds
+# triage like any red (tests/AGENTS.md,
+# `@anchor:tests-agents-md-coverage-honesty` — the canonical statement).
 
 env:
   CI: GITHUB
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  # The compat-audit night carries its own group: both schedule events
+  # resolve to the same ref, so the ref-named group alone would let the
+  # nightly leg cancel an in-progress audit two hours into its window;
+  # every non-schedule event keeps the ref-named group (github.event.schedule
+  # is the cron string on a schedule event and empty otherwise).
+  group: ${{ github.workflow }}-${{ github.event.schedule == '57 22 * * 4' && 'compat-audit' || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 permissions:
@@ -24,6 +39,12 @@ permissions:
 on:
   schedule:
     - cron: "57 0 * * *"
+      timezone: "Europe/Moscow"
+    # The weekly compat-audit night: two hours before this workflow's
+    # nightly cron on the same clock (22:57 here, 00:57 there), the night
+    # from Thursday to Friday; the resolve step picks the
+    # compat-audit-windows profile off github.event.schedule.
+    - cron: "57 22 * * 4"
       timezone: "Europe/Moscow"
   workflow_dispatch:
   # Agent fan-out signal (shared with ci-dispatch): payload {ref} is
@@ -58,9 +79,13 @@ jobs:
           # honor it, so a UI/API dispatch on a branch builds THAT branch
           # (the bare master fallback only applies to the schedule).
           GITHUB_REF_NAME: ${{ github.ref_name }}
+          # The schedule that fired picks the profile: the compat-audit cron
+          # selects the compat-audit-windows profile, every other trigger
+          # (the dispatches included) keeps the nightly gate.
+          SCHEDULE_PROFILE: ${{ github.event.schedule == '57 22 * * 4' && 'compat-audit-windows' || 'win-nightly-gate' }}
         run: |
           set -euo pipefail
-          CELLS=$(tests/ci/select-cells.py --profile win-nightly-gate)
+          CELLS=$(tests/ci/select-cells.py --profile "$SCHEDULE_PROFILE")
           REF="${EVENT_REF:-${GITHUB_REF_NAME:-master}}"
           JSON=$(tests/ci/resolve-cells.py "$CELLS" full 2> >(sed 's/^/==> /' >&2) || { echo "resolve-cells failed" >&2; exit 1; })
           echo "cells=${JSON}" >> "$GITHUB_OUTPUT"

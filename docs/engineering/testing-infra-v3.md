@@ -146,6 +146,8 @@ that the registry does not have.
 | `mac-nightly` | `ci-macos` schedule (incl. the three `macos-lock-futex*` cells) |
 | `android-nightly` | `ci-android` schedule (the r26d/r27d build-only matrix + the r29 arm64 gate + the emulator pilot) |
 | `win-nightly` | `ci-windows` schedule (the settled option-deviation cells + the static/CRT/toolset/target legs) |
+| `compat-audit-windows` | `ci-windows` schedule, the Thursday compat-audit night two hours before the nightly |
+| `compat-audit-android` | `ci-android` schedule, the Thursday compat-audit night two hours before the nightly |
 
 The nightly control cell stands beside the profiles: `ci-linux-control.yml` (schedule cron `42 0 * * *` + `workflow_dispatch`) runs `make check`, `test-ubsan`, `test-asan` and the C++11 `test-assertion` in one strictly-sequential run with its own concurrency group.
 

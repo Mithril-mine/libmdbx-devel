@@ -831,9 +831,18 @@ skipped the unit is not evidence. Registered does not mean executed.
   for every option state by this list. The push/PR set
   (`push-quick` ∪ `win-gate`) is rationally minimal; the registry still
   carries cells outside every profile — the win-cxx standard-matrix mass
-  and the android build-only compile checks — unscheduled by
-  design: the nightly covers the meaningful legs, the standard-matrix mass
-  stays for dispatch (the linux cxx-off twin joined linux-nightly). The
+  and the android build-only compile checks — the on-demand compatibility
+  capacity: the nightly covers the meaningful legs, the profile-less mass
+  stays dispatchable per cell (the linux cxx-off twin joined
+  linux-nightly), and it runs in full as the weekly compat-audit night
+  (the owner's decision, 2026-12-25) — the `compat-audit-windows` and
+  `compat-audit-android` profiles hold exactly the cells of no other
+  profile and ride the `ci-windows` and `ci-android` schedules each
+  Thursday night, two hours before that workflow's nightly leg, the
+  audit's reds triaging like any red. The equality of the
+  `compat-audit-*` profiles to the profile-less mass is pinned by
+  validate-config check-structure: a cell joining or leaving the mass
+  moves the audit's lists, or the check fails. The
   push-quick cells that never get a nightly full-scope run —
   `win-cxx-v142-win2022-win32-release-std20` (all-default),
   `win-msvc-v145-x64-debug-shared-on-mscrt-off-avoid-msync-off`,
