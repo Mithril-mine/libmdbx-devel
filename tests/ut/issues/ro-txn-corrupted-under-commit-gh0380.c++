@@ -65,6 +65,12 @@ constexpr const char *const kDbPath = "issue0380.mdbx";
 constexpr unsigned kTxnsPerRound = 200;
 constexpr unsigned kRoundBudgetSeconds = 20;
 
+/* The Valgrind relief of kRoundBudgetSeconds above: a quarter of the budget (5s native, ~210s at the
+ * detector's x42), with the rounds' choreography and kTxnsPerRound unchanged - only the round count
+ * shrinks under the detector. The full budget remains for the non-Valgrind scopes (tests/AGENTS.md,
+ * "Coverage honesty"). */
+constexpr unsigned kRoundBudgetSecondsUnderValgrind = kRoundBudgetSeconds / 4;
+
 struct shared_state {
   MDBX_env *env = nullptr;
   std::atomic<bool> stop{false};
@@ -210,11 +216,14 @@ TEST(ro_txn_corrupted_under_commit_gh0380, reader_never_sees_reused_pages) {
   std::thread threads[2] = {std::thread([&stage, &st] { stage.serve(&st); }), std::thread(reader_loop, &st)};
   mdbx_tst::thread_releaser releaser(threads, st.stop);
 
-  /* The deadline scales with the platform factors to keep the round count on the slower hosts; the
-   * Valgrind factor multiplies it too, and that ceiling is accepted: the loop exits by the deadline,
+  /* The deadline scales with the platform factors to keep the round count on the slower hosts; under
+   * Valgrind the budget pares to a quarter first (kRoundBudgetSecondsUnderValgrind), so the detector's
+   * x42 lands at ~210s instead of the former ~850s wall (issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1074). The loop still exits by the deadline,
    * the cost stays bounded by the ctest timeout. Unlike gh0710, whose window is fixed. */
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(kRoundBudgetSeconds));
+  const auto deadline = std::chrono::steady_clock::now() +
+                        std::chrono::seconds(mdbx_tst_scaled_wait_seconds(
+                            mdbx_tst_running_on_valgrind() ? kRoundBudgetSecondsUnderValgrind : kRoundBudgetSeconds));
   do {
     remove_db_files(kDbPath);
     mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
