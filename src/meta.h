@@ -102,8 +102,8 @@ MDBX_NOTHROW_PURE_FUNCTION static inline txnid_t constmeta_txnid(const meta_t *m
  * block: the durability pwrite through fd4meta and the meta-sync that follow it, and the reader-side
  * visibility needs no fallback either - a reader samples the pair through meta_snap()'s double-read
  * with mo_AcquireRelease (src/meta.c), which pairs with exactly these release-stores of txnid_a and
- * txnid_b: an intermediate state (a zeroed half-pair) samples as invalid and is never selected, the
- * same contract the WRITEMAP leg has relied on.
+ * txnid_b: an intermediate state (a zeroed half-pair) samples as invalid and is never selected over
+ * a valid alternative, the same contract the WRITEMAP leg has relied on.
  *
  * The fences of the protocol (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1086): a
  * release-store orders only the stores preceding it, so the erase's release-stores leave the image
@@ -117,7 +117,12 @@ MDBX_NOTHROW_PURE_FUNCTION static inline txnid_t constmeta_txnid(const meta_t *m
  * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants.md): the image is
  * plain-structured fields, the order is not expressible by atomic accesses - the migration of
  * these plain image fields is not covered by the open #1050 (the volatile-validation family),
- * a separate decision. */
+ * a separate decision.
+ *
+ * A zero head is still electable when no page is valid at all - a tap stretched by jitter4testing()
+ * catches different pages in the erase windows of successive commits and samples every one zero;
+ * such a head is cut off by the ro_seize() guard (`@anchor:ro-seize-torn-head-retap`, src/txn-ro.c),
+ * see the lemma `@anchor:reader-slot-txnid-minimum` (docs/engineering/libmdbx-invariants.md). */
 /* Erases the identity (both halves of the pair, the same ENABLE_UBSAN-aware form as the other
  * L6 stores): the undo's starting point, where the current identity may be NEWER than the
  * restored one and the begin-shape's ordering asserts would not hold. */
