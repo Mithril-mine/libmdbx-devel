@@ -29,6 +29,8 @@ shared-graph-memory.mdbx — персистентная память роя на
 | `graph(key, depth=1)` | Обход графа связей |
 | `vocab_add(module, topic?)` | Добавить модуль/тему в словарь |
 | `vocab_find(query)` | Fuzzy-поиск по словарю |
+| `vocab_list()` | Реестр словаря: канонические модули и темы |
+| `keys_list(pattern?, limit?)` | Перечисление ключей записей по префиксу (в отличие от recall, cap которого — 10 записей; limit ограничивает выдачу) |
 | `exists(key)` | Проверка существования |
 | `dump_context(...)` / `restore_context(context_id)` | Снимок/восстановление контекста. ВНИМАНИЕ: restore_context НЕ продлевает recency даже event-записей снимка (внутренние recall без touch); если event в снимке нужно удержать от gc — перечитайте его через `recall("<ключ>", touch=true)`. Инструмента `touch(key)` над MCP нет (метод Store — не MCP-инструмент): единственный путь учёта использования — параметр touch=true у `recall`/`search`, пакетная отметка (rate-limit 60с на запись; обе вызывают `_flush_touches()` — одна write-txn флэш на набор) |
 | `gc(dry_run=true, archive=false)` | Тиринг hot/warm/cold (не удаляет без purge) |
