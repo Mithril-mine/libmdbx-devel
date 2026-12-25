@@ -108,6 +108,14 @@ def test_main_vocab_list(seeded, capsys):
     assert "crypto" in lst["modules"]
 
 
+def test_main_keys_pattern_limit(seeded, capsys):
+    assert main(["--path", seeded, "keys", "--pattern", "fact:platform:",
+                 "--limit", "2"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["fact:platform:android-abi"]
+    assert main(["--path", seeded, "keys"]) == 0
+    assert len(capsys.readouterr().out.splitlines()) == 2
+
+
 def test_main_default_path_env(seeded, capsys, monkeypatch):
     monkeypatch.setenv("SHARED_GRAPH_MEMORY_PATH", seeded)
     assert main(["stats"]) == 0

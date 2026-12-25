@@ -182,6 +182,7 @@
 | `link` / `unlink` | Рёбра `{sid}\0pred` → oid и обратное `{oid}\0back:pred` → sid |
 | `graph(key, depth≤3)` | BFS по связям, дедуп рёбер |
 | `vocab_add` / `vocab_find` | пополнение/поиск словаря (fuzzy) |
+| `vocab_list` / `keys_list` | реестр словаря (модули/темы) / ключи записей по префиксу (в отличие от recall, cap которого — 10 записей) |
 | `dump_context` / `restore_context` | снимок `proc:memory:context-snapshot` |
 | `gc(dry_run, archive)` | тиринг hot/warm/cold; archive перемещает cold в `archive` |
 | `purge(keys)` | явное удаление записи + всех её индексов и связей |
@@ -197,6 +198,7 @@ audit
 gc     [--execute] [--archive] [--threshold F]
 vocab  [--add module|topic --value V] [--find Q]
 purge  KEY [KEY ...]
+keys   [--pattern P] [--limit N]
 ```
 
 ## 6. Жизненный цикл записи

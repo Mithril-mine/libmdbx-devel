@@ -21,7 +21,7 @@ def test_safe_store_created(store):
 
 
 def test_keys_all_and_prefix(store):
-    """keys() отдаёт весь корпус (нет cap в 10, как у recall)."""
+    """keys() отдаёт весь корпус (в отличие от recall, cap которого — 10 записей)."""
     import random
     topics = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot",
               "golf", "hotel", "india", "juliet", "kilo", "lima"]
@@ -38,6 +38,7 @@ def test_keys_all_and_prefix(store):
     assert prefix_keys and all(k.startswith("fact:platform:") for k in prefix_keys)
     limited = store.keys("", limit=3)
     assert len(limited) == 3
+    assert store.keys("", limit=0) == []  # limit=0 — ноль записей, не одна
 
 
 def test_safe_store_merged(store):

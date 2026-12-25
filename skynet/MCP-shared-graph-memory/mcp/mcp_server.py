@@ -139,6 +139,15 @@ class McpServer:
                 "properties": {"query": {"type": "string"}},
                 "required": ["query"],
             }),
+            ("vocab_list", "Реестр контролируемого словаря: "
+             "канонические модули и темы.", [],
+             {"type": "object"}),
+            ("keys_list", "Перечисление ключей записей по префиксу "
+             "(pattern вида 'bug:crypto:*'); в отличие от recall, "
+             "cap которого — 10 записей; limit ограничивает выдачу.", [],
+             {"type": "object",
+              "properties": {"pattern": {"type": "string"},
+                             "limit": {"type": "integer"}}}),
             ("exists", "Проверка существования записи по ключу.", ["key"], {
                 "type": "object",
                 "properties": {"key": {"type": "string"}},
@@ -740,6 +749,13 @@ class McpServer:
             return s.vocab_add(args["module"], args.get("topic", ""))
         if name == "vocab_find":
             return s.vocab_find(args["query"])
+        if name == "vocab_list":
+            return s.vocab_list()
+        if name == "keys_list":
+            limit = args.get("limit")
+            return {"keys": s.keys(
+                args.get("pattern", ""),
+                limit=int(limit) if limit is not None else None)}
         if name == "exists":
             return {"exists": s.exists(args["key"])}
         if name == "dump_context":

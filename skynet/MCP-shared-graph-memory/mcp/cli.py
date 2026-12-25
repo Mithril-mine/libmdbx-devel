@@ -1,7 +1,7 @@
 """memory-cli — утилиты обслуживания хранилища без MCP.
 
-Команды: dump, stats, graph, audit, gc, vocab, purge, test-metrics, coverage,
-ci-jobs, backup (pin-точка), export (наружу), upgrade (схема-миграция).
+Команды: dump, stats, graph, audit, gc, vocab, purge, keys, test-metrics,
+coverage, ci-jobs, backup (pin-точка), export (наружу), upgrade (схема-миграция).
 """
 
 from __future__ import annotations
@@ -88,6 +88,12 @@ def cmd_vocab(args) -> None:
 def cmd_purge(args) -> None:
     with _open(args.path) as s:
         print(json.dumps(s.purge(args.keys), ensure_ascii=False, indent=2))
+
+
+def cmd_keys(args) -> None:
+    with _open(args.path) as s:
+        for k in s.keys(args.pattern, args.limit):
+            print(k)
 
 
 def cmd_test_metrics(args) -> None:
@@ -178,6 +184,11 @@ def main(argv=None):
     p = sub.add_parser("purge")
     p.add_argument("keys", nargs="+")
     p.set_defaults(func=cmd_purge)
+
+    p = sub.add_parser("keys")
+    p.add_argument("--pattern", default="")
+    p.add_argument("--limit", type=int, default=None)
+    p.set_defaults(func=cmd_keys)
 
     p = sub.add_parser("test-metrics")
     p.add_argument("--test", default="")

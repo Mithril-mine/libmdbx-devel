@@ -1769,7 +1769,7 @@ class Store:
         return top
 
     def keys(self, pattern: str = "", limit: int = None) -> list:
-        """Все ключи записей по префиксу (без cap в 10, как у recall)."""
+        """Все ключи записей по префиксу (в отличие от recall, cap которого — 10 записей)."""
         prefix = pattern[:-1] if pattern.endswith("*") else pattern
         pbytes = prefix.encode()
         out = []
@@ -1780,9 +1780,9 @@ class Store:
                 while rc == mdbx.RC_SUCCESS:
                     if not key.startswith(pbytes):
                         break
-                    out.append(key.decode("utf-8", "replace"))
                     if limit is not None and len(out) >= limit:
                         break
+                    out.append(key.decode("utf-8", "replace"))
                     rc, key, _ = cur.get(mdbx.CURSOR_NEXT)
         return out
 

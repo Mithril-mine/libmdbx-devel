@@ -41,7 +41,8 @@ def test_tools_list(server):
     r = call(server, "tools/list")
     names = {t["name"] for t in r["result"]["tools"]}
     for expected in ("safe_store", "recall", "search", "lookup", "link",
-                     "unlink", "graph", "vocab_add", "vocab_find", "exists",
+                     "unlink", "graph", "vocab_add", "vocab_find", "vocab_list",
+                     "keys_list", "exists",
                      "dump_context", "restore_context", "gc", "purge", "stats",
                      "normalize_key"):
         assert expected in names
@@ -157,6 +158,19 @@ def test_tool_vocab_add_find(server):
     r = call(server, "tools/call", {"name": "vocab_find",
                                     "arguments": {"query": "custom"}})
     assert "custom2" in r["result"]["structuredContent"]["modules"]
+
+
+def test_tool_keys_list_limit_coerced(server):
+    """limit приходит строкой («3»): коэрция в _dispatch обязана сработать,
+    ответ — форма {"keys": [...]} (см. recall о cap в 10)."""
+    _seed(server)
+    r = call(server, "tools/call", {"name": "keys_list",
+                                    "arguments": {"pattern": "bug:*",
+                                                  "limit": "3"}})
+    assert "error" not in r
+    body = r["result"]["structuredContent"]
+    assert set(body) == {"keys"}
+    assert body["keys"] == ["bug:crypto:alignment"]
 
 
 def test_tool_exists(server):
