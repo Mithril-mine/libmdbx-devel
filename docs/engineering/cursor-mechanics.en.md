@@ -17,7 +17,8 @@
 > `7a9d8ecbb`; an
 > anchor is re-checked when its file changes. Related: positioning rules R1–R5
 > and invariants PAIR-N6/N7, INV-CC4/CC5 —
-> [libmdbx-invariants.md](libmdbx-invariants.md) §5, §7 (cited here, not
+> [libmdbx-invariants/cursor-determinism.md](libmdbx-invariants/cursor-determinism.md),
+> [libmdbx-invariants/verification-catalog.md](libmdbx-invariants/verification-catalog.md) (cited here, not
 > duplicated); the state-byte zone contract — the header of
 > [src/cursor.h](../../src/cursor.h). Related issues:
 > [#301](https://github.com/Mithril-mine/libmdbx-devel/issues/301),
@@ -545,7 +546,7 @@ inner) (@code `@anchor:cursor-ops-pair-greater-outer-next`,
 
 ### 5.12 `mdbx_cursor_put` — post-states and flags
 
-Every put that writes leaves the cursor on the written record without the end-of-data marks - the state `R` (the anchors `cursor-put-current-inplace-refill`, `cursor-put-overflow-inplace-refill`, `cursor-put-fixparent-inplace-refill`, the shared exit `cursor-put-shared-exit-refill`); a put without a new record does not position the cursor on a new one: the same data under `MDBX_CURRENT` (`cursor-put-same-data-nothing-to-update`) keeps the cursor state, an empty `MDBX_MULTIPLE` batch (`cursor-put-multiple-empty-after-delete`) leaves the cursor where the deletion left it (without `CURRENT` - `cursor-put-multiple-zero-len-success`, the answer comes before any search). The lemma `cursor-put-writes-leave-filled` lives in `libmdbx-invariants.md`.
+Every put that writes leaves the cursor on the written record without the end-of-data marks - the state `R` (the anchors `cursor-put-current-inplace-refill`, `cursor-put-overflow-inplace-refill`, `cursor-put-fixparent-inplace-refill`, the shared exit `cursor-put-shared-exit-refill`); a put without a new record does not position the cursor on a new one: the same data under `MDBX_CURRENT` (`cursor-put-same-data-nothing-to-update`) keeps the cursor state, an empty `MDBX_MULTIPLE` batch (`cursor-put-multiple-empty-after-delete`) leaves the cursor where the deletion left it (without `CURRENT` - `cursor-put-multiple-zero-len-success`, the answer comes before any search). The lemma `cursor-put-writes-leave-filled` lives in `libmdbx-invariants/verification-catalog.md`.
 
 | Situation | Outcome |
 |---|---|
@@ -646,7 +647,7 @@ transaction as the failing step leaves it. One comparison of the count of the
 table tells the two apart, on the exit of `tree_cutoff_range()` and of
 `mdbx_cursor_bunch_delete()`: the count follows every deletion of the cut
 before an error can return — the property `INV-CUT-COUNT` of
-[libmdbx-invariants.md](libmdbx-invariants.md) §7.4, with its sites and its
+[libmdbx-invariants/verification-catalog.md](libmdbx-invariants/verification-catalog.md), with its sites and its
 proof. Hence `number_of_affected` after an error is the number of the records
 removed, with two exceptions: a cut of the whole tree, whose count is reset
 only once the purge completes, and a failure while a leaf of a range is
@@ -894,8 +895,8 @@ list temporarily and must unregister on every exit (INV-CC4/CC5).
 - **Re-implementation**: sections 2–3 define the structure and the laws;
   sections 5–6 define the behaviour sufficient for an independent
   implementation; the code serves only as anchors.
-- The rules R1–R5 ([libmdbx-invariants.md](libmdbx-invariants.md) §5) and
-  PAIR-N6/N7, INV-CC4/CC5 (§7) remain in force; any change to a table of
+- The rules R1–R5 ([libmdbx-invariants/cursor-determinism.md](libmdbx-invariants/cursor-determinism.md)) and
+  PAIR-N6/N7, INV-CC4/CC5 ([libmdbx-invariants/verification-catalog.md](libmdbx-invariants/verification-catalog.md)) remain in force; any change to a table of
   this document requires re-running the measurer and updating the log in
   the same PR.
 

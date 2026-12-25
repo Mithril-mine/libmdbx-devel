@@ -199,7 +199,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
       if (unlikely(mc->flags & z_inner)) {
         /* nested subtree of DUPSORT-database with the same key, nothing to
          * update: the cursor state is kept, see the lemma
-         * cursor-put-writes-leave-filled of libmdbx-invariants.md. */
+         * cursor-put-writes-leave-filled of docs/engineering/libmdbx-invariants/verification-catalog.md. */
         /* @anchor: cursor-put-inner-same-key-kept */
         return (flags & MDBX_NODUPDATA) ? MDBX_KEYEXIST : MDBX_SUCCESS;
       }
@@ -211,7 +211,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
           cASSERT1(mc, mc->clc->v.cmp(data, &old_data) == 0);
           /* the same single value of a plain node, nothing to update: the
            * cursor state is kept, see the lemma
-           * cursor-put-writes-leave-filled of libmdbx-invariants.md. */
+           * cursor-put-writes-leave-filled of docs/engineering/libmdbx-invariants/verification-catalog.md. */
           /* @anchor: cursor-put-alldups-equal-single-kept */
           return (flags & MDBX_NODUPDATA) ? MDBX_KEYEXIST : MDBX_SUCCESS;
         }
@@ -254,7 +254,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
               return MDBX_EKEYMISMATCH;
             /* the same data, nothing to update: the cursor state is
              * kept, see the lemma cursor-put-writes-leave-filled of
-             * libmdbx-invariants.md. */
+             * docs/engineering/libmdbx-invariants/verification-catalog.md. */
             /* @anchor: cursor-put-inner-exact-same-data-kept */
             return MDBX_SUCCESS;
           } else if (csr.err != MDBX_SUCCESS && unlikely(csr.err != MDBX_NOTFOUND)) {
@@ -373,7 +373,7 @@ __hot int cursor_put(MDBX_cursor *mc, const MDBX_val *key, MDBX_val *data, unsig
              * an error after the operation's own change: the transaction must be
              * marked broken, exactly as cursor_push() does for its stack-limit exit
              * (the canonical statement is the "cursor-full-marks-transaction" lemma
-             * of docs/engineering/libmdbx-invariants.md).
+             * of docs/engineering/libmdbx-invariants/verification-catalog.md).
              * https://github.com/Mithril-mine/libmdbx-devel/issues/870 */
             be_poor(mc);
             mc->txn->flags |= MDBX_TXN_ERROR;
@@ -911,7 +911,7 @@ insert_node:;
        * writing in-place exits carry their own refill anchors, the
        * nothing-writing exits keep the cursor (the anchors sit at their
        * sites); the lemma cursor-put-writes-leave-filled of
-       * docs/engineering/libmdbx-invariants.md lists every site. */
+       * docs/engineering/libmdbx-invariants/verification-catalog.md lists every site. */
       /* @anchor: cursor-put-shared-exit-refill */
       be_filled(mc);
       PROBE_AGAINST_DANGLING_DBI(mc);
@@ -1095,7 +1095,7 @@ __hot int cursor_del(MDBX_cursor *mc, unsigned flags) {
        * bookkeeping below is done. The count of the table follows the nested
        * one on that exit too, since the cut APIs tell an error after a
        * deletion by it (INV-CUT-COUNT of
-       * docs/engineering/libmdbx-invariants.md). The rest of the bookkeeping
+       * docs/engineering/libmdbx-invariants/verification-catalog.md). The rest of the bookkeeping
        * needs the success of the nested call. */
       const uint64_t dups = mc->subcur->nested_tree.items;
       rc = cursor_del(&mc->subcur->cursor, 0);

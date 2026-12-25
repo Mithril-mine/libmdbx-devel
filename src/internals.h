@@ -510,7 +510,7 @@ struct MDBX_env {
    * zero scrambled value below is the regular state of every option-off build. Only the
    * XOR-scrambled base is ever stored and the decoded pointer exists only as a LOCAL of the
    * commit-path and lifecycle functions - see the meta-rw-alias lemma of
-   * docs/engineering/libmdbx-invariants.md. */
+   * docs/engineering/libmdbx-invariants/verification-catalog.md. */
   struct {
     /* Only the XOR-scrambled base is ever stored (`base ^ secret`), never the decoded
      * pointer (see the comment above). */
@@ -539,7 +539,7 @@ struct MDBX_env {
   lck_t *lck;
   /* This environment's copy of the lock region's wipe-guard (lck_t::wipe_guard,
    * src/layout-lck.h; the lemma `@anchor:lck-region-wipe-guard` of
-   * docs/engineering/libmdbx-invariants.md): minted by the exclusive seize of
+   * docs/engineering/libmdbx-invariants/lemma-lck-region-wipe-guard.md): minted by the exclusive seize of
    * this environment (src/lck.c), adopted from the region at a cooperative
    * attach, and compared against the region where a reader-table scan runs
    * (mdbx_reader_list(), src/api-extra.c) - a mismatch means the region was

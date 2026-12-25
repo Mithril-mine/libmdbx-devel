@@ -104,7 +104,7 @@ __cold int coherency_timeout(uint64_t *timestamp, intptr_t pgno, const MDBX_env 
    * MDBX_RESULT_TRUE (coherency_check() re-runs via coherency_fetch_head()/
    * coherency_check_written(), the page-iov wait re-runs its memcmp()); nothing is
    * stored here, so no fence applies - see the lemma
-   * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants.md) */
+   * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md) */
   osal_yield();
   return MDBX_RESULT_TRUE;
 }
@@ -129,7 +129,7 @@ __hot int coherency_fetch_head(MDBX_txn *txn, const meta_ptr_t head, uint64_t *t
    * after rotating to the tail and being rewritten - foreign data or a spurious
    * CORRUPTED, nothing written on-disk. Where the reads are C11 atomics, use the acquire
    * anchor for such ordering instead - an explicit fence is the last resort, see the
-   * lemma `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants.md) */
+   * lemma `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md) */
   /* @anchor: coherency-fetch-head-image-copy-fence */
   osal_memory_fence(mo_AcquireRelease, false);
   if (unlikely(!coherency_check(txn->env, head.txnid, txn->dbs, head.ptr_v, *timestamp == 0) ||

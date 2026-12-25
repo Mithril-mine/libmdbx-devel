@@ -38,7 +38,7 @@ namespace {
 // indicator exit of the compacting copy funnels unchanged to the single store
 // in copy2fd(), right after the copy's code returns (the
 // "cursor-full-marks-transaction" lemma of
-// docs/engineering/libmdbx-invariants.md). Three legs pin three such exits -
+// docs/engineering/libmdbx-invariants/verification-catalog.md). Three legs pin three such exits -
 // two on crafted copies of the same tall thin nested tree, the third on a
 // separate file whose GC record is corrupted:
 //

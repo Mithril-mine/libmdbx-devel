@@ -37,7 +37,7 @@
 // pwrite arm) writes the same shape by two ordered copies (the draft with
 // the identity erased, the identity). On a failure of the write itself or of the dxb_fsync() at
 // the meta-sync tail NO undo runs (the no-undo contract, the lemma `meta-two-pwrite-update` of
-// docs/engineering/libmdbx-invariants.md): the page rests in whatever state the writes left -
+// docs/engineering/libmdbx-invariants/lemma-meta-two-pwrite-update.md): the page rests in whatever state the writes left -
 // the new meta (the identity landed), the old one (nothing landed) or the unselectable draft
 // (the pair zeroed) - the environment goes ENV_FATAL_ERROR either way, and per the accepted
 // practice a meta page is either written or stays old, so rolling back would only open an

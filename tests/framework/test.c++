@@ -330,7 +330,7 @@ int testcase::checkpoint() {
        * is already cleared (lck_txn_unlock). The full disposition, both the
        * commit and the begin legs included, is the lemma
        * `checkpoint-failure-aborts-transaction` of
-       * docs/engineering/libmdbx-invariants.md. */
+       * docs/engineering/libmdbx-invariants/verification-catalog.md. */
       /* @anchor: checkpoint-guard-forgets-dead-handle */
       txn_guard.release(); /* coverity[RESOURCE_LEAK] */
     } else

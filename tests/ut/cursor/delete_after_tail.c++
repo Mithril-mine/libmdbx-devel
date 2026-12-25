@@ -26,7 +26,7 @@
 
 /* The delete-after-tail DUPSORT contract, after the positioning rules
  * R1-R5 and the cursor_del pre/post conditions of the verification
- * campaign (docs/engineering/libmdbx-invariants.md section 5;
+ * campaign (docs/engineering/libmdbx-invariants/cursor-determinism.md;
  * doc-additions-v5-b "cursor_del"): for every path that reaches the inner
  * tail of a dupset, the follow-up operations have one deterministic
  * outcome:

@@ -60,7 +60,7 @@ MDBX_INTERNAL struct dbi_snap_result dbi_snap(const MDBX_env *env, const size_t 
 
 MDBX_INTERNAL int dbi_update(MDBX_txn *txn, bool commit);
 
-/* 0 for an unimported slot - the dbi-state-shape-of-unimported-slot lemma of docs/engineering/libmdbx-invariants.md */
+/* 0 for an unimported slot - the dbi-state-shape-of-unimported-slot lemma of docs/engineering/libmdbx-invariants/verification-catalog.md */
 static inline uint8_t dbi_state(const MDBX_txn *txn, const size_t dbi) {
   STATIC_ASSERT((int)DBI_DIRTY == MDBX_DBI_DIRTY && (int)DBI_STALE == MDBX_DBI_STALE &&
                 (int)DBI_FRESH == MDBX_DBI_FRESH && (int)DBI_CREAT == MDBX_DBI_CREAT);

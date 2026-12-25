@@ -33,7 +33,7 @@
 // MDBX_DBG_AUDIT flag). When that validation fails after the record is deleted or replaced, the
 // error returned to the caller left the transaction committable, and a commit kept the change -
 // unlike every other error exit of the two functions and unlike the cut APIs, which mark by the
-// count of the table (INV-CUT-COUNT of docs/engineering/libmdbx-invariants.md). The fix routes the
+// count of the table (INV-CUT-COUNT of docs/engineering/libmdbx-invariants/verification-catalog.md). The fix routes the
 // failing result of the tail validation to the same fail:/dupsort_error: mark.
 //
 // A genuine failure of the validation is an engine defect or a corruption the earlier checks did

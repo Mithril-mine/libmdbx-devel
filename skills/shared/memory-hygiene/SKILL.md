@@ -28,7 +28,7 @@ description: Principles for using the shared graph memory — store pointers not
 ## Knowledge-harvest (сбор знаний)
 
 После крупной работы фиксируй «уроки»: инварианты, ловушки именования, связи
-S-подсистем (см. [`docs/engineering/libmdbx-invariants.md`](../../../docs/engineering/libmdbx-invariants.md)) —
+S-подсистем (см. [`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants/)) —
 как наблюдение или как предложение по обновлению профиля/навыка. Обнаруженные
 взаимосвязи и алгоритмы записывай на трёх уровнях —
 [AGENTS.md](../../../AGENTS.md), `@anchor:agents-md-interrelations`.

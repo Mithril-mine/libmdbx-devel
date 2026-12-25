@@ -79,7 +79,7 @@
  * removed together with the copying of the process, leaves the word as the
  * winner published it, or zero - and the next entrant then makes the choice
  * itself. The statement is the lemma `LEM-LCK-FCNTL-KIND-ONE-SHOT` in
- * docs/engineering/libmdbx-invariants.md, which cites this anchor. */
+ * docs/engineering/libmdbx-invariants/verification-catalog.md, which cites this anchor. */
 /* @anchor: lck-fcntl-kind-one-shot */
 enum {
   /* The op-codes' slots of the word. */
@@ -472,7 +472,7 @@ int lck_op(const mdbx_filehandle_t fd, int cmd, const int lck, const off_t offse
       /* fallback to non-OFD locks: the one-shot downgrade of the word, the
        * OFD triple to the classic one (the second writer of the one-shot, see
        * `@anchor:lck-fcntl-kind-one-shot`
-       * (docs/engineering/libmdbx-invariants.md)). One CAS publishes the
+       * (docs/engineering/libmdbx-invariants/verification-catalog.md)). One CAS publishes the
        * whole word, so no reader can take the two kinds' codes mixed: a
        * failed CAS means a concurrent downgrade has published the same
        * classic triple already, and either way the word carries it now. */

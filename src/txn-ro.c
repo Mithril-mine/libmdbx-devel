@@ -146,7 +146,7 @@ static int ro_slot_clean(MDBX_txn *txn) {
      * anchor the still-valid txnid; on TSO the zeros cannot become visible before the marker for
      * the engine's validating consumers. The lemma
      * `@anchor:reader-slot-double-read-validation-fence`
-     * (docs/engineering/libmdbx-invariants.md) states the rule */
+     * (docs/engineering/libmdbx-invariants/lemma-reader-slot-double-read-validation-fence.md) states the rule */
     /* the journal's unpublish event: the txnid column is the departing live
      * word - the ending reader's own txnid in the regular path */
     const uint64_t unpublish_begin = TST_RDT_JOURNAL_BEGIN();
@@ -177,7 +177,7 @@ static int ro_seize(MDBX_txn *txn) {
        * zero txnid, and either selection leg may deliver such a page as the head; the on-page
        * identity re-check below is blind to it (zero equals zero), whereas a published reader
        * slot must carry the txnid of a real snapshot (>= MIN_TXNID) - the lemma
-       * `@anchor:reader-slot-txnid-minimum` (docs/engineering/libmdbx-invariants.md). The slot is
+       * `@anchor:reader-slot-txnid-minimum` (docs/engineering/libmdbx-invariants/lemma-reader-slot-txnid-minimum.md). The slot is
        * intentionally untouched here - it carries the marker or a stale-but-valid snapshot, and
        * the next iteration (or the bailout cleanup) resets it */
       troika = meta_tap(env);
@@ -194,7 +194,7 @@ static int ro_seize(MDBX_txn *txn) {
       /* The meta-page data fields are sampled by acquire-loads (meta.h), so each is an anchor
        * for the identity re-check below: it cannot be satisfied before both samples complete,
        * on weakly-ordered CPUs too - the acquire-load form of the former explicit fence, per
-       * the lemma `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants.md) */
+       * the lemma `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md) */
       const pgno_t snap_pages_used = meta_first_unallocated(head.ptr_v);
       const uint64_t snap_pages_retired = meta_pages_retired(head.ptr_v);
       if (unlikely(meta_txnid(head.ptr_v) != head.txnid)) {
@@ -209,7 +209,7 @@ static int ro_seize(MDBX_txn *txn) {
        * so the marker of safe64_reset() above precedes the reader's re-reads and the stale
        * txnid is ruled out (5.1.2.4p22) - an explicit fence here would be a pure loss; the
        * lemma `@anchor:reader-slot-double-read-validation-fence`
-       * (docs/engineering/libmdbx-invariants.md) states the rule */
+       * (docs/engineering/libmdbx-invariants/lemma-reader-slot-double-read-validation-fence.md) states the rule */
       atomic_store32(&slot->snapshot_pages_used, snap_pages_used, mo_AcquireRelease);
       atomic_store64(&slot->snapshot_pages_retired, snap_pages_retired, mo_AcquireRelease);
       safe64_write(&slot->txnid, head.txnid);
@@ -504,7 +504,7 @@ int txn_ro_clone(const MDBX_txn *const origin, MDBX_txn *const clone) {
        * clone's slot: the acquire reads of the source's data fields, then the acquire read of
        * the source's txnid last. A weak-sampled source or a source whose used is zero would
        * publish (clone->txnid, used = 0) - the state the lemma
-       * `@anchor:zero-used-never-held-with-valid-txnid` (docs/engineering/libmdbx-invariants.md)
+       * `@anchor:zero-used-never-held-with-valid-txnid` (docs/engineering/libmdbx-invariants/lemma-zero-used-never-held-with-valid-txnid.md)
        * forbids - and the rollback below would only hide it after the fact; refusing here
        * leaves no doomed publication to observe. The parked-clone fence below keeps its duty
        * for the plain non-atomic reads of the origin's geo, canary and the dbi array. */
@@ -516,7 +516,7 @@ int txn_ro_clone(const MDBX_txn *const origin, MDBX_txn *const clone) {
         return MDBX_OUSTED /* the source snapshot is gone or doomed: no clone */;
       /* the release-stores of the data fields carry the marker→data edge themselves, see
        * ro_seize() and the lemma `@anchor:reader-slot-double-read-validation-fence`
-       * (docs/engineering/libmdbx-invariants.md); the clone's slot carries the UINT64_MAX
+       * (docs/engineering/libmdbx-invariants/lemma-reader-slot-double-read-validation-fence.md); the clone's slot carries the UINT64_MAX
        * marker from its earlier bind/reset, sequenced-before on this thread */
       const uint64_t clone_publish_begin = TST_RDT_JOURNAL_BEGIN();
       atomic_store32(&clone->ro.slot->snapshot_pages_used, pages_used, mo_AcquireRelease);
@@ -570,7 +570,7 @@ int txn_ro_clone(const MDBX_txn *const origin, MDBX_txn *const clone) {
        * stale-but-valid txnid while the late data reads already took the recycled content.
        * Where the reads are C11 atomics, use the acquire anchor for such ordering instead - an
        * explicit fence is the last resort, see the lemma
-       * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants.md) */
+       * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md) */
       osal_fence_consumer();
       if (likely(origin->ro.slot) && unlikely(safe64_read(&origin->ro.slot->txnid) != clone->txnid))
         err = MDBX_OUSTED;
@@ -587,7 +587,7 @@ int txn_ro_clone(const MDBX_txn *const origin, MDBX_txn *const clone) {
         /* the release-stores carry the marker→data edge for the zeroing, as above: a reader
          * that acquires the fresh zeros cannot anchor the stale-but-valid txnid, the lemma
          * `@anchor:reader-slot-double-read-validation-fence`
-         * (docs/engineering/libmdbx-invariants.md) */
+         * (docs/engineering/libmdbx-invariants/lemma-reader-slot-double-read-validation-fence.md) */
         atomic_store32(&clone->ro.slot->snapshot_pages_used, 0, mo_AcquireRelease);
         atomic_store64(&clone->ro.slot->snapshot_pages_retired, 0, mo_AcquireRelease);
         TST_RDT_JOURNAL("txn_ro_clone:rollback", clone->ro.slot - env->lck->rdt, clone->txnid, clone_rollback_begin);

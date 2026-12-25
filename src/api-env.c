@@ -360,7 +360,7 @@ __cold static int env_delete_file(const pathchar_t *pathname, bool wait) {
  * absence and the lookup is skipped. Runs under lck_classic_locks() only, as
  * the lck refusal it shares the family with. The answer is a snapshot, not a
  * barrier: the residual windows of the class are named by the lemma
- * lck-dxb-classic-restore (docs/engineering/libmdbx-invariants.md). */
+ * lck-dxb-classic-restore (docs/engineering/libmdbx-invariants/verification-catalog.md). */
 __cold static int env_delete_dxb_sibling_refusal(MDBX_env *const dummy_env) {
   int dxb_fileid_err = osal_fileid_by_path(dummy_env->pathname.dxb, &dummy_env->dxb_fileid);
   if (unlikely(dxb_fileid_err != MDBX_SUCCESS)) {

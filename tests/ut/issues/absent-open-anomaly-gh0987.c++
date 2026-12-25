@@ -24,7 +24,7 @@
 // environment, so the subsequent readers lost the handle: a reader whose snapshot has the table's record got
 // MDBX_BAD_DBI from mdbx_dbi_stat()/mdbx_get() where the contract requires MDBX_SUCCESS, and a reader whose
 // snapshot predates the record got MDBX_BAD_DBI from mdbx_dbi_stat() where the absent-table contract requires the
-// raw MDBX_NOTFOUND (the lemma table-absent-in-snapshot-codes of docs/engineering/libmdbx-invariants.md).
+// raw MDBX_NOTFOUND (the lemma table-absent-in-snapshot-codes of docs/engineering/libmdbx-invariants/verification-catalog.md).
 //
 // The probe of the issue reused the writer's cached handle number as the output parameter of the absent
 // mdbx_dbi_open() leg; the implementation zeroes the output at entry, so the probe's subsequent legs served the
@@ -263,7 +263,7 @@ TEST(absent_open_anomaly_gh0987, drop_in_same_txn_keeps_handle) {
  * created and filled the table is still uncommitted. The failed open belongs to another transaction and must not
  * close the writer's handle: the pre-fix gone path released the slot and the writer's next put answered
  * MDBX_BAD_DBI, losing the table's data of the committed transaction (the failed-open-keeps-env-handle-state lemma
- * of docs/engineering/libmdbx-invariants.md). */
+ * of docs/engineering/libmdbx-invariants/verification-catalog.md). */
 TEST(absent_open_anomaly_gh0987, writer_handle_survives_absent_open) {
   const env_files_guard guard({kDb});
   mdbx::env_managed env = open_env();
@@ -308,7 +308,7 @@ TEST(absent_open_anomaly_gh0987, writer_handle_survives_absent_open) {
  * open (MDBX_INTEGERKEY) of a name absent from the predating reader's snapshot answers MDBX_INCOMPATIBLE and, as
  * any failed open, must not touch the foreign live slot - the reader whose snapshot has the table's record keeps
  * being served by its own handle (the pre-fix gone path released the slot and the newer reader's get answered
- * MDBX_BAD_DBI; the failed-open-keeps-env-handle-state lemma of docs/engineering/libmdbx-invariants.md). */
+ * MDBX_BAD_DBI; the failed-open-keeps-env-handle-state lemma of docs/engineering/libmdbx-invariants/verification-catalog.md). */
 TEST(absent_open_anomaly_gh0987, predating_incompatible_open_keeps_newer_handle) {
   const env_files_guard guard({kDb});
   mdbx::env_managed env = open_env();

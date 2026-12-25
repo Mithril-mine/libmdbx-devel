@@ -38,7 +38,7 @@
 // acquire txnid re-read, any mismatch re-selects the slot - closing the
 // consumer edge that the lemma
 // `@anchor:reader-slot-double-read-validation-fence`
-// (docs/engineering/libmdbx-invariants.md) names open; the producer edge of the
+// (docs/engineering/libmdbx-invariants/lemma-reader-slot-double-read-validation-fence.md) names open; the producer edge of the
 // same lemma is issue https://github.com/Mithril-mine/libmdbx-devel/issues/1048.
 //
 // The choreography drives the real kick: an environment of a modest geometry

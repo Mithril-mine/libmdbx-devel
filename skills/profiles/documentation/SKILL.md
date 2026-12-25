@@ -10,7 +10,7 @@ description: Profile for maintaining libmdbx documentation — the background ro
 > перечислить — соблюсти — записать),
 > `@anchor:agents-md-doc-map` (состояние документации),
 > [skynet/AGENTS-swarm.md](../../../skynet/AGENTS-swarm.md) (фоновый раунд);
-> [`docs/engineering/libmdbx-invariants.md`](../../../docs/engineering/libmdbx-invariants.md),
+> [`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants/),
 > [`docs/engineering/module-interfaces.md`](../../../docs/engineering/module-interfaces.md)
 > (известные пробелы — в конце каждого);
 > [`docs/ru/deep-dive/internals.md`](../../../docs/ru/deep-dive/internals.md)

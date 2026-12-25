@@ -10,7 +10,7 @@
 ложный), ~48 прочих находок (контракты, документация, харденнинг,
 производительность). Этот файл — компактное состояние «что доказано /
 на что смотреть»; каталог доказанных инвариантов —
-[`libmdbx-invariants.md`](libmdbx-invariants.md) §7, контракты примитивов —
+[`libmdbx-invariants/verification-catalog.md`](libmdbx-invariants/verification-catalog.md), контракты примитивов —
 [`module-interfaces.md`](module-interfaces.md) §6; опыт методик —
 [`testing-methodology.md`](testing-methodology.md) глава 10. Носители
 знания в shared-graph-memory: `fact:core:verification-state`,

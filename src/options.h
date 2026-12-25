@@ -160,7 +160,7 @@
  * placed may cap further mapsize raises with a repeatable MDBX_UNABLE_EXTEND_MAPSIZE. On by
  * default, i.e. the alias transport is the default behavior and the option-off build runs the
  * master's temporary two-write `pwrite()` protocol; see the `meta-rw-alias` lemma of
- * docs/engineering/libmdbx-invariants.md. */
+ * docs/engineering/libmdbx-invariants/verification-catalog.md. */
 #ifndef MDBX_META_RW_ALIAS
 #define MDBX_META_RW_ALIAS 1
 #elif !(MDBX_META_RW_ALIAS == 0 || MDBX_META_RW_ALIAS == 1)

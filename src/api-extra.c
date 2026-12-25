@@ -51,7 +51,7 @@ __cold static void wipe_guard_render_slots(const lck_t *lck, size_t n, char *con
 
 /* Verifies the lock region's wipe-guard against this environment's copy
  * (lck_t::wipe_guard and MDBX_env::lck_wipe_guard, the lemma
- * `@anchor:lck-region-wipe-guard` of docs/engineering/libmdbx-invariants.md).
+ * `@anchor:lck-region-wipe-guard` of docs/engineering/libmdbx-invariants/lemma-lck-region-wipe-guard.md).
  * A reader-table scan holds no lock, so a second initialization of the region
  * while it is in flight - the manufactured state of the CI parallel-copies
  * storm, issue https://github.com/Mithril-mine/libmdbx-devel/issues/1117 - was
@@ -99,7 +99,7 @@ static __cold void wipe_guard_verify(const MDBX_env *env, const lck_t *lck, cons
             ", rdt_length %zu, guard region 0x%016" PRIx64 ", guard env-copy 0x%016" PRIx64
             ", slot [%li] {pid %zu, tid 0x%016" PRIx64 ", txnid_raw 0x%016" PRIx64 ", used %" PRIu64
             ", retired %" PRIu64 "}, table: %s - the lock region was initialized again under a live"
-            " reader-table scan (docs/engineering/libmdbx-invariants.md, lemma `lck-region-wipe-guard`; issue #1117)",
+            " reader-table scan (docs/engineering/libmdbx-invariants/lemma-lck-region-wipe-guard.md, lemma `lck-region-wipe-guard`; issue #1117)",
             env->pathname.specified, (size_t)osal_getpid(), env->lck_fileid.a, env->lck_fileid.b,
             (size_t)atomic_load32(&lck->rdt_length, mo_Relaxed), region, env->lck_wipe_guard, (long)slot_index,
             (size_t)slot_pid, slot_tid, slot_txnid, slot_used, slot_retired, table);
@@ -141,7 +141,7 @@ __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, voi
        * (5.1.2.4p22) and a stale-but-valid txnid cannot pair with fresh data - the equality
        * checks then force the re-read of the slot instead of passing a torn pair to the
        * user's callback; the lemma `@anchor:reader-slot-double-read-validation-fence`
-       * (docs/engineering/libmdbx-invariants.md) states the rule. */
+       * (docs/engineering/libmdbx-invariants/lemma-reader-slot-double-read-validation-fence.md) states the rule. */
       if (unlikely(pid != atomic_load_pid(&slot->pid, mo_AcquireRelease) ||
                    tid != atomic_load64(&slot->tid, mo_AcquireRelease) ||
                    pages_used != atomic_load32(&slot->snapshot_pages_used, mo_AcquireRelease) ||
@@ -211,7 +211,7 @@ __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, voi
                   ", rdt_length %zu, guard region 0x%016" PRIx64 ", guard env-copy 0x%016" PRIx64
                   ", slot [%zu] {pid %zu, tid 0x%016" PRIx64 ", txnid_raw 0x%016" PRIx64 ", used %" PRIu64
                   ", retired %" PRIu64 "}, resample: %s, table: %s"
-                  " - raw zero txnid of a published-pid slot (docs/engineering/libmdbx-invariants.md, lemma"
+                  " - raw zero txnid of a published-pid slot (docs/engineering/libmdbx-invariants/lemma-lck-region-wipe-guard.md, lemma"
                   " `lck-region-wipe-guard`; issue #1117)",
                   env->pathname.specified, (size_t)osal_getpid(), env->lck_fileid.a, env->lck_fileid.b,
                   (size_t)atomic_load32(&lck->rdt_length, mo_Relaxed), atomic_load64(&lck->wipe_guard, mo_Relaxed),
@@ -243,7 +243,7 @@ __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, voi
       }
       if (unlikely(txnid != 0 && bytes_used == 0)) {
         /* A held MVCC snapshot always holds pages (the lemma
-         * `@anchor:zero-used-never-held-with-valid-txnid` in docs/engineering/libmdbx-invariants.md):
+         * `@anchor:zero-used-never-held-with-valid-txnid` in docs/engineering/libmdbx-invariants/lemma-zero-used-never-held-with-valid-txnid.md):
          * a coherent-reading row with the zeroed used is the recycle composite - a cross-instant
          * pairing of the fields of different instants, which no slot ever held as its state.
          * The listing must not carry such rows; the probe registry counts them for the

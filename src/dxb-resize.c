@@ -75,7 +75,7 @@ static int windows_remap_lock_exclusive(MDBX_env *env, const unsigned mresize_fl
  * dispatcher the absence of the alias selects on its own (the detach zeroed the scrambled
  * reference); the re-held range stays reserved for the process lifetime, so any stray decoded
  * reference keeps faulting instead of waking into foreign memory. See
- * the meta-rw-alias lemma of docs/engineering/libmdbx-invariants.md. The decoded address is
+ * the meta-rw-alias lemma of docs/engineering/libmdbx-invariants/verification-catalog.md. The decoded address is
  * never logged (the meta-rw-alias secrecy rule), only "detached"/"failed" facts are. */
 /* Windows only: the alias needs the remap when osal_mresize() will unmap the section, i.e. the
  * MAY_UNMAP permission is set and the in-place NtExtendSection grow (which keeps the section and
@@ -222,7 +222,7 @@ MDBX_MAYBE_UNUSED static int dxb_alias_reattach_after_remap(MDBX_env *env, dxb_a
  * pointers into the mapping (the reader-slot scan and the NOSTICKYTHREADS case below), refusing
  * MDBX_UNABLE_EXTEND_MAPSIZE otherwise. The read-write meta alias is detached before and reattached
  * after the un-map/remap at the same address (the meta-rw-alias lemma of
- * docs/engineering/libmdbx-invariants.md); on POSIX, where the alias is an independent VMA that
+ * docs/engineering/libmdbx-invariants/verification-catalog.md); on POSIX, where the alias is an independent VMA that
  * never moves with the base, a moved base instead triggers the relocation of the alias below the
  * new base, for the old address would cap every further raise (see meta_rw_alias_relocate_after_move()). */
 __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t size_pgno, pgno_t limit_pgno,

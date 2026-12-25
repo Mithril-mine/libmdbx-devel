@@ -350,8 +350,6 @@ EXCLUDE_SECTION_REF = frozenset((
     "docs/engineering/backlog.md",
     "docs/engineering/build.md",
     "docs/engineering/ci-orchestrator-requirements.md",
-    "docs/engineering/cursor-mechanics.en.md",
-    "docs/engineering/cursor-mechanics.md",
     "docs/engineering/cxx-api.md",
     "docs/engineering/debugging-methodology.md",
     "docs/engineering/module-interfaces.md",

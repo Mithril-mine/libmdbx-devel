@@ -60,7 +60,7 @@ MDBX_INTERNAL bool dxb_shrink_wanted(const geo_t *geo, pgno_t gc_height, size_t 
 MDBX_INTERNAL int __must_check_result dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending,
                                                       troika_t *const troika);
 /* The read-write alias of the meta-pages region (the meta-rw-alias lemma of
- * docs/engineering/libmdbx-invariants.md): the lifecycle for env_close()/rthc_afterfork(), and the
+ * docs/engineering/libmdbx-invariants/verification-catalog.md): the lifecycle for env_close()/rthc_afterfork(), and the
  * coherence check of the alias view against the main mapping for the open and the Windows reattach,
  * and after the POSIX relocation. */
 MDBX_INTERNAL void meta_rw_alias_destroy(MDBX_env *env);
