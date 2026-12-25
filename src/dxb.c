@@ -1298,81 +1298,6 @@ __cold void meta_rw_alias_destroy(MDBX_env *env) {
   env->meta_rw.slot_span = 0;
 }
 
-/* Rewrites a meta on the failure path of dxb_sync_locked() by the same stores as the commit's
- * alias arm with the saved old image. Unlike the commit's alias arm, the undo may start from
- * the target holding the PENDING
- * identity - the greatest valid txnid, one a reader can select - for the commit may have failed
- * after the identity landed, or the meta-sync after the whole write succeeded. So the undo erases
- * the identity FIRST by the release-store zeroing txnid_b: the meta then reads invalid whatever
- * the rest of the copy holds, the complete old image follows under this invalidity, and the
- * release-store of the old txnid_b restores the troika's oldest pair, unselectable again, onto the
- * already-complete old image. The single idempotent pwrite through env->fd4meta carries the
- * durability and the disk's parity, as above. */
-__cold static int dxb_alias_meta_undo(MDBX_env *env, meta_t *const alias, const meta_t *const target,
-                                      const meta_t *const src) {
-  meta_rw_alias_assert(env, alias);
-  /* the same L6 shape as the commit, with the saved old image: the identity is erased (both
-   * halves - the pending one included, so no begin-shape ordering assert applies), the complete
-   * old image follows under the invalidity, and the release-store of the old txnid_b restores
-   * the troika's oldest pair, unselectable again, onto the already-complete old image */
-  meta_update_erase_stores(alias);
-  /* The erase-to-image edge: the release-stores above order only what precedes them, so the plain
-   * image stores below need this producer fence - the carve-out of
-   * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants.md). */
-  osal_fence_producer();
-  alias->geometry = src->geometry;
-  alias->trees.gc = src->trees.gc;
-  alias->trees.main = src->trees.main;
-  alias->canary = src->canary;
-  memcpy(alias->pages_retired, src->pages_retired, 8);
-  memcpy(alias->sign, src->sign, 8);
-  /* the saved image whole: its immutable header and bootid, not the current process's stamps
-   * (meta_alias_header_stores(), and the commit-stores split of meta_update_end_stores()) */
-  meta_alias_header_stores(alias, src);
-  unaligned_poke_u64(4, alias->txnid_a, unaligned_peek_u64(4, src->txnid_a));
-  jitter4testing(true);
-  memcpy(&alias->bootid, &src->bootid, 16);
-  meta_update_commit_stores(alias, unaligned_peek_u64(4, src->txnid_b));
-  /* The idempotent parity pwrite: the fence insures the kernel-side writer, reader-invisible. */
-  osal_fence_producer();
-  return osal_pwrite(env->fd4meta, src, sizeof(meta_t), ptr_dist(target, env->dxb_mmap.base));
-}
-
-/* The undo shape of the commit's alias arm, called from both failure sites of
- * dxb_sync_locked() (the commit's write failure and the fsync failure after it) so that the
- * shape stays beside its kin instead of a backward jump into another branch's block. It is
- * best-effort: its own failure is logged and the commit's original rc keeps propagating. The
- * sign-only head target has no undo - its page stays a complete meta with either sign (see the
- * failure sites of dxb_sync_locked()). */
-__cold static void dxb_alias_undo_tail(MDBX_env *env, meta_t *const alias, const meta_t *const target,
-                                       const meta_t *const undo_meta) {
-  /* On a failure, the pagecache still contains the new data: write some old data back, to
-   * prevent it from being used - the undo stores through the alias plus the idempotent write,
-   * whose pre-zeroing of txnid_b handles the case of the pending identity already landed. */
-  LOG_IFERR(dxb_alias_meta_undo(env, alias, target, undo_meta));
-}
-
-/* The undo shape of the commit's pwrite arm, the pwrite counterpart of
- * dxb_alias_undo_tail() above with the same tail semantics: called from both failure sites of
- * dxb_sync_locked() (the commit's write failure and the fsync failure after it) so that the
- * shape stays beside its kin. It is best-effort: its own failure is logged and the commit's
- * original rc keeps propagating. */
-__cold static void dxb_pwrite_meta_undo_tail(MDBX_env *env, const meta_t *const target, const meta_t *const undo_meta) {
-  /* On a failure, write the saved old meta back - one write of the structurally whole undo_meta
-   * (the lemma `@anchor:meta-two-pwrite-update`, docs/engineering/libmdbx-invariants.md). The two
-   * shapes of the failure it serves:
-   *  - the commit failed inside its writes (the draft landed, the identity write skipped): the
-   *    page carries the draft with the zeroed pair - unselectable; every mid-copy mixture of this
-   *    write carries either that unselectable/invalid pair or the restored (K,K) one, whose txnid
-   *    K is the troika's oldest and loses the selection to the head;
-   *  - the commit failed after the identity landed (or at the meta-sync tail): the complete
-   *    pending state (the new pair over the new image) was already fully on disk and selectable
-   *    BEFORE the undo - the write does not expose anything worse, its transient mixtures are
-   *    bounded by that already-visible pending state, and once it completes the page reads the
-   *    complete old meta, the troika's oldest pair, unselectable again. */
-  LOG_IFERR(osal_pwrite(env->fd4meta, undo_meta, sizeof(*undo_meta), ptr_dist(target, env->dxb_mmap.base)));
-}
-
 int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika_t *const troika) {
   eASSERT0(env, ((env->flags ^ flags) & MDBX_WRITEMAP) == 0);
   eASSERT0(env, pending->trees.gc.flags == MDBX_INTEGERKEY);
@@ -1709,15 +1634,16 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
   } else {
     if (MDBX_ENABLE_PGOP_STAT)
       env->lck->pgops.wops.weak += 1;
-    const meta_t undo_meta = *target;
     eASSERT0(env, pending->trees.gc.flags == MDBX_INTEGERKEY);
     eASSERT0(env, check_table_flags(pending->trees.main.flags));
     /* The commit branches on the alias's presence (never on the MDBX_META_RW_ALIAS option
      * directly), both transports of the tail's commit are inlined below: with the alias the
      * metas go by the direct ordered stores through it, without it - by the master's two-write
      * pwrite() protocol. Both transports share the durability write of the complete image and
-     * the failure handling below, whose undo (the tail target only - the sign-only head needs
-     * none) differs by the transport. The decoded alias pointer exists only as this frame's
+     * the failure handling below, which performs no undo: on a failure the page rests in
+     * whatever state the writes left - the new meta, the old one, or the unselectable draft -
+     * the environment goes ENV_FATAL_ERROR either way (see the failure sites below). The
+     * decoded alias pointer exists only as this frame's
      * local: it never outlives the commit, nothing stores it, and it stays valid across a
      * Windows remap only because the reattach maps the alias view again at the same address. */
     meta_t *const alias = meta_rw_alias_present(env) ? meta_rw_alias(env, target) : nullptr;
@@ -1808,8 +1734,8 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
         rc = osal_pwrite(env_exclusive_fastpath(env) ? env->fd4meta : env->lazy_fd, &draft, sizeof(draft),
                          ptr_dist(target, env->dxb_mmap.base));
         /* The image-phase fault site: mutates the returned code after the real write, so the
-         * undo starts with the draft landed - the pair on the page reads invalid, the shape the
-         * two-write protocol guarantees. */
+         * failure starts with the draft landed - the pair on the page reads invalid, the shape
+         * the two-write protocol guarantees and the resting state no undo repairs. */
         MPROBE_FAULT(meta_commit_draft_fault, rc);
       }
       /* The durability write of the complete image, the common tail of both transports: the
@@ -1817,21 +1743,23 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
        * two copies and the identity copy's image bytes are the same values the draft has put
        * (the lemma `@anchor:meta-two-pwrite-update`, docs/engineering/libmdbx-invariants.md) -
        * or the alias transport's idempotent parity pwrite, which rewrites the bytes the alias
-       * has already stored. A draft failure skips it: the page carries the draft alone, the
-       * state the undo below handles. */
+       * has already stored. The identity write always goes through fd4meta, which is the
+       * write-through dsync descriptor - the durable leg of the lemma. A draft failure skips
+       * it: the page carries the draft alone, the unselectable resting state the failure path
+       * leaves as is. */
       if (likely(rc == MDBX_SUCCESS))
         rc = osal_pwrite(env->fd4meta, pending, sizeof(meta_t), ptr_dist(target, env->dxb_mmap.base));
       /* The fault site mutates the returned code after the stores and the durability write -
-       * the undo below then rewrites the saved old meta whole, whether the failure left the
-       * pending identity landed or the draft alone. */
+       * whether the failure left the pending identity landed or the draft alone, the page
+       * rests as the writes left it, no undo follows. */
       MPROBE_FAULT(meta_commit_write_fault, rc);
       if (unlikely(rc != MDBX_SUCCESS)) {
-        /* this is the tail target's commit, so the tail's undo shape alone applies here */
         DEBUG("%s", "write failed, disk error?");
-        if (alias)
-          dxb_alias_undo_tail(env, alias, target, &undo_meta);
-        else
-          dxb_pwrite_meta_undo_tail(env, target, &undo_meta);
+        /* the resting state is whatever the writes left - the new meta, the old one, or the
+         * unselectable draft (the pair zeroed); the env goes ENV_FATAL_ERROR, and per the
+         * accepted practice a meta page is either written or stays old - rolling back would
+         * only open an invalidation window on a selectable meta (the owner's directive,
+         * issue https://github.com/Mithril-mine/libmdbx-devel/issues/1146) */
         goto fail;
       }
     } else {
@@ -1864,25 +1792,21 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
         env->lck->unsynced_pages.weak += 1;
       else {
         MPROBE_COLLECT(commit_meta_sync_begin, 0);
-        /* the fault site mutates the returned code after the flush, so the undo sees the meta
-         * write complete - the same starting state as the write-failure case above */
+        /* the fault site mutates the returned code after the flush, so the failure starts with
+         * the meta write complete - the same resting state as the write-failure case above */
         rc = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
         MPROBE_FAULT(meta_sync_fsync_fault, rc);
         if (likely(rc == MDBX_SUCCESS))
           MPROBE_COLLECT(commit_meta_sync_done, 0);
         if (rc != MDBX_SUCCESS) {
           DEBUG("%s", "write failed, disk error?");
-          /* The sign-only target (the head) needs no undo: its page stays a complete meta with
-           * either sign, both legitimate for the readers (the data was fsynced before the meta
-           * write by the protocol) - there is nothing to undo, and erasing the identity as the
-           * tail's undo does would only open a transient invalidation window on the newest,
-           * selectable meta. */
-          if (target != head.ptr_c) {
-            if (alias)
-              dxb_alias_undo_tail(env, alias, target, &undo_meta);
-            else
-              dxb_pwrite_meta_undo_tail(env, target, &undo_meta);
-          }
+          /* the resting state is whatever the writes left - the new meta, the old one, or the
+           * unselectable draft (the pair zeroed); the env goes ENV_FATAL_ERROR, and per the
+           * accepted practice a meta page is either written or stays old - rolling back would
+           * only open an invalidation window on a selectable meta (the owner's directive,
+           * issue https://github.com/Mithril-mine/libmdbx-devel/issues/1146). The sign-only
+           * head target never needed it either: its page stays a complete meta with either
+           * sign, both legitimate for the readers. */
           goto fail;
         }
       }
