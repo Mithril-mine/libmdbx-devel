@@ -300,8 +300,8 @@ set_property(TEST ntflush-granularity-gh0847 APPEND PROPERTY ENVIRONMENT "MDBX_P
 # -DMDBX_META_RW_ALIAS=OFF to keep the master's two-write pwrite transport covered - the commit protocol
 # itself, either transport, is pinned by the gh0710/gh0882 units everywhere).
 add_gtest_unit(t_issues-env-io meta-alias-exclusive-commit-gh0380 SUITE meta_alias_exclusive_commit_gh0380 LABELS "ut;ut.issues")
-# The fault-injection unit of the meta commit undo paths (the tail target's undo; the sign-only
-# head target needs none) of issue
+# The fault-injection unit pins the no-undo resting states of the failed meta commit (the tail
+# target keeps the page as written; the sign-only head target needs none) of issue
 # https://github.com/Mithril-mine/libmdbx-devel/issues/882: drives the probe-bus through the testing
 # API and self-skips at runtime when the build has no probes (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`); the environment
 # still activates the registry for the probe-bus builds (the property below). Runs on every cell:

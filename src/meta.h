@@ -104,6 +104,10 @@ MDBX_NOTHROW_PURE_FUNCTION static inline txnid_t constmeta_txnid(const meta_t *m
  * with mo_AcquireRelease (src/meta.c), which pairs with exactly these release-stores of txnid_a and
  * txnid_b: an intermediate state (a zeroed half-pair) samples as invalid and is never selected over
  * a valid alternative, the same contract the WRITEMAP leg has relied on.
+ * A zero head is still electable when no page is valid at all - a tap stretched by jitter4testing()
+ * catches different pages in the erase windows of successive commits and samples every one zero;
+ * such a head is cut off by the ro_seize() guard (`@anchor:ro-seize-torn-head-retap`, src/txn-ro.c),
+ * see the lemma `@anchor:reader-slot-txnid-minimum` (docs/engineering/libmdbx-invariants.md).
  *
  * The fences of the protocol (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1086): a
  * release-store orders only the stores preceding it, so the erase's release-stores leave the image
@@ -117,27 +121,7 @@ MDBX_NOTHROW_PURE_FUNCTION static inline txnid_t constmeta_txnid(const meta_t *m
  * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants.md): the image is
  * plain-structured fields, the order is not expressible by atomic accesses - the migration of
  * these plain image fields is not covered by the open #1050 (the volatile-validation family),
- * a separate decision.
- *
- * A zero head is still electable when no page is valid at all - a tap stretched by jitter4testing()
- * catches different pages in the erase windows of successive commits and samples every one zero;
- * such a head is cut off by the ro_seize() guard (`@anchor:ro-seize-torn-head-retap`, src/txn-ro.c),
- * see the lemma `@anchor:reader-slot-txnid-minimum` (docs/engineering/libmdbx-invariants.md). */
-/* Erases the identity (both halves of the pair, the same ENABLE_UBSAN-aware form as the other
- * L6 stores): the undo's starting point, where the current identity may be NEWER than the
- * restored one and the begin-shape's ordering asserts would not hold. */
-static inline void meta_update_erase_stores(meta_t *meta) {
-#if (defined(__amd64__) || defined(__e2k__)) && !defined(ENABLE_UBSAN) && MDBX_UNALIGNED_OK >= 8
-  atomic_store64((mdbx_atomic_uint64_t *)&meta->txnid_b, 0, mo_AcquireRelease);
-  atomic_store64((mdbx_atomic_uint64_t *)&meta->txnid_a, 0, mo_AcquireRelease);
-#else
-  atomic_store32(&meta->txnid_b[__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__], 0, mo_AcquireRelease);
-  atomic_store32(&meta->txnid_b[__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__], 0, mo_AcquireRelease);
-  atomic_store32(&meta->txnid_a[__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__], 0, mo_AcquireRelease);
-  atomic_store32(&meta->txnid_a[__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__], 0, mo_AcquireRelease);
-#endif
-}
-
+ * a separate decision. */
 static inline void meta_update_begin_stores(meta_t *meta, txnid_t txnid) {
 #if (defined(__amd64__) || defined(__e2k__)) && !defined(ENABLE_UBSAN) && MDBX_UNALIGNED_OK >= 8
   atomic_store64((mdbx_atomic_uint64_t *)&meta->txnid_b, 0, mo_AcquireRelease);
@@ -157,21 +141,17 @@ static inline void meta_update_begin(const MDBX_env *env, meta_t *meta, txnid_t 
   meta_update_begin_stores(meta, txnid);
 }
 
-/* The release-store of the identity, split from meta_update_end_stores() for the undo: there
- * the bootid of the saved image is restored, not the current process's one stamped. */
-static inline void meta_update_commit_stores(meta_t *meta, txnid_t txnid) {
+/* The publication stage of the L6 protocol: the bootid of the current process is stamped
+ * before the release-store of the identity commits the image for the readers. */
+static inline void meta_update_end_stores(meta_t *meta, txnid_t txnid) {
+  jitter4testing(true);
+  memcpy(&meta->bootid, &globals.bootid, 16);
 #if (defined(__amd64__) || defined(__e2k__)) && !defined(ENABLE_UBSAN) && MDBX_UNALIGNED_OK >= 8
   atomic_store64((mdbx_atomic_uint64_t *)&meta->txnid_b, txnid, mo_AcquireRelease);
 #else
   atomic_store32(&meta->txnid_b[__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__], (uint32_t)txnid, mo_AcquireRelease);
   atomic_store32(&meta->txnid_b[__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__], (uint32_t)(txnid >> 32), mo_AcquireRelease);
 #endif
-}
-
-static inline void meta_update_end_stores(meta_t *meta, txnid_t txnid) {
-  jitter4testing(true);
-  memcpy(&meta->bootid, &globals.bootid, 16);
-  meta_update_commit_stores(meta, txnid);
 }
 
 static inline void meta_update_end(const MDBX_env *env, meta_t *meta, txnid_t txnid) {
@@ -254,10 +234,9 @@ MDBX_MAYBE_UNUSED static inline void meta_rw_alias_ref_set(MDBX_env *env, const 
 }
 
 /* The immutable header fields, which the L6 protocol's stores never carry: the stamp, the
- * reserved trio and the dxbid. The commit copies them in the begin phase (the meta is
- * unselectable from the erase onward), the undo restores them with the rest of the saved
- * image - so the alias's view always holds the complete image, and the idempotent durability
- * pwrite carries no correction, only the write parity. */
+ * reserved trio and the dxbid. The commit copies them in the begin phase, while the meta is
+ * unselectable from the erase onward - so the alias's view always holds the complete image,
+ * and the idempotent durability pwrite carries no correction, only the write parity. */
 static inline void meta_alias_header_stores(meta_t *alias, const meta_t *image) {
   memcpy(alias->magic_and_version, image->magic_and_version, sizeof(alias->magic_and_version));
   alias->reserve16 = image->reserve16;
