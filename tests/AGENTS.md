@@ -1135,6 +1135,14 @@ it is extended and refactored as part of that work, not postponed.
   of the lck-less mode (saves and restores the lck file's mode; pair it
   with the behavioral engagement check `mdbx_env_info_ex().mi_numreaders
   == INT32_MAX`, for root bypasses the file permissions).
+- **Data containers** (`mdbx::slice`, `mdbx::buffer<>`): minimize `std::string`
+  and raw `MDBX_val` juggling in test code — a dangling `MDBX_val` off a
+  temporary `std::string` is the live shape of the §11 caller-owned-storage
+  trap, and the GCC 15 LTO `-Wstringop-overflow` false positives
+  ([#1107](https://github.com/Mithril-mine/libmdbx-devel/issues/1107)) strike
+  the `std::string`-using targets. Every rework of a test refactors the sites
+  it touches to these types; the full sweep follows after the v0.15.1 release
+  (the owner's direction, 2026-12-25).
 - **Armed faults** ([tests/ut/probe-ctl.h++](ut/probe-ctl.h++)):
   `mdbx_tst::arm_fault()` arms a FAULT site with a code (a zero code arms
   without injecting - the fires count as hits), `mdbx_tst::site_hits()` reads a
