@@ -1,0 +1,22 @@
+# Экспорт ADR живой MCP-памяти в git (генерируется).
+# Регенерация: python3 skynet/MCP-shared-graph-memory/tools/export-knowledge.py
+# generated_at: 2026-12-26 00:37 UTC
+
+adr:
+- name: mcp-integration-2026-11-28
+  title: "mcp-integration-2026-11-28"
+  status: "draft"
+  context: "Два MCP-сервера (codebase-memory-mcp и shared-graph-memory.mdbx) работают параллельно без связи. Для глубокого рефакторинга libmdbx (C→C++) нужна единая карта."
+  decision: "Создать мосты cbm_link. Включить auto_watch. Заполнить cpp_status для топ-символов C→C++ портирования."
+  consequences: "Плюсы: единый граф impact-анализа + контекст. Минусы: два индекса могут рассинхронизироваться. Митигация: реиндексация при каждом крупном коммите."
+  sections:
+    "cbm": "55 526 узлов, 196 865 рёбер, moderate mode, auto_watch (git, 7s)"
+    "cxx_port": "3 mapped: cursor_put, page_split, dxb_setup. Остальные 5 719 — none."
+    "sgm": "179 записей, 6 732 символа, 58.1% покрытие, 32 моста, GC выполнен"
+
+- name: verification-campaign-protocol
+  title: "Verification campaign protocol (statement-level, 3 streams)"
+  status: "accepted"
+  context: "Pattern-level audit (issue #482) was rejected by the owner; the requirement is per-statement verification with proof or counterexample. Inventory: 155 files, 77,815 lines, ~1863 functions, ~9711 conditions. Owner decisions: three independent streams (A bottom-up lemmas, B adversarial, C structure-consumer pairs), full coverage incl. C++/osal/tools, results in docs/verification/ on branch verification/master-audit + a new issue; existing test/ASAN/UBSAN runs are NOT re-executed; tests/probes for analysis and defect reproduction are allowed."
+  decision: "Per-function verdicts PROVED / PROVED-A / REFUTED / SUSPECT / N-A with obligations P1 conditions, P2 arithmetic, P3 memory, P4 loop termination, P5 exit consistency, P6 concurrency, P7 format/ABI. Logging arithmetic gets one blanket verdict per file. Master LEDGER (docs/verification/LEDGER.md + CSV) merges per-stream verdicts; cross-stream disagreements trigger re-verification. Every verification agent MUST ALSO (wave 2 onward): (1) populate shared-graph-memory Store — safe_store bug:/bottleneck:/fact:verification: records, link them to fn: symbols, adr_update for cross-cutting decisions; (2) prepare engineering-doc additions (libmdbx-invariants.md, subsystem-map.md, test-coverage.md, module-interfaces.md) in docs/verification/doc-additions.md for coordinator review."
+  consequences: "The campaign is complete: 9 real defects (after the V-002 retraction) found and all fixed on master with test-first commits; the follow-up tails became their own GitHub issues; the methodology lessons are recorded in proc:verification:methodology-effectiveness. The protocol itself stays the standing procedure for future campaigns. The docs/verification archive on the docs/engineering-verification branch is a temporary working artifact and is dismantled after the knowledge transfer is verified — the store records (bug:issue485:final-rollup, fact:core:verification-state, proc:verification:*) and the engineering docs on master are the carriers afterwards."
