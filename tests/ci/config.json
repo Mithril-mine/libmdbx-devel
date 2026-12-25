@@ -1370,10 +1370,11 @@
         "-T|v142",
         "-DCMAKE_BUILD_TYPE=Release",
         "-DCMAKE_CXX_STANDARD=20",
-        "-DMDBX_CHECKING=1"
+        "-DMDBX_CHECKING=1",
+        "-DMDBX_TEST_TIMEOUT_SCALE=2"
       ],
       "ctest": null,
-      "note": "ci-cxx-msvc toolset=v142 cxxstd=20 target=Win32 Release",
+      "note": "ci-cxx-msvc toolset=v142 cxxstd=20 target=Win32 Release; TEST_TIMEOUT_SCALE=2: the v142 toolset exceeds the reference-calibrated budgets on this cell (the 2026-12-23 nightly kill: nested-loose-count-gh0067 122.2s vs the 120 limit on master; the 0.18s asan reference and a 1.9-2.6x headroom on the mingw/v143 win32-release siblings make it a pure v142-toolchain slowdown)",
       "expected_sec": 372
     },
     {
