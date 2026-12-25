@@ -39,14 +39,6 @@
 
 #define FREE_DBI 0
 
-static void remove_db(const char *path) {
-  try {
-    mdbx::env::remove(path);
-  } catch (const mdbx::error &) {
-    /* the test database is not required to exist beforehand */
-  }
-}
-
 static bool populate_gc(mdbx::env_managed &env) {
   /* Insert in one write transaction, delete in a separate one, so that the
    * discarded pages are tracked by the GC tree (as in the issue's reproducer). */
@@ -102,7 +94,6 @@ TEST(gc_handle_guard_gh0069, free_dbi_drop_is_rejected_and_gc_survives) {
   const env_files_guard guard({"issue69.mdbx", "issue308.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue69.mdbx";
-  remove_db(testdb);
 
   mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
@@ -124,7 +115,6 @@ TEST(gc_handle_guard_gh0069, free_dbi_drop_is_rejected_and_gc_survives) {
 
   ASSERT_NO_THROW(txn.abort());
   ASSERT_NO_THROW(env.close());
-  remove_db(testdb);
 }
 
 // Follow-up https://github.com/Mithril-mine/libmdbx-devel/issues/308
@@ -134,24 +124,13 @@ TEST(gc_handle_guard_gh0069, free_dbi_drop_is_rejected_and_gc_survives) {
 // MDBX_INCOMPATIBLE and the next open with MDBX_CORRUPTED. Like the drop above,
 // MDBX_CREATE must be refused for the GC.
 
-namespace {
-
-/* Deletes the database before the test and on every exit path of it. */
-struct db_remover {
-  const char *const path;
-  explicit db_remover(const char *pathname) : path(pathname) { remove_db(path); }
-  ~db_remover() { remove_db(path); }
-};
-
-} // namespace
-
 TEST(gc_handle_guard_gh0069, gc_open_with_create_is_rejected) {
   const env_files_guard guard({"issue69.mdbx", "issue308.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
-  const db_remover cleanup("issue308.mdbx");
+  const char *const testdb = "issue308.mdbx";
   char kb[] = "key", vb[] = "value";
   {
-    mdbx::env_managed env(cleanup.path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+    mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                           mdbx::operate_parameters().write_file_io(), false);
 
     mdbx::txn_managed txn = env.start_write();
@@ -171,7 +150,7 @@ TEST(gc_handle_guard_gh0069, gc_open_with_create_is_rejected) {
 
   mdbx::env_managed env;
   const auto reopen = [&] {
-    env = mdbx::env_managed(cleanup.path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+    env = mdbx::env_managed(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                             mdbx::operate_parameters().write_file_io(), false);
   };
   ASSERT_NO_THROW(reopen()) << "the database must reopen (the steady meta must not be corrupted)";

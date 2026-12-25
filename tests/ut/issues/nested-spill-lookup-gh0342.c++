@@ -39,14 +39,6 @@
 
 namespace {
 
-/* Deletes the database before the test and on every exit path of it. */
-struct testdb_cleanup {
-  const char *const path;
-  explicit testdb_cleanup(const char *pathname) : path(pathname) { erase(); }
-  ~testdb_cleanup() { erase(); }
-  void erase() const { mdbx_env_delete(path, MDBX_ENV_JUST_DELETE); }
-};
-
 /* The record number as explicit little-endian bytes, the same on any host. */
 struct record_key {
   uint8_t bytes[4];
@@ -75,9 +67,9 @@ uint64_t spill_count(MDBX_env *env, MDBX_txn *txn) {
 TEST(nested_spill_lookup_gh0342, grandchild_finds_pages_spilled_for_the_child) {
   const env_files_guard guard({"issue342.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
-  const testdb_cleanup cleanup("issue342.mdbx");
+  const char *const testdb = "issue342.mdbx";
 
-  mdbx::env_managed env(cleanup.path,
+  mdbx::env_managed env(testdb,
                         mdbx::env_managed::create_parameters()
                             .set_geometry(mdbx::geometry(-1, -1, -1, -1, -1, 4096))
                             .set_file_mode_bits(0644),
