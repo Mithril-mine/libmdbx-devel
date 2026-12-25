@@ -30,9 +30,17 @@
 // golden is the regression contract the mechanics document claims in its
 // verification section).
 // The golden digest is asserted inline at the end of each phase TEST
-// (order-independent, safe under GTEST_SHUFFLE).
+// (order-independent, safe under GTEST_SHUFFLE), and the contract is
+// enforced separately from the measurement: a global test-environment
+// listener - which never skips and runs after all the TESTs, whatever order
+// GTEST_SHUFFLE dealt them - fails the unit unless every phase completed its
+// matrix and matched the committed constant. A phase skipped by the runtime
+// budget (a truncated run) therefore makes the unit red to ctest instead of
+// passing as a silent green skip (issue
+// https://github.com/Mithril-mine/libmdbx-devel/issues/746).
 //
-// Five tests (each asserts its phase digest inline at the end):
+// Five tests (each asserts its phase digest inline at the end; the
+// environment listener checks the complete set afterwards):
 //   1. mechanics_measure.get_matrix   - every MDBX_cursor_op x every starting state x argument cases;
 //   2. mechanics_measure.put_del      - post-states of mdbx_cursor_put()/mdbx_cursor_del();
 //   3. mechanics_measure.multicursor  - cross-cursor effects of mutations and structural events
@@ -47,6 +55,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -426,7 +435,8 @@ void cm_begin_phase(const char *phase) {
 
 // the committed golden contract: phase -> "lines/digest" of the masked CM|
 // lines. Asserted inline by cm_end_phase() from the very TEST that produced
-// the phase, so the check does not depend on the TEST execution order.
+// the phase, so the check does not depend on the TEST execution order, and
+// re-checked after all the TESTs by the golden_contract_listener below.
 // Values measured by a green run of this tree. Versus the af5e100f4ded
 // base (the master the harness extension was written on): get
 // 23362/0e6918f445146267 -> 34278/0831b7878efa3845 (the aux tables
@@ -445,6 +455,23 @@ static const char *const kGoldenDigests[][2] = {
     {"bunch", "198/c4677bb4e1c9df1e"}, {"put_flags_lifecycle", "31/5f19bc8b57ee1ecd"},
 };
 
+/* The golden constant of a phase (the "lines/digest" string), or nullptr
+ * when the phase has none - the single lookup over the committed table,
+ * shared by the inline assert of cm_end_phase() and by the contract listener
+ * below (one source of truth, no copied constants). */
+const char *cm_golden_of(const char *phase) {
+  for (auto &g : kGoldenDigests)
+    if (strcmp(g[0], phase) == 0)
+      return g[1];
+  return nullptr;
+}
+
+/* The completed-phase ledger: phase -> the "lines/digest" string that the
+ * phase's own cm_end_phase() computed. A phase skipped by the runtime budget
+ * (at the top of its TEST, or the get_matrix mid-matrix truncation) reaches
+ * no cm_end_phase() and leaves no entry here. */
+std::map<std::string, std::string> g_cm_phase_results;
+
 void cm_end_phase(const char *phase) {
   char got[64];
   snprintf(got, sizeof(got), "%zu/%016llx", g_cm_lines.size(), (unsigned long long)cm_digest(g_cm_lines));
@@ -455,19 +482,56 @@ void cm_end_phase(const char *phase) {
   EXPECT_TRUE(static_cast<bool>(g_cm_record)) << "the CM| record file failed";
   g_cm_phase = nullptr;
   g_cm_lines.clear();
-  for (auto &g : kGoldenDigests)
-    if (strcmp(g[0], phase) == 0) {
-      // EXPECT (non-fatal) in the phase's own TEST: order-independent
-      EXPECT_EQ(std::string(g[0]) + "=" + g[1], std::string(phase) + "=" + got)
-          << "the measured behaviour diverged from docs/engineering/"
-             "cursor-mechanics.md - update the golden constant AND the doc "
-             "tables together (the full CM| record is in the unit's "
-             "record file: mechanics-measure.log under the ctest entry, "
-             "the executable's own name in a direct run)";
-      return;
-    }
+  g_cm_phase_results[phase] = got;
+  const char *const golden = cm_golden_of(phase);
+  if (golden) {
+    // EXPECT (non-fatal) in the phase's own TEST: order-independent
+    EXPECT_EQ(std::string(phase) + "=" + golden, std::string(phase) + "=" + got)
+        << "the measured behaviour diverged from docs/engineering/"
+           "cursor-mechanics.md - update the golden constant AND the doc "
+           "tables together (the full CM| record is in the unit's "
+           "record file: mechanics-measure.log under the ctest entry, "
+           "the executable's own name in a direct run)";
+    return;
+  }
   ADD_FAILURE() << "phase " << phase << " has no golden digest constant";
 }
+
+/* The never-skipping enforcement of the golden contract, separate from the
+ * measurement: the phase TESTs keep their graceful RUNTIME_LIMIT skip, but a
+ * skipped, truncated or aborted phase reaches no cm_end_phase(), leaves no
+ * ledger entry, and this listener - a global test environment whose
+ * TearDown() runs after ALL the TESTs of the binary, whatever order
+ * GTEST_SHUFFLE dealt them (the enforced-contract rule: tests/AGENTS.md,
+ * `@anchor:tests-agents-md-golden-contract-enforced`; the shuffle safety:
+ * `@anchor:tests-agents-md-determinism`) - fails the unit
+ * naming the phase. A truncated run is thus red to ctest without
+ * -V instead of passing as a green skip (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/746). The committed
+ * constants and their lookup are the phases' own: this checks them, it does
+ * not copy them. */
+class golden_contract_listener : public ::testing::Environment {
+public:
+  void TearDown() override {
+    for (auto &g : kGoldenDigests) {
+      const auto it = g_cm_phase_results.find(g[0]);
+      if (it == g_cm_phase_results.end())
+        ADD_FAILURE() << "the golden contract is incomplete: phase " << g[0]
+                      << " did not complete its matrix (skipped, truncated, or "
+                         "aborted - the record file and the TEST's own output "
+                         "name the cause); a truncated run must fail, "
+                         "not pass silently";
+      else if (it->second != g[1])
+        ADD_FAILURE() << "the golden contract is broken: phase " << g[0] << " got " << it->second << ", expected "
+                      << g[1] << " (the full CM| record is in the unit's record file)";
+    }
+  }
+};
+
+/* Registered before main() runs, so the environment covers every TEST of
+ * this binary however the run was ordered or filtered. */
+const ::testing::Environment *const g_mech_golden_contract_env [[maybe_unused]] =
+    ::testing::AddGlobalTestEnvironment(new golden_contract_listener);
 
 // ---------------------------------------------------------------------------------------------
 // Starting states
@@ -1075,7 +1139,10 @@ TEST(ut_cursor_mechanics_measure, get_matrix) {
   /* The environment is shared by all the TESTs of this binary and opened
    * once; each TEST drops and refills the tables it uses. The runtime-limit
    * check truncates the heavy matrix gracefully (the digest assert is
-   * skipped for the truncated run) instead of hitting the ctest timeout. */
+   * skipped for the truncated run) instead of hitting the ctest timeout;
+   * the golden_contract_listener fails the unit for the truncation at the
+   * end of the run, so the graceful skip bounds the damage without hiding
+   * it. */
   setup_ctx *xp = setup_ctx::shared();
   ASSERT_TRUE(xp != nullptr);
   setup_ctx &x = *xp;
@@ -1127,7 +1194,9 @@ TEST(ut_cursor_mechanics_measure, get_matrix) {
       /* The heaviest phase of this binary: degrade gracefully on the slow
        * runners - when the runtime budget is exhausted the matrix is
        * truncated, the golden digest of this run is not asserted and the
-       * test reports itself skipped instead of hitting the ctest timeout. */
+       * test reports itself skipped instead of hitting the ctest timeout;
+       * the truncation itself is reported by the golden_contract_listener
+       * at the end of the run. */
       if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
         cm_emit("CM|done phase=get TRUNCATED-BY-BUDGET scenarios=" + std::to_string(x.scenarios) +
                 " setup_failures=" + std::to_string(x.setup_failures));

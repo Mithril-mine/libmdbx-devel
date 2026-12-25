@@ -534,10 +534,9 @@ cell's.
   stays false forever, the binary runs unbounded and is killed by the
   hard timeout anyway (the windows cell killed `mechanics-measure` at
   120s exactly this way). A budget-exhausted run degrades to
-  `SKIPPED by RUNTIME_LIMIT` states and keeps the cell green; the heavy
-  phases may also truncate mid-matrix into a skipped state (the digest
-  assertion is then not made for that truncated run - the full golden
-  check runs on the faster cells).
+  `SKIPPED by RUNTIME_LIMIT` states and keeps the cell green unless the
+  unit pins a golden contract (below); the heavy phases may also truncate
+  mid-matrix into a skipped state.
   The nightly runs are the exception (the SKIP-mechanics policy of issue
   https://github.com/Mithril-mine/libmdbx-devel/issues/1160): a nightly never
   skips - `tests/ci/run-cell.py` exports no budget on them (`CI_NIGHTLY=1`,
@@ -548,6 +547,14 @@ cell's.
   (`MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1`) turns a residual firing limiter into
   a TEST failure (`@anchor:runtime-limiter-no-skip-enforcement`), not a green
   skip.
+  <!-- @anchor: tests-agents-md-golden-contract-enforced -->
+- **A golden contract pinned by such phases is enforced separately from the
+  measurement**: a never-skipping global test-environment listener, whose
+  `TearDown()` runs after ALL the tests whatever order `GTEST_SHUFFLE`
+  dealt them, fails the unit unless every phase completed and matched its
+  committed constant - a truncated run is red to ctest, not a silent green
+  skip (the mechanics-measure golden-digest contract, issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/746).
 - **In-test wall-clock budgets follow the same scheme**: every
   `alarm()` watchdog, spin/deadline and transaction-count cap inside a test
   is calibrated for the reference configuration and must scale by the same
