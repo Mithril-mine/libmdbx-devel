@@ -155,8 +155,8 @@ TEST(test_env_selftest, scaled_wait_seconds_composes_the_scheme) {
   const unsigned vg = on_valgrind ? 42u : 1u;
   /* The restore is the shared RAII owner (tests/support/env-var-guard.h++):
    * the saved value is a COPY there, for POSIX does not promise that the
-   * pointer returned by getenv() survives a setenv(), and the MSVC CRT
-   * reallocates its environ table on _putenv_s(). */
+   * pointer returned by getenv() survives a setenv(), and the CRT may
+   * reallocate its environ table when the environment changes. */
   const env_var_guard guard("MDBX_TEST_TIMEOUT_SCALE");
 
   mdbx_tst_setenv("MDBX_TEST_TIMEOUT_SCALE", "4");

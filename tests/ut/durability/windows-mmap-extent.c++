@@ -53,6 +53,7 @@
 
 #include "../../support/check.h++"
 #include "../../support/env-guard.h++"
+#include "../../support/tst-getenv.h++"
 
 #include <cstdio>
 #include <cstring>
@@ -133,12 +134,15 @@ struct reader_role {
     /* non-const: CreateProcessA takes a mutable LPSTR and may rewrite it */
     std::string cmdline =
         "\"" + std::string(exe) + "\" --gtest_filter=" + kReaderRoleFilter + " --gtest_also_run_disabled_tests";
-    ASSERT_TRUE(SetEnvironmentVariableA(kReaderRoleVar, std::to_string(self).c_str()));
+    /* the helper reaches the environment block this CreateProcess() child
+     * inherits; a failed set surfaces as the child's skip - the "the reader
+     * ended before opening the environment" FAIL below carries the verdict */
+    mdbx_tst_setenv(kReaderRoleVar, std::to_string(self).c_str());
     STARTUPINFOA si{};
     si.cb = sizeof(si);
     const BOOL started = CreateProcessA(exe, &cmdline[0], nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi);
     const DWORD start_error = GetLastError();
-    SetEnvironmentVariableA(kReaderRoleVar, nullptr);
+    mdbx_tst_unsetenv(kReaderRoleVar);
     ASSERT_TRUE(started) << "CreateProcessA() failed: " << start_error;
     const HANDLE ready_or_gone[2] = {ready, pi.hProcess};
     const DWORD got = WaitForMultipleObjects(2, ready_or_gone, FALSE, kSyncTimeoutMs);

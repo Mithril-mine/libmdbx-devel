@@ -202,15 +202,15 @@ struct opener_process {
                           " --gtest_also_run_disabled_tests --gtest_brief=1";
     char arg[24];
     std::snprintf(arg, sizeof(arg), "%u:%u", slot, iteration);
-    if (!SetEnvironmentVariableA(kOpenerVar, arg)) {
-      fprintf(stderr, "lck-race: iter %u: SetEnvironmentVariableA() failed, error %lu\n", iteration, GetLastError());
-      return false;
-    }
+    /* the helper reaches the environment block this CreateProcess() child
+     * inherits; a failed set surfaces as the child's skip, i.e. as the
+     * readiness failure of this spawn */
+    mdbx_tst_setenv(kOpenerVar, arg);
     STARTUPINFOA si{};
     si.cb = sizeof(si);
     const BOOL started = CreateProcessA(exe, &cmdline[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
     const DWORD start_error = GetLastError();
-    SetEnvironmentVariableA(kOpenerVar, nullptr);
+    mdbx_tst_unsetenv(kOpenerVar);
     if (!started) {
       fprintf(stderr, "lck-race: iter %u: CreateProcessA() failed for slot %u, error %lu\n", iteration, slot,
               start_error);

@@ -86,12 +86,13 @@ struct holder {
     std::string cmdline = "\"" + std::string(exe) +
                           "\" --gtest_filter=env_delete_unused_gh0336.DISABLED_holder --gtest_also_run_disabled_tests";
     const std::string arg = std::to_string(self) + " " + std::to_string(hold_ms);
-    ASSERT_TRUE(SetEnvironmentVariableA(kHolderVar, arg.c_str()));
+    /* the helper reaches the environment block this CreateProcess() child inherits */
+    mdbx_tst_setenv(kHolderVar, arg.c_str());
     STARTUPINFOA si{};
     si.cb = sizeof(si);
     const BOOL started = CreateProcessA(exe, &cmdline[0], nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi);
     const DWORD start_error = GetLastError();
-    SetEnvironmentVariableA(kHolderVar, nullptr);
+    mdbx_tst_unsetenv(kHolderVar);
     ASSERT_TRUE(started) << "CreateProcessA() failed: " << start_error;
     const HANDLE ready_or_gone[2] = {ready, pi.hProcess};
     const DWORD got = WaitForMultipleObjects(2, ready_or_gone, FALSE, 10000);

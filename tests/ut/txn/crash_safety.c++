@@ -147,16 +147,16 @@ static bool spawn_crash_child(const std::string &path) {
   }
 
   std::string cmdline = "\"" + std::string(exe) + "\" --gtest_filter=*crashed_child* --gtest_also_run_disabled_tests";
-  if (!SetEnvironmentVariableA("MDBX_CRASH_CHILD_ENV", path.c_str())) {
-    ADD_FAILURE() << "SetEnvironmentVariableA() failed: " << GetLastError();
-    return false;
-  }
+  /* the helper reaches the environment block this CreateProcess() child
+   * inherits; a failed set surfaces as the child's skip - the exit-code 42
+   * EXPECT below carries the verdict */
+  mdbx_tst_setenv("MDBX_CRASH_CHILD_ENV", path.c_str());
 
   STARTUPINFOA si{};
   si.cb = sizeof(si);
   PROCESS_INFORMATION pi{};
   const BOOL ok = CreateProcessA(exe, &cmdline[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
-  SetEnvironmentVariableA("MDBX_CRASH_CHILD_ENV", nullptr);
+  mdbx_tst_unsetenv("MDBX_CRASH_CHILD_ENV");
   if (!ok) {
     ADD_FAILURE() << "CreateProcessA() failed: " << GetLastError();
     return false;
