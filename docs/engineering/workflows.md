@@ -2,8 +2,7 @@
 
 > Part of the [Skynet project index](README.md).
 > How work flows through this repository: branches, PRs/reviews, CI gates, release and
-> amalgamation, plus practical pre-merge checklists. Platform specifics (SourceCraft MCP tooling)
-> live in [`sourcecraft/README.md`](sourcecraft/README.md).
+> amalgamation, plus practical pre-merge checklists.
 
 ---
 
@@ -34,7 +33,7 @@ flowchart LR
 ```
 
 - Issues: created/updated via SourceCraft MCP (`CreateIssue`, `UpdateIssue`, labels,
-  linked PRs) — see [`sourcecraft/README.md`](sourcecraft/README.md).
+  linked PRs).
 - Worktrees: the repo supports parallel worktrees; the Superpowers `using-git-worktrees`
   skill describes the discipline (see [`skills/superpowers/`](../../skills/superpowers/README.md)).
 
@@ -175,8 +174,7 @@ remains only as the SourceCraft cube runner.
 
 - **master-config rule**: GitHub `repository_dispatch`/`schedule` fire only if the workflow file
   exists on the default branch and run against its HEAD; SourceCraft reads CI config from
-  `master`. Requested refs are passed explicitly and checked out inside the runner. See
-  [`sourcecraft/README.md`](sourcecraft/README.md).
+  `master`. Requested refs are passed explicitly and checked out inside the runner.
 <!-- @anchor: ci-two-ref-dispatch-contract -->
 - **Two-ref dispatch contract**: a dispatch that names a ref selects and executes on different
   refs. Every `resolve` job (`ci-dispatch.yml`, the platform workflows) checks out the
@@ -237,7 +235,6 @@ remains only as the SourceCraft cube runner.
   resolve threads (`resolution_state`), set decision `approve`/`block`/`trust`/`abstain`
   (`SetDecision`); `GetMergeChecks` shows approval/CI/conflict status.
 - Merge: `MergePullRequest` (squash/rebase options, `delete_branch`).
-- See [`sourcecraft/README.md`](sourcecraft/README.md) for exact tool mapping.
 
 ### 5a. Порядок merge/rebase при переписанной базе (Kaizen, 2026-09-22)
 

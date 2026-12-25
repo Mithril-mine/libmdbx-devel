@@ -79,6 +79,8 @@ internals.h ◄── каждый модуль src/*.c
 | txn-basal.c | `coherency_fetch_head` (loop [#269](https://github.com/Mithril-mine/libmdbx/issues/269)), `dxb_*` | базовая транзакция |
 | env.c | `meta_tap/meta_ptr/meta_sync`, `dxb_*`, `lck_*`, `osal_*` | open/close/sync |
 | lck-futex.c | `osal_ipclock_lock/unlock/failed`, `lck_init_flavor`, `lck_ipclock_stubinit/destroy`, `lck_futex_afterfork` (из `rthc_afterfork`), `lck_futex_heal_leftovers` (file-local static: из `lck_init_flavor` и `lck_heal_raced_by_waiter`; проба живости — параметр), `lck_poke_wrt_owner/poke_rdt_owner/heal_raced_by_waiter` (из testing API; dist-cutoff) (только `MDBX_LOCKING_FUTEX`) | механика futex-мьютекса: слово = поколение держателя (штамп процесса + pid; ребёнок после fork минтует свой штамп), классификация при захвате, лечение остатков при открытии |
+| lck-posix.c | `lck_txn_lock/unlock`, `lck_rdt_lock/unlock`, `lck_init`, `lck_op`, `lck_seize/downgrade/upgrade`, `lck_sibling_restore`, `lck_destroy`, `lck_livepid_set/clear/check`, `lck_ipclock_stubinit/destroy`, `osal_ipclock_lock/unlock/failed`, `lck_init_flavor`, `lck_ftok`, `lck_classic_locks/classic_chosen`, `lck_tst_choice_delay/lck_tst_lck_op_hold_arm/lck_tst_lck_op_hold_hit/lck_tst_lck_op_hold_release/lck_tst_fcntl_ops_downgrade` (POSIX-ноги хуков testing API; в остальных flavor'ах — `MDBX_ENOSYS`-заглушки); `lck_poke_wrt_owner/poke_rdt_owner/heal_raced_by_waiter` — `MDBX_ENOSYS`-заглушки | классические file-замки (fcntl OFD/classic, ворот отказа `lck_op`), байт живости процесса (`lck_livepid_check`), ipclock-флейворы POSIX-1988/2001/2008/SystemV. Флейвор POSIX-2001 неработоспособен: process-shared мьютексы не-робастны, смерть владельца не восстанавливается — под PI разбуженные ожидатели гибнут внутри glibc (`FUTEX_OWNER_DIED`), без PI писатели зависают навсегда ([#982](https://github.com/Mithril-mine/libmdbx-devel/issues/982), инвентарь [#986](https://github.com/Mithril-mine/libmdbx-devel/issues/986)); smoke-fault исключён из клеток ([#1008](https://github.com/Mithril-mine/libmdbx-devel/pull/1008)) — при переработке флейвора включить обратно |
+| lck-windows.c | `lck_txn_lock/unlock`, `lck_rdt_lock/unlock`, `lck_seize/downgrade/upgrade`, `lck_init`, `lck_sibling_restore`, `lck_destroy`, `lck_livepid_set/clear/check`, `lck_classic_locks/classic_chosen`, плюс `MDBX_ENOSYS`-заглушки хуков testing API — все члены семейств `lck_poke_*`/`lck_heal_*`/`lck_tst_*` этого файла (`lck_poke_wrt_owner/poke_rdt_owner`, `lck_heal_raced_by_waiter`, `lck_tst_choice_delay`, `lck_tst_lck_op_hold_arm/hold_hit/hold_release`, `lck_tst_fcntl_ops_downgrade`), реальных тел нет ни у одного | WIN32FILES-флейвор: замки через файловые байты (без lock-региона); txn/rdt критические секции на файловых замках |
 | cursor.c | `page_get_*`, `node_*`, `tree_search`, `page_touch`, `txn_dpl_*`, `page_unspill` | навигация/мутации |
 | page-get.c | `gc_alloc_*`, `pnl_*`, `txn_dpl_*` | аллокация страниц |
 | gc-get.c | `rkl_*`, `pnl_*`, `mvcc_kick_laggards` (obstacle) | переработка free-страниц |
@@ -160,13 +162,13 @@ internals.h ◄── каждый модуль src/*.c
 
 ## 7. Известные пробелы (known gaps)
 
-По состоянию на 2026-12-06 карта не называет — ни именем файла без
+По состоянию на 2026-12-25 карта не называет — ни именем файла без
 расширения, ни именем функции, определённой в этом файле; шаблоны вроде
-`api-*.c` и `lck_*` не считаются — 15 модулей `src/`: двенадцать модулей
-публичного API (`api-cold.c`, `api-cursor.c`, `api-dbi.c`, `api-env.c`,
+`api-*.c` и `lck_*` не считаются — 12 модулей `src/`: одиннадцать модулей
+публичного API (`api-cold.c`, `api-cursor.c`, `api-dbi.c`,
 `api-extra.c`, `api-gc.c`, `api-get-cached.c`, `api-key-transform.c`,
 `api-misc.c`, `api-range-estimate.c`, `api-txn-data.c`, `api-txn.c`),
-платформенные бэкенды `lck-posix.c` и `lck-windows.c`, `chk-walk.c`. Вызывает
+`chk-walk.c`. Вызывает
 ли модуль без строки что-либо внутри ядра — показывает граф кода
 (codebase-memory); отсутствие строки — не свидетельство отсутствия
 зависимости. Очередной фоновый раунд

@@ -345,8 +345,10 @@ golden-section retry в `osal-mmap.c` мёртв):
   «работает в Windows» не imply друг друга ни в одну сторону.
 
 Библиотека сама это знает и встраивает обходные пути под `globals.running_under_Wine`
-(см. `src/osal.c`, `src/lck-windows.c`; сводка в [`techdebt.md`](techdebt.md),
-«workaround for Wine»):
+(детект — `mdbx_running_under_Wine()` в `src/essentials.h`, инициализация —
+`src/osal/windows/osal-init.c`; обходы — `src/osal/windows/`, `src/lck-windows.c`,
+`src/lck.h` (`env_exclusive_fastpath`), `src/txn-ro.c` (`remap_lock`),
+`src/dxb-resize.c`):
 
 - требуется `MDBX_EXCLUSIVE` — открытие без него отказывает;
 - view отображается размером `size` вместо `limit`;
