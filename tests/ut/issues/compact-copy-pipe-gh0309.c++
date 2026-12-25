@@ -43,17 +43,6 @@ const char *const kCopy = "issue309-copy.mdbx";
 const int kKeys = 3000;
 const char kValue[] = "valuevaluevaluevaluevaluevaluevaluevaluevaluevalue";
 
-void remove_db(const char *path) {
-  std::remove(path);
-  std::remove((std::string(path) + "-lck").c_str());
-}
-
-/* Deletes both databases before the test and on every exit path of it. */
-struct db_remover {
-  db_remover() { remove_db(kSource), remove_db(kCopy); }
-  ~db_remover() { remove_db(kSource), remove_db(kCopy); }
-};
-
 std::string key_of(int i) {
   char buf[16];
   snprintf(buf, sizeof(buf), "k%08d", i);
@@ -65,7 +54,6 @@ std::string key_of(int i) {
 TEST(compact_copy_pipe_gh0309, compacting_copy_to_pipe_keeps_all_records) {
   const env_files_guard guard({"issue309-src.mdbx", "issue309-copy.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
-  const db_remover cleanup;
 
   mdbx::env_managed env(kSource,
                         mdbx::env_managed::create_parameters()
