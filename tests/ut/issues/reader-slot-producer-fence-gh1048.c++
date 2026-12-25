@@ -631,7 +631,7 @@ void file_tap_loop(shared_state *st, slot_journal *jr) {
   if (rc == MDBX_SUCCESS)
     jr->tap_header(fd_ino);
   unsigned ino_ms_since = kTapInoCheckMs /* the first check lands on the first tick */;
-  for (unsigned tick = 0; !st->stop.load(std::memory_order_relaxed); ++tick) {
+  while (!st->stop.load(std::memory_order_relaxed)) {
     std::this_thread::sleep_for(std::chrono::milliseconds(kTapTickMs));
     if (st->stop.load(std::memory_order_relaxed))
       break;
@@ -683,7 +683,7 @@ void audit_loop(shared_state *st, slot_journal *jr) {
   bool have_prev[kAuditSlotsCap] = {};
   uint64_t prev_region = 0;
   bool have_region = false;
-  for (unsigned tick = 0; !st->stop.load(std::memory_order_relaxed); ++tick) {
+  while (!st->stop.load(std::memory_order_relaxed)) {
     std::this_thread::sleep_for(std::chrono::milliseconds(kAuditTickMs));
     if (st->stop.load(std::memory_order_relaxed))
       break;
