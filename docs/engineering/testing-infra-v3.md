@@ -117,8 +117,11 @@
   semantics (the `install` argv lists run in-process before the configure — any
   failure, including the executable not being found, fails the cell; build-only,
   emulator, NDK), the `nightly` input (the platform schedules
-  pass `CI_NIGHTLY=1` through it, enabling `GTEST_SHUFFLE` so a different subset of
-  the suite runs each night under the soft deadline), `cell-metrics-<cell>` metrics
+  pass `CI_NIGHTLY=1` through it: `GTEST_SHUFFLE` is enabled and no runtime-limit
+  budget is exported — the suite runs to completion each night instead of a random
+  truncated subset, and a residual runtime-limit skip fails the cell; the
+  SKIP-mechanics policy of issue
+  [#1160](https://github.com/Mithril-mine/libmdbx-devel/issues/1160)), `cell-metrics-<cell>` metrics
   artifact, coverage export and failure artifacts.
 - **Matrix resolution** — `tests/ci/resolve-cells.py`: registry ids → matrix rows
   `{cell, runs-on, scope, coverage, ndk}`, stably ordered slowest-first

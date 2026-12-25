@@ -25,11 +25,21 @@
 #   RUN_CELL_EXTRA_CMAKE  extra CMake args for the configure step (policy
 #                         flags like -DINTERPROCEDURAL_OPTIMIZATION=OFF)
 #   CI_CTEST_TIMEOUT      ctest per-test timeout override (default 600)
+#   CI_NIGHTLY            "1" on the nightly runs: no runtime-limit budget is
+#                         exported (the units run to completion - the
+#                         SKIP-mechanics policy of issue
+#                         https://github.com/Mithril-mine/libmdbx-devel/issues/1160),
+#                         MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1 is exported instead
+#                         (a residual runtime-limit skip fails) and the per-unit
+#                         budget exports are pinned off in the configure via
+#                         -DMDBX_TEST_GTEST_RUNTIME_LIMITS=OFF
 #   GTEST_RUNTIME_LIMIT   relative in-test soft deadline in seconds (default
-#                         CI_CTEST_TIMEOUT-60), see tests/ut/test-env.h++
+#                         CI_CTEST_TIMEOUT-60), see tests/ut/test-env.h++;
+#                         exported on the PR/push runs only
 #   GTEST_RUNTIME_DEADLINE absolute in-test deadline in UTC epoch seconds;
 #                         passed through when set, so a whole parallel run can
-#                         share one stop instant (the earliest of the two wins)
+#                         share one stop instant (the earliest of the two wins);
+#                         exported on the PR/push runs only
 
 import argparse
 import json
@@ -224,6 +234,11 @@ def main() -> int:
 
     cell = parse_registry(args.cell)
     started_ns = time_ns()
+    # The nightly marker travels the channel the plumbing already has: the
+    # platform schedules pass ci-run.yml's `nightly` input, and ci-run.yml maps
+    # it to CI_NIGHTLY for the runner (the same env the GTEST_SHUFFLE
+    # enablement reads below).
+    nightly = os.environ.get("CI_NIGHTLY", "") == "1"
 
     if args.build_dir:
         build_dir = Path(args.build_dir)
@@ -298,6 +313,15 @@ def main() -> int:
     if extra:
         cmake_args += extra
         print(f"==> extra cmake args: {' '.join(extra)}")
+
+    # The per-unit GTEST_RUNTIME_LIMIT exports (`mdbx_set_gtest_runtime_limit()`,
+    # `@anchor:gtest-runtime-limits-cmake-gate` in cmake/utils.cmake) are CMake
+    # test ENVIRONMENT properties: pinned at the configure, they ignore the
+    # runner's environment, so the nightly lever pins the CMake gate along with
+    # the env block below. Both legs pass the flag explicitly: a build dir
+    # shared between the legs must not keep the other leg's cached value, and
+    # the PR/push configuration stays the default (ON).
+    cmake_args.append("-DMDBX_TEST_GTEST_RUNTIME_LIMITS=%s" % ("OFF" if nightly else "ON"))
 
     # Deterministic generator selection (legacy ci.sh semantics): default to
     # Ninja only when the cell does not pin -G/-A/-T and the build dir is new.
@@ -387,24 +411,43 @@ def main() -> int:
     # hard ctest timeout. GTEST_RUNTIME_DEADLINE (an absolute UTC-epoch
     # deadline) is passed through when set by the caller, so a whole parallel
     # run can share one stop instant; the limiter picks the earliest of the two.
-    # GTEST_SHUFFLE=1 (random test order, so a different
-    # subset runs each night) is enabled for nightly runs only (CI_NIGHTLY=1).
-    env["GTEST_RUNTIME_LIMIT"] = os.environ.get(
-        "GTEST_RUNTIME_LIMIT",
-        str(max(int(os.environ.get("CI_CTEST_TIMEOUT", "600")) - 60, 60)),
-    )
-    # A cell may pin its own test-execution budget via `ctest.runtime` (seconds).
-    # Translate it into an absolute UTC-epoch deadline measured from the moment
-    # the tests actually start, so a whole parallel run shares one stop instant;
-    # an externally-set GTEST_RUNTIME_DEADLINE always wins (PR gate overrides).
-    cell_runtime = ((cell.get("ctest") or {}) or {}).get("runtime")
-    if os.environ.get("GTEST_RUNTIME_DEADLINE"):
-        env["GTEST_RUNTIME_DEADLINE"] = os.environ["GTEST_RUNTIME_DEADLINE"]
-    elif isinstance(cell_runtime, int) and cell_runtime > 0:
-        env["GTEST_RUNTIME_DEADLINE"] = str(int(time.time()) + cell_runtime)
-        print(f"==> runtime deadline set from cell.ctest.runtime={cell_runtime}s"
-              f" (deadline={env['GTEST_RUNTIME_DEADLINE']})")
-    if os.environ.get("CI_NIGHTLY", "") == "1":
+    #
+    # The SKIP-mechanics policy (issue
+    # https://github.com/Mithril-mine/libmdbx-devel/issues/1160): a nightly run
+    # never skips. On CI_NIGHTLY=1 the runner exports neither budget - the
+    # externally-set ones included - so every runtime-limit guard is inert and
+    # the units run to completion, the scaled hard ctest TIMEOUTs staying the
+    # runaway cap; MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1 rides along instead, and
+    # a residual firing limiter fails the TEST rather than passing it with a
+    # silent green skip (`@anchor:runtime-limiter-no-skip-enforcement` in
+    # tests/ut/test-env.h++). GTEST_SHUFFLE=1 (random test order) stays
+    # nightly-only.
+    # @anchor: run-cell-nightly-no-runtime-limits
+    if nightly:
+        env.pop("GTEST_RUNTIME_LIMIT", None)
+        env.pop("GTEST_RUNTIME_DEADLINE", None)
+        env["MDBX_TEST_EXPECT_NO_RUNTIME_SKIP"] = "1"
+        print("==> nightly: no runtime limits are exported, the tests run to "
+              "completion; MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1 fails a residual "
+              "runtime-limit skip")
+    else:
+        env["GTEST_RUNTIME_LIMIT"] = os.environ.get(
+            "GTEST_RUNTIME_LIMIT",
+            str(max(int(os.environ.get("CI_CTEST_TIMEOUT", "600")) - 60, 60)),
+        )
+        # A cell may pin its own test-execution budget via `ctest.runtime`
+        # (seconds). Translate it into an absolute UTC-epoch deadline measured
+        # from the moment the tests actually start, so a whole parallel run
+        # shares one stop instant; an externally-set GTEST_RUNTIME_DEADLINE
+        # always wins (PR gate overrides).
+        cell_runtime = ((cell.get("ctest") or {}) or {}).get("runtime")
+        if os.environ.get("GTEST_RUNTIME_DEADLINE"):
+            env["GTEST_RUNTIME_DEADLINE"] = os.environ["GTEST_RUNTIME_DEADLINE"]
+        elif isinstance(cell_runtime, int) and cell_runtime > 0:
+            env["GTEST_RUNTIME_DEADLINE"] = str(int(time.time()) + cell_runtime)
+            print(f"==> runtime deadline set from cell.ctest.runtime={cell_runtime}s"
+                  f" (deadline={env['GTEST_RUNTIME_DEADLINE']})")
+    if nightly:
         env.setdefault("GTEST_SHUFFLE", "1")
 
     # Run the tests in parallel on one more worker than the physical cores,

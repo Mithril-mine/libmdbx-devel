@@ -24,8 +24,13 @@
 ///    wins. The clock is std::chrono::steady_clock, so changing the system
 ///    time does not affect the limiter. When the deadline is exceeded the
 ///    test reports "[  SKIPPED ] RUNTIME_LIMIT was reached" once and the
-///    caller is expected to GTEST_SKIP() itself. It is intended to be used
-///    together with GTEST_SHUFFLE=1 so that a part of the tests runs in
+///    caller is expected to GTEST_SKIP() itself. On a run that must not skip
+///    (the nightly marker MDBX_TEST_EXPECT_NO_RUNTIME_SKIP, exported by
+///    tests/ci/run-cell.py instead of the budgets - the SKIP-mechanics policy
+///    of issue https://github.com/Mithril-mine/libmdbx-devel/issues/1160) a
+///    firing limiter fails the TEST instead, once per binary
+///    (`@anchor:runtime-limiter-no-skip-enforcement`). It is intended to be
+///    used together with GTEST_SHUFFLE=1 so that a part of the tests runs in
 ///    random order until the limit is hit, instead of the whole run being
 ///    killed by the CI timeout.
 ///
@@ -207,6 +212,30 @@ public:
 
   bool is_timeout() {
     if (edge != std::chrono::steady_clock::time_point() && std::chrono::steady_clock::now() > edge) {
+      /* The SKIP-mechanics policy enforcement (issue
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/1160): on a run
+       * that must not skip (the nightly marker MDBX_TEST_EXPECT_NO_RUNTIME_SKIP,
+       * exported by tests/ci/run-cell.py instead of the runtime-limit
+       * environment) a firing limiter means the budgets leaked into this
+       * process - the guard's GTEST_SKIP() would end the TEST green-skipped
+       * while its tail coverage silently never runs. In the
+       * MDBX_TEST_EXPECT_LOCKING manner the TEST fails instead, once per
+       * binary, and the guard's skip branch still ends it. The failure is the
+       * nonfatal ADD_FAILURE: is_timeout() is bool-returning, so the fatal
+       * FAIL() (a bare `return` in gtest) neither compiles here nor could it
+       * fall through to the timeout report. The correct nightly state - no
+       * budget exported, the limiter disabled - never reaches this branch
+       * (see ut/api/test-env-selftest.c++ for the pins). */
+      /* @anchor: runtime-limiter-no-skip-enforcement */
+      if (mdbx_tst_getenv("MDBX_TEST_EXPECT_NO_RUNTIME_SKIP")) {
+        static bool no_skip_failure_reported;
+        if (!no_skip_failure_reported) {
+          no_skip_failure_reported = true;
+          ADD_FAILURE() << "RUNTIME_LIMIT was reached on a run that must not skip (MDBX_TEST_EXPECT_NO_RUNTIME_SKIP): "
+                           "the runtime limits must not be exported there, a guard would skip its coverage silently";
+        }
+        return true;
+      }
       const auto current = ::testing::UnitTest::GetInstance();
       static const void *last_reported;
       if (last_reported != current) {
