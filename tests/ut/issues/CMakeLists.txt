@@ -230,6 +230,20 @@ add_gtest_merged(t_issues-fork SOURCES
 add_gtest_unit(t_issues-fork api-contract-gh0319 SUITE api_contract_gh0319 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree dupsort-seek-value-gh0378 SUITE dupsort_seek_value_gh0378 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-env-io ro-txn-corrupted-under-commit-gh0380 SUITE ro_txn_corrupted_under_commit_gh0380 LABELS "ut;ut.issues")
+# The in-test soft budget (tests/AGENTS.md, "Runtime budget and timeouts"):
+# the unit's body opens with MDBX_TST_TIMEOUT_SKIP(), and a guard without a
+# configured limit is a dead letter - ci_runtime_limiter.is_timeout() stays
+# false forever. 945 = 3/4 of the scaled TIMEOUT (30x42 = 1260 under the
+# detector; the wall it bounds is 251.5s memcheck / ~20s native, so the skip
+# fires on a runaway only). Subdir registrations cannot go through the
+# shared mdbx_set_gtest_runtime_limit() helper - it runs in the parent scope
+# after the scaling and does not see them - so the budget is exported here,
+# at the registration site, as AGENTS.md prescribes, under the same nightly
+# gate the helper obeys (no export, an inert guard on CI_NIGHTLY runs).
+if(MDBX_TEST_GTEST_RUNTIME_LIMITS)
+  set_property(TEST ro-txn-corrupted-under-commit-gh0380 APPEND PROPERTY
+    ENVIRONMENT "GTEST_RUNTIME_LIMIT=945")
+endif()
 add_gtest_unit(t_issues-cursor-tree next-multiple-fresh-gh0687 SUITE next_multiple_fresh_gh0687 LABELS "ut;ut.issues")
 if(NOT WIN32 AND NOT APPLE)
   # the pwrite-family wrapping requires the GNU ld --wrap feature
