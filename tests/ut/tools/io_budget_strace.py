@@ -14,7 +14,9 @@ below are their process-wide sum). Exact equality on the sync-class totals
 are deterministic by construction"); a range only for the write-call class,
 which the doc itself budgets as "1..dirty_pages per commit" - the batch
 splitting of the engine's io-ring (src/page-iov.c) makes the exact number a
-page-contiguity property, not a mode property.
+page-contiguity property, not a mode property. A second, full trace of the
+same legs checks the growth offsets: each growth step allocates only the
+added space, never again from offset 0 (check_growth_offsets()).
 
 Usage:
   io_budget_strace.py <gtest-binary>
@@ -114,6 +116,9 @@ EXACT_TOTALS = {
 # workload's dirty-page worst case plus meta writes, plus the growing
 # transaction's batch, with slack for the io-ring's iovec splitting.
 WRITE_CALL_RANGE = (424, 2500)
+# The growth steps of the growth-offset tier: the one growing commit per
+# workload run, 8 scenarios x 2 repeats.
+GROWTH_STEPS = 16
 
 # The per-architecture syscall names differ (x86-64/aarch64 carry pwrite64,
 # the 32-bit legs pwrite/pwritev2 and ftruncate64): strace rejects a name it
@@ -136,9 +141,9 @@ def leg_exclusions():
     return LEG_EXCLUSIONS if sys.platform == "linux" else ()
 
 
-def probe_trace_set():
+def probe_trace_set(candidates=TRACE_CANDIDATES):
     known = []
-    for name in TRACE_CANDIDATES:
+    for name in candidates:
         probe = subprocess.run(["strace", "-c", "-f", "-e", "trace=%s" % name, "/bin/true"],
                                capture_output=True, text=True)
         if "invalid system call" not in probe.stderr and probe.returncode == 0:
@@ -247,6 +252,86 @@ SELF_TEST_EXPECTED = {"msync": 326, "ftruncate": 6, "fdatasync": 4,
                       "sync_file_range": 2}
 
 
+# The growth-offset tier: a growth step of osal_fsetsize() allocates only the
+# added space, so a fallocate() on a file this trace has already sized starts
+# at that size; going back to offset 0 makes tmpfs walk every page of the file
+# at each step. The full trace (not -c) names each call's arguments.
+OFFSET_TRACE_CANDIDATES = ("open", "openat", "close", "fallocate", "ftruncate", "ftruncate64")
+CALL_LINE = re.compile(r"^(\w+)\((.*)\)\s+= (-?\d+)")
+UNFINISHED_LINE = re.compile(r"^(\w+)\((.*) <unfinished \.\.\.>$")
+RESUMED_LINE = re.compile(r"^<\.\.\. (\w+) resumed>(.*)\)\s+= (-?\d+)")
+QUOTED_PATH = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def check_growth_offsets(text):
+    """Parses a `strace -f -o` trace into (checked, violations): a fallocate
+    on a path whose size the trace knows from an earlier ftruncate on the
+    same open must start at that size. The size is forgotten at every open
+    of the path, so a re-created file starts unknown. Calls split by -f
+    into <unfinished ...>/<... resumed> halves are joined per pid."""
+    fd_path = {}
+    path_size = {}
+    pending = {}
+    checked = 0
+    violations = []
+    for line in text.splitlines():
+        head, _, rest = line.partition(" ")
+        pid = head if head.isdigit() else ""
+        if not pid:
+            rest = line
+        rest = rest.strip()
+        match = UNFINISHED_LINE.match(rest)
+        if match:
+            pending[pid] = (match.group(1), match.group(2))
+            continue
+        match = RESUMED_LINE.match(rest)
+        if match:
+            name, args = pending.pop(pid, (match.group(1), ""))
+            args, rc = args + match.group(2), int(match.group(3))
+        else:
+            match = CALL_LINE.match(rest)
+            if not match:
+                continue
+            name, args, rc = match.group(1), match.group(2), int(match.group(3))
+        if rc < 0:
+            continue
+        if name in ("open", "openat"):
+            path = QUOTED_PATH.search(args)
+            if path:
+                fd_path[rc] = path.group(1)
+                path_size.pop(path.group(1), None)
+            continue
+        fields = [field.strip() for field in args.split(",")]
+        if not fields[0].isdigit():
+            continue
+        path = fd_path.get(int(fields[0]))
+        if name == "close":
+            fd_path.pop(int(fields[0]), None)
+        elif path is None:
+            continue
+        elif name.startswith("ftruncate"):
+            path_size[path] = int(fields[1])
+        elif name == "fallocate" and len(fields) == 4:
+            known = path_size.get(path)
+            if known:
+                checked += 1
+                if int(fields[2]) != known:
+                    violations.append(line)
+    return checked, violations
+
+
+SELF_TEST_GROWTH_TRACE = """101 openat(AT_FDCWD, "db/mdbx.dat", O_RDWR|O_CREAT, 0644) = 5
+101 fallocate(5, 1, 0, 1048576) = 0
+101 ftruncate(5, 1048576) = 0
+102 fallocate(5, 1, 1048576, 1048576 <unfinished ...>
+101 fallocate(5, 1, 0, 3145728) = 0
+102 <... fallocate resumed>) = 0
+101 close(5) = 0
+101 openat(AT_FDCWD, "db/mdbx.dat", O_RDWR|O_CREAT, 0644) = 6
+101 fallocate(6, 1, 0, 1048576) = 0
+"""
+
+
 def self_test(loud=True):
     # the caller passes only real syscall names, so the total row is
     # skipped by the name check itself (the parser's known-names contract)
@@ -260,12 +345,18 @@ def self_test(loud=True):
     if "total" in parsed:
         print("FAIL: the total row leaked into the per-call counts")
         ok = False
+    checked, violations = check_growth_offsets(SELF_TEST_GROWTH_TRACE)
+    if checked != 2 or violations != ["101 fallocate(5, 1, 0, 3145728) = 0"]:
+        print("FAIL: the growth trace parsed as checked=%d, violations=%r" % (checked, violations))
+        ok = False
     if not ok:
         sys.exit(1)
     if loud:
         print("self-test: the parser answers the crafted summaries correctly "
               "(the no-errors shape, the errors-column shape, the EINTR'd "
-              "fdatasync row, the total row skipped)")
+              "fdatasync row, the total row skipped) and the crafted growth "
+              "trace (a resumed tail-only step, a step back at zero, a "
+              "re-opened file)")
     return True
 
 
@@ -469,6 +560,34 @@ def main():
              "compare the unit's record file (io-budget*.log) against the "
              "derivation comments of this driver")
     print("OK: the strace process totals match the reconciled io-budget table")
+
+    trace_output = "%s.strace-growth" % binary
+    command = ["strace", "-f",
+               "-e", "trace=%s" % ",".join(probe_trace_set(OFFSET_TRACE_CANDIDATES)),
+               "-o", trace_output,
+               binary, "--gtest_filter=%s" % gtest_filter]
+    try:
+        run = subprocess.run(command, env=child_env, capture_output=True, text=True)
+        if run.returncode != 0:
+            sys.stdout.write(run.stdout[-4000:])
+            sys.stderr.write(run.stderr[-4000:])
+            fail("the traced unit failed (rc=%d): %s" % (run.returncode, command))
+        with open(trace_output, "r") as handle:
+            checked, violations = check_growth_offsets(handle.read())
+    finally:
+        try:
+            os.unlink(trace_output)
+        except OSError:
+            pass
+    # one growth step per workload run of every scenario (the growing commit
+    # above): 8 scenarios x 2 repeats
+    if checked != GROWTH_STEPS:
+        fail("the trace shows %d growth fallocate() calls on sized files, "
+             "expected %d" % (checked, GROWTH_STEPS))
+    if violations:
+        fail("a growth step allocated from below the current size:\n  %s" %
+             "\n  ".join(violations[:8]))
+    print("OK: every growth step allocates only the added space (%d steps)" % checked)
     return 0
 
 
