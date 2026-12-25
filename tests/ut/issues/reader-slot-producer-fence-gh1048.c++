@@ -33,6 +33,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 // Regression test for https://github.com/Mithril-mine/libmdbx-devel/issues/1048,
 // https://github.com/Mithril-mine/libmdbx-devel/issues/1063 and
@@ -107,7 +108,11 @@
 // raw reader table and the wipe-guard pair every 5 ms through the guardless
 // instruments (mdbx_tst_reader_slots()/mdbx_tst_lck_wipe_guards()) - the per-slot
 // delta rows join slot<->txnid, a wipe-guard change marks the second initialization
-// itself, and the hunted shape is journalled the tick it appears.
+// itself, and the hunted shape is journalled the tick it appears. The fire hunt's
+// file-vs-map leg rides the same journal: every row names its producing thread, the
+// first hunted-form catch runs the one-shot discriminator (a fresh read of the lck
+// file answers what the file holds against the mapping), and a background file-tap
+// journals the lck file's words' changes beside the name-identity swap check.
 //
 // The file (see slot_journal below): each process journals into its own
 // ".slot-journal.<pid>.<body>.log", created exclusively (never an existing file's
@@ -197,6 +202,12 @@ struct first_note_t {
 struct shared_state {
   MDBX_env *env = nullptr;
   MDBX_dbi dbi = 0;
+  /* The lock file's path (the instance's "-lck" companion): the file-vs-map
+   * discriminator and the file-tap open it fresh, never the engine's descriptors */
+  std::string lck_path;
+  /* The one-shot guard of the file-vs-map discriminator: the first catcher of the
+   * hunted shape runs it, the later catches only journal the form itself */
+  std::atomic<bool> form_hunted{false};
   ledger_t ledger;
   first_note_t note;
   std::atomic<bool> stop{false};
@@ -243,6 +254,25 @@ struct shared_state {
  * per-slot delta rows join slot<->txnid, a wipe-guard change marks the second
  * initialization itself, and the hunted shape (a published pid with a raw zero
  * txnid) is journalled the tick it appears.
+ *
+ * The file-vs-map discriminator and the lck file-tap (the fire hunt's next step:
+ * the engine can write only the marker's family or a real head txnid into the
+ * slot's word - a raw zero with a published pid must come from outside the
+ * engine, through the file, or the anomaly is memory-only): every row carries
+ * its producing thread's OS identity (mdbx_tst_thread_self(), the same value the
+ * engine stores in the slots' tid field - the join key for "which thread did
+ * this"); the discriminator is the audit's one-shot companion of the first
+ * hunted-form catch (a fresh read-only descriptor on the lck file re-resolves
+ * the name, and one pread of the slot's txnid word answers what the file holds
+ * against what the mapping shows - the lck mapping covers the file from offset
+ * 0, so the file offset is the in-mapping offset the layout accessors give);
+ * the tap is a background thread of its own role (t), holding a once-opened
+ * read-only descriptor of the lck file (the fd pins the original inode even if
+ * the name is re-pointed) and journalling every change of the slots' file words
+ * beside the ~500 ms identity check of the name against the pinned inode - the
+ * parallel-copies swap detector. The tap's markers (slot 65535) carry the
+ * payload in the txnid column and the site string; a pread error journals its
+ * errno and keeps the tick, the fd is never re-opened.
  *
  * The file: append-only, never rewritten. The process opens its own
  * ".slot-journal.<pid>.<body>.log" exclusively (fopen "wbx"); a name that already
@@ -297,26 +327,43 @@ enum journal_event : uint8_t {
   je_engine,     /* the engine's own slot lifecycle, via the installed hook */
   je_summary,    /* the teardown's run counters; txnid commits, tid publications,
                     pid clones, used observations */
+  je_tap,        /* the lck file-tap: a slot's file txnid word changed (role t,
+                    the word in the txnid column), or a marker row (slot 65535) */
 };
 
-enum journal_role : uint8_t { jr_writer, jr_publisher, jr_cloner, jr_observer, jr_ledger, jr_audit, jr_engine };
+enum journal_role : uint8_t {
+  jr_writer,
+  jr_publisher,
+  jr_cloner,
+  jr_observer,
+  jr_ledger,
+  jr_audit,
+  jr_engine,
+  jr_tap /* the lck file-tap thread */
+};
 
 /* The single letters of the rows, in the events' and roles' enum order:
  * B begin, W begin-rw, C clone, I info, L list-enter, E list-exit, A abort, M commit,
- * X fail, D slot-audit, G wipe-guard, F form, N engine hook, S summary;
- * w writer, p publisher, c cloner, o observer, l ledger, a audit, e engine. */
+ * X fail, D slot-audit, G wipe-guard, F form (role a) and the lck file-tap (role t),
+ * N engine hook, S summary;
+ * w writer, p publisher, c cloner, o observer, l ledger, a audit, e engine, t file-tap. */
 static inline char journal_event_letter(journal_event e) {
-  static const char letters[] = "BWCILEAMXDGFNS";
+  static const char letters[] = "BWCILEAMXDGFNSF";
   return letters[e];
 }
 static inline char journal_role_letter(journal_role r) {
-  static const char letters[] = "wpcolae";
+  static const char letters[] = "wpcolaet";
   return letters[r];
 }
 
 constexpr uint16_t kSlotUnknown = 0xFFFF; /* the role events' slot: no slot number in the API */
 constexpr unsigned kAuditSlotsCap = 64;   /* >= the unit's kMaxReaders, the raw snapshot's rows */
 constexpr unsigned kAuditTickMs = 5;      /* the audit's cadence */
+/* The lck file-tap (the file-vs-map discriminator's continuous leg): the covered
+ * slots' count, the tick's cadence and the name-identity check's cadence */
+constexpr unsigned kTapSlots = 8;        /* min(kMaxReaders, 8) */
+constexpr unsigned kTapTickMs = 2;       /* the tap's pread cadence */
+constexpr unsigned kTapInoCheckMs = 500; /* the tap's name-vs-fd inode check cadence */
 
 /* The journal's own file name: derived from the registration's unit name (the
  * record-path derivation of tests/support/log-file.h++), with the pid and a
@@ -334,7 +381,8 @@ static std::string slot_journal_path(const unsigned body) {
 }
 
 class slot_journal {
-  static constexpr unsigned kLineCap = 256;
+  static constexpr unsigned kLineCap = 384; /* the extended rows (the discriminator's four
+                                             * extra columns) must fit whole */
   std::atomic<uint64_t> seq{0};
   const mdbx_pid_t self_pid;
   FILE *file = nullptr;
@@ -374,12 +422,17 @@ class slot_journal {
                    const uint32_t used, const uint64_t retired, const char *site) noexcept {
     if (!file || failed)
       return;
+    /* the producing thread's OS identity (osal_thread_self()), taken on the append:
+     * the caller thread performed the operation, the engine hook's receiver included
+     * (it runs synchronously in the engine's own thread) */
+    const uint64_t thread_id = mdbx_tst_thread_self();
     char line[kLineCap];
-    const int length = snprintf(
-        line, sizeof(line),
-        "%" PRIu64 " %" PRIu64 " %" PRIu64 " %c%c %u 0x%016" PRIx64 " 0x%016" PRIx64 " %u %u 0x%016" PRIx64 " %s\n",
-        seq.fetch_add(1, std::memory_order_relaxed) + 1, t0, t1, journal_event_letter(event), journal_role_letter(who),
-        unsigned(slot), txnid, tid, unsigned(pid), used, retired, site);
+    const int length =
+        snprintf(line, sizeof(line),
+                 "%" PRIu64 " %" PRIu64 " %" PRIu64 " %c%c %u 0x%016" PRIx64 " 0x%016" PRIx64 " %u %u 0x%016" PRIx64
+                 " 0x%016" PRIx64 " %s\n",
+                 seq.fetch_add(1, std::memory_order_relaxed) + 1, t0, t1, journal_event_letter(event),
+                 journal_role_letter(who), unsigned(slot), txnid, tid, unsigned(pid), used, retired, thread_id, site);
     if (length <= 0 || unsigned(length) >= sizeof(line)) {
       latch("format error on");
       return;
@@ -412,14 +465,16 @@ public:
     const uint64_t cycles_b = mdbx_tst_cpu_cycles();
     const uint64_t mono_b = mono_ns();
     fprintf(file,
-            "# gh1048 slot journal v2: append-only, never rewritten; pid %d, audit tick %u ms\n"
+            "# gh1048 slot journal v3: append-only, never rewritten; pid %d, audit tick %u ms, tap tick %u ms\n"
             "# clock: osal_cpu_cycles (the CPU's own counter, never the OS timer ticks; a zero stream = no counter)\n"
             "# anchor: cycles %" PRIu64 " = mono-ns %" PRIu64 "; cycles %" PRIu64 " = mono-ns %" PRIu64
             " (~%.3f cycles/ns)\n"
-            "# columns: seq t0 t1 ev role slot txnid tid pid used retired site\n"
-            "# rows: B/W/C/I/L/E/A/M/X the roles' calls, D audit delta, G wipe-guard, F the hunted shape, "
-            "N engine hook, S summary\n",
-            int(self_pid), kAuditTickMs, cycles_a, mono_a, cycles_b, mono_b,
+            "# columns: seq t0 t1 ev role slot txnid tid pid used retired tid_thread site\n"
+            "# rows: B/W/C/I/L/E/A/M/X the roles' calls, D audit delta, G wipe-guard, F the hunted shape (role a) "
+            "and the lck file-tap (role t), N engine hook, S summary\n"
+            "# the discriminator's one-shot F/a row (site audit:hunted-form-vs-file) appends four columns before "
+            "site: file-txnid pread-errno ino-fd ino-name; the tap's marker rows carry slot 65535\n",
+            int(self_pid), kAuditTickMs, kTapTickMs, cycles_a, mono_a, cycles_b, mono_b,
             (mono_b > mono_a && cycles_b > cycles_a) ? double(cycles_b - cycles_a) / double(mono_b - mono_a) : 0.0);
   }
   slot_journal(const slot_journal &) = delete;
@@ -465,6 +520,44 @@ public:
     append_line(now, now, je_summary, jr_writer, kSlotUnknown, commits, publications, uint32_t(self_pid),
                 unsigned(clones), observations, "summary");
   }
+  /* The file-tap's header line: the identity of the descriptor it pinned (st_ino of
+   * the fd, on POSIX) - the base every later name-identity check compares against */
+  void tap_header(const uint64_t ino_fd) noexcept { fprintf(file, "# tap: lck-fd st_ino %" PRIu64 "\n", ino_fd); }
+  /* The file-tap's row of a changed file word: the word in the txnid column, the
+   * tapping process in the pid column (the merged multi-copy analysis reads the
+   * rows by role), zeros for the fields the file word alone does not carry */
+  void tap_row(const uint16_t slot, const uint64_t file_txnid, const char *site, const uint64_t t0) noexcept {
+    push(je_tap, jr_tap, slot, file_txnid, 0, uint32_t(self_pid), 0, 0, site, t0);
+  }
+  /* The file-tap's marker row (slot 65535): the payload (the errno, the swapped
+   * name's ino) rides in the txnid column and the site string */
+  void tap_marker(const uint64_t payload, const char *site, const uint64_t t0) noexcept {
+    push(je_tap, jr_tap, kSlotUnknown, payload, 0, uint32_t(self_pid), 0, 0, site, t0);
+  }
+  /* The discriminator's one-shot row of the hunted shape (the extended set: the
+   * four extra columns ride before the site, the site stays last). The base
+   * columns carry the map's word (txnid), the catcher's process (pid) and thread
+   * (tid_thread); the extra columns the file's word, the pread's errno and the
+   * two identities of the lck file (the fd's and the by-name, st_ino on POSIX). */
+  void form_vs_file(const uint16_t slot, const uint64_t map_txnid, const uint64_t file_txnid, const int pread_errno,
+                    const uint64_t ino_fd, const uint64_t ino_name, const char *site, const uint64_t t0) noexcept {
+    if (!file || failed)
+      return;
+    const uint64_t thread_id = mdbx_tst_thread_self();
+    char line[kLineCap];
+    const int length = snprintf(line, sizeof(line),
+                                "%" PRIu64 " %" PRIu64 " %" PRIu64 " %c%c %u 0x%016" PRIx64 " 0 %u 0 0 0x%016" PRIx64
+                                " 0x%016" PRIx64 " %d %" PRIu64 " %" PRIu64 " %s\n",
+                                seq.fetch_add(1, std::memory_order_relaxed) + 1, t0, mdbx_tst_cpu_cycles(),
+                                journal_event_letter(je_form), journal_role_letter(jr_audit), unsigned(slot), map_txnid,
+                                uint32_t(self_pid), thread_id, file_txnid, pread_errno, ino_fd, ino_name, site);
+    if (length <= 0 || unsigned(length) >= sizeof(line)) {
+      latch("format error on");
+      return;
+    }
+    if (fwrite(line, 1, unsigned(length), file) != unsigned(length))
+      latch("write error on");
+  }
 };
 
 /* the engine hook's receiver: installed before the threads
@@ -472,6 +565,111 @@ public:
  * teardown, so no engine event outlives the journal */
 void engine_slot_event(void *ctx, const char *site, unsigned slot, uint64_t txnid, uint64_t t0, uint64_t t1) noexcept {
   static_cast<slot_journal *>(ctx)->push_engine(uint16_t(slot), txnid, site, t0, t1);
+}
+
+/* The file-vs-map discriminator of the hunted shape: the first catcher (the one-shot
+ * guard of shared_state) opens the lck file fresh and preads the slot's txnid word,
+ * journalling the extended form_vs_file row whatever the outcome - the errno and the
+ * two identities tell what failed, the fields stay zeroed where nothing was read
+ * (the evidence is never silently missing). The file offset is the in-mapping offset
+ * (the lck mapping covers the file from offset 0, the osal_mmap() call of lck_setup()):
+ * the rdt base (mdbx_tst_lck_offset_rdt()) plus the slot's stride
+ * (mdbx_tst_reader_slot_stride()) and the txnid word's offset
+ * (mdbx_tst_reader_slot_txnid_offset()). The fresh descriptor is closed before return. */
+void form_vs_file_hunt(shared_state *st, slot_journal *jr, const unsigned slot, const uint64_t map_txnid,
+                       const uint64_t t0) noexcept {
+  bool expect_false = false;
+  if (!st->form_hunted.compare_exchange_strong(expect_false, true, std::memory_order_relaxed))
+    return /* the first catcher does the work, the later catches only journal the form */;
+  const size_t word_offset =
+      mdbx_tst_lck_offset_rdt() + size_t(slot) * mdbx_tst_reader_slot_stride() + mdbx_tst_reader_slot_txnid_offset();
+  int err = 0;
+  uint64_t file_txnid = 0, ino_fd = 0, ino_name = 0;
+  mdbx_filehandle_t fd;
+  int rc = mdbx_tst_file_open_readonly(st->env, st->lck_path.c_str(), &fd);
+  if (rc == MDBX_SUCCESS) {
+    rc = mdbx_tst_file_pread(fd, word_offset, &file_txnid, sizeof(file_txnid));
+    if (rc == MDBX_SUCCESS) {
+      uint64_t dev_fd = 0, dev_name = 0;
+      rc = mdbx_tst_file_id_by_fd(fd, &dev_fd, &ino_fd);
+      if (rc == MDBX_SUCCESS)
+        rc = mdbx_tst_file_id_by_path(st->lck_path.c_str(), &dev_name, &ino_name);
+    }
+    mdbx_tst_file_close(fd);
+  }
+  if (rc != MDBX_SUCCESS)
+    err = rc;
+  jr->form_vs_file(uint16_t(slot), map_txnid, file_txnid, err, ino_fd, ino_name, "audit:hunted-form-vs-file", t0);
+}
+
+/* The lck file-tap thread: the one-shot open of the lock file by name (the fd pins
+ * the original inode even if the name is re-pointed - no reopen ever), then a ~2 ms
+ * tick of one pread of the block covering the txnid words of the slots 0..kTapSlots-1,
+ * a row (je_tap, role t) per slot whose file word changed from the previous tick, and
+ * the ~500 ms identity check of the name against the pinned inode - the parallel
+ * copies' swap detector. A pread error journals its errno and keeps the tick; the
+ * name-identity failure journals its errno the same way. The thread must be joined
+ * before the environment closes (the thread_releaser covers it). */
+void file_tap_loop(shared_state *st, slot_journal *jr) {
+  const size_t word_offset = mdbx_tst_lck_offset_rdt() + mdbx_tst_reader_slot_txnid_offset();
+  const size_t stride = mdbx_tst_reader_slot_stride();
+  /* the block's byte span: the txnid words sit stride bytes apart, one pread covers
+   * the whole span and the words are extracted at their offsets (memcpy - the span
+   * is not a word array, the slot stride is the runtime layout fact) */
+  const size_t block_bytes = (kTapSlots - 1) * stride + sizeof(uint64_t);
+  std::vector<uint8_t> block(block_bytes);
+  uint64_t prev[kTapSlots] = {};
+  bool have_prev[kTapSlots] = {};
+  mdbx_filehandle_t fd;
+  int rc = mdbx_tst_file_open_readonly(st->env, st->lck_path.c_str(), &fd);
+  if (rc != MDBX_SUCCESS) {
+    jr->tap_marker((uint64_t)rc, "tap:open-failed", mdbx_tst_cpu_cycles());
+    return /* the tap is diagnostics: its absence is journalled, the run carries on */;
+  }
+  uint64_t fd_dev = 0, fd_ino = 0;
+  rc = mdbx_tst_file_id_by_fd(fd, &fd_dev, &fd_ino);
+  if (rc == MDBX_SUCCESS)
+    jr->tap_header(fd_ino);
+  unsigned ino_ms_since = kTapInoCheckMs /* the first check lands on the first tick */;
+  for (unsigned tick = 0; !st->stop.load(std::memory_order_relaxed); ++tick) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(kTapTickMs));
+    if (st->stop.load(std::memory_order_relaxed))
+      break;
+    const uint64_t t0 = mdbx_tst_cpu_cycles();
+    rc = mdbx_tst_file_pread(fd, word_offset, block.data(), block_bytes);
+    if (rc != MDBX_SUCCESS) {
+      /* the anomaly's own shape is the evidence: journal the errno, keep the tick,
+       * never re-open the descriptor */
+      char site[32];
+      snprintf(site, sizeof(site), "tap:pread-error:%d", rc);
+      jr->tap_marker(0, site, t0);
+    } else {
+      for (unsigned s = 0; s < kTapSlots; ++s) {
+        uint64_t word;
+        memcpy(&word, block.data() + s * stride, sizeof(word));
+        if (have_prev[s] && word != prev[s])
+          jr->tap_row(uint16_t(s), word, "tap:file-word", t0);
+        prev[s] = word;
+        have_prev[s] = true;
+      }
+      ino_ms_since += kTapTickMs;
+      if (ino_ms_since >= kTapInoCheckMs) {
+        ino_ms_since = 0;
+        uint64_t name_dev = 0, name_ino = 0;
+        const int id_rc = mdbx_tst_file_id_by_path(st->lck_path.c_str(), &name_dev, &name_ino);
+        if (id_rc != MDBX_SUCCESS) {
+          char site[32];
+          snprintf(site, sizeof(site), "tap:name-id-failed:%d", id_rc);
+          jr->tap_marker(0, site, t0);
+        } else if (name_dev != fd_dev || name_ino != fd_ino) {
+          char site[64];
+          snprintf(site, sizeof(site), "lck-name-swapped:%" PRIu64, name_ino);
+          jr->tap_marker(0, site, t0);
+        }
+      }
+    }
+  }
+  mdbx_tst_file_close(fd);
 }
 
 /* The audit thread: the guardless raw snapshots of the reader table and of the wipe-guard
@@ -517,8 +715,10 @@ void audit_loop(shared_state *st, slot_journal *jr) {
                            prev[row.slot].pages_retired != row.pages_retired;
       if (row.pid != 0 && row.txnid_raw == 0) {
         /* the hunted shape, journalled every tick it persists (the resample evidence:
-         * a raw zero with a published pid is not a transient) */
+         * a raw zero with a published pid is not a transient); the one-shot
+         * discriminator runs beside the first catch (the file-vs-map verdict) */
         jr->slot_row(je_form, row, "audit:hunted-form", t0);
+        form_vs_file_hunt(st, jr, row.slot, row.txnid_raw, t0);
       } else if (changed) {
         jr->slot_row(je_audit, row, "audit:delta", t0);
       }
@@ -717,6 +917,9 @@ TEST(reader_slot_producer_fence_gh1048, reader_list_pairs_stay_coherent) {
 
   shared_state st;
   st.env = env.handle();
+  /* the lock file's path of this instance: the discriminator and the file-tap open
+   * it fresh by name (the "-lck" suffix of the NOSUBDIR open) */
+  st.lck_path = guard.path() + "-lck";
   /* the slot-owner journal: the roles, the audit thread and the engine's own
    * hook append into it (declared before the threads, whose lifetime the
    * releaser below bounds); the install precedes every environment operation,
@@ -732,8 +935,9 @@ TEST(reader_slot_producer_fence_gh1048, reader_list_pairs_stay_coherent) {
   /* the ledger base: any slot txnid of the run is this snapshot or a later one */
   record_ro_snapshot(&st, &journal);
 
-  std::thread threads[4] = {std::thread(publisher_loop, &st, &journal), std::thread(clone_loop, &st, &journal),
-                            std::thread(observer_loop, &st, &journal), std::thread(audit_loop, &st, &journal)};
+  std::thread threads[5] = {std::thread(publisher_loop, &st, &journal), std::thread(clone_loop, &st, &journal),
+                            std::thread(observer_loop, &st, &journal), std::thread(file_tap_loop, &st, &journal),
+                            std::thread(audit_loop, &st, &journal)};
   mdbx_tst::thread_releaser releaser(threads, st.stop);
 
   const auto deadline =

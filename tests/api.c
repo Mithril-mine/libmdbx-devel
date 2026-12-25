@@ -625,6 +625,12 @@ __cold size_t mdbx_tst_lck_offset_cached_oldest_txnid(void) { return offsetof(lc
 
 __cold size_t mdbx_tst_lck_offset_rdt_refresh_flag(void) { return offsetof(lck_t, rdt_refresh_flag); }
 
+__cold size_t mdbx_tst_lck_offset_rdt(void) { return offsetof(lck_t, rdt); }
+
+__cold size_t mdbx_tst_reader_slot_stride(void) { return sizeof(reader_slot_t); }
+
+__cold size_t mdbx_tst_reader_slot_txnid_offset(void) { return offsetof(reader_slot_t, txnid); }
+
 __cold uint32_t mdbx_tst_lck_refresh_none(void) { return NOTHING_CHANGED_SIGNATURE; }
 
 __cold ptrdiff_t mdbx_tst_lck_wrt_lock_bytes(const MDBX_env *env, void *buf, size_t cap) {
@@ -827,6 +833,76 @@ __cold int mdbx_tst_lck_wipe_guards(const MDBX_env *env, uint64_t *region_value,
   *env_copy = env->lck_wipe_guard;
   return MDBX_SUCCESS;
 }
+
+/* The fresh-descriptor instruments of the reader-slot diagnostics (the gh1048
+ * slot journal's file-vs-map discriminator and its lck file-tap): thin forwards
+ * of the osal file operations - no locking, no engine state touched, the
+ * identity accessors answer what a name points at now. */
+
+__cold int mdbx_tst_file_open_readonly(const MDBX_env *env, const char *path, mdbx_filehandle_t *fd) {
+  if (unlikely(!env || !path || !fd))
+    return MDBX_EINVAL;
+  *fd = INVALID_HANDLE_VALUE;
+#if IS_WINDOWS
+  wchar_t *pathW = nullptr;
+  int rc = osal_mb2w(path, &pathW);
+  if (likely(rc == MDBX_SUCCESS)) {
+    rc = osal_openfile(MDBX_OPEN_DXB_READ, env, pathW, fd, 0);
+    osal_free(pathW);
+  }
+  return rc;
+#else
+  return osal_openfile(MDBX_OPEN_DXB_READ, env, path, fd, 0);
+#endif /* Windows */
+}
+
+__cold int mdbx_tst_file_close(mdbx_filehandle_t fd) { return osal_closefile(fd); }
+
+__cold int mdbx_tst_file_pread(mdbx_filehandle_t fd, size_t offset, void *buf, size_t bytes) {
+  if (unlikely(!buf || bytes == 0))
+    return MDBX_EINVAL;
+  return osal_pread(fd, buf, bytes, offset);
+}
+
+__cold int mdbx_tst_file_id_by_fd(mdbx_filehandle_t fd, uint64_t *dev, uint64_t *ino) {
+  if (unlikely(!dev || !ino))
+    return MDBX_EINVAL;
+  osal_fileid_t id;
+  *dev = *ino = 0;
+  const int rc = osal_fileid_by_fd(fd, &id);
+  if (likely(rc == MDBX_SUCCESS)) {
+    *dev = id.a;
+    *ino = id.b;
+  }
+  return rc;
+}
+
+__cold int mdbx_tst_file_id_by_path(const char *path, uint64_t *dev, uint64_t *ino) {
+  if (unlikely(!path || !dev || !ino))
+    return MDBX_EINVAL;
+  *dev = *ino = 0;
+#if IS_WINDOWS
+  wchar_t *pathW = nullptr;
+  int rc = osal_mb2w(path, &pathW);
+  /* the honest zero-init, not a warning-plaster: MSVC's C4701 dataflow cannot see
+   * the fill through the osal call across the legs' merge (tests/AGENTS.md trap) */
+  osal_fileid_t id = {0, 0};
+  if (likely(rc == MDBX_SUCCESS)) {
+    rc = osal_fileid_by_path(pathW, &id);
+    osal_free(pathW);
+  }
+#else
+  osal_fileid_t id = {0, 0};
+  const int rc = osal_fileid_by_path(path, &id);
+#endif /* Windows */
+  if (likely(rc == MDBX_SUCCESS)) {
+    *dev = id.a;
+    *ino = id.b;
+  }
+  return rc;
+}
+
+__cold uint64_t mdbx_tst_thread_self(void) { return (uint64_t)osal_thread_self(); }
 
 /* The raw-slot snapshot's pin: the consumers that walk the reader table through this
  * instrument (the gh1048 unit's journal) must match the live definition. */
