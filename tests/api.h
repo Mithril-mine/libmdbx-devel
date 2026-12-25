@@ -194,6 +194,9 @@ typedef struct MDBX_tst_reader_slot {
   uint32_t pages_used;
   /** The retired pages at the snapshot's begin. */
   uint64_t pages_retired;
+  /** The address of the slot's raw txnid word; the join key against the writer
+   * tickets' word (mdbx_tst_wide_word_tickets()). */
+  uint64_t txnid_word_addr;
 } MDBX_tst_reader_slot_t;
 
 /** \brief The raw snapshot of the reader-table slots, without the engine's guards.
@@ -218,6 +221,77 @@ LIBMDBX_API int mdbx_tst_reader_slots(const MDBX_env *env, MDBX_tst_reader_slot_
  * \param region_value  Receives the region's current wipe-guard value.
  * \param env_copy      Receives the environment's adopted copy. */
 LIBMDBX_API int mdbx_tst_lck_wipe_guards(const MDBX_env *env, uint64_t *region_value, uint64_t *env_copy);
+
+/** \brief The lock file's identity: the osal_fileid_by_fd() pair of the environment's
+ * lock-file descriptor (dev+inode on POSIX, the volume serial with the file index on
+ * Windows).
+ *
+ * A scanner that latches the pair at its start and compares it every tick sees the
+ * lock file being replaced or re-opened under the run: a divergence is the file-level
+ * twin of the wipe-guard change, the "the suffering environment's file is not the file
+ * it opened" class of the gh1048 investigation (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1117). One fstat per call, no
+ * locks, no panics.
+ *
+ * \param env  The environment to inspect.
+ * \param a    Receives the fileid's first word (the device on POSIX).
+ * \param b    Receives the fileid's second word (the inode on POSIX).
+ * \return MDBX_SUCCESS (with both zeros for the no-lock-file exclusive mode, which has
+ *   nothing to watch) or an error code. */
+LIBMDBX_API int mdbx_tst_lck_fileid(const MDBX_env *env, uint64_t *a, uint64_t *b);
+
+/** The kinds of the writer tickets' recorded operations, mirroring the engine's
+ * enum safe64_write_kind (src/atomics-ops.h); pinned against it in tests/api.c. */
+#define MDBX_TST_MWW_RESET 0
+#define MDBX_TST_MWW_RESET_COMPARE 1
+#define MDBX_TST_MWW_WRITE 2
+
+/** \brief One writer ticket of a 64-bit reader-slot txnid word: a single engine write
+ * as the dev-only global ring (`@anchor:wideword-writer-tickets` of
+ * src/logging_and_debug.h) recorded it.
+ *
+ * The tickets are the fine-grained history the wipe-guard panic and the slot-owner
+ * journal lack: which write, of what value, touched the word last. The word's address
+ * joins a ticket with the slot row (MDBX_tst_reader_slot_t::txnid_word_addr); the
+ * written value UINT64_MAX is the unpublish marker's family; tick_ms is the monotonic
+ * millisecond of the write (osal_monotime(), the same domain on every platform). */
+typedef struct MDBX_tst_wide_word_ticket {
+  /** The append ticket's low word: the ring's append order, enough to tell whether
+   * the newest engine write advanced between two snapshots. The rows come
+   * newest-first, which is the order itself. */
+  uint64_t seq;
+  /** The written word's address; joins with MDBX_tst_reader_slot_t::txnid_word_addr. */
+  uint64_t word;
+  /** The written value: UINT64_MAX for the unpublish marker's family, otherwise the
+   * real published txnid (or the refused reset-compare's compared value). */
+  uint64_t value;
+  /** The monotonic millisecond of the write. */
+  uint32_t tick_ms;
+  /** The operation: MDBX_TST_MWW_RESET, MDBX_TST_MWW_RESET_COMPARE or
+   * MDBX_TST_MWW_WRITE. */
+  unsigned kind;
+  /** safe64_reset_compare()'s verdict (1 on success); 1 for the reset and write kinds. */
+  unsigned ok;
+} MDBX_tst_wide_word_ticket_t;
+
+/** \brief The newest-first snapshot of the engine's writer tickets of the reader-slot
+ * txnid words.
+ *
+ * Every write to a reader-slot's txnid word through the engine's safe64_tst_* forms
+ * appends {the word's address, the written value, the monotonic ms, the kind} into the
+ * process-global ring (1024 entries, overwrite; dev-only, present in the MDBX_PROBES
+ * builds). Outside those builds there is no ring: the outputs stay zero and
+ * MDBX_SUCCESS is returned, the caller's reconciliation is honestly absent there.
+ * Torn rows (a preempted writer's half-written slot) are skipped, never reported.
+ *
+ * \param out      The rows to fill newest-first, at least \p max elements.
+ * \param max      The capacity of \p out.
+ * \param filled   Receives the number of valid rows written (never above \p max).
+ * \param appended Receives the ring's total append count (may be null).
+ * \param torn     Receives the torn/skipped rows met during this walk (may be null).
+ * \return MDBX_SUCCESS or an error code for the null/empty arguments. */
+LIBMDBX_API int mdbx_tst_wide_word_tickets(MDBX_tst_wide_word_ticket_t *out, size_t max, size_t *filled,
+                                           uint64_t *appended, uint64_t *torn);
 
 /** \brief Restores the mmap limit previously overridden.
  *

@@ -810,6 +810,7 @@ __cold int mdbx_tst_reader_slots(const MDBX_env *env, MDBX_tst_reader_slot_t *ou
     row->txnid_raw = safe64_read(&slot->txnid);
     row->pages_used = atomic_load32(&slot->snapshot_pages_used, mo_AcquireRelease);
     row->pages_retired = atomic_load64(&slot->snapshot_pages_retired, mo_AcquireRelease);
+    row->txnid_word_addr = (uint64_t)(uintptr_t)&slot->txnid;
   }
   return MDBX_SUCCESS;
 }
@@ -828,11 +829,90 @@ __cold int mdbx_tst_lck_wipe_guards(const MDBX_env *env, uint64_t *region_value,
   return MDBX_SUCCESS;
 }
 
+__cold int mdbx_tst_lck_fileid(const MDBX_env *env, uint64_t *a, uint64_t *b) {
+  if (unlikely(!env || !a || !b))
+    return MDBX_EINVAL;
+  *a = 0;
+  *b = 0;
+  if (!env->lck_mmap.lck)
+    return MDBX_SUCCESS /* no lock file: the exclusive mode, the unset id */;
+  osal_fileid_t id;
+  const int rc = osal_fileid_by_fd(env->lck_mmap.fd, &id);
+  if (rc == MDBX_SUCCESS) {
+    *a = id.a;
+    *b = id.b;
+  }
+  return rc;
+}
+
+__cold int mdbx_tst_wide_word_tickets(MDBX_tst_wide_word_ticket_t *out, size_t max, size_t *filled, uint64_t *appended,
+                                      uint64_t *torn) {
+  if (unlikely(!out || !filled || max == 0))
+    return MDBX_EINVAL;
+/* The tickets live only in the dev-only ring (the MDBX_PROBES builds): outside
+ * them the ring does not exist and the hook reports an empty window, the same
+ * gate shape as mdbx_tst_reader_list_zeroed_rows() above. */
+#if defined(MDBX_PROBES)
+  /* the newest-first walk of the ring in fixed chunks, mapped into the API rows;
+   * each chunk resumes the previous one's ticket (the engine's continuation
+   * point), so the window stays one contiguous walk instead of re-reading the
+   * moving tail; no allocation, the chunk is stack storage */
+  struct mdbx_wideword_ticket chunk[32];
+  uint64_t appended_value = 0, torn_total = 0;
+  uint64_t below = UINT64_MAX, next_below = 0;
+  size_t done = 0;
+  while (done < max) {
+    const size_t want = (max - done < ARRAY_LENGTH(chunk)) ? max - done : ARRAY_LENGTH(chunk);
+    uint64_t chunk_torn = 0;
+    const size_t got = mdbx_wideword_tickets_snapshot(chunk, want, below, &next_below, &appended_value, &chunk_torn);
+    torn_total += chunk_torn;
+    if (got == 0)
+      break;
+    for (size_t i = 0; i < got && done < max; ++i) {
+      MDBX_tst_wide_word_ticket_t *const row = out + done++;
+      row->seq = atomic_load32(&chunk[i].seq, mo_Relaxed) /* already validated by the snapshot */;
+      row->word = (uint64_t)chunk[i].word;
+      row->value = chunk[i].value;
+      row->tick_ms = chunk[i].tick_ms;
+      row->kind = chunk[i].kind;
+      row->ok = chunk[i].ok;
+    }
+    below = next_below;
+  }
+  if (appended)
+    *appended = appended_value;
+  if (torn)
+    *torn = torn_total;
+  *filled = done;
+#else
+  (void)out;
+  (void)max;
+  *filled = 0;
+  if (appended)
+    *appended = 0;
+  if (torn)
+    *torn = 0;
+#endif /* MDBX_PROBES */
+  return MDBX_SUCCESS;
+}
+
 /* The raw-slot snapshot's pin: the consumers that walk the reader table through this
  * instrument (the gh1048 unit's journal) must match the live definition. */
-STATIC_ASSERT_MSG(sizeof(MDBX_tst_reader_slot_t) == 40, "reader-slot snapshot size");
+STATIC_ASSERT_MSG(sizeof(MDBX_tst_reader_slot_t) == 48, "reader-slot snapshot size");
 STATIC_ASSERT_MSG(offsetof(MDBX_tst_reader_slot_t, txnid_raw) == 16, "reader-slot snapshot txnid offset");
 STATIC_ASSERT_MSG(offsetof(MDBX_tst_reader_slot_t, pages_retired) == 32, "reader-slot snapshot retired offset");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_reader_slot_t, txnid_word_addr) == 40, "reader-slot snapshot word-addr offset");
+
+/* The writer tickets' mirror pins: the API's kind constants and the row layout are
+ * the tests' view of the engine's ring (src/logging_and_debug.h), a drift is a build
+ * break, not a silent skew. */
+STATIC_ASSERT_MSG(MDBX_TST_MWW_RESET == (int)safe64_wk_reset, "wide-word ticket reset kind");
+STATIC_ASSERT_MSG(MDBX_TST_MWW_RESET_COMPARE == (int)safe64_wk_reset_compare, "wide-word ticket reset-compare kind");
+STATIC_ASSERT_MSG(MDBX_TST_MWW_WRITE == (int)safe64_wk_write, "wide-word ticket write kind");
+STATIC_ASSERT_MSG(sizeof(MDBX_tst_wide_word_ticket_t) == 40, "wide-word ticket size");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_wide_word_ticket_t, word) == 8, "wide-word ticket word offset");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_wide_word_ticket_t, value) == 16, "wide-word ticket value offset");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_wide_word_ticket_t, tick_ms) == 24, "wide-word ticket tick offset");
 
 __cold uint64_t mdbx_tst_env_readahead_bytes(const MDBX_env *env) {
   if (unlikely(!env))

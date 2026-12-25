@@ -49,7 +49,7 @@ bsr_t mvcc_bind_slot(MDBX_env *env) {
    * that, it is safe for mdbx_env_close() to touch it.
    * When it will be closed, we can finally claim it. */
   atomic_store32(&result.slot->pid, 0, mo_AcquireRelease);
-  safe64_reset(&result.slot->txnid, true);
+  safe64_tst_reset(&result.slot->txnid, true);
   if (slot == nreaders)
     env->lck->rdt_length.weak = (uint32_t)++nreaders;
   result.slot->tid.weak = (env->flags & MDBX_NOSTICKYTHREADS) ? 0 : osal_thread_self();
@@ -167,7 +167,7 @@ __hot orsi_rw_t mvcc_snapshot_oldest_rw(const MDBX_txn *const txn, const bool ma
 
       if (unlikely(reader_txnid < trusted_oldest)) {
         if (unlikely(nothing_changed_signature == atomic_load32(&lck->rdt_refresh_flag, mo_Relaxed)) &&
-            safe64_reset_compare(&lck->rdt[i].txnid, reader_txnid)) {
+            safe64_tst_reset_compare(&lck->rdt[i].txnid, reader_txnid)) {
           NOTICE("kick stuck reader[%zu of %zu].pid_%zu %" PRIaTXN " < prev-oldest %" PRIaTXN ", steady-txn %" PRIaTXN,
                  i, snap_nreaders, (size_t)pid, reader_txnid, prev_oldest, steady.txnid);
         }
@@ -443,7 +443,7 @@ __cold bool mvcc_kick_laggards(MDBX_txn *txn, const txnid_t straggler,
               atomic_cas32(&slot->tid.low, (uint32_t)MDBX_TID_TXN_PARKED, (uint32_t)MDBX_TID_TXN_OUSTED);
 #endif
           if (likely(ousted)) {
-            ousted = safe64_reset_compare(&slot->txnid, slot_snap_mvcc);
+            ousted = safe64_tst_reset_compare(&slot->txnid, slot_snap_mvcc);
             NOTICE("ousted-%s parked read-txn %" PRIaTXN ", pid %zu, tid 0x%" PRIx64, ousted ? "complete" : "half",
                    slot_snap_mvcc, (size_t)pid, tid);
             eASSERT0(env, ousted || safe64_read(&slot->txnid) > orsi.oldest_txnid);
@@ -500,10 +500,10 @@ __cold bool mvcc_kick_laggards(MDBX_txn *txn, const txnid_t straggler,
     if (rc > 0) {
       if (rc == 1) {
         /* hsr reported transaction (will be) aborted asynchronous */
-        safe64_reset_compare(&stucked->txnid, straggler);
+        safe64_tst_reset_compare(&stucked->txnid, straggler);
       } else {
         /* hsr reported reader process was killed and slot should be cleared */
-        safe64_reset(&stucked->txnid, true);
+        safe64_tst_reset(&stucked->txnid, true);
         atomic_store64(&stucked->tid, MDBX_TID_TXN_OUSTED, mo_Relaxed);
         atomic_store32(&stucked->pid, 0, mo_AcquireRelease);
       }

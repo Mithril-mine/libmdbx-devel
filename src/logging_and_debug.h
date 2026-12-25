@@ -455,5 +455,88 @@ LIBMDBX_API uint64_t mdbx_reader_list_zeroed_rows_seen(void);
       mdbx_assert_ok(&MDBX_MPROBE_VAR(mprobe_site_));                                                                  \
   } while (0)
 
+/* ---------------------------------------------------------------------------
+ * The writer tickets of the 64-bit reader-slot txnid words
+ * `@anchor:wideword-writer-tickets` (the gh1048 lock-region investigation,
+ * issue https://github.com/Mithril-mine/libmdbx-devel/issues/1117).
+ *
+ * The hunt's shape is a slot holding a published pid with a raw zero txnid -
+ * the state no engine path writes (the wipe-guard panics name the slot and
+ * the pid, the slot-owner journal of the gh1048 unit names the phase) - and
+ * what was missing is the fine-grained history of the word itself: which
+ * write, of what value, touched THIS word last. The tickets answer that:
+ * every write to a reader-slot's txnid word performed through the
+ * safe64_tst_* forms (src/atomics-ops.h, the calling-side filter - the
+ * engine's other safe64 words, the meta and the cached last_confirmed_txnid,
+ * are not ticketed) appends {the word's address, the written value, the
+ * monotonic millisecond, the kind} into this process-global ring. At a fire
+ * the ring's newest window, dumped beside the journal, joins with the slot's
+ * raw word address: the engine's last write to the word being the unpublish
+ * marker while the word reads zero proves instrumentally that the zeroing
+ * writer is outside the engine; a publication newer than the marker means
+ * the word moved on (the shape was transient).
+ *
+ * The ring is dev-only (MDBX_PROBES builds): 1024 entries, overwrite, the
+ * MPSC scheme of the tests' slot journal (fetch_add buys the position, the
+ * payload and the checksum are stored first, the seq publishes the row
+ * last), so a torn row is skipped and counted at the read side instead of
+ * misleading. Build-gated only, no runtime arm/disarm: an investigation
+ * instrument must be present at the fire, not armed for it. The put side is
+ * always compiled (mdbx_wideword_ticket_put() below, a no-op outside the
+ * probe builds), so the call sites carry no preprocessor gating.
+ * ------------------------------------------------------------------------- */
+
+#define MDBX_WIDEWORD_TICKETS_CAP 1024u /* the ring's entries, a power of two */
+
+enum mdbx_wideword_kind {
+  mdbx_wk_reset = 0,         /* safe64_reset(): the UINT64_MAX unpublish marker */
+  mdbx_wk_reset_compare = 1, /* safe64_reset_compare(): the marker on success, a refusal otherwise */
+  mdbx_wk_write = 2          /* safe64_write(): the real published value */
+};
+
+/* The ring's row; 32 bytes on the 64-bit legs. The seq is the append ticket's
+ * low word, release-stored after the payload, so a valid row reads exactly
+ * the expected ticket and the checksum - computed from the put's arguments -
+ * distinguishes a torn row from a published one. */
+struct mdbx_wideword_ticket {
+  mdbx_atomic_uint32_t seq;
+  uint8_t kind; /* enum mdbx_wideword_kind */
+  uint8_t ok;   /* safe64_reset_compare()'s verdict, 1 for the reset and write kinds */
+  uint32_t checksum;
+  uint32_t tick_ms; /* osal_monotime() as milliseconds, the monotonic domain */
+  uintptr_t word;   /* the written word's address (the slot's &txnid) */
+  uint64_t value;   /* the written value, UINT64_MAX for the marker's family */
+};
+
+/* The put side (the safe64_tst_* wrappers of src/atomics-ops.h call it, via
+ * mdbx_wideword_ticket_put() below). */
+MDBX_INTERNAL void mdbx_wideword_tickets_put(uintptr_t word, uint64_t value, unsigned kind, bool ok);
+
+/* The newest-first walk of the ring's valid rows for the testing API
+ * (tests/api.c): only the tickets below \p below are visited (UINT64_MAX
+ * walks the whole ring), out[0] receives the newest valid ticket of the
+ * visited range, torn rows are skipped and counted, appended receives the
+ * ring's total append count. Returns the number of rows written (never above
+ * max); \p next_below receives the continuation point - the next call passes
+ * it back as \p below, so a multi-chunk walk stays one contiguous newest-first
+ * window instead of re-reading the moving tail. */
+MDBX_INTERNAL size_t mdbx_wideword_tickets_snapshot(struct mdbx_wideword_ticket *out, size_t max, uint64_t below,
+                                                    uint64_t *next_below, uint64_t *appended, uint64_t *torn);
+
 #endif /* MDBX_PROBES */
 /*< dist-cutoff-end */
+
+/* The put side's single form for the call sites (the safe64_tst_* wrappers of
+ * src/atomics-ops.h): the real ring above under MDBX_PROBES, otherwise a no-op
+ * that the wrappers fold away - exactly their plain safe64_* calls remain, no
+ * cost and no behavior change outside the probe builds. */
+MDBX_MAYBE_UNUSED static inline void mdbx_wideword_ticket_put(uintptr_t word, uint64_t value, unsigned kind, bool ok) {
+#if defined(MDBX_PROBES)
+  mdbx_wideword_tickets_put(word, value, kind, ok);
+#else
+  (void)word;
+  (void)value;
+  (void)kind;
+  (void)ok;
+#endif /* MDBX_PROBES */
+}

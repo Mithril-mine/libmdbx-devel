@@ -1163,5 +1163,77 @@ MDBX_INTERNAL __cold int mprobe_ipc_active(void) {
          (MPROBE_STATE_INIT_DONE | MPROBE_STATE_IPC);
 }
 
+/* ---------------------------------------------------------------------------
+ * The writer tickets of the 64-bit reader-slot txnid words: the ring and its
+ * put/snapshot pair (the contract is in logging_and_debug.h,
+ * `@anchor:wideword-writer-tickets`). One ring per process: the tickets of
+ * one environment's choreography never mix with another's, and the word
+ * addresses are the stable join key against the reader-table snapshots.
+ * ------------------------------------------------------------------------- */
+
+/* @anchor: wideword-writer-tickets */
+static struct mdbx_wideword_ticket mdbx_wideword_ring[MDBX_WIDEWORD_TICKETS_CAP];
+static mdbx_atomic_size_t mdbx_wideword_tail;
+
+STATIC_ASSERT_MSG(sizeof(struct mdbx_wideword_ticket) <= 32, "the ticket row must stay compact");
+
+static uint32_t mdbx_wideword_checksum(uint32_t tick, unsigned kind, unsigned ok, uintptr_t word, uint64_t value) {
+  uint32_t acc = tick ^ (kind << 24) ^ (ok << 16) ^ (uint32_t)word;
+  acc = (acc << 3) | (acc >> 29);
+  acc ^= (uint32_t)value;
+  acc = (acc << 15) | (acc >> 17);
+  acc ^= (uint32_t)(value >> 32);
+  /* the word's high half exists on the 64-bit legs only, the shift-by-32 of a
+   * 32-bit uintptr_t would be undefined */
+  if (sizeof(uintptr_t) > 4)
+    acc ^= (uint32_t)(word >> 32);
+  return acc;
+}
+
+MDBX_INTERNAL void mdbx_wideword_tickets_put(uintptr_t word, uint64_t value, unsigned kind, bool ok) {
+  /* the MPSC scheme of the tests' slot journal: the ticket buys the position,
+   * the payload and the checksum (from the arguments, not the ring) are stored
+   * first, the seq publishes the row last - a preempted writer's half-written
+   * row fails the validation and is skipped, never misleads */
+  const size_t ticket = atomic_add_size(&mdbx_wideword_tail, 1, mo_Relaxed);
+  struct mdbx_wideword_ticket *const row = &mdbx_wideword_ring[ticket & (MDBX_WIDEWORD_TICKETS_CAP - 1)];
+  const uint32_t tick_ms =
+      (uint32_t)(((uint64_t)osal_monotime_to_16dot16(osal_monotime()) * 1000) >> 16) /* the monotonic ms */;
+  row->kind = (uint8_t)kind;
+  row->ok = ok ? 1 : 0;
+  row->tick_ms = tick_ms;
+  row->word = word;
+  row->value = value;
+  row->checksum = mdbx_wideword_checksum(tick_ms, kind, row->ok, word, value);
+  atomic_store32(&row->seq, (uint32_t)(ticket + 1), mo_AcquireRelease);
+}
+
+MDBX_INTERNAL size_t mdbx_wideword_tickets_snapshot(struct mdbx_wideword_ticket *out, size_t max, uint64_t below,
+                                                    uint64_t *next_below, uint64_t *appended, uint64_t *torn) {
+  const size_t tail = atomic_load_size(&mdbx_wideword_tail, mo_Relaxed);
+  if (appended)
+    *appended = (uint64_t)tail;
+  uint64_t torn_rows = 0;
+  size_t filled = 0;
+  /* the walk stops at max or at the range's floor; t is the next unvisited
+   * ticket, so a continuation call (below = the returned next_below) resumes
+   * the same newest-first walk without re-reading the rows above it */
+  size_t t = (size_t)((below < (uint64_t)tail) ? below : (uint64_t)tail);
+  for (; t > 0 && filled < max; --t) {
+    const struct mdbx_wideword_ticket *const row = &mdbx_wideword_ring[(t - 1) & (MDBX_WIDEWORD_TICKETS_CAP - 1)];
+    if (atomic_load32(&row->seq, mo_AcquireRelease) != (uint32_t)t ||
+        row->checksum != mdbx_wideword_checksum(row->tick_ms, row->kind, row->ok, row->word, row->value)) {
+      ++torn_rows /* a torn or overwritten row: skipped, as the tests' journal dump does */;
+      continue;
+    }
+    out[filled++] = *row;
+  }
+  if (next_below)
+    *next_below = (uint64_t)t;
+  if (torn)
+    *torn = torn_rows;
+  return filled;
+}
+
 #endif /* MDBX_PROBES */
 /*< dist-cutoff-end */

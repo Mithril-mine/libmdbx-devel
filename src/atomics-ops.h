@@ -522,4 +522,42 @@ MDBX_MAYBE_UNUSED static __always_inline bool safe64_is_valid_ptr(const mdbx_ato
 #endif /* MDBX_64BIT_ATOMIC */
 }
 
+/* The kinds of the safe64 write operations, as the dev-only writer tickets of
+ * the reader-slot txnid words record them (logging_and_debug.{h,c}, the
+ * MDBX_PROBES builds, `@anchor:wideword-writer-tickets`). */
+enum safe64_write_kind { safe64_wk_reset = 0, safe64_wk_reset_compare = 1, safe64_wk_write = 2 };
+
+/* The caller-side ticketing forms for the reader-table slot txnid words: each
+ * performs exactly its plain safe64 operation and then tickets the written
+ * value with the word's address into the engine's global ring. The put side is
+ * a no-op outside the MDBX_PROBES builds (logging_and_debug.h), so each
+ * wrapper folds there to exactly its plain safe64_* call - no cost, no
+ * behavior change; under the probes the ring pays one fetch-add and a few
+ * stores per write on the reader-slot churn paths, which is what the dev-only
+ * build option is for (the gh1048 lock-region investigation). The plain
+ * safe64_* calls stay for the words outside the reader table - the meta words
+ * and the cached last_confirmed_txnid are not ticketed, this calling-side
+ * filter is what keeps the ring's noise at zero. */
+
+MDBX_MAYBE_UNUSED static __always_inline void safe64_tst_reset(mdbx_atomic_uint64_t *p, bool single_writer) {
+  safe64_reset(p, single_writer);
+  /* the marker's UINT64_MAX: on the 32-bit non-CAS legs the ladder's exact low
+   * bits differ, the marker's family (>= SAFE64_INVALID_THRESHOLD) is what the
+   * tickets carry */
+  mdbx_wideword_ticket_put((uintptr_t)p, UINT64_MAX, safe64_wk_reset, true);
+}
+
+MDBX_MAYBE_UNUSED static __always_inline bool safe64_tst_reset_compare(mdbx_atomic_uint64_t *p, uint64_t compare) {
+  const bool rc = safe64_reset_compare(p, compare);
+  /* on success the word holds the marker, on refusal it stayed as it was and
+   * the compared value is the closest witness */
+  mdbx_wideword_ticket_put((uintptr_t)p, rc ? UINT64_MAX : compare, safe64_wk_reset_compare, rc);
+  return rc;
+}
+
+MDBX_MAYBE_UNUSED static __always_inline void safe64_tst_write(mdbx_atomic_uint64_t *p, const uint64_t v) {
+  safe64_write(p, v);
+  mdbx_wideword_ticket_put((uintptr_t)p, v, safe64_wk_write, true);
+}
+
 #endif /* !__cplusplus */

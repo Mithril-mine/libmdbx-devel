@@ -725,7 +725,7 @@ bailout:
        * engine's validating consumers. The same shape as the rollback in txn_ro_clone() and the
        * lemma `@anchor:reader-slot-double-read-validation-fence`
        * (docs/engineering/libmdbx-invariants.md) */
-      safe64_reset(&clone->ro.slot->txnid, true);
+      safe64_tst_reset(&clone->ro.slot->txnid, true);
       atomic_store32(&clone->ro.slot->snapshot_pages_used, 0, mo_AcquireRelease);
       atomic_store64(&clone->ro.slot->snapshot_pages_retired, 0, mo_AcquireRelease);
       if (clone->flags & MDBX_TXN_PARKED)
