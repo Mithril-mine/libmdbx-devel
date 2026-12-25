@@ -13,6 +13,7 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2015-2026
 
 #include "test.h++"
+#include "handshake-journal.h++"
 
 const char *testcase2str(const actor_testcase testcase) {
   switch (testcase) {
@@ -1021,6 +1022,11 @@ static bool execute_thunk(const actor_config *const_config, const mdbx_pid_t pid
               * reopen the environment inside the killall's window
               * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/693). */
              !osal_termination_requested());
+    /* The actor's own exit row: the journal must witness that the actor
+     * reached its loop's end (the budget exhausted or the repeats done) and
+     * exits by itself - distinguishing the silent-but-exited actors from the
+     * hung ones, which have no row here at all. */
+    handshake_journal::emitf("child:exit", "iterations=%zu", iter);
     return true;
   } catch (const std::exception &pipets) {
     failure("***** Exception: %s *****", pipets.what());

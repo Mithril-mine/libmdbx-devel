@@ -26,6 +26,7 @@ set(LIBMDBX_TEST_SOURCES
     config.h++
     copy.c++
     dead.c++
+    handshake-journal.h++
     hill.c++
     jitter.c++
     keygen.c++

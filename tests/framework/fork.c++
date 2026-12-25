@@ -12,6 +12,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2015-2026
 
+#include "handshake-journal.h++"
 #include "test.h++"
 
 #if !defined(_WIN32) && !defined(_WIN64)
@@ -139,6 +140,11 @@ bool testcase_smoke4fork::run() {
     failure_perror("fork()", errno);
 
   if (child == 0) {
+    /* The forked grandchild inherits the actor's open journal file (the same
+     * class of handoff the actor start handles): forget it, so its rows - if
+     * any - land in its own journal named by its own pid, never interleaving
+     * the actor's file. */
+    handshake_journal::reset_for_child();
     const pid_t new_pid = getpid();
     log_verbose(">>> %s, deep %d, parent-pid %d, child-pid %d", "mdbx_env_resurrect_after_fork()", deep, current_pid,
                 new_pid);

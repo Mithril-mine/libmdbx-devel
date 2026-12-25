@@ -12,6 +12,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2015-2026
 
+#include "handshake-journal.h++"
 #include "test.h++"
 
 #include <cstdlib>
@@ -37,6 +38,10 @@ MDBX_NORETURN void usage(void) {
        "  --dump-config[=YES/no]    Dump entire test config before run\n"
        "  --progress[=YES/no]       Enable/disable progress `canary`\n"
        "  --console[=yes/no]        Enable/disable console-like output\n"
+       "  --handshake-journal[=YES/no] Journal the actors' start handshake to\n"
+       "                            per-process `handshake-journal.*.log` files\n"
+       "                            (the MDBX_TEST_HANDSHAKE_JOURNAL variable is\n"
+       "                            the same handle)\n"
        "  --cleanup-before[=YES/no] Cleanup/remove and re-create database\n"
        "  --cleanup-after[=YES/no]  Cleanup/remove database after completion\n"
        "  --prng-seed=N             Seed PRNG\n"
@@ -370,6 +375,7 @@ int main(int argc, char *const argv[]) {
 #ifdef __COVERITY__
       __coverity_tainted_data_sanitize__(arg1, arg1_params_len);
 #endif /* __COVERITY__ */
+      handshake_journal::emitf("thunk:enter", "params-len=%zu", params_len);
       return test_execute(actor_config(arg1 + thunk_prefix_len)) ? EXIT_SUCCESS : EXIT_FAILURE;
     }
   }
@@ -397,6 +403,16 @@ int main(int argc, char *const argv[]) {
       continue;
     if (config::parse_option(argc, argv, narg, "defrag-jitter", global::config::defrag_jitter))
       continue;
+    bool handshake_journal = false;
+    if (config::parse_option(argc, argv, narg, "handshake-journal", handshake_journal)) {
+      /* The CLI form of the MDBX_TEST_HANDSHAKE_JOURNAL handle: set the
+       * variable rather than a process-local flag, so the actors (which parse
+       * no options but inherit the environment) arm their own journals the
+       * same way. The sites' lazy check runs after this parsing, so the
+       * overlord's own journal arms from this too. */
+      mdbx_tst_setenv("MDBX_TEST_HANDSHAKE_JOURNAL", "1");
+      continue;
+    }
     if (config::parse_option(argc, argv, narg, "timeout", global::config::timeout_duration_seconds, config::duration,
                              1))
       continue;

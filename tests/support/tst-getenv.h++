@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <cstdio>
 #include <cstdlib>
 
 #ifdef _WIN32
@@ -49,10 +50,11 @@
 #endif /* _WIN32 */
 
 /* The environment-helpers leaf: the single copy of the CRT-deprecation-
- * silencing wrapper of getenv and of the setenv/unsetenv pair. MSVC
- * (/W4 /WX) and clang-cl (-Werror) promote the CRT C4996 'getenv is unsafe'
- * deprecation to a hard error, so the lookup is wrapped once here and the
- * consumers include this leaf instead of carrying their own pragma ladders.
+ * silencing wrappers of getenv, of the setenv/unsetenv pair and of fopen.
+ * MSVC (/W4 /WX) and clang-cl (-Werror) promote the CRT C4996 deprecations
+ * ('getenv is unsafe', 'fopen is unsafe') to hard errors, so the calls are
+ * wrapped once here and the consumers include this leaf instead of carrying
+ * their own pragma ladders.
  *
  * On Windows the setters write BOTH stores. The Win32 process environment
  * block is the store the engine reads through GetEnvironmentVariableA
@@ -92,6 +94,25 @@ static inline const char *mdbx_tst_getenv(const char *name) {
 #pragma warning(pop)
 #endif
   return value;
+}
+
+static inline FILE *mdbx_tst_fopen(const char *path, const char *mode) {
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#endif
+  FILE *file = ::fopen(path, mode);
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+  return file;
 }
 
 static inline void mdbx_tst_setenv(const char *name, const char *value) {

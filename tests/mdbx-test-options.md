@@ -105,6 +105,7 @@ predictable wall-clock) rather than relying on `--timeout`.
 | `--dump-config[=YES/no]` | Print resolved config before the run |
 | `--progress[=YES/no]` | Progress canary output |
 | `--console[=yes/no]` | Console-like output |
+| `--handshake-journal[=YES/no]` | Journal the multi-actor start handshake (the spawn, the barrier, the ready-posts, the polls) to per-process `handshake-journal.*.log` files in the working directory; default off. The `MDBX_TEST_HANDSHAKE_JOURNAL` variable is the same handle and reaches the actors by inheritance |
 | `--cleanup-before[=YES/no]` | Remove and re-create the database first |
 | `--cleanup-after[=YES/no]` | Remove the database on completion |
 | `--prng-seed=N` | Seed the PRNG (see reproducibility above) |
