@@ -305,6 +305,11 @@ aliasing mistakes that compile quietly on the other platform.
   the order (the lemma `@anchor:explicit-fence-last-resort` of
   docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md; the #1048 rework from three
   producer fences to release-stores is the reference case).
+- **Handshakes**: the order of operations of a handshake (a store of one location
+  and a read of another) is argued from the C11 memory model operation by
+  operation, before the code is written and in review; physical arguments ("one
+  cache line", "the kernel re-checks") never substitute for it (the owner's
+  direction, 2026-12-06).
 - **Failure is reported, not hidden.** Every fallible call is checked and the
   engine's own code is propagated (`LOG_IFERR`); a generic `-1`, a swallowed
   error or a silent fallback that conceals a refusal is a defect in disguise —
