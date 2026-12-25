@@ -1,4 +1,4 @@
-/// \copyright Copyright (c) 2015-2026 Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru>. All Rights Reserved.
+/// \copyright Copyright (c) 2015-2026 Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> All Rights Reserved.
 ///
 /// Part of the libmdbx test suite and its supporting infrastructure, which is licensed under the non-free
 /// Test Suite Proprietary License: the full license text is in the `tests/LICENCE` file of this repository.
@@ -30,18 +30,23 @@
  * tests/special-builds/locking-posix1988. */
 #include "mdbx.h"
 
+#include <gtest/gtest.h>
+
+#include "../../support/env-guard.h++"
+
+#include <atomic>
+#include <errno.h>
 #include <pthread.h>
 #include <signal.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
 static const char db_path[] = "gh0323-eintr.mdbx";
 static MDBX_env *env;
-/* main() reads the signal counter only after pthread_join() */
+/* the TEST reads the signal counter only after pthread_join() */
 static volatile sig_atomic_t signals_handled;
-static atomic_int waiter_started;
+static std::atomic<int> waiter_started(0);
 
 static void on_signal(int sig) {
   (void)sig;
@@ -50,8 +55,8 @@ static void on_signal(int sig) {
 
 static void *waiter(void *arg) {
   MDBX_txn *txn = NULL;
-  atomic_store(&waiter_started, 1);
-  /* blocks on the write lock while main() holds a write transaction */
+  waiter_started.store(1);
+  /* blocks on the write lock while the main thread holds a write transaction */
   int rc = mdbx_txn_begin(env, NULL, MDBX_TXN_READWRITE, &txn);
   if (rc == MDBX_SUCCESS)
     rc = mdbx_txn_commit(txn);
@@ -59,51 +64,31 @@ static void *waiter(void *arg) {
   return NULL;
 }
 
-int main(void) {
+TEST(eintr_restart_gh0323, all) {
+  const env_files_guard guard({db_path});
+
   struct sigaction sa;
   memset(&sa, 0, sizeof(sa));
   sa.sa_handler = on_signal;
   sa.sa_flags = 0 /* no SA_RESTART: sem_wait() returns EINTR on Linux too */;
   sigemptyset(&sa.sa_mask);
-  if (sigaction(SIGUSR1, &sa, NULL)) {
-    perror("sigaction");
-    return 2;
-  }
+  ASSERT_EQ(0, sigaction(SIGUSR1, &sa, NULL)) << "sigaction: " << strerror(errno);
 
-  mdbx_env_delete(db_path, MDBX_ENV_JUST_DELETE);
   int rc = mdbx_env_create(&env);
   if (rc == MDBX_SUCCESS)
     rc = mdbx_env_open(env, db_path, MDBX_NOSUBDIR, 0644);
-  if (rc != MDBX_SUCCESS) {
-    fprintf(stderr, "cannot open the database: %d (%s)\n", rc, mdbx_strerror(rc));
-    if (env)
-      mdbx_env_close(env);
-    mdbx_env_delete(db_path, MDBX_ENV_JUST_DELETE);
-    return 2;
-  }
+  ASSERT_EQ(MDBX_SUCCESS, rc) << "cannot open the database: " << rc << " (" << mdbx_strerror(rc) << ")";
 
   MDBX_txn *txn = NULL;
-  rc = mdbx_txn_begin(env, NULL, MDBX_TXN_READWRITE, &txn);
-  if (rc != MDBX_SUCCESS) {
-    fprintf(stderr, "cannot begin the write transaction: %d (%s)\n", rc, mdbx_strerror(rc));
-    mdbx_env_close(env);
-    mdbx_env_delete(db_path, MDBX_ENV_JUST_DELETE);
-    return 2;
-  }
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, NULL, MDBX_TXN_READWRITE, &txn)) << "cannot begin the write transaction";
 
   int waiter_rc = -1;
   pthread_t thread;
   const int err = pthread_create(&thread, NULL, waiter, &waiter_rc);
-  if (err) {
-    fprintf(stderr, "pthread_create() failed: %s\n", strerror(err));
-    mdbx_txn_abort(txn);
-    mdbx_env_close(env);
-    mdbx_env_delete(db_path, MDBX_ENV_JUST_DELETE);
-    return 2;
-  }
+  ASSERT_EQ(0, err) << "pthread_create() failed: " << strerror(err);
   /* signal the waiter repeatedly once it is about to block, so that at least
    * one signal arrives while it waits for the write lock */
-  for (int i = 0; !atomic_load(&waiter_started) && i < 10000; ++i)
+  for (int i = 0; !waiter_started.load() && i < 10000; ++i)
     usleep(1000);
   for (int i = 0; i < 10; ++i) {
     usleep(50 * 1000);
@@ -112,23 +97,18 @@ int main(void) {
   usleep(50 * 1000);
 
   const int commit_rc = mdbx_txn_commit(txn);
-  pthread_join(thread, NULL);
+  ASSERT_EQ(0, pthread_join(thread, NULL));
   MDBX_txn *ro = NULL;
   const int ro_rc = mdbx_txn_begin(env, NULL, MDBX_TXN_RDONLY, &ro);
   if (ro_rc == MDBX_SUCCESS)
     mdbx_txn_abort(ro);
-  mdbx_env_close(env);
-  mdbx_env_delete(db_path, MDBX_ENV_JUST_DELETE);
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  env = NULL;
 
   printf("signals handled: %d; commit -> %d (%s); waiter -> %d (%s); read txn -> %d (%s)\n", (int)signals_handled,
          commit_rc, mdbx_strerror(commit_rc), waiter_rc, mdbx_strerror(waiter_rc), ro_rc, mdbx_strerror(ro_rc));
-  if (signals_handled == 0) {
-    fprintf(stderr, "no signal was handled, the test proves nothing\n");
-    return 2;
-  }
-  if (commit_rc != MDBX_SUCCESS || waiter_rc != MDBX_SUCCESS || ro_rc != MDBX_SUCCESS) {
-    fprintf(stderr, "BUG PRESENT (gh0323): a signal during the lock wait broke the environment\n");
-    return 1;
-  }
-  return 0;
+  ASSERT_GT(signals_handled, 0) << "no signal was handled, the test proves nothing";
+  EXPECT_EQ(MDBX_SUCCESS, commit_rc);
+  EXPECT_EQ(MDBX_SUCCESS, waiter_rc);
+  EXPECT_EQ(MDBX_SUCCESS, ro_rc);
 }

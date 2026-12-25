@@ -231,6 +231,7 @@ set(MDBX_TEST_TIMEOUTS
   # the floor's 30x42 = 1260s ceiling is ~87x the measured.
   "missed-backward-keeps-eof-gh0967=30"
   "multi-page-nav=30"
+  "multiple-iovlen=30"
   "multivalue-nav=30"
   "nested-begin-geo-undo-gh0448=60"
   "nested-child-refusal-gh0092=30"

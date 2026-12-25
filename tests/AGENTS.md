@@ -23,8 +23,12 @@
   the old-standard cells register them as skips, so the pnl/rkl/txl engine
   branches and the format-corpus regressions (incl. the 32-bit
   crafted-meta-v023) are not covered there until a plain-C fallback for those
-  cells is decided on; the one plain-C probe that remains
-  (`tests/probe-mdbx-multiple-iovlen.c`) keeps running.
+  cells is decided on. The gtest-family migration is complete (issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/895): no plain-C unit
+  remains under `tests/` (§12) — the one plain-C source left is the subject
+  translation unit of the publication-gh0361 special build, which compiles
+  the seqlock pattern through the library's emulated atomic helpers and
+  stays C because src/atomics-ops.h provides them in C only.
 - `tests/support/log-file.h++` — the `unit_log_file` RAII owner of a unit's
   per-operation log file (§4, "Per-operation logging goes to a file");
 - `tests/support/engine-log-file.h++` — the `unit_engine_logger` RAII owner of
@@ -789,9 +793,8 @@ skipped the unit is not evidence. Registered does not mean executed.
   cells), and an extra test registered under `if(TARGET <gtest-target>)` is
   not created at all. So a characterization whose coverage must hold on the
   old-standard cells stays plain-C (a direct `add_executable()`/`add_test()`
-  registration, as `t_probe-multiple-iovlen`) or gets a plain-C twin; a
-  conversion to gtest that trades that coverage away is stated in
-  the PR body and here (§12), if permanent.
+  registration) or gets a plain-C twin; a conversion to gtest that trades
+  that coverage away is stated in the PR body and here (§12), if permanent.
 - **A gate is a coverage hole by design**: `if(WIN32)`, `if(MDBX_PROBES)`,
   `if(MDBX_ENABLE_BIGFOOT)`, a build-option gate (the units of the read-write
   meta alias run in every C++17+ cell, the option being ON by default, and
@@ -1027,12 +1030,17 @@ skipped the unit is not evidence. Registered does not mean executed.
 
 The staged rework converts plain-C characterizations into `add_ut()` units
 (and moves them to their area); a conversion must not lose a check or a
-case. No plain-C unit is left under `tests/ut/`; the remaining ones outside
-it — `tests/probe-mdbx-multiple-iovlen.c` and the seven sources of
-`tests/special-builds/` — are this section's remaining subjects
-([#895](https://github.com/Mithril-mine/libmdbx-devel/issues/895));
-by the owner's exception some units may stay in C — at least one test of
-the C API does.
+case. The migration is complete ([#895](https://github.com/Mithril-mine/libmdbx-devel/issues/895),
+the owner's decision of 2026-12-25): no plain-C unit remains under `tests/` —
+`tests/ut/` holds none, and the eight former plain-C sources outside it
+(`tests/probe-mdbx-multiple-iovlen.c` and the seven of `tests/special-builds/`)
+are gtest units now. One subject translation unit stays C by necessity:
+`tests/special-builds/c11-atomics-off/publication-gh0361.c` compiles the
+seqlock publication pattern through the library's emulated atomic helpers,
+which src/atomics-ops.h provides in C only (`#ifndef __cplusplus`), and a C++
+reimplementation would be the forbidden simulacrum (§3) — the verdict is owned
+by its gtest harness (`publication-gh0361.c++`). By the owner's exception some
+units may still stay in C — at least one test of the C API does.
 
 - **Fidelity is reviewable**: the number and the order of the check
   call-sites and their expected values are preserved, the case names map
