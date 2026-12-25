@@ -271,7 +271,7 @@
         "-DMDBX_TEST_EXPECT_LOCKING=6"
       ],
       "ctest": null,
-      "note": "MDBX_LOCKING matrix: the futex (wait-on-address) flavor via AUTO with the deployment target 14.4 (exercises the target-aware auto-selection arm, options.h), in the non-alloy build (one translation unit per source: the flavor's cross-module declarations are checked here); RelWithDebInfo checked tier; TEST_TIMEOUT_SCALE=10 as the other mac cells; EXPECT_LOCKING=6 turns a flavor skip into a failure, so the cell cannot be green with its flavor units skipped; included in push-quick so that the AUTO->FUTEX arm and the flavor itself are gated on every change"
+      "note": "MDBX_LOCKING matrix: the futex (wait-on-address) flavor via AUTO with the deployment target 14.4 (exercises the target-aware auto-selection arm, options.h), in the non-alloy build (one translation unit per source: the flavor's cross-module declarations are checked here); RelWithDebInfo checked tier; TEST_TIMEOUT_SCALE=10 as the other mac cells; EXPECT_LOCKING=6 turns a flavor skip into a failure, so the cell cannot be green with its flavor units skipped; in the mac-nightly profile only - no PR-time cell selects the flavor, an engine change touching the flavor's files is proven on the PR head by dispatching the flavor's cells through the cell dispatch (the flavor-dispatch rule, docs/engineering/workflows.md, `@anchor:ci-flavor-dispatch-before-ready`)"
     },
     {
       "id": "macos-lock-futex-alloy",
