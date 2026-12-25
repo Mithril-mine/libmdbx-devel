@@ -121,9 +121,14 @@ set(MDBX_TEST_TIMEOUTS
   # [PR 1156](https://github.com/Mithril-mine/libmdbx-devel/pull/1156); the
   # 2026-12-25 re-measure at -j48 with that relief reads 12.9s under valgrind
   # and 0.12s native
-  # ([issue 1074](https://github.com/Mithril-mine/libmdbx-devel/issues/1074)):
-  # the floor's 30x42 = 1260s ceiling is ~98x the measured.
-  "defrag-contract=30"
+  # ([issue 1074](https://github.com/Mithril-mine/libmdbx-devel/issues/1074)) -
+  # a Linux-only basis, while the Windows-x86-64 cells carry no scale factor
+  # (see the head comment): on win-msvc-v143-win32-release the two slowest
+  # subtests took 13.6s (9821ms + 3769ms) before the kill at the 30s
+  # boundary, the full runtime unmeasured (run 51835531906 there); the 120
+  # repeats the nested-loose-count-gh0067 calibration (the 120 of 4d7249299),
+  # ~9x the measured valgrind reference
+  "defrag-contract=120"
   "defrag-cursors=240"
   "defrag-cycle=330"
   "defrag-dirty-txn-gh0306=270"
