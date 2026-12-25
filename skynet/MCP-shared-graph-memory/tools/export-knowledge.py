@@ -158,7 +158,7 @@ def write_map(path: str, records, links, vocab) -> None:
          "| Куда | Что |",
          "| --- | --- |",
          "| `docs/engineering/` | человеко-ориентированные доки (архитектура, сборка, структура, C++ API, тесты, бэклог техдолга…) |",
-         "| `skynet/knowledge-records.yaml` | машинный экспорт записей + связей + словаря |",
+         "| `skynet/knowledge-records.yaml` | машинный экспорт записей + связей + словаря (allow-list `ALLOWED_PREFIXES`/`EXCLUDED_KEYS` в `tools/export-knowledge.py` модуля; вне git — роевые записи, события и сессионное/рабочее состояние) |",
          "| этот файл | карта знаний (мета) |",
          "| `skynet/MCP-shared-graph-memory/` | модуль памяти (Store, схема, SKILL, тулзы) |",
          "| `skynet/git-history-policy.md` | правило перезаписи истории/публикации |",
