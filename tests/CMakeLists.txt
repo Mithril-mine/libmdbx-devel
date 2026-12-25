@@ -624,6 +624,22 @@ else()
         TIMEOUT 3600)
       set_property(TEST rkl-full APPEND PROPERTY
         ENVIRONMENT "MDBX_RKL_EDGES=1")
+      if(ENABLE_MEMCHECK)
+        # The valgrind profile: the stochastic loop's bound is the OR of the cases and
+        # loops limits (`tst_cases < limit_cases || loop < limit_loops`); a loop is 720
+        # cases (36 width/n pairs over the widths 2..9 by 20 fibonacci starts < 4242,
+        # one tst_cases per call), so the default (74088, 42) is cases-bound at ~103
+        # loops and the profile stops at 1764 cases ~ 3 loops / 2160 cases - a ~x34
+        # cut, with the hole probes cut by the same 42 to 329. The detector's wall of
+        # the full run (602.02s of the 2026-12-25 -j48 re-measure,
+        # issue https://github.com/Mithril-mine/libmdbx-devel/issues/1074) measured
+        # 15.52s solo; the full stress remains for the non-Valgrind scopes
+        # (tests/AGENTS.md, "Coverage honesty"), the routine rkl entry above keeps its
+        # own bounded profile, and the TIMEOUT 3600 stays - it keys on the native
+        # Windows legs (no scale factor there), not on this profile.
+        set_property(TEST rkl-full APPEND PROPERTY
+          ENVIRONMENT "MDBX_RKL_CASES=1764;MDBX_RKL_LOOPS=1;MDBX_RKL_HOLE_PROBES=329")
+      endif()
     endif()
 
     # SIMD scan4seq differential (white-box: src/gc-scan4seq.h, extracted from
