@@ -1646,8 +1646,11 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
     jitter4testing(true);
     if (!env->incore) {
       if (!MDBX_AVOID_MSYNC)
-        /* sync meta-pages */
-        rc = dxb_msync(env, NUM_METAS, (flags & MDBX_NOMETASYNC) ? MDBX_SYNC_NONE : MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
+        /* sync meta-pages: durability-grade for the steady-carrying commits, an
+         * asynchronous kick otherwise, i.e. for MDBX_NOMETASYNC and ENV_UNSYNC
+         * (MDBX_SAFE_NOSYNC) whose current commit must not be flushed */
+        rc = dxb_msync(env, NUM_METAS,
+                       (flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) ? MDBX_SYNC_NONE : MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
       else {
         if (MDBX_ENABLE_PGOP_STAT)
           env->lck->pgops.wops.weak += 1;
@@ -1655,7 +1658,9 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
         rc = osal_pwrite(env->fd4meta, page, env->ps, ptr_dist(page, env->dxb_mmap.base));
         if (likely(rc == MDBX_SUCCESS)) {
           osal_flush_incoherent_mmap(target, sizeof(meta_t), globals.sys_pagesize);
-          if ((flags & MDBX_NOMETASYNC) == 0 && env->fd4meta == env->lazy_fd)
+          /* as above: MDBX_NOMETASYNC and ENV_UNSYNC (MDBX_SAFE_NOSYNC) leave
+           * the current commit's meta unflushed */
+          if ((flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) == 0 && env->fd4meta == env->lazy_fd)
             rc = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
         }
       }
@@ -1678,9 +1683,12 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
       goto fail;
     }
     osal_flush_incoherent_mmap(target, sizeof(meta_t), globals.sys_pagesize);
-    /* sync meta-pages */
+    /* sync meta-pages: for MDBX_NOMETASYNC and ENV_UNSYNC (MDBX_SAFE_NOSYNC)
+     * the just-written meta stays unflushed and joins the unsynced-pages
+     * accounting, exactly as the MDBX_NOMETASYNC leg does; a later forced
+     * sync (autosync, mdbx_env_sync_ex, close) makes it steady */
     if (env->fd4meta == env->lazy_fd && !env->incore) {
-      if (flags & MDBX_NOMETASYNC)
+      if (flags & (MDBX_NOMETASYNC | ENV_UNSYNC))
         env->lck->unsynced_pages.weak += 1;
       else {
         rc = dxb_fsync(env, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
@@ -1701,7 +1709,13 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
       goto fail;
   }
 
-  const uint32_t sync_txnid_dist = ((flags & MDBX_NOMETASYNC) == 0)                     ? 0
+  /* The deferred-meta visibility: for MDBX_NOMETASYNC and ENV_UNSYNC
+   * (MDBX_SAFE_NOSYNC) the meta_sync_txnid marker lags the txnid, exactly as
+   * for MDBX_NOMETASYNC alone, so env_sync()'s early-bailout (which checks
+   * the marker before the force) is not fooled by a steady meta that never
+   * reached the disk, and the meta_sync() follow-up supplies the durable
+   * grade for the unflushed legs. */
+  const uint32_t sync_txnid_dist = ((flags & (MDBX_NOMETASYNC | ENV_UNSYNC)) == 0)      ? 0
                                    : ((flags & MDBX_WRITEMAP) == 0 || MDBX_AVOID_MSYNC) ? MDBX_NOMETASYNC_LAZY_FD
                                                                                         : MDBX_NOMETASYNC_LAZY_WRITEMAP;
   env->lck->meta_sync_txnid.weak = pending->txnid_a[__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__].weak - sync_txnid_dist;
