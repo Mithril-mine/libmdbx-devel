@@ -259,14 +259,14 @@ void make_multi_value_table(const char *path, const char *name) {
 } /* namespace */
 
 TEST(dupsort_seek_value_gh0378, dupsort) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDbPath});
+  MDBX_TST_TIMEOUT_SKIP();
   check_legs(MDBX_DUPSORT);
 }
 
 TEST(dupsort_seek_value_gh0378, dupfixed) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDbPath});
+  MDBX_TST_TIMEOUT_SKIP();
   check_legs(MDBX_DUPSORT | MDBX_DUPFIXED);
 }
 
@@ -275,8 +275,8 @@ TEST(dupsort_seek_value_gh0378, dupfixed) {
  * transaction. Exactly one predicate call (the start record) and a usable
  * cursor are expected. */
 TEST(dupsort_seek_value_gh0378, gh0695_seek_rows_single_value) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kScanDupDbPath});
+  MDBX_TST_TIMEOUT_SKIP();
   make_single_value_table(kScanDupDbPath, "d", MDBX_DUPSORT);
 
   mdbx::env_managed env(kScanDupDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
@@ -302,8 +302,8 @@ TEST(dupsort_seek_value_gh0378, gh0695_seek_rows_single_value) {
  * turn ops skipped the predicate entirely, leaving the start record
  * unchecked. */
 TEST(dupsort_seek_value_gh0378, gh0695_plain_table) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kScanPlainDbPath});
+  MDBX_TST_TIMEOUT_SKIP();
   make_single_value_table(kScanPlainDbPath, "p", MDBX_db_flags_t());
 
   mdbx::env_managed env(kScanPlainDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
@@ -327,8 +327,8 @@ TEST(dupsort_seek_value_gh0378, gh0695_plain_table) {
  * visit every value of the current key - both from FIRST and from a seek
  * that points the inner cursor. */
 TEST(dupsort_seek_value_gh0378, gh0695_multi_value_iteration) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kScanDupDbPath});
+  MDBX_TST_TIMEOUT_SKIP();
   make_multi_value_table(kScanDupDbPath, "d");
 
   mdbx::env_managed env(kScanDupDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
@@ -471,14 +471,14 @@ void check_matrix(const char *name, MDBX_db_flags_t extra) {
 } /* namespace gh0707 */
 
 TEST(dupsort_seek_value_gh0378, gh0707_scan_next_turn_eof) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({gh0707::kScanEofDbPath});
+  MDBX_TST_TIMEOUT_SKIP();
   gh0707::check_matrix("plain", MDBX_CREATE);
 }
 
 TEST(dupsort_seek_value_gh0378, gh0707_scan_next_turn_eof_dupsort) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({gh0707::kScanEofDbPath});
+  MDBX_TST_TIMEOUT_SKIP();
   gh0707::check_matrix("dups", MDBX_DUPSORT);
 }
 
@@ -593,7 +593,7 @@ void check_matrix() {
 } /* namespace gh713 */
 
 TEST(dupsort_seek_value_gh0378, gh713_first_last_dup_after_delete) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({gh713::kDupAfterDelDbPath});
+  MDBX_TST_TIMEOUT_SKIP();
   gh713::check_matrix();
 }

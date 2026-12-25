@@ -96,8 +96,8 @@ void expect_poisoned_txn_and_intact_record(mdbx::env_managed &env, mdbx::txn_man
 /* The delete leg: the audit validation of the del tail fails after the record is deleted; the
  * error must leave the transaction not committable. */
 TEST(del_put_error_poisons_txn_gh0757, del_after_delete) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   /* Two records: with a single one the delete would empty the tree and the del tail's
@@ -127,8 +127,8 @@ TEST(del_put_error_poisons_txn_gh0757, del_after_delete) {
 /* The put leg: the audit validation of the put tail fails after the record is rewritten with the
  * new value; the error must leave the transaction not committable. */
 TEST(del_put_error_poisons_txn_gh0757, put_after_change) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   ASSERT_NO_FATAL_FAILURE(load_one(env, "key-0757", "value-0757"));

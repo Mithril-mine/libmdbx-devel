@@ -413,8 +413,8 @@ void nested_tree_cut_from(unsigned begin_value) {
  * first deletion: the count of the table has followed the deletion on the
  * error exit of the loop - the transaction must refuse to commit. */
 TEST(cut_txn_error, bunch_dup_only_partial_cut_marks_txn) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env;
   const MDBX_dbi dbi = load(kDb, env, kSubpage);
 
@@ -444,8 +444,8 @@ TEST(cut_txn_error, bunch_dup_only_partial_cut_marks_txn) {
  * deletion must refuse to commit all the same: the exit of the loop makes the
  * count of the table follow the clone's deletion. */
 TEST(cut_txn_error, range_partial_cut_on_the_begin_trimmer_marks_txn) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env;
   const MDBX_dbi dbi = load(kDb, env, kSubpage);
 
@@ -482,8 +482,8 @@ TEST(cut_txn_error, range_partial_cut_in_a_nested_tree_marks_txn) {
  * intact, where an unconditional marking of every failure would catch this
  * one too. */
 TEST(cut_txn_error, failure_before_the_first_deletion_keeps_txn_committable) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env;
   const MDBX_dbi dbi = load(kDb, env, kSubpage);
 
@@ -514,8 +514,8 @@ TEST(cut_txn_error, failure_before_the_first_deletion_keeps_txn_committable) {
  * but that level has lowered the count of the table per retired page, so the
  * count sees the cut. */
 TEST(cut_txn_error, range_partial_cut_on_the_zikkurat_level_marks_txn) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env;
   const MDBX_dbi dbi = load(kDb, env, kPagedPlain, 4096);
 
@@ -565,8 +565,8 @@ std::string dump_cells(const std::vector<cell_outcome> &cells, const char *kind)
  * an action with no cell that failed after a deletion fails it, and dumps the
  * outcomes of all its cells. */
 TEST(cut_txn_error, bunch_actions_failed_after_a_deletion) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   matrix_env matrix;
   /* the cells that failed after a deletion, per kind of table and per action */
   size_t driven[2][MDBX_DELETE_WHOLE + 1] = {};
@@ -613,8 +613,8 @@ TEST(cut_txn_error, bunch_actions_failed_after_a_deletion) {
  * records, with a fault armed right after a deletion; complete the same way,
  * with the outcomes of an incomplete form dumped. */
 TEST(cut_txn_error, range_forms_failed_after_a_deletion) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   matrix_env matrix;
   constexpr size_t kFormCount = sizeof(cut_model::kRangeForms) / sizeof(cut_model::kRangeForms[0]);
   /* the cells that failed after a deletion, per form */

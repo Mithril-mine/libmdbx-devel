@@ -70,8 +70,8 @@ protected:
  * the new last one with eof() true. All three CURRENT operations refuse, the
  * park survives them, and PREV re-enters the record. */
 TEST_F(z2_crud_refuse_gh0691, plain_last_record_park_refuses_current) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kPlainDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kPlainDb, mdbx::create_parameters(), mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.open_map(nullptr);
@@ -136,8 +136,8 @@ TEST_F(z2_crud_refuse_gh0691, plain_last_record_park_refuses_current) {
 /* The same park class on a DUPSORT table: the last key's whole dupset deleted
  * with MDBX_ALLDUPS, the cursor parked on the new last key. */
 TEST_F(z2_crud_refuse_gh0691, dupsort_last_record_park_refuses_current) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDupDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDupDb, mdbx::create_parameters(), mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.create_map(nullptr, mdbx::key_mode::usual, mdbx::value_mode::multi);
@@ -193,8 +193,8 @@ TEST_F(z2_crud_refuse_gh0691, dupsort_last_record_park_refuses_current) {
  * eof-soft park on the last record (after MDBX_LAST + MDBX_NEXT) stays
  * readable and CRUD-capable. */
 TEST_F(z2_crud_refuse_gh0691, seek_miss_refuses_and_eof_soft_stays_usable) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kControlDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kControlDb, mdbx::create_parameters(), mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.open_map(nullptr);

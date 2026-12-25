@@ -70,9 +70,9 @@ void verify_two_names(const std::string &db, const char *present, const char *ab
 }
 
 TEST(rename_abort_restore_gh0307, top_level_rename_abort) {
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-a.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0;
@@ -95,9 +95,9 @@ TEST(rename_abort_restore_gh0307, top_level_rename_abort) {
 }
 
 TEST(rename_abort_restore_gh0307, nested_rename_abort_parent_commit) {
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-b.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0;
@@ -117,9 +117,9 @@ TEST(rename_abort_restore_gh0307, nested_rename_abort_parent_commit) {
 }
 
 TEST(rename_abort_restore_gh0307, rename_commit_is_unchanged) {
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-c.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0;
@@ -138,9 +138,9 @@ TEST(rename_abort_restore_gh0307, rename_commit_is_unchanged) {
 }
 
 TEST(rename_abort_restore_gh0307, top_level_double_rename_abort) {
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-d.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0;
@@ -159,9 +159,9 @@ TEST(rename_abort_restore_gh0307, top_level_double_rename_abort) {
 }
 
 TEST(rename_abort_restore_gh0307, nested_rename_commit_parent_abort) {
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-e.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0;
@@ -181,9 +181,9 @@ TEST(rename_abort_restore_gh0307, nested_rename_commit_parent_abort) {
 }
 
 TEST(rename_abort_restore_gh0307, create_rename_abort_recreate) {
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307-f.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
@@ -271,16 +271,16 @@ static void drop_in_nested_scenario(const std::string &db, bool parent_commit) {
 }
 
 TEST(rename_abort_restore_gh0307, pp7_nested_drop_commit_then_parent_commit) {
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307d.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   drop_in_nested_scenario(db, true);
 }
 
 TEST(rename_abort_restore_gh0307, pp8_nested_drop_commit_then_parent_abort) {
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307e.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   drop_in_nested_scenario(db, false);
 }
 
@@ -289,9 +289,9 @@ TEST(rename_abort_restore_gh0307, pp8_nested_drop_commit_then_parent_abort) {
  * undo-цепочку (передачей родителю); затем abort родителя откатывает
  * и переименование (undo применяется), и удаление (tree rollback). */
 TEST(rename_abort_restore_gh0307, pp9_nested_drop_and_rename_commit_parent_abort) {
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0307f.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 

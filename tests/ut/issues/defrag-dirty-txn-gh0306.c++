@@ -34,9 +34,9 @@
 namespace {
 
 TEST(defrag_dirty_txn_gh0306, defrag_inside_dirty_write_txn_commits_moved_pages) {
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0306.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(
       db,
       mdbx::env_managed::create_parameters()

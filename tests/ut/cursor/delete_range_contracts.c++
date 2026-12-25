@@ -171,9 +171,9 @@ model_t model_drop_range(model_t m, unsigned k1, unsigned v1, unsigned k2, unsig
 } // namespace
 
 TEST(delete_range_contracts, dupsort_axes) {
-  MDBX_TST_TIMEOUT_SKIP();
   /* DUPSORT = 0x04, DUPSORT|DUPFIXED = 0x14: one database file per axis */
   const env_files_guard guard({kDb, "dr-00000004.mdbx", "dr-00000014.mdbx"});
+  MDBX_TST_TIMEOUT_SKIP();
   const MDBX_db_flags_t axes[] = {MDBX_DUPSORT, static_cast<MDBX_db_flags_t>(MDBX_DUPSORT | MDBX_DUPFIXED)};
 
   for (const MDBX_db_flags_t flags : axes) {
@@ -351,8 +351,8 @@ TEST(delete_range_contracts, dupsort_axes) {
 }
 
 TEST(delete_range_contracts, bunch_actions) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
 
@@ -516,8 +516,8 @@ void expect_bushes(const mdbx::txn &txn, MDBX_dbi dbi, const std::vector<std::pa
 
 /* bunch_delete on a plain table from every edge state */
 TEST(delete_range_contracts, bunch_edge_states_plain) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
 
@@ -755,8 +755,8 @@ TEST(delete_range_contracts, bunch_edge_states_plain) {
 
 /* bunch_delete on a DUPSORT table from the dupset edge states */
 TEST(delete_range_contracts, bunch_edge_states_dupsort) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
 
@@ -932,8 +932,8 @@ TEST(delete_range_contracts, bunch_edge_states_dupsort) {
  * there), and by MDBX_LAST / MDBX_LAST_DUP, whose readable mark the admission
  * consumes. */
 TEST(delete_range_contracts, nothing_after_keeps_cursor_usable) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
 
@@ -1008,8 +1008,8 @@ TEST(delete_range_contracts, nothing_after_keeps_cursor_usable) {
 /* mdbx_cursor_delete_range() endpoints from the edge states: the same
  * admission contract as the bunch actions */
 TEST(delete_range_contracts, delete_range_edge_states) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
 
@@ -1508,8 +1508,8 @@ bool range_cell(const matrix &m, const shape &s, const std::vector<record_t> &al
 } // namespace
 
 TEST(delete_range_contracts, cut_state_matrix) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
   const std::vector<shape> shapes = cut_model::shapes_of(env);

@@ -263,8 +263,8 @@ void reader_thread(kick_state_t *st) {
 }
 
 TEST(kick_laggards_retired_revalidate_gh1049, hsr_space_pair_matches_reader_table) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDbPath});
+  MDBX_TST_TIMEOUT_SKIP();
   /* the jitter leg widens the safe64 windows the kick loop revalidates */
   const debug_flags_guard jitter(MDBX_DBG_JITTER);
   /* the engine's hsr-kick NOTICE records route into the unit's record file,

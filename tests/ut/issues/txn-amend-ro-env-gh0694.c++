@@ -132,8 +132,8 @@ void must_refuse_again(MDBX_txn *txn, MDBX_txn_flags_t flags) {
 /* the read-only environment with a lock file: the plain form of the call
  * used to take the write lock and crash */
 TEST(txn_amend_ro_env_gh0694, with_lockfile) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   ASSERT_TRUE(make_db(kDb));
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0),
@@ -160,12 +160,12 @@ TEST(txn_amend_ro_env_gh0694, with_lockfile) {
  * refused MDBX_EPERM before any lock; the TRY form skipped the park, took
  * the lock and crashed */
 TEST(txn_amend_ro_env_gh0694, lckless_try) {
+  const env_files_guard guard({kDb});
   MDBX_TST_TIMEOUT_SKIP();
 #if !defined(_WIN32)
   if (::geteuid() == 0)
     GTEST_SKIP() << "the lck-less mode cannot be induced via file permissions under root";
 #endif
-  const env_files_guard guard({kDb});
   ASSERT_TRUE(make_db(kDb));
 
   /* declared before the environment: on the unwind the environment closes

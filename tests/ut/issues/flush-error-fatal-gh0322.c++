@@ -57,9 +57,9 @@ void put_some(mdbx::env_managed &env) {
 /* Item 1: a failed pre-sync of data pages must make the environment fatal,
  * so a retry cannot sign a steady meta over the lost pages. */
 TEST(flush_error_fatal_gh0322, pp1_failed_presync_marks_env_fatal) {
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0322a.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   ASSERT_NO_THROW(env.set_extra_option(mdbx::env::extra_runtime_option::presync_threshold, 0));
@@ -83,9 +83,9 @@ TEST(flush_error_fatal_gh0322, pp1_failed_presync_marks_env_fatal) {
 /* Item 2: a failed flush of the meta pages must make the environment fatal,
  * so a retry cannot record a meta page as synced when it was not. */
 TEST(flush_error_fatal_gh0322, pp2_failed_meta_sync_marks_env_fatal) {
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0322c.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().write_mapped_io().half_synchronous_weak_last(), false);
   ASSERT_NO_THROW(env.set_extra_option(mdbx::env::extra_runtime_option::presync_threshold, 0));

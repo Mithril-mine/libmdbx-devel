@@ -80,9 +80,9 @@ probe_passes probe_parse(const char *reply) {
 }
 
 TEST(oldest_reader_scan_gh0325, oldest_reader_scan_is_bounded_under_reader_churn) {
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0325.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_readers(64).write_file_io().lazy_weak_tail(), false);
 

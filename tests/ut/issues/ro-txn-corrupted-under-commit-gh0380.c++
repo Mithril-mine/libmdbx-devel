@@ -208,8 +208,8 @@ void remove_db_files(const char *path) {
 } /* namespace */
 
 TEST(ro_txn_corrupted_under_commit_gh0380, reader_never_sees_reused_pages) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDbPath});
+  MDBX_TST_TIMEOUT_SKIP();
 
   shared_state st;
   writer_stage stage;

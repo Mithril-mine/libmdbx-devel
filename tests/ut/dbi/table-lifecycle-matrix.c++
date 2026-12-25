@@ -88,8 +88,8 @@ void expect_value(const MDBX_val &value) {
  * served until then"), and A2: after W's abort the SAME handle of R keeps working without a re-open
  * (the mdbx_drop() doc: "if the transaction is aborted, the deletion is discarded and no handle is touched"). */
 TEST(table_lifecycle_matrix, uncommitted_drop_serves_reader) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
   make_t(env);
 
@@ -127,8 +127,8 @@ TEST(table_lifecycle_matrix, uncommitted_drop_serves_reader) {
  * transaction carrying it (the mdbx_drop() doc); until then the reader is served (the dropped-table-handle-close-timing
  * lemma, a nested commit discharges nothing). */
 TEST(table_lifecycle_matrix, nested_drop_outermost_commit) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
   make_t(env);
 
@@ -158,8 +158,8 @@ TEST(table_lifecycle_matrix, nested_drop_outermost_commit) {
  * the mdbx_dbi_open() doc's re-create contract is stated for OTHER flags; the same-flags re-create keeps the reader
  * served and sets no MDBX_DBI_STALE (the doc decision; the flags_ex state doc is refined in the same PR). */
 TEST(table_lifecycle_matrix, same_flags_recreate_uncommitted_serves_reader) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
   make_t(env);
 
@@ -188,8 +188,8 @@ TEST(table_lifecycle_matrix, same_flags_recreate_uncommitted_serves_reader) {
  * detachment by the slot's sequence drift, which the same-flags re-create does not cause), and the snapshot
  * keeps serving the reader's own data. */
 TEST(table_lifecycle_matrix, same_flags_recreate_commit_no_stale) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
   make_t(env);
 
@@ -219,8 +219,8 @@ TEST(table_lifecycle_matrix, same_flags_recreate_commit_no_stale) {
  * and the ACCEDE|CREATE combinations are refused with MDBX_EINVAL (the documented refusal, mdbx.h ACCEDE doc in
  * this PR). */
 TEST(table_lifecycle_matrix, accede_combinations) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
 
   mdbx::txn_managed r = env.start_read(); /* the snapshot predates "t" */
@@ -257,8 +257,8 @@ TEST(table_lifecycle_matrix, accede_combinations) {
  * bullet of the mdbx_dbi_open() doc forbids it in a read-only transaction or a read-only environment, and
  * dbi_open() answers the refusal before the name scan. */
 TEST(table_lifecycle_matrix, open_create_read_only_refused) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
 
   mdbx::txn_managed r = env.start_read();
@@ -271,8 +271,8 @@ TEST(table_lifecycle_matrix, open_create_read_only_refused) {
 /* C1/C4A (probe): the writer's rename and sequence increment over a handle whose name a committed nested drop
  * deleted in-family answer MDBX_BAD_DBI (the mdbx_dbi_rename() and mdbx_dbi_sequence() docs). */
 TEST(table_lifecycle_matrix, dead_handle_writer_answers) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
   make_t(env);
 
@@ -297,8 +297,8 @@ TEST(table_lifecycle_matrix, dead_handle_writer_answers) {
  * doc), mdbx_dbi_close() of the already-freed handle answers MDBX_BAD_DBI (mdbx.h dbi_close doc, refined in this PR),
  * and the get by the number answers MDBX_BAD_DBI (the mdbx_get() doc family). */
 TEST(table_lifecycle_matrix, dead_handle_freed_reader_answers) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
   make_t(env);
 
@@ -325,8 +325,8 @@ TEST(table_lifecycle_matrix, dead_handle_freed_reader_answers) {
 /* C6 (probe): mdbx_dbi_close() of a handle killed by a foreign uncommitted re-create switch answers
  * MDBX_DANGLING_DBI (mdbx.h dbi_close doc, refined in this PR). */
 TEST(table_lifecycle_matrix, close_after_recreate_kill) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
   make_t(env);
 
@@ -349,8 +349,8 @@ TEST(table_lifecycle_matrix, close_after_recreate_kill) {
  * operations over a handle after the caller's own close answer MDBX_BAD_DBI (mdbx.h dbi_close doc, refined in
  * this PR). */
 TEST(table_lifecycle_matrix, close_repeat_and_use_after) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
   make_t(env);
 
@@ -379,8 +379,8 @@ TEST(table_lifecycle_matrix, close_repeat_and_use_after) {
  * old number is dead (the table-absent-in-snapshot-codes lemma), while the fresh open by the name serves the reader's
  * own snapshot. */
 TEST(table_lifecycle_matrix, slot_reuse_by_new_name) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
   make_t(env);
 
@@ -415,8 +415,8 @@ TEST(table_lifecycle_matrix, slot_reuse_by_new_name) {
 /* E1 (probe): the depth-2 nested chain - the committed drop of the innermost nested txn closes the reader's
  * handle only at the outermost commit (the mdbx_drop() doc). */
 TEST(table_lifecycle_matrix, depth2_outermost_commit) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
   make_t(env);
 
@@ -442,8 +442,8 @@ TEST(table_lifecycle_matrix, depth2_outermost_commit) {
 
 /* E2 (probe): an abort at any depth discards the deletion, no handle is touched (the mdbx_drop() doc). */
 TEST(table_lifecycle_matrix, depth2_abort_discards) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
   make_t(env);
 
@@ -472,8 +472,8 @@ TEST(table_lifecycle_matrix, depth2_abort_discards) {
  * un-parking only for autounpark=true, the parked answer's placement is the flags_ex doc (refined in this
  * PR). */
 TEST(table_lifecycle_matrix, parked_fresh_answers) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
   make_t(env);
 
@@ -494,8 +494,8 @@ TEST(table_lifecycle_matrix, parked_fresh_answers) {
  * drop answers MDBX_BAD_DBI - the invalid handle answers before the parked answer (mdbx.h flags_ex retval
  * order, refined in this PR); the get answers MDBX_BAD_TXN (the flags_ex doc). */
 TEST(table_lifecycle_matrix, parked_freed_slot_answers) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
   make_t(env);
 
@@ -523,8 +523,8 @@ TEST(table_lifecycle_matrix, parked_freed_slot_answers) {
  * MDBX_SUCCESS (the valid handle does not meet the invalid-handle leg), the get answers MDBX_BAD_TXN
  * (the flags_ex doc). */
 TEST(table_lifecycle_matrix, parked_stale_shape_answers) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
   make_t(env);
 
@@ -548,8 +548,8 @@ TEST(table_lifecycle_matrix, parked_stale_shape_answers) {
 /* G (probe): the maxdbs exhaustion - the CREATE of a new name answers MDBX_DBS_FULL (the mdbx_dbi_open() DBS_FULL
  * retval), and after a committed drop freed a slot the open succeeds again. */
 TEST(table_lifecycle_matrix, maxdbs_exhaustion) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env(3);
   make_t(env);
   {
@@ -584,8 +584,8 @@ TEST(table_lifecycle_matrix, maxdbs_exhaustion) {
  * probe-bus (self-skips where it is not built in or not activated, tests/AGENTS.md "Coverage honesty"); the mechanism
  * is the gh1003 unit's. */
 TEST(table_lifecycle_matrix, family_created_enomem_commit_gone) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
 
   mdbx::txn_managed w = env.start_write();
@@ -626,8 +626,8 @@ TEST(table_lifecycle_matrix, family_created_enomem_commit_gone) {
  * incarnation's record committed, and the pre-switch record is invisible to a fresh reader of the
  * REVERSEKEY table. */
 TEST(table_lifecycle_matrix, carrier_put_follows_recreate_switch) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
 
   { /* the pre-switch incarnation: defaults, k1 = v1, committed. */
@@ -694,8 +694,8 @@ TEST(table_lifecycle_matrix, carrier_put_follows_recreate_switch) {
  * during the park stays invisible (the absent-from-snapshot NOTFOUND, the mdbx_dbi_open() retval), and
  * the reader's own data is served. */
 TEST(table_lifecycle_matrix, unpark_preserves_pre_park_snapshot) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env = open_env();
   make_t(env);
 

@@ -329,11 +329,11 @@ TEST(defrag_contract, adopted_txn_checkpoint_commits_and_detaches) {
 }
 
 TEST(defrag_contract, structure_limit_is_not_an_error) {
+  const env_files_guard guard({"defrag-contract-stuck.mdbx"});
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
   }
-  const env_files_guard guard({"defrag-contract-stuck.mdbx"});
   const char *kDb = "defrag-contract-stuck.mdbx";
   mdbx::env_managed env(kDb,
                         mdbx::env_managed::create_parameters()

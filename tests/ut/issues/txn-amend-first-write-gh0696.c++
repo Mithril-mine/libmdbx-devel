@@ -97,8 +97,8 @@ mdbx::env_managed open_rw(const char *path) {
 /* the documented use - read, then upgrade the same snapshot to a write and commit it: on a fresh
  * environment handle the amended transaction was unusable and the commit failed */
 TEST(txn_amend_first_write_gh0696, amend_then_commit) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   ASSERT_TRUE(make_db(kDb));
 
   mdbx::env_managed env = open_rw(kDb);
@@ -139,8 +139,8 @@ TEST(txn_amend_first_write_gh0696, amend_then_commit) {
 /* the same first-write amendment terminated by an abort: the abort must succeed and the write
  * lock must be released for the other writers */
 TEST(txn_amend_first_write_gh0696, amend_then_abort) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   ASSERT_TRUE(make_db(kDb));
 
   mdbx::env_managed env = open_rw(kDb);
@@ -157,8 +157,8 @@ TEST(txn_amend_first_write_gh0696, amend_then_abort) {
 /* the control: the amendment after a write transaction that mdbx_txn_begin_ex() started - the
  * signature is already set, the amendment must keep working with and without the fix */
 TEST(txn_amend_first_write_gh0696, amend_after_write_txn) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   ASSERT_TRUE(make_db(kDb));
 
   mdbx::env_managed env = open_rw(kDb);

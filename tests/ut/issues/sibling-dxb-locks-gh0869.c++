@@ -545,8 +545,8 @@ void end_child(const pid_t child, mdbx_tst::child_guard &reaper, int &go_fd, con
  * the close that drops nothing stays the only one, and the sibling's
  * whole-file lock survives it. */
 TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_refused_delete_close) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
 
@@ -658,8 +658,8 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_refused_delete_close) {
  * the unpublished lck descriptor, and the restore under the close takes the
  * holder's lock back. */
 TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_failed_open_cleanup) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
 
@@ -737,8 +737,8 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_failed_open_cleanup) {
  * Green: the dxb-keyed fallback of the same branch hands the sibling to the
  * restore, and the whole-file lock is taken back under the close. */
 TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_holder_close_with_a_lckless_sibling) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
 
@@ -821,8 +821,8 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_holder_close_with_a_lckles
  * the lck-file is genuinely gone, the data file is the only key that
  * reaches the sibling - and answers `MDBX_BUSY` with the files intact. */
 TEST(sibling_dxb_locks_gh0869, delete_refuses_under_a_lckless_sibling_without_the_lck_file) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
 
@@ -877,8 +877,8 @@ TEST(sibling_dxb_locks_gh0869, delete_refuses_under_a_lckless_sibling_without_th
  * way env_open() forms it, the search finds the holder by it, and the
  * restore takes the holder's lock back under the close. */
 TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_preopen_descriptor_close) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
 
@@ -937,8 +937,8 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_preopen_descriptor_close) 
  * a lck-less neighbor is restored by its whole-file form, and the same probe
  * is refused. */
 TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_holder_close_with_a_lckless_ro_sibling) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
 
@@ -1037,8 +1037,8 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_holder_close_with_a_lckles
  * whole-file form, the read probe of the process's own byte - about the
  * byte form. */
 TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_holder_close_with_mixed_forms) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
 
@@ -1131,8 +1131,8 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_holder_close_with_mixed_fo
  * probe at the reader's own byte stays refused, and the byte that is no pid
  * of any process stays free. */
 TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_preopen_close_with_a_cooperative_ro_holder) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
 
@@ -1223,8 +1223,8 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_preopen_close_with_a_coope
  * waited for the parent's release byte), until the unit's own timeout killed
  * it. */
 TEST(sibling_dxb_locks_gh0869, close_returns_under_a_window_contention) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
 

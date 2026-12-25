@@ -122,9 +122,9 @@ void writer_loop(shared_state *st, unsigned seed) {
 } /* namespace */
 
 TEST(nonwritemap_meta_torn_read_gh0710, readers_survive_concurrent_commits) {
+  const env_files_guard guard({kDbPath});
   MDBX_TST_TIMEOUT_SKIP();
 
-  const env_files_guard guard({kDbPath});
   /* No custom geometry: the default one grows as the 100K-key seed and the churn need, and a
    * hand-set size upper would be a constant the 32-bit legs cannot fit into their envelope
    * (on win32 a 1 GiB upper failed the open with MDBX_TOO_LARGE). */

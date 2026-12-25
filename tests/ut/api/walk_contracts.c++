@@ -179,8 +179,8 @@ static void build_shape_db(const char *path, mdbx::env_managed &env, uint32_t &p
 } // namespace
 
 TEST(walk_contracts, shape_accounting_exact) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env;
   uint32_t ps = 0;
   build_shape_db(kDb, env, ps);
@@ -225,8 +225,8 @@ TEST(walk_contracts, shape_accounting_exact) {
 }
 
 TEST(walk_contracts, raw_visitor_byte_accounting) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env;
   uint32_t ps = 0;
   build_shape_db(kDb, env, ps);
