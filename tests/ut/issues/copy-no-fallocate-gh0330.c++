@@ -13,9 +13,10 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/exit-code.h++"
 #include "../test-env.h++"
@@ -60,25 +61,31 @@ struct mount_dir_scope {
   ~mount_dir_scope() { rmdir(kMountDir); }
 };
 
+/* Runs in the parent before the fork, so it owns the handles through the
+ * managed C++ API; the chain's code is returned to the caller as before.
+ * The source's flags already were the light durability (MDBX_SAFE_NOSYNC),
+ * carried by operate_parameters::lazy_weak_tail() here. */
 int create_source() {
-  MDBX_env *env = nullptr;
-  int rc = mdbx_env_create(&env);
+  mdbx::env_managed env;
+  int rc = mdbx_tst_rc_of([&] {
+    env = mdbx::env_managed(kSourceDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                            mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
+  });
+  mdbx::txn_managed txn;
   if (rc == MDBX_SUCCESS)
-    rc = mdbx_env_open(env, kSourceDb, MDBX_NOSUBDIR | MDBX_SAFE_NOSYNC, 0644);
-  MDBX_txn *txn = nullptr;
-  if (rc == MDBX_SUCCESS)
-    rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn);
+    rc = mdbx_tst_rc_of([&] { txn = env.start_write(); });
   MDBX_dbi dbi = 0;
   if (rc == MDBX_SUCCESS)
-    rc = mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi);
+    rc = mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi);
   for (int i = 0; rc == MDBX_SUCCESS && i < kRecords; ++i) {
     MDBX_val key = {&i, sizeof(i)}, data = {&i, sizeof(i)};
-    rc = mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT);
+    rc = mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT);
   }
-  if (txn)
-    rc = (rc == MDBX_SUCCESS) ? mdbx_txn_commit(txn) : (mdbx_txn_abort(txn), rc);
-  if (env)
-    mdbx_env_close(env);
+  if (txn.handle() && rc == MDBX_SUCCESS)
+    rc = mdbx_tst_rc_of([&] { txn.commit(); });
+  /* a failed put leaves the transaction to abort on the scope exit, as the
+   * original's unchecked abort did; a failed commit has consumed it; the
+   * environment releases the same way */
   return rc;
 }
 
@@ -126,7 +133,8 @@ bool write_file(const char *path, const std::string &text) {
   return ok;
 }
 
-/* The child's work; returns its exit status (kSkip when the ramfs cannot be mounted). */
+/* The child's work; returns its exit status (kSkip when the ramfs cannot be mounted).
+ * The forked child keeps the C calls (tests/AGENTS.md, "Hygiene and handles"). */
 int copy_to_ramfs() {
   const uid_t uid = getuid();
   const gid_t gid = getgid();

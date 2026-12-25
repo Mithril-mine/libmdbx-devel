@@ -15,6 +15,7 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -57,64 +58,54 @@ static void remove_db(const char *path) {
   }
 }
 
-static MDBX_env *open_dupsort_env(const char *path, MDBX_dbi *dbi_out) {
-  MDBX_env *env = nullptr;
-  if (mdbx_env_create(&env) != MDBX_SUCCESS)
-    return nullptr;
-  if (mdbx_env_set_geometry(env, -1, -1, 16 << 20, -1, -1, -1) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return nullptr;
-  }
-  if (mdbx_env_set_maxdbs(env, 8) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return nullptr;
-  }
-  if (mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return nullptr;
-  }
-
-  MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env, nullptr, MDBX_txn_flags_t(0), &txn) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return nullptr;
-  }
+/* Returns an empty (closed) environment on any failure, so the caller's
+ * `handle() != nullptr` check is the original's nullptr check. */
+static mdbx::env_managed open_dupsort_env(const char *path, MDBX_dbi *dbi_out) {
+  mdbx::env_managed env;
+  if (mdbx_tst_rc_of([&] {
+        env = mdbx::env_managed(path,
+                                mdbx::env_managed::create_parameters()
+                                    .set_geometry(mdbx::geometry(-1, -1, 16 << 20))
+                                    .set_file_mode_bits(0644),
+                                mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
+      }) != MDBX_SUCCESS)
+    return env;
+  mdbx::txn_managed txn;
+  if (mdbx_tst_rc_of([&] { txn = env.start_write(); }) != MDBX_SUCCESS)
+    return env;
   MDBX_dbi dbi = 0;
-  if (mdbx_dbi_open(txn, "multi", MDBX_DUPSORT | MDBX_CREATE, &dbi) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
-    mdbx_env_close(env);
-    return nullptr;
-  }
+  if (mdbx_dbi_open(txn.handle(), "multi", MDBX_DUPSORT | MDBX_CREATE, &dbi) != MDBX_SUCCESS)
+    /* the transaction aborts and the environment closes on the scope exit,
+     * as the original's unchecked calls did */
+    return env;
   MDBX_val key = {const_cast<char *>("key"), 3};
   MDBX_val first = {const_cast<char *>("first"), 5};
   MDBX_val second = {const_cast<char *>("second"), 6};
-  if (mdbx_put(txn, dbi, &key, &first, MDBX_UPSERT) != MDBX_SUCCESS ||
-      mdbx_put(txn, dbi, &key, &second, MDBX_APPENDDUP) != MDBX_SUCCESS || mdbx_txn_commit(txn) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
-    mdbx_env_close(env);
-    return nullptr;
-  }
+  if (mdbx_put(txn.handle(), dbi, &key, &first, MDBX_UPSERT) != MDBX_SUCCESS ||
+      mdbx_put(txn.handle(), dbi, &key, &second, MDBX_APPENDDUP) != MDBX_SUCCESS)
+    return env;
+  if (mdbx_tst_rc_of([&] { txn.commit(); }) != MDBX_SUCCESS)
+    return env; /* a failed commit has consumed the transaction */
   *dbi_out = dbi;
   return env;
 }
 
-static MDBX_cursor *positioned_cursor(MDBX_env *env, MDBX_dbi dbi, MDBX_txn **txn_out) {
-  MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn) != MDBX_SUCCESS)
-    return nullptr;
-  MDBX_cursor *mc = nullptr;
-  if (mdbx_cursor_open(txn, dbi, &mc) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
-    return nullptr;
-  }
+static mdbx::cursor_managed positioned_cursor(mdbx::env_managed &env, MDBX_dbi dbi, mdbx::txn_managed *txn_out) {
+  mdbx::txn_managed txn;
+  if (mdbx_tst_rc_of([&] { txn = env.start_read(); }) != MDBX_SUCCESS)
+    return mdbx::cursor_managed();
+  mdbx::cursor_managed mc;
+  if (mdbx_tst_rc_of([&] { mc = txn.open_cursor(dbi); }) != MDBX_SUCCESS)
+    /* the transaction aborts on the scope exit, as the original's unchecked
+     * abort did */
+    return mdbx::cursor_managed();
   MDBX_val key = {const_cast<char *>("key"), 3};
   MDBX_val data = {};
-  if (mdbx_cursor_get(mc, &key, &data, MDBX_FIRST) != MDBX_SUCCESS) {
-    mdbx_cursor_close(mc);
-    mdbx_txn_abort(txn);
-    return nullptr;
-  }
-  *txn_out = txn;
+  if (mdbx_cursor_get(mc.handle(), &key, &data, MDBX_FIRST) != MDBX_SUCCESS)
+    /* the cursor closes and the transaction aborts on the scope exit
+     * (destructor order), as the original's unchecked close-then-abort */
+    return mdbx::cursor_managed();
+  *txn_out = std::move(txn);
   return mc;
 }
 
@@ -125,11 +116,11 @@ TEST(count_legacy_size_gh0068, legacy_size_does_not_write_past_buffer) {
   const char *const testdb = "issue68-legacy.mdbx";
   remove_db(testdb);
   MDBX_dbi dbi = 0;
-  MDBX_env *env = open_dupsort_env(testdb, &dbi);
-  ASSERT_NE(env, nullptr);
-  MDBX_txn *rtxn = nullptr;
-  MDBX_cursor *mc = positioned_cursor(env, dbi, &rtxn);
-  ASSERT_NE(mc, nullptr);
+  mdbx::env_managed env = open_dupsort_env(testdb, &dbi);
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::txn_managed rtxn;
+  mdbx::cursor_managed mc = positioned_cursor(env, dbi, &rtxn);
+  ASSERT_NE(nullptr, mc.handle());
 
   const size_t legacy = offsetof(MDBX_stat, ms_mod_txnid);
   ASSERT_EQ(legacy, 40u);
@@ -150,9 +141,9 @@ TEST(count_legacy_size_gh0068, legacy_size_does_not_write_past_buffer) {
   EXPECT_EQ(2u, ((const MDBX_stat *)(const void *)probe.data)->ms_entries);
   EXPECT_EQ(CANARY, probe.canary);
 
-  mdbx_cursor_close(mc);
-  mdbx_txn_abort(rtxn);
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(mc.close());
+  ASSERT_NO_THROW(rtxn.abort());
+  ASSERT_NO_THROW(env.close());
   remove_db(testdb);
 }
 
@@ -163,11 +154,11 @@ TEST(count_legacy_size_gh0068, exact_heap_buffer_is_not_overflowed) {
   const char *const testdb = "issue68-heap.mdbx";
   remove_db(testdb);
   MDBX_dbi dbi = 0;
-  MDBX_env *env = open_dupsort_env(testdb, &dbi);
-  ASSERT_NE(env, nullptr);
-  MDBX_txn *rtxn = nullptr;
-  MDBX_cursor *mc = positioned_cursor(env, dbi, &rtxn);
-  ASSERT_NE(mc, nullptr);
+  mdbx::env_managed env = open_dupsort_env(testdb, &dbi);
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::txn_managed rtxn;
+  mdbx::cursor_managed mc = positioned_cursor(env, dbi, &rtxn);
+  ASSERT_NE(nullptr, mc.handle());
 
   const size_t legacy = offsetof(MDBX_stat, ms_mod_txnid);
   ASSERT_EQ(legacy, 40u);
@@ -183,9 +174,9 @@ TEST(count_legacy_size_gh0068, exact_heap_buffer_is_not_overflowed) {
   EXPECT_EQ(2u, count);
 
   std::free(buf);
-  mdbx_cursor_close(mc);
-  mdbx_txn_abort(rtxn);
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(mc.close());
+  ASSERT_NO_THROW(rtxn.abort());
+  ASSERT_NO_THROW(env.close());
   remove_db(testdb);
 }
 
@@ -196,11 +187,11 @@ TEST(count_legacy_size_gh0068, full_size_fills_all_fields_within_buffer) {
   const char *const testdb = "issue68-full.mdbx";
   remove_db(testdb);
   MDBX_dbi dbi = 0;
-  MDBX_env *env = open_dupsort_env(testdb, &dbi);
-  ASSERT_NE(env, nullptr);
-  MDBX_txn *rtxn = nullptr;
-  MDBX_cursor *mc = positioned_cursor(env, dbi, &rtxn);
-  ASSERT_NE(mc, nullptr);
+  mdbx::env_managed env = open_dupsort_env(testdb, &dbi);
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::txn_managed rtxn;
+  mdbx::cursor_managed mc = positioned_cursor(env, dbi, &rtxn);
+  ASSERT_NE(nullptr, mc.handle());
 
   mdbx_stat_canary probe;
   std::memset(&probe, 0, sizeof(probe));
@@ -214,9 +205,9 @@ TEST(count_legacy_size_gh0068, full_size_fills_all_fields_within_buffer) {
   /* the canary sits right after MDBX_stat and must stay intact */
   EXPECT_EQ(CANARY, probe.canary);
 
-  mdbx_cursor_close(mc);
-  mdbx_txn_abort(rtxn);
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(mc.close());
+  ASSERT_NO_THROW(rtxn.abort());
+  ASSERT_NO_THROW(env.close());
   remove_db(testdb);
 }
 
@@ -227,11 +218,11 @@ TEST(count_legacy_size_gh0068, invalid_bytes_are_rejected) {
   const char *const testdb = "issue68-invalid.mdbx";
   remove_db(testdb);
   MDBX_dbi dbi = 0;
-  MDBX_env *env = open_dupsort_env(testdb, &dbi);
-  ASSERT_NE(env, nullptr);
-  MDBX_txn *rtxn = nullptr;
-  MDBX_cursor *mc = positioned_cursor(env, dbi, &rtxn);
-  ASSERT_NE(mc, nullptr);
+  mdbx::env_managed env = open_dupsort_env(testdb, &dbi);
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::txn_managed rtxn;
+  mdbx::cursor_managed mc = positioned_cursor(env, dbi, &rtxn);
+  ASSERT_NE(nullptr, mc.handle());
 
   mdbx_stat_canary probe;
   std::memset(&probe, 0, sizeof(probe));
@@ -243,9 +234,9 @@ TEST(count_legacy_size_gh0068, invalid_bytes_are_rejected) {
   EXPECT_EQ(MDBX_EINVAL, mdbx_cursor_count_ex(mc, &count, &probe.stat, 0));
   EXPECT_EQ(CANARY, probe.canary);
 
-  mdbx_cursor_close(mc);
-  mdbx_txn_abort(rtxn);
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(mc.close());
+  ASSERT_NO_THROW(rtxn.abort());
+  ASSERT_NO_THROW(env.close());
   remove_db(testdb);
 }
 
