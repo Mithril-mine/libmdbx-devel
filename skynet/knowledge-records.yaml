@@ -1,6 +1,6 @@
 # Экспорт проектных знаний живой MCP-памяти (генерируется).
 # Регенерация: python3 skynet/MCP-shared-graph-memory/tools/export-knowledge.py
-# generated_at: 2026-12-16 23:50 UTC
+# generated_at: 2026-12-25 23:05 UTC
 
 vocab:
   modules:
@@ -15,6 +15,8 @@ vocab:
     - cursor
     - cursor-mut
     - cxx
+    - cxx-api
+    - dbi
     - defrag
     - delegation
     - docs
@@ -25,6 +27,7 @@ vocab:
     - issue485-fix-campaign
     - lck
     - locking
+    - memcheck
     - memory
     - meta
     - mvcc
@@ -41,12 +44,14 @@ vocab:
     - sanitizer
     - swarm
     - testing
+    - tests
     - todo
     - tools
     - tree-cutoff
     - tree-ops
     - txn
     - txn-ro
+    - unaligned
     - verification
   topics:
     - api-cursor:bunch-unpositioned-poison
@@ -61,7 +66,10 @@ vocab:
     - build:gcc-stringop-overflow
     - build:options-gates
     - ci:change-gate-union
+    - ci:dispatch-run-attribution
+    - ci:dispatch-selection
     - ci:gather-half-filled
+    - ci:lto-stringop-compiler
     - ci:msvc-crtfree-debug
     - commit:durability-window-matrix
     - core:cpp-api-layer
@@ -79,17 +87,23 @@ vocab:
     - cursor:alldups-single-value
     - cursor:distance-eof-hard
     - cursor:distance-multipage-hive
+    - cursor:eof-zone-crud
     - cursor:estimate-past-end
     - cursor:full-marks
     - cursor:full-marks-transaction
     - cursor:key-equal-miss
     - cursor:next-multiple
+    - cursor:prev-next-miss
     - cursor:put-seeks-own
     - cursor:set-range-past
+    - cxx-api:buffer-clone-array
+    - cxx-api:buffer-pointer-ub
+    - cxx:consteval-null-guard
     - cxx:erroneous-empty-source
     - cxx:get-batch-staging
     - cxx:inline-api-missing
     - cxx:printable-ascii
+    - dbi:unimported-slot-shape
     - defrag:adopted-txn-midtxn
     - defrag:stuck-retry-noobstacles
     - defrag:timelimit-goal-gate
@@ -112,6 +126,8 @@ vocab:
     - lck:replaced-lck-copy
     - locking:futex-flavor-ci
     - locking:no-dead-owner
+    - memcheck:geometry-default-relief
+    - memcheck:timeout-bases-safe
     - memory:backup-tiers-deletion
     - memory:data-loss-rootcause
     - memory:durability-policy
@@ -180,6 +196,7 @@ vocab:
     - node:crafted-offset-guard
     - osal:win-ior-drain
     - osal:win-readonly-grow
+    - osal:windows-msync-fsync
     - page-iov:max-io-bytes
     - page-ops:subpage-threshold-assert
     - page-ops:unspill-error-flag
@@ -206,9 +223,11 @@ vocab:
     - testing:ci-red-proof
     - testing:ci-single-cell
     - testing:ci-state
+    - testing:compile-failure-defect
     - testing:corpus-organization
     - testing:cxx-api-registration
     - testing:durable-default
+    - testing:env-files-guard
     - testing:fail-safe
     - testing:fork-child-killed
     - testing:gc-details-rework
@@ -226,11 +245,15 @@ vocab:
     - testing:win-mingw-coverage
     - testing:windows-latest-range
     - testing:windows-macro-landmines
+    - tests:isolated-db-guard
+    - tests:manifest-timeout-pinned
+    - tests:reader-slot-ledger
     - todo:mcpx-diagnostics
     - tools:cli-exit-message
     - tools:copy-signal-options
     - tools:drop-abort-terminated
     - tools:dump-locked-stdio
+    - tools:gcc-wrestrict-array
     - tools:load-isxdigit-signed
     - tools:load-nul-swallow
     - tools:load-purge-multitable
@@ -243,6 +266,7 @@ vocab:
     - txn:dbi-update-lock
     - txn:error-marking-sites
     - txn:rename-undo-nested
+    - unaligned:sanitizer-detect-ladder
     - verification:api-surface
     - verification:audit-identity-model
     - verification:basal-commit-failure
@@ -564,14 +588,19 @@ records:
   summary: "TESTING TRAP (found 2026-12-10 by the red run of the unit of https://github.com/Mithril-mine/libmdbx-devel/pull/763, the scaffold https://github.com/Mithril-mine/libmdbx-devel/pull/824 at its head dd6d53638): a key held as `const char *` is never compared with `==` or `!=` against another `const char *` - that compares pointers. A helper `many_values_under(const char *target, ...)` compared each element of an array of key literals with the literal the caller passed; GCC and Clang merge equal string literals, so the case ran as intended on Linux and macOS, while the debug cells of MSVC (win-cxx-v143-win2022-arm64-debug-std17, win-cxx-v145-winlatest-win32-debug-std23) keep them apart: there the target got no values, a control case of the unit turned into a plain-node case and went red. The release cells of MSVC merged the literals, so the gate of the pull request would have been red in two cells only. HOW TO APPLY: a helper that selects a key takes it as `const std::string &`, or compares with strcmp; before a push, grep a new helper of a test for `==` and `!=` between two `const char *` values. A syntax-only check with the local compilers cannot show this trap - it passes everywhere; the red run of the final unit on the unfixed code, in all 18 cells that run it, is what showed it. Related: fact:testing:red-proof-final."
 - key: fact:testing:ci-cell-count
   type: fact
-  date: 2026-12-07
+  date: 2026-12-20
   importance: 0.7
-  summary: "libmdbx CI registry (tests/ci/config.json), state of 2026-12-07: the counts of the cells are stated in three places and checked nowhere - docs/engineering/testing-infra-v3.md (the total in section 1, the table of the profiles in section 2), the table of the profiles in docs/engineering/workflows.md, and two notes of the registry (the note of the cell counts; the note of the zones, where the sizes of the nightly profiles are summed). C3 of docs/engineering/ci-orchestrator-requirements.md resolves that the counts are stated only in testing-infra-v3.md, and the note of the zones says the consistency is enforced by tests/ci/validate-config.py, which compares no prose. Two more policies are stated and not checked: the checked tier (every test-running cell sets MDBX_CHECKING above zero except the listed Release cells - the validator never reads MDBX_CHECKING), and the New cell list of testing-infra-v3.md, which has no step for the count statements. A cell added or moved updates four places - the cell, the profiles, the notes, the documents; a count in a comment goes stale, so a comment states the members by reference. Found by the enumeration of AGENTS.md section 8.7 while adding two nightly cells of the FUTEX locking flavor. Open with the owner: whether a check of the prose counts against the registry appears."
+  summary: "libmdbx CI registry (tests/ci/config.json), state of 2026-12-20: the stale-counts defect of the 2026-12-07 record is fixed by PR 1038 (issue 751, the cell and profile counts are stated nowhere - the registry answers via tests/ci/select-cells.py --profile <name>); validate-config.py's check_count_statements verifies every count statement against exactly the quantity its own words name (per-statement, no union), scans docs/engineering/*.md, the workflow header comments and tests/AGENTS.md, and the list-counts command prints every statement flagging unaccounted ones; the checks (the checking-first policy and the exception field) live in the 1033 change merged 2026-12-20 (the validator DOES read MDBX_CHECKING now: _checking_state mirrors the CMakeLists.txt MDBX_CHECKING validation, every test-running cell carries the option above zero or a checking_exception field - a non-empty string on a Release cell with the debug off). The count statement grammar: total/cells/total= /cells= / <n> build-only/emulators/profiles/entries and a profile name grammatically attached to a number; free counts after a clause boundary verify against the computed sums. Found by the enumeration of AGENTS.md section 8.7 while adding two nightly cells of the FUTEX locking flavor (2026-12-07); closed by the lanes of 2026-12-20. Open with the owner: nothing - the prose-count check the record asked for exists."
 - key: fact:testing:ci-state
   type: fact
   date: 2026-11-12
   importance: 0.8
   summary: "Состояние CI (перепроверено 12.11 через gh, рой Mithril-mine/libmdbx-devel): CI v2 активен на push master и PR — роутер ci-dispatch + доменные ci-linux/-mingw/-macos/-android/-posix/-cxx-msvc/-codegraph/-probes/-docs/-special-builds/-mcp-shared-graph-memory/-run; master@d839a6a5 зелёный (dispatch/docs/special-builds/mcp), PR fix/gh0317-env-open в работе. Старые RED-инциденты (devel C1189 C11-atomics) закрыты давно (69d526ba, b6bd2a7d, 2a722edc backport). Локальная рутина — P0/P1 gcc+clang."
+- key: fact:testing:compile-failure-defect
+  type: fact
+  date: 2026-12-18
+  importance: 0.75
+  summary: "Дефект, проявляющийся только как отказ компиляции, не имеет рантаймного red-before: до фикса исполняемый путь корректен, а контрпример живёт в модели компилятора. Зелёное доказательство — та самая клетка, что отказывалась компилироваться, прогнанная dispatch'ем {cell, ref} на фиксированной голове, с цитированием run-id; закрепки-контракты в юните остаются контрактными (не краснеют), честная формулировка в теле PR вместо ложного красного. Ожидаемый эффект: экономит раунд споров о «где красная нога» в каждом compile-only дефекте (прецедент: issue 1009 / PR 1012, две win-mingw-32 release клетки). Предложение для tests/AGENTS.md §9 — одна фраза; правка правила отдельным PR владельца"
 - key: fact:testing:corpus-organization
   type: fact
   date: 2026-09-27
@@ -587,6 +616,11 @@ records:
   date: 2026-12-09
   importance: 0.7
   summary: "TESTING TRAP (third time, found 2026-12-09 on the cut-API units, https://github.com/Mithril-mine/libmdbx-devel/pull/812): a test unit commits in the durable mode unless it asks for another - both APIs default to it: MDBX_SYNC_DURABLE = 0 in the C API (\"Default robust and durable sync mode\", mdbx.h) and durability::robust_synchronous in operate_parameters() of the C++ API (mdbx++/decl-env.h++), so the idiom operate_parameters().write_file_io() of PR 810 opens the environment durable too. A durable commit is a FlushFileBuffers on Windows: 312-389 ms on win-msvc-v145-x64, 67-79 ms on win-mscl-x64, 0-1 ms on Linux (timing probe runs 48395801143, 48395808569, 48395814435). A unit that commits per cell of a matrix grows from under a second to tens of seconds: cut-txn-error 2.38-13.02 s on the Windows cells and a timeout of 30 s on the first attempt of the gate (26.03 s on another cell); with MDBX_SAFE_NOSYNC (.lazy_weak_tail()) 0.49-3.40 s; delete-range-contracts 19.44-107.29 s -> 5.86-30.45 s. docs/engineering/test-durability-strategy.md says the opposite of the code: SYNC_DURABLE for crash-recovery tests only, SAFE_NOSYNC \"the default for most tests\". Earlier occurrences were fixed unit by unit: https://github.com/Mithril-mine/libmdbx-devel/issues/647 (two units), the unit of https://github.com/Mithril-mine/libmdbx-devel/pull/763 (found by a review). HOW TO APPLY: a unit that tests no durability opens its environment with .lazy_weak_tail() from the start - in the idiom line itself; a timeout of a cell is diagnosed from the durations of every test of the unit across the cells plus a timing probe, and the largest duration on the screen is not the culprit (two wrong diagnoses preceded this one: a one-off stall, the growth of the datafile). Trap of reasoning: the units were durable BEFORE their conversion to the C++ API as well (mdbx_env_open without a sync flag) - \"the conversion made them durable\" was false. Scale: about 119 constructions of operate_parameters() in 45 files of tests/ut on the durable default (a mechanical count). Open with the owner: https://github.com/Mithril-mine/libmdbx-devel/issues/817. Related: fact:api-cursor:empty-cut-eof, fact:testing:managed-txn-env."
+- key: fact:testing:env-files-guard
+  type: fact
+  date: 2026-12-20
+  importance: 0.5
+  summary: "the env_files_guard finder of issue 820 (git grep -l 'mdbx_env_open\\(|env_managed' | xargs grep -L env_files_guard) has a structural false-negative class: files that DECLARE the guard and ALSO keep their own hand-rolled removal machinery (db_remover/files_remover/testdb_cleanup) are invisible to it - found 3 such files by the inverse sweep git grep -l env_files_guard -- tests | xargs grep -l -E 'db_remover|files_remover|testdb_cleanup': compact-copy-pipe-gh0309.c++, gc-handle-guard-gh0069.c++, nested-spill-lookup-gh0342.c++ (double delete is harmless today, the hand-rolled removal beside the guard is the residue); the conversion sweep and its inverse belong together in any hygiene campaign"
 - key: fact:testing:fail-safe
   type: fact
   date: 2026-12-08
@@ -652,6 +686,11 @@ records:
   date: 2026-12-13
   importance: 0.7
   summary: "FINAL (measured, supersedes both earlier versions): on the windows-latest GitHub runner fleet a line written through the stdout that ctest captures costs about 1.1 ms (1,268 ns on Linux) - the fleet taxes per-line captured output, not libmdbx (every engine call around it is sub-microsecond there). Measured by timing the parts of a mechanics-measure scenario on such a runner: 1,097,668 of 2,203,207 ns per scenario is the printf of one ~250-byte line through the pipe. The only fast-scope units taxed are the only ones printing tens of thousands of lines in release cells: mechanics-measure (22.4k own CM lines - the 120 s kills of issue 749) and reverse-insertions (73.5k trace lines - 32-168 s against 0.49 s on windows-2022); get-cached prints nothing in release (its 91k log lines are DEBUG-only) and is fast. Chatty-on-DEBUG units are NOT taxed - check what a unit prints in the release configuration, not in a debug build. Fix: per-scenario records go to a file (mechanics-measure.log, removed on exit), traces gated behind an env switch (MDBX_REVERSE_VERBOSE) - PR 889. Refuted en route: per-transaction OS locking, stdout per se (it is the captured-pipe path that costs), clock reads, probe bus. Method: segment timers inside the unit, reported by a deliberate FAIL so --output-on-failure dumps them; syscall profile with strace on Linux; cell-metrics correlation across all cells of one run."
+- key: fact:tools:gcc-wrestrict-array
+  type: fact
+  date: 2026-12-18
+  importance: 0.75
+  summary: "Текст GCC «'void* memcpy(...)' forming offset [A, B] is out of the bounds [0, N] of object 'D'» печатает maybe_diag_access_bounds() в gcc/gimple-ssa-warn-restrict.cc (проход wrestrict, OPT_Warray_bounds). Числа: [N]=basesize (sizeof DECL), [A,B]=[size, offrng[lob]+sizrange[0]-1] — нижняя граница офсета dst плюс НИЖНЯЯ граница размера memcpy минус 1; «forming» = офсет в границах, а вылезает сконструированный доступ. DECL-форма требует dst = POINTER_PLUS с инвариантным ADDR_EXPR-операндом: builtin_memref::set_base_and_offset спускается к DECL, на PHI останавливается (FIXME-ветка — base = SSA). VARYING-диапазон офсета → get_range не даёт VR_RANGE → add_max_offset() (не-инвертированный [0, PTRDIFF_MAX]); инвертированный VR_RANGE сбрасывает offrng[0] в 0 (add_offset). Зажим add_offset пропускается, когда офсет уже за пределами члена (size_remaining()==0). PHI-мерж (merge_ref) берёт базу армы с бо́льшим sizrng[1]. При φ в dst стреляет -Wstringop-overflow= с именем ЧЛЕНА, не DECL-форма. Семейство false-positive «cannot prune» — PR109717 («insufficient information to prune»). Записано при диагнозе issue 1009 (пять раундов локальных экспериментов; master ≡ 16.2 в этих файлах)"
 - key: fact:tools:load-stdin-fix
   type: fact
   date: 2026-09-27
