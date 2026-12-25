@@ -36,6 +36,12 @@ flowchart LR
   linked PRs).
 - Worktrees: the repo supports parallel worktrees; the Superpowers `using-git-worktrees`
   skill describes the discipline (see [`skills/superpowers/`](../../skills/superpowers/README.md)).
+<!-- @anchor: push-verified-ls-remote-never-piped -->
+- Pushes: a push is never piped through a command chain that can mask its exit code
+  (`push | tail &&` masked two phantom heads, PR [#681](https://github.com/Mithril-mine/libmdbx-devel/pull/681));
+  after a history rewrite the local HEAD is checked to sit on the branch; every push is
+  verified with `git ls-remote <remote> <branch>` showing the intended head
+  (issue [#781](https://github.com/Mithril-mine/libmdbx-devel/issues/781)).
 
 ## 3. Local validation before pushing (checklist)
 
