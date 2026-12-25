@@ -510,7 +510,8 @@ int doit() {
   mdbx::path db_filename = "test-crunched-del";
   mdbx::env::remove(db_filename);
 
-  mdbx::env_managed env(db_filename, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(42));
+  mdbx::env_managed env(db_filename, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(42).lazy_weak_tail());
   if (!simple(env) || !next_prev_current(env) || !outofrange_prev(env))
     return EXIT_FAILURE;
 

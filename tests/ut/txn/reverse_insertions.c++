@@ -45,7 +45,8 @@ int doit() {
   };
   mdbx::env::remove(db_filename);
 
-  mdbx::env::operate_parameters operateParameters(100, 10);
+  mdbx::env::operate_parameters operateParameters(100, 10, mdbx::env::mode::write_mapped_io,
+                                                  mdbx::env::durability::lazy_weak_tail);
   mdbx::env_managed::create_parameters createParameters;
   createParameters.geometry.pagesize = mdbx::env::limits::pagesize_min();
 

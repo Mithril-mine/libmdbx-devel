@@ -55,7 +55,8 @@ bool case0_trivia_sticky_threads(const mdbx::path &path, bool nested = false) {
   mdbx::env_managed::create_parameters createParameters;
   createParameters.geometry.make_dynamic(21 * mdbx::env::geometry::MiB, 84 * mdbx::env::geometry::MiB);
 
-  mdbx::env::operate_parameters operateParameters(100, 10);
+  mdbx::env::operate_parameters operateParameters(100, 10, mdbx::env::mode::write_mapped_io,
+                                                  mdbx::env::durability::lazy_weak_tail);
   operateParameters.options.no_sticky_threads = false;
   operateParameters.options.nested_transactions = nested;
   mdbx::env_managed env(path, createParameters, operateParameters);
@@ -238,7 +239,8 @@ bool case0_trivia_sticky_threads(const mdbx::path &path, bool nested = false) {
 }
 
 bool case1_trivia_NO_sticky_threads(const mdbx::path &path, bool nested = true) {
-  mdbx::env::operate_parameters operateParameters(100, 10);
+  mdbx::env::operate_parameters operateParameters(100, 10, mdbx::env::mode::write_mapped_io,
+                                                  mdbx::env::durability::lazy_weak_tail);
   operateParameters.options.no_sticky_threads = true;
   operateParameters.options.nested_transactions = nested;
   mdbx::env_managed env(path, operateParameters);
@@ -397,7 +399,8 @@ bool case1_trivia_NO_sticky_threads(const mdbx::path &path, bool nested = true) 
 
 bool case2_concurrent_read_and_abort(const mdbx::path &path, bool no_sticky_threads,
                                      size_t iterations = 1000000 / RELIEF_FACTOR) {
-  mdbx::env::operate_parameters operateParameters(100, 10);
+  mdbx::env::operate_parameters operateParameters(100, 10, mdbx::env::mode::write_mapped_io,
+                                                  mdbx::env::durability::lazy_weak_tail);
   operateParameters.options.no_sticky_threads = no_sticky_threads;
   mdbx::env_managed env(path, operateParameters);
 
@@ -423,7 +426,8 @@ bool case3_fresh_reads(const mdbx::path &path, bool no_sticky_threads) {
   mdbx::env::remove(path);
   mdbx::env_managed::create_parameters createParameters;
   createParameters.geometry.make_dynamic(21 * mdbx::env::geometry::MiB, 84 * mdbx::env::geometry::MiB);
-  mdbx::env::operate_parameters operateParameters(100, 10);
+  mdbx::env::operate_parameters operateParameters(100, 10, mdbx::env::mode::write_mapped_io,
+                                                  mdbx::env::durability::lazy_weak_tail);
   operateParameters.options.no_sticky_threads = no_sticky_threads;
   mdbx::env_managed env(path, createParameters, operateParameters);
 
@@ -532,7 +536,8 @@ bool case4_clone(const mdbx::path &path, bool no_sticky_threads) {
   mdbx::env::remove(path);
   mdbx::env_managed::create_parameters createParameters;
   createParameters.geometry.make_dynamic(21 * mdbx::env::geometry::MiB, 84 * mdbx::env::geometry::MiB);
-  mdbx::env::operate_parameters operateParameters(100, 10);
+  mdbx::env::operate_parameters operateParameters(100, 10, mdbx::env::mode::write_mapped_io,
+                                                  mdbx::env::durability::lazy_weak_tail);
   operateParameters.options.no_sticky_threads = no_sticky_threads;
   mdbx::env_managed env(path, createParameters, operateParameters);
 
