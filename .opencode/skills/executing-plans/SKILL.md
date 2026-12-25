@@ -25,6 +25,9 @@ Turn the plan into merged, verified changes without losing the thread or letting
 
 - Take the next small batch of tasks (typically 1–3) from the plan.
 - For each: implement → run its verification step (from the plan) → update progress.
+- A subagent's claimed edits are verified with `git diff` of the files it names —
+  the diff must show the change; a passing build or clean lints alone do not
+  verify the report.
 
 ### 3. Checkpoint with the human
 
