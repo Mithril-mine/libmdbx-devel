@@ -16,12 +16,13 @@
 
 #include "../ut/test-env.h++"
 
-/* The runtime-limit preamble of every skippable TEST() body: the deadline
- * is evaluated per test (tests/AGENTS.md,
- * `@anchor:tests-agents-md-legacy-conversion`
- * adoption rules), so the check
- * must be the FIRST statement of the body and `return` right after the
- * skip. Use at the top of the TEST() body:
+/* The runtime-limit preamble of every skippable `TEST()`, `TEST_F()` or
+ * `TEST_P()` body: the deadline is evaluated per test (tests/AGENTS.md,
+ * `@anchor:tests-agents-md-runtime-limit` adoption rules), so the check
+ * must be the FIRST statement after the guard of the database files and
+ * `return` right after the skip. Use right after the guard, at the top of
+ * the TEST() body; when the files are owned by the fixture, the preamble
+ * follows the fixture-held guard as the first statement of the body:
  *
  *   MDBX_TST_TIMEOUT_SKIP();
  *

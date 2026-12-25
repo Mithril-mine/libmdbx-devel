@@ -153,8 +153,8 @@ void expect_fresh_reader_verdicts(MDBX_env *const h, MDBX_dbi dbi, int expect_kc
  * committed rebinds) with the writer-side sequence pins and the fresh-reader validity verdicts -
  * every cmp/dcmp call runs on a re-validated handle, so the checking builds run it too. */
 TEST(cmp_acquire_edge_gh1132, rebind_publication_verdicts_fresh_reader) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({"issue1132-fresh.mdbx"});
+  MDBX_TST_TIMEOUT_SKIP();
   unit_engine_logger engine_log;
 
   mdbx::env_managed env("issue1132-fresh.mdbx", mdbx::env_managed::create_parameters(),
@@ -190,13 +190,13 @@ TEST(cmp_acquire_edge_gh1132, rebind_publication_verdicts_fresh_reader) {
  * the publication. In the checking builds the same call trips the debug form of the edge
  * (tASSERT0()'s dbi_changed() mirror) - a panic by design, not a testable outcome. */
 TEST(cmp_acquire_edge_gh1132, rebind_publication_verdicts_stale_reader) {
+  const env_files_guard guard({"issue1132-stale.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
   if (!checking_off_build()) {
     GTEST_SKIP() << "the checking-off (release) builds only: in the checking builds the debug form "
                     "of the edge panics on a stale handle by design, the release cells carry this leg";
     return;
   }
-  const env_files_guard guard({"issue1132-stale.mdbx"});
   unit_engine_logger engine_log;
 
   mdbx::env_managed env("issue1132-stale.mdbx", mdbx::env_managed::create_parameters(),
@@ -414,13 +414,13 @@ void stress_writer(stress_state *st) {
 } /* namespace */
 
 TEST(cmp_acquire_edge_gh1132, cmp_dcmp_racing_rebinds_verdicts_valid) {
+  const env_files_guard guard({"issue1132-stress.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
   if (!checking_off_build()) {
     GTEST_SKIP() << "the checking-off (release) builds only: in the checking builds the debug form "
                     "of the edge panics on a stale handle by design, the release cells carry this leg";
     return;
   }
-  const env_files_guard guard({"issue1132-stress.mdbx"});
   unit_engine_logger engine_log;
 
   /* The stress's geometry headroom is mode-robust by design: the pinned

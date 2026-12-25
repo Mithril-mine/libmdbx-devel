@@ -300,12 +300,12 @@ void head_target_setup(mdbx::env_managed &env) {
 } /* namespace */
 
 TEST(meta_undo_fault_injection_gh0882, tail_target_write_fault_keeps_page_as_written) {
+  const env_files_guard guard({kDbPath});
   MDBX_TST_TIMEOUT_SKIP();
   if (!probe_bus_ready()) {
     GTEST_SKIP() << "the probe-bus is unavailable (not compiled in or not activated): these cases cannot work";
     return;
   }
-  const env_files_guard guard({kDbPath});
   /* the durable mode: fd4meta is the dsync descriptor, and the fault site sits right after the
    * commit write of either transport (the alias stores or the pwrite protocol, by the build's
    * option) - the identity has landed, so the page rests as the new meta (the no-undo resting
@@ -345,12 +345,12 @@ TEST(meta_undo_fault_injection_gh0882, tail_target_draft_fault_keeps_draft_unsel
 }
 
 TEST(meta_undo_fault_injection_gh0882, tail_target_fsync_fault_keeps_page_as_written) {
+  const env_files_guard guard({kDbPath});
   MDBX_TST_TIMEOUT_SKIP();
   if (!probe_bus_ready()) {
     GTEST_SKIP() << "the probe-bus is unavailable (not compiled in or not activated): these cases cannot work";
     return;
   }
-  const env_files_guard guard({kDbPath});
   /* the site fires after the meta-sync flush, so the identity has landed and the page rests as
    * the new meta (the no-undo resting state): the reopen selects it, the data visible as
    * written */
@@ -358,12 +358,12 @@ TEST(meta_undo_fault_injection_gh0882, tail_target_fsync_fault_keeps_page_as_wri
 }
 
 TEST(meta_undo_fault_injection_gh0882, head_target_sign_fault_keeps_identity) {
+  const env_files_guard guard({kDbPath});
   MDBX_TST_TIMEOUT_SKIP();
   if (!probe_bus_ready()) {
     GTEST_SKIP() << "the probe-bus is unavailable (not compiled in or not activated): these cases cannot work";
     return;
   }
-  const env_files_guard guard({kDbPath});
   mdbx::env_managed env = open_env(kDbPath, /* weak */ true);
   ASSERT_NO_FATAL_FAILURE(head_target_setup(env));
 
@@ -390,12 +390,12 @@ TEST(meta_undo_fault_injection_gh0882, head_target_sign_fault_keeps_identity) {
 }
 
 TEST(meta_undo_fault_injection_gh0882, head_target_fsync_fault_keeps_identity) {
+  const env_files_guard guard({kDbPath});
   MDBX_TST_TIMEOUT_SKIP();
   if (!probe_bus_ready()) {
     GTEST_SKIP() << "the probe-bus is unavailable (not compiled in or not activated): these cases cannot work";
     return;
   }
-  const env_files_guard guard({kDbPath});
   mdbx::env_managed env = open_env(kDbPath, /* weak */ true);
   ASSERT_NO_FATAL_FAILURE(head_target_setup(env));
 

@@ -971,10 +971,10 @@ void observer_loop(shared_state *st, slot_journal *jr) {
 } /* namespace */
 
 TEST(reader_slot_producer_fence_gh1048, reader_list_pairs_stay_coherent) {
-  MDBX_TST_TIMEOUT_SKIP();
   /* the per-process instance of the db path: the concurrent copies neither collide on the
    * path nor share the reader table (issue #1106) */
   isolated_db_guard guard(kDbPath);
+  MDBX_TST_TIMEOUT_SKIP();
   /* the jitter leg widens the marker-to-data windows where the build carries it */
   const debug_flags_guard jitter(MDBX_DBG_JITTER);
   /* the writer's growth keeps the GC in its reserve loop: the engine's NOTICE records route

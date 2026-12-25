@@ -88,8 +88,8 @@ void fill(const char *path, int a_values, int a_len, int b_values, int b_len, md
  * has no next record to settle on, so it must report MDBX_ENODATA and keep
  * the remaining values intact. */
 TEST(repeated_delete_tail_gh0301, second_delete_single_key) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard{"repeated_delete_tail_gh0301-one.mdbx"};
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env;
   MDBX_dbi dbi;
   fill("repeated_delete_tail_gh0301-one.mdbx", 3, 20, 0, 0, env, &dbi);
@@ -114,8 +114,8 @@ TEST(repeated_delete_tail_gh0301, second_delete_single_key) {
 /* Two keys: the second delete settles on the next key and removes its first
  * (only) value, while the target key keeps the rest of its own values. */
 TEST(repeated_delete_tail_gh0301, second_delete_advances_to_next_key) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard{"repeated_delete_tail_gh0301-two.mdbx"};
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env;
   MDBX_dbi dbi;
   fill("repeated_delete_tail_gh0301-two.mdbx", 3, 20, 1, 20, env, &dbi);
@@ -142,8 +142,8 @@ TEST(repeated_delete_tail_gh0301, second_delete_advances_to_next_key) {
 /* MDBX_GET_CURRENT and MDBX_NEXT must return the same record after the
  * deletion of the last multi-value (mdbx.h promises them to agree). */
 TEST(repeated_delete_tail_gh0301, get_current_matches_next_after_last_dup_delete) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard{"repeated_delete_tail_gh0301-gc.mdbx"};
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env;
   MDBX_dbi dbi;
   fill("repeated_delete_tail_gh0301-gc.mdbx", 2, 20, 1, 20, env, &dbi);

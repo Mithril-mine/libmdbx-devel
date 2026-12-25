@@ -89,8 +89,8 @@ ptrdiff_t naive_distance(MDBX_cursor *mc, unsigned k1, unsigned j1, unsigned k2,
 } // namespace
 
 TEST(distance_fulldepth_dupset_gh0453, distance_fulldepth_nested_dupset) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard files({"issue453.mdbx"});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env("issue453.mdbx", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 

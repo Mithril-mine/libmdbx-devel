@@ -80,9 +80,9 @@ TEST(commit_write_error_gh0321, commit_reports_write_error_without_heap_corrupti
 #if !defined(MDBX_TEST_PWRITE_WRAP)
   GTEST_SKIP() << "SKIPPED: the GNU ld --wrap feature is unavailable on this platform/linker";
 #else
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0321.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(db,
                         mdbx::env_managed::create_parameters()
                             .set_geometry(mdbx::geometry(-1, -1, INT64_C(1) << 30, INT64_C(1) << 24, -1, 256))

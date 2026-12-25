@@ -115,8 +115,8 @@ void must_put(MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val &key, const MDBX_val &
 } // namespace
 
 TEST(delete_after_tail, dupsort_contract) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
   /* The commits answer without a flush (`MDBX_SAFE_NOSYNC`): the unit tests no durability, and a durable
    * commit costs from tens to hundreds of milliseconds on the Windows runners of CI
    * (docs/engineering/test-durability-strategy.md, §1). */

@@ -82,9 +82,9 @@ done:
 /* Item 1 of 3: a failed range delete must make the transaction
  * uncommittable, since a partial cut cannot be undone. */
 TEST(range_delete_semantics_gh0311, pp1_failed_range_delete_makes_txn_uncommittable) {
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0311f.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(
       db,
       mdbx::env_managed::create_parameters()
@@ -139,9 +139,9 @@ TEST(range_delete_semantics_gh0311, pp1_failed_range_delete_makes_txn_uncommitta
 /* Item 2 of 3: a range delete that covers every item must keep the
  * table's sequence. */
 TEST(range_delete_semantics_gh0311, pp2_range_delete_all_keeps_sequence) {
-  MDBX_TST_TIMEOUT_SKIP();
   const std::string db = "issue0311s.mdbx";
   const env_files_guard guard({db.c_str()});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 

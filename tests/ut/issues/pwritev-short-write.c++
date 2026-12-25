@@ -104,8 +104,8 @@ struct rlimit_fsize_scope {
 } // namespace
 
 TEST(pwritev_short_write, commit_reports_real_errno_on_short_pwritev) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDbName});
+  MDBX_TST_TIMEOUT_SKIP();
 
   /* The data file is pre-grown to 8 MiB at creation (the geometry `now`), so
    * the failing commit below neither extends the file nor touches the
