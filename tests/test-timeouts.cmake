@@ -43,6 +43,15 @@ set(MDBX_TEST_TIMEOUTS
   "actor-prng-seed-gh0658=30"
   "alias-orphan-reservations=30"
   "alldups-single-value-gh0688=30"
+  # api-contract-gh0319: the 690 was the manifest's initial calibration
+  # (ec6f05604, then named gh0319), ~3x of the ~230s its slowest reference
+  # configuration read on the day. The geometry relief of
+  # [PR 1156](https://github.com/Mithril-mine/libmdbx-devel/pull/1156)
+  # collapsed the Linux/valgrind leg (1311s to 183.5s at -j48,
+  # [issue 1074](https://github.com/Mithril-mine/libmdbx-devel/issues/1074)),
+  # but this base keys on the Windows cell: the 90s trial timed out there
+  # (win-mscl-x64, 90.02s) - the 512-fork pp7 is POSIX-only and does not run
+  # there, the cell's cost is its own; 690 stays until that is re-measured.
   "api-contract-gh0319=690"
   "append-positioning-gh0066=30"
   "backlog-error-message-gh0096=30"
@@ -108,7 +117,14 @@ set(MDBX_TEST_TIMEOUTS
   "dead-owner=60"
   "deepness-clamp-gh0085=30"
   "deferred-shrink-converge-gh0173=120"
-  "defrag-contract=600"
+  # defrag-contract: the 600 dated to the unit's own creation calibration
+  # (bfe13b3f2), long before the geometry relief of
+  # [PR 1156](https://github.com/Mithril-mine/libmdbx-devel/pull/1156); the
+  # 2026-12-25 re-measure at -j48 with that relief reads 12.9s under valgrind
+  # and 0.12s native
+  # ([issue 1074](https://github.com/Mithril-mine/libmdbx-devel/issues/1074)):
+  # the floor's 30x42 = 1260s ceiling is ~98x the measured.
+  "defrag-contract=30"
   "defrag-cursors=240"
   "defrag-cycle=330"
   "defrag-dirty-txn-gh0306=270"
@@ -204,7 +220,16 @@ set(MDBX_TEST_TIMEOUTS
   "meta-alias-exclusive-commit-gh0380=30"
   "meta-undo-fault-injection-gh0882=90"
   "meta-validate-corpus=30"
-  "missed-backward-keeps-eof-gh0967=120"
+  # missed-backward-keeps-eof-gh0967: the 120 was the 2026-12-20 memcheck
+  # sweep's base (1d784e3dc of
+  # [PR 1066](https://github.com/Mithril-mine/libmdbx-devel/pull/1066)), taken
+  # before the geometry relief of
+  # [PR 1156](https://github.com/Mithril-mine/libmdbx-devel/pull/1156); the
+  # 2026-12-25 re-measure at -j48 with that relief reads 14.5s under valgrind
+  # and 0.02s native
+  # ([issue 1074](https://github.com/Mithril-mine/libmdbx-devel/issues/1074)):
+  # the floor's 30x42 = 1260s ceiling is ~87x the measured.
+  "missed-backward-keeps-eof-gh0967=30"
   "multi-page-nav=30"
   "multivalue-nav=30"
   "nested-begin-geo-undo-gh0448=60"
@@ -276,7 +301,16 @@ set(MDBX_TEST_TIMEOUTS
   "shrink-retry-option-gh0170=30"
   "shrink-retry-throttle-gh0170=60"
   "shrink-throttle-scope-gh0217=60"
-  "sibling-dxb-locks-gh0869=90"
+  # sibling-dxb-locks-gh0869: the 90 was the same 2026-12-20 memcheck sweep's
+  # base (1d784e3dc of
+  # [PR 1066](https://github.com/Mithril-mine/libmdbx-devel/pull/1066)), taken
+  # before the geometry relief of
+  # [PR 1156](https://github.com/Mithril-mine/libmdbx-devel/pull/1156); the
+  # 2026-12-25 re-measure at -j48 with that relief reads 14.1s under valgrind
+  # and 0.02s native
+  # ([issue 1074](https://github.com/Mithril-mine/libmdbx-devel/issues/1074)):
+  # the floor's 30x42 = 1260s ceiling is ~89x the measured.
+  "sibling-dxb-locks-gh0869=30"
   "slain-dirty-basal-commit-gh1023=30"
   "slice-pod=30"
   "slice-view=30"
