@@ -26,8 +26,9 @@
 /// by drop_fd() - the owner closes each descriptor once. The code of a path
 /// that ends in _exit() or exec() closes by hand: no destructor runs there.
 /// The bytes through the descriptors go by xwrite() and xread(): one call,
-/// restarted when a signal interrupts it (tests/AGENTS.md, section 10) - a
-/// message no longer than PIPE_BUF is written by one call. The dup2() of the
+/// restarted when a signal interrupts it (tests/AGENTS.md,
+/// `@anchor:tests-agents-md-determinism`) - a message no longer than PIPE_BUF
+/// is written by one call. The dup2() of the
 /// child-side rewiring goes by xdup2() on the same terms.
 
 #pragma once
@@ -47,7 +48,8 @@ inline void drop_fd(int &fd) {
 }
 
 /// \brief One write() through the descriptor, restarted when a signal
-///   interrupts it (tests/AGENTS.md, section 10): the result of the call, -1
+///   interrupts it (tests/AGENTS.md, `@anchor:tests-agents-md-determinism`):
+///   the result of the call, -1
 ///   on an error - a partial write is the caller's to see.
 inline ssize_t xwrite(const int fd, const void *const buf, const size_t len) {
   ssize_t n;
@@ -58,7 +60,8 @@ inline ssize_t xwrite(const int fd, const void *const buf, const size_t len) {
 }
 
 /// \brief One read() through the descriptor, restarted when a signal
-///   interrupts it (tests/AGENTS.md, section 10): the bytes read, 0 at the
+///   interrupts it (tests/AGENTS.md, `@anchor:tests-agents-md-determinism`):
+///   the bytes read, 0 at the
 ///   end of the file, -1 on an error.
 inline ssize_t xread(const int fd, void *const buf, const size_t len) {
   ssize_t n;

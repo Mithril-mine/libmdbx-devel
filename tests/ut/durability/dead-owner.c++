@@ -250,8 +250,9 @@ int64_t try_latency_limit_micros() {
 constexpr int64_t reclaim_min_micros() { return INT64_C(5000); }
 
 /* The EINTR-restarting pipe I/O of the choreographies is the support's
- * (tests/support/fd-guard.h++, tests/AGENTS.md, section 10): a
- * signal-interrupted call must not surface as a false test failure. */
+ * (tests/support/fd-guard.h++, tests/AGENTS.md,
+ * `@anchor:tests-agents-md-determinism`): a signal-interrupted call must not
+ * surface as a false test failure. */
 using mdbx_tst::xread;
 using mdbx_tst::xwrite;
 
