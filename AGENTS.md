@@ -837,6 +837,9 @@ is handled at two levels:
   rejected proposal keeps its reason on record, a harmful change is reverted.
   A change to the infrastructure agents share — memory, communication,
   dispatch — is an experiment with a term and a rollback trigger.
+- **A rule born with its mechanism**: it may ride in the mechanism's PR when it
+  documents the mechanism's use (the contract of a new macro or API) and is named
+  in the PR body — never for a rule about the process.
 - **Repetition questions the diagnosis**: a defect or deviation that recurs
   after a fix means the fix treated a symptom or the rule was wrong — the
   cause and the remedy are reconsidered, not counted. The same blocker or
