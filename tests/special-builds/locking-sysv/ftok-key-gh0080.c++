@@ -1,4 +1,4 @@
-/// \copyright Copyright (c) 2015-2026 Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru>. All Rights Reserved.
+/// \copyright Copyright (c) 2015-2026 Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> All Rights Reserved.
 ///
 /// Part of the libmdbx test suite and its supporting infrastructure, which is licensed under the non-free
 /// Test Suite Proprietary License: the full license text is in the `tests/LICENCE` file of this repository.
@@ -19,57 +19,32 @@
  * exactly ftok(path, 42), proving the wrapper keeps the system-ftok behavior. */
 #include "mdbx.h"
 
+#include <gtest/gtest.h>
+
+#include "../../support/env-guard.h++"
+
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ipc.h>
 #include <sys/sem.h>
-#include <unistd.h>
 
-int main(void) {
-  const char *db = "gh0080-ftok.mdbx";
-  char lck[128];
-  snprintf(lck, sizeof lck, "%s-lck", db);
-  unlink(db);
-  unlink(lck);
+static const char db_path[] = "gh0080-ftok.mdbx";
+
+TEST(ftok_key_gh0080, all) {
+  const env_files_guard guard({db_path});
 
   MDBX_env *env = NULL;
-  if (mdbx_env_create(&env)) {
-    fprintf(stderr, "mdbx_env_create() failed\n");
-    return 2;
-  }
-  if (mdbx_env_set_geometry(env, -1, -1, -1, -1, -1, 4096)) {
-    fprintf(stderr, "mdbx_env_set_geometry() failed\n");
-    mdbx_env_close(env);
-    return 2;
-  }
-  if (mdbx_env_open(env, db, MDBX_NOSUBDIR, 0644)) {
-    fprintf(stderr, "mdbx_env_open() failed\n");
-    mdbx_env_close(env);
-    return 2;
-  }
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, -1, -1, -1, 4096));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, db_path, MDBX_NOSUBDIR, 0644));
 
-  const key_t expect = ftok(db, 42);
-  if (expect == (key_t)-1) {
-    fprintf(stderr, "ftok() failed: %s\n", strerror(errno));
-    mdbx_env_close(env);
-    return 2;
-  }
+  const key_t expect = ftok(db_path, 42);
+  ASSERT_NE((key_t)-1, expect) << "ftok() failed: " << strerror(errno);
 
   const int semid = semget(expect, 2, 0);
   const int semerr = errno;
-  const int rc = mdbx_env_close(env);
-
-  unlink(db);
-  unlink(lck);
-  if (rc != MDBX_SUCCESS) {
-    fprintf(stderr, "mdbx_env_close() failed: %d\n", rc);
-    return 2;
-  }
-  if (semid == -1) {
-    fprintf(stderr, "no semaphore set under ftok(path, 42) key %d: %s\n", (int)expect, strerror(semerr));
-    return 1;
-  }
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  ASSERT_NE(-1, semid) << "no semaphore set under ftok(path, 42) key " << (int)expect << ": " << strerror(semerr);
   printf("OK: SysV semaphore set exists under the system ftok() key\n");
-  return 0;
 }

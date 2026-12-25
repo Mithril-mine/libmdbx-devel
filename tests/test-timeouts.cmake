@@ -206,6 +206,7 @@ set(MDBX_TEST_TIMEOUTS
   "meta-validate-corpus=30"
   "missed-backward-keeps-eof-gh0967=120"
   "multi-page-nav=30"
+  "multiple-iovlen=30"
   "multivalue-nav=30"
   "nested-begin-geo-undo-gh0448=60"
   "nested-child-refusal-gh0092=30"

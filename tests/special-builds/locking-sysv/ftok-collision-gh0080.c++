@@ -1,4 +1,4 @@
-/// \copyright Copyright (c) 2015-2026 Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru>. All Rights Reserved.
+/// \copyright Copyright (c) 2015-2026 Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> All Rights Reserved.
 ///
 /// Part of the libmdbx test suite and its supporting infrastructure, which is licensed under the non-free
 /// Test Suite Proprietary License: the full license text is in the `tests/LICENCE` file of this repository.
@@ -30,21 +30,19 @@
  * time, see tests/special-builds/locking-sysv/CMakeLists.txt. */
 #include "mdbx.h"
 
-#include <errno.h>
-#include <signal.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include <gtest/gtest.h>
+
+#include "../../support/env-guard.h++"
+#include "../../ut/probe-ctl.h++"
+
 #include <unistd.h>
 
-extern int mdbx_probe_ctl(const char *request, char *reply, size_t reply_size);
+static const char db_a[] = "gh0080-collision-a.mdbx";
+static const char db_b[] = "gh0080-collision-b.mdbx";
 
-static void trap_signal(int sig) {
-  fprintf(stderr, "\ncollision-test: terminated by signal %d\n", sig);
-  _exit(1);
-}
+namespace {
 
-static int open_db(const char *path, MDBX_env **env_out) {
+int open_db(const char *path, MDBX_env **env_out) {
   MDBX_env *env = NULL;
   if (mdbx_env_create(&env) != MDBX_SUCCESS)
     return -1;
@@ -60,85 +58,42 @@ static int open_db(const char *path, MDBX_env **env_out) {
   return 0;
 }
 
-static void cleanup_files(const char *const *paths, size_t count) {
-  for (size_t i = 0; i < count; i++) {
-    unlink(paths[i]);
-  }
-}
+} // namespace
 
-int main(void) {
-  signal(SIGABRT, trap_signal);
-  signal(SIGSEGV, trap_signal);
-  signal(SIGBUS, trap_signal);
-
-  const char *db_a = "gh0080-collision-a.mdbx";
-  const char *db_b = "gh0080-collision-b.mdbx";
-  char lck_a[128], lck_b[128];
-  snprintf(lck_a, sizeof lck_a, "%s-lck", db_a);
-  snprintf(lck_b, sizeof lck_b, "%s-lck", db_b);
-  unlink(db_a);
-  unlink(lck_a);
-  unlink(db_b);
-  unlink(lck_b);
-
-  char reply[256], cmd[128];
+TEST(ftok_collision_gh0080, all) {
+  const env_files_guard guard({db_a, db_b});
 
   /* Arm the FAULT site: lck_ftok() will return the same injected key for
    * every database, forcing a deterministic System V IPC key collision. The
-   * key is derived from the pid, so concurrent test processes never share it. */
-  snprintf(cmd, sizeof cmd, "fault ftok_key_collide %d", (int)(0x40000000 | getpid()));
-  if (mdbx_probe_ctl(cmd, reply, sizeof reply) != 0) {
-    fprintf(stderr, "mdbx_probe_ctl(arm ftok_key_collide) failed: %s\n", reply);
-    return 2;
-  }
+   * key is derived from the pid, so concurrent test processes never share it.
+   * The guard disarms it on every exit path, a failed assertion included. */
+  mdbx_tst::faults_guard disarm({"ftok_key_collide"});
+  mdbx_tst::arm_fault("ftok_key_collide", (int)(0x40000000 | getpid()));
 
   MDBX_env *env_a = NULL;
-  if (open_db(db_a, &env_a) != 0) {
-    fprintf(stderr, "cannot open database A\n");
-    mdbx_probe_ctl("fault ftok_key_collide none", reply, sizeof reply);
-    return 2;
-  }
+  ASSERT_EQ(0, open_db(db_a, &env_a)) << "cannot open database A";
   /* Make A an *active* database: a write transaction performs a semop() on
    * the set, so its owner pid (GETPID) becomes visible to a colliding open. */
   MDBX_txn *txn_a = NULL;
-  if (mdbx_txn_begin(env_a, NULL, MDBX_TXN_READWRITE, &txn_a) != MDBX_SUCCESS ||
-      mdbx_txn_commit(txn_a) != MDBX_SUCCESS) {
-    fprintf(stderr, "cannot write to database A\n");
-    mdbx_env_close(env_a);
-    mdbx_probe_ctl("fault ftok_key_collide none", reply, sizeof reply);
-    return 2;
-  }
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env_a, NULL, MDBX_TXN_READWRITE, &txn_a));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn_a));
 
   /* Opening B under the same injected key must be refused: A's set is live. */
   MDBX_env *env_b = NULL;
   const int open_b_rc = open_db(db_b, &env_b);
-  if (open_b_rc == 0) {
+  if (open_b_rc == 0)
     mdbx_env_close(env_b);
-    mdbx_env_close(env_a);
-    cleanup_files((const char *[]){db_a, lck_a, db_b, lck_b}, 4);
-    mdbx_probe_ctl("fault ftok_key_collide none", reply, sizeof reply);
-    fprintf(stderr, "BUG PRESENT: opening B succeeded despite the live colliding database A\n");
-    return 1;
-  }
 
   /* A must still begin and commit a write transaction (which uses the set). */
   MDBX_txn *txn = NULL;
-  int rc = mdbx_txn_begin(env_a, NULL, MDBX_TXN_READWRITE, &txn);
-  if (rc != MDBX_SUCCESS) {
-    mdbx_env_close(env_a);
-    cleanup_files((const char *[]){db_a, lck_a, db_b, lck_b}, 4);
-    mdbx_probe_ctl("fault ftok_key_collide none", reply, sizeof reply);
-    fprintf(stderr, "BUG PRESENT: opening the colliding database B broke database A: %d\n", rc);
-    return 1;
-  }
-  rc = mdbx_txn_commit(txn);
+  const int begin_rc = mdbx_txn_begin(env_a, NULL, MDBX_TXN_READWRITE, &txn);
+  int commit_rc = -1;
+  if (begin_rc == MDBX_SUCCESS)
+    commit_rc = mdbx_txn_commit(txn);
   mdbx_env_close(env_a);
-  cleanup_files((const char *[]){db_a, lck_a, db_b, lck_b}, 4);
-  mdbx_probe_ctl("fault ftok_key_collide none", reply, sizeof reply);
-  if (rc != MDBX_SUCCESS) {
-    fprintf(stderr, "BUG PRESENT: commit on database A failed after the collision: %d\n", rc);
-    return 1;
-  }
+
+  EXPECT_NE(0, open_b_rc) << "BUG PRESENT: opening B succeeded despite the live colliding database A";
+  ASSERT_EQ(MDBX_SUCCESS, begin_rc) << "BUG PRESENT: opening the colliding database B broke database A: " << begin_rc;
+  ASSERT_EQ(MDBX_SUCCESS, commit_rc) << "BUG PRESENT: commit on database A failed after the collision: " << commit_rc;
   printf("OK: database A survived the colliding database B (B was refused)\n");
-  return 0;
 }

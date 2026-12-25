@@ -20,23 +20,28 @@
  * lost on weakly-ordered CPUs: a reader could observe a freshly published
  * sequence number together with a stale payload.
  *
- * This test runs the seqlock publication pattern (the odd sequence number
- * marks the update in progress, then the payload, then the even sequence
- * number completes it, all through the emulated atomic helpers) against
- * reader threads which validate that every observed sequence number is
- * paired with its exactly matching payload. */
+ * This translation unit is the unit's subject: the seqlock publication
+ * pattern (the odd sequence number marks the update in progress, then the
+ * payload, then the even sequence number completes it) run through the
+ * library's own emulated atomic helpers. It stays C - and is compiled with
+ * the very same options as the library - because src/atomics-ops.h provides
+ * them in C only: the whole helpers' body is inside `#ifndef __cplusplus`,
+ * and a C++ reimplementation would be a simulacrum, not the test (§3 of
+ * tests/AGENTS.md). The gtest harness that owns the verdict is
+ * publication-gh0361.c++, which calls publication_gh0361_run() below.
+ *
+ * The readers validate that every observed sequence number is paired with
+ * its exactly matching payload. */
 
 #include "atomics-ops.h"
 
-#if !defined(__cplusplus) && defined(MDBX_HAVE_C11ATOMICS)
+#if defined(MDBX_HAVE_C11ATOMICS)
 #error "This test must be built without C11 atomics (the emulated fallback path)."
 #endif
 
-#include <inttypes.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 
 #define PUBLISH_LOOPS (1 << 20)
 
@@ -50,12 +55,12 @@ static uint32_t expected32(uint32_t seq) { return seq * 2654435761u + 12345u; }
 
 static uint64_t expected64(uint64_t seq) { return (seq + 0x9e3779b97f4a7c15ull) * 0xbf58476d1ce4e5b9ull ^ (seq >> 31); }
 
-static void fail(const char *what, uint64_t seq, uint64_t got, uint64_t want) {
-  fprintf(stderr,
-          "issue_gh0361_publication: torn publication of %s at seq %" PRIu64 ": got %" PRIu64 ", want %" PRIu64 "\n",
-          what, seq, got, want);
-  exit(1);
-}
+/* The torn-publication report of a reader: written on the mismatch, read by
+ * the harness after pthread_join() (the join is the synchronization). */
+static struct {
+  const char *what;
+  uint64_t seq, got, want;
+} g_torn_report;
 
 static void *writer(void *arg) {
   (void)arg;
@@ -86,8 +91,13 @@ static void *reader(void *arg) {
     if ((seq32 & 1) == 0 && seq32 != last_seq32) {
       const uint32_t flags = atomic_load32(&g_flags32, mo_AcquireRelease);
       if (atomic_load32(&g_seq32, mo_AcquireRelease) == seq32) {
-        if (unlikely(flags != expected32(seq32)))
-          fail("32-bit payload", seq32, flags, expected32(seq32));
+        if (unlikely(flags != expected32(seq32))) {
+          g_torn_report.what = "32-bit payload";
+          g_torn_report.seq = seq32;
+          g_torn_report.got = flags;
+          g_torn_report.want = expected32(seq32);
+          return nullptr;
+        }
         last_seq32 = seq32;
       }
     }
@@ -95,8 +105,13 @@ static void *reader(void *arg) {
     if ((seq64 & 1) == 0 && seq64 != last_seq64) {
       const uint64_t payload = atomic_load64(&g_payload64, mo_AcquireRelease);
       if (atomic_load64(&g_seq64, mo_AcquireRelease) == seq64) {
-        if (unlikely(payload != expected64(seq64)))
-          fail("64-bit payload", seq64, payload, expected64(seq64));
+        if (unlikely(payload != expected64(seq64))) {
+          g_torn_report.what = "64-bit payload";
+          g_torn_report.seq = seq64;
+          g_torn_report.got = payload;
+          g_torn_report.want = expected64(seq64);
+          return nullptr;
+        }
         last_seq64 = seq64;
       }
     }
@@ -105,7 +120,16 @@ static void *reader(void *arg) {
   }
 }
 
-int main(void) {
+/* The unit's subject runner, called by the gtest harness
+ * (publication-gh0361.c++). Resets the globals, runs the writer and the two
+ * readers to completion and joins them. Returns 0 with the ok line printed
+ * when every observed sequence number was paired with its payload; returns 1
+ * with the report filled when a torn publication was observed; returns 2
+ * when a thread could not be spawned. */
+int publication_gh0361_run(const char **what, uint64_t *seq, uint64_t *got, uint64_t *want) {
+  /* the globals are reset here as the old main() did, so the unit does not
+   * depend on its own previous runs (tests/AGENTS.md, "Order independence") */
+  g_torn_report.what = nullptr;
   atomic_store32(&g_done, 0, mo_Relaxed);
   atomic_store32(&g_seq32, 0, mo_Relaxed);
   atomic_store32(&g_flags32, expected32(0), mo_Relaxed);
@@ -114,19 +138,23 @@ int main(void) {
 
   pthread_t readers[2];
   for (size_t i = 0; i < 2; ++i)
-    if (pthread_create(&readers[i], nullptr, reader, nullptr) != 0) {
-      fprintf(stderr, "issue_gh0361_publication: pthread_create() failed\n");
+    if (pthread_create(&readers[i], nullptr, reader, nullptr) != 0)
       return 2;
-    }
   pthread_t writer_thread;
-  if (pthread_create(&writer_thread, nullptr, writer, nullptr) != 0) {
-    fprintf(stderr, "issue_gh0361_publication: pthread_create() failed\n");
+  if (pthread_create(&writer_thread, nullptr, writer, nullptr) != 0)
     return 2;
-  }
 
   for (size_t i = 0; i < 2; ++i)
     pthread_join(readers[i], nullptr);
   pthread_join(writer_thread, nullptr);
-  printf("issue_gh0361_publication: ok, %u rounds\n", PUBLISH_LOOPS);
+
+  if (g_torn_report.what) {
+    *what = g_torn_report.what;
+    *seq = g_torn_report.seq;
+    *got = g_torn_report.got;
+    *want = g_torn_report.want;
+    return 1;
+  }
+  printf("publication-gh0361: ok, %u rounds\n", PUBLISH_LOOPS);
   return 0;
 }

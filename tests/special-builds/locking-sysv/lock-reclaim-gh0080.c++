@@ -1,4 +1,4 @@
-/// \copyright Copyright (c) 2015-2026 Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru>. All Rights Reserved.
+/// \copyright Copyright (c) 2015-2026 Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> All Rights Reserved.
 ///
 /// Part of the libmdbx test suite and its supporting infrastructure, which is licensed under the non-free
 /// Test Suite Proprietary License: the full license text is in the `tests/LICENCE` file of this repository.
@@ -28,20 +28,21 @@
  * time, see tests/special-builds/locking-sysv/CMakeLists.txt. */
 #include "mdbx.h"
 
+#include <gtest/gtest.h>
+
+#include "../../support/env-guard.h++"
+#include "../../support/exit-code.h++"
+
 #include <errno.h>
-#include <signal.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
-static void trap_signal(int sig) {
-  fprintf(stderr, "\nreclaim-test: terminated by signal %d\n", sig);
-  _exit(1);
-}
+static const char db_path[] = "gh0080-reclaim.mdbx";
 
-static int open_db(const char *path, MDBX_env **env_out) {
+namespace {
+
+int open_db(const char *path, MDBX_env **env_out) {
   MDBX_env *env = NULL;
   if (mdbx_env_create(&env) != MDBX_SUCCESS)
     return -1;
@@ -57,61 +58,43 @@ static int open_db(const char *path, MDBX_env **env_out) {
   return 0;
 }
 
-int main(void) {
-  signal(SIGABRT, trap_signal);
-  signal(SIGSEGV, trap_signal);
-  signal(SIGBUS, trap_signal);
+} // namespace
 
-  const char *db = "gh0080-reclaim.mdbx";
-  char lck[128];
-  snprintf(lck, sizeof lck, "%s-lck", db);
-  unlink(db);
-  unlink(lck);
+TEST(lock_reclaim_gh0080, all) {
+  const env_files_guard guard({db_path});
 
   const pid_t child = fork();
-  if (child < 0) {
-    perror("fork");
-    return 2;
-  }
+  ASSERT_NE(-1, child) << "fork: " << strerror(errno);
   if (child == 0) {
     /* Child: open, do a write txn (semop records our pid), then die WITHOUT
-     * closing the env, leaving the semaphore set with a dead owner pid. */
+     * closing the env, leaving the semaphore set with a dead owner pid. The
+     * _exit() skips the inherited guards' destructors by design. */
     MDBX_env *env = NULL;
-    if (open_db(db, &env) != 0)
+    if (open_db(db_path, &env) != 0)
       _exit(10);
     MDBX_txn *txn = NULL;
     if (mdbx_txn_begin(env, NULL, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS || mdbx_txn_commit(txn) != MDBX_SUCCESS)
       _exit(11);
     _exit(0); /* no mdbx_env_close(): the set is left behind */
   }
+  mdbx_tst::child_guard child_reaper(child);
 
   int status = 0;
-  if (waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-    fprintf(stderr, "child failed (status %d)\n", status);
-    unlink(db);
-    unlink(lck);
-    return 2;
-  }
+  ASSERT_TRUE(mdbx_tst::waited_status(child, &status)) << "waitpid failed: " << strerror(errno);
+  ASSERT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << "child failed (status " << status << ")";
+  child_reaper.release();
 
   /* Parent: the stale set (dead owner) must be reclaimed and the open succeed. */
   MDBX_env *env = NULL;
-  if (open_db(db, &env) != 0) {
-    unlink(db);
-    unlink(lck);
-    fprintf(stderr, "BUG PRESENT: reopen after a crashed owner was refused (stale set not reclaimed)\n");
-    return 1;
-  }
+  const int open_rc = open_db(db_path, &env);
   MDBX_txn *txn = NULL;
-  int rc = mdbx_txn_begin(env, NULL, MDBX_TXN_READWRITE, &txn);
-  if (rc == MDBX_SUCCESS)
-    rc = mdbx_txn_commit(txn);
-  mdbx_env_close(env);
-  unlink(db);
-  unlink(lck);
-  if (rc != MDBX_SUCCESS) {
-    fprintf(stderr, "BUG PRESENT: reopen after a crashed owner failed to work: %d\n", rc);
-    return 1;
-  }
+  const int begin_rc = (open_rc == 0) ? mdbx_txn_begin(env, NULL, MDBX_TXN_READWRITE, &txn) : -1;
+  const int commit_rc = (begin_rc == MDBX_SUCCESS) ? mdbx_txn_commit(txn) : -1;
+  if (env)
+    mdbx_env_close(env);
+
+  ASSERT_EQ(0, open_rc) << "BUG PRESENT: reopen after a crashed owner was refused (stale set not reclaimed)";
+  ASSERT_EQ(MDBX_SUCCESS, begin_rc) << "BUG PRESENT: reopen after a crashed owner failed to begin: " << begin_rc;
+  ASSERT_EQ(MDBX_SUCCESS, commit_rc) << "BUG PRESENT: reopen after a crashed owner failed to work: " << commit_rc;
   printf("OK: stale semaphore set with a dead owner was reclaimed and the database reopened\n");
-  return 0;
 }

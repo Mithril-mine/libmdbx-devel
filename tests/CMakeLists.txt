@@ -668,6 +668,15 @@ else()
     add_ut(global-init SOURCE ut/api/global_init.c++ LIBRARY mdbx-static)
     set_tests_properties(global-init PROPERTIES LABELS "ut;ut.api;ut.env")
 
+    # Regression probe for the MDBX_MULTIPLE batch-insert early-exit defect
+    # (ported from poc1-failed): MDBX_NOOVERWRITE|MDBX_MULTIPLE on an existing key
+    # must return MDBX_KEYEXIST with done==0. The public C API only, so it is
+    # registered above the MDBX_BUILD_CXX gate and builds/links in the cxx-off
+    # cells as its plain-C predecessor did (the old-standard cells register the
+    # gtest stub instead of running it - tests/AGENTS.md, "Coverage honesty").
+    add_ut(multiple-iovlen SOURCE ut/api/multiple-iovlen.c++ LIBRARY mdbx-static)
+    set_tests_properties(multiple-iovlen PROPERTIES LABELS "ut;ut.api")
+
     # The C++ API gate: a unit that uses mdbx.h++ is registered below, never above. The cells built
     # with MDBX_BUILD_CXX=OFF (the Linux cxx-off and the Windows mscrt-off ones) build and link
     # everything registered above this line without the C++ API.
@@ -1243,21 +1252,6 @@ else()
     add_test(NAME check-asan-macro
              COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/check-asan-macro.sh)
     set_tests_properties(check-asan-macro PROPERTIES LABELS "ut;ut.api" TIMEOUT 60)
-  endif()
-
-  # Regression probe for the MDBX_MULTIPLE batch-insert early-exit defect
-  # (ported from poc1-failed): MDBX_NOOVERWRITE|MDBX_MULTIPLE on an existing key
-  # must return MDBX_KEYEXIST with done==0. Plain-C, public API only.
-  if(NOT CMAKE_CROSSCOMPILING OR CMAKE_CROSSCOMPILING_EMULATOR)
-    if(MDBX_BUILD_TOOLS)
-      add_executable(t_probe-multiple-iovlen probe-mdbx-multiple-iovlen.c)
-      # Статическая библиотека: убирает необходимость в DLL-пути на Windows
-      # (probe не использует DLL-крутч тестового фреймворка).
-      target_link_libraries(t_probe-multiple-iovlen PRIVATE mdbx-static)
-      target_include_directories(t_probe-multiple-iovlen PRIVATE ${PROJECT_SOURCE_DIR})
-      add_test(NAME probe-multiple-iovlen COMMAND $<TARGET_FILE:t_probe-multiple-iovlen>)
-      set_tests_properties(probe-multiple-iovlen PROPERTIES LABELS "ut;ut.api" TIMEOUT 60)
-    endif()
   endif()
 
 endif()
