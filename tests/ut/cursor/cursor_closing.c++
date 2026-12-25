@@ -58,10 +58,11 @@ namespace {
 static const auto NN = 1000u / RELIEF_FACTOR < 64u ? 64u : 1000u / RELIEF_FACTOR;
 
 #if defined(__cpp_lib_latch) && __cpp_lib_latch >= 201907L
+/* hardware_concurrency() может вернуть 0 по стандарту — не оставляем пустой вектор курсоров. */
 #if defined(ENABLE_MEMCHECK) || defined(MDBX_CI)
-static const auto N = std::min(9u, std::thread::hardware_concurrency());
+static const auto N = std::min(9u, std::max(1u, std::thread::hardware_concurrency()));
 #else
-static const auto N = std::min(17u, std::thread::hardware_concurrency());
+static const auto N = std::min(17u, std::max(1u, std::thread::hardware_concurrency()));
 #endif
 #else
 static const auto N = 3u;
