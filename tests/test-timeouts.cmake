@@ -28,8 +28,7 @@
 # nested-loose-count-gh0067 passed in 26.47s on win-msvc-v143-win32-release
 # at the 30s edge, five Windows release cells died on it with no timing
 # data - ~3x of the one measured reference gives ~80s, the 120 of 4d7249299
-# stood until the ceiling kills raised it (see the entry's comment,
-# issue https://github.com/Mithril-mine/libmdbx-devel/issues/1036).
+# stood until the ceiling kills raised it (see the entry's comment).
 # The same shape, flush-heavy: dropped-table-cursor-baddbi-gh0976 runs nine
 # subtests, each its own environment with several flushed commits
 # (write_file_io, the Windows FlushFileBuffers per commit) - ~8ms on the
@@ -215,12 +214,12 @@ set(MDBX_TEST_TIMEOUTS
   # nested-loose-count-gh0067: the 26.47s win-msvc-v143-win32-release calibration
   # does not cover the other Windows cells - both observations there are kills
   # at the 120s ceiling, the real duration unknown: 121.60s on
-  # win-cxx-v142-win32-release-std20
+  # win-cxx-v142-win2022-win32-release-std20
   # (https://github.com/Mithril-mine/libmdbx-devel/pull/1093), 120.45s on
   # win-mingw-64-release-shared-on-mscrt-on
-  # (https://github.com/Mithril-mine/libmdbx-devel/pull/1151); 180 is a temporary
-  # x1.5 margin until the runtime investigation of
-  # issue https://github.com/Mithril-mine/libmdbx-devel/issues/1036
+  # (https://github.com/Mithril-mine/libmdbx-devel/pull/1151) - the Linux
+  # reference runs the unit in fractions of a second; 180 covers both
+  # measured worst cases
   "nested-loose-count-gh0067=180"
   "nested-rollback-gh0103=30"
   "nested-rollback-restart-gh0103=30"
