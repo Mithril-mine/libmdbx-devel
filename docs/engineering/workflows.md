@@ -78,6 +78,16 @@ CI check for fixable doxygen warnings is welcome; it must NOT be added to GitHub
 - **GitHub Actions**: the testing-infra-v3 gates — the change-addressed gate
   (`ci-dispatch` → `ci-run`) on push/PR, the per-platform nightly full-scope profiles,
   plus the dedicated `ci-probes`/`ci-special-builds`/`ci-docs`/`ci-codegraph` workflows.
+<!-- @anchor: ci-workflow-files-merge-gate-confirmed -->
+- **A workflow-files merge**: `.github/workflows/` is a common prefix, so the
+  merge's push run selects the change-addressed gate; when that run is skipped
+  or red for infrastructure, the merged head is proven by a `workflow_dispatch`
+  of the gate — or of the affected cells (the push run of the
+  [#683](https://github.com/Mithril-mine/libmdbx-devel/pull/683) merge lagged 2h51m behind,
+  and its red signals were attributed to the macos infrastructure — the RCA of
+  [#685](https://github.com/Mithril-mine/libmdbx-devel/pull/685);
+  issue [#790](https://github.com/Mithril-mine/libmdbx-devel/issues/790); the pre-ready dispatch of a
+  flavor outside the gate is `@anchor:ci-flavor-dispatch-before-ready`).
 - Required locally per `AGENTS.md`: Linux **and** Windows builds/tests (CMake + CTest).
 
 ## 4a. Testing-infra-v3 (addressable cells, orchestrator)
