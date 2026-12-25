@@ -291,16 +291,50 @@ int osal_pwritev(mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt, uint64_
   }
   return (expected == written) ? MDBX_SUCCESS : MDBX_EIO /* ERROR_WRITE_FAULT */;
 #else
-  int rc;
-  intptr_t written;
-  do {
-    STATIC_ASSERT_MSG(sizeof(off_t) >= sizeof(size_t), "libmdbx requires 64-bit file I/O on 64-bit systems");
-    written = pwritev(fd, iov, sgvcnt, offset);
+  STATIC_ASSERT_MSG(sizeof(off_t) >= sizeof(size_t), "libmdbx requires 64-bit file I/O on 64-bit systems");
+  /* A short write (0 < written < expected) is not an error: the write(2)
+   * family returns the bytes transferred so far and reports the cause only
+   * on the next call for the rest (ENOSPC/EDQUOT/EFBIG included), so the
+   * remaining bytes are resumed with a local cursor - issue
+   * https://github.com/Mithril-mine/libmdbx/issues/386. The caller's iov[]
+   * must stay untouched: iov_complete() -> osal_ioring_walk() still reads
+   * item->sgv[] afterwards to release the shadow pages, and a partially
+   * written iov tail is completed via osal_pwrite(), which resumes short
+   * writes the same way. The EINTR retry continues from the current cursor,
+   * never from the original offset, and errno is read only when written < 0. */
+  while (expected > 0 && sgvcnt > 0) {
+    const intptr_t written = pwritev(fd, iov, (int)sgvcnt, offset);
     if (likely(expected == (size_t)written))
       return MDBX_SUCCESS;
-    rc = errno;
-  } while (rc == EINTR);
-  return (written < 0) ? rc : MDBX_EIO /* Use which error code? */;
+    if (written < 0) {
+      const int rc = errno;
+      if (rc == EINTR)
+        continue;
+      return (rc == MDBX_SUCCESS) ? /* paranoia */ MDBX_EIO : rc;
+    }
+    if (unlikely(written == 0 || (size_t)written > expected))
+      return MDBX_EIO /* paranoia: no progress or overreport, avoid looping forever */;
+    size_t done = (size_t)written;
+    expected -= done;
+    offset += done;
+    while (sgvcnt > 0 && done >= iov->iov_len) {
+      done -= iov->iov_len;
+      ++iov;
+      --sgvcnt;
+    }
+    if (done > 0) {
+      ASSERT(sgvcnt > 0 && done < iov->iov_len);
+      const size_t tail = iov->iov_len - done;
+      const int rc = osal_pwrite(fd, ptr_disp(iov->iov_base, done), tail, offset);
+      if (unlikely(rc != MDBX_SUCCESS))
+        return rc;
+      expected -= tail;
+      offset += tail;
+      ++iov;
+      --sgvcnt;
+    }
+  }
+  return (expected == 0) ? MDBX_SUCCESS : MDBX_EIO;
 #endif
 }
 

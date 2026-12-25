@@ -443,6 +443,13 @@ else()
     # hides FALLOC_FL_KEEP_SIZE, so libmdbx keeps the posix_fallocate() path there
     add_ut(copy-no-fallocate-gh0330 SOURCE "copy-no-fallocate-gh0330.c++" LABELS "ut;ut.issues")
   endif()
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # the RLIMIT_FSIZE/SIGXFSZ short-write mechanics of the upstream user-reported
+    # defect https://github.com/Mithril-mine/libmdbx/issues/386 are Linux-glibc
+    # behavior: the unit drives the real kernel path (no wrapping) and is registered
+    # on the Linux cells alone (tests/AGENTS.md, "Coverage honesty")
+    add_ut(pwritev-short-write SOURCE "pwritev-short-write.c++" LABELS "ut;ut.issues")
+  endif()
   add_gtest_unit(t_issues-posix-env copy-create-mode-gh0331 SUITE copy_create_mode_gh0331 LABELS "ut;ut.issues")
   add_gtest_unit(t_issues-posix-env sysraminfo-memunit-gh0339 SUITE sysraminfo_memunit_gh0339 LABELS "ut;ut.issues")
   if(MDBX_BUILD_SHARED_LIBRARY)

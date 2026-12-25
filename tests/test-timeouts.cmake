@@ -251,6 +251,7 @@ set(MDBX_TEST_TIMEOUTS
   "put-current-dangling-gh0485=30"
   "put-flags=90"
   "put-matrix=30"
+  "pwritev-short-write=30"
   "raii-lifecycles=30"
   "range-delete-semantics-gh0311=120"
   "rdt-length-clamp-gh0079=30"
