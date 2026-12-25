@@ -354,7 +354,6 @@ EXCLUDE_SECTION_REF = frozenset((
     "docs/engineering/cursor-mechanics.md",
     "docs/engineering/cxx-api.md",
     "docs/engineering/debugging-methodology.md",
-    "docs/engineering/libmdbx-invariants.md",
     "docs/engineering/module-interfaces.md",
     "docs/engineering/module-lock-matrix.md",
     "docs/engineering/probe-bus.md",
