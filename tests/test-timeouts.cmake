@@ -71,6 +71,13 @@ set(MDBX_TEST_TIMEOUTS
   "cached-oldest-clamp-gh0081=30"
   "checkpoint-keeps-handle-gh0089=30"
   "chk-callback-error-gh0314=30"
+  # chk-exit: the 150 is the 2026-12-23 re-calibration (7fafe0ded) - 3x of the
+  # 44.6s ASan reference runtime of the nightlies, rounded up to the 30s
+  # boundary. The valgrind relief of the unit's bulk
+  # ([issue 1074](https://github.com/Mithril-mine/libmdbx-devel/issues/1074))
+  # collapses only the detector's wall (895s of the 2026-12-20 sweep, 360s of
+  # the 2026-12-25 -j48 re-measure, 48.5s solo after the relief) - the ASan
+  # leg this base keys on is untouched, so the value stays.
   "chk-exit=150"
   "chk-tables-reset-gh0093=30"
   "chk-verdicts=90"
