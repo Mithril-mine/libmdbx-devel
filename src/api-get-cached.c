@@ -325,7 +325,7 @@ __hot MDBX_cache_result_t mdbx_cache_get(const MDBX_txn *txn, MDBX_dbi dbi, cons
    * publication (the acquire field-re-reads pairing with the writer's
    * release-stores) is closed by the re-reads inside the loop, the lemma
    * `@anchor:cache-entry-seqlock-publication`
-   * (docs/engineering/libmdbx-invariants.md) states the composition. */
+   * (docs/engineering/libmdbx-invariants/lemma-cache-entry-seqlock-publication.md) states the composition. */
   MDBX_cache_entry_t local;
   local.last_confirmed_txnid = safe64_read((mdbx_atomic_uint64_t *)&entry->last_confirmed_txnid);
   local.trunk_txnid.weak = atomic_load64(&entry->trunk_txnid, mo_Relaxed);

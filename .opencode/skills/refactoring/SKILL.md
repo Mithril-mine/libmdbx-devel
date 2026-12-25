@@ -5,7 +5,7 @@ description: Profile for deep refactoring of libmdbx (B+tree/CoW/GC/API) under c
 
 # Refactoring profile — глубокий рефакторинг libmdbx
 
-> Обязательный контекст: [`docs/engineering/libmdbx-invariants.md`](../../../docs/engineering/libmdbx-invariants.md),
+> Обязательный контекст: [`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants/),
 > [`docs/engineering/test-durability-strategy.md`](../../../docs/engineering/test-durability-strategy.md),
 > [`docs/engineering/module-lock-matrix.md`](../../../docs/engineering/module-lock-matrix.md).
 

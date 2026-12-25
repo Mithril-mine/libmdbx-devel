@@ -6,7 +6,7 @@ description: Profile for building libmdbx and running CI on all platforms — CI
 # Platform/build profile — сборка и CI libmdbx
 
 > Обязательный контекст: [`docs/engineering/test-durability-strategy.md`](../../../docs/engineering/test-durability-strategy.md),
-> [`docs/engineering/libmdbx-invariants.md`](../../../docs/engineering/libmdbx-invariants.md) (amalgamation),
+> [`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants/) (amalgamation),
 > [`docs/engineering/build.md`](../../../docs/engineering/build.md).
 
 ## Область

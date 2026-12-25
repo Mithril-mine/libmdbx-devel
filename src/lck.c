@@ -5,7 +5,7 @@
 
 /* Mints a fresh non-zero 64-bit value for the lock region's wipe-guard
  * (lck_t::wipe_guard, src/layout-lck.h; the lemma
- * `@anchor:lck-region-wipe-guard` of docs/engineering/libmdbx-invariants.md):
+ * `@anchor:lck-region-wipe-guard` of docs/engineering/libmdbx-invariants/lemma-lck-region-wipe-guard.md):
  * the OS entropy of osal_guid() - a fresh UUID where the OS provides one,
  * its salted-hash fallback otherwise - folded to one word. Zero is remapped,
  * for it is the "no guard yet" shape of a region created by a pre-guard
@@ -304,7 +304,7 @@ __cold int lck_setup(MDBX_env *env, mdbx_mode_t mode) {
      * env, while a reused one (env_close() does not clear lck_fileid, a re-open is allowed)
      * carries its previous identity - reuse only strengthens the fence. The lemma
      * `@anchor:lck-fileid-publication-ordering`
-     * (docs/engineering/libmdbx-invariants.md) states the rule. */
+     * (docs/engineering/libmdbx-invariants/lemma-lck-fileid-publication-ordering.md) states the rule. */
     /* @anchor: lck-fileid-reverify-posix-only */
     if (osal_fileid_is_set(&previous) && !IS_WINDOWS && !osal_fileid_eq(&env->lck_fileid, &previous)) {
       WARNING("%s", "the lck-file has been replaced after its identity was captured, using the opened one");

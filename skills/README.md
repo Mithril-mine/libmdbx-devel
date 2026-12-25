@@ -21,7 +21,7 @@
 
 Справочники об устройстве libmdbx (инварианты, подсистемы S1–S14, матрицы,
 режимы тестов) — в [`docs/engineering/`](../docs/engineering/):
-[`libmdbx-invariants.md`](../docs/engineering/libmdbx-invariants.md),
+[`libmdbx-invariants/`](../docs/engineering/libmdbx-invariants/),
 [`subsystem-map.md`](../docs/engineering/subsystem-map.md),
 [`module-lock-matrix.md`](../docs/engineering/module-lock-matrix.md),
 [`test-durability-strategy.md`](../docs/engineering/test-durability-strategy.md).

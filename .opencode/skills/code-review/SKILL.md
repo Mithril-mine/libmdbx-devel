@@ -5,7 +5,7 @@ description: Profile for reviewing libmdbx changes — C-core, C++ API and archi
 
 # Code review profile — ревью изменений libmdbx
 
-> Обязательный контекст: [`docs/engineering/libmdbx-invariants.md`](../../../docs/engineering/libmdbx-invariants.md),
+> Обязательный контекст: [`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants/),
 > [`docs/engineering/module-lock-matrix.md`](../../../docs/engineering/module-lock-matrix.md),
 > [AGENTS.md](../../../AGENTS.md),
 > `@anchor:agents-md-interrelations` (взаимосвязи: перечислить — соблюсти —

@@ -28,7 +28,7 @@ concision and reuse hold always (§8). The order of work is fixed:
 2. **Refactoring** of the engine, under characterisation tests.
 3. **C++**: the core is ported while the C API ABI holds — the reverse of
    today's dependency, where `mdbx.h++` wraps the C core
-   ([libmdbx-invariants.md](docs/engineering/libmdbx-invariants.md) §4).
+   ([abi-boundary.md](docs/engineering/libmdbx-invariants/abi-boundary.md)).
 4. **MithrilDB**: the next generation, a new format and a C++20 API
    ([README.md](README.md), "MithrilDB and Future").
 
@@ -68,7 +68,7 @@ here:
   canonical skill sources); `.opencode/skills/` holds active copies
   (sync rules in its README).
 - Before changing the engine, read
-  [libmdbx-invariants.md](docs/engineering/libmdbx-invariants.md),
+  [libmdbx-invariants/](docs/engineering/libmdbx-invariants/),
   [subsystem-map.md](docs/engineering/subsystem-map.md),
   [module-interfaces.md](docs/engineering/module-interfaces.md) and
   [module-lock-matrix.md](docs/engineering/module-lock-matrix.md).
@@ -303,7 +303,7 @@ aliasing mistakes that compile quietly on the other platform.
   ordering is inexpressible by atomic operations, refactoring or redesign —
   where the fields are atomic, release-stores of the fields themselves carry
   the order (the lemma `@anchor:explicit-fence-last-resort` of
-  docs/engineering/libmdbx-invariants.md; the #1048 rework from three
+  docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md; the #1048 rework from three
   producer fences to release-stores is the reference case).
 - **Failure is reported, not hidden.** Every fallible call is checked and the
   engine's own code is propagated (`LOG_IFERR`); a generic `-1`, a swallowed
@@ -317,8 +317,7 @@ aliasing mistakes that compile quietly on the other platform.
 - **API, ABI and the on-disk format are contracts.** A public signature, a
   struct layout, an on-disk field or a lock-file format is not changed without
   the owner's decision; the invariants and the ABI boundary live in
-  [docs/engineering/libmdbx-invariants.md](docs/engineering/libmdbx-invariants.md)
-  §4, the module map in
+  [docs/engineering/libmdbx-invariants/abi-boundary.md](docs/engineering/libmdbx-invariants/abi-boundary.md), the module map in
   [docs/engineering/module-interfaces.md](docs/engineering/module-interfaces.md).
   A format change comes with the crafted-format corpus update, the docs and a
   ChangeLog note in the same PR; a lock-file format change additionally states
@@ -473,7 +472,7 @@ change therefore runs one cycle, proportionately to what it touches.
     file;
   - *in the engineering documentation*: the full statement under its own
     descriptive name (§13) — an invariant or a contract as a lemma of
-    `libmdbx-invariants.md` or `module-interfaces.md` that lists its sites, an
+    `libmdbx-invariants/` or `module-interfaces.md` that lists its sites, an
     algorithm in the deep-dive or the engineering document of its area, a
     testing trap in `tests/AGENTS.md`. The name is the join key: the sites
     cite it, `git grep` finds them all;
@@ -619,7 +618,7 @@ make test-asan && make test-ubsan                    # sanitizers; make test-mem
   [tests/AGENTS.md](tests/AGENTS.md), "Documentation map (testing)".
 - [docs/engineering/probe-bus.md](docs/engineering/probe-bus.md) — probe
   conventions.
-- [docs/engineering/libmdbx-invariants.md](docs/engineering/libmdbx-invariants.md),
+- [docs/engineering/libmdbx-invariants/](docs/engineering/libmdbx-invariants/),
   [docs/engineering/module-lock-matrix.md](docs/engineering/module-lock-matrix.md) —
   mandatory context for review profiles.
 - [skynet/MCP-shared-graph-memory/SKILL.md](skynet/MCP-shared-graph-memory/SKILL.md),
@@ -647,7 +646,7 @@ The two MCP servers, the store's write policy and its export into git:
 ## 11. Agent skills profiles
 
 Every profile's mandatory context references `docs/engineering/*`
-(`libmdbx-invariants.md` in every profile; `module-lock-matrix.md`,
+(`libmdbx-invariants/` in every profile; `module-lock-matrix.md`,
 `module-interfaces.md`, `test-durability-strategy.md`, `build.md` by the
 profile's area); read them by link, do not duplicate the content. Where the
 profiles live and how to pick one by task:
@@ -681,7 +680,7 @@ they turn the documentation into a puzzle once several campaigns accumulate.
   slugs for handles, and at most a historical cross-reference to the
   campaign's materials.
 - A permanent rule of the engineering docs: a proven invariant or a contract
-  enters `libmdbx-invariants.md` / `module-interfaces.md` under its own
+  enters `libmdbx-invariants/` / `module-interfaces.md` under its own
   descriptive lemma name, never under a campaign id.
 
 ## 14. Pre-publish self-review checklist

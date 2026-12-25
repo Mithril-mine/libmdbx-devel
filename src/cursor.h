@@ -379,7 +379,7 @@ MDBX_MAYBE_UNUSED static inline void be_filled(MDBX_cursor *mc) {
  * https://github.com/Mithril-mine/libmdbx-devel/issues/967). Строка `E` таблицы
  * операций и правило «любой ход назад из парка снимает его при любом ответе» -
  * docs/engineering/cursor-mechanics.md, лемма eof-soft-park-backward-miss-cancels
- * docs/engineering/libmdbx-invariants.md. Контур зеркалит eof_hard_clear():
+ * docs/engineering/libmdbx-invariants/cursor-determinism.md. Контур зеркалит eof_hard_clear():
  * внутренний курсор не трогается вне обычной наведённой позиции
  * (inner_plain_positioned()) и не трогается вовсе, когда его нет:
  * has_inner(mc) отсекает курсоры без subcur - у такой пары inner не

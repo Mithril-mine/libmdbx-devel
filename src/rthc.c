@@ -41,7 +41,7 @@ __cold MDBX_env *rthc_sibling_find(const MDBX_env *const env) {
      * (env_close() does not clear lck_fileid, a re-open is allowed) carries
      * its previous identity - reuse only strengthens the fence. The lemma
      * `@anchor:lck-fileid-publication-ordering`
-     * (docs/engineering/libmdbx-invariants.md) states the rule */
+     * (docs/engineering/libmdbx-invariants/lemma-lck-fileid-publication-ordering.md) states the rule */
     /* @anchor: rthc-sibling-find-lck-publication-fence */
     osal_fence_consumer();
     eASSERT0(env, osal_fileid_is_set(&scan->lck_fileid));
@@ -350,7 +350,7 @@ __cold int rthc_neighbor_check(MDBX_env *const env, MDBX_env **const out_neighbo
    * consumer fence stands after the descriptor guard load in the loop below,
    * see the comment there and the lemma
    * `@anchor:lck-fileid-publication-ordering`
-   * (docs/engineering/libmdbx-invariants.md). */
+   * (docs/engineering/libmdbx-invariants/lemma-lck-fileid-publication-ordering.md). */
   for (size_t i = 0; i < rthc_count; ++i) {
     MDBX_env *const scan = rthc_table[i].env;
     if (scan == env)
@@ -375,7 +375,7 @@ __cold int rthc_neighbor_check(MDBX_env *const env, MDBX_env **const out_neighbo
      * lck_fileid, a re-open is allowed) carries its previous identity -
      * reuse only strengthens the fence. The lemma
      * `@anchor:lck-fileid-publication-ordering`
-     * (docs/engineering/libmdbx-invariants.md) states the rule */
+     * (docs/engineering/libmdbx-invariants/lemma-lck-fileid-publication-ordering.md) states the rule */
     /* @anchor: rthc-neighbor-check-lck-publication-fence */
     osal_fence_consumer();
     eASSERT0(env, !scan_has_lck || osal_fileid_is_set(&scan->lck_fileid));

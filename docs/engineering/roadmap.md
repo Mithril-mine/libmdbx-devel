@@ -101,7 +101,7 @@ the result is valued. This is the first step of the seamless strategy: an iterat
 the new and the old side by side, add the new, retire the old as it dies out.
 
 In the terms of `AGENTS.md`: the core is ported while the C API ABI holds — the reverse of today's dependency, where `mdbx.h++` wraps the C core
-([libmdbx-invariants.md](libmdbx-invariants.md) §4).
+([libmdbx-invariants/abi-boundary.md](libmdbx-invariants/abi-boundary.md)).
 
 *State*: not opened; opens after stage 2. Provisionally assigned by the 2026-11-29 state survey: the C++ wrapper lifetime and RAII
 ([#135](https://github.com/Mithril-mine/libmdbx-devel/issues/135)), the process-memory-limit awareness of `mdbx_get_sysraminfo()`
@@ -152,7 +152,7 @@ are decided on the measured tables of the cursor contract.
 ## 4. What the roadmap does not decide
 
 What gets built — features, options, the API, the ABI, the on-disk format, the architecture, a new stage — is proposed by an agent, never decided (`AGENTS.md`,
-Direction). The API, the ABI and the on-disk format are contracts: none of them changes without the owner's decision ([libmdbx-invariants.md](libmdbx-invariants.md) §4).
+Direction). The API, the ABI and the on-disk format are contracts: none of them changes without the owner's decision ([libmdbx-invariants/abi-boundary.md](libmdbx-invariants/abi-boundary.md)).
 
 ## 5. Sources
 

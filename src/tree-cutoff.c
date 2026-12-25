@@ -690,7 +690,7 @@ int tree_cutoff_range(MDBX_cursor *begin, MDBX_cursor *end, bool end_including) 
    * point must leave the transaction not committable. The count of the table
    * tells the two kinds of an error apart - it follows every deletion of
    * the cut before any error can return (INV-CUT-COUNT of
-   * docs/engineering/libmdbx-invariants.md, with the sites and the proof):
+   * docs/engineering/libmdbx-invariants/verification-catalog.md, with the sites and the proof):
    * changed, a record is deleted and the transaction is marked; intact,
    * nothing is deleted and the transaction is left as the failing step
    * leaves it. Both cursors are outer ones, so `begin->tree` is the count

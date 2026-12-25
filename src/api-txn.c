@@ -724,7 +724,7 @@ bailout:
        * stale-but-valid txnid; on TSO the zeros cannot become visible before the marker for the
        * engine's validating consumers. The same shape as the rollback in txn_ro_clone() and the
        * lemma `@anchor:reader-slot-double-read-validation-fence`
-       * (docs/engineering/libmdbx-invariants.md) */
+       * (docs/engineering/libmdbx-invariants/lemma-reader-slot-double-read-validation-fence.md) */
       const uint64_t bailout_begin = TST_RDT_JOURNAL_BEGIN();
       safe64_reset(&clone->ro.slot->txnid, true);
       atomic_store32(&clone->ro.slot->snapshot_pages_used, 0, mo_AcquireRelease);

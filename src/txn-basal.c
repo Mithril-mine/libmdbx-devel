@@ -297,7 +297,7 @@ int txn_basal_update_tbl_roots(MDBX_txn *txn) {
          * родителя переживает слэйн, принесённый коммитом вложенной (цикл
          * распространения состояния в txn_nested_join()), и без этого пропуска
          * доходит до записи (лемма slain-table-not-resurrected-at-basal-commit
-         * docs/engineering/libmdbx-invariants.md). */
+         * docs/engineering/libmdbx-invariants/verification-catalog.md). */
         if ((txn->dbi_state[i] & (DBI_DIRTY | DBI_SLAIN)) != DBI_DIRTY) {
           tASSERT0(txn, (txn->dbi_state[i] & (DBI_SLAIN | DBI_CREAT)) != DBI_CREAT);
           continue;

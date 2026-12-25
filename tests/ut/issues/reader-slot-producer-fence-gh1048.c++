@@ -47,10 +47,10 @@
 // data: an acquire read of the fresh data synchronizes with the release-store (C11 5.1.2.4p11),
 // so the UINT64_MAX marker precedes the reader's re-reads and the stale txnid is ruled out
 // (5.1.2.4p22) - the "fresh data + stale txnid" pair, the accounting distortion of the lemma
-// `@anchor:reader-slot-double-read-validation-fence` (docs/engineering/libmdbx-invariants.md)
-// that no consumer-side anchor can close, is unobservable; no explicit fence, on TSO a
-// release-store is a plain mov. The unpublish protocol of the ending transaction's slot
-// (ro_slot_clean() of src/txn-ro.c and the defensive bailout of mdbx_txn_clone(),
+// `@anchor:reader-slot-double-read-validation-fence`
+// (docs/engineering/libmdbx-invariants/lemma-reader-slot-double-read-validation-fence.md) that no consumer-side anchor
+// can close, is unobservable; no explicit fence, on TSO a release-store is a plain mov. The unpublish protocol of the
+// ending transaction's slot (ro_slot_clean() of src/txn-ro.c and the defensive bailout of mdbx_txn_clone(),
 // src/api-txn.c) is the same marker-first shape, the owner's decision of issue #1063: the
 // marker precedes the zeroing of the data fields, and the zeros are released stores too, so
 // a reader that acquires the fresh zeros cannot anchor the still-valid txnid; mdbx_reader_list()
@@ -61,10 +61,10 @@
 // aborting mid-clone is refused before any store (issue #1106).
 //
 // The state "a slot holding a valid txnid with the zeroed used" never exists: the lemma
-// `@anchor:zero-used-never-held-with-valid-txnid` (docs/engineering/libmdbx-invariants.md)
-// walks every write path. A (valid txnid, zeroed used) row a reader assembles is the
-// cross-instant composite of a stretched revalidation span, not a slot state;
-// mdbx_reader_list() skips such rows and counts them (the diagnostics counter exposed by
+// `@anchor:zero-used-never-held-with-valid-txnid`
+// (docs/engineering/libmdbx-invariants/lemma-zero-used-never-held-with-valid-txnid.md) walks every write path. A (valid
+// txnid, zeroed used) row a reader assembles is the cross-instant composite of a stretched revalidation span, not a
+// slot state; mdbx_reader_list() skips such rows and counts them (the diagnostics counter exposed by
 // mdbx_tst_reader_list_zeroed_rows() of the testing API) - this unit holds the counter
 // within the calibrated gross-amplification budget over its run.
 //
