@@ -92,10 +92,12 @@
   `MDBX_TST_META_ALIAS_OPTION_SKIP()` /
   `MDBX_TST_META_ALIAS_OPTION_PRESENT()` availability preamble of the units pinned to the
   read-write meta alias (the option's value read from `mdbx_build.options`).
-- `tests/support/thread-guard.h++` — the `mdbx_tst::thread_releaser` RAII
-  helper of a test that starts a thread of its own: joins it on every exit
-  path, and joins on request (`release_and_join()`) when the test reads the
-  threads' final state before leaving the scope.
+- `tests/support/thread-guard.h++` — the two thread-owner RAII helpers:
+  `mdbx_tst::thread_releaser` joins a test's own thread on every exit path
+  and on request (`release_and_join()`) when the test reads the threads'
+  final state before leaving the scope; `mdbx_tst::thread_joiner` joins a
+  thread that ends by itself, unconditionally at scope end — for threads
+  that need no stop flag.
 - [`tests/support/cursor-probe.h++`](support/cursor-probe.h++) — the shared
   helpers of the issue units that drive a cursor through the readable
   end-of-data park (the state `E` of `docs/engineering/cursor-mechanics.md`):
