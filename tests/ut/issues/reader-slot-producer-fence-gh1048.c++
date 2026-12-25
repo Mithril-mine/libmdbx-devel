@@ -255,6 +255,19 @@ struct shared_state {
  * initialization itself, and the hunted shape (a published pid with a raw zero
  * txnid) is journalled the tick it appears.
  *
+ * The tier discipline of the instrument (the owner's directive, the section
+ * `@anchor:tests-agents-md-slot-journal` of tests/AGENTS.md): the engine's
+ * rows exist only where the build carries the hooks (MDBX_DEBUG > 0; at
+ * MDBX_DEBUG < 1 the engine's sites are compiled out - no traces of the
+ * instrument in the engine's code), the CHECKING tiers carry none of it, and
+ * the runtime enablement is the receiver's install alone (the
+ * mdbx_tst_journal_hook() call below). The unit compiles and passes in every
+ * build shape - the graceful degradation, no obligatoriness of the
+ * instrument: without the hooks the journal degrades to the unit's own rows,
+ * the audit and the file-tap, and the `# leg:` line (mark_engine_leg(), the
+ * behavioral probe below) marks which leg the run was on, so a journal
+ * analysis never mixes them.
+ *
  * The file-vs-map discriminator and the lck file-tap (the fire hunt's next step:
  * the engine can write only the marker's family or a real head txnid into the
  * slot's word - a raw zero with a published pid must come from outside the
@@ -384,6 +397,7 @@ class slot_journal {
   static constexpr unsigned kLineCap = 384; /* the extended rows (the discriminator's four
                                              * extra columns) must fit whole */
   std::atomic<uint64_t> seq{0};
+  std::atomic<uint64_t> engine_rows{0};
   const mdbx_pid_t self_pid;
   FILE *file = nullptr;
   std::string path;
@@ -471,7 +485,8 @@ public:
             " (~%.3f cycles/ns)\n"
             "# columns: seq t0 t1 ev role slot txnid tid pid used retired tid_thread site\n"
             "# rows: B/W/C/I/L/E/A/M/X the roles' calls, D audit delta, G wipe-guard, F the hunted shape (role a) "
-            "and the lck file-tap (role t), N engine hook, S summary\n"
+            "and the lck file-tap (role t), N engine hook, S summary; the `# leg:` line below names the "
+            "instrument's leg (hooks-on/hooks-off, see tests/AGENTS.md)\n"
             "# the discriminator's one-shot F/a row (site audit:hunted-form-vs-file) appends four columns before "
             "site: file-txnid pread-errno ino-fd ino-name; the tap's marker rows carry slot 65535\n",
             int(self_pid), kAuditTickMs, kTapTickMs, cycles_a, mono_a, cycles_b, mono_b,
@@ -498,7 +513,22 @@ public:
    * the operation inside the engine (see mdbx_tst_journal_hook() in tests/api.h) */
   void push_engine(const uint16_t slot, const uint64_t txnid, const char *site, const uint64_t t0,
                    const uint64_t t1) noexcept {
+    engine_rows.fetch_add(1, std::memory_order_relaxed);
     append_line(t0, t1, je_engine, jr_engine, slot, txnid, 0, uint32_t(self_pid), 0, 0, site);
+  }
+  /* The instrument-level leg marker: the engine's rows exist only where the
+   * build carries the hooks (MDBX_DEBUG > 0 - the tier discipline of
+   * `@anchor:tests-agents-md-slot-journal`, tests/AGENTS.md). The probe is
+   * behavioral and race-free: the first read transaction's seize must land as
+   * an engine row when the hooks are compiled in (the receiver runs
+   * synchronously in the engine's own thread), and the call happens before
+   * the event-producing threads exist. The line tells the journal's analysis
+   * which leg this run was on. */
+  void mark_engine_leg() noexcept {
+    if (!file || failed)
+      return;
+    const uint64_t rows = engine_rows.load(std::memory_order_relaxed);
+    fprintf(file, "# leg: %s (%" PRIu64 " engine rows)\n", rows ? "hooks-on" : "hooks-off", rows);
   }
   /* a role's bracket around an engine call: t0 is the pre-call stamp, the end
    * stamp lands here on the call's return */
@@ -932,8 +962,12 @@ TEST(reader_slot_producer_fence_gh1048, reader_list_pairs_stay_coherent) {
     ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &st.dbi));
     ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
   }
-  /* the ledger base: any slot txnid of the run is this snapshot or a later one */
+  /* the ledger base: any slot txnid of the run is this snapshot or a later one;
+   * its seize also serves the leg marker's probe - the journal now knows whether
+   * the engine's hooks are compiled in (the hooks-on leg) or not (hooks-off,
+   * the graceful degradation) */
   record_ro_snapshot(&st, &journal);
+  journal.mark_engine_leg();
 
   std::thread threads[5] = {std::thread(publisher_loop, &st, &journal), std::thread(clone_loop, &st, &journal),
                             std::thread(observer_loop, &st, &journal), std::thread(file_tap_loop, &st, &journal),

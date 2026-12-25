@@ -367,6 +367,73 @@ Therefore:
   configuration: thousands of stdout lines from one unit are a defect by
   this rule, not a style question.
 
+<!-- @anchor: tests-agents-md-slot-journal -->
+### The reader-slot journal of the gh1048 unit — the slot-lifecycle instrument
+
+The `reader-slot-producer-fence-gh1048` unit (`tests/ut/issues/`) journals
+every modifying action on the lock region's reader table into append-only
+per-process files `<unit-record-name>.slot-journal.<pid>.<body>.log` in the
+unit's working directory (the unit's record name of the logging rule above,
+its `.log` suffix replaced by `.slot-journal.<pid>.<body>.log`):
+created exclusively (an existing file is never opened, let alone
+rewritten; the body suffix bumps to the next free name across restarts and
+pid reuse), appended element by element, each handed to the kernel before
+the append returns (an unbuffered stream, one write syscall per element) —
+the record survives SIGABRT and SIGKILL by construction and no dump pass
+exists at all. The file is a log, not a database file (the hygiene exception
+above), and the harness collects it into the `cell-failure` artifact. The
+header anchors the `osal_cpu_cycles()` counter against CLOCK_MONOTONIC (two
+back-to-back pairs) for the cross-process alignment over the inter-core TSC
+drift.
+
+The format (v3): one element per line, the columns
+`seq t0 t1 ev role slot txnid tid pid used retired tid_thread site`;
+`t0`/`t1` are the two `osal_cpu_cycles()` stamps of the operation's begin and
+end (the CPU's own counter, never the OS timer ticks; an all-zero stream is
+the documented "no hardware clock" shape), `ev`/`role` are the row's single
+letters (B/W/C/I/L/E/A/M/X the roles' calls, D the audit delta, G the
+wipe-guard, F the hunted shape and the file-tap, N the engine hook, S the
+summary; w/p/c/o/l/a/e/t the roles), `site` is a static literal naming the
+producing code location, `tid_thread` the producing thread's OS identity.
+The one-shot file-vs-map discriminator's row (`F`/`a`, site
+`audit:hunted-form-vs-file`) appends four columns before the site (the
+file's word, the pread's errno, the two identities of the lck file); the
+file-tap's marker rows carry slot 65535. The `#` lines are the header (the
+clock's identity, the anchor pairs, the columns' and rows' legend) and the
+`# leg:` line naming the run's instrument leg. The marker conflates:
+hooks-off means no engine row reached the journal — both the hook-less legs
+(`MDBX_DEBUG < 1`) and the legs whose cycle counter yields zeros (a
+`MDBX_DEBUG > 0` build on a platform without a user-space counter: the
+all-zero begin stamps never fire the events) land there; when in doubt,
+verify the build configuration beside the line.
+
+The tier discipline (the owner's directive for this instrument):
+
+- **MDBX_DEBUG is the build gate of the engine's rows.** At
+  `MDBX_DEBUG < 1` the engine's lifecycle sites are compiled out (the
+  `TST_RDT_JOURNAL*` macros resolve to void-cast no-ops the compiler
+  deletes): no traces of the instrument in the engine's executable code, no
+  engine rows in the journal. At `MDBX_DEBUG > 0` the sites are compiled in:
+  unarmed (the default) the cost is one pointer check and one begin-stamp
+  check per site, armed the cost is the two stamps and one cold emit per
+  event.
+- **MDBX_CHECKING carries none of the instrument**: the journal adds no
+  assert checks of its own, nothing to tier.
+- **The runtime enablement is the receiver's install alone** (the testing
+  API's `mdbx_tst_journal_hook()`, "the test installs the hook"): the
+  journal is off until a test installs the receiver — no option-level
+  activation, and the public API `mdbx.h` is not extended by it.
+
+Graceful degradation: the unit compiles and passes in every build shape, its
+registration is not gated. At `MDBX_DEBUG < 1` the journal degrades — the
+unit's own role rows, the audit thread's delta rows and the lck file-tap
+live, the engine's rows do not — and the `# leg:` line marks which leg the
+run was on (`hooks-on`/`hooks-off`, decided behaviorally by whether the
+first read transaction's seize landed as an engine row, the receiver runs
+synchronously in the engine's own thread). The absence of the engine rows on
+the DEBUG<1 builds is a declared property, not a loss (§9, coverage
+honesty): a journal analysis never mixes the legs.
+
 <!-- @anchor: tests-agents-md-root-cause -->
 ## 5. Root-cause fixes over suppressions — MANDATORY
 

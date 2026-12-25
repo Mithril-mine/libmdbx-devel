@@ -462,10 +462,14 @@ LIBMDBX_API uint64_t mdbx_reader_list_zeroed_rows_seen(void);
 
 /* --------------------------------------------------------------------------------------------------------------- */
 
-/* Non-probe fallbacks of the tests' reader-table slot journal hook: keep the
+/* No-op fallbacks of the tests' reader-table slot journal hook: keep the
  * amalgamated/dist sources compiling although the hook machinery is dev-only
- * (cut off from the amalgamation). These are zero-cost no-ops unless
- * MDBX_ENABLE_TESTS gives the real ones below. */
+ * (cut off from the amalgamation), and serve the MDBX_DEBUG < 1 builds the
+ * same way - the journal is a debug instrument, so there the sites resolve to
+ * these void-cast no-ops and the compiler deletes them with the site's
+ * literals and the prior-word reads (no traces of the instrument in the
+ * engine's executable code). The real ones are defined below, under
+ * MDBX_ENABLE_TESTS, only for MDBX_DEBUG > 0. */
 #ifndef TST_RDT_JOURNAL_BEGIN
 #define TST_RDT_JOURNAL_BEGIN() ((uint64_t)0)
 #endif
@@ -480,6 +484,21 @@ LIBMDBX_API uint64_t mdbx_reader_list_zeroed_rows_seen(void);
  * The tests' reader-table slot journal hook (the "the test installs the hook"
  * form of the testing API, tests/api.{h,c} mdbx_tst_journal_hook()).
  *
+ * The tier discipline (the owner's directive, the section
+ * `@anchor:tests-agents-md-slot-journal` of tests/AGENTS.md): the journal is
+ * a debug instrument gated by MDBX_DEBUG at the build level, the CHECKING
+ * tiers carry none of it (the instrument adds no assert checks), and the
+ * runtime enablement is the receiver's install alone - no receiver installed,
+ * no journal. At MDBX_DEBUG < 1 the macros above stay the void-cast no-ops:
+ * the compiler deletes the sites, so the engine's executable code carries no
+ * traces of the instrument. At MDBX_DEBUG > 0 the sites are compiled in and
+ * the unarmed cost is one pointer check per site: TST_RDT_JOURNAL_BEGIN()
+ * reads the hook's pointer (and takes the begin stamp only when armed), while
+ * TST_RDT_JOURNAL() checks the begin stamp's non-zero alone - a zero stamp
+ * witnesses the unarmed begin - and hands an armed event to the cold emit
+ * defined in logging_and_debug.c, which re-checks the receiver and takes the
+ * end stamp.
+ *
  * The reader-slot lifecycle sites (mvcc_bind_slot()'s seize, ro_seize()'s
  * publication, the releases/cleanups and the kicks of mvcc-readers.c,
  * txn-ro.c and api-txn.c) report every slot-modifying operation - its static
@@ -488,8 +507,7 @@ LIBMDBX_API uint64_t mdbx_reader_list_zeroed_rows_seen(void);
  * installed, if any. The pointer is installed before the
  * threads/environments that produce events and is never changed concurrently
  * with the event flow (the tests' contract), so plain relaxed-sufficient
- * reads are race-free; unarmed (the default and every dist shape) the cost is
- * one not-taken branch per site. The cycles are the CPU's own counter
+ * reads are race-free. The cycles are the CPU's own counter
  * (osal_cpu_cycles, never the OS timer ticks); the site argument is a static
  * literal naming the code location, so a journal row answers "who and when
  * touched the slot" without any symbolization.
@@ -500,16 +518,27 @@ typedef void (*tst_rdt_journal_fn_t)(void *context, const char *site, unsigned s
 extern tst_rdt_journal_fn_t tst_rdt_journal_hook;
 extern void *tst_rdt_journal_ctx;
 
+#if MDBX_DEBUG > 0
+
+/* The armed sites' cold emit: the end stamp is taken at the entry (the
+ * tightest window the out-of-line shape allows), the receiver's presence is
+ * re-checked - the non-zero begin stamp witnesses the pointer's non-null at
+ * the begin, and an uninstall between a site's begin and its emit costs the
+ * event, never a call through a null. */
+MDBX_INTERNAL __cold void tst_rdt_journal_hook_emit(const char *site, unsigned slot, uint64_t txnid,
+                                                    uint64_t begin_cycles);
+
 #undef TST_RDT_JOURNAL_BEGIN
 #define TST_RDT_JOURNAL_BEGIN() (tst_rdt_journal_hook ? osal_cpu_cycles() : UINT64_C(0))
 
 #undef TST_RDT_JOURNAL
 #define TST_RDT_JOURNAL(site, slot, txnid, begin)                                                                      \
   do {                                                                                                                 \
-    if (tst_rdt_journal_hook && (begin))                                                                               \
-      tst_rdt_journal_hook(tst_rdt_journal_ctx, (site), (unsigned)(slot), (uint64_t)(txnid), (begin),                  \
-                           osal_cpu_cycles());                                                                         \
+    if ((begin))                                                                                                       \
+      tst_rdt_journal_hook_emit((site), (unsigned)(slot), (uint64_t)(txnid), (begin));                                 \
   } while (0)
+
+#endif /* MDBX_DEBUG > 0 */
 
 #endif /* MDBX_ENABLE_TESTS */
 /*< dist-cutoff-end */

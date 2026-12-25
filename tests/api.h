@@ -292,7 +292,18 @@ LIBMDBX_API uint64_t mdbx_tst_thread_self(void);
  * completed after the install: the \p fn/\p context pair must be installed
  * before the threads and environments that produce the events and must not
  * be changed while they run (plain stores, no locking). Uninstalled (the
- * default) the engine pays one not-taken branch per site.
+ * default) the engine pays one pointer check and one begin-stamp check per
+ * site; installing the receiver is the runtime enablement - the journal is
+ * off until the install, no option-level activation. The engine's rows
+ * exist only in the MDBX_DEBUG > 0 builds: at MDBX_DEBUG < 1 the engine's
+ * sites are compiled out (no traces of the instrument in the engine's code)
+ * and the journal degrades to the test's own rows. The `# leg:` marker of
+ * the unit's journal file conflates the legs: hooks-off means no engine row
+ * reached the journal - both the hook-less legs (MDBX_DEBUG < 1) and the
+ * platforms whose cycle counter yields zeros (the all-zero begin stamps
+ * never fire the events) land there; when in doubt, verify the build
+ * configuration beside the marker. The tier discipline of
+ * `@anchor:tests-agents-md-slot-journal` (tests/AGENTS.md).
  *
  * \param fn       The receiver, nullptr to uninstall.
  * \param context  The receiver's context, handed back as the first argument. */
