@@ -12,6 +12,7 @@ _Регенерация после изменений живой памяти_: 
 | --- | --- |
 | `docs/engineering/` | человеко-ориентированные доки (архитектура, сборка, структура, C++ API, тесты, бэклог техдолга…) |
 | `skynet/knowledge-records.yaml` | машинный экспорт записей + связей + словаря (allow-list `ALLOWED_PREFIXES`/`EXCLUDED_KEYS` в `tools/export-knowledge.py` модуля; вне git — роевые записи, события и сессионное/рабочее состояние) |
+| `skynet/knowledge-adr.yaml` | машинный экспорт ADR (архитектурные решения) из живой памяти |
 | этот файл | карта знаний (мета) |
 | `skynet/MCP-shared-graph-memory/` | модуль памяти (Store, схема, SKILL, тулзы) |
 | `skynet/git-history-policy.md` | правило перезаписи истории/публикации |
@@ -211,4 +212,4 @@ _Регенерация после изменений живой памяти_: 
 
 1. Внести изменения через `safe_store`/`recall` (SKILL.md модуля).
 2. Перегенерировать: `python3 skynet/MCP-shared-graph-memory/tools/export-knowledge.py`.
-3. Закоммитить обновлённые `skynet/knowledge-records.yaml` и этот файл.
+3. Закоммитить обновлённые `skynet/knowledge-records.yaml`, `skynet/knowledge-adr.yaml` и этот файл.

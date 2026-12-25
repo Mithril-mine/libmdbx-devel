@@ -3,12 +3,15 @@
 
 Читает живую БД shared-graph-memory (read-only) и генерирует:
   skynet/knowledge-records.yaml  — машинный дамп (records + links + vocab);
+  skynet/knowledge-adr.yaml      — машинный дамп ADR (архитектурные решения);
   skynet/knowledge-map.md        — человеко/агент-читаемая карта знаний (мета).
 
 Классификация: в git уходят проектные и мета-записи (core/build/testing/tools/
-memory/practice/meta/bug/decision/proc по разрешённым префиксам), а роевые
+memory/practice/meta/bug/decision/proc по разрешённым префиксам, включая
+процедурные слои testing/delegation/verification) и ADR целиком, а роевые
 (fact:swarm:*), события (event:*), сессионное состояние (context-breadcrumbs,
-state) и рабочие todo — остаются вне git (в живой памяти / workspace).
+state, снимки контекста) и рабочие todo — остаются вне git (в живой памяти /
+workspace).
 
 Регенерация: python3 tools/export-knowledge.py [--db PATH] [--out DIR]
 """
@@ -34,12 +37,15 @@ ALLOWED_PREFIXES = (
     "fact:meta:", "fact:memory:", "fact:practice:",
     "decision:memory:", "decision:meta:",
     "proc:memory:", "proc:meta:", "proc:practice:",
-    "bug:core:",
+    "proc:testing:", "proc:delegation:", "proc:verification:",
+    "bug:",
 )
 EXCLUDED_KEYS = {
     # сессионное/рабочее состояние — вне git
     "proc:meta:context-breadcrumbs",
     "proc:meta:state",
+    "proc:memory:context-snapshot",  # снимки dump_context()
+    # defensive: префикса proc:todo: в allow-list нет (случай расширения allow-list)
     "proc:todo:mcpx-diagnostics",
     # агентская методология (рой), доки в workspace
     "proc:practice:superpowers-integration",
@@ -99,11 +105,22 @@ def collect(store: Store) -> tuple:
     return sorted(records.values(), key=lambda r: r["key"]), uniq, vocab
 
 
+def collect_adr(store: Store) -> list:
+    """Все ADR таблицы ``adr`` (через публичные adr_outline/adr_get — таблица
+    опциональна на старых схемах: её отсутствие даёт пустой список)."""
+    out = []
+    for head in store.adr_outline():
+        body = store.adr_get(head["name"])
+        body["name"] = head["name"]
+        out.append(body)
+    return sorted(out, key=lambda a: a["name"])
+
+
 def write_yaml(path: str, records, links, vocab) -> None:
     lines = [
         "# Экспорт проектных знаний живой MCP-памяти (генерируется).",
         "# Регенерация: python3 skynet/MCP-shared-graph-memory/tools/export-knowledge.py",
-        f"# generated_at: {time.strftime('%Y-%m-%d %H:%M UTC')}",
+        f"# generated_at: {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}",
         "",
         "vocab:",
         "  modules:",
@@ -136,6 +153,37 @@ def write_yaml(path: str, records, links, vocab) -> None:
         f.write("\n".join(lines) + "\n")
 
 
+def write_adr_yaml(path: str, adrs) -> None:
+    lines = [
+        "# Экспорт ADR живой MCP-памяти в git (генерируется).",
+        "# Регенерация: python3 skynet/MCP-shared-graph-memory/tools/export-knowledge.py",
+        f"# generated_at: {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}",
+        "",
+        "adr:",
+    ]
+    for a in adrs:
+        lines.append("- name: " + json.dumps(a["name"], ensure_ascii=False))
+        for field in ("title", "status", "date"):
+            if a.get(field):
+                lines.append(f"  {field}: "
+                             + json.dumps(str(a[field]), ensure_ascii=False))
+        for field in ("context", "decision", "consequences"):
+            if a.get(field):
+                lines.append(f"  {field}: "
+                             + json.dumps(str(a[field]).strip().replace("\n", " "),
+                                          ensure_ascii=False))
+        sections = a.get("sections") or {}
+        if sections:
+            lines.append("  sections:")
+            for name in sorted(sections):
+                lines.append("    " + json.dumps(name, ensure_ascii=False) + ": "
+                             + json.dumps(str(sections[name]).strip().replace("\n", " "),
+                                          ensure_ascii=False))
+        lines.append("")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines).rstrip() + "\n")
+
+
 def write_map(path: str, records, links, vocab) -> None:
     by_domain = {}
     for r in records:
@@ -159,6 +207,7 @@ def write_map(path: str, records, links, vocab) -> None:
          "| --- | --- |",
          "| `docs/engineering/` | человеко-ориентированные доки (архитектура, сборка, структура, C++ API, тесты, бэклог техдолга…) |",
          "| `skynet/knowledge-records.yaml` | машинный экспорт записей + связей + словаря (allow-list `ALLOWED_PREFIXES`/`EXCLUDED_KEYS` в `tools/export-knowledge.py` модуля; вне git — роевые записи, события и сессионное/рабочее состояние) |",
+         "| `skynet/knowledge-adr.yaml` | машинный экспорт ADR (архитектурные решения) из живой памяти |",
          "| этот файл | карта знаний (мета) |",
          "| `skynet/MCP-shared-graph-memory/` | модуль памяти (Store, схема, SKILL, тулзы) |",
          "| `skynet/git-history-policy.md` | правило перезаписи истории/публикации |",
@@ -205,7 +254,8 @@ def write_map(path: str, records, links, vocab) -> None:
         "",
         "1. Внести изменения через `safe_store`/`recall` (SKILL.md модуля).",
         "2. Перегенерировать: `python3 skynet/MCP-shared-graph-memory/tools/export-knowledge.py`.",
-        "3. Закоммитить обновлённые `skynet/knowledge-records.yaml` и этот файл.",
+        "3. Закоммитить обновлённые `skynet/knowledge-records.yaml`, "
+        "`skynet/knowledge-adr.yaml` и этот файл.",
         "",
     ]
     with open(path, "w", encoding="utf-8") as f:
@@ -220,11 +270,13 @@ def main() -> int:
     out = os.path.abspath(args.out)
     with Store(args.db, readonly=True, _skip_sync_thread=True) as store:
         records, links, vocab = collect(store)
+        adrs = collect_adr(store)
     os.makedirs(out, exist_ok=True)
     write_yaml(os.path.join(out, "knowledge-records.yaml"), records, links, vocab)
+    write_adr_yaml(os.path.join(out, "knowledge-adr.yaml"), adrs)
     write_map(os.path.join(out, "knowledge-map.md"), records, links, vocab)
-    print("exported %d records, %d links, %d modules, %d topics -> %s"
-          % (len(records), len(links), len(vocab["modules"]),
+    print("exported %d records, %d links, %d adr, %d modules, %d topics -> %s"
+          % (len(records), len(links), len(adrs), len(vocab["modules"]),
              len(vocab["topics"]), out))
     return 0
 

@@ -330,6 +330,7 @@ EXCLUDE_LINE_REF = frozenset((
     "docs/engineering/structure-review.md",
     "skynet/knowledge-map.md",
     "skynet/knowledge-records.yaml",
+    "skynet/knowledge-adr.yaml",
 ))
 
 # файлы, где ссылки «документ.md §N» пока разрешены; наполняется механически
@@ -399,6 +400,7 @@ EXCLUDE_SECTION_REF = frozenset((
 GENERATED_SECTION_REF = frozenset((
     "skynet/knowledge-map.md",
     "skynet/knowledge-records.yaml",
+    "skynet/knowledge-adr.yaml",
 ))
 
 # документы, относительные markdown-ссылки которых проверяет гейт
