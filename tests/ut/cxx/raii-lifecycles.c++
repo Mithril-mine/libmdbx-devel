@@ -32,7 +32,7 @@ TEST(ut_raii_lifecycles, txn_abort_then_restart) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-gap-cxx-raii";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   // abort без операций — txn должен корректно завершиться
   {
     auto txn = env.start_write();
@@ -66,7 +66,8 @@ TEST(ut_raii_lifecycles, env_move_and_scope) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-gap-cxx-raii-move";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env_first(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env_first(testdb, mdbx::create_parameters(),
+                              mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env_first.start_write();
     txn.create_map("moved");
@@ -94,7 +95,7 @@ TEST(ut_raii_lifecycles, cursor_outlives_txn_bounds) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-gap-cxx-raii-cur";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto map = txn.create_map("main");

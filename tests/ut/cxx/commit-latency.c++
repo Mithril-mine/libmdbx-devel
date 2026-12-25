@@ -32,7 +32,7 @@ TEST(ut_commit_latency, commit_latency_assign) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-gap-cla";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   mdbx::txn_managed::finalization_latency a{}, b{};
   {
     auto txn = env.start_write();

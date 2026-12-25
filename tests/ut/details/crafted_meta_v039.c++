@@ -84,7 +84,7 @@ bool build_database(unsigned count, bool commit, unsigned *depth_out) {
   mdbx::env_managed env;
   const auto open = [&] {
     env = mdbx::env_managed(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                            mdbx::operate_parameters().write_file_io(), false);
+                            mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   };
   if (mdbx_tst_rc_of(open))
     return false;
@@ -211,7 +211,7 @@ TEST(crafted_meta_v039, root_split_cursor_stack_shift_bound) {
 
   /* reopen: the crafted meta is accepted, the root leaf is walkable */
   mdbx::env_managed env;
-  ASSERT_TRUE(env_create_open(env, kDbPath, mdbx::operate_parameters().write_file_io()))
+  ASSERT_TRUE(env_create_open(env, kDbPath, mdbx::operate_parameters().write_file_io().lazy_weak_tail()))
       << "the crafted database did not reopen";
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
@@ -244,7 +244,7 @@ TEST(crafted_meta_v039, root_split_cursor_stack_shift_bound) {
    * so the crafted database becomes unopenable - that is the campaign's
    * availability-loss note, equal for the unfixed and the fixed code */
   mdbx::env_managed reopen;
-  const bool reopen_ok = env_create_open(reopen, kDbPath, mdbx::operate_parameters().write_file_io());
+  const bool reopen_ok = env_create_open(reopen, kDbPath, mdbx::operate_parameters().write_file_io().lazy_weak_tail());
   if (reopen_ok) {
     ASSERT_NO_THROW(reopen.close());
   }

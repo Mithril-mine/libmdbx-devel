@@ -35,7 +35,7 @@ TEST(ut_cursor_batch, get_batch) {
   }
   const mdbx::path testdb = "test-cursor-batch";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto table = txn.create_map("table-1");
@@ -80,7 +80,7 @@ TEST(ut_cursor_batch, first_rewinds_positioned_cursor) {
   }
   const mdbx::path testdb = "test-cursor-batch";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto table = txn.create_map("table-1");
@@ -152,7 +152,7 @@ TEST(ut_cursor_batch, ignore_key_order) {
   }
   const mdbx::path testdb = "test-cursor-batch";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto table = txn.create_map("table-1");

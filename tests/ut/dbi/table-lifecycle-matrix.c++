@@ -57,9 +57,9 @@ const char kKeyNew[] = "kNew";
 const char kValueNew[] = "vNew";
 
 mdbx::env_managed open_env(unsigned max_maps = 40) {
-  return mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
-                           mdbx::operate_parameters().set_max_maps(max_maps).no_sticky_threads().write_file_io(),
-                           false);
+  return mdbx::env_managed(
+      kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
+      mdbx::operate_parameters().set_max_maps(max_maps).no_sticky_threads().write_file_io().lazy_weak_tail(), false);
 }
 
 void make_t(mdbx::env_managed &env, MDBX_db_flags_t flags = MDBX_DB_DEFAULTS) {

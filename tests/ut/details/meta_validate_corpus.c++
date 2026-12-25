@@ -90,7 +90,7 @@ bool setup_corpus(mdbx::env_managed &env) {
     writer = mdbx::env_managed(
         kDbPath,
         mdbx::env_managed::create_parameters().set_geometry(mdbx::geometry(0, 0, 0, 0, 0, 0)).set_file_mode_bits(0644),
-        mdbx::operate_parameters().write_file_io(), false);
+        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   };
   if (mdbx_tst_rc_of(create_writer) != MDBX_SUCCESS)
     return false;

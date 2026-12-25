@@ -63,7 +63,7 @@ struct progress_probe {
 
 void churn_fragment(const char *dbname, const char *table) {
   mdbx::env_managed env(dbname, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
   {
     mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi;
@@ -122,7 +122,7 @@ TEST(defrag_contract, argument_validation) {
   }
   const char *kDb = "defrag-contract-validate.mdbx";
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
   MDBX_defrag_result_t result;
 
   /* defrag_enough below defrag_atleast (and not zero) is refused */
@@ -142,7 +142,7 @@ TEST(defrag_contract, nested_write_txn_refused) {
   }
   const char *kDb = "defrag-contract-nested.mdbx";
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
   mdbx::txn_managed parent = env.start_write();
   mdbx::txn_managed nested = parent.start_nested();
   MDBX_defrag_result_t result;
@@ -165,7 +165,7 @@ TEST(defrag_contract, completion_reports_success) {
   churn_fragment(kDb, "main");
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
 
   progress_probe probe;
   MDBX_defrag_result_t result;
@@ -201,7 +201,7 @@ TEST(defrag_contract, time_limit_stop_with_adaptive_batch) {
   churn_fragment(kDb, "main");
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
 
   MDBX_defrag_result_t result;
   std::memset(&result, 0, sizeof result);
@@ -236,7 +236,7 @@ TEST(defrag_contract, time_limit_named_at_minimal_limit) {
   churn_fragment(kDb, "main");
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
 
   MDBX_defrag_result_t result;
   std::memset(&result, 0, sizeof result);
@@ -267,7 +267,7 @@ TEST(defrag_contract, time_limit_stop_with_unreachable_goal) {
   churn_fragment(kDb, "main");
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
 
   MDBX_defrag_result_t result;
   std::memset(&result, 0, sizeof result);
@@ -295,7 +295,7 @@ TEST(defrag_contract, adopted_txn_checkpoint_commits_and_detaches) {
   churn_fragment(kDb, "main");
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
@@ -339,7 +339,7 @@ TEST(defrag_contract, structure_limit_is_not_an_error) {
                         mdbx::env_managed::create_parameters()
                             .set_geometry(mdbx::geometry(-1, 1024 * 1024, 64 * 1024 * 1024, -1, -1, 4096))
                             .set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
 
   auto put_key = [](MDBX_txn *txn, MDBX_dbi dbi, unsigned k, unsigned seed) {
     char keybuf[16], valbuf[256];

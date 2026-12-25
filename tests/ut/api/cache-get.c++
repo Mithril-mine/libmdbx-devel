@@ -56,7 +56,7 @@ TEST(ut_cache_get, get_cached) {
   }
   const mdbx::path testdb = "test-cache-get";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto table = txn.create_map("table-1");
@@ -131,7 +131,8 @@ TEST(ut_cache_get, open_for_recovery) {
   const mdbx::path testdb = "test-cache-get";
   mdbx::env::remove(testdb);
   {
-    mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+    mdbx::env_managed env(testdb, mdbx::create_parameters(),
+                          mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
     auto txn = env.start_write();
     auto table = txn.create_map("table-1");
     txn.upsert(table, mdbx::slice("key"), mdbx::slice("value"));

@@ -32,7 +32,8 @@ TEST(ut_tables_and_chk, enumerate_tables) {
   }
   const mdbx::path testdb = "test-tables-and-chk";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(16));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(),
+                        mdbx::operate_parameters().set_max_maps(16).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto t1 = txn.create_map("table-1");
@@ -93,7 +94,7 @@ TEST(ut_tables_and_chk, env_chk) {
   {
     mdbx::env_managed env(testdb,
                           mdbx::create_parameters().set_geometry(mdbx::geometry().make_fixed(1 * mdbx::geometry::MiB)),
-                          mdbx::operate_parameters().set_max_maps(16));
+                          mdbx::operate_parameters().set_max_maps(16).lazy_weak_tail());
     {
       auto txn = env.start_write();
       auto table = txn.create_map("table-1");

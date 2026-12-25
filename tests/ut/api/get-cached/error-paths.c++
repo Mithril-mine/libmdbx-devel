@@ -194,7 +194,7 @@ bool case3_error_paths(mdbx::env env, get_cached_t get_cached) {
 
     /* cache_tbl_refresh_err требует DBI_STALE: меняем таблицу из другого окружения. */
     {
-      auto params = mdbx::env::operate_parameters(42);
+      auto params = mdbx::env::operate_parameters(42).lazy_weak_tail();
       params.options.no_sticky_threads = true;
       mdbx::env_managed env2(env.get_path(), params);
       auto txn2 = env2.start_write();

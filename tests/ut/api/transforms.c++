@@ -125,7 +125,8 @@ TEST(ut_transforms, txn_copy) {
   mdbx::env::remove(testdb);
   mdbx::env::remove(copydb);
   {
-    mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+    mdbx::env_managed env(testdb, mdbx::create_parameters(),
+                          mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
     auto txn = env.start_write();
     auto table = txn.create_map("table-1");
     for (int i = 0; i < 100; ++i) {
@@ -139,7 +140,8 @@ TEST(ut_transforms, txn_copy) {
     reader.copy(copydb.c_str(), /*compactify=*/true);
   }
   {
-    mdbx::env_managed copyenv(copydb.c_str(), mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+    mdbx::env_managed copyenv(copydb.c_str(), mdbx::create_parameters(),
+                              mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
     auto txn = copyenv.start_read();
     auto table = txn.open_map("table-1");
     EXPECT_EQ(to_std_string(txn.get(table, mdbx::slice("0"))), "value");
@@ -160,7 +162,8 @@ TEST(ut_transforms, txn_copy_fd) {
   mdbx::env::remove(testdb);
   mdbx::env::remove(copydb);
   {
-    mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+    mdbx::env_managed env(testdb, mdbx::create_parameters(),
+                          mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
     auto txn = env.start_write();
     auto table = txn.create_map("table-1");
     txn.upsert(table, mdbx::slice("key"), mdbx::slice("value"));
@@ -182,7 +185,8 @@ TEST(ut_transforms, txn_copy_fd) {
 #endif
   }
   {
-    mdbx::env_managed copyenv(copydb.c_str(), mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+    mdbx::env_managed copyenv(copydb.c_str(), mdbx::create_parameters(),
+                              mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
     auto txn = copyenv.start_read();
     auto table = txn.open_map("table-1");
     EXPECT_EQ(to_std_string(txn.get(table, mdbx::slice("key"))), "value");
@@ -199,7 +203,7 @@ TEST(ut_transforms, cursor_count_ex) {
   }
   const mdbx::path testdb = "test-transforms";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto table = txn.create_map("table-1", mdbx::key_mode::usual, mdbx::value_mode::multi);
