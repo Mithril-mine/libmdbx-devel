@@ -362,7 +362,15 @@ int txn_basal_commit(MDBX_txn *txn, struct commit_timestamp *ts) {
 #endif
         meta_sync_txnid == (uint32_t)head.txnid - txnid_dist)
       need_flush_for_nometasync = true;
-    else {
+    else if (((env->flags | txn->flags) & ENV_UNSYNC) != 0) {
+      /* A safe-nosync commit defers the previous steady meta the same way it
+       * defers its own one, so pinning it here would pay an extra
+       * durability-grade flush on every such commit (on Windows the shortcut
+       * above is disabled by the overlapped handle: for the durable-env shape
+       * the deferred meta is already write-through durable, for the buffered
+       * shape it defers with the rest). The lagging marker makes the next
+       * forced/polling sync perform the meta_sync(). */
+    } else {
       int err = meta_sync(env, head);
       if (unlikely(err != MDBX_SUCCESS)) {
         /* as in dxb_sync_locked(): a retry could record a meta page as synced
