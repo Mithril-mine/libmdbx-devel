@@ -282,6 +282,11 @@ remains only as the SourceCraft cube runner.
   belongs to the next round — a rebase or a force-push voids the earlier per-round deltas
   and line citations, so the rebased head is re-read, not only re-diffed
   (issue [#792](https://github.com/Mithril-mine/libmdbx-devel/issues/792), the practice of PR [#675](https://github.com/Mithril-mine/libmdbx-devel/pull/675)).
+<!-- @anchor: post-rebase-mandatory-sections-reread -->
+- After a rebase, each mandatory section of the rules is re-read against the PR's own
+  files, not only where a review has quoted it — the moved base may bind rules the PR has
+  not been read against, and conformance precedes the merge
+  (issue [#799](https://github.com/Mithril-mine/libmdbx-devel/issues/799), the incident of PR [#675](https://github.com/Mithril-mine/libmdbx-devel/pull/675)).
 - Merge: `MergePullRequest` (squash/rebase options, `delete_branch`).
 
 ### 5a. Порядок merge/rebase при переписанной базе (Kaizen, 2026-09-22)
