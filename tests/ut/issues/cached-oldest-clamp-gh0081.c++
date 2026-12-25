@@ -75,27 +75,26 @@ TEST(cached_oldest_clamp_gh0081, poisoned_cached_oldest_reclamped) {
   std::remove(lck_path.c_str());
 
   constexpr uint32_t pagesize = 4096;
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 4));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxreaders(env, 8));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, -1, -1, -1, pagesize));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb.c_str(), MDBX_NOSUBDIR, 0644)) << "the base environment must open";
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, -1, -1, -1, pagesize))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).set_max_readers(8).write_file_io().lazy_weak_tail(),
+                        false);
 
   /* One committed write transaction so the steady snapshot is sane. */
   MDBX_dbi dbi;
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "kv", MDBX_CREATE, &dbi));
+    mdbx::txn_managed txn = env.start_write();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "kv", MDBX_CREATE, &dbi));
     for (int i = 0; i < 4; ++i) {
       const std::string key = "key" + std::to_string(i);
       const std::string val = "value" + std::to_string(i);
       MDBX_val key_val = {const_cast<char *>(key.data()), key.size()};
       MDBX_val val_val = {const_cast<char *>(val.data()), val.size()};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key_val, &val_val, MDBX_UPSERT));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key_val, &val_val, MDBX_UPSERT));
     }
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    ASSERT_NO_THROW(txn.commit());
   }
 
   /* The lock file is memory-mapped MAP_SHARED, so a write to the file is
@@ -119,7 +118,7 @@ TEST(cached_oldest_clamp_gh0081, poisoned_cached_oldest_reclamped) {
   /* Trigger the writer's oldest-snapshot computation: mdbx_env_set_geometry()
    * forces txn_gc_detent() -> mvcc_snapshot_oldest_rw(), the code path that
    * learns the true oldest-reader before the writer reuses retired pages. */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, -1, -1, -1, -1))
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env.handle(), -1, -1, -1, -1, -1, -1))
       << "re-clamping requires a successful writer snapshot computation";
 
   /* The poisoned cached value must have been rejected and re-clamped to the
@@ -135,7 +134,7 @@ TEST(cached_oldest_clamp_gh0081, poisoned_cached_oldest_reclamped) {
   EXPECT_NE(cached, poisoned) << "cached = 0x" << std::hex << cached << " poisoned = 0x" << poisoned;
   EXPECT_LT(cached, UINT64_C(1) << 40) << "cached = 0x" << std::hex << cached;
 
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
   mdbx::env::remove(testdb);
   std::remove(lck_path.c_str());
 }

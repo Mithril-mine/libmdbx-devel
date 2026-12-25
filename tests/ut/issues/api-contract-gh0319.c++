@@ -13,9 +13,10 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/engine-log-file.h++"
 #include "../../support/env-guard.h++"
 
@@ -47,24 +48,27 @@ const int kMainDbi = 1;
 // https://github.com/Mithril-mine/libmdbx-devel/issues/983) - the guard's
 // constructor keeps the next run clean in that case.
 
-MDBX_env *open_env(const char *path, MDBX_env_flags_t extra_flags) {
-  MDBX_env *env = nullptr;
-  EXPECT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  EXPECT_NE(env, nullptr);
-  if (env) {
-    EXPECT_EQ(mdbx_env_set_maxdbs(env, 4), MDBX_SUCCESS);
+/* Returns an empty (closed) environment on any failure, so the caller's
+ * `handle() != nullptr` check is the original's nullptr check. Every caller
+ * passed 0 as the extra flags, and flags beyond the operate_parameters'
+ * counterparts have no representation there - the parameter goes away with
+ * the raw-open it served. */
+mdbx::env_managed open_env(const char *path) {
+  mdbx::env_managed env;
+  mdbx_tst_expect_ok(
+      mdbx_tst_rc_of([&] {
+        mdbx::env_managed::create_parameters create;
 /* a 1 GiB upper bound is beyond the win32 limits */
 #if MDBX_WORDBITS >= 64
-    const size_t geometry_upper = 1024u << 20;
+        const size_t geometry_upper = 1024u << 20;
 #else
-    const size_t geometry_upper = 256u << 20;
+        const size_t geometry_upper = 256u << 20;
 #endif
-    EXPECT_EQ(mdbx_env_set_geometry(env, -1, 1 << 20, geometry_upper, 1 << 20, -1, 4096), MDBX_SUCCESS);
-    if (mdbx_env_open(env, path, MDBX_NOSUBDIR | extra_flags, 0644) != MDBX_SUCCESS) {
-      mdbx_env_close(env);
-      return nullptr;
-    }
-  }
+        create.set_geometry(mdbx::geometry(-1, 1 << 20, geometry_upper, 1 << 20, -1, 4096)).set_file_mode_bits(0644);
+        env = mdbx::env_managed(path, create,
+                                mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
+      }),
+      "open_env");
   return env;
 }
 
@@ -86,21 +90,19 @@ void must_put(MDBX_txn *txn, MDBX_dbi dbi, const char *k, const char *v) {
 TEST(api_contract_gh0319, pp1_renew_with_null_txn) {
   unit_engine_logger engine_record;
   const env_files_guard guard({kDb});
-  MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
-  ASSERT_NE(env, nullptr);
-  MDBX_cursor *cursor = mdbx_cursor_create(nullptr);
-  ASSERT_NE(cursor, nullptr);
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_cursor_bind(txn, cursor, kMainDbi), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_abort(txn), MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_cursor_renew(nullptr, cursor), MDBX_EINVAL);
-  mdbx_cursor_close(cursor);
-  mdbx_env_close(env);
+  mdbx::env_managed env = open_env(kDb);
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::cursor_managed cursor; /* created, not bound: mdbx_cursor_create(nullptr) */
+  ASSERT_NE(nullptr, cursor.handle());
+  mdbx::txn_managed txn = env.start_read();
+  ASSERT_EQ(mdbx_cursor_bind(txn.handle(), cursor.handle(), kMainDbi), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.abort());
+  EXPECT_EQ(mdbx_cursor_renew(nullptr, cursor.handle()), MDBX_EINVAL);
 }
 
 /* Item 2: mdbx_env_info_ex() on an environment that is not open must zero
-   the fields it does not fill. */
+   the fields it does not fill. The environment stays a raw handle: it is
+   created but never opened, a state the managed class cannot express. */
 TEST(api_contract_gh0319, pp2_info_of_unopened_env) {
   MDBX_env *env = nullptr;
   ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
@@ -116,28 +118,23 @@ TEST(api_contract_gh0319, pp2_info_of_unopened_env) {
 TEST(api_contract_gh0319, pp3_multiple_requires_dupfixed) {
   unit_engine_logger engine_record;
   const env_files_guard guard({kDb});
-  MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
-  ASSERT_NE(env, nullptr);
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env = open_env(kDb);
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn, "t", MDBX_CREATE | MDBX_DUPSORT, &dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t", MDBX_CREATE | MDBX_DUPSORT, &dbi), MDBX_SUCCESS);
   for (int i = 0; i < 5; ++i) {
     char v[16];
     snprintf(v, sizeof(v), "v%d", i);
-    must_put(txn, dbi, "k", v);
+    must_put(txn.handle(), dbi, "k", v);
   }
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(mdbx_cursor_open(txn, dbi, &cursor), MDBX_SUCCESS);
+  mdbx::cursor_managed cursor = txn.open_cursor(dbi);
   MDBX_val key = val_of("k"), data = val_of("v0");
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_SET), MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_NEXT_MULTIPLE), MDBX_INCOMPATIBLE);
-  EXPECT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_PREV_MULTIPLE), MDBX_INCOMPATIBLE);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_SET), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_NEXT_MULTIPLE), MDBX_INCOMPATIBLE);
+  EXPECT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_PREV_MULTIPLE), MDBX_INCOMPATIBLE);
   /* the cursor must stay usable for the documented single-value ops */
-  EXPECT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_NEXT_DUP), MDBX_SUCCESS);
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  EXPECT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_NEXT_DUP), MDBX_SUCCESS);
 }
 
 /* Item 4: mdbx_estimate_range() must honor begin_data/end_data, and
@@ -145,38 +142,34 @@ TEST(api_contract_gh0319, pp3_multiple_requires_dupfixed) {
 TEST(api_contract_gh0319, pp4_estimate_honors_data_bounds) {
   unit_engine_logger engine_record;
   const env_files_guard guard({kDb});
-  MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
-  ASSERT_NE(env, nullptr);
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env = open_env(kDb);
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn, "t", MDBX_CREATE | MDBX_DUPSORT, &dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t", MDBX_CREATE | MDBX_DUPSORT, &dbi), MDBX_SUCCESS);
   char buf[32];
   for (int i = 0; i < 1000; ++i) {
     snprintf(buf, sizeof(buf), "%06dxxxxxxxxxxxxx", i);
-    must_put(txn, dbi, "k", buf);
+    must_put(txn.handle(), dbi, "k", buf);
   }
-  must_put(txn, dbi, "m", "1");
+  must_put(txn.handle(), dbi, "m", "1");
 
   ptrdiff_t distance = -7;
   MDBX_val begin_key = val_of("k"), end_key = val_of("k");
   MDBX_val begin_data = val_of("000000"), end_data = val_of("000900");
-  EXPECT_EQ(mdbx_estimate_range(txn, dbi, &begin_key, &begin_data, &end_key, &end_data, &distance), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_estimate_range(txn.handle(), dbi, &begin_key, &begin_data, &end_key, &end_data, &distance),
+            MDBX_SUCCESS);
   EXPECT_GT(distance, 0) << "the data bounds were ignored";
   EXPECT_LT(distance, 1000);
 
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(mdbx_cursor_open(txn, dbi, &cursor), MDBX_SUCCESS);
+  mdbx::cursor_managed cursor = txn.open_cursor(dbi);
   MDBX_val key = val_of("a"), data = val_of("1");
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_FIRST), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_FIRST), MDBX_SUCCESS);
   distance = -7;
   key = val_of("l");
   data = val_of("");
-  EXPECT_EQ(mdbx_estimate_move(cursor, &key, &data, MDBX_SET_LOWERBOUND, &distance), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_estimate_move(cursor.handle(), &key, &data, MDBX_SET_LOWERBOUND, &distance), MDBX_SUCCESS);
   EXPECT_EQ(distance, 1) << "MDBX_RESULT_TRUE of the move was treated as a failure";
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
 }
 
 /* Item 5: mdbx_cursor_scan() with MDBX_NEXT_DUP over keys with a single value
@@ -186,24 +179,23 @@ static int scan_predicate_never_matches(void *, MDBX_val *, MDBX_val *, void *) 
 TEST(api_contract_gh0319, pp5_scan_next_dup_single_values) {
   unit_engine_logger engine_record;
   const env_files_guard guard({kDb});
-  MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
-  ASSERT_NE(env, nullptr);
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env = open_env(kDb);
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn, "t", MDBX_CREATE | MDBX_DUPSORT, &dbi), MDBX_SUCCESS);
-  must_put(txn, dbi, "a", "1");
-  must_put(txn, dbi, "b", "1");
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(mdbx_cursor_open(txn, dbi, &cursor), MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_cursor_scan(cursor, scan_predicate_never_matches, nullptr, MDBX_FIRST, MDBX_NEXT_DUP, nullptr),
-            MDBX_RESULT_FALSE);
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t", MDBX_CREATE | MDBX_DUPSORT, &dbi), MDBX_SUCCESS);
+  must_put(txn.handle(), dbi, "a", "1");
+  must_put(txn.handle(), dbi, "b", "1");
+  mdbx::cursor_managed cursor = txn.open_cursor(dbi);
+  EXPECT_EQ(
+      mdbx_cursor_scan(cursor.handle(), scan_predicate_never_matches, nullptr, MDBX_FIRST, MDBX_NEXT_DUP, nullptr),
+      MDBX_RESULT_FALSE);
 }
 
-/* Item 6: MDBX_opt_txn_dp_initial set before open must not be truncated. */
+/* Item 6: MDBX_opt_txn_dp_initial set before open must not be truncated. The
+   environment stays a raw handle: the option must be set between the create
+   and the open, and it is never opened here at all - a state (and a
+   configuration point) the managed class cannot express. */
 TEST(api_contract_gh0319, pp6_dp_initial_not_truncated) {
   MDBX_env *env = nullptr;
   ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
@@ -233,11 +225,16 @@ static bool wait_byte(int fd, char *out) {
 TEST(api_contract_gh0319, pp7_readers_full_after_dead_cleanup) {
   unit_engine_logger engine_record;
   const env_files_guard guard({kDb});
-  MDBX_env *parent = nullptr;
-  ASSERT_EQ(mdbx_env_create(&parent), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxreaders(parent, 2), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(parent, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
-  mdbx_env_close(parent);
+  {
+    /* the bootstrap environment is closed before the fork loop below; it
+     * stays robust-synchronous (no .lazy_weak_tail()) because the unit's
+     * contract is the multi-process coherence of the open mode flags: the
+     * 512 children below open the database with plain C flags, and a
+     * durability mixing is refused with MDBX_INCOMPATIBLE */
+    mdbx::env_managed parent(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                             mdbx::operate_parameters().set_max_readers(2).write_file_io(), false);
+    ASSERT_NO_THROW(parent.close());
+  }
 
   /* The lock file rounds its size up to the system page, so the effective
    * slot capacity may be well above maxreaders; 512 children are enough to
@@ -297,17 +294,17 @@ TEST(api_contract_gh0319, pp7_readers_full_after_dead_cleanup) {
 
   /* the parent's environment must be opened while the children are alive
      and hold the reader slots */
-  MDBX_env *env = nullptr;
   ASSERT_GT(started, 4) << "not enough children started their read transactions";
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxreaders(env, 2), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
-  MDBX_txn *probe = nullptr;
-  EXPECT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)MDBX_TXN_RDONLY, &probe), MDBX_READERS_FULL)
+  /* robust-synchronous, like the children's plain opens above: the
+   * open-time rigorous check refuses a durability mixing among the
+   * processes working with one database (MDBX_INCOMPATIBLE) */
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_readers(2).write_file_io(), false);
+  mdbx::txn_managed probe;
+  EXPECT_EQ(mdbx_tst_rc_of([&] { probe = env.start_read(); }), MDBX_READERS_FULL)
       << "precondition: every reader slot must be occupied by the alive children";
-  if (probe) {
-    mdbx_txn_abort(probe);
-    probe = nullptr;
+  if (probe.handle()) {
+    ASSERT_NO_THROW(probe.abort());
   }
 
   /* kill all the readers while the completion pipe stays unsignaled, then
@@ -323,11 +320,11 @@ TEST(api_contract_gh0319, pp7_readers_full_after_dead_cleanup) {
 
   /* before the fix: the first txn_begin() returned MDBX_READERS_FULL after
      mvcc_cleanup_dead() had just freed the dead slots */
-  MDBX_txn *txn = nullptr;
-  EXPECT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
-  if (txn)
-    mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  mdbx::txn_managed txn;
+  EXPECT_EQ(mdbx_tst_rc_of([&] { txn = env.start_read(); }), MDBX_SUCCESS);
+  if (txn.handle()) {
+    ASSERT_NO_THROW(txn.abort());
+  }
 }
 #endif /* !_WIN32 */
 
@@ -336,24 +333,19 @@ TEST(api_contract_gh0319, pp7_readers_full_after_dead_cleanup) {
 TEST(api_contract_gh0319, pp8_internal_node_flags_rejected) {
   unit_engine_logger engine_record;
   const env_files_guard guard({kDb});
-  MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
-  ASSERT_NE(env, nullptr);
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env = open_env(kDb);
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn, "t", MDBX_CREATE, &dbi), MDBX_SUCCESS);
-  must_put(txn, dbi, "x", "y");
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(mdbx_cursor_open(txn, kMainDbi, &cursor), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t", MDBX_CREATE, &dbi), MDBX_SUCCESS);
+  must_put(txn.handle(), dbi, "x", "y");
+  mdbx::cursor_managed cursor = txn.open_cursor(kMainDbi);
   MDBX_val key = val_of("t"), data;
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_SET_KEY), MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_cursor_del(cursor, (MDBX_put_flags_t)2), MDBX_EINVAL);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_SET_KEY), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_cursor_del(cursor.handle(), (MDBX_put_flags_t)2), MDBX_EINVAL);
   key = val_of("a");
   data = val_of("b");
-  EXPECT_EQ(mdbx_cursor_put(cursor, &key, &data, (MDBX_put_flags_t)4), MDBX_EINVAL);
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  EXPECT_EQ(mdbx_cursor_put(cursor.handle(), &key, &data, (MDBX_put_flags_t)4), MDBX_EINVAL);
 }
 
 /* Item 10: an oversized MDBX_MULTIPLE batch must spill dirty pages on the
@@ -362,6 +354,9 @@ TEST(api_contract_gh0319, pp8_internal_node_flags_rejected) {
 TEST(api_contract_gh0319, pp10_multiple_batch_spills) {
   unit_engine_logger engine_record;
   const env_files_guard guard({kDb});
+  /* the environment stays a raw handle: the dirty-page limit must be set
+     between the create and the open, and the managed constructor fuses the
+     two into one call */
   MDBX_env *env = nullptr;
   ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
   ASSERT_EQ(mdbx_env_set_maxdbs(env, 4), MDBX_SUCCESS);
@@ -401,6 +396,9 @@ TEST(api_contract_gh0319, pp10_multiple_batch_spills) {
     memset(values[i].pad, (uint8_t)i, sizeof(values[i].pad));
   }
 
+  /* the transactions and the cursor stay raw C handles: they are owned
+     through the environment here, and the environment must stay a raw handle
+     for the pre-open dirty-page limit above */
   MDBX_txn *txn = nullptr;
   ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), MDBX_SUCCESS);
   MDBX_dbi dbi;
@@ -449,18 +447,17 @@ TEST(api_contract_gh0319, pp10_multiple_batch_spills) {
 TEST(api_contract_gh0319, pp11_replace_flags_validation) {
   unit_engine_logger engine_record;
   const env_files_guard guard({kDb});
-  MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
-  ASSERT_NE(env, nullptr);
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env = open_env(kDb);
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dup, plain;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn, "dup", MDBX_CREATE | MDBX_DUPSORT, &dup), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn, "plain", MDBX_CREATE, &plain), MDBX_SUCCESS);
-  must_put(txn, dup, "k", "1");
-  must_put(txn, dup, "k", "2");
-  must_put(txn, dup, "k", "3");
-  must_put(txn, dup, "s", "a");
-  must_put(txn, plain, "p", "v");
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "dup", MDBX_CREATE | MDBX_DUPSORT, &dup), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "plain", MDBX_CREATE, &plain), MDBX_SUCCESS);
+  must_put(txn.handle(), dup, "k", "1");
+  must_put(txn.handle(), dup, "k", "2");
+  must_put(txn.handle(), dup, "k", "3");
+  must_put(txn.handle(), dup, "s", "a");
+  must_put(txn.handle(), plain, "p", "v");
 
   char buffer[16];
   MDBX_val key = val_of("k"), data = val_of("9");
@@ -469,64 +466,63 @@ TEST(api_contract_gh0319, pp11_replace_flags_validation) {
   old.iov_len = sizeof(buffer);
 
   /* MDBX_ALLDUPS is rejected: with several values, a single one and alone. */
-  EXPECT_EQ(mdbx_replace(txn, dup, &key, &data, &old, (MDBX_put_flags_t)(MDBX_CURRENT | MDBX_ALLDUPS)), MDBX_EINVAL);
-  EXPECT_EQ(mdbx_replace(txn, dup, &key, &data, &old, MDBX_ALLDUPS), MDBX_EINVAL);
+  EXPECT_EQ(mdbx_replace(txn.handle(), dup, &key, &data, &old, (MDBX_put_flags_t)(MDBX_CURRENT | MDBX_ALLDUPS)),
+            MDBX_EINVAL);
+  EXPECT_EQ(mdbx_replace(txn.handle(), dup, &key, &data, &old, MDBX_ALLDUPS), MDBX_EINVAL);
   key = val_of("s");
-  EXPECT_EQ(mdbx_replace(txn, dup, &key, &data, &old, (MDBX_put_flags_t)(MDBX_CURRENT | MDBX_ALLDUPS)), MDBX_EINVAL);
+  EXPECT_EQ(mdbx_replace(txn.handle(), dup, &key, &data, &old, (MDBX_put_flags_t)(MDBX_CURRENT | MDBX_ALLDUPS)),
+            MDBX_EINVAL);
 
   /* The internal node flags (see item 8) and other unknown bits. */
   key = val_of("k");
-  EXPECT_EQ(mdbx_replace(txn, dup, &key, &data, &old, (MDBX_put_flags_t)2), MDBX_EINVAL);
-  EXPECT_EQ(mdbx_replace(txn, dup, &key, &data, &old, (MDBX_put_flags_t)4), MDBX_EINVAL);
+  EXPECT_EQ(mdbx_replace(txn.handle(), dup, &key, &data, &old, (MDBX_put_flags_t)2), MDBX_EINVAL);
+  EXPECT_EQ(mdbx_replace(txn.handle(), dup, &key, &data, &old, (MDBX_put_flags_t)4), MDBX_EINVAL);
 
   /* No appending while updating, no extras for deletion. */
-  EXPECT_EQ(mdbx_replace(txn, dup, &key, &data, &old, (MDBX_put_flags_t)(MDBX_CURRENT | MDBX_APPEND)), MDBX_EINVAL);
-  EXPECT_EQ(mdbx_replace(txn, dup, &key, &data, &old, (MDBX_put_flags_t)(MDBX_CURRENT | MDBX_APPENDDUP)), MDBX_EINVAL);
-  EXPECT_EQ(mdbx_replace(txn, dup, &key, nullptr, &old, (MDBX_put_flags_t)(MDBX_CURRENT | MDBX_NODUPDATA)),
+  EXPECT_EQ(mdbx_replace(txn.handle(), dup, &key, &data, &old, (MDBX_put_flags_t)(MDBX_CURRENT | MDBX_APPEND)),
+            MDBX_EINVAL);
+  EXPECT_EQ(mdbx_replace(txn.handle(), dup, &key, &data, &old, (MDBX_put_flags_t)(MDBX_CURRENT | MDBX_APPENDDUP)),
+            MDBX_EINVAL);
+  EXPECT_EQ(mdbx_replace(txn.handle(), dup, &key, nullptr, &old, (MDBX_put_flags_t)(MDBX_CURRENT | MDBX_NODUPDATA)),
             MDBX_EINVAL);
   /* Extraction requires MDBX_CURRENT, as documented. */
   key = val_of("p");
-  EXPECT_EQ(mdbx_replace(txn, plain, &key, nullptr, &old, (MDBX_put_flags_t)0), MDBX_EINVAL);
+  EXPECT_EQ(mdbx_replace(txn.handle(), plain, &key, nullptr, &old, (MDBX_put_flags_t)0), MDBX_EINVAL);
 
   /* The same buffer cannot serve both for the old and the new data. */
   MDBX_val aliased_new;
   aliased_new.iov_base = buffer;
   aliased_new.iov_len = sizeof(buffer);
   MDBX_val aliased_old = aliased_new;
-  EXPECT_EQ(mdbx_replace(txn, plain, &key, &aliased_new, &aliased_old, MDBX_CURRENT), MDBX_EINVAL);
+  EXPECT_EQ(mdbx_replace(txn.handle(), plain, &key, &aliased_new, &aliased_old, MDBX_CURRENT), MDBX_EINVAL);
 
   /* The multi-value mode: update/delete a particular value selected by old_data. */
   key = val_of("k");
   old = val_of("2");
-  EXPECT_EQ(mdbx_replace(txn, dup, &key, &data, &old, (MDBX_put_flags_t)(MDBX_CURRENT | MDBX_NOOVERWRITE)),
+  EXPECT_EQ(mdbx_replace(txn.handle(), dup, &key, &data, &old, (MDBX_put_flags_t)(MDBX_CURRENT | MDBX_NOOVERWRITE)),
             MDBX_SUCCESS);
   old = val_of("3");
-  EXPECT_EQ(mdbx_replace(txn, dup, &key, nullptr, &old, (MDBX_put_flags_t)(MDBX_CURRENT | MDBX_NOOVERWRITE)),
+  EXPECT_EQ(mdbx_replace(txn.handle(), dup, &key, nullptr, &old, (MDBX_put_flags_t)(MDBX_CURRENT | MDBX_NOOVERWRITE)),
             MDBX_SUCCESS);
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(mdbx_cursor_open(txn, dup, &cursor), MDBX_SUCCESS);
+  mdbx::cursor_managed cursor = txn.open_cursor(dup);
   MDBX_val probe = val_of("9");
-  EXPECT_EQ(mdbx_cursor_get(cursor, &key, &probe, MDBX_GET_BOTH), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_cursor_get(cursor.handle(), &key, &probe, MDBX_GET_BOTH), MDBX_SUCCESS);
   probe = val_of("1");
-  EXPECT_EQ(mdbx_cursor_get(cursor, &key, &probe, MDBX_GET_BOTH), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_cursor_get(cursor.handle(), &key, &probe, MDBX_GET_BOTH), MDBX_SUCCESS);
   probe = val_of("3");
-  EXPECT_EQ(mdbx_cursor_get(cursor, &key, &probe, MDBX_GET_BOTH), MDBX_NOTFOUND);
-  mdbx_cursor_close(cursor);
+  EXPECT_EQ(mdbx_cursor_get(cursor.handle(), &key, &probe, MDBX_GET_BOTH), MDBX_NOTFOUND);
 
   /* The plain update of multi-values is still refused, extraction works. */
   old.iov_base = buffer;
   old.iov_len = sizeof(buffer);
-  EXPECT_EQ(mdbx_replace(txn, dup, &key, &data, &old, MDBX_CURRENT), MDBX_EMULTIVAL);
+  EXPECT_EQ(mdbx_replace(txn.handle(), dup, &key, &data, &old, MDBX_CURRENT), MDBX_EMULTIVAL);
   key = val_of("p");
-  EXPECT_EQ(mdbx_replace(txn, plain, &key, nullptr, &old, MDBX_CURRENT), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_replace(txn.handle(), plain, &key, nullptr, &old, MDBX_CURRENT), MDBX_SUCCESS);
   EXPECT_EQ(old.iov_len, 1u);
   EXPECT_EQ(memcmp(old.iov_base, "v", 1), 0);
-  must_put(txn, plain, "p", "v"); /* the extraction above deleted it */
+  must_put(txn.handle(), plain, "p", "v"); /* the extraction above deleted it */
   data = val_of("w");
-  EXPECT_EQ(mdbx_replace(txn, plain, &key, &data, &old, MDBX_CURRENT), MDBX_SUCCESS);
-
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  EXPECT_EQ(mdbx_replace(txn.handle(), plain, &key, &data, &old, MDBX_CURRENT), MDBX_SUCCESS);
 }
 
 /* Item 12: MDBX_GET_MULTIPLE returns a whole page of the current key's
@@ -535,50 +531,44 @@ TEST(api_contract_gh0319, pp11_replace_flags_validation) {
 TEST(api_contract_gh0319, pp12_get_multiple_positioning) {
   unit_engine_logger engine_record;
   const env_files_guard guard({kDb});
-  MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
-  ASSERT_NE(env, nullptr);
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env = open_env(kDb);
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn, "fixed", MDBX_CREATE | MDBX_DUPSORT | MDBX_DUPFIXED, &dbi), MDBX_SUCCESS);
-  must_put(txn, dbi, "k", "00000001");
-  must_put(txn, dbi, "k", "00000002");
-  must_put(txn, dbi, "k", "00000003");
-  must_put(txn, dbi, "k", "00000004");
-  must_put(txn, dbi, "k", "00000005");
-  must_put(txn, dbi, "m", "msingle!");
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "fixed", MDBX_CREATE | MDBX_DUPSORT | MDBX_DUPFIXED, &dbi), MDBX_SUCCESS);
+  must_put(txn.handle(), dbi, "k", "00000001");
+  must_put(txn.handle(), dbi, "k", "00000002");
+  must_put(txn.handle(), dbi, "k", "00000003");
+  must_put(txn.handle(), dbi, "k", "00000004");
+  must_put(txn.handle(), dbi, "k", "00000005");
+  must_put(txn.handle(), dbi, "m", "msingle!");
 
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(mdbx_cursor_open(txn, dbi, &cursor), MDBX_SUCCESS);
+  mdbx::cursor_managed cursor = txn.open_cursor(dbi);
   MDBX_val key = val_of("k"), data = val_of("00000003");
 
   /* position at the 3rd duplicate of "k", then take the batch */
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_GET_BOTH), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_GET_BOTH), MDBX_SUCCESS);
   EXPECT_EQ(memcmp(data.iov_base, "00000003", 8), 0);
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_GET_MULTIPLE), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_GET_MULTIPLE), MDBX_SUCCESS);
   EXPECT_EQ(data.iov_len, 5u * 8u);
   EXPECT_EQ(memcmp(data.iov_base, "00000001", 8), 0);
   /* the batch has consumed the whole key */
-  EXPECT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_NEXT_MULTIPLE), MDBX_NOTFOUND);
+  EXPECT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_NEXT_MULTIPLE), MDBX_NOTFOUND);
 
   /* SEEK_AND_GET_MULTIPLE positions at the key and returns its first page */
   key = val_of("k");
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_SEEK_AND_GET_MULTIPLE), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_SEEK_AND_GET_MULTIPLE), MDBX_SUCCESS);
   EXPECT_EQ(data.iov_len, 5u * 8u);
   EXPECT_EQ(memcmp(data.iov_base, "00000001", 8), 0);
 
   /* a single-value key yields the single value */
   key = val_of("m");
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_SET), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_SET), MDBX_SUCCESS);
   data.iov_base = nullptr;
   data.iov_len = 0;
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_GET_MULTIPLE), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_GET_MULTIPLE), MDBX_SUCCESS);
   EXPECT_EQ(data.iov_len, 8u);
   EXPECT_EQ(memcmp(data.iov_base, "msingle!", 8), 0);
-
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
 }
 
 /* Item 13: mdbx_cursor_get_batch() end-of-data codes as documented:
@@ -588,56 +578,50 @@ TEST(api_contract_gh0319, pp12_get_multiple_positioning) {
 TEST(api_contract_gh0319, pp13_get_batch_end_of_data) {
   unit_engine_logger engine_record;
   const env_files_guard guard({kDb});
-  MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
-  ASSERT_NE(env, nullptr);
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env = open_env(kDb);
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn, "t", MDBX_CREATE, &dbi), MDBX_SUCCESS);
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(mdbx_cursor_open(txn, dbi, &cursor), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t", MDBX_CREATE, &dbi), MDBX_SUCCESS);
+  mdbx::cursor_managed cursor = txn.open_cursor(dbi);
   MDBX_val pairs[8], key, data;
   size_t count = 7;
 
   /* a fresh cursor has no position to continue from */
-  EXPECT_EQ(mdbx_cursor_get_batch(cursor, &count, pairs, 8, MDBX_NEXT), MDBX_ENODATA);
+  EXPECT_EQ(mdbx_cursor_get_batch(cursor.handle(), &count, pairs, 8, MDBX_NEXT), MDBX_ENODATA);
   EXPECT_EQ(count, 0u);
   /* FIRST on an empty table */
-  EXPECT_EQ(mdbx_cursor_get_batch(cursor, &count, pairs, 8, MDBX_FIRST), MDBX_NOTFOUND);
+  EXPECT_EQ(mdbx_cursor_get_batch(cursor.handle(), &count, pairs, 8, MDBX_FIRST), MDBX_NOTFOUND);
   EXPECT_EQ(count, 0u);
 
-  must_put(txn, dbi, "a", "1");
-  must_put(txn, dbi, "b", "2");
-  must_put(txn, dbi, "c", "3");
+  must_put(txn.handle(), dbi, "a", "1");
+  must_put(txn.handle(), dbi, "b", "2");
+  must_put(txn.handle(), dbi, "c", "3");
 
   /* a limited chunk with more pairs left */
-  EXPECT_EQ(mdbx_cursor_get_batch(cursor, &count, pairs, 4, MDBX_FIRST), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_cursor_get_batch(cursor.handle(), &count, pairs, 4, MDBX_FIRST), MDBX_SUCCESS);
   EXPECT_EQ(count, 4u);
   EXPECT_EQ(memcmp(pairs[0].iov_base, "a", 1), 0);
   EXPECT_EQ(memcmp(pairs[2].iov_base, "b", 1), 0);
 
   /* the last chunk reaching the end of data */
-  EXPECT_EQ(mdbx_cursor_get_batch(cursor, &count, pairs, 8, MDBX_NEXT), MDBX_RESULT_TRUE);
+  EXPECT_EQ(mdbx_cursor_get_batch(cursor.handle(), &count, pairs, 8, MDBX_NEXT), MDBX_RESULT_TRUE);
   EXPECT_EQ(count, 2u);
   EXPECT_EQ(memcmp(pairs[0].iov_base, "c", 1), 0);
 
   /* nothing after the position */
-  EXPECT_EQ(mdbx_cursor_get_batch(cursor, &count, pairs, 8, MDBX_NEXT), MDBX_NOTFOUND);
+  EXPECT_EQ(mdbx_cursor_get_batch(cursor.handle(), &count, pairs, 8, MDBX_NEXT), MDBX_NOTFOUND);
   EXPECT_EQ(count, 0u);
 
   /* right after MDBX_LAST, the issue's case */
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_LAST), MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_cursor_get_batch(cursor, &count, pairs, 8, MDBX_NEXT), MDBX_NOTFOUND);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_LAST), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_cursor_get_batch(cursor.handle(), &count, pairs, 8, MDBX_NEXT), MDBX_NOTFOUND);
   EXPECT_EQ(count, 0u);
 
   /* a reset cursor has no position to continue from */
-  ASSERT_EQ(mdbx_cursor_reset(cursor), MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_cursor_get_batch(cursor, &count, pairs, 8, MDBX_NEXT), MDBX_ENODATA);
+  ASSERT_EQ(mdbx_cursor_reset(cursor.handle()), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_cursor_get_batch(cursor.handle(), &count, pairs, 8, MDBX_NEXT), MDBX_ENODATA);
   EXPECT_EQ(count, 0u);
-
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
 }
 
 /* Item 14: mdbx_cursor_on_first()/on_last() (and the _dup variants) report
@@ -646,77 +630,71 @@ TEST(api_contract_gh0319, pp13_get_batch_end_of_data) {
 TEST(api_contract_gh0319, pp14_on_first_last_unpositioned) {
   unit_engine_logger engine_record;
   const env_files_guard guard({kDb});
-  MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
-  ASSERT_NE(env, nullptr);
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env = open_env(kDb);
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dup, plain;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn, "dup", MDBX_CREATE | MDBX_DUPSORT, &dup), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn, "plain", MDBX_CREATE, &plain), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "dup", MDBX_CREATE | MDBX_DUPSORT, &dup), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "plain", MDBX_CREATE, &plain), MDBX_SUCCESS);
 
   /* a fresh cursor on an empty table is on the first and the last simultaneously */
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(mdbx_cursor_open(txn, dup, &cursor), MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_cursor_on_first(cursor), MDBX_RESULT_TRUE);
-  EXPECT_EQ(mdbx_cursor_on_last(cursor), MDBX_RESULT_TRUE);
-  EXPECT_EQ(mdbx_cursor_on_first_dup(cursor), MDBX_RESULT_TRUE);
-  EXPECT_EQ(mdbx_cursor_on_last_dup(cursor), MDBX_RESULT_TRUE);
-  EXPECT_EQ(mdbx_cursor_eof(cursor), MDBX_RESULT_TRUE);
+  mdbx::cursor_managed cursor = txn.open_cursor(dup);
+  EXPECT_EQ(mdbx_cursor_on_first(cursor.handle()), MDBX_RESULT_TRUE);
+  EXPECT_EQ(mdbx_cursor_on_last(cursor.handle()), MDBX_RESULT_TRUE);
+  EXPECT_EQ(mdbx_cursor_on_first_dup(cursor.handle()), MDBX_RESULT_TRUE);
+  EXPECT_EQ(mdbx_cursor_on_last_dup(cursor.handle()), MDBX_RESULT_TRUE);
+  EXPECT_EQ(mdbx_cursor_eof(cursor.handle()), MDBX_RESULT_TRUE);
   /* after reset: the same */
-  ASSERT_EQ(mdbx_cursor_reset(cursor), MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_cursor_on_first(cursor), MDBX_RESULT_TRUE);
-  EXPECT_EQ(mdbx_cursor_on_last(cursor), MDBX_RESULT_TRUE);
+  ASSERT_EQ(mdbx_cursor_reset(cursor.handle()), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_cursor_on_first(cursor.handle()), MDBX_RESULT_TRUE);
+  EXPECT_EQ(mdbx_cursor_on_last(cursor.handle()), MDBX_RESULT_TRUE);
 
-  must_put(txn, dup, "k", "1");
-  must_put(txn, dup, "k", "2");
-  must_put(txn, dup, "k", "3");
-  must_put(txn, dup, "z", "9");
-  must_put(txn, plain, "a", "1");
-  must_put(txn, plain, "b", "2");
-  must_put(txn, plain, "c", "3");
+  must_put(txn.handle(), dup, "k", "1");
+  must_put(txn.handle(), dup, "k", "2");
+  must_put(txn.handle(), dup, "k", "3");
+  must_put(txn.handle(), dup, "z", "9");
+  must_put(txn.handle(), plain, "a", "1");
+  must_put(txn.handle(), plain, "b", "2");
+  must_put(txn.handle(), plain, "c", "3");
 
   MDBX_val key, data;
   /* positioned on the first pair: backward makes no sense, forward does */
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_FIRST), MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_cursor_on_first(cursor), MDBX_RESULT_TRUE);
-  EXPECT_EQ(mdbx_cursor_on_last(cursor), MDBX_RESULT_FALSE);
-  EXPECT_EQ(mdbx_cursor_on_first_dup(cursor), MDBX_RESULT_TRUE);
-  EXPECT_EQ(mdbx_cursor_on_last_dup(cursor), MDBX_RESULT_FALSE);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_FIRST), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_cursor_on_first(cursor.handle()), MDBX_RESULT_TRUE);
+  EXPECT_EQ(mdbx_cursor_on_last(cursor.handle()), MDBX_RESULT_FALSE);
+  EXPECT_EQ(mdbx_cursor_on_first_dup(cursor.handle()), MDBX_RESULT_TRUE);
+  EXPECT_EQ(mdbx_cursor_on_last_dup(cursor.handle()), MDBX_RESULT_FALSE);
 
   /* a middle multi-value: moving makes sense in neither dup-direction,
      and on_first == MDBX_RESULT_FALSE implies a successful backward move */
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_NEXT_DUP), MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_cursor_on_first_dup(cursor), MDBX_RESULT_FALSE);
-  EXPECT_EQ(mdbx_cursor_on_last_dup(cursor), MDBX_RESULT_FALSE);
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_PREV_DUP), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_NEXT_DUP), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_cursor_on_first_dup(cursor.handle()), MDBX_RESULT_FALSE);
+  EXPECT_EQ(mdbx_cursor_on_last_dup(cursor.handle()), MDBX_RESULT_FALSE);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_PREV_DUP), MDBX_SUCCESS);
   EXPECT_EQ(memcmp(data.iov_base, "1", 1), 0);
 
   /* the last pair: forward makes no sense */
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_LAST), MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_cursor_on_first(cursor), MDBX_RESULT_FALSE);
-  EXPECT_EQ(mdbx_cursor_on_last(cursor), MDBX_RESULT_TRUE);
-  EXPECT_EQ(mdbx_cursor_on_first_dup(cursor), MDBX_RESULT_TRUE);
-  EXPECT_EQ(mdbx_cursor_on_last_dup(cursor), MDBX_RESULT_TRUE);
-  mdbx_cursor_close(cursor);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_LAST), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_cursor_on_first(cursor.handle()), MDBX_RESULT_FALSE);
+  EXPECT_EQ(mdbx_cursor_on_last(cursor.handle()), MDBX_RESULT_TRUE);
+  EXPECT_EQ(mdbx_cursor_on_first_dup(cursor.handle()), MDBX_RESULT_TRUE);
+  EXPECT_EQ(mdbx_cursor_on_last_dup(cursor.handle()), MDBX_RESULT_TRUE);
+  ASSERT_NO_THROW(cursor.close());
 
   /* a plain table: the same for the outer levels, while the _dup variants
      are always MDBX_RESULT_TRUE without MDBX_DUPSORT */
-  ASSERT_EQ(mdbx_cursor_open(txn, plain, &cursor), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_FIRST), MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_cursor_on_first(cursor), MDBX_RESULT_TRUE);
-  EXPECT_EQ(mdbx_cursor_on_last(cursor), MDBX_RESULT_FALSE);
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_NEXT), MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_cursor_on_first(cursor), MDBX_RESULT_FALSE);
-  EXPECT_EQ(mdbx_cursor_on_last(cursor), MDBX_RESULT_FALSE);
-  EXPECT_EQ(mdbx_cursor_on_first_dup(cursor), MDBX_RESULT_TRUE);
-  EXPECT_EQ(mdbx_cursor_on_last_dup(cursor), MDBX_RESULT_TRUE);
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_LAST), MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_cursor_on_first(cursor), MDBX_RESULT_FALSE);
-  EXPECT_EQ(mdbx_cursor_on_last(cursor), MDBX_RESULT_TRUE);
-
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(cursor = txn.open_cursor(plain));
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_FIRST), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_cursor_on_first(cursor.handle()), MDBX_RESULT_TRUE);
+  EXPECT_EQ(mdbx_cursor_on_last(cursor.handle()), MDBX_RESULT_FALSE);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_NEXT), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_cursor_on_first(cursor.handle()), MDBX_RESULT_FALSE);
+  EXPECT_EQ(mdbx_cursor_on_last(cursor.handle()), MDBX_RESULT_FALSE);
+  EXPECT_EQ(mdbx_cursor_on_first_dup(cursor.handle()), MDBX_RESULT_TRUE);
+  EXPECT_EQ(mdbx_cursor_on_last_dup(cursor.handle()), MDBX_RESULT_TRUE);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_LAST), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_cursor_on_first(cursor.handle()), MDBX_RESULT_FALSE);
+  EXPECT_EQ(mdbx_cursor_on_last(cursor.handle()), MDBX_RESULT_TRUE);
 }
 
 /* Item 15: mdbx_dbi_rename() to the same name is a no-op success in all
@@ -725,31 +703,27 @@ TEST(api_contract_gh0319, pp14_on_first_last_unpositioned) {
 TEST(api_contract_gh0319, pp15_dbi_rename_same_name) {
   unit_engine_logger engine_record;
   const env_files_guard guard({kDb});
-  MDBX_env *env = open_env(kDb, MDBX_env_flags_t(0));
-  ASSERT_NE(env, nullptr);
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env = open_env(kDb);
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi t1, t2, check;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn, "t1", MDBX_CREATE, &t1), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn, "t2", MDBX_CREATE, &t2), MDBX_SUCCESS);
-  must_put(txn, t1, "k", "v");
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t1", MDBX_CREATE, &t1), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t2", MDBX_CREATE, &t2), MDBX_SUCCESS);
+  must_put(txn.handle(), t1, "k", "v");
 
   /* renaming to the same name is a no-op success */
-  EXPECT_EQ(mdbx_dbi_rename(txn, t1, "t1"), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_dbi_rename(txn.handle(), t1, "t1"), MDBX_SUCCESS);
   MDBX_val key = val_of("k"), data;
-  ASSERT_EQ(mdbx_get(txn, t1, &key, &data), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_get(txn.handle(), t1, &key, &data), MDBX_SUCCESS);
   EXPECT_EQ(memcmp(data.iov_base, "v", 1), 0);
 
   /* renaming to another existing table's name still fails */
-  EXPECT_EQ(mdbx_dbi_rename(txn, t1, "t2"), MDBX_KEYEXIST);
+  EXPECT_EQ(mdbx_dbi_rename(txn.handle(), t1, "t2"), MDBX_KEYEXIST);
 
   /* a real rename, then the same-name no-op again */
-  EXPECT_EQ(mdbx_dbi_rename(txn, t1, "t3"), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_get(txn, t1, &key, &data), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_dbi_rename(txn.handle(), t1, "t3"), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_get(txn.handle(), t1, &key, &data), MDBX_SUCCESS);
   EXPECT_EQ(memcmp(data.iov_base, "v", 1), 0);
-  EXPECT_EQ(mdbx_dbi_open(txn, "t1", (MDBX_db_flags_t)0, &check), MDBX_NOTFOUND);
-  EXPECT_EQ(mdbx_dbi_rename(txn, t1, "t3"), MDBX_SUCCESS);
-
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  EXPECT_EQ(mdbx_dbi_open(txn.handle(), "t1", (MDBX_db_flags_t)0, &check), MDBX_NOTFOUND);
+  EXPECT_EQ(mdbx_dbi_rename(txn.handle(), t1, "t3"), MDBX_SUCCESS);
 }

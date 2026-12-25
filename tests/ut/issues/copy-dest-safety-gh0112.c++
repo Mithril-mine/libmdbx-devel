@@ -12,7 +12,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
@@ -114,9 +114,8 @@ TEST(copy_dest_safety_gh0112, copy_does_not_delete_locked_destination) {
   remove_db(testdb);
   remove_db(dest);
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   /* A second "copy" currently owns the destination: it created an empty file,
    * exactly the state between create-and-lock and the first write. */
@@ -127,7 +126,7 @@ TEST(copy_dest_safety_gh0112, copy_does_not_delete_locked_destination) {
   /* The copy must fail (the destination is locked by another owner) and,
    * importantly, must leave the locked file at the path: it does not belong
    * to this call. */
-  EXPECT_NE(MDBX_SUCCESS, mdbx_env_copy(env, dest, MDBX_CP_OVERWRITE));
+  EXPECT_NE(MDBX_SUCCESS, mdbx_env_copy(env.handle(), dest, MDBX_CP_OVERWRITE));
   struct stat st;
   ASSERT_EQ(0, stat(dest, &st)) << "the locked destination must survive a failed copy";
 
@@ -135,7 +134,7 @@ TEST(copy_dest_safety_gh0112, copy_does_not_delete_locked_destination) {
   close(destfd);
   remove_db(dest);
 
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
   remove_db(testdb);
 #endif
 }
@@ -149,33 +148,40 @@ TEST(copy_dest_safety_gh0112, copy_overwrite_truncates_old_content) {
   remove_db(testdb);
   remove_db(dest);
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR, 0644));
+  /* The source's pagesize is pinned: a fresh default-geometry file is sized
+   * to pagesize * MDBX_WORDBITS (1 MiB on the 16 KiB-page platforms), and
+   * the size bound below compares the copy against that extent. Pinning the
+   * pagesize keeps the extent, and so the bound, the same on every platform
+   * instead of comparing a page size or a derived value against a constant
+   * (AGENTS.md, "Correctness: units, word width, alignment"). */
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, -1, -1, -1, 4096))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   /* A pre-existing destination that is larger than the copied database: the
    * tail of the old content must not survive inside the new copy. */
   ASSERT_TRUE(write_blob(dest, (size_t)4 << 20));
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_copy(env, dest, MDBX_CP_OVERWRITE));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_copy(env.handle(), dest, MDBX_CP_OVERWRITE));
   EXPECT_LT(longest_blob_run(dest), (size_t)64) << "the old file's content survived inside the copy";
 
   /* The copied database must be a valid environment and must not be padded
    * with the old file's content: the destination file size must equal the
-   * used size of the source (a couple of meta pages), not the old 4096-byte
-   * blob or anything derived from it. */
+   * source's extent (the pinned pagesize * MDBX_WORDBITS, see above), not
+   * the old 4 MiB blob or anything derived from it. */
   {
     struct stat st;
     ASSERT_EQ(0, stat(dest, &st)) << "the destination must exist after the copy";
     EXPECT_LE((size_t)st.st_size, (size_t)4096 * 64)
         << "the copied database must not be padded with the old file's content (size " << st.st_size << ")";
   }
-  MDBX_env *copy_env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&copy_env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(copy_env, dest, MDBX_RDONLY | MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed copy_env(dest, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                             mdbx::operate_parameters().readonly().lazy_weak_tail(), false);
 
-  mdbx_env_close(copy_env);
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(copy_env.close());
+  ASSERT_NO_THROW(env.close());
   remove_db(dest);
   remove_db(testdb);
 }
@@ -189,29 +195,27 @@ TEST(copy_dest_safety_gh0112, rejected_copy_keeps_destination) {
   remove_db(testdb);
   remove_db(dest);
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   /* A copy rejected by the transaction or flag checks must not damage a
    * pre-existing destination, even with MDBX_CP_OVERWRITE. */
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  mdbx::txn_managed txn = env.start_write();
   MDBX_val key = {(void *)"k", 1}, data = {(void *)"v", 1};
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT));
   ASSERT_TRUE(write_blob(dest, 4096));
-  EXPECT_EQ(MDBX_BAD_TXN, mdbx_txn_copy2pathname(txn, dest, MDBX_CP_OVERWRITE));
+  EXPECT_EQ(MDBX_BAD_TXN, mdbx_txn_copy2pathname(txn.handle(), dest, MDBX_CP_OVERWRITE));
   EXPECT_EQ(4096, file_size(dest)) << "a copy rejected for a dirty transaction damaged the destination";
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_abort(txn));
+  ASSERT_NO_THROW(txn.abort());
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  EXPECT_EQ(MDBX_EINVAL, mdbx_txn_copy2pathname(txn, dest, MDBX_CP_OVERWRITE | MDBX_CP_THROTTLE_MVCC));
+  txn = env.start_write();
+  EXPECT_EQ(MDBX_EINVAL, mdbx_txn_copy2pathname(txn.handle(), dest, MDBX_CP_OVERWRITE | MDBX_CP_THROTTLE_MVCC));
   EXPECT_EQ(4096, file_size(dest)) << "a copy rejected for invalid flags damaged the destination";
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_abort(txn));
+  ASSERT_NO_THROW(txn.abort());
 
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
   remove_db(dest);
   remove_db(testdb);
 }

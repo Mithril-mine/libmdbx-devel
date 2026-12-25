@@ -6,8 +6,9 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 
+#include "../../support/check.h++"
 #include "../../support/child-log.h++"
 #include "../../support/env-guard.h++"
 #include "../test-env.h++"
@@ -73,32 +74,21 @@ namespace {
  * manifest entry (actor-prng-seed-gh0658=30 of tests/test-timeouts.cmake). */
 constexpr unsigned kChildRunSeconds = 10;
 
-struct env_closer {
-  MDBX_env *env = nullptr;
-  ~env_closer() {
-    if (env)
-      mdbx_env_close(env);
-  }
-};
-
-/* The scans run on raw C handles: the unit's own code calls the C API alone,
- * so it links on the C-only cells too. The closer releases the handle on
- * every exit path, the failed assertions included. A freshly created handle
- * stays at the CORE_DBS floor until the named-tables limit is raised - the
- * DBI limit is a per-handle setting, neither carried in the database nor
- * derived at the open - and mdbx_dbi_open() of any named table answers
- * MDBX_DBS_FULL beyond that floor. */
-bool open_reader(const char *path, env_closer &keeper) {
-  if (int rc = mdbx_env_create(&keeper.env); rc != MDBX_SUCCESS) {
-    ADD_FAILURE() << path << ": mdbx_env_create(), error " << rc << " " << mdbx_strerror(rc);
-    return false;
-  }
-  if (int rc = mdbx_env_set_maxdbs(keeper.env, 2); rc != MDBX_SUCCESS) {
-    ADD_FAILURE() << path << ": mdbx_env_set_maxdbs(), error " << rc << " " << mdbx_strerror(rc);
-    return false;
-  }
-  if (int rc = mdbx_env_open(keeper.env, path, MDBX_RDONLY | MDBX_NOSUBDIR, 0); rc != MDBX_SUCCESS) {
-    ADD_FAILURE() << path << ": mdbx_env_open(), error " << rc << " " << mdbx_strerror(rc);
+/* The reader owns its environment through the managed C++ API (tests/AGENTS.md,
+ * "Hygiene and handles"), the construction's code goes through
+ * mdbx_tst_rc_of() so the helper keeps reporting and returning false. A
+ * freshly opened environment stays at the CORE_DBS floor until the
+ * named-tables limit is raised - the DBI limit is a per-handle setting,
+ * neither carried in the database nor derived at the open - and
+ * mdbx_dbi_open() of any named table answers MDBX_DBS_FULL beyond that
+ * floor. */
+bool open_reader(const char *path, mdbx::env_managed &keeper) {
+  const int rc = mdbx_tst_rc_of([&] {
+    keeper = mdbx::env_managed(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                               mdbx::operate_parameters().set_max_maps(2).readonly().lazy_weak_tail(), false);
+  });
+  if (rc != MDBX_SUCCESS) {
+    ADD_FAILURE() << path << ": open the reader environment, error " << rc << " " << mdbx_strerror(rc);
     return false;
   }
   return true;
@@ -107,39 +97,38 @@ bool open_reader(const char *path, env_closer &keeper) {
 /* The exact walk of a named table appending every key and value byte to the
  * digest, so the runs' contents are compared pairwise. A plain MDBX_NEXT
  * advances through the duplicates of a DUPSORT table as well as over the
- * keys, so one op covers both table kinds. */
-bool scan_named_table(MDBX_env *env, const char *name, std::string &digest) {
-  MDBX_txn *txn = nullptr;
-  if (int rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn); rc != MDBX_SUCCESS) {
-    ADD_FAILURE() << name << ": mdbx_txn_begin(), error " << rc << " " << mdbx_strerror(rc);
+ * keys, so one op covers both table kinds. The transaction and the cursor
+ * own their handles through the managed classes; the destructor order
+ * (the cursor first, then the transaction) is the original explicit
+ * close-then-abort order, the codes the original dropped stay dropped. */
+bool scan_named_table(mdbx::env_managed &env, const char *name, std::string &digest) {
+  mdbx::txn_managed txn;
+  if (int rc = mdbx_tst_rc_of([&] { txn = env.start_read(); }); rc != MDBX_SUCCESS) {
+    ADD_FAILURE() << name << ": begin the read transaction, error " << rc << " " << mdbx_strerror(rc);
     return false;
   }
   MDBX_dbi dbi = 0;
-  if (int rc = mdbx_dbi_open(txn, name, MDBX_DB_ACCEDE, &dbi); rc != MDBX_SUCCESS) {
+  if (int rc = mdbx_dbi_open(txn.handle(), name, MDBX_DB_ACCEDE, &dbi); rc != MDBX_SUCCESS) {
     ADD_FAILURE() << name << ": mdbx_dbi_open(), error " << rc << " " << mdbx_strerror(rc);
-    mdbx_txn_abort(txn);
     return false;
   }
-  MDBX_cursor *cursor = nullptr;
-  if (int rc = mdbx_cursor_open(txn, dbi, &cursor); rc != MDBX_SUCCESS) {
+  mdbx::cursor_managed cursor;
+  if (int rc = mdbx_tst_rc_of([&] { cursor = txn.open_cursor(dbi); }); rc != MDBX_SUCCESS) {
     ADD_FAILURE() << name << ": mdbx_cursor_open(), error " << rc << " " << mdbx_strerror(rc);
-    mdbx_txn_abort(txn);
     return false;
   }
 
   MDBX_val key, data;
-  int rc = mdbx_cursor_get(cursor, &key, &data, MDBX_FIRST);
+  int rc = mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_FIRST);
   while (rc == MDBX_SUCCESS) {
     digest.append(static_cast<const char *>(key.iov_base), key.iov_len);
     digest.push_back('|');
     digest.append(static_cast<const char *>(data.iov_base), data.iov_len);
     digest.push_back('\n');
-    rc = mdbx_cursor_get(cursor, &key, &data, MDBX_NEXT);
+    rc = mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_NEXT);
   }
   EXPECT_EQ(MDBX_NOTFOUND, rc) << name << ": cursor walk failed, rc " << rc;
 
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
   return rc == MDBX_NOTFOUND;
 }
 
@@ -181,25 +170,25 @@ TEST(actor_prng_seed_gh0658, per_space_streams) {
   ASSERT_EQ(0, rc_pair) << "mdbx_test (the pair run) exited " << rc_pair
                         << " (-2 means killed by the child lifetime budget); its output:\n"
                         << mdbx_tst::child_log_excerpt(child_log.c_str());
-  env_closer pair_keeper;
+  mdbx::env_managed pair_keeper;
   ASSERT_TRUE(open_reader("aps-gh0658.db", pair_keeper))
       << "the pair run's database cannot be opened; the pair child's output:\n"
       << mdbx_tst::child_log_excerpt(child_log.c_str());
   std::string first, second;
-  const bool ok_first = scan_named_table(pair_keeper.env, "TBL0001", first);
-  const bool ok_second = scan_named_table(pair_keeper.env, "TBL0002", second);
+  const bool ok_first = scan_named_table(pair_keeper, "TBL0001", first);
+  const bool ok_second = scan_named_table(pair_keeper, "TBL0002", second);
 
   const int rc_single = tool_runner::run(single_args, nullptr, child_log.c_str(), child_log.c_str(),
                                          (int)mdbx_tst_scaled_wait_seconds(kChildRunSeconds));
   ASSERT_EQ(0, rc_single) << "mdbx_test (the single run) exited " << rc_single
                           << " (-2 means killed by the child lifetime budget); its output:\n"
                           << mdbx_tst::child_log_excerpt(child_log.c_str());
-  env_closer single_keeper;
+  mdbx::env_managed single_keeper;
   ASSERT_TRUE(open_reader("aps-gh0658-single.db", single_keeper))
       << "the single run's database cannot be opened; the single child's output:\n"
       << mdbx_tst::child_log_excerpt(child_log.c_str());
   std::string single;
-  const bool ok_single = scan_named_table(single_keeper.env, "TBL0001", single);
+  const bool ok_single = scan_named_table(single_keeper, "TBL0001", single);
 
   ASSERT_TRUE(ok_first);
   ASSERT_TRUE(ok_second);

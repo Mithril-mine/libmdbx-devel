@@ -12,13 +12,14 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 /* The deadlines scale through the shared mdbx_tst_scaled_wait_seconds()
  * (tests/ut/test-env.h++, included below, which also provides the
  * RUNNING_ON_VALGRIND fallbacks with the preface.h include-order
  * caveat handled in one place). */
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -53,14 +54,16 @@
 namespace {
 
 /* Fill the source so the compacted output exceeds two MDBX_ENVCOPY_WRITEBUF
- * (1 MiB) buffers and the producer reaches the head-tail==2 sleep. */
-void fill_source(MDBX_env *env, size_t approx_bytes) {
-  MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
+ * (1 MiB) buffers and the producer reaches the head-tail==2 sleep. The fill
+ * is best-effort (the original tolerated every failure silently), so the
+ * ownership calls go through mdbx_tst_rc_of() and the codes stay dropped. */
+void fill_source(mdbx::env_managed &env, size_t approx_bytes) {
+  mdbx::txn_managed txn;
+  if (mdbx_tst_rc_of([&] { txn = env.start_write(); }) != MDBX_SUCCESS)
     return;
   MDBX_dbi dbi = 0;
-  if (mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
+  if (mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS) {
+    ASSERT_NO_THROW(txn.abort());
     return;
   }
   const size_t vlen = 200;
@@ -69,12 +72,14 @@ void fill_source(MDBX_env *env, size_t approx_bytes) {
   for (size_t i = 0, written = 0; written < approx_bytes; ++i) {
     const int klen = snprintf(keybuf, sizeof keybuf, "k%08zu", i);
     MDBX_val key = {keybuf, size_t(klen)}, data = {&value[0], vlen};
-    if (mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT) != MDBX_SUCCESS)
+    if (mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT) != MDBX_SUCCESS)
       break;
     written += size_t(klen) + vlen;
   }
-  if (mdbx_txn_commit(txn) != MDBX_SUCCESS)
-    mdbx_txn_abort(txn);
+  /* the commit consumes the transaction on either outcome (the C++ layer
+   * nulls the handle), so the original's abort-after-a-failed-commit has
+   * nothing to abort here */
+  (void)mdbx_tst_rc_of([&] { txn.commit(); });
 }
 
 } // namespace
@@ -87,11 +92,10 @@ TEST(compacting_copy_hang_gh0171, compacting_copy_to_stalled_pipe_does_not_hang)
   std::remove((testdb + "-lck").c_str());
 
   {
-    MDBX_env *env = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb.c_str(), MDBX_NOSUBDIR, 0644));
+    mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
     fill_source(env, 4u << 20); /* ~4 MiB, well over two 1 MiB write buffers */
-    mdbx_env_close(env);
+    ASSERT_NO_THROW(env.close());
   }
 
   int pipefd[2];

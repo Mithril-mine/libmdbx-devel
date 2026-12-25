@@ -57,27 +57,25 @@ static void remove_env(const char *path) {
 
 /* Creates a database whose named table contains a newline byte. */
 static void create_hostile_db(const char *path) {
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 8));
   /* A modest 16 MiB upper bound (the overwrite_live_dest_gh0058/59/71 idiom): the default
    * ~8 GiB geometry cannot be mapped by the spawned tools in the ASan cells
    * (the sanitizer's shadow accounting), and the table-name sanitization
    * under test does not depend on the size. */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 16 << 20, -1, -1, -1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(
+      path,
+      mdbx::env_managed::create_parameters().set_geometry(mdbx::geometry(-1, -1, 16 << 20)).set_file_mode_bits(0644),
+      mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
 
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_db_flags_t(0), &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi));
   MDBX_dbi sub = 0;
   const char hostile_name[] = {'x', '\n', 'y', 0};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, hostile_name, MDBX_CREATE, &sub));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), hostile_name, MDBX_CREATE, &sub));
   MDBX_val key = {(void *)"k1", 2}, data = {(void *)"v1", 2};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, sub, &key, &data, MDBX_UPSERT));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-  mdbx_env_close(env);
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), sub, &key, &data, MDBX_UPSERT));
+  ASSERT_NO_THROW(txn.commit());
+  ASSERT_NO_THROW(env.close());
 }
 
 static int run_tool(const std::vector<std::string> &args, const char *stdout_file = nullptr) {

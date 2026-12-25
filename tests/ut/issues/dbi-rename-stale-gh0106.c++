@@ -54,69 +54,62 @@ TEST(dbi_rename_stale_gh0106, rename_after_aborted_write) {
   } catch (const mdbx::error &) {
   }
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 4));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb.c_str(), MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   /* txn1: create "t" and commit a small committed baseline. */
   MDBX_dbi t = 0;
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "t", MDBX_CREATE, &t));
+    mdbx::txn_managed txn = env.start_write();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "t", MDBX_CREATE, &t));
     for (int i = 0; i < 10; ++i)
-      put_key(txn, t, "key" + std::to_string(i));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+      put_key(txn.handle(), t, "key" + std::to_string(i));
+    ASSERT_NO_THROW(txn.commit());
   }
 
   /* txn2: modify the table heavily, then abort: the transaction's cached tree
    * record keeps the aborted root and counters. */
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     for (int i = 0; i < 5000; ++i)
-      put_key(txn, t, "more" + std::to_string(i));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_abort(txn));
+      put_key(txn.handle(), t, "more" + std::to_string(i));
+    ASSERT_NO_THROW(txn.abort());
   }
 
   /* txn3: rename "t" -> "u" (the first use of the handle in this transaction,
    * so it is DBI_STALE): the stored record must be the committed one. */
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_rename(txn, t, "u"));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    mdbx::txn_managed txn = env.start_write();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_rename(txn.handle(), t, "u"));
+    ASSERT_NO_THROW(txn.commit());
   }
 
   /* Read "u" back: it must contain exactly the committed baseline. */
   {
-    MDBX_txn *rtxn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &rtxn));
+    mdbx::txn_managed rtxn = env.start_read();
     MDBX_dbi u = 0;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(rtxn, "u", MDBX_DB_DEFAULTS, &u));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(rtxn.handle(), "u", MDBX_DB_DEFAULTS, &u));
     MDBX_stat st = {};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(rtxn, u, &st, sizeof(st)));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(rtxn.handle(), u, &st, sizeof(st)));
     EXPECT_EQ((uint64_t)10, st.ms_entries) << "the renamed table must contain the committed records, not the stale "
                                               "record of the aborted transaction";
 
-    MDBX_cursor *cur = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(rtxn, u, &cur));
+    mdbx::cursor_managed cur = rtxn.open_cursor(u);
     size_t walked = 0;
     MDBX_val key = {}, value = {};
-    int rc = mdbx_cursor_get(cur, &key, &value, MDBX_FIRST);
+    int rc = mdbx_cursor_get(cur.handle(), &key, &value, MDBX_FIRST);
     while (rc == MDBX_SUCCESS) {
       ++walked;
-      rc = mdbx_cursor_get(cur, &key, &value, MDBX_NEXT);
+      rc = mdbx_cursor_get(cur.handle(), &key, &value, MDBX_NEXT);
     }
-    mdbx_cursor_close(cur);
+    ASSERT_NO_THROW(cur.close());
     if (rc != MDBX_NOTFOUND)
       FAIL() << "the cursor walk over the renamed table ended with the error code " << rc;
     EXPECT_EQ((size_t)10, walked);
-    mdbx_txn_abort(rtxn);
+    ASSERT_NO_THROW(rtxn.abort());
   }
 
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
   mdbx::env::remove(testdb);
 }
 

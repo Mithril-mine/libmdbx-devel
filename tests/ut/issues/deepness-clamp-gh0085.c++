@@ -15,6 +15,7 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -47,47 +48,34 @@ static void remove_db(const char *path) {
   }
 }
 
-static MDBX_env *open_env(const char *path, MDBX_dbi *dbi_out) {
-  MDBX_env *env = nullptr;
-  if (mdbx_env_create(&env) != MDBX_SUCCESS)
-    return nullptr;
-  if (mdbx_env_set_maxdbs(env, 8) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return nullptr;
-  }
-  if (mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return nullptr;
-  }
-
-  MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env, nullptr, MDBX_txn_flags_t(0), &txn) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return nullptr;
-  }
+/* Returns an empty (closed) environment on any failure, so the caller's
+ * `handle() != nullptr` check is the original's nullptr check. */
+static mdbx::env_managed open_env(const char *path, MDBX_dbi *dbi_out) {
+  mdbx::env_managed env;
+  if (mdbx_tst_rc_of([&] {
+        env = mdbx::env_managed(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                                mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
+      }) != MDBX_SUCCESS)
+    return env;
+  mdbx::txn_managed txn;
+  if (mdbx_tst_rc_of([&] { txn = env.start_write(); }) != MDBX_SUCCESS)
+    return env;
   MDBX_dbi dbi = 0;
-  if (mdbx_dbi_open(txn, "multi", MDBX_DUPSORT | MDBX_CREATE, &dbi) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
-    mdbx_env_close(env);
-    return nullptr;
-  }
+  if (mdbx_dbi_open(txn.handle(), "multi", MDBX_DUPSORT | MDBX_CREATE, &dbi) != MDBX_SUCCESS)
+    /* the transaction aborts and the environment closes on the scope exit,
+     * as the original's unchecked calls did */
+    return env;
   for (int i = 0; i < 16; ++i) {
     char kb[16], vb[16];
     const int kn = snprintf(kb, sizeof kb, "key%02d", i);
     const int vn = snprintf(vb, sizeof vb, "val%02d", i);
     MDBX_val key = {kb, (size_t)kn};
     MDBX_val val = {vb, (size_t)vn};
-    if (mdbx_put(txn, dbi, &key, &val, MDBX_UPSERT) != MDBX_SUCCESS) {
-      mdbx_txn_abort(txn);
-      mdbx_env_close(env);
-      return nullptr;
-    }
+    if (mdbx_put(txn.handle(), dbi, &key, &val, MDBX_UPSERT) != MDBX_SUCCESS)
+      return env;
   }
-  if (mdbx_txn_commit(txn) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
-    mdbx_env_close(env);
-    return nullptr;
-  }
+  if (mdbx_tst_rc_of([&] { txn.commit(); }) != MDBX_SUCCESS)
+    return env; /* a failed commit has consumed the transaction */
   *dbi_out = dbi;
   return env;
 }
@@ -98,27 +86,25 @@ TEST(deepness_clamp_gh0085, scroll_with_unlimited_deepness_is_safe) {
   const char *const testdb = "issue85.mdbx";
   remove_db(testdb);
   MDBX_dbi dbi = 0;
-  MDBX_env *env = open_env(testdb, &dbi);
-  ASSERT_NE(env, nullptr);
+  mdbx::env_managed env = open_env(testdb, &dbi);
+  ASSERT_NE(nullptr, env.handle());
 
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
-  MDBX_cursor *mc = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &mc));
+  mdbx::txn_managed txn = env.start_read();
+  mdbx::cursor_managed mc = txn.open_cursor(dbi);
 
   MDBX_val key = {}, data = {};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(mc, &key, &data, MDBX_FIRST));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(mc.handle(), &key, &data, MDBX_FIRST));
   /* deepness above INT_MAX used to underflow to level -1 and index pg[-1] */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_scroll(mc, 1, UINT_MAX))
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_scroll(mc.handle(), 1, UINT_MAX))
       << "scrolling forward with deepness=UINT_MAX must not corrupt the cursor";
 
   /* and the reversed direction */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_scroll(mc, -1, UINT_MAX))
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_scroll(mc.handle(), -1, UINT_MAX))
       << "scrolling backward with deepness=UINT_MAX must not corrupt the cursor";
 
-  mdbx_cursor_close(mc);
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(mc.close());
+  ASSERT_NO_THROW(txn.abort());
+  ASSERT_NO_THROW(env.close());
   remove_db(testdb);
 }
 
@@ -128,30 +114,28 @@ TEST(deepness_clamp_gh0085, distance_with_unlimited_deepness_is_safe) {
   const char *const testdb = "issue85b.mdbx";
   remove_db(testdb);
   MDBX_dbi dbi = 0;
-  MDBX_env *env = open_env(testdb, &dbi);
-  ASSERT_NE(env, nullptr);
+  mdbx::env_managed env = open_env(testdb, &dbi);
+  ASSERT_NE(nullptr, env.handle());
 
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
-  MDBX_cursor *begin = nullptr, *end = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &begin));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &end));
+  mdbx::txn_managed txn = env.start_read();
+  mdbx::cursor_managed begin = txn.open_cursor(dbi);
+  mdbx::cursor_managed end = txn.open_cursor(dbi);
 
   MDBX_val key = {}, data = {};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(begin, &key, &data, MDBX_FIRST));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(begin.handle(), &key, &data, MDBX_FIRST));
   MDBX_val last_key = {const_cast<char *>("key15"), 5};
   MDBX_val last_data = {};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(end, &last_key, &last_data, MDBX_SET));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_get(end.handle(), &last_key, &last_data, MDBX_SET));
 
   intptr_t distance = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_distance(begin, end, &distance, UINT_MAX))
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_distance(begin.handle(), end.handle(), &distance, UINT_MAX))
       << "cursor_distance() with deepness=UINT_MAX must not corrupt the cursor";
   EXPECT_GT(distance, 0);
 
-  mdbx_cursor_close(begin);
-  mdbx_cursor_close(end);
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(begin.close());
+  ASSERT_NO_THROW(end.close());
+  ASSERT_NO_THROW(txn.abort());
+  ASSERT_NO_THROW(env.close());
   remove_db(testdb);
 }
 

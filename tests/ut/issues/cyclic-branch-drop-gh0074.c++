@@ -15,6 +15,7 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -62,19 +63,23 @@ static bool create_base_db(const std::string &testdb) {
   }
 
   constexpr uint32_t pagesize = 4096;
-  MDBX_env *env = nullptr;
-  MDBX_txn *txn = nullptr;
-  MDBX_dbi dbi = 0;
-  bool ok = mdbx_env_create(&env) == MDBX_SUCCESS && mdbx_env_set_maxdbs(env, 1) == MDBX_SUCCESS &&
-            mdbx_env_set_geometry(env, -1, -1, -1, -1, -1, pagesize) == MDBX_SUCCESS &&
-            mdbx_env_open(env, testdb.c_str(), MDBX_NOSUBDIR, 0644) == MDBX_SUCCESS &&
-            mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) == MDBX_SUCCESS &&
-            mdbx_dbi_open(txn, nullptr, MDBX_db_flags_t(0), &dbi) == MDBX_SUCCESS;
-  if (!ok) {
-    if (env)
-      mdbx_env_close(env);
+  mdbx::env_managed env;
+  if (mdbx_tst_rc_of([&] {
+        env = mdbx::env_managed(testdb,
+                                mdbx::env_managed::create_parameters()
+                                    .set_geometry(mdbx::geometry(-1, -1, -1, -1, -1, pagesize))
+                                    .set_file_mode_bits(0644),
+                                mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
+      }) != MDBX_SUCCESS)
     return false;
-  }
+  mdbx::txn_managed txn;
+  MDBX_dbi dbi = 0;
+  bool ok = mdbx_tst_rc_of([&] { txn = env.start_write(); }) == MDBX_SUCCESS &&
+            mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi) == MDBX_SUCCESS;
+  if (!ok)
+    /* the transaction aborts and the environment closes on the scope exit,
+     * as the original's unchecked calls did */
+    return false;
   /* 200 64-byte items produce a two-level main tree (height == 2), whose root
    * is a branch page with child pointers into leaf pages. */
   char keybuf[32], databuf[64];
@@ -83,13 +88,13 @@ static bool create_base_db(const std::string &testdb) {
     std::memset(databuf, 'x', sizeof databuf);
     MDBX_val key = {keybuf, std::strlen(keybuf)};
     MDBX_val data = {databuf, sizeof databuf};
-    ok = mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT) == MDBX_SUCCESS;
+    ok = mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT) == MDBX_SUCCESS;
   }
   if (ok)
-    ok = mdbx_txn_commit(txn) == MDBX_SUCCESS;
-  else
-    mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+    ok = mdbx_tst_rc_of([&] { txn.commit(); }) == MDBX_SUCCESS;
+  /* a failed commit has consumed the transaction; otherwise it aborts on the
+   * scope exit, and the environment closes after it - the original's
+   * unchecked abort-then-close order */
   return ok;
 }
 
@@ -165,27 +170,30 @@ TEST(cyclic_branch_drop_gh0074, cyclic_branch_rejected_on_drop) {
   ASSERT_TRUE(create_base_db(testdb));
   ASSERT_TRUE(craft_cyclic_root(testdb));
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb.c_str(), MDBX_NOSUBDIR | MDBX_VALIDATION, 0))
-      << "the crafted cyclic tree must still open under MDBX_VALIDATION";
+  /* the crafted file keeps the geometry create_base_db() gave it: a
+   * read-write open with the exclusive lock would apply whatever the
+   * create-constructor preconfigures instead */
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, -1, -1, -1, 4096))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(1).enable_validation().write_file_io().lazy_weak_tail(),
+                        false);
 
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_db_flags_t(0), &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi));
   /* https://github.com/Mithril-mine/libmdbx-devel/issues/311: mdbx_drop() refuses MAIN that contains named tables
    * before any mutation, so a crafted cyclic tree may be rejected either as corrupted (the purge's walk) or as
    * incompatible (the named-tables probe) — both mean "rejected". */
   /* https://github.com/Mithril-mine/libmdbx-devel/issues/311: mdbx_drop() refuses MAIN that contains named tables
    * before any mutation; a crafted cyclic tree trips the cursor stack limit either in the named-tables probe or in the
    * purge walk — both mean "rejected". */
-  const int drop_rc = mdbx_drop(txn, dbi, false);
+  const int drop_rc = mdbx_drop(txn.handle(), dbi, false);
   EXPECT_TRUE(drop_rc == MDBX_CURSOR_FULL || drop_rc == MDBX_CORRUPTED || drop_rc == MDBX_INCOMPATIBLE)
       << "dropping a table with a cyclic branch page must be rejected, not crash";
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(txn.abort());
+  ASSERT_NO_THROW(env.close());
   mdbx::env::remove(testdb);
 }
 
