@@ -253,6 +253,12 @@ micro-optimizations.
   it; where a test only exists with the option on, the registration is gated
   in CMake and the missing coverage is stated
   ([tests/AGENTS.md](tests/AGENTS.md), "Coverage honesty").
+- **Zero footprint at the quiet levels**: at `MDBX_CHECKING < 1` the
+  executable engine code carries no trace of the assert-like checks —
+  zero footprint, not merely disabled branches; at `MDBX_DEBUG < 1`
+  no trace of the debug facilities remains, and at `MDBX_DEBUG == 0`
+  only the logging more severe than `MDBX_LOG_VERBOSE` stays
+  (the owner's direction, 2026-12-25).
 - **Word width**: a word-width or capability difference is a runtime check
   (`sizeof`, `MDBX_WORDBITS`, `MDBX_OPTION_*`), not a compile-time cut: the
   32-bit legs must stay reachable from the same source — the win32/armeabi CI
