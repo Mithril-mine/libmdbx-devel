@@ -68,12 +68,14 @@
 Институционализировано в CI: UBSan gate-клетка ([#530](https://github.com/Mithril-mine/libmdbx-devel/pull/530)) ловит семейство
 bounds-ловушек `root-split-cursor-stack-shift-bound`;
 SIMD differential (scan4seq) охраняет семейство scan4seq после
-отзыва `scan4seq-units-false-claim`.
+отзыва `scan4seq-units-false-claim`. Машино-самодоказательства активированы
+юнитом `troika-fsm` (`tests/ut/details/details_troika_fsm.c++`, testing API
+`mdbx_tst_troika_verify_fsm()`/`mdbx_tst_pv2pages_verify()`) — обязательство
+L3/troika-fsm-proof-unused закрыто; те же проверки исполняются `mdbx_init()`
+в сборках с `MDBX_CHECKING > 0` (`src/global.c`).
 
 ## Обязательства
 
-- L3/troika-fsm-proof-unused: `troika_verify_fsm()` (машинное доказательство FSM, 216
-  состояний) не вызывается нигде — активировать ut-тестом;
 - покрытие: структурная карта и таблицы покрытия в shared-graph-memory
   обновляются CI-пайплайном (артефакты `coverage-<cell>`/
   `cell-metrics-<cell>`); белые пятна — `coverage_gaps` модуля.
