@@ -3,7 +3,7 @@
 `@anchor:tests-agents-md-testing-api`,
 issue https://github.com/Mithril-mine/libmdbx-devel/issues/519).
 
-Checks six invariants of the staged "no direct inclusion" campaign:
+Checks seven invariants of the staged "no direct inclusion" campaign:
 
 (a) every `MDBX_TST_*` mirror macro defined in `tests/api.h` is pinned with
     a `STATIC_ASSERT`/`STATIC_ASSERT_MSG` in `tests/api.c` - a drift of a
@@ -38,7 +38,25 @@ Checks six invariants of the staged "no direct inclusion" campaign:
     CRT allocators - the Release CRT-free Windows links resolve no CRT
     allocators in the library TU the file is compiled into
     (check_api_allocators(), tests/AGENTS.md, issue
-    https://github.com/Mithril-mine/libmdbx-devel/issues/924).
+    https://github.com/Mithril-mine/libmdbx-devel/issues/924);
+(g) a registered unit's single source file stem carries the unit's name
+    (check_unit_source_stems(); the issues-corpus rename of pull request
+    https://github.com/Mithril-mine/libmdbx-devel/pull/1035 established the
+    invariant corpus-wide, and its review counted nine dead citations to the
+    old file names a stem-vs-unit check would have caught). The two 1:1
+    shapes are checked - a standalone add_ut()/add_gtest() whose explicit
+    SOURCE list carries exactly one path, and an add_gtest_unit() whose
+    SUITE is defined by exactly one source of its merged binary - compared
+    with the `-`/`_` normalization the suite derivation itself applies. The
+    non-1:1 shapes are skipped: a multi-source add_ut() cluster (one ctest
+    unit over several sources) and a suite defined by zero or several merged
+    sources (the orphan/duplication domain of check_merged_suites()); the
+    plain-C special-builds units (raw add_executable()/add_test() calls of
+    the standalone projects under tests/special-builds/) stay outside the
+    registration index this checker reads. The legitimate mismatches are
+    enumerated in _STEM_EXCEPTIONS, pairwise with their reasons - a renamed
+    or re-registered source stops matching its exception and reddens the
+    lint, never silently carries the old admission.
 
 Usage: check-testing-api.py [repo-root]  (defaults to the repo of this file)
 Exit codes: 0 = clean, 1 = violations found (printed to stdout).
@@ -222,6 +240,17 @@ def _source_tokens(tokens, start):
             yield token
 
 
+def _registration_layouts(root):
+    """The (cmake-path, source-base, shown-path) triples of the registration
+    sites: the main CMakeLists and the issues subdirectory (its sources
+    resolve relative to that directory). Every registration consumer reads
+    the same layouts - a new registration site extends this one list."""
+    return [(os.path.join(root, "tests", "CMakeLists.txt"), os.path.join(root, "tests"),
+             "tests/CMakeLists.txt"),
+            (os.path.join(root, "tests", "ut", "issues", "CMakeLists.txt"),
+             os.path.join(root, "tests", "ut", "issues"), "tests/ut/issues/CMakeLists.txt")]
+
+
 def registration_index(root=None):
     """The merged-binary registration index of check_merged_suites(): the
     sources of every add_gtest_merged() binary keyed by the binary, the
@@ -233,12 +262,7 @@ def registration_index(root=None):
     sources_by_binary = {}
     unit_by_suite = {}
     root = root or ROOT
-    # The registrations live in the main CMakeLists and in the issues
-    # subdirectory (its sources resolve relative to that directory).
-    layouts = [(os.path.join(root, "tests", "CMakeLists.txt"), os.path.join(root, "tests"),
-                "tests/CMakeLists.txt"),
-               (os.path.join(root, "tests", "ut", "issues", "CMakeLists.txt"),
-                os.path.join(root, "tests", "ut", "issues"), "tests/ut/issues/CMakeLists.txt")]
+    layouts = _registration_layouts(root)
     for cmake_path, base, shown in layouts:
         with open(cmake_path, encoding="utf-8") as f:
             text = f.read()
@@ -301,6 +325,101 @@ def check_merged_suites(index=None):
         for suite in sorted(orphaned):
             problems.append("{}: add_gtest_unit() SUITE {} matches no TEST() suite "
                             "in the merged sources".format(binary, suite))
+    return problems
+
+
+# The legitimate stem-vs-unit mismatches, pairwise with their reasons: the
+# key is (unit, source) with both sides normalized the way the comparison
+# normalizes them (`-` -> `_`, the suite derivation's mapping) and the source
+# spelled as it is registered, relative to its layout's base - a renamed or
+# re-registered source stops matching its key and reddens the lint, so an
+# admission never outlives the registration it was written for.
+_STEM_EXCEPTION_DETAILS_PREFIX = ("the ut/details source carries the thematic details_ "
+                                  "prefix; the unit name drops it (the placement lives in "
+                                  "the directory and the ut.details label)")
+_STEM_EXCEPTION_PROBES_SUFFIX = ("the probes-gated leg of the cut-txn-error unit runs "
+                                 "the -probes-suffixed source of its t_cursor-probes "
+                                 "binary; the unit name keeps the base unit's slug")
+_STEM_EXCEPTIONS = {
+    ("rkl", "ut/details/details_rkl.c++"): _STEM_EXCEPTION_DETAILS_PREFIX,
+    ("gc_store_retired", "ut/details/details_gc_store_retired.c++"): _STEM_EXCEPTION_DETAILS_PREFIX,
+    ("pnl", "ut/details/details_pnl.c++"): _STEM_EXCEPTION_DETAILS_PREFIX,
+    ("troika_fsm", "ut/details/details_troika_fsm.c++"): _STEM_EXCEPTION_DETAILS_PREFIX,
+    ("gc_dense_solve", "ut/details/details_gc_dense_solve.c++"): _STEM_EXCEPTION_DETAILS_PREFIX,
+    ("scan4seq", "ut/details/details_scan4seq.c++"): _STEM_EXCEPTION_DETAILS_PREFIX,
+    ("cut_txn_error", "ut/cursor/cut_txn_error_probes.c++"): _STEM_EXCEPTION_PROBES_SUFFIX,
+}
+
+
+def check_unit_source_stems(index=None, root=None):
+    """A registered unit's single source file stem equals the unit's name
+    (tests/AGENTS.md, "Naming and structure": the source file carries its
+    unit's name; pull request
+    https://github.com/Mithril-mine/libmdbx-devel/pull/1035 established it
+    corpus-wide and its review counted nine dead citations to the old file
+    names this check would have caught).
+
+    The two 1:1 shapes are compared, both normalized `-` -> `_` before the
+    comparison (the add_gtest_unit() suite derivation applies the same
+    mapping, and the ut/details corpus spells its file stems underscored):
+    a standalone add_ut()/add_gtest() whose explicit SOURCE list carries
+    exactly one path (no SOURCE means the ${name}.c++/${name}.cpp default
+    of add_gtest() - the invariant by construction), and an add_gtest_unit()
+    whose SUITE is defined by exactly one source of its merged binary. The
+    non-1:1 shapes are skipped: a multi-source add_ut() cluster (one ctest
+    unit over several sources - a stem cannot equal the unit's name there)
+    and a suite defined by zero or several merged sources (the orphan and
+    duplication domain of check_merged_suites()). The plain-C special-builds
+    units (raw add_executable()/add_test() calls of the standalone projects
+    under tests/special-builds/) are outside the registration index this
+    checker reads. A legitimate mismatch is admitted only by its exact
+    (unit, source) pair in _STEM_EXCEPTIONS, each with its reason."""
+    root = root or ROOT
+    if index is None:
+        index = registration_index(root)
+    sources_by_binary, unit_by_suite, _ = index
+    problems = []
+
+    def stem_problem(unit, source):
+        key = (unit.replace("-", "_"), source.replace("-", "_"))
+        if key in _STEM_EXCEPTIONS:
+            return []
+        stem = os.path.splitext(os.path.basename(source))[0]
+        if stem.replace("-", "_") == unit.replace("-", "_"):
+            return []
+        return ["the unit {}: its single source {} carries the stem {} - the "
+                "source file must carry the unit's name (tests/AGENTS.md, "
+                "\"Naming and structure\"; pull request "
+                "https://github.com/Mithril-mine/libmdbx-devel/pull/1035)"
+                .format(unit, source, stem)]
+
+    # the merged-binary leg: the unit's suite must have exactly one defining
+    # source to compare (the zero/several cases belong to check_merged_suites())
+    suites_of = {}
+    for binary, sources in sources_by_binary.items():
+        for base, rel in sources:
+            with open(os.path.join(base, rel), encoding="utf-8", errors="replace") as f:
+                suites_of[(binary, rel)] = {m.group(1) for m in TEST_SUITE_RE.finditer(f.read())}
+    for (binary, suite), unit in sorted(unit_by_suite.items()):
+        files = [rel for (b, rel), suites in suites_of.items() if b == binary and suite in suites]
+        if len(files) == 1:
+            problems += stem_problem(unit, files[0])
+
+    # the standalone leg: the explicit one-path SOURCE lists of add_ut()/
+    # add_gtest(); the keyword ends a list, exactly as the registrations
+    # spell their LABELS/LIBRARY tails
+    for cmake_path, base, shown in _registration_layouts(root):
+        with open(cmake_path, encoding="utf-8") as f:
+            text = f.read()
+        text = re.sub(r'#[^\n]*', '', text)
+        for function in ("add_ut", "add_gtest"):
+            for body in _cmake_call_bodies(text, function):
+                tokens = body.split()
+                if not tokens or "SOURCE" not in tokens:
+                    continue
+                sources = list(_source_tokens(tokens, tokens.index("SOURCE") + 1))
+                if len(sources) == 1:
+                    problems += stem_problem(tokens[0], sources[0])
     return problems
 
 
@@ -487,6 +606,7 @@ def main(argv):
     index = registration_index()
     problems += index[2]
     problems += check_merged_suites(index)
+    problems += check_unit_source_stems(index)
     problems += check_unit_name_export()
     problems += check_cited_guideline_heading()
     if problems:
@@ -500,8 +620,10 @@ def main(argv):
     print("testing-API regulation: clean ({} mirror(s) and {} type(s) pinned, "
           "the src/-includes within the sanctioned list, the api.c allocators "
           "through the osal wrappers, "
-          "the MDBX_TST_UNIT_NAME export and its APPEND-only chain checked)".format(
-              len(mirrors), len(types)))
+          "the MDBX_TST_UNIT_NAME export and its APPEND-only chain checked, "
+          "the single sources' stems carry their units' names, "
+          "{} stem exception(s) admitted)".format(
+              len(mirrors), len(types), len(_STEM_EXCEPTIONS)))
     return 0
 
 

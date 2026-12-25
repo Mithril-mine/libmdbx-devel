@@ -21,8 +21,14 @@ synthetic tests/api.c shows comments and string/char literals are not
 code, a char literal included, a multi-line comment, a comment opener
 inside a literal, an apostrophe inside a comment, an escaped quote; a
 macro line is code, a call split across lines is reported once, and a
-bare reference with no call parentheses is flagged); and the module
-docstring's enumeration of the tests.
+bare reference with no call parentheses is flagged); the stem-vs-unit
+invariant (check_unit_source_stems(), the pull-request-1035 rename
+invariant: a synthetic mismatch is flagged on both 1:1 shapes, a true
+1:1 pair passes, the non-1:1 shapes - the multi-source cluster, the
+orphan suite, the suite defined by several merged sources - bring no
+stem problems, the enumerated exceptions admit only their exact
+(unit, source) pairs, and the real tree is clean with them); and the
+module docstring's enumeration of the tests.
 The cases, named for the check at the bottom of this file:
 test_merged_keyword_ends_the_sources_list,
 test_keyword_ends_the_source_list, test_quoted_source_is_registered,
@@ -31,6 +37,11 @@ test_unit_name_export_body_set_is_flagged,
 test_cited_guideline_heading_is_guarded,
 test_cited_heading_inside_a_fence_is_not_matched,
 test_api_allocators_are_the_osal_wrappers,
+test_unit_source_stem_mismatch_is_flagged,
+test_unit_source_stem_one_to_one_pairs_pass,
+test_unit_source_stem_clusters_and_orphans_are_skipped,
+test_unit_source_stem_exceptions_are_pairwise,
+test_unit_source_stems_hold_on_the_real_tree,
 test_header_enumerates_every_case.
 Run: python3 -m pytest tests/ci/test_check_testing_api.py -q"""
 
@@ -83,6 +94,7 @@ def build_tree(root, cmake, sources):
     with open(os.path.join(root, "tests", "ut", "issues", "CMakeLists.txt"), "w") as f:
         f.write("")
     for rel, text in sources.items():
+        os.makedirs(os.path.dirname(os.path.join(root, "tests", rel)), exist_ok=True)
         with open(os.path.join(root, "tests", rel), "w") as f:
             f.write(text)
 
@@ -348,6 +360,106 @@ def test_api_allocators_are_the_osal_wrappers():
         # a bare reference with no call parentheses is flagged too
         hits = [p for p in problems if p.startswith("tests/api.c:10:")]
         assert len(hits) == 1 and "the raw CRT malloc" in hits[0]
+
+
+def test_unit_source_stem_mismatch_is_flagged():
+    # the stem-vs-unit invariant has teeth on both 1:1 shapes: a standalone
+    # add_ut() whose single source's stem differs from the unit name, and a
+    # merged-binary unit whose suite's single defining source carries another
+    # stem - each violation names the unit and its source
+    cmake = ("add_ut(renamed-unit SOURCE ut/old-name.c++)\n"
+             "add_gtest_merged(t_x SOURCES ut/stale-stem.c++)\n"
+             "add_gtest_unit(t_x renamed-unit SUITE the_suite)\n")
+    sources = dict(SRC_OK, **{
+        "ut/old-name.c++": C_OK,
+        "ut/stale-stem.c++": "TEST(the_suite, x) {\n  EXPECT_EQ(1, 1);\n}\n"})
+    with tempfile.TemporaryDirectory() as root:
+        build_tree(root, cmake, sources)
+        problems = cta.check_unit_source_stems(cta.registration_index(root), root)
+        assert len(problems) == 2
+        assert all("renamed-unit" in p and "must carry the unit's name" in p for p in problems)
+        assert any("ut/old-name.c++" in p and "old-name" in p for p in problems)
+        assert any("ut/stale-stem.c++" in p and "stale-stem" in p for p in problems)
+
+
+def test_unit_source_stem_one_to_one_pairs_pass():
+    # the 1:1 shapes are clean: a standalone unit whose source stem carries
+    # the unit's name, a merged unit likewise - and the underscore file
+    # spelling normalized against the hyphenated name, the same `-` -> `_`
+    # mapping the suite derivation applies
+    cmake = ("add_ut(own-named SOURCE ut/own-named.c++)\n"
+             "add_gtest_merged(t_x SOURCES ut/own_named.c++)\n"
+             "add_gtest_unit(t_x own-named SUITE suite_x)\n")
+    sources = dict(SRC_OK, **{
+        "ut/own-named.c++": C_OK,
+        "ut/own_named.c++": "TEST(suite_x, x) {\n  EXPECT_EQ(1, 1);\n}\n"})
+    with tempfile.TemporaryDirectory() as root:
+        build_tree(root, cmake, sources)
+        assert cta.check_unit_source_stems(cta.registration_index(root), root) == []
+
+
+def test_unit_source_stem_clusters_and_orphans_are_skipped():
+    # the non-1:1 shapes are not the stem check's domain: a multi-source
+    # add_ut() cluster (one ctest unit over several sources - no stem can
+    # equal the unit's name there), a unit whose suite no merged source
+    # defines (the orphan, check_merged_suites()'s domain), and a suite two
+    # merged sources define (the duplication, the same domain) bring no
+    # stem problems even with stems that match nothing
+    cmake = ("add_ut(cluster SOURCE ut/one.c++ ut/two.c++)\n"
+             "add_gtest_merged(t_x SOURCES ut/a.c++)\n"
+             "add_gtest_unit(t_x mismatched SUITE other_suite)\n"
+             "add_gtest_merged(t_y SOURCES ut/leg-one.c++ ut/leg-two.c++)\n"
+             "add_gtest_unit(t_y not-either SUITE dup_suite)\n")
+    sources = dict(SRC_OK, **{
+        "ut/one.c++": C_OK, "ut/two.c++": C_OK,
+        "ut/leg-one.c++": "TEST(dup_suite, x) {\n  EXPECT_EQ(1, 1);\n}\n",
+        "ut/leg-two.c++": "TEST(dup_suite, y) {\n  EXPECT_EQ(1, 1);\n}\n"})
+    with tempfile.TemporaryDirectory() as root:
+        build_tree(root, cmake, sources)
+        assert cta.check_unit_source_stems(cta.registration_index(root), root) == []
+
+
+def test_unit_source_stem_exceptions_are_pairwise():
+    # the enumerated mismatches pass - and only their exact (unit, source)
+    # pairs: the same unit over another source, or the same source under
+    # another unit, is still flagged - the exception is an admission of a
+    # named registration, never a blanket; the merged-binary leg's exception
+    # (the probes-gated cut-txn-error leg) is admitted the same way
+    admitted = "add_ut(rkl SOURCE ut/details/details_rkl.c++)\n"
+    probes_cmake = ("add_gtest_merged(t_cursor-probes SOURCES "
+                    "ut/cursor/cut-txn-error-probes.c++)\n"
+                    "add_gtest_unit(t_cursor-probes cut-txn-error SUITE cut_txn_error)\n")
+    probes_sources = {
+        "ut/cursor/cut-txn-error-probes.c++": "TEST(cut_txn_error, x) {\n  EXPECT_EQ(1, 1);\n}\n"}
+    with tempfile.TemporaryDirectory() as root:
+        build_tree(root, admitted, {})
+        assert cta.check_unit_source_stems(cta.registration_index(root), root) == []
+    for mutated, stem in ((admitted.replace("details/details_rkl.c++", "details/other_rkl.c++"),
+                           "other_rkl"),
+                          (admitted.replace("add_ut(rkl", "add_ut(other-name"), "details_rkl")):
+        with tempfile.TemporaryDirectory() as root:
+            build_tree(root, mutated, {})
+            problems = cta.check_unit_source_stems(cta.registration_index(root), root)
+            assert len(problems) == 1 and stem in problems[0]
+    with tempfile.TemporaryDirectory() as root:
+        build_tree(root, probes_cmake, probes_sources)
+        assert cta.check_unit_source_stems(cta.registration_index(root), root) == []
+        # the same probes source under another unit's name is a mismatch
+        # again - the admission names the cut-txn-error registration, not
+        # the file (and the plain cut-txn-error.c++ stem needs no admission
+        # at all: it carries its unit's name by itself)
+        drifted = probes_cmake.replace("add_gtest_unit(t_cursor-probes cut-txn-error",
+                                       "add_gtest_unit(t_cursor-probes cut-txn-error-leg")
+        with open(os.path.join(root, "tests", "CMakeLists.txt"), "w") as f:
+            f.write(drifted)
+        problems = cta.check_unit_source_stems(cta.registration_index(root), root)
+        assert len(problems) == 1 and "cut-txn-error-leg" in problems[0]
+
+
+def test_unit_source_stems_hold_on_the_real_tree():
+    # the real tree is clean: every registered 1:1 pair carries the unit's
+    # name, and the only mismatches are the ones _STEM_EXCEPTIONS names
+    assert cta.check_unit_source_stems() == []
 
 
 def test_header_enumerates_every_case():
