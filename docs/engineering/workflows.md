@@ -211,6 +211,22 @@ remains only as the SourceCraft cube runner.
 
 - PRs start as drafts (`CreatePullRequest`, `publish: false`), then `PublishPullRequest` →
   CI triggers. Link issues via `AddLinkedPRs`.
+<!-- @anchor: ci-flavor-dispatch-before-ready -->
+- **The flavor-dispatch rule**: an engine change that touches files of a locking flavor — or of
+  any other flavor/feature whose cells are not part of the PR-time gate — proves that flavor on
+  the pull-request head before leaving draft: the session's coordinator (the role that fires
+  the CI runs and makes the PR ready,
+  [fix-review-cycle.md](../../skynet/fix-review-cycle.md)) dispatches the flavor's cells on the
+  PR head through the cell dispatch (`repository_dispatch`, `client_payload {cell, ref}`). The
+  attribution is stated honestly: the check-runs attach to the default branch's commit, the
+  cell jobs check out the dispatched `ref` (the two-ref dispatch contract,
+  `@anchor:ci-two-ref-dispatch-contract`) — the PR's own checks list does not show them, so
+  the proof is named in the PR body. Precedent:
+  [PR 1042](https://github.com/Mithril-mine/libmdbx-devel/pull/1042) moved engine bodies into
+  `src/lck-futex.c` — a flavor no PR-time cell compiles (its body builds only where
+  `MDBX_LOCKING` selects the flavor, and `src/options.h` refuses that selection off Apple; the
+  three `macos-lock-futex*` cells live in the `mac-nightly` profile only) — and left draft
+  only after the three cells ran green on the PR head.
 - Review: inline comments (`CreatePullRequestComment` with `anchor.path/position`, iteration),
   resolve threads (`resolution_state`), set decision `approve`/`block`/`trust`/`abstain`
   (`SetDecision`); `GetMergeChecks` shows approval/CI/conflict status.

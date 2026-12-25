@@ -741,6 +741,9 @@ checklist (tests)"):
   lesson with its source, the outcome — a proposal or "nothing to change"
   (§15);
 - [ ] the PR is a draft until the work is complete and CI is green (§5);
+- [ ] a flavor whose cells are not part of the PR-time gate is proven on the PR head before
+  the PR leaves draft ([docs/engineering/workflows.md](docs/engineering/workflows.md),
+  `@anchor:ci-flavor-dispatch-before-ready`);
 - [ ] the worktree, temporary branches and temporary files are removed.
 
 <!-- @anchor: agents-md-self-improvement -->

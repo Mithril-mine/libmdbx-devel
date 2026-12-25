@@ -11,10 +11,13 @@ form (both sides `static`) and breaks the per-source one ("static
 declaration follows non-static declaration"). No Linux cell of the gate
 builds per source: in a file that only Linux compiles the defect reaches
 master with a green gate and shows at the weekly coverage cell at the
-earliest (its Debug build is per-source), while the one per-source macOS
-cell of the push-quick gate (macos-lock-futex,
-tests/ci/config.json) catches the class at every push in every file that
-macOS compiles. The rule the lint enforces: a function
+earliest (its Debug build is per-source); macOS builds per source only in
+the macos-lock-futex cell of the mac-nightly profile (tests/ci/config.json,
+a flavor cell the PR-time gate does not compile), so the class is caught
+there at the nightly, and an engine change touching the flavor's files
+proves the flavor on the PR head by dispatching the cell through the cell
+dispatch (the flavor-dispatch rule, docs/engineering/workflows.md,
+`@anchor:ci-flavor-dispatch-before-ready`). The rule the lint enforces: a function
 defined `static` in a
 `src/**/*.c` source file must have no `MDBX_INTERNAL` declaration anywhere
 under `src/` - a function that leaves TU-local visibility drops `static`
