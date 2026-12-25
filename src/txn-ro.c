@@ -158,6 +158,19 @@ static int ro_seize(MDBX_txn *txn) {
     MDBX_env *const env = txn->env;
     const meta_ptr_t head = likely(env->stuck_meta < 0) ? /* regular */ meta_recent(env, &troika)
                                                         : /* recovery mode */ meta_ptr(env, env->stuck_meta);
+    /* @anchor: ro-seize-torn-head-retap */
+    if (unlikely(head.txnid < MIN_TXNID)) {
+      /* meta_snap() represents a meta-page caught torn (txnid_a != txnid_b) mid-update by the
+       * zero txnid, and either selection leg may deliver such a page as the head; the on-page
+       * identity re-check below is blind to it (zero equals zero), whereas a published reader
+       * slot must carry the txnid of a real snapshot (>= MIN_TXNID) - the lemma
+       * `@anchor:reader-slot-txnid-minimum` (docs/engineering/libmdbx-invariants.md). The slot is
+       * intentionally untouched here - it carries the marker or a stale-but-valid snapshot, and
+       * the next iteration (or the bailout cleanup) resets it */
+      troika = meta_tap(env);
+      timestamp = 0;
+      continue;
+    }
     reader_slot_t *const slot = txn->ro.slot;
     if (likely(slot != nullptr)) {
       safe64_reset(&slot->txnid, true);
