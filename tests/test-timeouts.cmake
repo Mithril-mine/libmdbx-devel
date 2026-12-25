@@ -27,15 +27,16 @@
 # Windows-x86-64 cells carry no scale factor. The calibration case:
 # nested-loose-count-gh0067 passed in 26.47s on win-msvc-v143-win32-release
 # at the 30s edge, five Windows release cells died on it with no timing
-# data - ~3x of the one measured reference gives ~80s, conservatively the
-# 120 of 4d7249299 stands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1036).
+# data - ~3x of the one measured reference gives ~80s, the 120 of 4d7249299
+# stood until the ceiling kills raised it (see the entry's comment,
+# issue https://github.com/Mithril-mine/libmdbx-devel/issues/1036).
 # The same shape, flush-heavy: dropped-table-cursor-baddbi-gh0976 runs nine
 # subtests, each its own environment with several flushed commits
 # (write_file_io, the Windows FlushFileBuffers per commit) - ~8ms on the
 # Linux reference, but a single slow flush on a noisy Windows runner is
 # multi-second (the dbi-slot-clc-publication-gh1094 cell's evidence), and
 # the 30s boundary died on win-msvc-v145-shared-off with the same no-timing
-# signature; 120 repeats the gh0067 calibration.
+# signature; 120 repeated the gh0067 calibration.
 set(MDBX_TEST_TIMEOUTS
   "absent-open-anomaly-gh0987=30"
   "absent-snapshot-table-codes-gh0630=30"
@@ -211,7 +212,16 @@ set(MDBX_TEST_TIMEOUTS
   "nested-commit-dbfull-gh0875=30"
   "nested-drop-abort=30"
   "nested-fail-cursors-gh0326=30"
-  "nested-loose-count-gh0067=120"
+  # nested-loose-count-gh0067: the 26.47s win-msvc-v143-win32-release calibration
+  # does not cover the other Windows cells - both observations there are kills
+  # at the 120s ceiling, the real duration unknown: 121.60s on
+  # win-cxx-v142-win32-release-std20
+  # (https://github.com/Mithril-mine/libmdbx-devel/pull/1093), 120.45s on
+  # win-mingw-64-release-shared-on-mscrt-on
+  # (https://github.com/Mithril-mine/libmdbx-devel/pull/1151); 180 is a temporary
+  # x1.5 margin until the runtime investigation of
+  # issue https://github.com/Mithril-mine/libmdbx-devel/issues/1036
+  "nested-loose-count-gh0067=180"
   "nested-rollback-gh0103=30"
   "nested-rollback-restart-gh0103=30"
   "nested-spill-abort-gh0010=510"
