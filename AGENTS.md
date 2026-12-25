@@ -531,6 +531,11 @@ change therefore runs one cycle, proportionately to what it touches.
 - Build with `ninja` and `ccache`; run tests in parallel (`-j 4`).
 - Do not trigger unnecessary CI iterations; do not wait for red/failing runs —
   go fix them; cancel obsolete CI runs after merges.
+- One revision answers a review round: the review fixes are batched and pushed
+  together before the gate runs — a push after the gate started is reserved for
+  gates already known to be invalidated — and the PR body is updated by the same
+  push or amend that changes the behaviour, tests or verification it describes,
+  never in a later, separate pass.
 - Promptly remove temporary directories and other debris; monitor free disk
   space before and after test runs. Tests must clean up their own database
   files — see [tests/AGENTS.md](tests/AGENTS.md),
