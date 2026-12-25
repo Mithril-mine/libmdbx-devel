@@ -23,10 +23,10 @@
 #include <cstring>
 #include <string>
 
-// The fault-injection unit of the undo paths of the meta commit without MDBX_WRITEMAP - the tail
-// target's undo and the sign-only head target's no-undo
-// (https://github.com/Mithril-mine/libmdbx-devel/issues/882, a follow-up of the fix of
-// https://github.com/Mithril-mine/libmdbx/issues/380).
+// The fault-injection unit of the no-undo failure contract of the meta commit without
+// MDBX_WRITEMAP (https://github.com/Mithril-mine/libmdbx-devel/issues/882, a follow-up of the
+// fix of https://github.com/Mithril-mine/libmdbx/issues/380; the contract itself - the owner's
+// directive, https://github.com/Mithril-mine/libmdbx-devel/issues/1146).
 //
 // Without MDBX_WRITEMAP the meta commit goes by one of the two transports, chosen by the
 // presence of the read-write alias of the meta pages, i.e. by the MDBX_META_RW_ALIAS build
@@ -35,23 +35,25 @@
 // and one idempotent pwrite of the same image through fd4meta carries the durability; without it
 // (the option off, the non-default builds) the master's two-write pwrite protocol (the commit's
 // pwrite arm) writes the same shape by two ordered copies (the draft with
-// the identity erased, the identity). On a failure of
-// the write itself or of the dxb_fsync() at the meta-sync tail the code restores the previous
-// meta at the tail target - the undo paths of dxb_sync_locked() (the dxb_alias_undo_tail() shape
-// through the alias, the dxb_pwrite_meta_undo_tail() one otherwise); the sign-only head target
-// needs no undo:
-//  - the tail target (a regular commit, the troika's oldest meta): the pending identity may have
-//    already landed when the failure is detected, so the undo restores the saved old image - one
-//    write of the whole saved meta in the pwrite transport (either the failure left the draft
-//    alone, or the pending identity was already visible and the write exposes nothing worse), the
-//    release-store zeroing plus the stores through the alias in the alias transport (the old
-//    bootid restored from the saved image, not stamped anew);
+// the identity erased, the identity). On a failure of the write itself or of the dxb_fsync() at
+// the meta-sync tail NO undo runs (the no-undo contract, the lemma `meta-two-pwrite-update` of
+// docs/engineering/libmdbx-invariants.md): the page rests in whatever state the writes left -
+// the new meta (the identity landed), the old one (nothing landed) or the unselectable draft
+// (the pair zeroed) - the environment goes ENV_FATAL_ERROR either way, and per the accepted
+// practice a meta page is either written or stays old, so rolling back would only open an
+// invalidation window on a selectable meta:
+//  - the tail target (a regular commit, the troika's oldest meta): the pending identity may
+//    have already landed when the failure is detected - the page then rests as a complete new
+//    meta, and the reopen selects it (the greatest valid txnid, the faulted commit's data
+//    visible as written); or the failure left the draft alone - the page rests unselectable,
+//    and the reopen selects the previous head (the faulted commit lost);
 //  - the head target (the weak-to-steady re-commit of the same txnid, `legal4overwrite`): the image
 //    differs by the 8-byte sign alone and a single sign write suffices, and the page stays a
 //    complete meta with either sign, both legitimate for the readers (the data was fsynced before
-//    the meta write by the protocol) - there is nothing to undo; erasing the head's identity, as
-//    the tail's undo does, would transiently invalidate the newest, selectable meta and make a
-//    reader miss the data its own thread has just committed (the read-own-commit hazard).
+//    the meta write by the protocol) - there is nothing to roll back; erasing the head's identity
+//    would transiently invalidate the newest, selectable meta and make a
+//    reader miss the data its own thread has just committed (the read-own-commit hazard, the
+//    historical head-undo's measured regression, see below).
 //
 // The failures are injected at the MPROBE_FAULT sites: the three sites of dxb_sync_locked()'s
 // non-WRITEMAP branch (meta_commit_write_fault, meta_commit_sign_fault, meta_sync_fsync_fault -
@@ -59,11 +61,11 @@
 // (meta_commit_draft_fault, the pwrite arm of dxb_sync_locked()'s tail commit, the gh1086 leg
 // below). A
 // site mutates
-// the returned code after the real writes/flush, so every undo starts with the page the failure
-// left - the pending identity already on disk, or the draft's zeroed pair - and rewrites the saved
-// meta whole in one write; the image-phase site starts one phase earlier - the draft landed, the
-// identity write skipped, the pair already invalid (the shape the two-write protocol guarantees).
-// The unit runs on every cell:
+// the returned code after the real writes/flush, so every failure starts with the page the
+// writes left - the pending identity already on disk, or the draft's zeroed pair; the
+// image-phase site starts one phase earlier - the draft landed, the
+// identity write skipped, the pair already invalid (the shape the two-write protocol
+// guarantees). The unit runs on every cell:
 // the option-on
 // ones (the default) exercise the alias transport, the option-off ones the pwrite protocol; the
 // image-phase leg self-skips under the alias (its site is unreachable there).
@@ -71,21 +73,23 @@
 // Each scenario arms its site through mdbx_probe_ctl() and asserts the injected MDBX_EIO. The site's
 // hits are asserted as the exact delta over the count read just before the arming - the proof the
 // injection really fired, a green run without it would be lying, and the exactness pins that each
-// site fires exactly once in its scenario - the undo's single whole-meta write passes no fault
-// site. The baseline-before-arming is the only honest form here: the sites'
+// site fires exactly once in its scenario - the failure path performs no further meta writes.
+// The baseline-before-arming is the only honest form here: the sites'
 // counters persist across the scenarios of one process, so under --gtest_shuffle/--gtest_repeat the
 // later ones must not inherit the earlier hits.
 //
-// Then the scenario reopens the database and checks it: the open always selects a valid meta and
-// the last COMMITTED data is visible - the undo's restore on the write/fsync legs, the recovery
-// from the other two metas on the image-phase leg (there the failed undo leaves the target
-// zeroed-identity on the disk, a state no reader can select), a faulted commit is lost on the
-// tail target, a committed one stays visible on the head target.
+// Then the scenario reopens the database and checks it: the open always selects the greatest
+// valid meta of the troika as the writes left it - the new meta on the write/fsync legs (the
+// identity landed, the faulted commit's data visible), the previous head on the image-phase leg
+// (the target rests with the zeroed pair, a state no reader can select, the faulted commit
+// lost) - and a committed one stays visible on the head target.
 //
 // The head-target undo that erases the identity is a regression that already shipped once: the
 // intermediate head 64195796 of the fix wrote the draft for the head target as well, and the
 // read-miss was measured (861,782 and 1,229,809 missed reads of 6,000,000 per run, see
-// https://github.com/Mithril-mine/libmdbx-devel/pull/842#issuecomment-7636624302). On the current
+// https://github.com/Mithril-mine/libmdbx-devel/pull/842#issuecomment-7636624302); the
+// head-undo was removed by the #1130 line and the tail-undo by the #1146 directive. On the
+// current
 // tree the red leg is not locally reproducible - the single sign write is the fix itself - so the
 // unit pins the green behaviour.
 //
@@ -213,12 +217,16 @@ int read_key(MDBX_env *env, const char *key, const char *expect) {
   return rc;
 }
 
-/* The tail-target scenarios: a seed commit (n-1), then a faulted one (n), then the reopen must show
- * exactly the last COMMITTED state - the faulted commit is lost, the seed key reads. The undo of
- * every leg restores the target (the troika carries no invalid meta after the reopen), and the
- * armed site fires exactly once - the commit only, for the undo's single whole-meta write passes
- * no fault site. */
-void tail_target_scenario(const char *tag, bool weak) {
+/* The tail-target scenarios: a seed commit (n-1), then a faulted one (n), then the reopen must
+ * match the no-undo resting state of the injected site (the page rests as the writes left it).
+ * The armed site fires exactly once - the commit only, for the failure path performs no further
+ * meta writes. When the identity landed (the write/fsync faults fire after the complete image
+ * is on the page) the target rests as the NEW meta: the reopen selects it (the greatest valid
+ * txnid) and the faulted commit's data is visible as written. When only the draft landed (the
+ * image-phase fault of the pwrite protocol) the target rests UNSELECTABLE (the pair zeroed):
+ * the reopen selects the previous head, the faulted commit is lost, and the troika carries
+ * exactly one invalid meta - the target. */
+void tail_target_scenario(const char *tag, bool weak, const bool expect_resting_draft) {
   mdbx::env_managed env = open_env(kDbPath, weak);
   ASSERT_EQ(MDBX_SUCCESS, commit_key(env.handle(), kSeedKey, kSeedValue));
   if (weak) {
@@ -230,8 +238,8 @@ void tail_target_scenario(const char *tag, bool weak) {
      * before the seed made the seed itself the force-steady one and left the faulted commit weak -
      * so the threshold is set here, after the seed, whose tail always leaves an unsynced page
      * behind. The faulted commit then deterministically starts with an unsynced page, goes
-     * force-steady and runs the tail fsync - with the tail target, whose undo restores the old
-     * meta (the dxb_alias_undo_tail()/dxb_pwrite_meta_undo_tail() shape of the build's transport).
+     * force-steady and runs the tail fsync - with the tail target, whose page then rests as the
+     * writes left it (the no-undo contract).
      * The threshold is one page in bytes,
      * from the actual page size, since the option is stored as a page count. */
     ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env.handle(), MDBX_opt_sync_bytes, env.get_pagesize()))
@@ -246,13 +254,13 @@ void tail_target_scenario(const char *tag, bool weak) {
   ASSERT_NO_FATAL_FAILURE(arm_fault(tag));
   /* the site mutates the returned code after the real writes/flush: the write-fault site leaves
    * the pending identity already landed, the image-phase site leaves the draft with the zeroed
-   * pair - either way the single whole-struct write of the undo handles the page, its mixtures
-   * bounded by the already-visible pending state or losing the selection to the head */
+   * pair - either way the page rests in the state the writes left, and no failure-path write
+   * repairs or alters it (the no-undo contract) */
   ASSERT_EQ(MDBX_EIO, commit_key(env.handle(), kExtraKey, kExtraValue))
       << "the injected EIO must be reported by the commit";
   /* the exact armed delta over the pre-arming baseline: it pins the injection itself - and that
-   * the undo's single write carries no fault site: a second hit would mean the undo re-enters
-   * the commit protocol, which it must not */
+   * the failure path performs no further meta writes: a second hit would mean the failure
+   * handling re-enters the commit protocol, which it must not */
   ASSERT_EQ(probe_hits(tag), hits_before + 1) << "the armed site must fire exactly once in this scenario";
   disarm_fault(tag);
   /* the disarm above must happen before the reopen: an open of a weak checkpoint re-commits it
@@ -261,17 +269,26 @@ void tail_target_scenario(const char *tag, bool weak) {
   /* the failed commit leaves the environment fatal: close and reopen */
   EXPECT_NO_THROW(env.close());
   env = open_env(kDbPath, weak);
-  /* the undo restored the target, so the troika carries no invalid meta: a fresh database's metas
-   * carry MIN_TXNID + n, so a zeroed txnid here would be an unrestored failure's residue - and a
-   * fresh read transaction sees the last committed state */
+  /* the resting state as the writes left it: with the identity landed the target carries a
+   * complete new meta and the troika holds no invalid one (a fresh database's metas carry
+   * MIN_TXNID + n, so a zeroed txnid here would be a residue this contract does not produce);
+   * with the draft alone the target rests with the zeroed pair - exactly one invalid meta, the
+   * state no reader can select */
   MDBX_envinfo info;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof(info)));
   unsigned invalid_metas = 0;
   for (unsigned n = 0; n < 3; ++n)
     invalid_metas += (info.mi_meta_txnid[n] == 0);
-  ASSERT_EQ(0u, invalid_metas) << "the undo's single write must restore the target whole";
-  ASSERT_EQ(MDBX_SUCCESS, read_key(env.handle(), kSeedKey, kSeedValue)) << "the last committed (n-1) key";
-  ASSERT_EQ(MDBX_NOTFOUND, read_key(env.handle(), kExtraKey, "")) << "the faulted commit must be lost";
+  if (expect_resting_draft) {
+    ASSERT_EQ(1u, invalid_metas) << "the unselectable draft is the resting state: no undo restores the target";
+    ASSERT_EQ(MDBX_SUCCESS, read_key(env.handle(), kSeedKey, kSeedValue)) << "the previous head (n-1) is selected";
+    ASSERT_EQ(MDBX_NOTFOUND, read_key(env.handle(), kExtraKey, "")) << "the faulted commit must be lost";
+  } else {
+    ASSERT_EQ(0u, invalid_metas) << "the identity landed whole: the page rests as the complete new meta";
+    ASSERT_EQ(MDBX_SUCCESS, read_key(env.handle(), kSeedKey, kSeedValue));
+    ASSERT_EQ(MDBX_SUCCESS, read_key(env.handle(), kExtraKey, kExtraValue))
+        << "the page rests as written: the new meta is selected and its data visible";
+  }
 }
 
 /* The head-target scenarios' setup: a seed commit and commit n, both weak (MDBX_SAFE_NOSYNC), so
@@ -283,7 +300,7 @@ void head_target_setup(mdbx::env_managed &env) {
 
 } /* namespace */
 
-TEST(meta_undo_fault_injection_gh0882, tail_target_write_fault_restores_last_committed) {
+TEST(meta_undo_fault_injection_gh0882, tail_target_write_fault_keeps_page_as_written) {
   MDBX_TST_TIMEOUT_SKIP();
   if (!probe_bus_ready()) {
     GTEST_SKIP() << "the probe-bus is unavailable (not compiled in or not activated): these cases cannot work";
@@ -292,11 +309,12 @@ TEST(meta_undo_fault_injection_gh0882, tail_target_write_fault_restores_last_com
   const env_files_guard guard({kDbPath});
   /* the durable mode: fd4meta is the dsync descriptor, and the fault site sits right after the
    * commit write of either transport (the alias stores or the pwrite protocol, by the build's
-   * option) */
-  ASSERT_NO_FATAL_FAILURE(tail_target_scenario(kTagWriteFault, /* weak */ false));
+   * option) - the identity has landed, so the page rests as the new meta (the no-undo resting
+   * state) and the reopen selects it with the faulted commit's data visible */
+  ASSERT_NO_FATAL_FAILURE(tail_target_scenario(kTagWriteFault, /* weak */ false, /* expect_resting_draft */ false));
 }
 
-TEST(meta_undo_fault_injection_gh0882, tail_target_draft_fault_restores_last_committed) {
+TEST(meta_undo_fault_injection_gh0882, tail_target_draft_fault_keeps_draft_unselectable) {
   MDBX_TST_TIMEOUT_SKIP();
   if (!probe_bus_ready()) {
     GTEST_SKIP() << "the probe-bus is unavailable (not compiled in or not activated): these cases cannot work";
@@ -319,21 +337,25 @@ TEST(meta_undo_fault_injection_gh0882, tail_target_draft_fault_restores_last_com
   const env_files_guard guard({kDbPath});
   /* the image-phase fault of the gh1086 two-write protocol: the site fires on the commit's draft
    * write (the identity write skipped, the commit fails with the landed image under the zeroed
-   * pair - the shape the two-write protocol guarantees), and the undo's single whole-meta write
-   * restores the saved meta - it passes no fault site, so the armed delta is 1. The faulted
-   * commit's pair never becomes selectable: the reopen must show exactly the last committed
-   * state, the metas whole (the target restored) and the faulted key lost. */
-  ASSERT_NO_FATAL_FAILURE(tail_target_scenario(kTagDraftFault, /* weak */ false));
+   * pair - the shape the two-write protocol guarantees). No undo follows: the target rests with
+   * the zeroed pair, a state no reader can select - the armed delta is still 1, for the failure
+   * path performs no meta writes. The reopen selects the previous head: the faulted commit's
+   * pair never becomes selectable, exactly one invalid meta (the target) is in the troika and
+   * the faulted key is lost. */
+  ASSERT_NO_FATAL_FAILURE(tail_target_scenario(kTagDraftFault, /* weak */ false, /* expect_resting_draft */ true));
 }
 
-TEST(meta_undo_fault_injection_gh0882, tail_target_fsync_fault_restores_last_committed) {
+TEST(meta_undo_fault_injection_gh0882, tail_target_fsync_fault_keeps_page_as_written) {
   MDBX_TST_TIMEOUT_SKIP();
   if (!probe_bus_ready()) {
     GTEST_SKIP() << "the probe-bus is unavailable (not compiled in or not activated): these cases cannot work";
     return;
   }
   const env_files_guard guard({kDbPath});
-  ASSERT_NO_FATAL_FAILURE(tail_target_scenario(kTagFsyncFault, /* weak */ true));
+  /* the site fires after the meta-sync flush, so the identity has landed and the page rests as
+   * the new meta (the no-undo resting state): the reopen selects it, the data visible as
+   * written */
+  ASSERT_NO_FATAL_FAILURE(tail_target_scenario(kTagFsyncFault, /* weak */ true, /* expect_resting_draft */ false));
 }
 
 TEST(meta_undo_fault_injection_gh0882, head_target_sign_fault_keeps_identity) {
@@ -354,7 +376,7 @@ TEST(meta_undo_fault_injection_gh0882, head_target_sign_fault_keeps_identity) {
   ASSERT_NO_FATAL_FAILURE(arm_fault(kTagSignFault));
   /* the weak-to-steady re-commit of the head: the image differs by the sign alone, the write is a
    * single sign write, and a failed one leaves the old weak sign of the complete meta in place -
-   * there is nothing to undo */
+   * nothing to roll back */
   ASSERT_EQ(MDBX_EIO, mdbx_env_sync_ex(env.handle(), true, false)) << "the injected EIO must be reported by the sync";
   ASSERT_GE(probe_hits(kTagSignFault), hits_before + 1) << "the fault site must actually fire in this scenario";
   disarm_fault(kTagSignFault);
@@ -384,9 +406,9 @@ TEST(meta_undo_fault_injection_gh0882, head_target_fsync_fault_keeps_identity) {
    * inherit the earlier one's hits */
   const size_t hits_before = probe_hits(kTagFsyncFault);
   ASSERT_NO_FATAL_FAILURE(arm_fault(kTagFsyncFault));
-  /* the sign write succeeds, the tail fsync "fails": there is nothing to undo - the page stays the
+  /* the sign write succeeds, the tail fsync "fails": there is nothing to roll back - the page stays the
    * complete meta with either sign, both legitimate for the readers (the data was fsynced before
-   * the meta write by the protocol), so the identity is never erased and the head keeps holding
+   * the meta write by the protocol), so the head keeps holding
    * the newest, selectable meta */
   ASSERT_EQ(MDBX_EIO, mdbx_env_sync_ex(env.handle(), true, false)) << "the injected EIO must be reported by the sync";
   ASSERT_GE(probe_hits(kTagFsyncFault), hits_before + 1) << "the fault site must actually fire in this scenario";
