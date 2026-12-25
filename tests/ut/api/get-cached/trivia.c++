@@ -53,7 +53,7 @@ bool case0_trivia(mdbx::env env, get_cached_t get_cached) {
 
   // drops the table as if it were done by another process
   {
-    auto params = mdbx::env::operate_parameters(42);
+    auto params = mdbx::env::operate_parameters(42).lazy_weak_tail();
     params.options.no_sticky_threads = true;
     mdbx::env_managed env2(env.get_path(), params);
     auto txn2 = env2.start_write();

@@ -51,7 +51,7 @@ TEST(ut_fluent_params, geometry_fluent_matches_c_api) {
   {
     mdbx::create_parameters params;
     params.geometry.set_size_lower(two_mb).set_size_now(two_mb);
-    mdbx::env_managed env(path_of(kPathA), params, mdbx::operate_parameters());
+    mdbx::env_managed env(path_of(kPathA), params, mdbx::operate_parameters().lazy_weak_tail());
   }
 
   {
@@ -92,7 +92,8 @@ TEST(ut_fluent_params, runtime_options_roundtrip) {
     return;
   }
   mdbx::env::remove(path_of("test-fluent-opt"));
-  mdbx::env_managed env(path_of("test-fluent-opt"), mdbx::create_parameters(), mdbx::operate_parameters());
+  mdbx::env_managed env(path_of("test-fluent-opt"), mdbx::create_parameters(),
+                        mdbx::operate_parameters().lazy_weak_tail());
 
   env.set_sync_threshold(16 * 1024);
   EXPECT_EQ(env.sync_threshold(), 16u * 1024) << "sync threshold round-trips (in whole pages)";

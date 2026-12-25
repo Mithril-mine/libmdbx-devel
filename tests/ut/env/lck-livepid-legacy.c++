@@ -215,9 +215,9 @@ TEST(ut_lck_livepid_legacy, byte_survives_sibling_close) {
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
 
   mdbx::env_managed env_a(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().write_file_io(), false);
+                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   mdbx::env_managed env_b(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().write_file_io(), false);
+                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   /* Both are open, no read transaction anywhere: the bytes are held by the
    * opens alone, the second hold being an idempotent self-replace under the
@@ -250,9 +250,9 @@ TEST(ut_lck_livepid_legacy, byte_is_back_before_the_operational_restore_waits) {
   }
 
   mdbx::env_managed env_a(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().write_file_io(), false);
+                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   mdbx::env_managed env_b(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().write_file_io(), false);
+                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   mdbx_tst::pipes_guard<3> pipes;
   ASSERT_TRUE(pipes.make()) << "pipe() failed, errno " << errno;
@@ -373,7 +373,7 @@ TEST(ut_lck_livepid_legacy, heal_leaves_the_live_sibling_alone) {
   /* The second environment opens while the first one holds: its heal reads
    * the words, and the generation of its own process is no leftover. */
   mdbx::env_managed second(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                           mdbx::operate_parameters().write_file_io(), false);
+                           mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   uint64_t word = UINT64_C(0xDEADBEEF) /* anything but a healed zero */;
   ASSERT_EQ(mdbx_tst_lck_wrt_lock_bytes(second.handle(), &word, sizeof(word)), (ptrdiff_t)sizeof(word));
@@ -430,7 +430,7 @@ TEST(ut_lck_livepid_legacy, byte_survives_the_fileid_failure_close) {
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
 
   mdbx::env_managed env_a(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().write_file_io(), false);
+                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   mdbx_tst::arm_fault("lck_setup_fileid_err", MDBX_EIO);
   const mdbx_tst::faults_guard faults({"lck_setup_fileid_err"});
@@ -484,7 +484,7 @@ TEST(ut_lck_livepid_legacy, delete_refuses_while_the_sibling_is_open) {
   }
 
   mdbx::env_managed env_a(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().write_file_io(), false);
+                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   /* Both modes above the unconditional one answer MDBX_BUSY at once, and the
    * files stay. */
@@ -537,7 +537,7 @@ TEST(ut_lck_livepid_legacy, delete_refuses_on_the_identity_query_failure) {
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
 
   mdbx::env_managed env_a(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().write_file_io(), false);
+                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   mdbx_tst::arm_fault("lck_delete_fileid_err", MDBX_EIO);
   const mdbx_tst::faults_guard faults({"lck_delete_fileid_err"});
@@ -596,7 +596,7 @@ TEST(ut_lck_livepid_legacy, delete_refuses_after_the_absent_stat) {
   ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
 
   mdbx::env_managed env_a(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().write_file_io(), false);
+                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   mdbx_tst::arm_fault("lck_delete_fileid_err", ENOENT);
   mdbx_tst::arm_fault("lck_delete_fileid_fd_err", 0);

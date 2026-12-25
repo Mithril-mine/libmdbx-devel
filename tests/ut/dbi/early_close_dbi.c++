@@ -43,7 +43,13 @@ int doit() {
             .set_geometry(mdbx::geometry(0, 0, mdbx::env::geometry::GiB / 2, 128 * mdbx::env::geometry::MiB,
                                          256 * mdbx::env::geometry::MiB))
             .set_file_mode_bits(0644),
-        mdbx::operate_parameters().set_max_maps(/*max_dbs*/ 2).write_mapped_io().lifo().disable_readahead(), false);
+        mdbx::operate_parameters()
+            .set_max_maps(/*max_dbs*/ 2)
+            .write_mapped_io()
+            .lifo()
+            .disable_readahead()
+            .lazy_weak_tail(),
+        false);
 
     // ---
 
@@ -106,7 +112,7 @@ int doit() {
 
   // -------------------------------------------------------------------------
 
-  auto env = mdbx::env_managed(db_filename, mdbx::env_managed::operate_parameters(2));
+  auto env = mdbx::env_managed(db_filename, mdbx::env_managed::operate_parameters(2).lazy_weak_tail());
   auto txn = env.start_write();
   auto dbi = txn.create_map("keller-case");
   txn.checkpoint();

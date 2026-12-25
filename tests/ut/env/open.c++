@@ -47,7 +47,8 @@ static void logger_nofmt(MDBX_log_level_t loglevel, const char *function, int li
 
 bool case1() {
   {
-    mdbx::env::operate_parameters operateParameters2(100, 10);
+    mdbx::env::operate_parameters operateParameters2(100, 10, mdbx::env::mode::write_mapped_io,
+                                                     mdbx::env::durability::lazy_weak_tail);
     mdbx::env_managed::create_parameters createParameters2;
     createParameters2.geometry.make_fixed(42 * mdbx::env::geometry::MiB);
     mdbx::env_managed env2(db_pathname, createParameters2, operateParameters2);
@@ -57,13 +58,15 @@ bool case1() {
   }
 
   {
-    mdbx::env::operate_parameters operateParameters(100, 10);
+    mdbx::env::operate_parameters operateParameters(100, 10, mdbx::env::mode::write_mapped_io,
+                                                    mdbx::env::durability::lazy_weak_tail);
     mdbx::env_managed::create_parameters createParameters;
     createParameters.geometry.make_dynamic(21 * mdbx::env::geometry::MiB, mdbx::env::geometry::GiB / 4);
     mdbx::env_managed env(db_pathname, createParameters, operateParameters);
   }
 
-  mdbx::env::operate_parameters operateParameters(100, 10);
+  mdbx::env::operate_parameters operateParameters(100, 10, mdbx::env::mode::write_mapped_io,
+                                                  mdbx::env::durability::lazy_weak_tail);
   mdbx::env_managed::create_parameters createParameters;
   createParameters.geometry.make_dynamic(21 * mdbx::env::geometry::MiB, 84 * mdbx::env::geometry::MiB);
   mdbx::env_managed env(db_pathname, createParameters, operateParameters);
@@ -112,7 +115,7 @@ bool case2() {
   txn.create_map("case2", mdbx::key_mode::usual, mdbx::value_mode::single);
   txn.commit();
   {
-    auto params = mdbx::env::operate_parameters(4);
+    auto params = mdbx::env::operate_parameters(4).lazy_weak_tail();
     params.options.no_sticky_threads = true;
     mdbx::env_managed env2(env.get_path(), params);
     auto txn2 = env2.start_write();
@@ -124,7 +127,7 @@ bool case2() {
   txn.create_map("case2", mdbx::key_mode::usual, mdbx::value_mode::single);
   txn.commit_embark_read();
   {
-    auto params = mdbx::env::operate_parameters(1);
+    auto params = mdbx::env::operate_parameters(1).lazy_weak_tail();
     params.options.no_sticky_threads = true;
     mdbx::env_managed env2(env.get_path(), params);
     auto txn2 = env2.start_write();
@@ -135,7 +138,7 @@ bool case2() {
   std::latch starter_1(1);
   std::thread t1([&]() {
     starter_1.wait();
-    auto params = mdbx::env::operate_parameters(1);
+    auto params = mdbx::env::operate_parameters(1).lazy_weak_tail();
     params.options.no_sticky_threads = true;
     mdbx::env_managed env2(env.get_path(), params);
     auto txn2 = env2.start_write();

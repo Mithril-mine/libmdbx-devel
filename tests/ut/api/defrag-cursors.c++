@@ -35,7 +35,7 @@ TEST(ut_defrag_cursors, txn_lock_unlock) {
   }
   const mdbx::path testdb = "test-defrag-cursors";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
 
   EXPECT_TRUE(env.txn_lock(false));
   env.txn_unlock();
@@ -62,7 +62,7 @@ TEST(ut_defrag_cursors, txn_refresh) {
   }
   const mdbx::path testdb = "test-defrag-cursors";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
 
   auto map = [&] {
     auto writer = env.start_write();
@@ -100,7 +100,7 @@ TEST(ut_defrag_cursors, cursor_reset) {
   }
   const mdbx::path testdb = "test-defrag-cursors";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto writer = env.start_write();
     auto map = writer.create_map("table");
@@ -130,7 +130,7 @@ TEST(ut_defrag_cursors, cursor_bunch_delete) {
   }
   const mdbx::path testdb = "test-defrag-cursors";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto writer = env.start_write();
     auto map = writer.create_map("table", mdbx::key_mode::usual, mdbx::value_mode::multi);
@@ -174,7 +174,7 @@ TEST(ut_defrag_cursors, cursor_delete_range) {
   }
   const mdbx::path testdb = "test-defrag-cursors";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto writer = env.start_write();
     auto map = writer.create_map("table");
@@ -218,7 +218,7 @@ TEST(ut_defrag_cursors, defrag) {
   }
   const mdbx::path testdb = "test-defrag-cursors";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto writer = env.start_write();
     auto map = writer.create_map("table");

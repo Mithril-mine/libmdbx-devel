@@ -226,7 +226,8 @@ TEST(log_file_selftest, engine_logger_routing) {
   {
     unit_engine_logger engine_record("log-file-selftest-engine.log", {});
     ASSERT_TRUE(static_cast<bool>(engine_record));
-    mdbx::env_managed env(path, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters());
+    mdbx::env_managed env(path, mdbx::env_managed::create_parameters(),
+                          mdbx::env::operate_parameters().lazy_weak_tail());
     engine_record.flush();
   }
   const std::string text = read_all("log-file-selftest-engine.log");

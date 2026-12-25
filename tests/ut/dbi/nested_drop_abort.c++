@@ -37,7 +37,7 @@ TEST(nested_drop_abort, all) {
   const char *dbfile = "nested_drop_abort";
   mdbx_env_delete(dbfile, MDBX_ENV_JUST_DELETE);
   mdbx::env_managed env(dbfile, mdbx::env_managed::create_parameters().set_file_mode_bits(0660),
-                        mdbx::operate_parameters().set_max_maps(16).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(16).write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed parent;
   ASSERT_NO_THROW(parent = env.start_write()) << "begin parent";

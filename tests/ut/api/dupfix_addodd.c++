@@ -48,7 +48,8 @@ TEST(dupfix_addodd, all) {
   mdbx_env_delete(db_filename, MDBX_ENV_JUST_DELETE);
 
   mdbx::env_managed env(db_filename, mdbx::env_managed::create_parameters().set_file_mode_bits(0664),
-                        mdbx::operate_parameters().set_max_maps(/*max_dbs*/ 1).write_file_io().lifo(), false);
+                        mdbx::operate_parameters().set_max_maps(/*max_dbs*/ 1).write_file_io().lifo().lazy_weak_tail(),
+                        false);
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "test", MDBX_DUPSORT | MDBX_DUPFIXED | MDBX_CREATE, &dbi));

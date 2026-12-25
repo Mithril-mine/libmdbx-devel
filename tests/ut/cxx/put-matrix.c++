@@ -24,7 +24,8 @@ namespace {
 mdbx::env_managed make_env(const char *name) {
   const mdbx::path testdb = name;
   mdbx::env::remove(testdb);
-  return mdbx::env_managed(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  return mdbx::env_managed(testdb, mdbx::create_parameters(),
+                           mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
 }
 
 size_t multivalue_count(mdbx::txn &txn, mdbx::map_handle map) {

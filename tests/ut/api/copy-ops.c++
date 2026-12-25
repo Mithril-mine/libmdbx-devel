@@ -47,7 +47,8 @@ TEST(ut_copy_ops, env_copy_plain_and_compact) {
   mdbx::env::remove(mdbx::path(kCompactCopy));
 
   {
-    mdbx::env_managed env(kSource, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+    mdbx::env_managed env(kSource, mdbx::create_parameters(),
+                          mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
     {
       auto txn = env.start_write();
       auto table = txn.create_map("table");
@@ -65,7 +66,7 @@ TEST(ut_copy_ops, env_copy_plain_and_compact) {
   EXPECT_GE(file_size_of(kCompactCopy), 65536u);
 
   const auto verify = [](const char *path, const char *expect_big) {
-    mdbx::env_managed env(path, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+    mdbx::env_managed env(path, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
     auto txn = env.start_read();
     auto table = txn.open_map("table");
     EXPECT_EQ(txn.get(table, "big"), mdbx::slice(expect_big));
@@ -291,7 +292,8 @@ TEST(ut_copy_ops, txn_copy_snapshot) {
   mdbx::env::remove(mdbx::path(kSource));
   mdbx::env::remove(mdbx::path(kPlainCopy));
 
-  mdbx::env_managed env(kSource, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(kSource, mdbx::create_parameters(),
+                        mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto table = txn.create_map("table");
@@ -318,7 +320,8 @@ TEST(ut_copy_ops, txn_copy_snapshot) {
 
   /* the copy contains the snapshot state, but not the later table */
   {
-    mdbx::env_managed copy(kPlainCopy, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+    mdbx::env_managed copy(kPlainCopy, mdbx::create_parameters(),
+                           mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
     auto txn = copy.start_read();
     EXPECT_EQ(txn.get(txn.open_map("table"), "key0"), mdbx::slice("v"));
     EXPECT_THROW((void)txn.open_map("later"), mdbx::not_found) << "later table must not leak into the snapshot";

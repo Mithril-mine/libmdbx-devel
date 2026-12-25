@@ -31,7 +31,8 @@ TEST(ut_managed_lifecycle, txn_move_transfers_ownership) {
     return;
   }
   mdbx::env::remove(mdbx::path(kTestPath));
-  mdbx::env_managed env(kTestPath, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(kTestPath, mdbx::create_parameters(),
+                        mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
 
   auto txn = env.start_write();
   auto table = txn.create_map("table");
@@ -52,7 +53,8 @@ TEST(ut_managed_lifecycle, cursor_withdraw_handle) {
     return;
   }
   mdbx::env::remove(mdbx::path(kTestPath));
-  mdbx::env_managed env(kTestPath, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(kTestPath, mdbx::create_parameters(),
+                        mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   auto txn = env.start_write();
   auto table = txn.create_map("table");
   txn.upsert(table, "k", "v");
@@ -77,7 +79,8 @@ TEST(ut_managed_lifecycle, context_roundtrip) {
     return;
   }
   mdbx::env::remove(mdbx::path(kTestPath));
-  mdbx::env_managed env(kTestPath, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(kTestPath, mdbx::create_parameters(),
+                        mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
 
   int marker = 42;
   env.set_context(&marker);
@@ -106,7 +109,8 @@ TEST(ut_managed_lifecycle, destructor_order) {
   }
   mdbx::env::remove(mdbx::path(kTestPath));
   {
-    mdbx::env_managed env(kTestPath, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+    mdbx::env_managed env(kTestPath, mdbx::create_parameters(),
+                          mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
     {
       auto txn = env.start_write();
       auto table = txn.create_map("table");
@@ -131,7 +135,8 @@ TEST(ut_managed_lifecycle, config_setters_throw_on_error) {
     return;
   }
   mdbx::env::remove(mdbx::path(kTestPath));
-  mdbx::env_managed env(kTestPath, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(kTestPath, mdbx::create_parameters(),
+                        mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
 
   /* A plain value-building set_*() is noexcept and cannot fail, but the
    * applying env::set_*() methods must report errors instead of silently
@@ -162,7 +167,8 @@ TEST(ut_managed_lifecycle, close_from_foreign_thread_best_effort) {
    * ownership is moved into a foreign thread where it is closed and destroyed:
    * the documented contract is a best-effort release, so this
    * must neither crash nor double-close. */
-  auto *env = new mdbx::env_managed(kTestPath, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  auto *env = new mdbx::env_managed(kTestPath, mdbx::create_parameters(),
+                                    mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   std::thread([&env]() {
     env->close(); /* explicit close on the foreign thread must work */
     delete env;   /* destructor with handle_ == nullptr is a no-op */

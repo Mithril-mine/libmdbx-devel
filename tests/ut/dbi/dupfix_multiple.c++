@@ -109,7 +109,7 @@ protected:
     createParameters.geometry.make_dynamic(16 * mdbx::env::geometry::MiB, stress_upper_size());
     if (GetParam())
       createParameters.geometry.set_pagesize(GetParam());
-    env = mdbx::env_managed(dbname, createParameters, mdbx::env::operate_parameters(4));
+    env = mdbx::env_managed(dbname, createParameters, mdbx::env::operate_parameters(4).lazy_weak_tail());
   }
 
   /// Conservative estimate of dupfix items per sub-page, used to size datasets

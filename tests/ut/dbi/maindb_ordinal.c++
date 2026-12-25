@@ -23,7 +23,8 @@
 static int doit() {
   mdbx::path db_filename = "test-maindb-ordinal";
   mdbx::env_managed::remove(db_filename);
-  mdbx::env_managed env(db_filename, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters());
+  mdbx::env_managed env(db_filename, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters().lazy_weak_tail());
 
   using buffer = mdbx::buffer<mdbx::default_allocator, mdbx::default_capacity_policy>;
   auto txn = env.start_write();

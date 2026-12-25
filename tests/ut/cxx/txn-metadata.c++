@@ -27,7 +27,7 @@ TEST(ut_txn_metadata, canary) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-txn-metadata";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     mdbx::txn::canary canary{0, 0, 0, 0};
@@ -55,7 +55,7 @@ TEST(ut_txn_metadata, sequence) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-txn-metadata";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto map = txn.create_map("table");
@@ -81,7 +81,7 @@ TEST(ut_txn_metadata, compare_keys_and_values) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-txn-metadata";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto usual = txn.create_map("usual");
@@ -145,7 +145,7 @@ TEST(ut_txn_metadata, map_info_modes_of_created_tables) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-txn-metadata";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto usual = txn.create_map("usual");

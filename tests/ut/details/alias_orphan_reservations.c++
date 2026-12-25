@@ -91,7 +91,7 @@ void run_cycle(const char *path, bool zero_geometry) {
       mdbx::env_managed::create_parameters()
           .set_geometry(zero_geometry ? mdbx::geometry(0, 0, 0, 0, 0, 0) : mdbx::geometry(-1, -1, -1, -1, -1, -1))
           .set_file_mode_bits(0644),
-      mdbx::operate_parameters().write_file_io(), false);
+      mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   MDBX_txn *txn = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &txn));
   MDBX_dbi dbi = 0;

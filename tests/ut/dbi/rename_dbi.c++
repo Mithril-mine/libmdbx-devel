@@ -104,14 +104,14 @@ TEST(rename_dbi, all) {
 
   {
     mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0660),
-                          mdbx::operate_parameters().set_max_maps(16).write_file_io(), false);
+                          mdbx::operate_parameters().set_max_maps(16).write_file_io().lazy_weak_tail(), false);
     run_top(env);
   }
   MDBX_TST_CHECK(mdbx_env_delete(path, MDBX_ENV_JUST_DELETE), "mdbx_env_delete");
 
   {
     mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0660),
-                          mdbx::operate_parameters().set_max_maps(16).write_file_io(), false);
+                          mdbx::operate_parameters().set_max_maps(16).write_file_io().lazy_weak_tail(), false);
     run_nested(env);
   }
   MDBX_TST_CHECK(mdbx_env_delete(path, MDBX_ENV_JUST_DELETE), "mdbx_env_delete");

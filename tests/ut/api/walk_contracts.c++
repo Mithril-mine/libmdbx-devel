@@ -97,7 +97,7 @@ const table_snapshot *find(const std::vector<table_snapshot> &tables, const std:
  * reports the actual page size via the out parameter. */
 static void build_shape_db(const char *path, mdbx::env_managed &env, uint32_t &ps) {
   env = mdbx::env_managed(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                          mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   MDBX_envinfo info;
   std::memset(&info, 0, sizeof info);

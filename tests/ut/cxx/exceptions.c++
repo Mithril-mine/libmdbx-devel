@@ -138,7 +138,7 @@ TEST(ut_exceptions, env_defrag_cxx_and_flags) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-gap-cxx-defrag";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto map = txn.create_map("main");
@@ -169,7 +169,7 @@ TEST(ut_exceptions, txn_clear_map_copy_and_structs) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-gap-cxx-structs";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto map = txn.create_map("main");
@@ -200,7 +200,8 @@ TEST(ut_exceptions, txn_clear_map_copy_and_structs) {
   env.copy(copy_path, false);
   // копия открывается и пуста (после clear_map)
   {
-    mdbx::env_managed env2(copy_path, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+    mdbx::env_managed env2(copy_path, mdbx::create_parameters(),
+                           mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
     auto txn = env2.start_read();
     auto map = txn.open_map("main", mdbx::key_mode::usual);
     MDBX_stat st;

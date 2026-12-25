@@ -35,7 +35,7 @@ TEST(ut_gc_retire, retire_reclaim_cycles) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-gap-gc-retire";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
 
   std::mt19937 rng(42);
   const size_t records = 8000;
