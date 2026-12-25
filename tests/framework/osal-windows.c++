@@ -12,6 +12,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2015-2026
 
+#include "handshake-journal.h++"
 #include "test.h++"
 
 #if IS_WINDOWS
@@ -54,19 +55,32 @@ void osal_wait4barrier(void) {
   /* Real counting barrier in shared memory (mirrors the POSIX1988 flavor):
    * each actor InterlockedDecrement()s the countdown; the LAST one to reach 0
    * sets hBarrierEvent, everyone else waits on it (manual-reset event stays
-   * signaled, so all proceed together). */
-  if (InterlockedDecrement(barrier_countdown) > 0) {
-    if (WaitForSingleObject(hBarrierEvent, INFINITE) != WAIT_OBJECT_0)
-      failure_perror("WaitForSingleObject(BarrierEvent)", osal_waitstatus2errcode(GetLastError()));
+   * signaled, so all proceed together). The error codes are captured before
+   * the journal's emit, whose CRT calls may clobber the LastError. */
+  handshake_journal::emitf("barrier:enter", "countdown=%ld", (long)*barrier_countdown);
+  const LONG left = InterlockedDecrement(barrier_countdown);
+  handshake_journal::emitf("barrier:decrement", "left=%ld", (long)left);
+  if (left > 0) {
+    const DWORD rc = WaitForSingleObject(hBarrierEvent, INFINITE);
+    const int err = (rc != WAIT_OBJECT_0) ? osal_waitstatus2errcode(GetLastError()) : 0;
+    handshake_journal::emitf("barrier:wait-event", "rc=%lu", (unsigned long)rc);
+    if (rc != WAIT_OBJECT_0)
+      failure_perror("WaitForSingleObject(BarrierEvent)", err);
   } else {
-    if (!SetEvent(hBarrierEvent))
-      failure_perror("SetEvent(BarrierEvent)", GetLastError());
+    const BOOL opened = SetEvent(hBarrierEvent);
+    const int err = opened ? 0 : (int)GetLastError();
+    handshake_journal::emit("barrier:set-event", opened ? "rc=ok" : "rc=error");
+    if (!opened)
+      failure_perror("SetEvent(BarrierEvent)", err);
   }
   /* Report readiness to the overlord (which does NOT participate in the
    * barrier anymore): every actor posts exactly once, so acquiring `need`
    * times means "everyone is at the start line". */
-  if (!ReleaseSemaphore(hReadySemaphore, 1, nullptr))
-    failure_perror("ReleaseSemaphore(ReadySemaphore)", GetLastError());
+  const BOOL posted = ReleaseSemaphore(hReadySemaphore, 1, nullptr);
+  const int err = posted ? 0 : (int)GetLastError();
+  handshake_journal::emit("ready:post", posted ? "rc=ok" : "rc=error");
+  if (!posted)
+    failure_perror("ReleaseSemaphore(ReadySemaphore)", err);
 }
 
 static HANDLE make_inheritable(HANDLE hHandle) {
@@ -81,18 +95,26 @@ static HANDLE make_inheritable(HANDLE hHandle) {
  * --timeout deadline (chrono::infinite() = wait forever). Returns false if the
  * deadline passed first, true when everyone is ready. */
 bool osal_wait4ready(size_t need, uint64_t deadline_fixedpoint) {
+  handshake_journal::emitf("ready:enter", "need=%zu deadline=%s", need,
+                           (deadline_fixedpoint != chrono::infinite().fixedpoint) ? "bounded" : "infinite");
   for (size_t i = 0; i < need; ++i) {
     DWORD timeout_ms = INFINITE;
     if (deadline_fixedpoint != chrono::infinite().fixedpoint) {
       const uint64_t now = chrono::now_monotonic().fixedpoint;
-      if (now >= deadline_fixedpoint)
+      if (now >= deadline_fixedpoint) {
+        handshake_journal::emitf("ready:deadline-out", "accepted=%zu need=%zu", i, need);
         return false;
+      }
       const uint64_t left = deadline_fixedpoint - now;
       const uint64_t left_ms = ((left >> 32) * 1000) + (((left & 0xffffffffu) * 1000u) >> 32);
       timeout_ms = (left_ms >= INFINITE) ? INFINITE : (DWORD)left_ms;
     }
-    if (WaitForSingleObject(hReadySemaphore, timeout_ms) != WAIT_OBJECT_0)
+    const DWORD rc = WaitForSingleObject(hReadySemaphore, timeout_ms);
+    if (rc != WAIT_OBJECT_0) {
+      handshake_journal::emitf("ready:wait-fail", "accepted=%zu need=%zu rc=%lu", i, need, (unsigned long)rc);
       return false;
+    }
+    handshake_journal::emitf("ready:accept", "accepted=%zu of=%zu", i + 1, need);
   }
   return true;
 }
@@ -139,6 +161,8 @@ void osal_setup(const std::vector<actor_config> &actors) {
   if (!hProgressPassiveEvent)
     failure_perror("CreateEvent(ProgressPassiveEvent)", GetLastError());
   hProgressPassiveEvent = make_inheritable(hProgressPassiveEvent);
+
+  handshake_journal::emitf("setup:actors", "%zu", actors.size());
 }
 
 void osal_broadcast(unsigned id) {
@@ -397,6 +421,7 @@ int osal_actor_start(const actor_config &config, mdbx_pid_t &pid) {
   CloseHandle(ProcessInformation.hThread);
   pid = ProcessInformation.dwProcessId;
   children_store(pid, std::make_pair(ProcessInformation.hProcess, as_running));
+  handshake_journal::emitf("spawn:actor", "#%u.%u pid=%lu", config.actor_id, config.space_id, (unsigned long)pid);
   return 0;
 }
 
@@ -497,15 +522,19 @@ int osal_actor_poll(mdbx_pid_t &pid, unsigned timeout) {
           pid = pair.first;
           break;
         }
+      handshake_journal::emitf("poll:child", "pid=%lu", (unsigned long)pid);
       return 0;
     }
 
     if (rc == WAIT_TIMEOUT) {
       pid = 0;
+      handshake_journal::emitf("poll:timeout", "alive=%zu", children_size());
       return 0;
     }
 
-    return osal_waitstatus2errcode(rc);
+    const int err = osal_waitstatus2errcode(rc);
+    handshake_journal::emitf("poll:error", "rc=%lu err=%d", (unsigned long)rc, err);
+    return err;
   }
 }
 

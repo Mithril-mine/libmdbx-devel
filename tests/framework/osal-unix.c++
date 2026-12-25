@@ -12,6 +12,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2015-2026
 
+#include "handshake-journal.h++"
 #include "test.h++"
 
 #if !IS_WINDOWS
@@ -68,18 +69,25 @@ static shared_t *shared;
 
 void osal_wait4barrier(void) {
   const int flavor = mdbx_tst_config_locking_scheme();
+  handshake_journal::emitf("barrier:enter", "flavor=%d", flavor);
   if (flavor == MDBX_TST_LOCKING_SYSV) {
 #ifndef __ANDROID_API__
     struct sembuf op;
     op.sem_num = 0;
     op.sem_op = -1;
     op.sem_flg = IPC_NOWAIT;
-    if (semop(ipc, &op, 1))
-      failure_perror("semop(dec)", errno);
+    const int rc_dec = semop(ipc, &op, 1);
+    const int err_dec = rc_dec ? errno : 0;
+    handshake_journal::emit("barrier:semop-dec", rc_dec ? "rc=error" : "rc=ok");
+    if (rc_dec)
+      failure_perror("semop(dec)", err_dec);
     op.sem_op = 0;
     op.sem_flg = 0;
-    if (semop(ipc, &op, 1))
-      failure_perror("semop(wait)", errno);
+    const int rc_wait = semop(ipc, &op, 1);
+    const int err_wait = rc_wait ? errno : 0;
+    handshake_journal::emit("barrier:semop-wait", rc_wait ? "rc=error" : "rc=ok");
+    if (rc_wait)
+      failure_perror("semop(wait)", err_wait);
 #else
     failure("osal_wait4barrier: the SysV flavor is unavailable on Android");
 #endif /* !__ANDROID_API__ */
@@ -87,15 +95,25 @@ void osal_wait4barrier(void) {
              flavor == MDBX_TST_LOCKING_FUTEX) {
     assert(shared != nullptr && shared != MAP_FAILED);
     int err = pthread_barrier_wait(&shared->barrier);
+    handshake_journal::emitf("barrier:pthread-wait", "rc=%s",
+                             err == PTHREAD_BARRIER_SERIAL_THREAD ? "serial"
+                             : (err == 0)                         ? "ok"
+                                                                  : "error");
     if (err != 0 && err != PTHREAD_BARRIER_SERIAL_THREAD)
       failure_perror("pthread_barrier_wait(shared)", err);
   } else if (flavor == MDBX_TST_LOCKING_POSIX1988) {
     assert(shared != nullptr && shared != MAP_FAILED);
-    int err = (atomic_decrement(&shared->countdown) > 0 && sem_wait(&shared->sema)) ? errno : 0;
+    const int left = atomic_decrement(&shared->countdown);
+    int err = (left > 0 && sem_wait(&shared->sema)) ? errno : 0;
+    handshake_journal::emitf("barrier:decrement", "left=%d wait=%s", left,
+                             (left > 0) ? (err ? "error" : "ok") : "skip");
     if (err != 0)
       failure_perror("sem_wait(shared)", err);
-    if (sem_post(&shared->sema))
-      failure_perror("sem_post(shared)", errno);
+    const int posted = sem_post(&shared->sema);
+    const int err_post = posted ? errno : 0;
+    handshake_journal::emit("barrier:sem-post", posted ? "rc=error" : "rc=ok");
+    if (posted)
+      failure_perror("sem_post(shared)", err_post);
   } else {
     failure("osal_wait4barrier: unsupported locking flavor %d", flavor);
   }
@@ -105,7 +123,8 @@ void osal_wait4barrier(void) {
      * barrier anymore): exactly `need` actors bump this counter, one per actor,
      * so `shared->ready == need` is the "everyone is at the start line" point. */
     assert(shared != nullptr && shared != MAP_FAILED);
-    shared->ready.fetch_add(1, std::memory_order_release);
+    const size_t arrived = shared->ready.fetch_add(1, std::memory_order_release) + 1;
+    handshake_journal::emitf("ready:post", "arrived=%zu", arrived);
   }
 }
 
@@ -113,7 +132,10 @@ void osal_wait4barrier(void) {
  * --timeout deadline (chrono::infinite() = wait forever). Returns false if the
  * deadline passed first, true when everyone is ready. */
 bool osal_wait4ready(size_t need, uint64_t deadline_fixedpoint) {
-  if (mdbx_tst_config_locking_scheme() == MDBX_TST_LOCKING_SYSV) {
+  const int flavor = mdbx_tst_config_locking_scheme();
+  handshake_journal::emitf("ready:enter", "need=%zu flavor=%d deadline=%s", need, flavor,
+                           (deadline_fixedpoint != chrono::infinite().fixedpoint) ? "bounded" : "infinite");
+  if (flavor == MDBX_TST_LOCKING_SYSV) {
 #ifndef __ANDROID_API__
     /* SysV IPC has no shared struct: the barrier semaphore (#0) is initialized
      * to `need` and every actor decrements it (with IPC_NOWAIT) before waiting,
@@ -121,12 +143,19 @@ bool osal_wait4ready(size_t need, uint64_t deadline_fixedpoint) {
     (void)need;
     while (true) {
       int value = semctl(ipc, 0, GETVAL);
-      if (value < 0)
-        failure_perror("semctl(GETVAL)", errno);
-      if (value == 0)
+      const int err = value < 0 ? errno : 0;
+      if (value < 0) {
+        handshake_journal::emitf("ready:semctl-fail", "err=%d", err);
+        failure_perror("semctl(GETVAL)", err);
+      }
+      if (value == 0) {
+        handshake_journal::emit("ready:done", "value=0");
         return true;
-      if (chrono::now_monotonic().fixedpoint >= deadline_fixedpoint)
+      }
+      if (chrono::now_monotonic().fixedpoint >= deadline_fixedpoint) {
+        handshake_journal::emitf("ready:deadline-out", "value=%d", value);
         return false;
+      }
       osal_udelay(10000);
     }
 #else
@@ -135,10 +164,14 @@ bool osal_wait4ready(size_t need, uint64_t deadline_fixedpoint) {
   }
   assert(shared != nullptr && shared != MAP_FAILED);
   while (shared->ready.load(std::memory_order_acquire) < need) {
-    if (chrono::now_monotonic().fixedpoint >= deadline_fixedpoint)
+    if (chrono::now_monotonic().fixedpoint >= deadline_fixedpoint) {
+      handshake_journal::emitf("ready:deadline-out", "ready=%zu need=%zu",
+                               shared->ready.load(std::memory_order_acquire), need);
       return false;
+    }
     osal_udelay(10000);
   }
+  handshake_journal::emitf("ready:done", "ready=%zu need=%zu", shared->ready.load(std::memory_order_acquire), need);
   return true;
 }
 
@@ -461,6 +494,9 @@ int osal_actor_start(const actor_config &config, mdbx_pid_t &pid) {
   pid = fork();
 
   if (pid == 0) {
+    /* The forked child inherits the overlord's open journal file: forget it,
+     * so the child's own rows land in its own journal named by its own pid. */
+    handshake_journal::reset_for_child();
     sigprocmask(SIG_BLOCK, &mask, nullptr);
     /* Put the actor into its OWN process group so that killing -pid also
      * SIGKILLs every descendant it forks (deep fork.read/fork.write children),
@@ -469,6 +505,7 @@ int osal_actor_start(const actor_config &config, mdbx_pid_t &pid) {
      * waitpid(-1), which is independent of process groups, so this is safe. */
     setpgid(0, 0);
     overlord_pid = getppid();
+    handshake_journal::emitf("thunk:fork-child", "#%u.%u", config.actor_id, config.space_id);
     const bool result = test_execute(config);
     exit(result ? EXIT_SUCCESS : EXIT_FAILURE);
   }
@@ -478,6 +515,7 @@ int osal_actor_start(const actor_config &config, mdbx_pid_t &pid) {
 
   log_trace("osal_actor_start: fork pid %ld for %u", (long)pid, config.actor_id);
   children_store(pid, as_running);
+  handshake_journal::emitf("spawn:actor", "#%u.%u pid=%ld", config.actor_id, config.space_id, (long)pid);
   return 0;
 }
 
@@ -738,6 +776,10 @@ int osal_actor_poll(mdbx_pid_t &pid, unsigned timeout) {
       else {
         assert(false);
       }
+      handshake_journal::emitf("poll:child", "pid=%ld exited=%d signaled=%d stopped=%d continued=%d", (long)pid,
+                               WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+                               WIFSIGNALED(status) ? WTERMSIG(status) : -1, WIFSTOPPED(status) ? WSTOPSIG(status) : -1,
+                               WIFCONTINUED(status) ? 1 : 0);
       return 0;
     }
 
@@ -758,13 +800,16 @@ int osal_actor_poll(mdbx_pid_t &pid, unsigned timeout) {
     if (pid == 0 || sigbreak)
       break;
 
+    handshake_journal::emitf("poll:error", "err=%d", err);
     if (err != EINTR)
       return err;
   }
   /* waitpid() may have left a stale -1 in `pid` on EINTR when the loop exits
    * via the alarm/sigbreak condition; never report it as a child. */
   pid = 0;
-  return sigbreak ? EINTR : 0 /* timeout */;
+  const int rc = sigbreak ? EINTR : 0 /* timeout */;
+  handshake_journal::emitf("poll:timeout", "timeout=%u rc=%d", timeout, rc);
+  return rc;
 }
 
 void osal_udelay(size_t us) {
