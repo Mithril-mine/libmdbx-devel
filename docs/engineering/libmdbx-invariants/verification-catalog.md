@@ -36,7 +36,7 @@
 | fetch-head-protocol | Цикл coherency [#269](https://github.com/Mithril-mine/libmdbx/issues/269): validate-after-read корректен; bailout 100 мс (6553 × 16.16) |
 | troika-tie-rule | Полный tie тройки ⇒ старший индекс; tie-состояния = clashed (недостижимы при `meta_eq_mask == 0`) |
 | pv-pages-roundtrip | `pv2pages(pages2pv(v)) == v` (машина-проверка в `mdbx_init`, CHECKING-сборки); `E∘D` идемпотентен |
-| L3/troika-fsm-proof-unused | `troika_verify_fsm()` — исчерпывающее машинное доказательство FSM (216 состояний), но не вызывается нигде — обязательство: активировать ut-тестом |
+| L3/troika-fsm-proof-unused | `troika_verify_fsm()` — исчерпывающее машинное доказательство FSM (216 состояний); вызывается при инициализации только в сборках с проверками (`src/global.c`, `#if MDBX_CHECKING > 0`), в release-сборках активируется ut-тестом `troika-fsm` (`tests/ut/details/details_troika_fsm.c++`) через testing API `mdbx_tst_troika_verify_fsm()` — обязательство активации выполнено |
 
 ### Страничная машина / дерево
 
