@@ -48,9 +48,12 @@ on:
         required: false
         default: false
         description: >-
-          Nightly marker (schedule runs): enables GTEST_SHUFFLE=1 in run-cell.py,
-          so a different subset of the suite runs each night under the
-          GTEST_RUNTIME_LIMIT soft deadline
+          Nightly marker (schedule runs): run-cell.py enables GTEST_SHUFFLE=1
+          and stops exporting the runtime-limit budgets (GTEST_RUNTIME_LIMIT /
+          GTEST_RUNTIME_DEADLINE, the per-unit CMake exports included), so the
+          tests run to completion; MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1 is
+          exported instead, failing a residual runtime-limit skip (issue
+          https://github.com/Mithril-mine/libmdbx-devel/issues/1160)
       codecov-upload:
         type: boolean
         required: false

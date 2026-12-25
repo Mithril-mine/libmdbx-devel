@@ -15,6 +15,7 @@
 #include "../../support/env-var-guard.h++"
 #include "test-env.h++"
 
+#include <gtest/gtest-spi.h>
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -45,6 +46,10 @@ TEST(test_env_selftest, limiter_disabled_never_times_out) {
 }
 
 TEST(test_env_selftest, limiter_past_edge_times_out) {
+  /* The marker must be absent here: a nightly cell exports it to this whole
+   * binary, and this TEST pins the graceful (skip-only) semantics. */
+  const env_var_guard guard("MDBX_TEST_EXPECT_NO_RUNTIME_SKIP");
+  mdbx_tst_unsetenv("MDBX_TEST_EXPECT_NO_RUNTIME_SKIP");
   runtime_limiter expired(runtime_limiter::for_testing(), std::chrono::seconds(-1));
   EXPECT_TRUE(expired.is_timeout()) << "a deadline in the past must be reported";
 }
@@ -52,6 +57,43 @@ TEST(test_env_selftest, limiter_past_edge_times_out) {
 TEST(test_env_selftest, limiter_future_edge_does_not_time_out) {
   runtime_limiter fresh(runtime_limiter::for_testing(), std::chrono::seconds(3600));
   EXPECT_FALSE(fresh.is_timeout()) << "a deadline an hour ahead must not fire";
+}
+
+TEST(test_env_selftest, no_skip_marker_fails_a_firing_limiter) {
+  /* The nightly enforcement (issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1160, the
+   * `@anchor:runtime-limiter-no-skip-enforcement` branch of is_timeout()):
+   * with the marker exported (tests/ci/run-cell.py does it instead of the
+   * budgets) a firing limiter records a failure - a leaked budget must redden
+   * the cell, not pass it with silent skips. The timeout is still reported,
+   * so the guard's skip branch ends the TEST either way. */
+  const env_var_guard guard("MDBX_TEST_EXPECT_NO_RUNTIME_SKIP");
+  mdbx_tst_setenv("MDBX_TEST_EXPECT_NO_RUNTIME_SKIP", "1");
+  runtime_limiter expired(runtime_limiter::for_testing(), std::chrono::seconds(-1));
+  bool fired = false;
+  EXPECT_NONFATAL_FAILURE(fired = expired.is_timeout(), "RUNTIME_LIMIT");
+  EXPECT_TRUE(fired) << "the guard's skip branch must still be taken";
+}
+
+TEST(test_env_selftest, no_skip_marker_leaves_a_disabled_limiter_alone) {
+  /* The correct nightly state: the marker is set, but no budget reached the
+   * process - the limiter is disabled and the enforcement must not fire. */
+  const env_var_guard guard("MDBX_TEST_EXPECT_NO_RUNTIME_SKIP");
+  mdbx_tst_setenv("MDBX_TEST_EXPECT_NO_RUNTIME_SKIP", "1");
+  runtime_limiter disabled(runtime_limiter::for_testing(), std::chrono::seconds(0));
+  EXPECT_FALSE(disabled.is_timeout()) << "no budget means no timeout, marker or not";
+}
+
+TEST(test_env_selftest, no_skip_marker_absent_keeps_the_graceful_skip) {
+  /* Hermetic absence (a nightly cell exports the marker to this binary too):
+   * without the marker a firing limiter keeps the historical semantics -
+   * is_timeout() true with no failure recorded, the guard skips gracefully. */
+  const env_var_guard guard("MDBX_TEST_EXPECT_NO_RUNTIME_SKIP");
+  mdbx_tst_unsetenv("MDBX_TEST_EXPECT_NO_RUNTIME_SKIP");
+  runtime_limiter expired(runtime_limiter::for_testing(), std::chrono::seconds(-1));
+  bool fired = false;
+  EXPECT_NO_FATAL_FAILURE(fired = expired.is_timeout());
+  EXPECT_TRUE(fired) << "the deadline in the past must still be reported";
 }
 
 TEST(test_env_selftest, edge_unset_when_no_limit_configured) {

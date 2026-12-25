@@ -100,9 +100,15 @@ remains only as the SourceCraft cube runner.
   locally on Linux-capable cells. Exports `GTEST_RUNTIME_LIMIT` (default `CI_CTEST_TIMEOUT − 60`,
   i.e. 540s) for the in-test soft deadline and passes through `GTEST_RUNTIME_DEADLINE` (an absolute
   UTC-epoch deadline so a whole parallel run stops at one shared instant; the earliest of the two
-  wins) — see `tests/ut/test-env.h++` and testing-codex C2.1 — and
-  sets `GTEST_SHUFFLE=1` only when `CI_NIGHTLY=1` (the platform schedules pass it via the
-  ci-run.yml `nightly` input); on Windows CI the env `CI`/`MDBX_TEST_NO_CRT_POPUP` additionally silences
+  wins) — see `tests/ut/test-env.h++` and testing-codex C2.1. On a nightly run
+  (`CI_NIGHTLY=1`, the platform schedules pass it via the ci-run.yml `nightly` input;
+  `@anchor:run-cell-nightly-no-runtime-limits`) neither budget is exported — external values
+  included — and the per-unit CMake exports are pinned off via
+  `-DMDBX_TEST_GTEST_RUNTIME_LIMITS=OFF` (`@anchor:gtest-runtime-limits-cmake-gate`), so the units
+  run to completion; `MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1` is exported instead, and a residual
+  firing limiter fails the TEST (`@anchor:runtime-limiter-no-skip-enforcement`) — the SKIP-mechanics
+  policy of issue https://github.com/Mithril-mine/libmdbx-devel/issues/1160. `GTEST_SHUFFLE=1` stays
+  nightly-only; on Windows CI the env `CI`/`MDBX_TEST_NO_CRT_POPUP` additionally silences
   CRT assert popups in the test binaries.
 - **Orchestrator** — `.github/workflows/ci-dispatch.yml`: `push` (master) → the
   orchestrated change-addressed gate (diff vs the nearest successful base run anchored by

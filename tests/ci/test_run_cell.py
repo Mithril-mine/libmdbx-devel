@@ -12,7 +12,9 @@ running any tool. The cases:
 test_install_runs_before_cmake,
 test_failing_install_fails_cell_without_cmake,
 test_missing_installer_fails_closed,
-test_no_install_field_pays_nothing.
+test_no_install_field_pays_nothing,
+test_push_leg_keeps_the_runtime_limits,
+test_nightly_stops_the_runtime_limits.
 """
 
 import importlib.util
@@ -37,6 +39,7 @@ class FakeRun:
 
     def __init__(self, rc_by_program=None, exec_fail=None):
         self.programs = []
+        self.argvs = []
         self.envs = []
         self.rc_by_program = rc_by_program or {}
         self.exec_fail = exec_fail
@@ -50,6 +53,7 @@ class FakeRun:
     def __call__(self, argv, cwd=None, env=None, capture=False):
         program = str(argv[0])
         self.programs.append(program)
+        self.argvs.append([str(a) for a in argv])
         self.envs.append(dict(env) if env is not None else None)
         if self.exec_fail is not None and program == self.exec_fail:
             raise OSError(2, "No such file or directory")
@@ -131,3 +135,52 @@ def test_no_install_field_pays_nothing(runner):
     fake, code = runner(CELL_PLAIN)
     assert code == 0
     assert set(fake.programs) <= {"cmake", "ctest"}
+
+
+def _ctest_env(fake):
+    """The environment the runner handed to ctest."""
+    return fake.envs[fake.programs.index("ctest")]
+
+
+def _cmake_argv(fake):
+    """The configure argv (the first cmake invocation)."""
+    return fake.argvs[fake.programs.index("cmake")]
+
+
+def test_push_leg_keeps_the_runtime_limits(runner, monkeypatch):
+    """The PR/push behavior is today's (issue
+    https://github.com/Mithril-mine/libmdbx-devel/issues/1160): the cell-wide
+    soft limit (or the externally-set value) is exported, the externally-set
+    absolute deadline passes through, no enforcement marker is exported, and
+    the per-unit budget gate is pinned ON - the export set is the default."""
+    for name in ("CI_NIGHTLY", "CI_CTEST_TIMEOUT",
+                 "GTEST_RUNTIME_LIMIT", "GTEST_RUNTIME_DEADLINE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GTEST_RUNTIME_DEADLINE", "1234567890")
+    fake, code = runner(CELL_PLAIN)
+    assert code == 0
+    env = _ctest_env(fake)
+    assert env["GTEST_RUNTIME_LIMIT"] == "540"  # CI_CTEST_TIMEOUT(600) - 60
+    assert env["GTEST_RUNTIME_DEADLINE"] == "1234567890"
+    assert "MDBX_TEST_EXPECT_NO_RUNTIME_SKIP" not in env
+    assert "-DMDBX_TEST_GTEST_RUNTIME_LIMITS=ON" in _cmake_argv(fake)
+
+
+def test_nightly_stops_the_runtime_limits(runner, monkeypatch):
+    """The lever (issue
+    https://github.com/Mithril-mine/libmdbx-devel/issues/1160): a nightly run
+    exports no budget - the externally-set values included, so a leak cannot
+    rearm the limiter - and exports MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1
+    instead; the shuffle stays nightly-only, and the CMake gate is pinned OFF
+    (the per-unit ENVIRONMENT properties ignore the runner's environment)."""
+    monkeypatch.setenv("CI_NIGHTLY", "1")
+    monkeypatch.setenv("GTEST_RUNTIME_LIMIT", "7")
+    monkeypatch.setenv("GTEST_RUNTIME_DEADLINE", "1234567890")
+    fake, code = runner(CELL_PLAIN)
+    assert code == 0
+    env = _ctest_env(fake)
+    assert "GTEST_RUNTIME_LIMIT" not in env
+    assert "GTEST_RUNTIME_DEADLINE" not in env
+    assert env["MDBX_TEST_EXPECT_NO_RUNTIME_SKIP"] == "1"
+    assert env["GTEST_SHUFFLE"] == "1"
+    assert "-DMDBX_TEST_GTEST_RUNTIME_LIMITS=OFF" in _cmake_argv(fake)
