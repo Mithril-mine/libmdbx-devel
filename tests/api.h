@@ -219,6 +219,64 @@ LIBMDBX_API int mdbx_tst_reader_slots(const MDBX_env *env, MDBX_tst_reader_slot_
  * \param env_copy      Receives the environment's adopted copy. */
 LIBMDBX_API int mdbx_tst_lck_wipe_guards(const MDBX_env *env, uint64_t *region_value, uint64_t *env_copy);
 
+/** \brief Opens the given path read-only through the engine's osal_openfile() (the
+ * `MDBX_OPEN_DXB_READ` purpose: a plain `O_RDONLY` open, no locks taken).
+ *
+ * The fresh-descriptor instrument of the reader-slot diagnostics (the gh1048 slot
+ * journal's file-vs-map discriminator and its lck file-tap): a fresh open re-resolves
+ * the name, so the returned descriptor's identity answers "what does this name point
+ * at now", while the engine's own descriptors stay untouched.
+ *
+ * \param env  The environment whose parameters serve the open (the osal_openfile()
+ *   contract); the engine's own descriptors are not touched.
+ * \param path The file to open (the lock file's `-lck` companion included).
+ * \param fd   Receives the fresh read-only descriptor (INVALID_HANDLE_VALUE on failure).
+ * \return MDBX_SUCCESS or the error code (the errno of the failed open). */
+LIBMDBX_API int mdbx_tst_file_open_readonly(const MDBX_env *env, const char *path, mdbx_filehandle_t *fd);
+
+/** \brief Closes a descriptor opened by \ref mdbx_tst_file_open_readonly() (the
+ * osal_closefile() forward).
+ * \return MDBX_SUCCESS or the error code. */
+LIBMDBX_API int mdbx_tst_file_close(mdbx_filehandle_t fd);
+
+/** \brief One pread through the engine's osal_pread(): exactly \p bytes into \p buf
+ * at \p offset, the bytes the caller owns for the duration of the call.
+ *
+ * \param fd     The descriptor to read through.
+ * \param offset The byte offset in the file.
+ * \param buf    The destination buffer, at least \p bytes.
+ * \param bytes  The number of bytes to read.
+ * \return MDBX_SUCCESS on the full read, MDBX_ENODATA on a short read (including
+ *   a read past the file's end), otherwise the errno of the failed read. */
+LIBMDBX_API int mdbx_tst_file_pread(mdbx_filehandle_t fd, size_t offset, void *buf, size_t bytes);
+
+/** \brief The file's system identity by the descriptor (the osal_fileid_by_fd()
+ * forward): on POSIX the dev+inode pair of fstat(), on Windows the volume serial
+ * with the file index. Two identities from this accessor pair are equal iff the
+ * system names the same file.
+ *
+ * \param fd  The descriptor to identify.
+ * \param dev Receives the identity's first word (st_dev on POSIX).
+ * \param ino Receives the identity's second word (st_ino on POSIX).
+ * \return MDBX_SUCCESS or the error code. */
+LIBMDBX_API int mdbx_tst_file_id_by_fd(mdbx_filehandle_t fd, uint64_t *dev, uint64_t *ino);
+
+/** \brief The file's system identity by the name (the osal_fileid_by_path() forward):
+ * the by-name counterpart of \ref mdbx_tst_file_id_by_fd, answering what the given
+ * name points at now.
+ *
+ * \param path The file to identify.
+ * \param dev  Receives the identity's first word (st_dev on POSIX).
+ * \param ino  Receives the identity's second word (st_ino on POSIX).
+ * \return MDBX_SUCCESS or the error code (ENOENT included - a name gone). */
+LIBMDBX_API int mdbx_tst_file_id_by_path(const char *path, uint64_t *dev, uint64_t *ino);
+
+/** \brief The calling thread's OS identity (the osal_thread_self() forward): the same
+ * value the engine stores in a reader slot's tid field (where the sticky-thread mode
+ * holds), so a test's own journal rows join with the engine's slot rows.
+ * \return The thread's OS identity. */
+LIBMDBX_API uint64_t mdbx_tst_thread_self(void);
+
 /** \brief The reader-table slot journal hook of the engine: "the test installs the hook".
  *
  * When installed, the engine's slot-modifying sites (the seize of
@@ -571,6 +629,26 @@ LIBMDBX_API size_t mdbx_tst_lck_offset_cached_oldest_txnid(void);
  * cached-oldest-clamp-gh0081 diagnostic writes through this offset).
  * \ingroup c_testing */
 LIBMDBX_API size_t mdbx_tst_lck_offset_rdt_refresh_flag(void);
+
+/** \brief The offset of the reader-table (`rdt[]`) inside the lock file's `lck_t`.
+ *
+ * Computed via `offsetof()` from the live definition. The lock file's mapping
+ * covers the file from offset 0 (the osal_mmap() call of lck_setup()), so the
+ * in-mapping offset is the file offset: the reader-slot diagnostics' file
+ * instruments (the gh1048 slot journal's discriminator and file-tap) place the
+ * slots' words through this offset, the slot stride and the word's offset.
+ * \ingroup c_testing */
+LIBMDBX_API size_t mdbx_tst_lck_offset_rdt(void);
+
+/** \brief The size of one reader-table slot (`reader_slot_t` of src/layout-lck.h):
+ * the stride between the consecutive slots' words in the lock file.
+ * \ingroup c_testing */
+LIBMDBX_API size_t mdbx_tst_reader_slot_stride(void);
+
+/** \brief The offset of `txnid` inside `reader_slot_t`: the word the reader-slot
+ * diagnostics watch (the raw zero with a published pid is the hunted shape).
+ * \ingroup c_testing */
+LIBMDBX_API size_t mdbx_tst_reader_slot_txnid_offset(void);
 
 /** \brief The "nothing changed" refresh signature of the reader table.
  *
