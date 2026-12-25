@@ -217,8 +217,26 @@ static int ro_seize(MDBX_txn *txn) {
       TST_RDT_JOURNAL("ro_seize:publish", slot - env->lck->rdt, head.txnid, publish_begin);
       eASSERT1(env, ro_slot_pid(slot) == osal_getpid());
       eASSERT1(env, ro_slot_tid(slot) == ((env->flags & MDBX_NOSTICKYTHREADS) ? 0 : osal_thread_self()));
-      eASSERT0(env, atomic_load64(&slot->txnid, mo_Relaxed) == head.txnid ||
-                        (!safe64_is_valid_ptr(&slot->txnid) && head.txnid < env->lck->cached_oldest_txnid.weak));
+      /* The kick of the just-published head is admissible here: a concurrent resetter (the
+       * oldest-scan kick of a slot's txnid below its own view of cached_oldest_txnid, the parked
+       * ouster, an hsr leg) leaves the marker, and its justification - the comparison against the
+       * kicker's own snapshot of cached_oldest_txnid - is observable only in the kicker's view of
+       * that word. The reader ties to the kicker's decision at most through the acquire re-read
+       * of the marker pairing with the kick CAS's release half: the relaxed load below that
+       * observed the marker establishes no happens-before, and the read of cached_oldest_txnid
+       * itself is a plain unordered one - so re-deriving the justification is sound only where
+       * the toolchain provides that pairing, and on weakly-ordered CPUs the former
+       * `head.txnid < cached_oldest_txnid.weak` conjunct misfired on legitimate kicks (issue
+       * https://github.com/Mithril-mine/libmdbx-devel/issues/1175, the
+       * win-cxx-v143-win2022-arm64-debug-std17 cell). The admission stays whole-word: the safe64
+       * family leaves the word either a real txnid or the marker - the lemma
+       * `@anchor:reader-slot-txnid-writer-set`
+       * (docs/engineering/libmdbx-invariants/lemma-reader-slot-txnid-writer-set.md) - so a foreign
+       * real txnid or a raw zero (the lock-region wipe's trace) is still detected. The stale head
+       * this kick may target is handled by the loop itself: the snapshot-oldest re-check below
+       * retries it, and the closing slot-txnid re-check rejects the kicked state. */
+      /* @anchor: ro-seize-publish-kick-admission */
+      eASSERT0(env, atomic_load64(&slot->txnid, mo_Relaxed) == head.txnid || !safe64_is_valid_ptr(&slot->txnid));
       atomic_store32(&env->lck->rdt_refresh_flag, true, mo_Relaxed);
     } else {
       /* exclusive mode without lck */
