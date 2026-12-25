@@ -1,0 +1,152 @@
+name: ci-smoke-writemap-hang
+
+# The dedicated diagnostic runner of the smoke-writemap hang investigation
+# (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1162): one cell
+# per repository_dispatch, the same ci-run.yml leg the platform nightlies use
+# (configure + build + ctest; on a hang the ctest timeout kills the case and
+# ci-run.yml's `upload failure artifacts` step lands the records — the
+# instrument branch's start-handshake journals included — in the
+# `cell-failure-<cell>` artifact).
+#
+# Why a separate workflow: ci-windows shares the `dispatch-event` trigger and
+# owns a whole-workflow concurrency group — `github.head_ref || ref_name`
+# collapses to the default branch name for repository_dispatch and schedule,
+# so every agent dispatch started a fresh ci-windows run that cancelled the
+# investigation's in-flight cell (and the nightly gate, and every other
+# lane's run) — the dispatch war of issue #1162. This workflow carries a
+# per-cell group instead: a re-dispatch of the same cell cancels only its own
+# stale run, different cells run in parallel on different runners, and the
+# platform nightlies are neither cancelled nor cancelling.
+#
+# Dispatch contract: `repository_dispatch` action `dispatch-event` with
+# `client_payload {cell, ref}` — the payload ci-dispatch consumes too, so a
+# dispatch addressed to another workflow skips this one silently (the
+# allow-list gate in the resolve step below) and vice versa. `cell` must be
+# one of the diagnostic cells (the DIAG_CELLS allow-list below); `ref` is
+# required — a run without it would silently test the default branch, whose
+# cells carry no handshake journals. The dispatch of the investigation names
+# the instrument branch `smoke-writemap-hang-instrument` (the
+# start-handshake journals + the 10 win-* cells'
+# `-DMDBX_SMOKE_EXTRA=--handshake-journal=yes` config; the 4 linux-lock-*
+# cells of the list carry the pre-existing `--loglevel=notice` and run their
+# own config — the cell config always comes from the dispatched ref).
+#
+# Allow-list provenance: the 14 SMOKE_EXTRA carriers of
+# `smoke-writemap-hang-instrument:tests/ci/config.json`
+# (https://github.com/Mithril-mine/libmdbx-devel/issues/1162).
+#
+# Bootstrap: a repository_dispatch executes the default branch's version of
+# this workflow and of the ci-run.yml it calls (the master-config rule,
+# docs/engineering/workflows.md, `@anchor:ci-smoke-writemap-hang-diag-workflow`),
+# so this file and the gates below activate only after the merge to master —
+# the first dispatch must come after that merge.
+
+env:
+  # The diagnostic cells (the allow-list): sorted SMOKE_EXTRA carriers of the
+  # instrument branch's registry (see the header). The gate consuming this
+  # list is the resolve step's shell membership check, NOT a job-level `if`:
+  # the env context is absent from the documented contexts of a job-level
+  # `if`, and the usability of this workflow rests on the check — in the
+  # shell the workflow env is a plain variable, guaranteed. A dispatch whose
+  # cell is not here skips the workflow silently (the "[]" skip signal the
+  # run job guards on) — the sibling consumers of the shared dispatch-event
+  # must not be disturbed.
+  DIAG_CELLS: '["linux-lock-1988-clang", "linux-lock-1988-gcc", "linux-lock-2001-clang", "linux-lock-2001-gcc", "win-cxx-v142-win2022-win32-release-std20", "win-cxx-v145-winlatest-win32-debug-std23", "win-cxx-v145-winlatest-x64-release-std23-nodbisp", "win-mscl-x64-debug-shared-off-mscrt-on", "win-msvc-v143-win32-release-shared-off-mscrt-on", "win-msvc-v143-win32-release-shared-on-mscrt-on-nativeseh-off", "win-msvc-v143-x64-debug-shared-off-mscrt-on", "win-msvc-v143-x64-release-shared-off-mscrt-on", "win-msvc-v145-win32-release-shared-on-mscrt-on", "win-msvc-v145-x64-release-shared-off-mscrt-on-alt-options"]'
+
+concurrency:
+  group: smoke-writemap-hang-diag-${{ github.event.client_payload.cell }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+on:
+  repository_dispatch:
+    types: [dispatch-event]
+
+jobs:
+  resolve:
+    # The declared `types:` already pins the action; this explicit check is
+    # the job's premise only — deliberately free of the env context (the
+    # allow-list comparison lives in the resolve step's shell, see DIAG_CELLS
+    # above).
+    if: ${{ github.event.action == 'dispatch-event' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      cells: ${{ steps.resolve.outputs.cells }}
+      ref: ${{ steps.resolve.outputs.ref }}
+    steps:
+      - name: checkout
+        # The checkout without `ref:` is the two-ref dispatch contract
+        # (docs/engineering/workflows.md, `@anchor:ci-two-ref-dispatch-contract`):
+        # the resolve job reads THIS checkout's registry — the default
+        # branch's for repository_dispatch.
+        uses: actions/checkout@v7
+      - name: resolve the diagnostic cell
+        id: resolve
+        shell: bash
+        env:
+          EVENT_CELL: ${{ github.event.client_payload.cell }}
+          EVENT_REF: ${{ github.event.client_payload.ref }}
+        run: |
+          set -euo pipefail
+          # The allow-list gate (M1): an exact fixed-string match of the
+          # quoted id — every entry of DIAG_CELLS is fully quoted and the ids
+          # carry no quotes, so `"id"` matches the whole id only, and -F
+          # keeps a payload full of regex metacharacters from matching. An
+          # out-of-list cell — another consumer's dispatch — emits the "[]"
+          # skip signal and leaves silently; the own-mistake failures below
+          # keep failing loudly.
+          # GNU grep treats a multi-line fixed pattern as per-line
+          # alternatives, so a newline-crafted payload
+          # (`<listed-id>\n<any registry id>`) matched its first line alone,
+          # and resolve-cells — whose universe is the whole registry — put
+          # the out-of-list companion into rows[0]. The ids carry no control
+          # characters: such a payload leaves by the same silent skip.
+          case "$EVENT_CELL" in
+            *$'\n'*|*$'\r'*)
+              echo "cell not in the diag allow-list — skipped"
+              echo "cells=[]" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          if ! grep -qF "\"$EVENT_CELL\"" <<< "$DIAG_CELLS"; then
+            echo "cell not in the diag allow-list — skipped"
+            echo "cells=[]" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A diagnostic run without a ref would silently test the default
+          # branch and prove nothing: refuse by name instead.
+          if [ -z "$EVENT_REF" ]; then
+            echo "error: client_payload.ref is required — the dispatch must name the instrument branch smoke-writemap-hang-instrument (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1162)" >&2
+            exit 2
+          fi
+          # The full ctest scope: the ci-windows leg these cells belong to
+          # (where the hang cases of the investigation were caught) runs its
+          # win-nightly-gate cells at the full scope.
+          JSON=$(tests/ci/resolve-cells.py "$EVENT_CELL" full 2> >(sed 's/^/==> /' >&2) || { echo "resolve-cells failed" >&2; exit 1; })
+          echo "cells=${JSON}" >> "$GITHUB_OUTPUT"
+          echo "ref=${EVENT_REF}" >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: resolve
+    # The "[]" skip signal of the resolve step: an out-of-list cell never
+    # reaches the cell leg (the same guard ci-dispatch.yml puts on its
+    # matrix).
+    if: ${{ needs.resolve.outputs.cells != '[]' && needs.resolve.outputs.cells != '' }}
+    uses: ./.github/workflows/ci-run.yml
+    with:
+      cell: ${{ fromJson(needs.resolve.outputs.cells)[0].cell }}
+      "runs-on": ${{ fromJson(needs.resolve.outputs.cells)[0].runs-on }}
+      scope: ${{ fromJson(needs.resolve.outputs.cells)[0].scope }}
+      coverage: ${{ fromJson(needs.resolve.outputs.cells)[0].coverage }}
+      ndk: ${{ fromJson(needs.resolve.outputs.cells)[0].ndk }}
+      ref: ${{ needs.resolve.outputs.ref }}
+      # The dispatch leg, not the schedule leg: the diagnostic runs mirror the
+      # ci-windows cell job as a repository_dispatch executes it (GTEST_SHUFFLE
+      # off, the GTEST runtime budgets exported). No coverage cell is in the
+      # allow-list, so the CODECOV_TOKEN secret is not forwarded either
+      # (ci-run.yml declares it optional; the upload stays off).
+      nightly: false
+      codecov-upload: false
