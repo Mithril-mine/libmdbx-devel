@@ -1186,5 +1186,19 @@ MDBX_INTERNAL __cold int mprobe_ipc_active(void) {
 tst_rdt_journal_fn_t tst_rdt_journal_hook;
 void *tst_rdt_journal_ctx;
 
+#if MDBX_DEBUG > 0
+/* The armed sites' cold emit (the TST_RDT_JOURNAL macro of
+ * logging_and_debug.h): the end stamp is taken at the entry and the
+ * receiver's presence is re-checked, so the sites carry the begin-stamp's
+ * local check only - the unarmed cost is one pointer check per site, and a
+ * receiver uninstalled between a site's begin-stamp and its emit costs the
+ * event, never a call through a null. */
+__cold void tst_rdt_journal_hook_emit(const char *site, unsigned slot, uint64_t txnid, uint64_t begin_cycles) {
+  const uint64_t end_cycles = osal_cpu_cycles();
+  if (tst_rdt_journal_hook)
+    tst_rdt_journal_hook(tst_rdt_journal_ctx, site, slot, txnid, begin_cycles, end_cycles);
+}
+#endif /* MDBX_DEBUG > 0 */
+
 #endif /* MDBX_ENABLE_TESTS */
 /*< dist-cutoff-end */
