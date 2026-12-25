@@ -6,6 +6,10 @@
 #
 # Guarantees (auto-checks, no manual bookkeeping):
 #   * every id referenced by a profile/common_prefixes exists in cells;
+#   * a compat-audit-* profile holds exactly the cells of no other profile
+#     (the weekly compat-audit night's lists stay the registry's own
+#     complement, so its frozen id lists cannot go stale in either
+#     direction);
 #   * cell ids are unique; required fields are present; runs-on is known;
 #   * the change-addressed gate covers every mandatory axis (OS, Windows
 #     toolchain family, arch, CRT mode, shared mode, build type) — the gate
@@ -283,6 +287,45 @@ def check_structure(cfg, errors):
         for cid in ids:
             if cid not in by_id:
                 errors.append(f"profile '{pname}': unknown cell '{cid}'")
+
+    # The compat-audit profiles (the weekly compat-audit night) hold exactly
+    # the registry cells that belong to no other profile - the frozen id
+    # lists stay the registry's own complement: a new cell joins a scheduled
+    # profile or the compat audit, a cell promoted into a profile leaves the
+    # audit's lists, and the check fails on the drift either way. The legs
+    # partition the mass: a cell shared between two compat-audit profiles is
+    # a duplicate leg of the same night and is named on its own.
+    compat_names = sorted(p for p in cfg.get("profiles", {})
+                          if p.startswith("compat-audit-"))
+    if compat_names:
+        others = set()
+        for pname, ids in cfg.get("profiles", {}).items():
+            if not pname.startswith("compat-audit-"):
+                others.update(ids)
+        expected = {c["id"] for c in cells} - others
+        held = []
+        for pname in compat_names:
+            ids = cfg["profiles"][pname]
+            dupes = sorted({cid for cid in ids if ids.count(cid) > 1})
+            if dupes:
+                errors.append(f"profile '{pname}': duplicate cell ids: "
+                              f"{dupes}")
+            held.extend(ids)
+        for i, pname in enumerate(compat_names):
+            for qname in compat_names[i + 1:]:
+                shared = sorted(set(cfg["profiles"][pname])
+                                & set(cfg["profiles"][qname]))
+                if shared:
+                    errors.append(f"compat-audit profiles '{pname}' and "
+                                  f"'{qname}' share cells: {shared}")
+        extra = sorted(set(held) - expected)
+        if extra:
+            errors.append(f"compat-audit profiles hold cells another "
+                          f"profile also holds: {extra}")
+        missing = sorted(expected - set(held))
+        if missing:
+            errors.append(f"compat-audit profiles miss the profile-less "
+                          f"cells: {missing}")
 
     # common_prefixes exist in the tree
     for prefix in cfg.get("common_prefixes", []):
@@ -897,7 +940,10 @@ def check_selection_default(errors):
 # the per-deviation enforcement was withdrawn in favour of the designed cell
 # sets - the census pins the option-leg accounting mechanically instead).
 SCHEDULED_PROFILES = ("push-quick", "win-gate", "win-nightly", "linux-nightly",
-                      "mac-nightly", "android-nightly", "full", "coverage")
+                      "mac-nightly", "android-nightly", "full", "coverage",
+                      # the weekly compat-audit night (the compat-audit-*
+                      # profiles run on the ci-windows/ci-android schedules)
+                      "compat-audit-windows", "compat-audit-android")
 CENSUS_SETTINGS = {"MDBX_BUILD_CXX", "MDBX_CHECKING", "MDBX_DEBUG",
                    "MDBX_ENABLE_TESTS", "MDBX_TEST_TIMEOUT_SCALE",
                    "MDBX_SMOKE_EXTRA", "MDBX_TEST_EXPECT_LOCKING"}

@@ -9,12 +9,27 @@ name: ci-android
 # NDK builds are clang by definition (Bionic toolchain); deeper ABI coverage
 # (15 legacy combinations) stays available via ci-dispatch manual profile
 # dispatch once re-added to the registry.
+#
+# The weekly compat-audit night (the Thursday schedule entry, two hours
+# before the nightly leg on the same clock): when the event's schedule is
+# the compat cron, the resolve step selects the compat-audit-android
+# profile — the registry's profile-less android build-only compile checks,
+# the on-demand compatibility capacity run as a periodic gate — and the run
+# carries its own concurrency group, so the audit is never cancelled in
+# progress by the nightly leg firing two hours later; the audit's reds
+# triage like any red (tests/AGENTS.md,
+# `@anchor:tests-agents-md-coverage-honesty` — the canonical statement).
 
 env:
   CI: GITHUB
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  # The compat-audit night carries its own group: both schedule events
+  # resolve to the same ref, so the ref-named group alone would let the
+  # nightly leg cancel an in-progress audit two hours into its window;
+  # every non-schedule event keeps the ref-named group (github.event.schedule
+  # is the cron string on a schedule event and empty otherwise).
+  group: ${{ github.workflow }}-${{ github.event.schedule == '52 22 * * 4' && 'compat-audit' || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 permissions:
@@ -23,6 +38,12 @@ permissions:
 on:
   schedule:
     - cron: "52 0 * * *"
+      timezone: "Europe/Moscow"
+    # The weekly compat-audit night: two hours before this workflow's
+    # nightly cron on the same clock (22:52 here, 00:52 there), the night
+    # from Thursday to Friday; the resolve step picks the
+    # compat-audit-android profile off github.event.schedule.
+    - cron: "52 22 * * 4"
       timezone: "Europe/Moscow"
   workflow_dispatch:
   # Agent fan-out signal (shared with ci-dispatch): payload {ref} is
@@ -58,9 +79,13 @@ jobs:
           # (the bare master fallback only applies to the schedule and to a
           # bare repository_dispatch).
           GITHUB_REF_NAME: ${{ github.ref_name }}
+          # The schedule that fired picks the profile: the compat-audit cron
+          # selects the compat-audit-android profile, every other trigger
+          # (the dispatches included) keeps the nightly profile.
+          SCHEDULE_PROFILE: ${{ github.event.schedule == '52 22 * * 4' && 'compat-audit-android' || 'android-nightly' }}
         run: |
           set -euo pipefail
-          CELLS=$(tests/ci/select-cells.py --profile android-nightly)
+          CELLS=$(tests/ci/select-cells.py --profile "$SCHEDULE_PROFILE")
           REF="${EVENT_REF:-${GITHUB_REF_NAME:-master}}"
           JSON=$(tests/ci/resolve-cells.py "$CELLS" full 2> >(sed 's/^/==> /' >&2) || { echo "resolve-cells failed" >&2; exit 1; })
           echo "cells=${JSON}" >> "$GITHUB_OUTPUT"
