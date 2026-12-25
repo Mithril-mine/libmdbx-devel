@@ -277,6 +277,11 @@ remains only as the SourceCraft cube runner.
 - Review: inline comments (`CreatePullRequestComment` with `anchor.path/position`, iteration),
   resolve threads (`resolution_state`), set decision `approve`/`block`/`trust`/`abstain`
   (`SetDecision`); `GetMergeChecks` shows approval/CI/conflict status.
+<!-- @anchor: review-reads-frozen-tree-names-commit -->
+- A review reads a frozen tree and names the commit it read; a finding about a later head
+  belongs to the next round — a rebase or a force-push voids the earlier per-round deltas
+  and line citations, so the rebased head is re-read, not only re-diffed
+  (issue [#792](https://github.com/Mithril-mine/libmdbx-devel/issues/792), the practice of PR [#675](https://github.com/Mithril-mine/libmdbx-devel/pull/675)).
 - Merge: `MergePullRequest` (squash/rebase options, `delete_branch`).
 
 ### 5a. Порядок merge/rebase при переписанной базе (Kaizen, 2026-09-22)
