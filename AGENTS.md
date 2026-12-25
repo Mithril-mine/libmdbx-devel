@@ -551,6 +551,11 @@ change therefore runs one cycle, proportionately to what it touches.
   verification evidence (§8.6), and a "green but skipped" unit is not evidence
   at all. A check is reported as passed only if it ran — a platform or level
   not run is named as such.
+- A change to a CI pipeline that the PR's gate does not execute (a coverage
+  export, nightly-only cells) carries, before ready-for-review, either a green
+  dispatch of that pipeline on the PR head (workflow_dispatch, linked in the
+  body) or an explicit statement in the PR body that the change is unconfirmed
+  end-to-end until the next scheduled run.
 
 ### 9.1 Testing instructions
 
