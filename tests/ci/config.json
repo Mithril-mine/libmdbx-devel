@@ -160,6 +160,24 @@
       "note": "UndefinedBehaviorSanitizer gate (clang): RelWithDebInfo + CHECKING=2 per the checking-first test policy (mirrors make test-ubsan); push-quick + linux-nightly; CXXFLAGS=-Wpedantic -fno-elide-constructors: the copies are really made here - a pin that depends on a copy is seen here, an eliding compiler is blind to it (https://github.com/Mithril-mine/libmdbx-devel/pull/962)"
     },
     {
+      "id": "linux-gcc-ubuntu-latest-relwithdebinfo-ubsan",
+      "runs-on": "ubuntu-latest",
+      "env": {
+        "CC": "gcc",
+        "CXX": "g++",
+        "CXXFLAGS": "-Wpedantic -fno-elide-constructors"
+      },
+      "cmake": [
+        "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
+        "-DMDBX_BUILD_CXX:BOOL=ON",
+        "-DMDBX_CHECKING=2",
+        "-DMDBX_DEBUG=0",
+        "-DENABLE_UBSAN:BOOL=ON"
+      ],
+      "ctest": null,
+      "note": "UndefinedBehaviorSanitizer gate (gcc): the sanitizer ladder is no longer Clang-only - GCC 15 + UBSan failed to compile the C++ API headers while every CI cell stayed green, that compiler/sanitizer combination had no carrier (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1041, fixed by https://github.com/Mithril-mine/libmdbx-devel/pull/1045); RelWithDebInfo + CHECKING=2 per the checking-first test policy (mirrors make test-ubsan, the L4 sanitizer level); linux-nightly only per the gate-minimality decision - the push gate stays minimal, the clang twin carries it there; CXXFLAGS=-Wpedantic -fno-elide-constructors as the clang twin's (the copies are really made here - a pin that depends on a copy is seen here, an eliding compiler is blind to it, https://github.com/Mithril-mine/libmdbx-devel/pull/962)"
+    },
+    {
       "id": "linux-gcc-ubuntu-latest-relwithdebinfo-cxx-off",
       "runs-on": "ubuntu-latest",
       "env": {
@@ -2890,6 +2908,7 @@
     "linux-nightly": [
       "linux-gcc-ubuntu-latest-relwithdebinfo-cxx-on",
       "linux-clang-ubuntu-latest-relwithdebinfo-ubsan",
+      "linux-gcc-ubuntu-latest-relwithdebinfo-ubsan",
       "linux-gcc-ubuntu-latest-relwithdebinfo-asan",
       "linux-gcc-ubuntu24-release-cxx-off",
       "linux-gcc-ubuntu26-arm-relwithdebinfo-cxx-on",
