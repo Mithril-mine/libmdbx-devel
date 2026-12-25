@@ -177,7 +177,8 @@
  * release of that word one wake syscall with nobody asleep - and no more,
  * for the release clears the flag with the word.
  *
- * Cost on the hot path (AGENTS.md, section 8.4): the uncontended acquisition
+ * Cost on the hot path (AGENTS.md, `@anchor:agents-md-code-style`): the
+ * uncontended acquisition
  * is one load and one CAS, the release is one CAS, neither is a syscall, and
  * both also read the stamp of the process - a line that is only read; the
  * first waiter of a generation adds one CAS, the following ones none, and a

@@ -557,7 +557,8 @@ struct MDBX_env {
    * (src/lck-futex.c) answer the armed error. Zero left when unarmed - an
    * acquire load and an untaken branch on that cold path alone (the probe's
    * site sits behind the shared check the probe itself needs), no
-   * preprocessor gate, inert unless called (tests/AGENTS.md, section 8). */
+   * preprocessor gate, inert unless called
+   * (tests/AGENTS.md, `@anchor:tests-agents-md-testing-api`). */
   struct {
     mdbx_atomic_uint32_t probe_left, wait_left; /* the remaining injected answers */
     int probe_err, wait_err;

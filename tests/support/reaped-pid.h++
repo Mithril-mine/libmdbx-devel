@@ -35,7 +35,8 @@ namespace mdbx_tst {
 ///   opened the database, so nobody holds its liveness byte. A planted word
 ///   naming it reads as a crashed holder's leftover. An environment open
 ///   before the fork leaves its inherited (atfork-drowned) handle in the
-///   child - pass it to be freed there (tests/AGENTS.md, section 5); a call
+///   child - pass it to be freed there
+///   (tests/AGENTS.md, `@anchor:tests-agents-md-root-cause`); a call
 ///   made before any environment is open passes nothing. A failed fork
 ///   reports through the test and answers zero - the pid is unusable then.
 inline uint32_t reaped_foreign_pid(mdbx::env_managed *inherited = nullptr) {

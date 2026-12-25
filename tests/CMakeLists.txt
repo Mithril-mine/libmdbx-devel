@@ -29,7 +29,7 @@ add_subdirectory(framework)
 # `macos-lock-futex`; the linux-lock-* cells set MDBX_LOCKING itself): a
 # test that would skip for another flavor fails instead (MDBX_TST_FLAVOR_SKIP in
 # ut/test-env.h++). A green cell whose flavor units all skipped proves
-# nothing (tests/AGENTS.md, section 9).
+# nothing (tests/AGENTS.md, `@anchor:tests-agents-md-coverage-honesty`).
 set(MDBX_TEST_EXPECT_LOCKING
     ""
     CACHE STRING "The MDBX_LOCKING value the tests must see at runtime, or empty for no expectation")

@@ -30,8 +30,9 @@
 namespace mdbx_tst {
 
 /// \brief Waits for the forked child and fills in its wait status, restarted
-///   on EINTR (tests/AGENTS.md, section 10): false when the wait failed for
-///   another reason - the status is not the child's then.
+///   on EINTR (tests/AGENTS.md, `@anchor:tests-agents-md-determinism`): false
+///   when the wait failed for another reason - the status is not the child's
+///   then.
 inline bool waited_status(const pid_t child, int *status) {
   pid_t got;
   do
@@ -42,12 +43,13 @@ inline bool waited_status(const pid_t child, int *status) {
 
 /// \brief Waits for the forked child without blocking: one WNOHANG waitpid()
 ///   attempt, then the deadline check, then a short sleep - so the budget of
-///   seconds (the caller scales it, tests/AGENTS.md, section 6) bounds the
+///   seconds (the caller scales it, tests/AGENTS.md, "Test timeouts") bounds
 ///   loop and a non-positive budget leaves exactly one attempt. True with
 ///   the wait status filled when the child exited within the budget, false
 ///   when it still hangs or the wait failed - the caller kills and reaps it
 ///   then. The budgeted form of waited_status(): an interrupted waitpid() is
-///   restarted (tests/AGENTS.md, section 10). The poll step is usec_poll
+///   restarted (tests/AGENTS.md, `@anchor:tests-agents-md-determinism`). The
+///   poll step is usec_poll
 ///   microseconds; a unit with its own calibrated step passes it.
 inline bool waited_status_within(const pid_t child, int *status, const double seconds,
                                  const unsigned usec_poll = 1000) {
@@ -88,7 +90,8 @@ public:
 
 /// \brief Waits for the child and returns its _exit() code, or -1 on any wait
 ///   error or abnormal termination (a signal, the child never exited).
-/// The wait restarts on EINTR (tests/AGENTS.md, section 10): a
+/// The wait restarts on EINTR (tests/AGENTS.md,
+/// `@anchor:tests-agents-md-determinism`): a
 /// signal-interrupted waitpid() must not surface as a false test failure.
 /// A test that asks how the child died takes the status by
 /// mdbx_tst::waited_status() instead.
