@@ -958,10 +958,41 @@ __cold int mdbx_tst_file_id_by_path(const char *path, uint64_t *dev, uint64_t *i
 __cold uint64_t mdbx_tst_thread_self(void) { return (uint64_t)osal_thread_self(); }
 
 /* The raw-slot snapshot's pin: the consumers that walk the reader table through this
- * instrument (the gh1048 unit's journal) must match the live definition. */
-STATIC_ASSERT_MSG(sizeof(MDBX_tst_reader_slot_t) == 40, "reader-slot snapshot size");
-STATIC_ASSERT_MSG(offsetof(MDBX_tst_reader_slot_t, txnid_raw) == 16, "reader-slot snapshot txnid offset");
-STATIC_ASSERT_MSG(offsetof(MDBX_tst_reader_slot_t, pages_retired) == 32, "reader-slot snapshot retired offset");
+ * instrument (the gh1048 unit's journal) must match the live definition. The snapshot
+ * is not a byte-mirror of reader_slot_t (its own field order, the slot index added)
+ * and its layout is the compiler's derivation per leg: the uint64_t alignment differs
+ * (8 on the 64-bit legs, 4 on i386 - the size is 40 vs 36 and pages_retired at 32 vs
+ * 28), so the literals of one leg pin nothing. The pins state what holds on every leg
+ * instead: the fields carry the engine slot's words (the truncation guard), and the
+ * members keep the declared order, the size ending at the last member - any member
+ * addition, reorder or width change breaks a pin on both legs. */
+STATIC_ASSERT_MSG(sizeof(((MDBX_tst_reader_slot_t *)0)->txnid_raw) == sizeof(((reader_slot_t *)0)->txnid),
+                  "reader-slot snapshot txnid width");
+STATIC_ASSERT_MSG(sizeof(((MDBX_tst_reader_slot_t *)0)->tid) == sizeof(((reader_slot_t *)0)->tid),
+                  "reader-slot snapshot tid width");
+STATIC_ASSERT_MSG(sizeof(((MDBX_tst_reader_slot_t *)0)->pid) == sizeof(((reader_slot_t *)0)->pid),
+                  "reader-slot snapshot pid width");
+STATIC_ASSERT_MSG(sizeof(((MDBX_tst_reader_slot_t *)0)->pages_used) ==
+                      sizeof(((reader_slot_t *)0)->snapshot_pages_used),
+                  "reader-slot snapshot used width");
+STATIC_ASSERT_MSG(sizeof(((MDBX_tst_reader_slot_t *)0)->pages_retired) ==
+                      sizeof(((reader_slot_t *)0)->snapshot_pages_retired),
+                  "reader-slot snapshot retired width");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_reader_slot_t, pid) ==
+                      offsetof(MDBX_tst_reader_slot_t, slot) + sizeof(((MDBX_tst_reader_slot_t *)0)->slot),
+                  "reader-slot snapshot pid follows slot");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_reader_slot_t, tid) ==
+                      offsetof(MDBX_tst_reader_slot_t, pid) + sizeof(((MDBX_tst_reader_slot_t *)0)->pid),
+                  "reader-slot snapshot tid follows pid");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_reader_slot_t, txnid_raw) ==
+                      offsetof(MDBX_tst_reader_slot_t, tid) + sizeof(((MDBX_tst_reader_slot_t *)0)->tid),
+                  "reader-slot snapshot txnid follows tid");
+STATIC_ASSERT_MSG(offsetof(MDBX_tst_reader_slot_t, pages_used) ==
+                      offsetof(MDBX_tst_reader_slot_t, txnid_raw) + sizeof(((MDBX_tst_reader_slot_t *)0)->txnid_raw),
+                  "reader-slot snapshot used follows txnid");
+STATIC_ASSERT_MSG(sizeof(MDBX_tst_reader_slot_t) == offsetof(MDBX_tst_reader_slot_t, pages_retired) +
+                                                        sizeof(((MDBX_tst_reader_slot_t *)0)->pages_retired),
+                  "reader-slot snapshot size");
 
 __cold void mdbx_tst_journal_hook(MDBX_tst_rdt_journal_fn_t fn, void *context) {
   /* the context is stored before the pointer, so an armed read of the pointer
