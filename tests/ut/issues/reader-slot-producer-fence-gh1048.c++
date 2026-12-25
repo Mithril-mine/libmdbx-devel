@@ -150,6 +150,23 @@ constexpr size_t kValueSize = 3500;
  * treats MDBX_MAP_FULL as the graceful end of the budget */
 constexpr intptr_t kSizeUpperBytes = 256 * 1024 * 1024;
 constexpr int kMaxReaders = 16;
+/* The begin-time MDBX_PROBLEM tolerance of the clone loop: the engine's read-begin path
+ * answers MDBX_PROBLEM from its churn/coherency backpressure valves - the ro_seize()
+ * snapshot loop's 42-attempts exhaustion ("bailout waiting for valid snapshot / meta-pages
+ * are too volatile", the leg the CI fire of issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1186 hit) and the same-shaped
+ * coherency_timeout() workaround - both ERROR-logged give-ups under a churning meta-troika,
+ * the churn this unit's writer creates itself, at ~1300 commits/s. That fire was one such
+ * transient: a single begin that spent its own ~209 ms (the journal's [t0,t1]) and returned
+ * MDBX_PROBLEM, with the run continuing green around it. The budget bounds the consecutive
+ * tolerated give-ups: each one costs the engine's whole volatility budget (~0.2 s observed),
+ * so four in a row (~0.8 s, ~5% of the run's budget) is no longer a straggler commit but a
+ * sustained or hosed state, which fails the cell through the regular error shape - the same
+ * "a few transients absorbed, then the honest answer" shape as the engine's own
+ * mvcc_snapshot_oldest_rw() `passes > 4` bound. A non-PROBLEM error, or the budget spent,
+ * keeps the old counted failure; the environment's fatal state answers MDBX_PANIC and is
+ * never tolerated. */
+constexpr unsigned kCloneBeginProblemBudget = 4;
 
 /* The known state: every committed txnid of the run with the exact used bytes of its snapshot,
  * derived from the writer's own quiet read transactions (mdbx_txn_info(), the transaction's own
@@ -183,7 +200,13 @@ struct ledger_t {
 
 /* The first failure detail for the final message; the later ones are not stored.
  * kinds: 0 an engine call error, 1 a ledger mismatch, 2 a txnid outside the ledger (at or
- * below the recorded maximum), 3 a round-trip mismatch, 4 the observer's own row missed. */
+ * below the recorded maximum), 3 a round-trip mismatch, 4 the observer's own row missed.
+ * The tolerated transients are not stored here and never reach these kinds nor the failures
+ * counter: the clone loop's begin-time MDBX_PROBLEM bailout (its own row kind, the je_fail
+ * row with the site "cloner:begin-problem" and the rc in the txnid column) is counted in
+ * shared_state::begin_bailouts and lands in the journal only (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1186); a begin-problem beyond the
+ * kCloneBeginProblemBudget is no longer tolerated and arrives here as the kind-0 shape. */
 struct first_note_t {
   std::atomic<bool> set{false};
   std::atomic<unsigned> kind{0};
@@ -217,6 +240,10 @@ struct shared_state {
   std::atomic<uint64_t> publications{0};
   std::atomic<uint64_t> clones{0};
   std::atomic<uint64_t> clone_bailouts{0};
+  /* the tolerated begin-time MDBX_PROBLEM transients of the clone loop (the ro_seize()
+   * volatility valve, issue https://github.com/Mithril-mine/libmdbx-devel/issues/1186):
+   * diagnostics visibility, never a failure - see kCloneBeginProblemBudget */
+  std::atomic<uint64_t> begin_bailouts{0};
   std::atomic<uint64_t> observations{0};
   std::atomic<uint64_t> checked_pairs{0};
 
@@ -332,7 +359,10 @@ enum journal_event : uint8_t {
   je_list_exit,  /* mdbx_reader_list() returned; [begin, end] spans the whole call */
   je_abort,      /* the transaction aborted: the slot released */
   je_commit,     /* the write transaction committed */
-  je_fail,       /* an engine call refused; the txnid column carries the rc */
+  je_fail,       /* an engine call refused; the txnid column carries the rc. The clone loop's
+                    begin path has two sites: "cloner:begin-fail" (a counted failure) and
+                    "cloner:begin-problem" (the tolerated ro_seize() volatility transient,
+                    issue https://github.com/Mithril-mine/libmdbx-devel/issues/1186) */
   je_audit,      /* the audit's per-slot delta row: the raw slot state after the change */
   je_guard,      /* the lock region's wipe-guard changed - the wipe; txnid is the region's
                     value, retired the environment's adopted copy */
@@ -842,16 +872,32 @@ void publisher_loop(shared_state *st, slot_journal *jr) {
 }
 
 void clone_loop(shared_state *st, slot_journal *jr) {
+  /* the consecutive-tolerance counter of the begin-time MDBX_PROBLEM transients, reset by
+   * every successful begin (see kCloneBeginProblemBudget for the bound and its rationale) */
+  unsigned begin_problem_streak = 0;
   while (!st->stop.load(std::memory_order_relaxed)) {
     MDBX_txn *origin = nullptr;
     const uint64_t t0 = mdbx_tst_cpu_cycles();
     int rc = mdbx_txn_begin(st->env, nullptr, MDBX_TXN_RDONLY, &origin);
     if (rc != MDBX_SUCCESS) {
+      if (rc == MDBX_PROBLEM && begin_problem_streak < kCloneBeginProblemBudget) {
+        /* the begin path's churn/coherency backpressure valves (see
+         * kCloneBeginProblemBudget): the engine's own volatility budget spent under this
+         * unit's commit storm - a tolerated transient, the begin-path sibling of the clone
+         * bailout below; counted and journalled, never a failure (issue
+         * https://github.com/Mithril-mine/libmdbx-devel/issues/1186) */
+        jr->role(je_fail, jr_cloner, (uint64_t)rc, t0, "cloner:begin-problem");
+        st->begin_bailouts.fetch_add(1, std::memory_order_relaxed);
+        begin_problem_streak += 1;
+        std::this_thread::yield();
+        continue;
+      }
       jr->role(je_fail, jr_cloner, (uint64_t)rc, t0, "cloner:begin-fail");
       st->fail(0u, 0, 0, (uint64_t)rc);
       std::this_thread::yield();
       continue;
     }
+    begin_problem_streak = 0;
     const uint64_t origin_id = mdbx_txn_id(origin);
     jr->role(je_begin, jr_cloner, origin_id, t0, "cloner:begin");
     MDBX_txn *clone = nullptr;
@@ -1027,11 +1073,11 @@ TEST(reader_slot_producer_fence_gh1048, reader_list_pairs_stay_coherent) {
   mdbx_tst_journal_hook(nullptr, nullptr);
 
   std::cout << "[ gh1048 ] commits " << st.commits.load() << ", publications " << st.publications.load() << ", clones "
-            << st.clones.load() << " (bailouts " << st.clone_bailouts.load() << "), observations "
-            << st.observations.load() << ", checked pairs " << st.checked_pairs.load() << ", failures "
-            << st.failures.load() << " (engine " << st.kind_counts[0].load() << ", ledger " << st.kind_counts[1].load()
-            << ", unknown-old " << st.kind_counts[2].load() << ", roundtrip " << st.kind_counts[3].load()
-            << ", own-row " << st.kind_counts[4].load() << ")" << std::endl;
+            << st.clones.load() << " (bailouts " << st.clone_bailouts.load() << ", begin-problems "
+            << st.begin_bailouts.load() << "), observations " << st.observations.load() << ", checked pairs "
+            << st.checked_pairs.load() << ", failures " << st.failures.load() << " (engine " << st.kind_counts[0].load()
+            << ", ledger " << st.kind_counts[1].load() << ", unknown-old " << st.kind_counts[2].load() << ", roundtrip "
+            << st.kind_counts[3].load() << ", own-row " << st.kind_counts[4].load() << ")" << std::endl;
   EXPECT_GT(st.commits.load(), 0u) << "the writer must actually run";
   EXPECT_GT(st.publications.load(), 0u) << "the plain publisher must actually run";
   EXPECT_GT(st.clones.load(), 0u) << "the clone publisher must actually run";
