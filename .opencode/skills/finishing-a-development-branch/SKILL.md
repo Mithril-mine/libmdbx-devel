@@ -10,13 +10,17 @@ deliberately.*
 
 ## Before deciding
 
-1. **Green state required**:
+1. **Push verified**: `git push` is never piped through `tail`/`&&` chains that
+   can mask its exit code; after a history rewrite, check HEAD sits on the branch;
+   every push is verified with `git ls-remote <remote> <branch>` showing the
+   intended head.
+2. **Green state required**:
    - Level 2 (`ctest`) green; `make smoke` green.
    - Engine changes: sanitizer levels (4) run; stochastic (6) run at least once per PR.
    - `make check` (level 3) if build files/headers changed.
-2. **Review resolved**: all threads addressed or explicitly deferred with the human; decision
+3. **Review resolved**: all threads addressed or explicitly deferred with the human; decision
    `approve` (or maintainer's merge approval) on SourceCraft.
-3. **CI green**: the three SourceCraft workflows passed for the PR.
+4. **CI green**: the three SourceCraft workflows passed for the PR.
 
 ## Decision options
 
