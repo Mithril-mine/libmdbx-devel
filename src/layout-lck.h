@@ -265,7 +265,7 @@ typedef struct shared_lck {
 
   /* The wipe-guard of the lock region, the permanent sentinel against a second
    * initialization of the region under a live reader-table scan - the lemma
-   * `@anchor:lck-region-wipe-guard` of docs/engineering/libmdbx-invariants.md,
+   * `@anchor:lck-region-wipe-guard` of docs/engineering/libmdbx-invariants/lemma-lck-region-wipe-guard.md,
    * the incident of issue https://github.com/Mithril-mine/libmdbx-devel/issues/1117.
    * A fresh random non-zero value is minted at every exclusive seize, right after
    * the memset wipe (src/lck.c, `@anchor:lck-region-wipe-guard-mint`), and every

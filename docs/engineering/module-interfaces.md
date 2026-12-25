@@ -122,7 +122,7 @@ internals.h ◄── каждый модуль src/*.c
 |---|---|
 | PNL/DML/TXL | `pnl_merge` (флаг дубликата = сумма−1; мусор при флаге), `pnl_cut` (границы proof by call-sites), `pnl_need/append*` (reserve-first), `dml_*` |
 | DPL/RKL | `txn_dpl_append` (pivot-эвристика 42), `dpl_setlen` (сентинелл, НЕ клампит sorted), `rkl_push/pop/hole` (I1–I5) |
-| Мета/dxb | `meta_snap/meta_update_begin/end` (двухфазный протокол; L6-записи общие для mapping- и alias-ноги, `meta_alias_update_begin/end`), `meta_validate` (14 reject-ветвей), `dxb_sync_locked` (полная карта выходов; обновление `wr.troika` цепочки пишущих txn — лемма `sync-tap-writer-chain` ниже в этом разделе), `dxb_shrink_*` (two-phase), `meta_rw_alias_*` + `osal_alias_map/unmap/guard_map/place_preheld` (read-write alias, лемма `meta-rw-alias` `libmdbx-invariants.md` §7.2) |
+| Мета/dxb | `meta_snap/meta_update_begin/end` (двухфазный протокол; L6-записи общие для mapping- и alias-ноги, `meta_alias_update_begin/end`), `meta_validate` (14 reject-ветвей), `dxb_sync_locked` (полная карта выходов; обновление `wr.troika` цепочки пишущих txn — лемма `sync-tap-writer-chain` ниже в этом разделе), `dxb_shrink_*` (two-phase), `meta_rw_alias_*` + `osal_alias_map/unmap/guard_map/place_preheld` (read-write alias, лемма `meta-rw-alias` `libmdbx-invariants/verification-catalog.md`) |
 | Страницы/node | `page_new/dirty/touch*/unspill/retire_ex/shadow_*`, `page_check` (полнота и unchecked-список), `iov_*`, `node_add*/del/shrink` |
 | Дерево/dbi/table | `tree_search/rebalance/propagate_key/drop`, `tree_cutoff_*`, `walk_pages/tbl/pgno`, `dbi_open/update/import/rename`, `tbl_*` |
 | Курсоры | `cursor_seek/ops` (таблица исходов R1–R5), `cursor_put(MULTIPLE)/del`, `cursor_distance/distribute`, предикаты `cursor.h` |
@@ -149,13 +149,13 @@ internals.h ◄── каждый модуль src/*.c
 (`txn_basal_commit()` в `src/txn-basal.c`, `gc_alloc_ex()` в `src/gc-get.c`,
 `defrag_load_gc()` в `src/defrag.c`), локальная тройка setup'а
 (`dxb_setup()` в `src/dxb.c`). Транспорт записи меты — лемма
-`meta-rw-alias` ([`libmdbx-invariants.md`](libmdbx-invariants.md)), правило
+`meta-rw-alias` ([`libmdbx-invariants/verification-catalog.md`](libmdbx-invariants/verification-catalog.md)), правило
 выборов тройки — `troika-tie-rule` (там же). Комментарий у места записи в
 `src/dxb.c` цитирует имя леммы.
 
 Правило сопровождения: при изменении контракта примитива обновить
 соответствующую строку этой секции и
-[`libmdbx-invariants.md`](libmdbx-invariants.md) §7 — они являются
+[`libmdbx-invariants/verification-catalog.md`](libmdbx-invariants/verification-catalog.md) — они являются
 эталоном pre/post для ревью.
 
 ## 7. Известные пробелы (known gaps)

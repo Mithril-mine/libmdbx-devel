@@ -22,8 +22,8 @@
 // regressions do not pin (the oracle is the contract itself: mdbx.h's retval docs and the
 // table-absent-in-snapshot-codes, failed-open-keeps-env-handle-state, dropped-table-recreate-honest-binding,
 // dropped-table-handle-close-timing and slain-table-not-resurrected-at-basal-commit lemmas of
-// docs/engineering/libmdbx-invariants.md; the probe ran the 153-cell matrix against both the default and the
-// MDBX_ENABLE_DBI_LOCKFREE=OFF builds, with identical answers). The class' origin is the public report
+// docs/engineering/libmdbx-invariants/verification-catalog.md; the probe ran the 153-cell matrix against both the
+// default and the MDBX_ENABLE_DBI_LOCKFREE=OFF builds, with identical answers). The class' origin is the public report
 // https://github.com/Mithril-mine/libmdbx/issues/381 (the devel class
 // https://github.com/Mithril-mine/libmdbx-devel/issues/987).
 //

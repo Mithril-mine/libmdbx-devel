@@ -5,7 +5,7 @@ description: Profile for developing libmdbx features — new API functions and w
 
 # Developer profile — развитие libmdbx
 
-> Обязательный контекст: [`docs/engineering/libmdbx-invariants.md`](../../../docs/engineering/libmdbx-invariants.md),
+> Обязательный контекст: [`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants/),
 > [`docs/engineering/test-durability-strategy.md`](../../../docs/engineering/test-durability-strategy.md).
 
 ## Область

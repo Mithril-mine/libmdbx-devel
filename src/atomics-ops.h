@@ -211,7 +211,8 @@ MDBX_MAYBE_UNUSED static
    * "new high + old low" pair, pass SAFE64_INVALID_THRESHOLD with it and
    * hand out a torn txnid as a valid one - the inflated oldest would let GC
    * reuse the pages of a live reader (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1087).
-   * The lemma `@anchor:atomic64-whole-width-gate` (docs/engineering/libmdbx-invariants.md) states the rule. */
+   * The lemma `@anchor:atomic64-whole-width-gate`
+   * (docs/engineering/libmdbx-invariants/lemma-atomic64-whole-width-gate.md) states the rule. */
   return atomic_load_explicit(MDBX_c11a_ro(uint64_t, p), mo_c11_load(order));
 #elif !defined(MDBX_HAVE_C11ATOMICS) && MDBX_64BIT_ATOMIC && MDBX_64BIT_CAS
   /* the same width rule without C11 atomics: the plain whole-word read is

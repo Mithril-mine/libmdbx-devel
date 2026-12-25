@@ -110,7 +110,7 @@ IPC-гейт читает слово состояния acquire-доступом
 делает видимым и содержимое `mprobe_ipc_dir`, записанное до release-store'а
 состояния. Правило явных оград — общее (лемма
 `@anchor:explicit-fence-last-resort` в
-docs/engineering/libmdbx-invariants.md): порядок выражается якорями
+docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md): порядок выражается якорями
 acquire/release или relaxed-доступами консервативных сигналов, а не оградами.
 
 ## 5. Управление: `mdbx_probe_ctl()`

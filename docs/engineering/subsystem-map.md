@@ -3,7 +3,7 @@
 > Единая карта подсистем libmdbx для оценки рисков при рефакторинге, планировании
 > тестов и доменных ревью. Источники: [`deep-dive.ru.md`](../ru/deep-dive/internals.md),
 > [`structure.md`](structure.md) (§2/§7), [`module-interfaces.md`](module-interfaces.md),
-> [`libmdbx-invariants.md`](libmdbx-invariants.md) (подсистемы S1–S14).
+> [`libmdbx-invariants/subsystems.md`](libmdbx-invariants/subsystems.md) (подсистемы S1–S14).
 > Синхронизировать с `structure.md`/`deep-dive.ru.md` при изменении
 > состава `src/` модулей.
 
@@ -28,7 +28,7 @@
 
 ## 2. Инварианты подсистем (чек-лист)
 
-Полный список — [`libmdbx-invariants.md`](libmdbx-invariants.md). Ключевое:
+Полный список — [`libmdbx-invariants/review-checklist.md`](libmdbx-invariants/review-checklist.md). Ключевое:
 
 1. **Диск-формат заморожен** — `MDBX_DATA_VERSION` неизменен; структурные правки запрещены.
 2. **Читатели wait-free** — никакие изменения не должны добавлять блокировок на путь чтения.

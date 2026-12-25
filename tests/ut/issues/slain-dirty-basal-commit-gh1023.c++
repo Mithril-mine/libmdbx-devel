@@ -25,7 +25,7 @@
 // Release build the same walk wrote the dropped table's record back into the named-tables tree, so the
 // dropped table stayed listed with an empty body. The fix skips the slain slots entirely regardless of their
 // other marks (the lemma slain-table-not-resurrected-at-basal-commit of
-// docs/engineering/libmdbx-invariants.md).
+// docs/engineering/libmdbx-invariants/verification-catalog.md).
 //
 // Legs:
 //  - the issue's own scenario (nested drop + commit, then the outer commit): before the fix a Debug build

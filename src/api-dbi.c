@@ -266,7 +266,7 @@ int mdbx_dbi_flags_ex(const MDBX_txn *txn, MDBX_dbi dbi, unsigned *flags, unsign
      * reporting the snapshot's incarnation even under MDBX_DB_ACCEDE, but the reported flags are
      * the handle-bind cache's only - an open (mdbx_dbi_open()) of a snapshot whose flags differ
      * from the registry's is refused with MDBX_INCOMPATIBLE regardless of MDBX_DB_ACCEDE (the
-     * dropped-table-recreate-honest-binding lemma of docs/engineering/libmdbx-invariants.md).
+     * dropped-table-recreate-honest-binding lemma of docs/engineering/libmdbx-invariants/verification-catalog.md).
      * Cost: one MAIN_DBI search on every call over a stale handle - DBI_STALE is not cleared
      * here, so repeated calls repeat the search; the first-touch cost class the neighbours
      * (mdbx_dbi_stat()) already pay on the stale path; zero when the handle is not stale. */

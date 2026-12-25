@@ -14,7 +14,8 @@
 > переходе мест внутри функций на явные якоря, на master `7a9d8ecbb`; якорь
 > сверяется заново, когда меняется его файл. Смежные документы: правила R1–R5
 > и инварианты PAIR-N6/N7, INV-CC4/CC5 —
-> [libmdbx-invariants.md](libmdbx-invariants.md) §5, §7 (цитируются, не
+> [libmdbx-invariants/cursor-determinism.md](libmdbx-invariants/cursor-determinism.md),
+> [libmdbx-invariants/verification-catalog.md](libmdbx-invariants/verification-catalog.md) (цитируются, не
 > дублируются); зонный контракт байта состояния — шапка
 > [src/cursor.h](../../src/cursor.h). Родственные issues:
 > [#301](https://github.com/Mithril-mine/libmdbx-devel/issues/301),
@@ -534,7 +535,7 @@ Vx; GET_CURRENT и GCK=`NOTFOUND` (гейт eof-зоны внешнего; до
 
 ### 5.12 `mdbx_cursor_put` — постсостояния и флаги
 
-Каждый пишущий put оставляет курсор на записанной записи без меток конца данных — состояние `R` (якоря `cursor-put-current-inplace-refill`, `cursor-put-overflow-inplace-refill`, `cursor-put-fixparent-inplace-refill`, общий выход `cursor-put-shared-exit-refill`); put без новой записи не позиционирует курсор на новую запись: те же данные под `MDBX_CURRENT` (`cursor-put-same-data-nothing-to-update`) сохраняют состояние курсора, пустая пачка `MDBX_MULTIPLE` (`cursor-put-multiple-empty-after-delete`) оставляет курсор там, куда его поставило удаление (без `CURRENT` — `cursor-put-multiple-zero-len-success`, возврат до всякого поиска). Лемма `cursor-put-writes-leave-filled` — в `libmdbx-invariants.md`.
+Каждый пишущий put оставляет курсор на записанной записи без меток конца данных — состояние `R` (якоря `cursor-put-current-inplace-refill`, `cursor-put-overflow-inplace-refill`, `cursor-put-fixparent-inplace-refill`, общий выход `cursor-put-shared-exit-refill`); put без новой записи не позиционирует курсор на новую запись: те же данные под `MDBX_CURRENT` (`cursor-put-same-data-nothing-to-update`) сохраняют состояние курсора, пустая пачка `MDBX_MULTIPLE` (`cursor-put-multiple-empty-after-delete`) оставляет курсор там, куда его поставило удаление (без `CURRENT` — `cursor-put-multiple-zero-len-success`, возврат до всякого поиска). Лемма `cursor-put-writes-leave-filled` — в `libmdbx-invariants/verification-catalog.md`.
 
 | Ситуация | Исход |
 |---|---|
@@ -631,7 +632,7 @@ Vx; GET_CURRENT и GCK=`NOTFOUND` (гейт eof-зоны внешнего; до
 отказавший шаг. Различает их одно сравнение счётчика таблицы на выходе
 `tree_cutoff_range()` и `mdbx_cursor_bunch_delete()`: счётчик следует за каждым
 удалением выреза раньше, чем ошибка сможет вернуться, — свойство
-`INV-CUT-COUNT` [libmdbx-invariants.md](libmdbx-invariants.md) §7.4 с сайтами
+`INV-CUT-COUNT` [libmdbx-invariants/verification-catalog.md](libmdbx-invariants/verification-catalog.md) с сайтами
 и доказательством. Отсюда `number_of_affected` после ошибки равен числу
 удалённых записей, с двумя исключениями: вырез всего дерева, счётчик которого
 обнуляется лишь по завершении, и отказ при удалении листа диапазона, где
@@ -872,8 +873,8 @@ N/P (`ENODATA`) по eof-проверке, `scan` останавливается
 - **Воссоздание реализации**: разделы 2–3 задают структуру и законы;
   разделы 5–6 — поведение, достаточное для независимой реализации; код
   служит только якорями.
-- Правила R1–R5 ([libmdbx-invariants.md](libmdbx-invariants.md) §5) и
-  PAIR-N6/N7, INV-CC4/CC5 (§7) сохраняют силу; при изменении любой
+- Правила R1–R5 ([libmdbx-invariants/cursor-determinism.md](libmdbx-invariants/cursor-determinism.md)) и
+  PAIR-N6/N7, INV-CC4/CC5 ([libmdbx-invariants/verification-catalog.md](libmdbx-invariants/verification-catalog.md)) сохраняют силу; при изменении любой
   таблицы этого документа — перезапуск измерителя и обновление лога в
   том же PR.
 

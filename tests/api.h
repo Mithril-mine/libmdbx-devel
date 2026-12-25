@@ -208,7 +208,7 @@ LIBMDBX_API int mdbx_tst_reader_slots(const MDBX_env *env, MDBX_tst_reader_slot_
 
 /** \brief The lock region's wipe-guard pair: the region's current value and the
  * environment's adopted copy (lck_t::wipe_guard and MDBX_env::lck_wipe_guard, the lemma
- * `@anchor:lck-region-wipe-guard` of docs/engineering/libmdbx-invariants.md).
+ * `@anchor:lck-region-wipe-guard` of docs/engineering/libmdbx-invariants/lemma-lck-region-wipe-guard.md).
  *
  * A region value that differs from the environment's copy means the lock region was
  * initialized again after this environment adopted it - the wipe the reader-table scan

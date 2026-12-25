@@ -599,7 +599,7 @@ __cold int dxb_setup(MDBX_env *env, const int lck_rc, const mdbx_mode_t mode_bit
    * mode creates it as well (its datafile is mapped as usual), the read-only and WRITEMAP ones
    * do not (their commits need no meta write through an alias). See meta_rw_alias_setup() above
    * for why the mapped writes bypass the byte-range locks, and the meta-rw-alias lemma of
-   * docs/engineering/libmdbx-invariants.md. */
+   * docs/engineering/libmdbx-invariants/verification-catalog.md. */
   if (alias_option_applies) {
     err = meta_rw_alias_setup(env, alias_span_slot);
     if (unlikely(err != MDBX_SUCCESS))
@@ -949,7 +949,7 @@ static pgno_t dxb_shrink_bottom(const MDBX_env *env, const meta_t *const pending
 /* The read-write ALIAS view of the datafile's meta-pages region, through which the commit
  * without MDBX_WRITEMAP writes the metas with direct ordered stores (issue
  * https://github.com/Mithril-mine/libmdbx/issues/380). See the meta-rw-alias lemma of
- * docs/engineering/libmdbx-invariants.md; the decoders and the alias-shaped L6 stores live
+ * docs/engineering/libmdbx-invariants/verification-catalog.md; the decoders and the alias-shaped L6 stores live
  * in src/meta.h. The alias is an independent VMA/view of the same file: the POSIX mremap MAYMOVE
  * and the Windows unmap+re-map move (or re-create) the main mapping's view, never the alias, so
  * the stored reference must be absolute (the XOR-scrambled base address) and not an offset. */
@@ -1568,7 +1568,8 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
       unaligned_poke_u64(4, target->sign, DATASIGN_WEAK);
       /* The erase-to-image edge: the release-stores above order only what precedes them, so the
        * plain image stores below need this producer fence - the carve-out of
-       * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants.md). */
+       * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md).
+       */
       /* @anchor: meta-commit-erase-image-fence */
       osal_fence_producer();
 #if MDBX_CHECKING > 0 || MDBX_DEBUG > 0
@@ -1673,7 +1674,8 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
         meta_alias_update_begin(env, alias, pending->unsafe_txnid);
         /* The erase-to-image edge: the release-stores above order only what precedes them, so
          * the plain image stores below need this producer fence - the carve-out of
-         * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants.md). */
+         * `@anchor:explicit-fence-last-resort`
+         * (docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md). */
         osal_fence_producer();
         /* the immutable header fields, which the L6 stores don't carry: copied here, while the
          * meta is unselectable, so the view holds the complete image and the idempotent pwrite
@@ -1695,7 +1697,7 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
         osal_fence_producer();
       } else {
         /* The pwrite arm, the master's two-write protocol - the lemma
-         * `@anchor:meta-two-pwrite-update` (docs/engineering/libmdbx-invariants.md): the
+         * `@anchor:meta-two-pwrite-update` (docs/engineering/libmdbx-invariants/lemma-meta-two-pwrite-update.md): the
          * readers see the meta-page through the mapping while pwrite() copies it, and the copy
          * is NOT ordered inside - the kernel copies with fast-string operations (rep movsb on
          * the CPUs with ERMS), whose stores may become visible out of address order on any
@@ -1741,12 +1743,11 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
       /* The durability write of the complete image, the common tail of both transports: the
        * identity write of the two-write protocol - no fence, the syscall boundary orders the
        * two copies and the identity copy's image bytes are the same values the draft has put
-       * (the lemma `@anchor:meta-two-pwrite-update`, docs/engineering/libmdbx-invariants.md) -
-       * or the alias transport's idempotent parity pwrite, which rewrites the bytes the alias
-       * has already stored. The identity write always goes through fd4meta, which is the
-       * write-through dsync descriptor - the durable leg of the lemma. A draft failure skips
-       * it: the page carries the draft alone, the unselectable resting state the failure path
-       * leaves as is. */
+       * (the lemma `@anchor:meta-two-pwrite-update`,
+       * docs/engineering/libmdbx-invariants/lemma-meta-two-pwrite-update.md) - or the alias transport's idempotent
+       * parity pwrite, which rewrites the bytes the alias has already stored. The identity write always goes through
+       * fd4meta, which is the write-through dsync descriptor - the durable leg of the lemma. A draft failure skips it:
+       * the page carries the draft alone, the unselectable resting state the failure path leaves as is. */
       if (likely(rc == MDBX_SUCCESS))
         rc = osal_pwrite(env->fd4meta, pending, sizeof(meta_t), ptr_dist(target, env->dxb_mmap.base));
       /* The fault site mutates the returned code after the stores and the durability write -

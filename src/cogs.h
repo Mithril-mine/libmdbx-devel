@@ -429,7 +429,7 @@ MDBX_MAYBE_UNUSED MDBX_CONST_FUNCTION static inline int ignore_enosys_and_eremot
  * internal flags after the close's signature CAS - no running environment is
  * left whose fatal state could be lost. Atomic operations before fences - the
  * lemma `@anchor:explicit-fence-last-resort` of
- * docs/engineering/libmdbx-invariants.md. */
+ * docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md. */
 static __always_inline void env_set_fatal_error(MDBX_env *env) { atomic_or32(&env->flags, ENV_FATAL_ERROR); }
 
 static inline int check_env(const MDBX_env *env, const bool wanna_active) {

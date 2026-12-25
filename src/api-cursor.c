@@ -968,7 +968,7 @@ int mdbx_cursor_bunch_delete(MDBX_cursor *mc, MDBX_bunch_action_t action, uint64
   if (unlikely(MDBX_IS_ERROR(rc) && save_items != mc->tree->items))
     /* A cut cannot be undone once a record is deleted, so the transaction
      * must not be committed. The count of the table follows every deletion
-     * of the cut (INV-CUT-COUNT of docs/engineering/libmdbx-invariants.md),
+     * of the cut (INV-CUT-COUNT of docs/engineering/libmdbx-invariants/verification-catalog.md),
      * so an error that returns with the count changed has deleted a record.
      * The range actions are marked by tree_cutoff_range(), which compares
      * the same way; here it is for the two actions of cursor_del(). */

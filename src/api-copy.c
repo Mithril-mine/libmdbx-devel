@@ -784,7 +784,7 @@ __cold static int copy2fd(MDBX_txn *txn, mdbx_filehandle_t fd, MDBX_copy_flags_t
      * transaction the copy runs on marked broken, for a caller that ignores
      * the error must not keep the operation working (the
      * "cursor-full-marks-transaction" lemma of
-     * docs/engineering/libmdbx-invariants.md). copy_asis() returns neither
+     * docs/engineering/libmdbx-invariants/verification-catalog.md). copy_asis() returns neither
      * code, so the check is inert on the non-compacting leg. The one
      * exception to the unchanged return: an osal_thread_join() failure after
      * an indicator was already detected returns its own code instead, and

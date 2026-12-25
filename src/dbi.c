@@ -527,7 +527,7 @@ static __always_inline void tst_dbi_rebind_hold_consult(MDBX_env *const env) {
  * отказать: check_table_flags() пользовательских флагов выполнен при входе
  * в mdbx_dbi_open(). Выполняется только после успешного пересоздания
  * таблицы, чтобы отказ не трогал реестр (лемма
- * failed-open-keeps-env-handle-state из docs/engineering/libmdbx-invariants.md). */
+ * failed-open-keeps-env-handle-state из docs/engineering/libmdbx-invariants/verification-catalog.md). */
 static __cold int dbi_rebind(MDBX_txn *txn, const size_t dbi, unsigned user_flags, MDBX_cmp_func keycmp,
                              MDBX_cmp_func datacmp) {
   MDBX_env *const env = txn->env;
@@ -1004,7 +1004,7 @@ static int dbi_open_locked(MDBX_txn *txn, cursor_couple_t *maindb_cx, unsigned u
        * access yields 0 for a slot this transaction has not imported yet - the correct shape,
        * since a commit-time drop closes the slot (the scan cannot match it) and a family-local
        * drop defines the state itself (the dbi-state-shape-of-unimported-slot lemma of
-       * docs/engineering/libmdbx-invariants.md). A direct read would depend on the recycled
+       * docs/engineering/libmdbx-invariants/verification-catalog.md). A direct read would depend on the recycled
        * transaction's memory, which the setup declares by VALGRIND_MAKE_MEM_UNDEFINED(). */
       const uint8_t drop_shape = dbi_state(txn, slot);
       family_bits = drop_shape & (DBI_CREAT | DBI_FRESH | DBI_DIRTY);
@@ -1088,8 +1088,8 @@ static int dbi_open_locked(MDBX_txn *txn, cursor_couple_t *maindb_cx, unsigned u
       /* Every arrival here is from the scan above, i.e. the slot was found by its name with the DB_VALID
        * registry state: a foreign, live slot that this call does not own. A failed open must leave the
        * environment's handle state untouched (the failed-open-keeps-env-handle-state lemma of
-       * docs/engineering/libmdbx-invariants.md): whatever this attempt wrote, it wrote to the transaction's
-       * own copy only - dbi_import() and the scan-branch resets wrote txn->dbi_state/txn->dbi_seqs/
+       * docs/engineering/libmdbx-invariants/verification-catalog.md): whatever this attempt wrote, it wrote to the
+       * transaction's own copy only - dbi_import() and the scan-branch resets wrote txn->dbi_state/txn->dbi_seqs/
        * txn->dbs[slot].flags, tbl_fetch() wrote txn->dbs[slot] before its own validation - and
        * dbi_close_locked() rolls none of that back (it only clears the registry's slot). Closing the slot
        * here would break every other holder of the handle: their next touch answers MDBX_BAD_DBI, and the
@@ -1343,7 +1343,7 @@ int dbi_open(MDBX_txn *txn, const MDBX_val *const name, unsigned user_flags, MDB
      * the registry writers read only the registry under dbi_lock, so the
      * full fence would just drain the store buffer; see the lemma
      * `@anchor:explicit-fence-last-resort`
-     * (docs/engineering/libmdbx-invariants.md). The cost advantage holds
+     * (docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md). The cost advantage holds
      * only for the legs where osal_fence_consumer() resolves to an acquire
      * fence: on the generic fallback leg it calls osal_fence_full() and
      * costs a full barrier. The >= 1 second defer delay of
@@ -1381,7 +1381,7 @@ int dbi_open(MDBX_txn *txn, const MDBX_val *const name, unsigned user_flags, MDB
        * imported shape keeps the branches below as before). Routed to the locking slowpath instead,
        * the collision would silently re-open the table (possibly reusing the just-freed slot) - the
        * early refusal is the smaller surprise (the dbi-state-shape-of-unimported-slot lemma of
-       * docs/engineering/libmdbx-invariants.md). */
+       * docs/engineering/libmdbx-invariants/verification-catalog.md). */
       if (dbi_state(txn, slot) & DBI_SLAIN) {
         /* таблица была удалена в этой или в зафиксированной дочерней транзакции,
          * метка может быть в композиции с битами «новой таблицы» семьи */

@@ -5,7 +5,7 @@ description: Profile for testing libmdbx — monolithic test decomposition, char
 
 # Testing profile — тестирование libmdbx
 
-> Обязательный контекст: [`docs/engineering/libmdbx-invariants.md`](../../../docs/engineering/libmdbx-invariants.md),
+> Обязательный контекст: [`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants/),
 > [`docs/engineering/test-durability-strategy.md`](../../../docs/engineering/test-durability-strategy.md).
 >
 > Смежные материалы: [`docs/engineering/testing-methodology.md`](../../../docs/engineering/testing-methodology.md)

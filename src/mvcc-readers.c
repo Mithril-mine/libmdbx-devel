@@ -164,7 +164,7 @@ __hot orsi_rw_t mvcc_snapshot_oldest_rw(const MDBX_txn *const txn, const bool ma
        * validation re-reads below (happens-before) and a torn "stale used/retired +
        * fresh txnid" pair is caught by the re-reads; the lemma
        * `@anchor:reader-slot-double-read-validation-fence`
-       * (docs/engineering/libmdbx-invariants.md) states the rule */
+       * (docs/engineering/libmdbx-invariants/lemma-reader-slot-double-read-validation-fence.md) states the rule */
       const txnid_t reader_txnid = atomic_load64(&lck->rdt[i].txnid, mo_AcquireRelease);
       if (unlikely(reader_retired != atomic_load64(&lck->rdt[i].snapshot_pages_retired, mo_AcquireRelease) ||
                    reader_txnid != atomic_load64(&lck->rdt[i].txnid, mo_AcquireRelease))) {
@@ -396,7 +396,7 @@ __cold bool mvcc_kick_laggards(MDBX_txn *txn, const txnid_t straggler,
   DEBUG("DB size maxed out by reading #%" PRIaTXN, straggler);
   /* The legacy fence that stood here had no ordering duty: the kick's sampling anchors itself
    * by its own acquire reads (the lemma `@anchor:reader-slot-double-read-validation-fence`
-   * (docs/engineering/libmdbx-invariants.md) states the rule). */
+   * (docs/engineering/libmdbx-invariants/lemma-reader-slot-double-read-validation-fence.md) states the rule). */
   if (optional_obstacle) {
     optional_obstacle->pid = 0;
     optional_obstacle->tid = 0;
@@ -485,7 +485,7 @@ __cold bool mvcc_kick_laggards(MDBX_txn *txn, const txnid_t straggler,
      * rejected here (the loop re-selects) instead of leaking an unvalidated
      * retained-pages estimate into the callback's `space`; the lemma
      * `@anchor:reader-slot-double-read-validation-fence`
-     * (docs/engineering/libmdbx-invariants.md) states the rule. */
+     * (docs/engineering/libmdbx-invariants/lemma-reader-slot-double-read-validation-fence.md) states the rule. */
     if (atomic_load64(&stucked->snapshot_pages_retired, mo_AcquireRelease) != stucked_retired ||
         safe64_read(&stucked->txnid) != straggler || safe64_read(&stucked->tid) != stucked_tid || (intptr_t)pid <= 0)
       continue;

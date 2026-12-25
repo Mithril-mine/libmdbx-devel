@@ -93,7 +93,7 @@ MDBX_NOTHROW_PURE_FUNCTION static inline txnid_t constmeta_txnid(const meta_t *m
   return likely(a == b) ? a : 0;
 }
 
-/* The L6 protocol's stores (the lemma L6 of docs/engineering/libmdbx-invariants.md), shared by the
+/* The L6 protocol's stores (the lemma L6 of docs/engineering/libmdbx-invariants/verification-catalog.md), shared by the
  * main-mapping leg (MDBX_WRITEMAP, meta_update_begin/-end) and the alias leg (meta_alias_update_begin/-end):
  * erase the identity, then the release-store of the new one.
  *
@@ -107,7 +107,8 @@ MDBX_NOTHROW_PURE_FUNCTION static inline txnid_t constmeta_txnid(const meta_t *m
  * A zero head is still electable when no page is valid at all - a tap stretched by jitter4testing()
  * catches different pages in the erase windows of successive commits and samples every one zero;
  * such a head is cut off by the ro_seize() guard (`@anchor:ro-seize-torn-head-retap`, src/txn-ro.c),
- * see the lemma `@anchor:reader-slot-txnid-minimum` (docs/engineering/libmdbx-invariants.md).
+ * see the lemma `@anchor:reader-slot-txnid-minimum`
+ * (docs/engineering/libmdbx-invariants/lemma-reader-slot-txnid-minimum.md).
  *
  * The fences of the protocol (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1086): a
  * release-store orders only the stores preceding it, so the erase's release-stores leave the image
@@ -116,12 +117,11 @@ MDBX_NOTHROW_PURE_FUNCTION static inline txnid_t constmeta_txnid(const meta_t *m
  * the alias stores) take a producer fence between the erase and the image stores, and another one
  * before the durability write; the pwrite transport of the option-off builds is a separate shape
  * whose two writes need none - the lemma `@anchor:meta-two-pwrite-update`
- * (docs/engineering/libmdbx-invariants.md). The readers acquire-anchor the identity through
- * meta_snap()/meta_txnid() (src/meta.c). The erase-to-image fence is the carve-out of
- * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants.md): the image is
- * plain-structured fields, the order is not expressible by atomic accesses - the migration of
- * these plain image fields is not covered by the open #1050 (the volatile-validation family),
- * a separate decision. */
+ * (docs/engineering/libmdbx-invariants/lemma-meta-two-pwrite-update.md). The readers acquire-anchor the identity
+ * through meta_snap()/meta_txnid() (src/meta.c). The erase-to-image fence is the carve-out of
+ * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md): the
+ * image is plain-structured fields, the order is not expressible by atomic accesses - the migration of these plain
+ * image fields is not covered by the open #1050 (the volatile-validation family), a separate decision. */
 static inline void meta_update_begin_stores(meta_t *meta, txnid_t txnid) {
 #if (defined(__amd64__) || defined(__e2k__)) && !defined(ENABLE_UBSAN) && MDBX_UNALIGNED_OK >= 8
   atomic_store64((mdbx_atomic_uint64_t *)&meta->txnid_b, 0, mo_AcquireRelease);
@@ -167,9 +167,9 @@ static inline void meta_update_end(const MDBX_env *env, meta_t *meta, txnid_t tx
  * `meta_txnid()` that follows, so the re-check cannot be satisfied before both samples
  * complete, on weakly-ordered CPUs too - the acquire-load form of the former explicit load
  * fence there (bdee260b4), per the lemma `@anchor:explicit-fence-last-resort`
- * (docs/engineering/libmdbx-invariants.md). The plain fields are read through the atomic
- * union pointers, whose representation is identical; re-typing the fields themselves is the
- * rest of the volatile→atomics migration
+ * (docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md). The plain fields are read through the
+ * atomic union pointers, whose representation is identical; re-typing the fields themselves is the rest of the
+ * volatile→atomics migration
  * ([#1050](https://github.com/Mithril-mine/libmdbx-devel/issues/1050)). The pair-read shape
  * mirrors fetch_txnid() (src/meta.c), so the tearing class of the former volatile peek is
  * unchanged. */
@@ -193,7 +193,7 @@ MDBX_MAYBE_UNUSED static inline uint64_t meta_pages_retired(const volatile meta_
 
 /*----------------------------------------------------------------------------*/
 /* The read-write alias of the meta-pages region (the lemma meta-rw-alias of
- * docs/engineering/libmdbx-invariants.md): created under the MDBX_META_RW_ALIAS build option
+ * docs/engineering/libmdbx-invariants/verification-catalog.md): created under the MDBX_META_RW_ALIAS build option
  * for a writable non-WRITEMAP environment, it carries the commit's direct stores, while the
  * readers keep consuming the main mapping. Without the option (the non-default builds) no alias
  * exists and the commit runs the master's two-write pwrite() protocol. */
