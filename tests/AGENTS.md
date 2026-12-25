@@ -507,6 +507,14 @@ cell's.
   only when the slowest *reference* configuration itself needs it, otherwise
   the scale (or its per-cell override) handles the slower setup. Keep the
   call in place when adding a new registering CMakeLists.
+- **A timeout failure has exactly three remedies — fix or speed up the test, raise
+  the timeout, or remove the test** (the owner's ruling of 2026-12-25,
+  [#1162](https://github.com/Mithril-mine/libmdbx-devel/issues/1162)). Raising is
+  legitimate only per the calibration bullet above; an intermittent hang is never
+  treated by raising — in that case the limits already sat at 900/1800 s
+  against a ~100 s norm, so the raise is meaningless and its lane is a
+  diagnosis: instrument the choreography to catch
+  the next fire, do not bump the budget.
 - **The soft deadline only works when it is configured — every TEST of a
   heavy or long-running binary must carry the runtime-limit preamble**:
   `MDBX_TST_TIMEOUT_SKIP()` (or the explicit

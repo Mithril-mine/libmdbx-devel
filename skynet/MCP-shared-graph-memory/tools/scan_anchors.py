@@ -427,11 +427,8 @@ LINK_SCOPE = ("README.md", "AGENTS.md", "tests/AGENTS.md", "docs/engineering",
 # — docs/engineering/README.md именует их без цели: techdebt.md, test-coverage.md и
 # coverage-pilot-inventory.md удалены, sourcecraft/README.md и
 # skynet-protocol.md нет в этом дереве — живут на невлитой ветке skynet;
-# остались ссылки двух документов вне его строк
-EXCLUDE_LINK_DEAD = frozenset((
-    ("docs/engineering/workflows.md", "sourcecraft/README.md"),
-    ("docs/engineering/debugging-methodology.md", "techdebt.md"),
-))
+# последние две живые ссылки на такие цели убраны из документов 2026-12-25 (workflows.md, debugging-methodology.md); список пуст
+EXCLUDE_LINK_DEAD = frozenset()
 
 
 def family_of(filename: str) -> str:
