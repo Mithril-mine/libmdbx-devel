@@ -273,6 +273,25 @@ __cold static size_t reasonable_db_maxsize(void) {
   if ((uint64_t)result > ram_golden)
     result = (size_t)ram_golden;
 
+#ifdef ENABLE_MEMCHECK
+  /* In the memcheck test builds (ENABLE_MEMCHECK, defined by the memcheck
+   * flavor of the test suite and never by a user-facing build) the fresh
+   * environments are mapped with this default as the upper bound, and every
+   * env open/close flips the address-range permissions of the whole mapping
+   * under Valgrind's --track-origins=yes, which was measured as a ~48x tax
+   * per scenario for the ~19 GB RAM-derived value on a 256 KiB file
+   * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1092).
+   * Test data needs no such bound, so the default is capped to a modest
+   * 512 MiB: it covers all the test data with a headroom (the memcheck
+   * stochastic phase runs with --db-upto-mb 256, and a test needing more
+   * sets the geometry explicitly), while the builds without ENABLE_MEMCHECK
+   * are unchanged. The min with globals.mmap_limit keeps the floor for the
+   * RAM-constrained hosts. */
+  const size_t modest_default = min_unsigned(512 * MEGABYTE, globals.mmap_limit);
+  if (result > modest_default)
+    result = modest_default;
+#endif /* ENABLE_MEMCHECK */
+
   /* Round to the nearest human-readable granulation. */
   for (size_t unit = MEGABYTE; unit; unit <<= 5) {
     const size_t floor = floor_powerof2(result, unit);

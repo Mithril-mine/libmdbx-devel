@@ -64,7 +64,7 @@ Anything else → `FATAL_ERROR "The set of libmdbx source code files is incomple
 | `MDBX_META_RW_GUARD` | ON (only under `MDBX_META_RW_ALIAS`) | Places the read-write meta alias inside a guarded span of inaccessible pages; a debugging aid (pinned OFF when `MDBX_META_RW_ALIAS` is OFF) |
 | `MDBX_OUTPUT_DIR` | build dir | Binary output directory |
 | `MDBX_ALLOY_BUILD` | ON for non-DEBUG | Single-object ("alloy") build of the dev tree |
-| `ENABLE_ASAN` / `ENABLE_UBSAN` / `ENABLE_MEMCHECK` | — | Sanitizer switches (used by make targets and CI) |
+| `ENABLE_ASAN` / `ENABLE_UBSAN` / `ENABLE_MEMCHECK` | — | Sanitizer switches (used by make targets and CI); an `ENABLE_MEMCHECK` build (the memcheck flavor of the test suite) also caps the default geometry upper bound of fresh environments to a modest 512 MiB instead of the RAM-derived value (~19 GB): under Valgrind's `--track-origins=yes` every env open/close flips the permissions of the whole mapping, a ~48x tax per scenario ([issue #1092](https://github.com/Mithril-mine/libmdbx-devel/issues/1092), `reasonable_db_maxsize()`). Builds without `ENABLE_MEMCHECK` are unaffected |
 | `MDBX_PROBES` | OFF | probe-bus (mdbx-probes): controllable probe-sites + fault injection for tests; dev-only, code lives inside `dist-cutoff` + `#if MDBX_PROBES`. See `docs/engineering/probe-bus.md` |
 | `MDBX_NATIVE_SEH`, `MDBX_USE_MINCORE`, `MDBX_NEED_LIBATOMIC` | platform | Platform auto-setup |
 
