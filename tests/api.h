@@ -219,6 +219,38 @@ LIBMDBX_API int mdbx_tst_reader_slots(const MDBX_env *env, MDBX_tst_reader_slot_
  * \param env_copy      Receives the environment's adopted copy. */
 LIBMDBX_API int mdbx_tst_lck_wipe_guards(const MDBX_env *env, uint64_t *region_value, uint64_t *env_copy);
 
+/** \brief The reader-table slot journal hook of the engine: "the test installs the hook".
+ *
+ * When installed, the engine's slot-modifying sites (the seize of
+ * mvcc_bind_slot(), the publication protocol of ro_seize(), the releases and
+ * cleanups of the ending transactions, the clone's publish/rollback/bailout
+ * and the kicks of the oldest-computation and the hsr) report every operation
+ * into the test's function: \p site is a static literal naming the code
+ * location, \p slot is the slot's index in the reader table, \p txnid is the
+ * operation's txnid word (the word written, or the departing word a reset
+ * erases), and \p begin_cycles/\p end_cycles are the two osal_cpu_cycles()
+ * stamps of the operation's begin and end - the CPU's own counter, never the
+ * OS timer ticks. The journal receives the events only for the operations
+ * completed after the install: the \p fn/\p context pair must be installed
+ * before the threads and environments that produce the events and must not
+ * be changed while they run (plain stores, no locking). Uninstalled (the
+ * default) the engine pays one not-taken branch per site.
+ *
+ * \param fn       The receiver, nullptr to uninstall.
+ * \param context  The receiver's context, handed back as the first argument. */
+typedef void (*MDBX_tst_rdt_journal_fn_t)(void *context, const char *site, unsigned slot, uint64_t txnid,
+                                          uint64_t begin_cycles, uint64_t end_cycles);
+
+/** \brief Installs (or uninstalls) the reader-table slot journal hook, see
+ * MDBX_tst_rdt_journal_fn_t. */
+LIBMDBX_API void mdbx_tst_journal_hook(MDBX_tst_rdt_journal_fn_t fn, void *context);
+
+/** \brief Reads the CPU's own cycle counter (osal_cpu_cycles()): the same clock
+ * the engine's journal-hook events are stamped with, for a test's own rows
+ * and for the anchor pairs against CLOCK_MONOTONIC. Zeros on the legs
+ * without a user-space counter. */
+LIBMDBX_API uint64_t mdbx_tst_cpu_cycles(void);
+
 /** \brief Restores the mmap limit previously overridden.
  *
  * \param previous  The value returned by mdbx_tst_override_mmap_limit(). */

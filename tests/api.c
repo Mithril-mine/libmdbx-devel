@@ -834,6 +834,21 @@ STATIC_ASSERT_MSG(sizeof(MDBX_tst_reader_slot_t) == 40, "reader-slot snapshot si
 STATIC_ASSERT_MSG(offsetof(MDBX_tst_reader_slot_t, txnid_raw) == 16, "reader-slot snapshot txnid offset");
 STATIC_ASSERT_MSG(offsetof(MDBX_tst_reader_slot_t, pages_retired) == 32, "reader-slot snapshot retired offset");
 
+__cold void mdbx_tst_journal_hook(MDBX_tst_rdt_journal_fn_t fn, void *context) {
+  /* the context is stored before the pointer, so an armed read of the pointer
+   * (the engine's sites) never sees a receiver without its context; the plain
+   * stores rely on the install's contract: before the event-producing
+   * threads/environments exist, no concurrent change while they run */
+  tst_rdt_journal_ctx = context;
+  tst_rdt_journal_hook = fn;
+}
+
+__cold uint64_t mdbx_tst_cpu_cycles(void) { return osal_cpu_cycles(); }
+
+/* The journal-hook signature's pin against the live engine definition. */
+STATIC_ASSERT_MSG(sizeof(MDBX_tst_rdt_journal_fn_t) == sizeof(tst_rdt_journal_fn_t),
+                  "reader-table journal hook signature");
+
 __cold uint64_t mdbx_tst_env_readahead_bytes(const MDBX_env *env) {
   if (unlikely(!env))
     return 0;

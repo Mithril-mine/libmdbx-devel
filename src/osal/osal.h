@@ -665,6 +665,47 @@ MDBX_MAYBE_UNUSED static inline int osal_pthread_mutex_lock(pthread_mutex_t *mut
 }
 #endif /* !Windows */
 
+/** \brief Reads the CPU's own cycle counter - the hardware source closest to
+ * the CPU, never the OS/system timer ticks (no clock_gettime()-family calls
+ * inside). The invariant TSC on x86/x64 and the architectural system counter
+ * (CNTVCT_EL0) on ARM64 run at a fixed rate and count since the machine's
+ * boot, so the values are monotonic within a process and comparable between
+ * the processes of one machine only approximately: the x86 TSC is not
+ * architecturally guaranteed to be synchronized across cores/packages and
+ * may drift between them, while the ARM64 system counter is a single
+ * architectural counter for all the cores. A leg without a known user-space
+ * counter yields zeros - the consumers must treat an all-zero stream as "no
+ * hardware clock" rather than a valid timeline. For a cross-process
+ * alignment the readers should anchor the counter against CLOCK_MONOTONIC
+ * (a pair of samples taken back-to-back), as the tests' slot journals do. */
+#if defined(_MSC_VER) && !defined(__clang__) &&                                                                        \
+    (defined(_M_IX86) || defined(_M_X64) || defined(_M_ARM64) || defined(_M_ARM64EC))
+#include <intrin.h> /* __rdtsc(), _ReadStatusReg(ARM64_CNTVCT) */
+#endif
+MDBX_MAYBE_UNUSED static inline uint64_t osal_cpu_cycles(void) {
+#if defined(__i386__) || defined(__x86_64__) || defined(_M_IX86) || defined(_M_X64)
+#if defined(_MSC_VER) && !defined(__clang__)
+  return __rdtsc();
+#else
+  return __builtin_ia32_rdtsc();
+#endif
+#elif defined(__aarch64__) || defined(_M_ARM64) || defined(_M_ARM64EC)
+#if defined(_MSC_VER) && !defined(__clang__)
+  return _ReadStatusReg(ARM64_CNTVCT);
+#else
+  uint64_t cycles;
+  __asm__ volatile("mrs %0, cntvct_el0" : "=r"(cycles));
+  return cycles;
+#endif
+#elif defined(__GNUC__) || defined(__clang__)
+  /* the compiler's generic leg: the target's cycle counter where the target
+   * has one, zeros where it has not (GCC/Clang documentation) */
+  return __builtin_readcyclecounter();
+#else
+  return 0 /* unknown leg: no CPU counter */;
+#endif
+}
+
 MDBX_INTERNAL uint64_t osal_monotime(void);
 MDBX_INTERNAL uint64_t osal_cputime(size_t *optional_page_faults);
 MDBX_INTERNAL uint64_t osal_16dot16_to_monotime(uint32_t seconds_16dot16);

@@ -1173,3 +1173,18 @@ MDBX_INTERNAL __cold int mprobe_ipc_active(void) {
 
 #endif /* MDBX_PROBES */
 /*< dist-cutoff-end */
+
+/*> dist-cutoff-begin */
+#if MDBX_ENABLE_TESTS
+
+/* The tests' reader-table slot journal hook (the contract is in
+ * logging_and_debug.h): installed by the testing API's
+ * mdbx_tst_journal_hook() before the threads/environments that produce the
+ * events, cleared at the test's teardown. Plain definitions: the readers are
+ * the lifecycle sites' unarmed branches, the write happens-before every
+ * event-producing thread. */
+tst_rdt_journal_fn_t tst_rdt_journal_hook;
+void *tst_rdt_journal_ctx;
+
+#endif /* MDBX_ENABLE_TESTS */
+/*< dist-cutoff-end */

@@ -48,12 +48,19 @@ bsr_t mvcc_bind_slot(MDBX_env *env) {
    * slot, next publish it in lck->rdt_length.  After
    * that, it is safe for mdbx_env_close() to touch it.
    * When it will be closed, we can finally claim it. */
+  /* the slot journal's seize event: the txnid column carries the slot's
+   * prior raw word - a seized slot holding anything but the free/void shape
+   * is the hunted evidence (the wipe's published-pid-with-zero-txnid
+   * included) */
+  const uint64_t seize_begin = TST_RDT_JOURNAL_BEGIN();
+  const uint64_t seize_prior = seize_begin ? safe64_read(&result.slot->txnid) : 0;
   atomic_store32(&result.slot->pid, 0, mo_AcquireRelease);
   safe64_reset(&result.slot->txnid, true);
   if (slot == nreaders)
     env->lck->rdt_length.weak = (uint32_t)++nreaders;
   result.slot->tid.weak = (env->flags & MDBX_NOSTICKYTHREADS) ? 0 : osal_thread_self();
   atomic_store32(&result.slot->pid, env->pid, mo_AcquireRelease);
+  TST_RDT_JOURNAL("mvcc_bind_slot:seize", slot, seize_prior, seize_begin);
   lck_rdt_unlock(env);
 
   if (likely(env->flags & ENV_TXKEY)) {
@@ -166,10 +173,14 @@ __hot orsi_rw_t mvcc_snapshot_oldest_rw(const MDBX_txn *const txn, const bool ma
       }
 
       if (unlikely(reader_txnid < trusted_oldest)) {
-        if (unlikely(nothing_changed_signature == atomic_load32(&lck->rdt_refresh_flag, mo_Relaxed)) &&
-            safe64_reset_compare(&lck->rdt[i].txnid, reader_txnid)) {
-          NOTICE("kick stuck reader[%zu of %zu].pid_%zu %" PRIaTXN " < prev-oldest %" PRIaTXN ", steady-txn %" PRIaTXN,
-                 i, snap_nreaders, (size_t)pid, reader_txnid, prev_oldest, steady.txnid);
+        if (unlikely(nothing_changed_signature == atomic_load32(&lck->rdt_refresh_flag, mo_Relaxed))) {
+          const uint64_t kick_begin = TST_RDT_JOURNAL_BEGIN();
+          if (safe64_reset_compare(&lck->rdt[i].txnid, reader_txnid)) {
+            TST_RDT_JOURNAL("mvcc_snapshot_oldest_rw:kick", i, reader_txnid, kick_begin);
+            NOTICE("kick stuck reader[%zu of %zu].pid_%zu %" PRIaTXN " < prev-oldest %" PRIaTXN
+                   ", steady-txn %" PRIaTXN,
+                   i, snap_nreaders, (size_t)pid, reader_txnid, prev_oldest, steady.txnid);
+          }
         }
         continue;
       }
@@ -436,6 +447,7 @@ __cold bool mvcc_kick_laggards(MDBX_txn *txn, const txnid_t straggler,
            * Если первый CAS(slot->tid) будет НЕ успешным, то значит читатеть
            * восстановил транзакцию, либо завершил её, либо даже освободил слот.
            */
+          const uint64_t oust_begin = TST_RDT_JOURNAL_BEGIN();
           bool ousted =
 #if MDBX_64BIT_CAS
               atomic_cas64(&slot->tid, MDBX_TID_TXN_PARKED, MDBX_TID_TXN_OUSTED);
@@ -444,6 +456,8 @@ __cold bool mvcc_kick_laggards(MDBX_txn *txn, const txnid_t straggler,
 #endif
           if (likely(ousted)) {
             ousted = safe64_reset_compare(&slot->txnid, slot_snap_mvcc);
+            if (ousted)
+              TST_RDT_JOURNAL("mvcc_cleanup_dead:oust-parked", i, slot_snap_mvcc, oust_begin);
             NOTICE("ousted-%s parked read-txn %" PRIaTXN ", pid %zu, tid 0x%" PRIx64, ousted ? "complete" : "half",
                    slot_snap_mvcc, (size_t)pid, tid);
             eASSERT0(env, ousted || safe64_read(&slot->txnid) > orsi.oldest_txnid);
@@ -498,14 +512,20 @@ __cold bool mvcc_kick_laggards(MDBX_txn *txn, const txnid_t straggler,
     }
 
     if (rc > 0) {
+      /* the slot's index in the reader table, for the journal's rows below */
+      const unsigned stucked_slot = (unsigned)(stucked - lck->rdt);
       if (rc == 1) {
         /* hsr reported transaction (will be) aborted asynchronous */
-        safe64_reset_compare(&stucked->txnid, straggler);
+        const uint64_t hsr_begin = TST_RDT_JOURNAL_BEGIN();
+        if (safe64_reset_compare(&stucked->txnid, straggler))
+          TST_RDT_JOURNAL("mvcc_cleanup_dead:hsr-abort", stucked_slot, straggler, hsr_begin);
       } else {
         /* hsr reported reader process was killed and slot should be cleared */
+        const uint64_t hsr_begin = TST_RDT_JOURNAL_BEGIN();
         safe64_reset(&stucked->txnid, true);
         atomic_store64(&stucked->tid, MDBX_TID_TXN_OUSTED, mo_Relaxed);
         atomic_store32(&stucked->pid, 0, mo_AcquireRelease);
+        TST_RDT_JOURNAL("mvcc_cleanup_dead:hsr-dead", stucked_slot, straggler, hsr_begin);
       }
     } else if (!notify_eof_of_loop) {
 #if MDBX_ENABLE_PROFGC

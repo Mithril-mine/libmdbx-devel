@@ -459,3 +459,57 @@ LIBMDBX_API uint64_t mdbx_reader_list_zeroed_rows_seen(void);
 
 #endif /* MDBX_PROBES */
 /*< dist-cutoff-end */
+
+/* --------------------------------------------------------------------------------------------------------------- */
+
+/* Non-probe fallbacks of the tests' reader-table slot journal hook: keep the
+ * amalgamated/dist sources compiling although the hook machinery is dev-only
+ * (cut off from the amalgamation). These are zero-cost no-ops unless
+ * MDBX_ENABLE_TESTS gives the real ones below. */
+#ifndef TST_RDT_JOURNAL_BEGIN
+#define TST_RDT_JOURNAL_BEGIN() ((uint64_t)0)
+#endif
+#ifndef TST_RDT_JOURNAL
+#define TST_RDT_JOURNAL(site, slot, txnid, begin) ((void)(slot), (void)(txnid), (void)(begin))
+#endif
+
+/*> dist-cutoff-begin */
+#if MDBX_ENABLE_TESTS
+
+/* ---------------------------------------------------------------------------
+ * The tests' reader-table slot journal hook (the "the test installs the hook"
+ * form of the testing API, tests/api.{h,c} mdbx_tst_journal_hook()).
+ *
+ * The reader-slot lifecycle sites (mvcc_bind_slot()'s seize, ro_seize()'s
+ * publication, the releases/cleanups and the kicks of mvcc-readers.c,
+ * txn-ro.c and api-txn.c) report every slot-modifying operation - its static
+ * site label, the slot's index, the operation's txnid word and the two
+ * osal_cpu_cycles() stamps of its begin and end - into the journal a test
+ * installed, if any. The pointer is installed before the
+ * threads/environments that produce events and is never changed concurrently
+ * with the event flow (the tests' contract), so plain relaxed-sufficient
+ * reads are race-free; unarmed (the default and every dist shape) the cost is
+ * one not-taken branch per site. The cycles are the CPU's own counter
+ * (osal_cpu_cycles, never the OS timer ticks); the site argument is a static
+ * literal naming the code location, so a journal row answers "who and when
+ * touched the slot" without any symbolization.
+ * ------------------------------------------------------------------------- */
+
+typedef void (*tst_rdt_journal_fn_t)(void *context, const char *site, unsigned slot, uint64_t txnid,
+                                     uint64_t begin_cycles, uint64_t end_cycles);
+extern tst_rdt_journal_fn_t tst_rdt_journal_hook;
+extern void *tst_rdt_journal_ctx;
+
+#undef TST_RDT_JOURNAL_BEGIN
+#define TST_RDT_JOURNAL_BEGIN() (tst_rdt_journal_hook ? osal_cpu_cycles() : UINT64_C(0))
+
+#undef TST_RDT_JOURNAL
+#define TST_RDT_JOURNAL(site, slot, txnid, begin)                                                                      \
+  do {                                                                                                                 \
+    if (tst_rdt_journal_hook && (begin))                                                                               \
+      tst_rdt_journal_hook(tst_rdt_journal_ctx, (site), (unsigned)(slot), (uint64_t)(txnid), (begin),                  \
+                           osal_cpu_cycles());                                                                         \
+  } while (0)
+
+#endif /* MDBX_ENABLE_TESTS */
+/*< dist-cutoff-end */

@@ -82,11 +82,16 @@ static void ro_slot_release(MDBX_txn *txn) {
    * in a child env->pid is zero (see rthc_afterfork), which must not match a free slot */
   const mdbx_pid_t own_pid = MDBX_ENV_CHECKPID ? osal_getpid() : env->pid;
   if (likely(own_pid != 0) && ro_slot_pid(slot) == own_pid) {
+    /* the journal's release event: the txnid column is the departing word the
+     * reset erases (the departing reader's own txnid here) */
+    const uint64_t release_begin = TST_RDT_JOURNAL_BEGIN();
+    const uint64_t release_prior = release_begin ? safe64_read(&slot->txnid) : 0;
     safe64_reset(&slot->txnid, false);
     if ((env->flags & ENV_TXKEY) == 0)
       /* release-leg: the pid=0 must not become visible before the marker above, otherwise
        * the slot is taken for free and reused before the txnid reset completes */
       atomic_store32(&slot->pid, 0, mo_AcquireRelease);
+    TST_RDT_JOURNAL("ro_slot_release:release", slot - env->lck->rdt, release_prior, release_begin);
   }
   txn->ro.slot = nullptr;
 }
@@ -127,8 +132,11 @@ static int ro_slot_clean(MDBX_txn *txn) {
       if (safe64_read(&slot->tid) == MDBX_TID_TXN_OUSTED)
         txn->flags |= MDBX_TXN_OUSTED;
       do {
+        const uint64_t parked_begin = TST_RDT_JOURNAL_BEGIN();
+        const uint64_t parked_prior = parked_begin ? safe64_read(&slot->txnid) : 0;
         safe64_reset(&slot->txnid, false);
         atomic_store64(&slot->tid, txn->owner, mo_AcquireRelease);
+        TST_RDT_JOURNAL("ro_slot_clean:parked-reset", slot - env->lck->rdt, parked_prior, parked_begin);
         atomic_yield();
       } while (unlikely(safe64_read(&slot->txnid) < SAFE64_INVALID_THRESHOLD || safe64_read(&slot->tid) != txn->owner));
     }
@@ -139,9 +147,14 @@ static int ro_slot_clean(MDBX_txn *txn) {
      * the engine's validating consumers. The lemma
      * `@anchor:reader-slot-double-read-validation-fence`
      * (docs/engineering/libmdbx-invariants.md) states the rule */
+    /* the journal's unpublish event: the txnid column is the departing live
+     * word - the ending reader's own txnid in the regular path */
+    const uint64_t unpublish_begin = TST_RDT_JOURNAL_BEGIN();
+    const uint64_t unpublish_prior = unpublish_begin ? safe64_read(&slot->txnid) : 0;
     safe64_reset(&slot->txnid, true);
     atomic_store32(&slot->snapshot_pages_used, 0, mo_AcquireRelease);
     atomic_store32(&env->lck->rdt_refresh_flag, true, mo_Relaxed);
+    TST_RDT_JOURNAL("ro_slot_clean:unpublish", slot - env->lck->rdt, unpublish_prior, unpublish_begin);
   } else {
     ENSURE_OBJ(env, safe64_read(&slot->txnid) >= /* paranoia is appropriate here */ SAFE64_INVALID_THRESHOLD);
   }
@@ -173,6 +186,10 @@ static int ro_seize(MDBX_txn *txn) {
     }
     reader_slot_t *const slot = txn->ro.slot;
     if (likely(slot != nullptr)) {
+      /* the journal's publish event spans the whole marker→data→publish
+       * protocol: from the UINT64_MAX marker of the reset to the release
+       * publish of the fresh txnid word */
+      const uint64_t publish_begin = TST_RDT_JOURNAL_BEGIN();
       safe64_reset(&slot->txnid, true);
       /* The meta-page data fields are sampled by acquire-loads (meta.h), so each is an anchor
        * for the identity re-check below: it cannot be satisfied before both samples complete,
@@ -196,6 +213,7 @@ static int ro_seize(MDBX_txn *txn) {
       atomic_store32(&slot->snapshot_pages_used, snap_pages_used, mo_AcquireRelease);
       atomic_store64(&slot->snapshot_pages_retired, snap_pages_retired, mo_AcquireRelease);
       safe64_write(&slot->txnid, head.txnid);
+      TST_RDT_JOURNAL("ro_seize:publish", slot - env->lck->rdt, head.txnid, publish_begin);
       eASSERT1(env, ro_slot_pid(slot) == osal_getpid());
       eASSERT1(env, ro_slot_tid(slot) == ((env->flags & MDBX_NOSTICKYTHREADS) ? 0 : osal_thread_self()));
       eASSERT0(env, atomic_load64(&slot->txnid, mo_Relaxed) == head.txnid ||
@@ -500,9 +518,11 @@ int txn_ro_clone(const MDBX_txn *const origin, MDBX_txn *const clone) {
        * ro_seize() and the lemma `@anchor:reader-slot-double-read-validation-fence`
        * (docs/engineering/libmdbx-invariants.md); the clone's slot carries the UINT64_MAX
        * marker from its earlier bind/reset, sequenced-before on this thread */
+      const uint64_t clone_publish_begin = TST_RDT_JOURNAL_BEGIN();
       atomic_store32(&clone->ro.slot->snapshot_pages_used, pages_used, mo_AcquireRelease);
       atomic_store64(&clone->ro.slot->snapshot_pages_retired, pages_retired, mo_AcquireRelease);
       safe64_write(&clone->ro.slot->txnid, clone->txnid);
+      TST_RDT_JOURNAL("txn_ro_clone:publish", clone->ro.slot - env->lck->rdt, clone->txnid, clone_publish_begin);
       if (clone->flags & MDBX_TXN_PARKED) {
         atomic_store64(&clone->ro.slot->tid, MDBX_TID_TXN_PARKED, mo_AcquireRelease);
         atomic_store32(&env->lck->rdt_refresh_flag, true, mo_Relaxed);
@@ -562,6 +582,7 @@ int txn_ro_clone(const MDBX_txn *const origin, MDBX_txn *const clone) {
       /* take back what was published above, the clone stays finished;
        * deliberately duplicated by the bailout in mdbx_txn_clone() (defensive:
        * the clone's slot must be left clean regardless of the caller's path) */
+      const uint64_t clone_rollback_begin = TST_RDT_JOURNAL_BEGIN();
       if (safe64_reset_compare(&clone->ro.slot->txnid, clone->txnid)) {
         /* the release-stores carry the marker→data edge for the zeroing, as above: a reader
          * that acquires the fresh zeros cannot anchor the stale-but-valid txnid, the lemma
@@ -569,6 +590,7 @@ int txn_ro_clone(const MDBX_txn *const origin, MDBX_txn *const clone) {
          * (docs/engineering/libmdbx-invariants.md) */
         atomic_store32(&clone->ro.slot->snapshot_pages_used, 0, mo_AcquireRelease);
         atomic_store64(&clone->ro.slot->snapshot_pages_retired, 0, mo_AcquireRelease);
+        TST_RDT_JOURNAL("txn_ro_clone:rollback", clone->ro.slot - env->lck->rdt, clone->txnid, clone_rollback_begin);
       }
       if (clone->flags & MDBX_TXN_PARKED)
         atomic_store64(&clone->ro.slot->tid, clone->owner, mo_AcquireRelease);
