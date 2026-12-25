@@ -244,7 +244,33 @@ struct shared_state {
  * validates both the seq against the expected ticket and the checksum against the
  * stored payload - an inconsistent (torn or mixed) row is skipped and counted.
  * The engine is untouched; the choreography's per-call cost is one field read and
- * one ring append. */
+ * one ring append.
+ *
+ * The writer tickets (the third instrument, engine-side): the journal above sees
+ * the choreography and the raw slot shapes, but not the writes themselves - which
+ * write, of what value, touched the suffering slot's txnid word last. The engine's
+ * dev-only ring (MDBX_PROBES builds, `@anchor:wideword-writer-tickets` of
+ * src/logging_and_debug.h) records exactly that: every write to a reader-slot's
+ * txnid word through the engine's safe64_tst_* forms appends {the word's address,
+ * the written value, the monotonic ms, the kind}, and mdbx_tst_wide_word_tickets()
+ * fetches the newest-first window. The audit reads the global last ticket every
+ * tick, and at a form tick joins the window with the form slot's raw word address
+ * (MDBX_tst_reader_slot_t::txnid_word_addr) into a verdict row (T): 0 no ticket for
+ * the word in the window, 1 the engine's newest write to the word is the unpublish
+ * marker while the word reads zero - the zeroing writer is proven to be outside the
+ * engine, 3 the word holds its newest engine write's value - the shape was a
+ * transient of the choreography, 4 the marker is the engine's newest write but the
+ * word moved on to a real value, 5 a publication is the engine's newest write while
+ * the word reads zero - the word was zeroed after the publication, again from
+ * outside. Every dump carries the tickets' newest window, so the fire's own
+ * fine-grained word history survives the abort. Outside the MDBX_PROBES builds the
+ * ring does not exist: no T rows and an empty tickets window in every dump.
+ *
+ * The inode control (the fourth instrument, the file-level twin of the wipe-guard):
+ * the audit latches the lock file's identity (dev+ino, mdbx_tst_lck_fileid() of the
+ * environment's lck fd) at its start and compares it every tick - a divergence is
+ * the file being replaced or re-opened under the run, journalled (N) and dumped at
+ * once. One fstat per tick. */
 
 enum journal_event : uint8_t {
   je_begin,      /* a read transaction began: the slot's seize and bind bracketed by the call */
@@ -260,16 +286,23 @@ enum journal_event : uint8_t {
   je_guard,      /* the lock region's wipe-guard changed - the wipe; txnid is the region's
                     value, retired the environment's adopted copy */
   je_form,       /* the hunted shape: a published pid with a raw zero txnid */
+  je_ticket,     /* the reconciliation row at a form tick: the engine's global last
+                    writer ticket; txnid is the ticket's value, tid the ticket's word,
+                    pid the ticket's seq, used the form slot's verdict code, retired the
+                    ticket's monotonic ms */
+  je_inode,      /* the lock file's identity (dev+ino) changed under the run: the file
+                    was replaced or re-opened; txnid the new id's first word, retired
+                    the second */
 };
 
 enum journal_role : uint8_t { jr_writer, jr_publisher, jr_cloner, jr_observer, jr_ledger, jr_audit };
 
 /* The single letters of the dump's rows, in the events' and roles' enum order:
  * B begin, W begin-rw, C clone, I info, L list-enter, E list-exit, A abort, M commit,
- * X fail, D slot-audit, G wipe-guard, F form; w writer, p publisher, c cloner,
- * o observer, l ledger, a audit. */
+ * X fail, D slot-audit, G wipe-guard, F form, T writer-ticket, N inode; w writer,
+ * p publisher, c cloner, o observer, l ledger, a audit. */
 static inline char journal_event_letter(journal_event e) {
-  static const char letters[] = "BWCILEAMXDGF";
+  static const char letters[] = "BWCILEAMXDGFTN";
   return letters[e];
 }
 static inline char journal_role_letter(journal_role r) {
@@ -282,6 +315,10 @@ constexpr uint16_t kSlotUnknown = 0xFFFF;   /* the role events' slot: no slot nu
 constexpr unsigned kAuditSlotsCap = 64;     /* >= the unit's kMaxReaders, the raw snapshot's rows */
 constexpr unsigned kAuditTickMs = 5;        /* the audit's cadence */
 constexpr unsigned kDumpPeriodTicks = 4;    /* the dump every 4th tick, ~20 ms */
+/* the engine's writer tickets: the reconciliation fetch at a form tick and the dump's
+ * newest window (the ring holds 1024, the newest 256 cover ~a dump period of the churn) */
+constexpr size_t kAuditTicketsCap = 256;
+constexpr size_t kDumpTicketsRows = 128;
 
 struct journal_entry {
   std::atomic<uint32_t> seq; /* the append ticket + 1, release-stored last */
@@ -344,8 +381,8 @@ class slot_journal {
   uint64_t n_commits{0}, n_publications{0}, n_clones{0}, n_observations{0};
 
   uint32_t tick_now() const {
-    return uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start)
-                        .count());
+    return uint32_t(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
   }
   /* the one-shot failure report (the record contract of tests/AGENTS.md: a unit
    * does not pass with a lost record) */
@@ -418,9 +455,14 @@ public:
       return;
     }
     fprintf(file,
-            "# gh1048 slot journal v1: pid %d, capacity %u, audit tick %u ms, dump every %u ticks\n"
+            "# gh1048 slot journal v2: pid %d, capacity %u, audit tick %u ms, dump every %u ticks\n"
             "# columns: seq tick slot event role txnid tid pid used retired\n"
-            "# slot 65535 = unknown (a role event), txnid 0x... a raw word, D/G/F rows carry the raw shapes\n",
+            "# slot 65535 = unknown (a role event), txnid 0x... a raw word, D/G/F rows carry the raw shapes\n"
+            "# T rows (the engine's writer tickets, newest first): seq kind ok tick word value\n"
+            "# a T row's T-slot verdict codes: 0 no ticket for the word, 1 engine's newest write is\n"
+            "# the marker while the word reads 0 (the zeroing writer is outside the engine),\n"
+            "# 3 the word holds its newest engine write (transient), 4 marker then the word moved on,\n"
+            "# 5 a publication is the engine's newest write while the word reads 0 (zeroed after it)\n",
             int(self_pid), kJournalCapacity, kAuditTickMs, kDumpPeriodTicks);
     if (has_counters)
       fprintf(file,
@@ -433,17 +475,28 @@ public:
     for (uint64_t t = first; t < t_tail; ++t) {
       const journal_entry &e = ring[t & (kJournalCapacity - 1)];
       const uint32_t s = e.seq.load(std::memory_order_acquire);
-      if (s != uint32_t(t + 1) ||
-          e.checksum != journal_checksum(e.tick_ms, e.event, e.role, e.slot, e.txnid, e.tid, e.pid, e.used, e.retired)) {
+      if (s != uint32_t(t + 1) || e.checksum != journal_checksum(e.tick_ms, e.event, e.role, e.slot, e.txnid, e.tid,
+                                                                 e.pid, e.used, e.retired)) {
         ++torn /* a torn or overwritten row: skipped */;
         continue;
       }
       fprintf(file, "%u %u %u %c %c 0x%016" PRIx64 " 0x%016" PRIx64 " %u %u 0x%016" PRIx64 "\n", unsigned(s), e.tick_ms,
-              unsigned(e.slot), journal_event_letter(journal_event(e.event)),
-              journal_role_letter(journal_role(e.role)), e.txnid, e.tid, e.pid, e.used, e.retired);
+              unsigned(e.slot), journal_event_letter(journal_event(e.event)), journal_role_letter(journal_role(e.role)),
+              e.txnid, e.tid, e.pid, e.used, e.retired);
       ++rows;
     }
     fprintf(file, "# end of dump: tail %" PRIu64 ", rows %" PRIu64 ", torn %" PRIu64 "\n", t_tail, rows, torn);
+    /* the engine's writer tickets: the newest window, newest first (the MDBX_PROBES
+     * builds; elsewhere the ring does not exist and this window is honestly empty) */
+    MDBX_tst_wide_word_ticket_t tickets[kDumpTicketsRows];
+    size_t t_filled = 0;
+    uint64_t t_appended = 0, t_torn = 0;
+    const int t_rc = mdbx_tst_wide_word_tickets(tickets, kDumpTicketsRows, &t_filled, &t_appended, &t_torn);
+    fprintf(file, "# wide-word tickets: rc %d, appended %" PRIu64 ", walk-torn %" PRIu64 ", newest %" PRIu64 "\n", t_rc,
+            t_appended, t_torn, t_filled ? tickets[0].seq : 0);
+    for (size_t i = 0; i < t_filled; ++i)
+      fprintf(file, "T 0x%016" PRIx64 " %u %u %u 0x%016" PRIx64 " 0x%016" PRIx64 "\n", tickets[i].seq, tickets[i].kind,
+              tickets[i].ok, tickets[i].tick_ms, tickets[i].word, tickets[i].value);
     if (fflush(file) != 0)
       latch("flush error on");
   }
@@ -465,15 +518,24 @@ public:
 };
 
 /* The audit thread: the guardless raw snapshots of the reader table and of the wipe-guard
- * pair, the per-slot delta rows, the hunted form's detection and the periodic dump. The
- * scan holds no engine lock and can neither panic nor block the choreography; the thread
- * must be joined before the environment closes (the thread_releaser covers it). */
+ * pair, the per-slot delta rows, the hunted form's detection, the writer-tickets
+ * reconciliation, the lock-file identity control and the periodic dump. The scan holds no
+ * engine lock and can neither panic nor block the choreography; the thread must be joined
+ * before the environment closes (the thread_releaser covers it). */
 void audit_loop(shared_state *st, slot_journal *jr) {
   MDBX_tst_reader_slot_t rows[kAuditSlotsCap];
   MDBX_tst_reader_slot_t prev[kAuditSlotsCap];
   bool have_prev[kAuditSlotsCap] = {};
   uint64_t prev_region = 0;
   bool have_region = false;
+  /* the lock file's identity latched at the audit's start, the inode control's baseline */
+  uint64_t lck_id_a = 0, lck_id_b = 0;
+  bool have_lck_id = false;
+  /* the engine's global last writer ticket, re-read every tick (the newest-first fetch
+   * of one row) */
+  MDBX_tst_wide_word_ticket_t tickets[kAuditTicketsCap];
+  MDBX_tst_wide_word_ticket_t last_ticket{};
+  bool have_last_ticket = false;
   for (unsigned tick = 0; !st->stop.load(std::memory_order_relaxed); ++tick) {
     std::this_thread::sleep_for(std::chrono::milliseconds(kAuditTickMs));
     if (st->stop.load(std::memory_order_relaxed))
@@ -497,18 +559,72 @@ void audit_loop(shared_state *st, slot_journal *jr) {
       st->fail(0u, 0, 0, (uint64_t)rc);
       continue;
     }
+    /* the inode control: one fstat per tick, a divergence is the lock file replaced or
+     * re-opened under the run - the file-level twin of the wipe-guard change */
+    uint64_t id_a = 0, id_b = 0;
+    rc = mdbx_tst_lck_fileid(st->env, &id_a, &id_b);
+    if (rc != MDBX_SUCCESS) {
+      st->fail(0u, 0, 0, (uint64_t)rc);
+      continue;
+    }
+    if (id_a || id_b) {
+      if (!have_lck_id) {
+        lck_id_a = id_a;
+        lck_id_b = id_b;
+        have_lck_id = true;
+      } else if (lck_id_a != id_a || lck_id_b != id_b) {
+        jr->push(je_inode, jr_audit, kSlotUnknown, id_a, 0, 0, 0, id_b);
+        lck_id_a = id_a;
+        lck_id_b = id_b;
+        jr->dump();
+      }
+    }
+    /* the engine's global last writer ticket (the MDBX_PROBES builds; elsewhere the
+     * ring does not exist and appended stays zero) */
+    uint64_t appended = 0, tickets_torn = 0;
+    size_t last_filled = 0;
+    if (mdbx_tst_wide_word_tickets(tickets, 1, &last_filled, &appended, &tickets_torn) == MDBX_SUCCESS &&
+        last_filled > 0) {
+      last_ticket = tickets[0];
+      have_last_ticket = true;
+    }
     bool form = false;
     for (size_t r = 0; r < filled; ++r) {
       const MDBX_tst_reader_slot_t &row = rows[r];
-      const bool changed =
-          !have_prev[row.slot] || prev[row.slot].pid != row.pid || prev[row.slot].tid != row.tid ||
-          prev[row.slot].txnid_raw != row.txnid_raw || prev[row.slot].pages_used != row.pages_used ||
-          prev[row.slot].pages_retired != row.pages_retired;
+      const bool changed = !have_prev[row.slot] || prev[row.slot].pid != row.pid || prev[row.slot].tid != row.tid ||
+                           prev[row.slot].txnid_raw != row.txnid_raw || prev[row.slot].pages_used != row.pages_used ||
+                           prev[row.slot].pages_retired != row.pages_retired;
       if (row.pid != 0 && row.txnid_raw == 0) {
         /* the hunted shape, journalled every tick it persists (the resample evidence:
          * a raw zero with a published pid is not a transient) */
         jr->slot_row(je_form, row);
         form = true;
+        /* the reconciliation: join the engine's tickets with this slot's raw word
+         * address and journal the verdict beside the form row - the newest-first
+         * walk's first ticket for the word decides (see the T-row codes above) */
+        unsigned verdict = 0;
+        size_t t_filled = 0;
+        if (mdbx_tst_wide_word_tickets(tickets, kAuditTicketsCap, &t_filled, &appended, &tickets_torn) ==
+                MDBX_SUCCESS &&
+            t_filled > 0) {
+          for (size_t i = 0; i < t_filled; ++i) {
+            if (tickets[i].word != row.txnid_word_addr)
+              continue;
+            if (tickets[i].kind == MDBX_TST_MWW_WRITE)
+              verdict = (row.txnid_raw == tickets[i].value) ? 3 : 5;
+            else if (tickets[i].ok /* a reset or a reset-compare hit: the marker is the newest engine write */)
+              verdict = (row.txnid_raw == 0) ? 1 : 4;
+            else
+              continue /* a refused reset-compare wrote nothing: look further back */;
+            break;
+          }
+        }
+        /* the row carries the engine's global last ticket (the task's "the last
+         * ticket" reading) beside the form row; the word's own newest window rides
+         * in the dump fired at this tick */
+        jr->push(je_ticket, jr_audit, uint16_t(row.slot), have_last_ticket ? last_ticket.value : 0,
+                 have_last_ticket ? last_ticket.word : 0, have_last_ticket ? last_ticket.seq : 0, verdict,
+                 have_last_ticket ? last_ticket.tick_ms : 0);
       } else if (changed) {
         jr->slot_row(je_audit, row);
       }
