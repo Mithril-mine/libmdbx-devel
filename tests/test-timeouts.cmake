@@ -291,7 +291,18 @@ set(MDBX_TEST_TIMEOUTS
   "retired-pages-reserve-gh0605=30"
   "reverse-insertions=30"
   "rkl=30"
-  "ro-txn-corrupted-under-commit-gh0380=90"
+  # ro-txn-corrupted-under-commit-gh0380: the 90 was the same 2026-12-20 memcheck sweep's
+  # base (1d784e3dc of
+  # [PR 1066](https://github.com/Mithril-mine/libmdbx-devel/pull/1066)), sized for the unit's
+  # by-design valgrind wall (the round-budget deadline at the detector's x42); the unit now pares
+  # its budget to a quarter under valgrind
+  # ([issue 1074](https://github.com/Mithril-mine/libmdbx-devel/issues/1074)) and the solo
+  # memcheck re-measure on that shape reads 251.5s - the sweep formula (the wall x the 1.3
+  # wide-cell margin, over the x42 factor, rounded up to the 30s boundary) gives the floor 30,
+  # whose 1260s ceiling keeps ~5x of the solo measure and ~2.5-3x of the corpus contention;
+  # native stays deadline-bound at ~20s, and the Windows cells (no scale factor) pass the
+  # floor's 30s ceiling at ~x1.5 - should that leg ever flap, the base rises.
+  "ro-txn-corrupted-under-commit-gh0380=30"
   "roundtrip-fuzz=90"
   "rthc-lckless-dtor-gh0016=30"
   "safe-middle-overflow-gh0028=30"
