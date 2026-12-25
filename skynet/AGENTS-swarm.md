@@ -61,7 +61,9 @@ does not reference it.
   allow-list (`ALLOWED_PREFIXES` of
   [export-knowledge.py](MCP-shared-graph-memory/tools/export-knowledge.py)),
   and a link to a code symbol stays in the store: what must outlive the store
-  is written as a lemma or a document.
+  is written as a lemma or a document. The ADRs are exported whole,
+  regardless of the prefix allow-list, into
+  `skynet/knowledge-adr.yaml`.
 
 ## The MCP servers
 
@@ -97,7 +99,7 @@ per harness — the roles, not installation paths:
   listed in the documentation map ("Documentation map" in
   [AGENTS.md](../AGENTS.md)).
 - **Knowledge index**: [skynet/knowledge-map.md](knowledge-map.md),
-  with `skynet/knowledge-records.yaml`.
+  with `skynet/knowledge-records.yaml` and `skynet/knowledge-adr.yaml`.
 - **Writes**: an agent records as it works
   ("Interrelations: enumerate, respect, record" in
   [AGENTS.md](../AGENTS.md)) — `safe_store` (a new key, or a merge that
@@ -148,7 +150,8 @@ Full workflow: [skynet/skill-tree.md](skill-tree.md).
 ## Store summaries in git
 
 - The shared-graph-memory store summaries are exported into git
-  (`skynet/knowledge-map.md`, `skynet/knowledge-records.yaml`) and therefore
+  (`skynet/knowledge-map.md`, `skynet/knowledge-records.yaml`,
+  `skynet/knowledge-adr.yaml` — the ADRs whole) and therefore
   follow the campaign-slug rule ("Campaign findings", abbreviated, in
   [AGENTS.md](../AGENTS.md)) — write store summaries in the slug
   language, not in campaign-internal ids.
