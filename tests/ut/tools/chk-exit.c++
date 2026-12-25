@@ -67,6 +67,15 @@ namespace {
 
 const char *const kDbName = "chk-exit.mdbx";
 constexpr unsigned long kBulkRecords = 16000000;
+/* The Valgrind relief of kBulkRecords above: an eighth of the bulk (2M records), so the
+ * detector's tax on the fill and the two traversals lands near the ~50-70s target instead of
+ * the former wall (895s of the 2026-12-20 sweep, 360s of the 2026-12-25 -j48 re-measure) -
+ * this unit is volume-bound, the geometry relief of
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1092 cannot cut it
+ * (https://github.com/Mithril-mine/libmdbx-devel/issues/1074). The interrupted run still
+ * crosses the traversal marker at this size. The full 16M bulk remains for the non-Valgrind
+ * scopes (tests/AGENTS.md, "Coverage honesty"). */
+constexpr unsigned long kBulkRecordsUnderValgrind = kBulkRecords / 8;
 constexpr char kTraversalMarker[] = "Traversal B-Trees";
 constexpr char kInterruptedMark[] = "interrupted by signal";
 constexpr char kNoErrorMark[] = "No error is detected";
@@ -120,7 +129,8 @@ void make_bulk_db() {
   MDBX_dbi dbi = 0;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi));
   uint64_t key_be = 0;
-  for (unsigned long i = 0; i < kBulkRecords; ++i) {
+  const unsigned long bulk_records = mdbx_tst_running_on_valgrind() ? kBulkRecordsUnderValgrind : kBulkRecords;
+  for (unsigned long i = 0; i < bulk_records; ++i) {
     uint64_t be = to_be64(++key_be);
     MDBX_val key = {&be, sizeof(be)};
     MDBX_val value = {nullptr, 0};
