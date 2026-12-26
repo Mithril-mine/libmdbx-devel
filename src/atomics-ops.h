@@ -470,7 +470,11 @@ MDBX_MAYBE_UNUSED static __always_inline void safe64_reset(mdbx_atomic_uint64_t 
     atomic_add32(&p->low, 1) /* avoid ABA in safe64_reset_compare() */;
 #endif /* MDBX_64BIT_CAS && MDBX_64BIT_ATOMIC */
   }
-  ASSERT(p->weak >= SAFE64_INVALID_THRESHOLD);
+  /* the checking read is atomic, never the plain p->weak: the safe64 stores
+   * are type-punned atomic writes, so a plain read carries no ordering or
+   * caching relation to them and may be served from before the store above
+   * (see safe64_write() and its `@anchor:safe64-assert-atomic-read`) */
+  ASSERT(atomic_load64(p, mo_Relaxed) >= SAFE64_INVALID_THRESHOLD);
   jitter4testing(true);
 }
 
@@ -501,16 +505,36 @@ MDBX_MAYBE_UNUSED static __always_inline bool safe64_reset_compare(mdbx_atomic_u
 }
 
 MDBX_MAYBE_UNUSED static __always_inline void safe64_write(mdbx_atomic_uint64_t *p, const uint64_t v) {
-  ASSERT(p->weak >= SAFE64_INVALID_THRESHOLD);
+  /* The checking reads of this word are atomic (relaxed), never the plain
+   * p->weak: the stores of the safe64 family above are type-punned atomic
+   * writes, so a plain read has no ordering or caching relation to them -
+   * within the ro_seize()'s publish retry loop (src/txn-ro.c) the compiler
+   * may serve it from before the loop's own safe64_reset() and misfire on
+   * the stale-but-real txnid the loop republishes. The window opens for
+   * real: the kicks of mvcc_snapshot_oldest_rw() demote such stale
+   * publications, and on the weakly-ordered
+   * win-cxx-v143-win2022-arm64-debug-std17 cell the misfire was observed
+   * (the reader-slot kick choreography of issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1175, the same
+   * unit the issue https://github.com/Mithril-mine/libmdbx-devel/issues/380
+   * regression exercises). The lemma `@anchor:reader-slot-txnid-writer-set`
+   * (docs/engineering/libmdbx-invariants/lemma-reader-slot-txnid-writer-set.md)
+   * holds the word's writer-set. On the whole-width legs the relaxed load
+   * costs the same single read as the plain one (the split-read legs take
+   * the half-load stability ladder instead), and it rules the compiler's
+   * reuse out, the same way ro_slot_clean()'s snap reads the word
+   * (src/txn-ro.c, "the atomic read rules out a torn assert"). */
+  /* @anchor: safe64-assert-atomic-read */
+  ASSERT(atomic_load64(p, mo_Relaxed) >= SAFE64_INVALID_THRESHOLD);
 #if MDBX_64BIT_ATOMIC && MDBX_64BIT_CAS
   atomic_store64(p, v, mo_AcquireRelease);
 #else  /* MDBX_64BIT_ATOMIC */
   osal_fence_producer();
   /* update low-part but still value >= SAFE64_INVALID_THRESHOLD */
   atomic_store32(&p->low, (uint32_t)v, mo_Relaxed);
-  ASSERT(p->weak >= SAFE64_INVALID_THRESHOLD);
+  ASSERT(atomic_load64(p, mo_Relaxed) >= SAFE64_INVALID_THRESHOLD);
   jitter4testing(true);
-  ASSERT(p->weak >= SAFE64_INVALID_THRESHOLD);
+  ASSERT(atomic_load64(p, mo_Relaxed) >= SAFE64_INVALID_THRESHOLD);
   /* update high-part from SAFE64_INVALID_THRESHOLD to actual value */
   atomic_store32(&p->high, (uint32_t)(v >> 32), mo_AcquireRelease);
 #endif /* MDBX_64BIT_ATOMIC */

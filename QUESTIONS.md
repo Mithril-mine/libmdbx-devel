@@ -106,3 +106,51 @@ names the field's own default member initializer
 touches on POSIX (lck-less.c++) or Windows-only (windows-lck-race.c++,
 windows-mmap-extent.c++) run in that sysdeps job only through lck-less.
 
+
+## 7. The arm64-debug red (safe64_write assert) is master-level, and the arm fix touches src/ under a borderline classification
+
+The `win-cxx-v143-win2022-arm64-debug-std17` cell of run 51986221215 died in
+`ro-txn-corrupted-under-commit-gh0380` (`safe64_write`'s checking assert, the
+misfire fixed at `@anchor:safe64-assert-atomic-read` in src/atomics-ops.h —
+the commit whose message carries this section). Facts that place the failure
+at master level, not this PR's diff:
+
+- The unit, its support includes and the whole `src/` are byte-identical
+  between the PR base (master 2258ba373) and the PR head; the PR changes nine
+  other test files and the pin map — whose testing-API lint lives in the same
+  file, tests/ci/check-testing-api.py — besides this ledger.
+- The same unit and cell already produced the reader-slot kick misfire fixed
+  on master by f5cd6f2d (issue #1175), with the same log signature
+  (`kick stuck reader[0 of 1] ...` immediately before the assert); this run's
+  log carries two such kicks (txnids 379/381 and 203/205), the second about a
+  millisecond before the death (the first about 18 ms before it).
+- The same cell ran the unit green on master's own full-flavor gate
+  (run 51974870937, head 4deb6d2b6, 40.06 s) 90 minutes earlier, and on this
+  PR's own earlier head e30451c70 — dispatch run 51965919623, job
+  160671860272, the unit passed 40.05 s in the same cell at 15:24Z — the
+  unit's own header says a single green run proves nothing for this
+  choreography.
+
+The recalibration 039faf5fa could not have changed the unit's runtime shape:
+that commit only exports a nightly-gated `GTEST_RUNTIME_LIMIT` at the
+registration site (a runaway-only guard, 945 s against a 16.92 s wall), and
+it is an ancestor of master's head, i.e. present in both the green and the
+red runs alike.
+
+The borderline: the fix edits src/atomics-ops.h — engine code — which the
+house classification reserves to the owner when the cause is "engine
+semantics", i.e. a defect in the publication protocol or its use. The cause
+here is not the protocol (the lemma `@anchor:reader-slot-txnid-writer-set`
+holds: only the owner publishes real txnids, only markers come from the
+kickers) but the checking reads of the safe64 family itself: plain, unordered
+`p->weak` loads that have no caching/ordering relation to the family's
+type-punned atomic stores, inside a loop whose retry shape the kicks open for
+real on weakly-ordered hardware. The change swaps those reads for the same
+`atomic_load64(..., mo_Relaxed)` the engine already uses for this exact word
+in ro_slot_clean() ("the atomic read rules out a torn assert"); on the
+whole-width legs it costs the same single read as the plain load (the
+split-read legs take the half-load stability ladder instead), and the zero
+footprint at `MDBX_CHECKING < 1` holds. Classified as checking-code hygiene,
+not semantics — the owner may wish to re-classify or re-home the one-sentence
+rule ("checking reads of safe64 words are atomic") in the lemma or
+tests/AGENTS.md; it is recorded at the site only for now.
