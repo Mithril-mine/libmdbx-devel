@@ -30,7 +30,9 @@ on:
 jobs:
   stochastic:
     runs-on: macos-latest
-    timeout-minutes: 120
+    # Job-level time limit (the owner's directive, 2026-12-26): 60 for the
+    # nightly (schedule) runs, 30 for the manual dispatches.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 60 || 30 }}
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - name: checkout

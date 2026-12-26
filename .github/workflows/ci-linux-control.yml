@@ -30,7 +30,13 @@ on:
 jobs:
   control:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    # Job-level time limit (the owner's directive, 2026-12-26): 60 for the
+    # nightly (schedule) runs, 30 for the manual dispatches. KNOWN TENSION:
+    # this cell chains `make check` + test-ubsan + test-asan + test-assertion
+    # and is documented to take hours — the 60-minute nightly ceiling can cut
+    # a legitimate run short; splitting the cell per flavor is the follow-up
+    # decision if the nightly legs start timing out.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 60 || 30 }}
     steps:
       - name: checkout
         uses: actions/checkout@v7

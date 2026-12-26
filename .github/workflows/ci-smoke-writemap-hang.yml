@@ -72,7 +72,10 @@ jobs:
     # above).
     if: ${{ github.event.action == 'dispatch-event' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Job-level time limit (the owner's directive, 2026-12-26): 30 — this
+    # workflow only answers repository_dispatch (never a nightly); the
+    # diagnostic cell it fans out bounds its own time in ci-run.yml.
+    timeout-minutes: 30
     outputs:
       cells: ${{ steps.resolve.outputs.cells }}
       ref: ${{ steps.resolve.outputs.ref }}

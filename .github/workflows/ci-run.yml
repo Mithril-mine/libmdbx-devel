@@ -78,7 +78,10 @@ permissions:
 jobs:
   cell:
     runs-on: ${{ inputs.runs-on }}
-    timeout-minutes: 60
+    # Job-level time limit (the owner's directive, 2026-12-26): 60 for the
+    # nightly cells (inputs.nightly, the caller's schedule leg), 30 for
+    # everything else.
+    timeout-minutes: ${{ inputs.nightly == true && 60 || 30 }}
     env:
       CI_CTEST_TIMEOUT: "600"
       # NOTE: a GITHUB_ENV export in the caller's resolve job does not reach

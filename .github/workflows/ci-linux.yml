@@ -48,7 +48,10 @@ on:
 jobs:
   resolve:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Job-level time limits (the owner's directive, 2026-12-26): every job of
+    # this file carries 60 for the nightly (schedule) runs, 30 for every
+    # other trigger.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 60 || 30 }}
     outputs:
       cells: ${{ steps.resolve.outputs.cells }}
       ref: ${{ steps.resolve.outputs.ref }}
@@ -107,7 +110,7 @@ jobs:
     # test-doxygen). Needs ninja and doxygen >= 1.18 (the apt one is too old
     # and mis-attaches \param/\returns).
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: ${{ github.event_name == 'schedule' && 60 || 30 }}
     steps:
       - name: checkout
         uses: actions/checkout@v7
@@ -144,7 +147,7 @@ jobs:
     # amalgamated dist/ sources with no dev-only leftovers (probe-bus,
     # skynet/, etc.). Mirrors the former `make check` -> `dist install` leg.
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name == 'schedule' && 60 || 30 }}
     steps:
       - name: checkout
         uses: actions/checkout@v7

@@ -103,7 +103,12 @@ jobs:
     # converter. A failure here blocks the whole dispatch, including the
     # weekly coverage export.
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Job-level time limit (the owner's directive, 2026-12-26): 30 for every
+    # job of this workflow — it never runs the nightlies (its own schedule is
+    # the weekly coverage export; the nightlies belong to the per-platform
+    # workflows, whose cell jobs bound their time in ci-run.yml off the
+    # nightly input).
+    timeout-minutes: 30
     steps:
       - name: checkout
         uses: actions/checkout@v7
@@ -169,7 +174,7 @@ jobs:
     # rendering.
     name: clang-format
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - name: checkout
         uses: actions/checkout@v7
@@ -187,7 +192,7 @@ jobs:
   resolve:
     needs: [validate-config, clang-format]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     outputs:
       cells: ${{ steps.resolve.outputs.cells }}
       dist-relevant: ${{ steps.resolve.outputs.dist-relevant }}
@@ -430,7 +435,7 @@ jobs:
     name: dist (linux)
     needs: [resolve]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     # The dist proof accompanies the gate and splits off it the same way the
     # inert-docs tier splits the cells: a diff entirely under docs/** reaches
     # none of the amalgamated archive's literal make rules (docs/ru and
