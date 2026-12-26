@@ -126,7 +126,7 @@ internals.h ◄── каждый модуль src/*.c
 | DPL/RKL | `txn_dpl_append` (pivot-эвристика 42), `dpl_setlen` (сентинелл, НЕ клампит sorted), `rkl_push/pop/hole` (I1–I5) |
 | Мета/dxb | `meta_snap/meta_update_begin/end` (двухфазный протокол; L6-записи общие для mapping- и alias-ноги, `meta_alias_update_begin/end`), `meta_validate` (14 reject-ветвей), `dxb_sync_locked` (полная карта выходов; обновление `wr.troika` цепочки пишущих txn — лемма `sync-tap-writer-chain` ниже в этом разделе), `dxb_shrink_*` (two-phase), `meta_rw_alias_*` + `osal_alias_map/unmap/guard_map/place_preheld` (read-write alias, лемма `meta-rw-alias` `libmdbx-invariants/verification-catalog.md`) |
 | Страницы/node | `page_new/dirty/touch*/unspill/retire_ex/shadow_*`, `page_check` (полнота и unchecked-список), `iov_*`, `node_add*/del/shrink` |
-| Дерево/dbi/table | `tree_search/rebalance/propagate_key/drop`, `tree_cutoff_*`, `walk_pages/tbl/pgno`, `dbi_open/update/import/rename`, `tbl_*` |
+| Дерево/dbi/table | `tree_search/rebalance/propagate_key/drop`, `tree_cutoff_*`, `walk_pages/tbl/pgno`, `dbi_open/update/import/rename`, `tbl_*`; lockfree-fastpath `dbi_open()`: разыменование снимка имени до перепроверки держится на ≥1-с задержке освобождения буферов имён (`dbi_defer_release()`) — лемма `dbi-name-defer-release-hazard-window` ниже в этом разделе |
 | Курсоры | `cursor_seek/ops` (таблица исходов R1–R5), `cursor_put(MULTIPLE)/del`, `cursor_distance/distribute`, предикаты `cursor.h` |
 | Транзакции | `txn_commit/abort` (4 формы), `nested_start/join/merge/undo`, `txn_basal_commit` (окно без падающих операций), `txn_ro_park/unpark` |
 | Координация | `mvcc_bind_slot/cleanup_dead/kick_laggards`, `lck_*` (flavors), `rthc_*` (TLS/fork) |
@@ -154,6 +154,52 @@ internals.h ◄── каждый модуль src/*.c
 `meta-rw-alias` ([`libmdbx-invariants/verification-catalog.md`](libmdbx-invariants/verification-catalog.md)), правило
 выборов тройки — `troika-tie-rule` (там же). Комментарий у места записи в
 `src/dxb.c` цитирует имя леммы.
+
+<!-- @anchor: dbi-name-defer-release-hazard-window -->
+### Лемма `dbi-name-defer-release-hazard-window`: разыменование снимка имени в lockfree-fastpath `dbi_open()` держится на ≥1-с задержке освобождения буферов имён
+
+Правило сборок с `MDBX_ENABLE_DBI_LOCKFREE` (умолчание ON, `src/options.h`): lockfree-скан
+`dbi_open()` (`src/dbi.c`) снимает слот (`dbi_snap()`, `src/dbi.h`), копирует имя
+`snap_name = env->kvs[slot].name` и компаратор `env->kvs[MAIN_DBI].clc.k.cmp`, и
+сравнение имён `snap_cmp(&snap_name, name)` выполняет ДО перепроверки снимка
+(последовательность/флаги/имя против текущего реестра) — непрозрачный компаратор
+пользователя разыменовывает `snap_name.iov_base` до валидации, и перепроверка ловит
+устаревший указатель, но не отменяет уже выполненное разыменование. Безопасность этого
+разыменования при коллизии с параллельным закрытием слота держится не на атомарности
+или оградах, а на освобождении буферов имён через defer-цепочку `env->defer_free` с
+задержкой не менее секунды: за время жизни окружения все пути освобождения имён —
+`dbi_close_locked()` (`src/dbi.c`, нога `mdbx_dbi_close()`), нога закрытия семьи
+`dbi_update()` и ноги переименования с разрядкой отката переименований
+`dbi_rename_undo_discharge()` (ноги `!commit` и commit, `src/dbi.c`) — переводят буфер
+в defer-цепочку, и
+`dbi_defer_release()` (`src/dbi.c`) освобождает узел лишь по истечении
+`threshold_1second` (`osal_16dot16_to_monotime(1 * 65536)`); публикация закрытия слота
+несётся release-store'ом самой последовательности, а буфер недосягаем как узел цепочки
+до связывания — цепочка читается только под `dbi_lock` (и при teardown окружения — вне
+многопоточного окна).
+
+Граница правила: задержка лишь ограничивает окно опасности устаревшего fastpath-снимка
+и не является happens-before — она не гарантирует ни содержимое буфера (связывание
+затирает первые байты заголовком defer-узла `next`/`timestamp`), ни время жизни
+(отложенный `osal_free()` возвращает память): поток, вытесненный дольше задержки,
+разыменовывает освобождённую память — принятый класс опасности misuse-API, cf.
+hazard-loop note `mdbx_dbi_close()` (`src/api-dbi.c`), где окно гонки с параллельным
+close закрывается повторными проверками, а не задержкой. Валидация после компаратора
+составляет отдельный край — consumer-ограда fastpath-ноги
+(`@anchor:dbi-open-fastpath-consumer-fence`, `src/dbi.c`), второй санкционированный
+экземпляр леммы `@anchor:reader-slot-double-read-validation-fence`
+(`docs/engineering/libmdbx-invariants/lemma-reader-slot-double-read-validation-fence.md`);
+без lockfree-скана (`MDBX_ENABLE_DBI_LOCKFREE=OFF`) и зависимости нет — путь открытия
+идёт под `dbi_lock`, а прямой teardown `env->kvs[].name` (`src/env.c`) — за пределами
+многопоточного окна, при закрытии окружения. Комментарии механизма — при местах:
+разыменование и ограда (`@anchor:dbi-open-fastpath-consumer-fence`), закрытие слота в
+`dbi_update()` и в `dbi_close_locked()` (`src/dbi.c`). История класса: прямой
+`osal_free()` буферов в abort-ноге разрядки отката переименований
+(`dbi_rename_undo_discharge()`, нога `!commit`) гонялся со сканом (UAF) и заменён
+переводом буферов в ту же defer-цепочку
+([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)); правило записано
+лемма-обновлениями аудита атомарных операций
+([#1089](https://github.com/Mithril-mine/libmdbx-devel/issues/1089)).
 
 Правило сопровождения: при изменении контракта примитива обновить
 соответствующую строку этой секции и
