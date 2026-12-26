@@ -37,7 +37,7 @@ TEST(ut_key_comparators, ordinal_uint32) {
   }
   const mdbx::path testdb = "test-gap-ord32";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto map = txn.create_map("ord32", mdbx::key_mode::ordinal);
@@ -73,7 +73,7 @@ TEST(ut_key_comparators, ordinal_uint64) {
   }
   const mdbx::path testdb = "test-gap-ord64";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto map = txn.create_map("ord64", mdbx::key_mode::ordinal);
@@ -108,7 +108,7 @@ TEST(ut_key_comparators, reverse_keys) {
   }
   const mdbx::path testdb = "test-gap-reverse";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto map = txn.create_map("rev", mdbx::key_mode::reverse);
@@ -144,7 +144,7 @@ TEST(ut_key_comparators, lexical_long_prefixes) {
   }
   const mdbx::path testdb = "test-gap-lexical";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto map = txn.create_map("lex");
@@ -200,7 +200,7 @@ TEST(ut_key_comparators, custom_comparator) {
   }
   const mdbx::path testdb = "test-gap-custom";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   MDBX_dbi dbi;
   {
     MDBX_txn *txn;

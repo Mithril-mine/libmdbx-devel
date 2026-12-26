@@ -61,7 +61,7 @@ TEST(ut_foliage_nav, ordinal_usual) {
   }
   const mdbx::path testdb = "test-gap-fol-ord-usual";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   std::vector<uint32_t> keys;
   {
     auto txn = env.start_write();
@@ -94,7 +94,7 @@ TEST(ut_foliage_nav, ordinal_dupfix) {
   }
   const mdbx::path testdb = "test-gap-fol-ord-dupfix";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   std::vector<uint32_t> keys;
   {
     auto txn = env.start_write();
@@ -139,7 +139,7 @@ TEST(ut_foliage_nav, reverse_lexical_usual_dupfix) {
   }
   const mdbx::path testdb = "test-gap-fol-rev-lex";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     // reverse + DUPSORT с фиксированной длиной → reverse_dupfix
@@ -237,7 +237,7 @@ TEST(ut_foliage_nav, lenfast_dupfix) {
   }
   const mdbx::path testdb = "test-gap-fol-lenfast-dupfix";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto map = txn.create_map("lfd", mdbx::key_mode::usual, mdbx::value_mode::multi);
