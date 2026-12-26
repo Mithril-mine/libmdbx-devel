@@ -1070,17 +1070,19 @@ else()
         add_gtest_unit(t_cxx-txn put-matrix SUITE ut_put_matrix LABELS "ut;ut.cxx;ut.txn;ut.dbi")
         add_gtest_unit(t_cxx-txn get-ex SUITE ut_get_ex LABELS "ut;ut.cxx;ut.txn")
         add_subdirectory(ut/issues)
-        if(NOT WIN32)
-        # The Windows-only reproducer pair (https://github.com/Mithril-mine/libmdbx-devel/issues/549) merged into its own
-        # platform cluster. The bodies gate themselves with #ifdef _WIN32
-        # and skip elsewhere, so the non-Windows cells carry the skip
-        # evidence; the registration stays in this same NOT WIN32 gate the
-        # two standalone registrations occupied (moving them to a Windows
-        # gate is a separate availability change, not a consolidation).
+        # The Windows reproducer pair
+        # (https://github.com/Mithril-mine/libmdbx-devel/issues/549) merged into its own platform cluster, built and
+        # registered on the Windows cells as well - out of the NOT WIN32
+        # gate of the durability clusters below, where the two
+        # registrations originally sat: the issue's confirmation
+        # instruments must run where the defect is. The bodies gate
+        # themselves with #ifdef _WIN32 and skip elsewhere, so the POSIX
+        # cells carry the same skip evidence as before.
         add_gtest_merged(t_durability-windows SOURCES
             ut/durability/windows-mmap-extent.c++ ut/durability/windows-lck-race.c++)
         add_gtest_unit(t_durability-windows windows-mmap-extent SUITE windows_mmap_extent LABELS "ut;ut.durability")
         add_gtest_unit(t_durability-windows windows-lck-race SUITE windows_lck_race LABELS "ut;ut.durability")
+        if(NOT WIN32)
           # The crash-family merged binary (the t_api-surface scheme of
           # issue https://github.com/Mithril-mine/libmdbx-devel/issues/656): the fork-victim + probe-arming family shares one
           # binary; lock-events joins it (the same fork+probe set). The
