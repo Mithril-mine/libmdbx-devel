@@ -633,7 +633,10 @@ int dbi_update(MDBX_txn *txn, bool commit) {
            * delay guarantees neither the content nor the lifetime, and a
            * thread preempted longer than it dereferences freed memory - the
            * known misuse-API hazard class, cf. the hazard-loop note in
-           * mdbx_dbi_close() (src/api-dbi.c) */
+           * mdbx_dbi_close() (src/api-dbi.c). The canonical statement of
+           * this dependency is the lemma
+           * `@anchor:dbi-name-defer-release-hazard-window`
+           * (docs/engineering/module-interfaces.md) */
           atomic_store32(&env->dbi_seqs[dbi], seq, mo_AcquireRelease);
           item->next = defer_chain;
           defer_chain = item;
@@ -1356,7 +1359,9 @@ int dbi_open(MDBX_txn *txn, const MDBX_val *const name, unsigned user_flags, MDB
      * reclaims the buffer) - a thread preempted longer than the delay
      * dereferences freed memory, the known misuse-API hazard class of a
      * concurrent mdbx_dbi_close(), cf. the hazard-loop note in
-     * src/api-dbi.c. */
+     * src/api-dbi.c. The dependency is recorded as the lemma
+     * `@anchor:dbi-name-defer-release-hazard-window`
+     * (docs/engineering/module-interfaces.md). */
     /* @anchor: dbi-open-fastpath-consumer-fence */
     osal_fence_consumer();
     if (user_flags != MDBX_ACCEDE &&
@@ -1552,7 +1557,10 @@ static defer_free_item_t *dbi_close_locked(MDBX_env *env, size_t dbi) {
      * time window is not a happens-before, the delay guarantees neither the
      * content nor the lifetime, and a thread preempted longer than it
      * dereferences freed memory - the known misuse-API hazard class, cf. the
-     * hazard-loop note in mdbx_dbi_close() (src/api-dbi.c) */
+     * hazard-loop note in mdbx_dbi_close() (src/api-dbi.c). The canonical
+     * statement of this dependency is the lemma
+     * `@anchor:dbi-name-defer-release-hazard-window`
+     * (docs/engineering/module-interfaces.md) */
     atomic_store32(&env->dbi_seqs[dbi], seq, mo_AcquireRelease);
     defer_item->next = nullptr;
 
