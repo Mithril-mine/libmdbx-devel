@@ -63,6 +63,7 @@
 #include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
+#include "../../support/tst-getenv.h++"
 #include "../test-env.h++"
 
 #include <cstdio>
@@ -103,6 +104,9 @@ constexpr DWORD kReapMs = 1000;
  * TIMEOUT_SHORT_MS (121) of internal_seize_lck(), and the neighborhood of the
  * 2-second defusal deadline (lck-posix.c `@anchor:lck-seize-dxb-collision-deadline`, the finding's window). */
 constexpr unsigned kOffsetsMs[] = {0, 1, 4, 16, 64, 121, 300, 700, 1200, 1800, 2100, 2600};
+/* The count stays unsigned: a size_t modulus widens the index and the
+ * initialization narrows it back, MSVC C4267 under /W4 /WX. */
+constexpr unsigned kOffsetsCount = unsigned(sizeof(kOffsetsMs) / sizeof(kOffsetsMs[0]));
 
 std::string event_name(const char *what, unsigned iteration, unsigned slot) {
   char buf[96];
@@ -517,7 +521,7 @@ iteration_result run_iteration(unsigned iteration) {
       return result;
     }
 
-  const unsigned offset = kOffsetsMs[iteration % (sizeof(kOffsetsMs) / sizeof(kOffsetsMs[0]))];
+  const unsigned offset = kOffsetsMs[iteration % kOffsetsCount];
   SetEvent(opener[0].go);
   Sleep(offset);
   SetEvent(opener[1].go);
@@ -544,7 +548,8 @@ iteration_result run_iteration(unsigned iteration) {
 } // namespace
 
 TEST(windows_lck_race, DISABLED_opener) {
-  const char *const spawned = std::getenv(kOpenerVar);
+  /* the CRT-deprecation-silencing lookup (tests/support/tst-getenv.h++) */
+  const char *const spawned = mdbx_tst_getenv(kOpenerVar);
   if (!spawned || !*spawned) {
     GTEST_SKIP() << "runs only as a spawned opener child of restored_copy_two_opener_stress";
     return;
@@ -562,7 +567,7 @@ TEST(windows_lck_race, restored_copy_two_opener_stress) {
   MDBX_TST_TIMEOUT_SKIP();
 
   unsigned iterations = kDefaultIterations;
-  const char *const configured = std::getenv(kIterationsVar);
+  const char *const configured = mdbx_tst_getenv(kIterationsVar);
   if (configured && *configured) {
     const long parsed = atol(configured);
     if (parsed > 0 && parsed <= (long)kMaxIterations)
