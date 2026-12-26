@@ -38,7 +38,9 @@
   (`touch=false`) НЕ обновляют LRU — чтения дашбордов роя не искажают
   recency/score и не плодят write-txn; `touch=true` или явный `touch()` —
   принудительный учёт использования (in-memory rate-limit 60 с на запись,
-  сброс одной write-txn `_flush_touches`).
+  сброс одной write-txn `_flush_touches`; сам `touch()` — метод Store,
+  не MCP-инструмент: над MCP учёт использования делается параметром
+  `touch=true` у `recall`/`search`).
 
 ### 2.1 Синхронизация
 
@@ -130,8 +132,9 @@ MCP-сервер отдаёт его как **JSON-RPC protocol error (-32000)**
   объекту — сканом значений).
 - `simhash`: id → 64-бит хэш; конфликт-дедуп — скан (корпус мал), Hamming ≤ 3.
 - `access`: id → 24 байта `double score + uint64 last_access + uint64 count`.
-  LRU обновляется только при явном использовании (`touch()`/`touch=true` в
-  recall/search; rate-limit 60 с, `_bump_access`) — чтения по умолчанию LRU
+  LRU обновляется только при явном использовании (`touch=true` в
+  recall/search или `touch()` — метод Store, не MCP-инструмент;
+  rate-limit 60 с, `_bump_access`) — чтения по умолчанию LRU
   не кормят (D1/N9).
 - `test_metrics` / `coverage` / `ci_jobs`: слой тестов и CI, наполняется
   коллекторами (tools/collect_test_metrics.py) и методами Store;
