@@ -49,7 +49,73 @@ EXCLUDED_KEYS = {
     "proc:todo:mcpx-diagnostics",
     # агентская методология (рой), доки в workspace
     "proc:practice:superpowers-integration",
+    # записи, чьи summaries несут кампан-идентификаторы (V-NNN, F-Cn,
+    # «stream/wave/tranche», B65, окна W1..W5) — против правила «summaries
+    # в slug-языке» (AGENTS.md «Campaign findings», AGENTS-swarm.md «The
+    # store's export into git»); переписываются в slug-языке — фоновая
+    # задача, до тех пор вне экспорта (issue #1203)
+    "bug:api-env:syncbytes-truncation",
+    "bug:api-get-cached:offset-unbounded",
+    "bug:api-txn-data:put-dangling-cursor",
+    "bug:cursor-mut:fix-parent-cursor",
+    "bug:cursor:distance-eof-hard",
+    "bug:cursor:estimate-past-end",
+    "bug:cursor:key-equal-miss",
+    "bug:cursor:set-range-past",
+    "bug:cxx:erroneous-empty-source",
+    "bug:cxx:inline-api-missing",
+    "bug:cxx:printable-ascii",
+    "bug:defrag:adopted-txn-midtxn",
+    "bug:defrag:stuck-retry-noobstacles",
+    "bug:defrag:timelimit-goal-gate",
+    "bug:dxb:geo-wrap",
+    "bug:dxb:pagesize-discovery-blindspot",
+    "bug:dxb:readahead-anchor-overflow",
+    "bug:dxb:sync-locked-exception",
+    "bug:gc:crafted-interior-disorder",
+    "bug:global:rthc-postfini-reuse",
+    "bug:lck:replaced-lck-copy",
+    "bug:meta:dxb-bootid-geo",
+    "bug:meta:troika-dump-tail",
+    "bug:mvcc-readers:cleanup-dead-negative",
+    "bug:mvcc:cached-oldest-forged",
+    "bug:node:crafted-offset-guard",
+    "bug:osal:win-ior-drain",
+    "bug:osal:win-readonly-grow",
+    "bug:page-iov:max-io-bytes",
+    "bug:page-ops:subpage-threshold-assert",
+    "bug:page-ops:unspill-error-flag",
+    "bug:page-split:root-shift-oob",
+    "bug:tests:isolated-db-guard",
+    "bug:tools:cli-exit-message",
+    "bug:tools:copy-signal-options",
+    "bug:tools:drop-abort-terminated",
+    "bug:tools:load-isxdigit-signed",
+    "bug:tools:load-nul-swallow",
+    "bug:tools:logger-null-fmt",
+    "bug:tools:stat-reader-exit",
+    "bug:tree-cutoff:dump-position-latent",
+    "bug:tree-ops:bunches-removal-build",
+    "bug:txn:dbi-update-lock",
+    "bug:txn:rename-undo-nested",
+    "decision:meta:refactor-map-phases",
+    "decision:meta:refactor-map-scanner",
+    "fact:testing:perf-profile",
+    "proc:meta:refactor-map-pilot",
+    "proc:testing:gc-details-rework",
 }
+
+# единый, генератор-декларируемый список артефактов экспорта (issue #1203):
+# перечисления в AGENTS-swarm.md («Knowledge index», «The store's export
+# into git»), skills/profiles/documentation/SKILL.md и pin-списках
+# tools/scan_anchors.py (EXCLUDE_LINE_REF/GENERATED_SECTION_REF) проверяются
+# на рассинхрон с этим списком тестом (test_export_knowledge.py)
+EXPORT_ARTIFACTS = (
+    "skynet/knowledge-records.yaml",
+    "skynet/knowledge-adr.yaml",
+    "skynet/knowledge-map.md",
+)
+RECORDS_YAML, ADR_YAML, MAP_MD = EXPORT_ARTIFACTS
 
 
 def included(key: str) -> bool:
@@ -206,8 +272,12 @@ def write_map(path: str, records, links, vocab) -> None:
          "| Куда | Что |",
          "| --- | --- |",
          "| `docs/engineering/` | человеко-ориентированные доки (архитектура, сборка, структура, C++ API, тесты, бэклог техдолга…) |",
-         "| `skynet/knowledge-records.yaml` | машинный экспорт записей + связей + словаря (allow-list `ALLOWED_PREFIXES`/`EXCLUDED_KEYS` в `tools/export-knowledge.py` модуля; вне git — роевые записи, события и сессионное/рабочее состояние) |",
-         "| `skynet/knowledge-adr.yaml` | машинный экспорт ADR (архитектурные решения) из живой памяти |",
+         "| `%s` | машинный экспорт записей + связей + словаря (allow-list "
+         "`ALLOWED_PREFIXES`/`EXCLUDED_KEYS` в `tools/export-knowledge.py` "
+         "модуля; вне git — роевые записи, события и сессионное/рабочее "
+         "состояние) |" % RECORDS_YAML,
+         "| `%s` | машинный экспорт ADR (архитектурные решения) из живой "
+         "памяти |" % ADR_YAML,
          "| этот файл | карта знаний (мета) |",
          "| `skynet/MCP-shared-graph-memory/` | модуль памяти (Store, схема, SKILL, тулзы) |",
          "| `skynet/git-history-policy.md` | правило перезаписи истории/публикации |",
@@ -254,8 +324,8 @@ def write_map(path: str, records, links, vocab) -> None:
         "",
         "1. Внести изменения через `safe_store`/`recall` (SKILL.md модуля).",
         "2. Перегенерировать: `python3 skynet/MCP-shared-graph-memory/tools/export-knowledge.py`.",
-        "3. Закоммитить обновлённые `skynet/knowledge-records.yaml`, "
-        "`skynet/knowledge-adr.yaml` и этот файл.",
+        "3. Закоммитить обновлённые `%s`, `%s` и этот файл."
+        % (RECORDS_YAML, ADR_YAML),
         "",
     ]
     with open(path, "w", encoding="utf-8") as f:
@@ -272,9 +342,11 @@ def main() -> int:
         records, links, vocab = collect(store)
         adrs = collect_adr(store)
     os.makedirs(out, exist_ok=True)
-    write_yaml(os.path.join(out, "knowledge-records.yaml"), records, links, vocab)
-    write_adr_yaml(os.path.join(out, "knowledge-adr.yaml"), adrs)
-    write_map(os.path.join(out, "knowledge-map.md"), records, links, vocab)
+    records_path, adr_path, map_path = (
+        os.path.join(out, os.path.basename(a)) for a in EXPORT_ARTIFACTS)
+    write_yaml(records_path, records, links, vocab)
+    write_adr_yaml(adr_path, adrs)
+    write_map(map_path, records, links, vocab)
     print("exported %d records, %d links, %d adr, %d modules, %d topics -> %s"
           % (len(records), len(links), len(adrs), len(vocab["modules"]),
              len(vocab["topics"]), out))
