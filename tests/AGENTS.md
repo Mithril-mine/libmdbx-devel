@@ -1193,6 +1193,12 @@ timeouts or budget logic — and the machinery itself is a living part of
 the suite: when a gap or a duplication becomes visible during the work,
 it is extended and refactored as part of that work, not postponed.
 
+- **A test reaches for the `mdbx::` wrappers first** (the owner's directive
+  of 2026-11-29): a missing wrapper operation is filed into the C++ API, not
+  hand-rolled in raw C inside the test; the C-API-pinning corpora (the issue
+  corpus of C-level contracts, the crafted-format corpora) keep the C API
+  deliberately, and the primitives stay two thin sets (the C-API RAII
+  helpers and the wrapper-style fixtures).
 - **Hygiene and handles** ([tests/support/env-guard.h++](support/env-guard.h++),
   [tests/support/lck-unwritable.h++](support/lck-unwritable.h++)):
   `env_files_guard` (the database-file cleanup on every exit path, §4).
