@@ -327,7 +327,7 @@ bool verify_integrity(unsigned iteration, unsigned committed_mask) {
   mdbx::env_managed env;
   const auto open = [&] {
     env = mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                            mdbx::operate_parameters().write_file_io(), false);
+                            mdbx::operate_parameters().robust_synchronous().write_file_io(), false);
   };
   const int open_rc = mdbx_tst_rc_of(open);
   if (open_rc != MDBX_SUCCESS) {
@@ -446,7 +446,7 @@ iteration_result run_iteration(unsigned iteration) {
   mdbx::env_managed envA;
   const auto open_setup = [&] {
     envA = mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                             mdbx::operate_parameters().write_file_io(), false);
+                             mdbx::operate_parameters().robust_synchronous().write_file_io(), false);
   };
   if (mdbx_tst_rc_of(open_setup) != MDBX_SUCCESS) {
     fprintf(stderr, "lck-race: iter %u: the setup env failed\n", iteration);

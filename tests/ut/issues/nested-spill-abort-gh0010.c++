@@ -40,10 +40,9 @@ TEST(nested_spill_abort_gh0010, all) {
   cp.geometry = mdbx::env::geometry(mdbx::env::geometry::minimal_value, mdbx::env::geometry::default_value,
                                     mdbx::env::geometry::default_value, mdbx::env::geometry::default_value,
                                     mdbx::env::geometry::default_value, mdbx::env::geometry::minimal_value);
-  mdbx::env_managed::operate_parameters op;
+  mdbx::env_managed::operate_parameters op = mdbx::env_managed::operate_parameters().lazy_weak_tail();
   op.mode = mdbx::env_managed::mode::nested_transactions;
   op.max_maps = 42;
-  op.durability = mdbx::env::durability::lazy_weak_tail;
   mdbx::env_managed env(testdb, cp, op);
 
   env.set_extra_option(mdbx::env::extra_runtime_option::dp_limit, 128) /* must be >= CURSOR_STACK_SIZE*4 */
