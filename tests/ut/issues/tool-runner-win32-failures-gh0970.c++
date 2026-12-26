@@ -136,8 +136,8 @@ TEST(tool_runner_win32_failures_gh0970, failed_capture_open_answers_255) {
 }
 
 TEST(tool_runner_win32_failures_gh0970, capture_run_control) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard db_guard({kChildDb});
+  MDBX_TST_TIMEOUT_SKIP();
   /* The child's captured output (the tests/support/child-log.h++ bundle).
    * One file serves both streams, the actor-prng-seed-gh0658 shape: the
    * child's stderr rides the same capture, so the excerpt a failure prints

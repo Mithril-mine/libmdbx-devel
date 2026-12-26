@@ -312,8 +312,8 @@ void writer_loop(shared_state *st) {
 } /* namespace */
 
 TEST(dbi_slot_clc_publication_gh1094, fill_racing_recreate_keeps_slot_config) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDbPath});
+  MDBX_TST_TIMEOUT_SKIP();
   /* widens the sequences' own store windows where the build carries jitter */
   const debug_flags_guard jitter(MDBX_DBG_JITTER);
   /* the engine's own records (the racy rounds' NOTICE lines) route into the unit's file */
@@ -480,8 +480,8 @@ TEST(dbi_slot_clc_publication_gh1094, fill_racing_recreate_keeps_slot_config) {
 // accepted per the owner's decision: the handles imported in the rebind window get the
 // conservative STALE answer and re-validate through the slowpath.
 TEST(dbi_slot_clc_publication_gh1094, rollback_publishes_restored_config) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({"issue1094-rollback.mdbx"});
+  MDBX_TST_TIMEOUT_SKIP();
   /* the premise misses' NOTICE records route into the unit's file, not the captured stdout */
   unit_engine_logger engine_log;
 
@@ -652,8 +652,8 @@ int hold_round_recreate(MDBX_env *h, const char *name, MDBX_dbi &dbi) {
 // unit ran red there (the guard-disabled run of this very file). On the cured tree the repair
 // re-derives the slot under env->dbi_lock and the verdict holds in every round.
 TEST(dbi_slot_clc_publication_gh1094, fill_hold_racing_recreate_repair_deterministic) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({"issue1094-fill-hold.mdbx"});
+  MDBX_TST_TIMEOUT_SKIP();
   /* the engine's own records route into the unit's file, not the captured stdout */
   unit_engine_logger engine_log;
 
@@ -762,8 +762,8 @@ TEST(dbi_slot_clc_publication_gh1094, fill_hold_racing_recreate_repair_determini
 // order, not a guaranteed one - the deterministic part is the verdict and the absence of hangs,
 // not which repair arm the round observes.
 TEST(dbi_slot_clc_publication_gh1094, rebind_hold_poison_window_repair_deterministic) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({"issue1094-rebind-hold.mdbx"});
+  MDBX_TST_TIMEOUT_SKIP();
   unit_engine_logger engine_log;
 
   mdbx::env_managed env(

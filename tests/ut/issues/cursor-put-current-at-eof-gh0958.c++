@@ -83,8 +83,8 @@ protected:
 };
 
 TEST_F(cursor_put_current_at_eof_gh0958, current_replace_refills_plain) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kPlainDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kPlainDb, mdbx::create_parameters(), mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.open_map(nullptr);
@@ -173,8 +173,8 @@ TEST_F(cursor_put_current_at_eof_gh0958, current_replace_refills_plain) {
 }
 
 TEST_F(cursor_put_current_at_eof_gh0958, current_replace_refills_dupsort_single_value) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDupDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDupDb, mdbx::create_parameters(), mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.create_map(nullptr, mdbx::key_mode::usual, mdbx::value_mode::multi);
@@ -261,8 +261,8 @@ TEST_F(cursor_put_current_at_eof_gh0958, current_replace_refills_dupsort_single_
 }
 
 TEST_F(cursor_put_current_at_eof_gh0958, current_replace_refills_dupsort_multivalue) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDupMultiDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDupMultiDb, mdbx::create_parameters(), mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.create_map(nullptr, mdbx::key_mode::usual, mdbx::value_mode::multi);
@@ -317,8 +317,8 @@ TEST_F(cursor_put_current_at_eof_gh0958, current_replace_refills_dupsort_multiva
 }
 
 TEST_F(cursor_put_current_at_eof_gh0958, current_same_value_characterisation) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kPlainSameDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kPlainSameDb, mdbx::create_parameters(), mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.open_map(nullptr);
@@ -404,8 +404,8 @@ TEST_F(cursor_put_current_at_eof_gh0958, current_same_value_characterisation) {
 }
 
 TEST_F(cursor_put_current_at_eof_gh0958, current_multiple_empty_batch_characterisation) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDupfixDelDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDupfixDelDb, mdbx::create_parameters(), mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_write();
   /* MDBX_MULTIPLE requires a DUPSORT table with fixed-size values. */
@@ -477,8 +477,8 @@ TEST_F(cursor_put_current_at_eof_gh0958, current_multiple_empty_batch_characteri
 }
 
 TEST_F(cursor_put_current_at_eof_gh0958, current_same_size_refills_plain) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kPlainSameSzDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kPlainSameSzDb, mdbx::create_parameters(), mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.open_map(nullptr);
@@ -555,8 +555,8 @@ TEST_F(cursor_put_current_at_eof_gh0958, current_same_size_refills_plain) {
 }
 
 TEST_F(cursor_put_current_at_eof_gh0958, current_same_size_refills_dupsort_single_value) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDupSameSzDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDupSameSzDb, mdbx::create_parameters(), mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.create_map(nullptr, mdbx::key_mode::usual, mdbx::value_mode::multi);
@@ -628,8 +628,8 @@ TEST_F(cursor_put_current_at_eof_gh0958, current_same_size_refills_dupsort_singl
 }
 
 TEST_F(cursor_put_current_at_eof_gh0958, current_same_size_refills_overflow) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kOverflowDb});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kOverflowDb, mdbx::create_parameters(), mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.open_map(nullptr);

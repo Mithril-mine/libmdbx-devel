@@ -51,8 +51,8 @@ size_t site_seen(const char *site) {
  * every platform. Requires the probe-bus (MDBX_PROBES=ON build and
  * MDBX_PROBES=1 at run time). */
 TEST(nested_begin_geo_undo_gh0448, failed_nested_begin_keeps_parent_geometry) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard files({"issue448.mdbx"});
+  MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env("issue448.mdbx", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 

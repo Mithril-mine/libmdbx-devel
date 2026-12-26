@@ -35,8 +35,11 @@
 ///    killed by the CI timeout.
 ///
 ///    ADOPTION RULES:
-///      - place the MDBX_GTEST_IS_EXECUTION_TIMEOUT() check at the very top of
-///        EVERY TEST() body that should be skippable; do NOT put it into a
+///      - place the MDBX_GTEST_IS_EXECUTION_TIMEOUT() check immediately after
+///        the file guard where the body carries one, otherwise at the top of
+///        the body - never before the guard (tests/AGENTS.md,
+///        `@anchor:tests-agents-md-hygiene`, the rule that the preamble follows the guard), in EVERY
+///        TEST(), TEST_F() or TEST_P() body that should be skippable; do NOT put it into a
 ///        fixture's SetUp()/TearDown() or a helper called once per binary,
 ///        otherwise the deadline is evaluated once instead of per test;
 ///      - GTEST_SHUFFLE=1 is set by the CI scripts for nightly runs only

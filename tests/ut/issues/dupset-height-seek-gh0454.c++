@@ -150,15 +150,15 @@ wrong_size_key_result run_wrong_size_key(bool positioned, size_t key_len) {
 } // namespace
 
 TEST(dupset_height_seek_gh0454, gh690_wrong_size_key_fresh_cursor) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard files({"wrong_size_key_gh0690.mdbx"});
+  MDBX_TST_TIMEOUT_SKIP();
   const wrong_size_key_result r = run_wrong_size_key(false, 9);
   EXPECT_EQ(r.rc, MDBX_BAD_VALSIZE);
 }
 
 TEST(dupset_height_seek_gh0454, gh690_wrong_size_key_on_positioned_cursor) {
-  MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard files({"wrong_size_key_gh0690.mdbx"});
+  MDBX_TST_TIMEOUT_SKIP();
   /* the 9-byte key: above lmax with lmin == lmax (the first check_key() return) */
   const wrong_size_key_result r9 = run_wrong_size_key(true, 9);
   EXPECT_EQ(r9.rc, MDBX_BAD_VALSIZE);
@@ -170,9 +170,9 @@ TEST(dupset_height_seek_gh0454, gh690_wrong_size_key_on_positioned_cursor) {
 }
 
 TEST(dupset_height_seek_gh0454, crafted_dupset_height_returns_corrupted) {
-  MDBX_TST_TIMEOUT_SKIP();
   const char *const kDb = "issue454.mdbx";
   const env_files_guard files({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
 
   /* 3000 duplicates exceed any page size, so the dupset is stored as a
    * nested sub-DB (N_TREE) regardless of the platform's page size */
