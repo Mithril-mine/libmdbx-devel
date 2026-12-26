@@ -15,6 +15,7 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -61,19 +62,23 @@ static bool create_base_db(const std::string &testdb) {
   }
 
   constexpr uint32_t pagesize = 4096;
-  MDBX_env *env = nullptr;
-  MDBX_txn *txn = nullptr;
-  MDBX_dbi dbi = 0;
-  bool ok = mdbx_env_create(&env) == MDBX_SUCCESS && mdbx_env_set_maxdbs(env, 1) == MDBX_SUCCESS &&
-            mdbx_env_set_geometry(env, -1, -1, -1, -1, -1, pagesize) == MDBX_SUCCESS &&
-            mdbx_env_open(env, testdb.c_str(), MDBX_NOSUBDIR, 0644) == MDBX_SUCCESS &&
-            mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) == MDBX_SUCCESS &&
-            mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi) == MDBX_SUCCESS;
-  if (!ok) {
-    if (env)
-      mdbx_env_close(env);
+  mdbx::env_managed env;
+  if (mdbx_tst_rc_of([&] {
+        env = mdbx::env_managed(testdb,
+                                mdbx::env_managed::create_parameters()
+                                    .set_geometry(mdbx::geometry(-1, -1, -1, -1, -1, pagesize))
+                                    .set_file_mode_bits(0644),
+                                mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
+      }) != MDBX_SUCCESS)
     return false;
-  }
+  mdbx::txn_managed txn;
+  MDBX_dbi dbi = 0;
+  bool ok = mdbx_tst_rc_of([&] { txn = env.start_write(); }) == MDBX_SUCCESS &&
+            mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi) == MDBX_SUCCESS;
+  if (!ok)
+    /* the transaction aborts and the environment closes on the scope exit,
+     * as the original's unchecked calls did */
+    return false;
   /* 20000 64-byte items (half of them deleted afterwards to provide the GC
    * stockpile that makes defragmentation run) produce a multi-level main tree
    * whose root is a branch page with child pointers into branch/leaf pages. */
@@ -83,18 +88,18 @@ static bool create_base_db(const std::string &testdb) {
     std::memset(databuf, 'x', sizeof databuf);
     MDBX_val key = {keybuf, std::strlen(keybuf)};
     MDBX_val data = {databuf, sizeof databuf};
-    ok = mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT) == MDBX_SUCCESS;
+    ok = mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT) == MDBX_SUCCESS;
   }
   for (int i = 10000; i < 20000 && ok; i++) {
     std::snprintf(keybuf, sizeof keybuf, "bulk-%04d", i);
     MDBX_val key = {keybuf, std::strlen(keybuf)};
-    ok = mdbx_del(txn, dbi, &key, nullptr) == MDBX_SUCCESS;
+    ok = mdbx_del(txn.handle(), dbi, &key, nullptr) == MDBX_SUCCESS;
   }
   if (ok)
-    ok = mdbx_txn_commit(txn) == MDBX_SUCCESS;
-  else
-    mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+    ok = mdbx_tst_rc_of([&] { txn.commit(); }) == MDBX_SUCCESS;
+  /* a failed commit has consumed the transaction; otherwise it aborts on the
+   * scope exit, and the environment closes after it - the original's
+   * unchecked abort-then-close order */
   return ok;
 }
 
@@ -173,20 +178,24 @@ TEST(defrag_shared_page_gh0082, defrag_rejects_shared_page) {
   ASSERT_TRUE(create_base_db(testdb));
   ASSERT_TRUE(craft_shared_leaf(testdb)) << "must be able to craft the shared-leaf tree";
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb.c_str(), MDBX_NOSUBDIR, 0644));
+  /* the crafted file keeps the geometry create_base_db() gave it: a
+   * read-write open with the exclusive lock would apply whatever the
+   * create-constructor preconfigures instead */
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, -1, -1, -1, 4096))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
 
   /* Defragmentation loads the b-tree structure with walk_pages() (it needs some
    * free pages, provided by the deleted half above): a page referenced from two
    * parent slots must be treated as corruption, not walked twice. */
   MDBX_defrag_result_t result = {};
-  const int rc = mdbx_env_defrag(env, 0, 0, 0, 0, 0, 4 << 20, nullptr, nullptr, &result);
+  const int rc = mdbx_env_defrag(env.handle(), 0, 0, 0, 0, 0, 4 << 20, nullptr, nullptr, &result);
   EXPECT_EQ(MDBX_CORRUPTED, rc) << "a tree with a shared page must be rejected, not silently de-duplicated";
   EXPECT_NE(0u, result.stopping_reasons & MDBX_defrag_error);
 
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
   mdbx::env::remove(testdb);
 }
 

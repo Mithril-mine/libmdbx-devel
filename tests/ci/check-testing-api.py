@@ -562,6 +562,8 @@ _DURABILITY_EXEMPT_DETAILS = {
         "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
     "ut/issues/alldups-single-value-gh0688.c++":
         "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
+    "ut/issues/api-contract-gh0319.c++":
+        "the unit's contract is the multi-process coherence of the open mode flags: 512 forked children open the database with plain C flags, and the engine refuses a rigorous durability mismatch among the processes of one database - a lazy parent's open answers MDBX_INCOMPATIBLE (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
     "ut/issues/append-positioning-gh0066.c++":
         "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
     "ut/issues/both-range-single-miss-hollow-gh0674.c++":
