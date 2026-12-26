@@ -310,8 +310,16 @@ int txn_setup_primal(MDBX_txn *txn) {
      * acquires it another thread may have grown the mapping beyond this size
      * (a write txn allocating at the end of the datafile); dxb_resize() never
      * reduces the mapping for such a plain grow request. */
-    if (txn->geo.upper > MAX_PAGENO + 1 || bytes2pgno(env, pgno2bytes(env, txn->geo.upper)) != txn->geo.upper)
+    MPROBE_WATCH(txn_setup_primal_grow_arm, (intptr_t)required_bytes);
+    VERBOSE("grow arm: required %" PRIuPTR " (used/size per ro-flat) above the mapping current %" PRIuPTR
+            ", mapping limit %" PRIuPTR ", filesize %" PRIu64 ", geo now/end/upper %" PRIaPGNO "/%" PRIaPGNO
+            "/%" PRIaPGNO,
+            (uintptr_t)required_bytes, (uintptr_t)env->dxb_mmap.current, (uintptr_t)env->dxb_mmap.limit,
+            (uint64_t)env->dxb_mmap.filesize, txn->geo.first_unallocated, txn->geo.end_pgno, txn->geo.upper);
+    if (txn->geo.upper > MAX_PAGENO + 1 || bytes2pgno(env, pgno2bytes(env, txn->geo.upper)) != txn->geo.upper) {
+      MPROBE_WATCH(txn_setup_primal_upper_roundtrip_refusal, (intptr_t)txn->geo.upper);
       return MDBX_UNABLE_EXTEND_MAPSIZE;
+    }
     err = dxb_resize(env, txn->geo.first_unallocated, txn->geo.end_pgno, txn->geo.upper, 0);
     eASSERT0(env, err != MDBX_SUCCESS || env->dxb_mmap.limit >= env->dxb_mmap.current);
     return err;

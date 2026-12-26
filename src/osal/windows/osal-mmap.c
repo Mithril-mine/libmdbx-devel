@@ -170,6 +170,14 @@ int osal_mmap(const int flags, osal_mmap_t *map, size_t size, const size_t limit
 
   map->current = (size_t)SectionSize.QuadPart;
   map->limit = ViewSize;
+  /* The RDONLY extent of the windows-readonly-mmap-extent-fixed-at-open
+   * shape: the section is created with MaximumSize of the open-time size and
+   * the view is mapped with ViewSize=0, i.e. the whole section - so both
+   * current and limit collapse to the open-time size, and a growth committed
+   * by another process stays beyond this mapping's extent. */
+  VERBOSE("mmap: section %zu bytes, view %zu bytes%s", (size_t)SectionSize.QuadPart, ViewSize,
+          (flags & MDBX_RDONLY) ? " (RDONLY maps the whole section)" : "");
+  MPROBE_WATCH_IF(flags & MDBX_RDONLY, osal_mmap_rdonly_whole_section_view, (intptr_t)ViewSize);
 
   VALGRIND_MAKE_MEM_DEFINED(map->base, map->current);
   MDBX_ASAN_UNPOISON_MEMORY_REGION(map->base, map->current);
@@ -377,12 +385,24 @@ int osal_mresize(const int flags, osal_mmap_t *map, size_t size, size_t limit) {
   LARGE_INTEGER SectionSize;
   int err;
 
+  /* The in-place bump leg: an RDONLY mapping grows its current extent without
+   * any OS call when the file already carries the data (a view cannot exceed
+   * the section, so the term `limit == map->limit` is load-bearing - with the
+   * collapsed open-time extent of windows-readonly-mmap-extent-fixed-at-open
+   * the caller's requested limit is ABOVE map->limit and this leg is
+   * unreachable). */
+  VERBOSE("mresize in-place bump terms: limit==map-limit %d, size>current %d (%zu vs %zu), rdonly %d, "
+          "filesize>=size %d (%" PRIu64 ")",
+          limit == map->limit, size > map->current, size, map->current, (flags & MDBX_RDONLY) != 0,
+          map->filesize >= size, (uint64_t)map->filesize);
   if (limit == map->limit && size > map->current) {
     if ((flags & MDBX_RDONLY) && map->filesize >= size) {
+      MPROBE_WATCH(osal_mresize_rdonly_bump, (intptr_t)size);
       map->current = size;
       return MDBX_SUCCESS;
     } else if (!(flags & MDBX_RDONLY) &&
                /* workaround for Wine */ imports.NtExtendSection) {
+      MPROBE_WATCH(osal_mresize_rw_section_extend, (intptr_t)size);
       /* growth rw-section */
       SectionSize.QuadPart = size;
       status = imports.NtExtendSection(map->section, &SectionSize);
@@ -396,6 +416,8 @@ int osal_mresize(const int flags, osal_mmap_t *map, size_t size, size_t limit) {
   }
 
   if (limit > map->limit) {
+    VERBOSE("mresize raise: requested limit %zu above the mapping limit %zu, current %zu", limit, map->limit,
+            map->current);
     err = check_mmap_limit(limit);
     if (unlikely(err != MDBX_SUCCESS))
       return err;
@@ -408,15 +430,20 @@ int osal_mresize(const int flags, osal_mmap_t *map, size_t size, size_t limit) {
     PVOID BaseAddress = (PBYTE)map->base + map->limit;
     SIZE_T RegionSize = limit - map->limit;
     status = NtAllocateVirtualMemory(GetCurrentProcess(), &BaseAddress, 0, &RegionSize, MEM_RESERVE, PAGE_NOACCESS);
+    VERBOSE("mresize probe: base+%zu for %zu bytes, NTSTATUS 0x%08lx", (size_t)map->limit, (size_t)RegionSize,
+            (unsigned long)status);
     if (NT_SUCCESS(status)) {
       status = NtFreeVirtualMemory(GetCurrentProcess(), &BaseAddress, &RegionSize, MEM_RELEASE);
       if (!NT_SUCCESS(status))
         return osal_ntstatus2errcode(status);
     } else if (status == (NTSTATUS) /* STATUS_CONFLICTING_ADDRESSES */ 0xC0000018) {
+      MPROBE_WATCH(osal_mresize_probe_conflict, (intptr_t)limit);
       /* the growth room is occupied: nothing was reserved to release, and the un-map/remap below
        * relocates the base when the move is permitted, otherwise the refusal is immediate */
-      if ((flags & MDBX_MRESIZE_MAY_MOVE) == 0)
+      if ((flags & MDBX_MRESIZE_MAY_MOVE) == 0) {
+        MPROBE_WATCH(osal_mresize_probe_conflict_no_move, (intptr_t)limit);
         return MDBX_UNABLE_EXTEND_MAPSIZE;
+      }
     } else
       return osal_ntstatus2errcode(status);
   }
@@ -430,14 +457,19 @@ int osal_mresize(const int flags, osal_mmap_t *map, size_t size, size_t limit) {
    *  - extend read-only mapping;
    * Therefore we should unmap/map entire section. */
   if ((flags & MDBX_MRESIZE_MAY_UNMAP) == 0) {
-    if (size <= map->current && limit == map->limit)
+    if (size <= map->current && limit == map->limit) {
+      MPROBE_WATCH(osal_mresize_no_unmap_within_current, (intptr_t)size);
       return MDBX_SUCCESS;
+    }
     /* MDBX_EPERM here means "the requested resize cannot be done without
      * un-mapping, and un-mapping is not permitted in this context" — i.e. an
      * OS/system limitation, NOT a shortage of resources (address space
      * exhaustion is reported separately as MDBX_UNABLE_EXTEND_MAPSIZE, and a
      * deferred shrink/remap caused by readers holding the remap-lock shared is
      * decided by the caller in dxb_resize()). */
+    MPROBE_WATCH(osal_mresize_no_unmap_refusal, (intptr_t)size);
+    VERBOSE("mresize refusal without the un-map permission: size %zu vs the view %zu, limit %zu vs %zu", size,
+            map->current, limit, map->limit);
     return MDBX_EPERM;
   }
 

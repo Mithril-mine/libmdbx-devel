@@ -59,9 +59,11 @@ static int windows_remap_lock_exclusive(MDBX_env *env, const unsigned mresize_fl
   /* a shrink that is not allowed to un-map is deferred silently by the commit
    * path, everything else is reported as "the mapping size could not be
    * applied right now" */
-  return (mresize_flags & txn_shrink_allowed) && !(mresize_flags & txn_unmap_or_move_allowed)
-             ? MDBX_EPERM
-             : MDBX_UNABLE_EXTEND_MAPSIZE;
+  const int rc = (mresize_flags & txn_shrink_allowed) && !(mresize_flags & txn_unmap_or_move_allowed)
+                     ? MDBX_EPERM
+                     : MDBX_UNABLE_EXTEND_MAPSIZE;
+  MPROBE_WATCH(dxb_resize_remap_lock_deferred, (intptr_t)rc);
+  return rc;
 }
 
 /* The read-write meta alias must not keep a view of the section while osal_mresize() unmaps and
@@ -266,6 +268,11 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
    * remapped, hence the exclusive remap-lock. */
   const bool no_remap_needed = (requested & txn_mresize_flags) == 0 && imports.NtExtendSection &&
                                pgno_ceil2os_bytes(env, size_pgno) <= env->dxb_mmap.limit;
+  VERBOSE("in-place grow decision: requested-flags 0x%x, NtExtendSection %d, size %" PRIaPGNO
+          " pgno vs the mapping limit %" PRIuPTR " bytes -> %s",
+          requested, imports.NtExtendSection != nullptr, size_pgno, (uintptr_t)env->dxb_mmap.limit,
+          no_remap_needed ? "no-remap/shared-lock" : "exclusive-lock/un-map path");
+  MPROBE_WATCH_IF(!no_remap_needed, dxb_resize_remap_path, (intptr_t)requested);
   bool have_exclusive = false;
   if (no_remap_needed) {
     imports.srwl_AcquireShared(&env->remap_lock);
@@ -299,6 +306,12 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
      * by other process. Avoids remapping until it necessary. */
     limit_pgno = prev_limit_pgno;
   }
+  /* The requested limit above the current mapping keeps limit_pgno at the
+   * caller's geo.upper: osal_mresize() then sees a raise of the LIMIT, not an
+   * in-place growth, and the RDONLY bump leg (its `limit == map->limit` term)
+   * is unreachable when the mapping's own limit is below the requested size -
+   * the collapsed-extent shape of the windows-readonly-mmap-extent issue. */
+  MPROBE_WATCH_IF(!remap_requested && size_pgno > prev_limit_pgno, dxb_resize_limit_above_mapping, (intptr_t)size_pgno);
   if ((requested & txn_shrink_allowed) == 0) {
     /* A grow request must never reduce the mapping. Such a request may be decided by a check made before acquiring the
      * remap-lock, e.g. in txn_setup_primal() at the start of a read txn whose snapshot is larger than the mapping it
@@ -311,6 +324,9 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
   const size_t limit_bytes = pgno_ceil2os_bytes(env, limit_pgno);
   const size_t size_bytes = pgno_ceil2os_bytes(env, size_pgno);
   const void *const prev_map = env->dxb_mmap.base;
+  VERBOSE("resize request: size %" PRIaPGNO " pgno, limit %" PRIaPGNO
+          " pgno, remap-requested %d, the current mapping %" PRIuPTR "..%" PRIuPTR " bytes",
+          size_pgno, limit_pgno, remap_requested, (uintptr_t)prev_size, (uintptr_t)prev_limit);
 
   VERBOSE("resize(env-flags 0x%x, request 0x%x) datafile/mapping: "
           "present %" PRIuPTR " -> %" PRIuPTR ", "
@@ -376,8 +392,14 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
      * is mapped (a mapped section cannot be truncated), so there a shrink needs the un-map/remap, which must
      * be deferred while readers pin the remap-lock. See also
      * https://libmdbx.dqdkfa.ru/dead-github/issues/170 and https://libmdbx.dqdkfa.ru/dead-github/issues/154. */
-    if (have_exclusive && ((size_bytes < env->dxb_mmap.current && (mresize_flags & txn_shrink_allowed)) ||
-                           (limit_bytes != env->dxb_mmap.limit && (mresize_flags & txn_unmap_or_move_allowed)))) {
+    const bool unmap_remap_arm = (size_bytes < env->dxb_mmap.current && (mresize_flags & txn_shrink_allowed)) ||
+                                 (limit_bytes != env->dxb_mmap.limit && (mresize_flags & txn_unmap_or_move_allowed));
+    VERBOSE("un-map/remap arm gate: have-exclusive %d, size-below-current %d, shrink-allowed %d, "
+            "limit-above-mapping %d, un-map-or-move %d",
+            have_exclusive, size_bytes < env->dxb_mmap.current, (mresize_flags & txn_shrink_allowed) != 0,
+            limit_bytes != env->dxb_mmap.limit, (mresize_flags & txn_unmap_or_move_allowed) != 0);
+    MPROBE_WATCH_IF(have_exclusive && unmap_remap_arm, dxb_resize_unmap_remap_arm, (intptr_t)mresize_flags);
+    if (have_exclusive && unmap_remap_arm) {
       /* Local threads must be suspended whenever the mapping is UNMAPPED and
        * re-created (a shrink, or a grow past the mapping limit), because the
        * base address may change and any thread touching the old view would
@@ -530,7 +552,12 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
     alias_detached = true;
   }
 
+  VERBOSE("osal_mresize: flags 0x%x, size %" PRIuPTR " (current %" PRIuPTR "), limit %" PRIuPTR
+          " (mapping limit %" PRIuPTR "), filesize %" PRIu64,
+          mresize_flags, (uintptr_t)size_bytes, (uintptr_t)env->dxb_mmap.current, (uintptr_t)limit_bytes,
+          (uintptr_t)env->dxb_mmap.limit, (uint64_t)env->dxb_mmap.filesize);
   rc = osal_mresize(mresize_flags, &env->dxb_mmap, size_bytes, limit_bytes);
+  MPROBE_COLLECT(dxb_resize_mresize_rc, (intptr_t)rc);
   eASSERT0(env, env->dxb_mmap.limit >= env->dxb_mmap.current);
 
   if (rc == MDBX_SUCCESS && env->dxb_mmap.base != prev_map) {
