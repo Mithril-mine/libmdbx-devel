@@ -154,3 +154,59 @@ footprint at `MDBX_CHECKING < 1` holds. Classified as checking-code hygiene,
 not semantics — the owner may wish to re-classify or re-home the one-sentence
 rule ("checking reads of safe64 words are atomic") in the lemma or
 tests/AGENTS.md; it is recorded at the site only for now.
+
+---
+
+# QUESTIONS.md — gh0552-tools-roundtrip (issue #552, the tools round-trip half)
+
+Open questions / defects met on the way, per the brief. None of them blocked
+the work; the defect below is reported, not fixed (a tools change, outside
+this lane's scope). Places are named by file and unit leg — the anchor rule,
+never by a line number.
+
+## 1. `mdbx_dump -a` silently drops MAIN raw records whose key contains an embedded NUL byte
+
+Discovered 2026-12-27 by the round-trip ground-truth experiment of this lane,
+verified deterministic on the worktree build of master 43aa52cf2:
+
+- A database holding a named table plus one raw main-table record whose key
+  contains an embedded NUL byte (`"raw" || 0x00 || "2"`, value `"v2"`) dumps
+  under `mdbx_dump -a` with exit 0 and a quiet stderr, but the trailing
+  main-table section is absent: the record is lost, and the loss is stable
+  (the re-dump of the reloaded database is byte-equal to the lossy dump).
+- When at least one NUL-free raw record exists as well, the trailing
+  main-table section IS dumped and it includes the NUL-keyed records — the
+  dump format itself carries them; only the section-presence detection
+  misses them.
+- Without named tables (the main table holds only NUL-keyed raw records),
+  `mdbx_dump -a` exits 0 with a completely empty dump: the
+  "does not contain multiple databases" notice is suppressed by `-q` and the
+  MDBX_NOTFOUND refusal is mapped to success at the exit switch.
+
+Root cause: src/tools/dump.c, the `-a` enumeration loop — the
+`memchr(key, '\0', key.iov_len)` sentinel skip of table-name probes runs
+BEFORE the ACCEDE probe, so a NUL-keyed raw record never reaches the probe
+and never sets `have_raw`; the trailing main-table section (whose
+dump_tbl walk would have emitted the record) is then omitted when such
+records were the only raw ones.
+
+Defect class: the same silent-swallow-at-an-embedded-NUL-byte class as
+load-nul-byte-silent-truncation (fixed on master by 2b4647455), on the dump
+side. The round-trip unit keeps the raw main-table keys of its `-a` legs
+NUL-free with a comment at the generator naming this defect; named-table
+content keys/values and the main-table-only dump legs carry NUL keys freely
+(dump_tbl handles them correctly).
+
+Action requested: file the fix issue (coordinator); the fix is a tools
+change, outside this lane's scope per the brief. Fix candidate: probe before
+the skip, or set the raw-records-present flag for skipped keys.
+
+## 2. `mdbx_dump -a -q` of a main-table-only database exits 0 with empty output
+
+The `!have_raw && !count && err == MDBX_NOTFOUND` refusal (the
+"does not contain multiple databases" notice) maps MDBX_NOTFOUND to success
+at the exit switch, so with `-q` (the notice suppressed) `mdbx_dump -a` of a
+database without named tables exits 0 producing zero bytes — the caller
+cannot distinguish "empty dump" from "refused dump". Possibly intended
+`-a` semantics; flagged for the same review as the item above.
+

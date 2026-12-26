@@ -340,7 +340,14 @@ set(MDBX_TEST_TIMEOUTS
   # valgrind ceiling at ~15x of the solo measure and ~7.5-9x of the corpus contention;
   # native stays deadline-bound at ~20s.
   "ro-txn-corrupted-under-commit-gh0380=90"
-  "roundtrip-fuzz=90"
+  # The reference release solo run is ~2.2s (732 fork+exec'd tool invocations
+  # per whole unit, counted statically and by strace over execve — the
+  # extension raised the count +118% from the baseline's 336; the
+  # named-tables and byte-equal re-dump legs of the round-trip corpus
+  # included); the entry was raised from 90 as the conservative
+  # re-calibration for the added legs, the spawn-dominated sanitizer legs
+  # assumed at ~3x.
+  "roundtrip-fuzz=120"
   "rthc-lckless-dtor-gh0016=30"
   "safe-middle-overflow-gh0028=30"
   "scan4seq=30"
