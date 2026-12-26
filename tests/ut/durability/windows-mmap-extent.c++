@@ -47,8 +47,12 @@
 ///
 /// The assertion is the fixed behavior: the reader's fresh transaction begins
 /// and returns the grown data. With the defect present mdbx_txn_begin() fails
-/// with MDBX_UNABLE_EXTEND_MAPSIZE (-30785) - i.e. the test is red on Windows
-/// while the defect exists (this is the confirmation instrument for
+/// with the growth-refusal refusals of osal_mresize()'s arms - MDBX_UNABLE_
+/// EXTEND_MAPSIZE (-30785, the occupied-room probe arm or the remap-lock
+/// refusal, observed on every Windows cell this instrument has run on) or
+/// MDBX_EPERM (the no-un-map tail with the room above free) - i.e. the test
+/// is red on Windows while the defect exists (this is the confirmation
+/// instrument for
 /// https://github.com/Mithril-mine/libmdbx-devel/issues/549) and turns green once the RDONLY
 /// extent follows the file growth. Non-Windows platforms skip: there the reader's extent covers the
 /// growth from the start and the scenario cannot reproduce anything.
@@ -222,9 +226,11 @@ TEST(windows_mmap_extent, DISABLED_reader_role) {
 
   /* The assertion of https://github.com/Mithril-mine/libmdbx-devel/issues/549: the reader begins a fresh transaction
    * over the grown database, whose required pages are beyond its open-time extent. With the defect present the begin
-   * is refused with MDBX_UNABLE_EXTEND_MAPSIZE (-30785), the growth-refusal signature observed deterministically on
-   * every Windows cell this instrument has run on: the reader cannot extend its RDONLY mapping beyond the open-time
-   * extent. With the defect absent the transaction begins and the reads below return the grown data. */
+   * is refused with the growth-refusal refusals of osal_mresize()'s arms: MDBX_UNABLE_EXTEND_MAPSIZE (-30785, the
+   * occupied-room probe arm or the remap-lock refusal, observed deterministically on every Windows cell this
+   * instrument has run on) or MDBX_EPERM (the no-un-map tail with the room above free): the reader cannot extend
+   * its RDONLY mapping beyond the open-time extent. With the defect absent the transaction begins and the reads
+   * below return the grown data. */
   mdbx::txn_managed rtxn;
   const int begin_rc = mdbx_tst_rc_of([&] { rtxn = reader.start_read(); });
   if (begin_rc == MDBX_UNABLE_EXTEND_MAPSIZE) {
@@ -243,7 +249,8 @@ TEST(windows_mmap_extent, DISABLED_reader_role) {
       << "the RDONLY reader must pick up the database growth beyond its open-time extent "
          "(https://github.com/Mithril-mine/libmdbx-devel/issues/549 windows-readonly-mmap-extent-fixed-at-open), got "
       << mdbx_strerror(begin_rc) << " (" << begin_rc << "); with the defect present the begin fails with "
-      << MDBX_UNABLE_EXTEND_MAPSIZE << " (MDBX_UNABLE_EXTEND_MAPSIZE), the growth-refusal signature";
+      << MDBX_UNABLE_EXTEND_MAPSIZE << " (MDBX_UNABLE_EXTEND_MAPSIZE) or " << MDBX_EPERM
+      << " (MDBX_EPERM), the growth-refusal refusals of osal_mresize()'s arms";
 
   /* The grown data is readable through the fresh snapshot. */
   MDBX_dbi reader_dbi = 0;

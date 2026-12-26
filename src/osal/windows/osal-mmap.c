@@ -407,6 +407,23 @@ int osal_mresize(const int flags, osal_mmap_t *map, size_t size, size_t limit) {
      * strips the move permission when a relocation would be unsafe (dxb_resize()). */
     PVOID BaseAddress = (PBYTE)map->base + map->limit;
     SIZE_T RegionSize = limit - map->limit;
+    /* The mapping is never moved until the per-transaction mapped-base pointer exists
+     * (https://github.com/Mithril-mine/libmdbx-devel/issues/424), for relocating a mapping under
+     * the live consumers corrupts them (https://github.com/Mithril-mine/libmdbx-devel/issues/315):
+     * the caller vetoes MAY_MOVE accordingly (dxb_resize()) and the lemma
+     * `windows-reader-mapping-never-moved-until-per-txn-base` states the rule, so the raise must
+     * fit at the same address. A read-only view is re-created with ViewSize=size (retry_mapview
+     * below), and the room above the main mapping is regularly occupied by the process's own
+     * runtime mappings (the occupancy class documented at the alias secret's mint in dxb_setup(),
+     * src/dxb.c), so probing the full limit span refused MDBX_UNABLE_EXTEND_MAPSIZE before the
+     * same-address choreography ever ran. The read-write remap keeps the full-limit probe, for its
+     * view is MEM_RESERVE'd at limit; a size within the old extent is left to it as well (a
+     * degenerate span). */
+    /* @anchor: win-raise-probe-same-address-scope */
+    if ((flags & (MDBX_MRESIZE_MAY_UNMAP | MDBX_MRESIZE_MAY_MOVE | MDBX_RDONLY)) ==
+            (MDBX_MRESIZE_MAY_UNMAP | MDBX_RDONLY) &&
+        size > map->limit)
+      RegionSize = size - map->limit;
     status = NtAllocateVirtualMemory(GetCurrentProcess(), &BaseAddress, 0, &RegionSize, MEM_RESERVE, PAGE_NOACCESS);
     if (NT_SUCCESS(status)) {
       status = NtFreeVirtualMemory(GetCurrentProcess(), &BaseAddress, &RegionSize, MEM_RELEASE);
@@ -581,8 +598,10 @@ retry_mapview:;
   map->limit = ViewSize;
 
   MDBX_SUPPRESS_GOOFY_MSVC_ANALYZER(6287);
+  /* the view is mapped with ViewSize=size for RDONLY and ViewSize=limit
+   * otherwise - see the retry_mapview leg above */
   ASSERT(rc != MDBX_SUCCESS || (map->base != nullptr && map->base != MAP_FAILED && map->current == size &&
-                                map->limit == limit && map->filesize >= size));
+                                map->limit == ((flags & MDBX_RDONLY) ? size : limit) && map->filesize >= size));
   return rc;
 }
 

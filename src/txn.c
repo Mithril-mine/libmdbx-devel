@@ -312,7 +312,34 @@ int txn_setup_primal(MDBX_txn *txn) {
      * reduces the mapping for such a plain grow request. */
     if (txn->geo.upper > MAX_PAGENO + 1 || bytes2pgno(env, pgno2bytes(env, txn->geo.upper)) != txn->geo.upper)
       return MDBX_UNABLE_EXTEND_MAPSIZE;
-    err = dxb_resize(env, txn->geo.first_unallocated, txn->geo.end_pgno, txn->geo.upper, 0);
+    /* A begin-time pickup of a growth beyond this process's mapped limit
+     * requests the remap capability: txn_unmap_or_move_allowed, the same
+     * bit the explicit resize of mdbx_env_set_geometry() requests. A
+     * Windows RDONLY mapping's extent collapses to the open-time size
+     * (both the section MaximumSize and the view are of the open-time
+     * size, i.e. map->limit == map->current), and without the un-map/remap
+     * such a begin cannot pick the growth up - the shape the mresize-flags
+     * refactor d672660341ed309ce812886f865918baaa7f2a6d left this request
+     * with. Within the mapped limit the plain in-place request is kept:
+     * the shared remap-lock and NtExtendSection serve a need that fits it,
+     * no escalation to the exclusive-lock suspension. The un-map/remap
+     * runs with the local
+     * threads suspended and the move-strip veto derives the
+     * same-address-or-relocate choice from this process's own live readers
+     * (dxb_resize()); NOSTICKYTHREADS envs cannot suspend the local
+     * threads and do not request the capability at all - the raise defers
+     * exactly as the pre-refactor implicit_grow did. On POSIX the request
+     * is inert for the reachable cases: the mapping spans the geometry
+     * upper from the start, so a within-upper growth takes the in-place
+     * leg (a beyond-upper raise would consult the bits through mremap's
+     * MAY_MOVE, and no writer can commit a size above the upper this
+     * environment shares). The same request serves the writer's begin-time
+     * grow beyond the mapped limit, which otherwise refuses instead of the
+     * pre-refactor un-map/remap pickup. */
+    const bool pickup_remap_requested =
+        required_bytes > env->dxb_mmap.limit && (txn->flags & MDBX_NOSTICKYTHREADS) == 0;
+    err = dxb_resize(env, txn->geo.first_unallocated, txn->geo.end_pgno, txn->geo.upper,
+                     pickup_remap_requested ? txn_unmap_or_move_allowed : 0);
     eASSERT0(env, err != MDBX_SUCCESS || env->dxb_mmap.limit >= env->dxb_mmap.current);
     return err;
   }
