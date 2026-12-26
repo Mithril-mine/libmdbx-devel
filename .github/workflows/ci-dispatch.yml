@@ -189,6 +189,57 @@ jobs:
           set -euo pipefail
           tests/ci/check-clang-format.sh
 
+  pr-scope:
+    # The PR scope check (issue
+    # https://github.com/Mithril-mine/libmdbx-devel/issues/770): a pull
+    # request that changes `src/**` without `ChangeLog.md` states in its
+    # body why the change has no user-facing entry - a marker line
+    # `No user-facing impact: <reason>`; without it the check is red and
+    # names the remedy. The rule it enforces is AGENTS.md,
+    # `@anchor:agents-md-changelog` and `@anchor:agents-md-issues` - they
+    # stand unchanged; the marker wording is the PR's proposal for the
+    # owner to approve at the review (a diff that updates ChangeLog.md and
+    # a diff that touches no src/** file pass without any body
+    # requirement).
+    #
+    # Placement: an early standalone job, parallel to validate-config and
+    # clang-format and ahead of the resolve matrix - it reads only the PR
+    # (its body and its diff), not the run plan, so it joins no needs
+    # chain; a red here is a red check on the PR within seconds of the
+    # gate start. Runs on pull_request events only: the
+    # push/schedule/dispatch legs carry no pull request to check.
+    #
+    # The body and the changed files come from `gh`: the API spells the
+    # diff's files with the pagination and the fork heads handled, while
+    # `github.event.pull_request.changed_files` is a count, not a list.
+    # The job-level permissions narrow this job's token to the read of the
+    # checkout and of the pull request itself.
+    name: pr-scope
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: checkout
+        uses: actions/checkout@v7
+      - name: the PR scope check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh pr view "$PR_NUMBER" --repo "$PR_REPO" --json body --jq .body \
+            > "$RUNNER_TEMP/pr-body.txt"
+          gh pr diff "$PR_NUMBER" --repo "$PR_REPO" --name-only \
+            > "$RUNNER_TEMP/pr-files.txt"
+          python3 tests/ci/check-pr-scope.py \
+            --body-file "$RUNNER_TEMP/pr-body.txt" \
+            --files-file "$RUNNER_TEMP/pr-files.txt"
+
   resolve:
     needs: [validate-config, clang-format]
     runs-on: ubuntu-latest
