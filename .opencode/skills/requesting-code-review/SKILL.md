@@ -10,30 +10,27 @@ reviewable PR.*
 
 ## Before asking for review (self-check)
 
-1. **Run the appropriate verification levels** (`verification-before-completion`):
-   - Level 1–2 minimum; higher levels per change area (engine internals → 4; build/amalgamation
-     → 3; GC/meta/locking/TLS → 4–5).
-   - Every claim in the PR description must be backed by command output.
-2. **Re-read your diff** as a stranger:
-   - Are names meaningful? Is the change minimal (YAGNI)?
-   - Any dead code, leftover debug, TODO left behind?
-   - Comments explain *why*, not *what* (Russian/English per surrounding code).
-3. **Check the project-specific rules**:
-   - LLVM style (`make reformat` idempotent);
-   - no disk-format changes;
-   - `dist-cutoff`/`DIST_EXTRA` respected for build files;
-   - Windows (MSVC/MinGW) + Linux both considered;
-   - new behavior covered by a fast deterministic test (or justified otherwise).
+1. **Run the appropriate verification levels** (`verification-before-completion`).
+2. **Run the pre-publish self-review checklist** — the root
+   [AGENTS.md](../../../AGENTS.md), "Pre-publish self-review checklist"; it subsumes the
+   diff re-read (meaningful names, minimal change, no dead code or leftover debug, comments
+   explain *why*) and the project rules (LLVM style, the frozen disk format, `dist-cutoff`,
+   Windows + Linux, fast deterministic test coverage).
 
 ## Writing the PR
 
 On SourceCraft (see [`SourceCraft platform notes`](../../../docs/engineering/README.md)):
 
 - Title: imperative, concise; describe what and why.
-- Description: problem → approach → tests/verification (with commands) → any trade-offs.
-- Link the issue(s): `AddLinkedPRs`.
-- Start as a draft (`CreatePullRequest`, publish=false), then `PublishPullRequest` when ready —
-  CI runs on the three Linux workflows.
+- Description: problem → approach → tests/verification (with commands) → any trade-offs; the
+  body carries the verification evidence and the interrelations enumeration
+  ([AGENTS.md](../../../AGENTS.md), "Change discipline",
+  `@anchor:agents-md-interrelations`).
+- Link the issue(s): `AddLinkedPRs`; a PR that fully fixes an issue says
+  `Closes <the issue's full URL>` (the root `AGENTS.md`, "General workflow").
+- Start as a draft (`CreatePullRequest`, publish=false) and go ready-for-review only when the
+  work is complete and CI is green (the root `AGENTS.md`, "Work organization"); then
+  `PublishPullRequest` — CI runs on the three Linux workflows.
 - Add a review checklist in the description if the change is non-trivial.
 
 ## Review request etiquette

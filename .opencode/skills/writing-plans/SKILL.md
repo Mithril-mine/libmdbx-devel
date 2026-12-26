@@ -54,8 +54,9 @@ the contract between design and implementation.
 
 - Planning a refactor that touches the **disk format** — prohibited (`MDBX_DATA_VERSION` is
   frozen; see architecture invariants).
-- Forgetting amalgamation: any build-file change must stay inside `dist-cutoff` regions or be
-  reflected in `DIST_SRC`/`DIST_EXTRA` (see [`build.md`](../../../docs/engineering/build.md) §7).
+- Forgetting amalgamation: build-file changes obey the `make dist` rules
+  ([`build.md`](../../../docs/engineering/build.md), "Amalgamation (`make dist`)" —
+  `dist-cutoff` markers, `DIST_SRC`/`DIST_EXTRA`).
 - Tasks without verification: every task must end with a runnable check.
 
 ## Project notes (libmdbx)

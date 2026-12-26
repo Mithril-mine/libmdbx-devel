@@ -40,13 +40,14 @@ Pause for approval before the next batch. Do not plow through the whole plan sil
 
 ### 4. Keep it green
 
-- After every batch: `make smoke`, `ctest`, plus sanitizer targets when touching `src/`
-  (`make test-asan`, `make test-ubsan`).
-- Stochastic suite (`make test-stochastic`) before declaring large engine changes done.
+- After every batch: `make smoke`, `ctest`, plus the levels the touched area warrants —
+  the verification ladder ([AGENTS.md](../../../AGENTS.md), "Testing instructions";
+  `verification-before-completion`).
 
 ## Rules
 
-1. **One concern per commit**; commit messages describe the task, referencing the plan.
+1. **One concern per commit** (the root `AGENTS.md`, "Change discipline"); commit messages
+   describe the task, referencing the plan.
 2. **Never skip verification** — a task without a passing check is unfinished.
 3. **Update the plan** as reality diverges; note deviations in the checkpoint message.
 4. **Stop on red** — if a test fails, fix it before continuing (use `systematic-debugging`).

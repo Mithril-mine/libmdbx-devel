@@ -93,9 +93,9 @@ ctest --output-on-failure -R <name>
 make smoke                       # regression pulse
 ```
 
-Then, because the engine is intricate, run the broader gates before committing:
-`make test-asan` and `make test-ubsan` (they rebuild with sanitizers + `MDBX_CHECKING=2`),
-then `mdbx_chk -vvn` on any produced DB.
+Then run the broader gates the change warrants before committing — the verification ladder
+([AGENTS.md](../../../AGENTS.md), "Testing instructions"; `verification-before-completion`) —
+and `mdbx_chk -vvn` on any produced DB.
 
 ### REFACTOR — clean up (only after green)
 
@@ -139,6 +139,7 @@ Never fix a bug without a test that proves the fix and prevents regression.
   the `mdbx_test` framework (extend `stochastic.sh` caseset or add a scenario module in
   `tests/framework/`).
 - Register new tests inside the `MDBX_BUILD_CXX`/platform guards as the existing ones do —
-  keep Windows (MSVC/MinGW) and Linux both covered per `AGENTS.md`.
-- Remember amalgamation: tests never ship in `dist/` (see [`build.md`](../../../docs/engineering/build.md) §7), so
-  test-only code needs no cutoff markers, but build-file additions do.
+  both platforms stay buildable ([AGENTS.md](../../../AGENTS.md), "Build & CI hygiene").
+- Remember amalgamation: tests never ship in `dist/` — test-only code needs no cutoff
+  markers, but build-file additions do ([`build.md`](../../../docs/engineering/build.md),
+  "Amalgamation (`make dist`)").

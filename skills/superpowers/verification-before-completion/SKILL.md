@@ -49,19 +49,21 @@ but never skip the levels your change deserves.
 
 ## Rules
 
-1. **Run the checks, do not assume**: a check you didn't run proves nothing.
+1. **Run the checks, do not assume** — a check counts only if it ran
+   ([AGENTS.md](../../../AGENTS.md), "Build & CI hygiene").
 2. **Show evidence**: paste actual command output / exit codes in the completion message.
-3. **New warnings are failures**: build output must be pristine (`-Werror` upstream).
+3. **New warnings are failures** ([AGENTS.md](../../../AGENTS.md), "Formatting and warnings").
 4. **Stochastic flakiness**: if a level-6 run fails, capture the seed/mode and reproduce
    deterministically; a flaky failure is still a failure.
-5. **Cross-platform**: per `AGENTS.md`, engine/build changes must be verified on Linux **and**
-   Windows (CMake+CTest) before merging — treat the second platform as a level-2-equivalent
-   requirement for `src/` changes.
+5. **Cross-platform**: engine/build changes are verified on Linux **and** Windows (CMake+CTest)
+   ([AGENTS.md](../../../AGENTS.md), "Build & CI hygiene") — treat the second platform as a
+   level-2-equivalent requirement for `src/` changes.
 6. **Prefer fast tests**: when the only coverage for a behavior would be a slow (level-6)
    scenario, invest in a fast unit test instead — expanding the fast deterministic suite is a
    near-term project goal.
 7. **Evidence contract (Kaizen)**: the completion message MUST carry the validation matrix
-   (`VALIDATED: <toolchain> <level> N/N` + commands). The coordinator trusts it and will not
+   (`VALIDATED: <toolchain> <level> N/N` + commands; the verification-evidence rule —
+   [AGENTS.md](../../../AGENTS.md), "Change discipline"). The coordinator trusts it and will not
    re-run your checks; a missing/thin matrix invites re-verification (waste). Only run what your
    change actually affects (P0–P3 by area); never duplicate another agent's verification.
 

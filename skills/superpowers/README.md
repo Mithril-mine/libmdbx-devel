@@ -25,7 +25,7 @@
 | 3 (deferred) | `subagent-driven-development` | ⏸ defer | Not taken: subagents are dispatched by the owner's cycle, [`skynet/fix-review-cycle.md`](../../skynet/fix-review-cycle.md) |
 | 3 | `dispatching-parallel-agents` | ⏸ defer | Parallel subagents on a single-writer C engine risk interference; low near-term value |
 | 3 | `writing-skills` | ⏸ defer | Meta-skill for authoring new skills; load it when we need to write our own SKILL.md files |
-| — | `using-superpowers` (bootstrap) | ♻️ replaced | Original relies on Claude Code hooks/CLAUDE.md; its essence (when each skill triggers) is captured here and in `../AGENTS.md` |
+| — | `using-superpowers` (bootstrap) | ♻️ replaced | Original relies on Claude Code hooks/CLAUDE.md; its essence (when each skill triggers) is captured here and in `../../AGENTS.md` |
 
 ## 2. How skills trigger
 
