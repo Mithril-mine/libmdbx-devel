@@ -1119,6 +1119,26 @@ units may still stay in C — at least one test of the C API does.
   mapping in the commit message (`CHECK_TRUE` → `EXPECT_TRUE`, the counters
   kept, the bailout threshold unchanged) and diff the check sequences, not
   only the files.
+  <!-- @anchor: tests-agents-md-fidelity-instruments -->
+- **A dedup/refactor PR shows the fidelity instruments**: a pull request
+  that moves assertions into shared helpers, or otherwise dedups or
+  refactors the test logic, carries in its body the scripted per-TEST
+  counts of the check call-sites (the `EXPECT_*`, `ASSERT_*`,
+  `ADD_FAILURE`/`FAIL` families) unchanged: run
+  [tests/ci/count_check_sites.py](ci/count_check_sites.py) on the base
+  and on the head, and the before/after diff goes into the PR body — a
+  count that does change is named and justified site by site. The
+  before/after evidence carries the script's stderr census line (the
+  `# files: ..., TEST bodies: ..., check-sites: ...` totals) next to the
+  diff, so a test that silently vanishes from the scan (a TEST macro the
+  script does not scan, e.g. a typed test) shows as a census mismatch
+  instead of passing unnoticed. The same
+  PR demonstrates a red check on a sample of the refactored tests: with
+  the exercised behaviour broken — the library-side fix reverted, a
+  probe fault armed, or the extracted helper's verdict inverted — a
+  sampled test still fails (the §3 litmus survives the refactor). The
+  script is an author instrument: the evidence lives in the PR body, it
+  is not a CI gate.
 - **The old `main()` disappears**: the setup becomes a helper called by
   each `TEST()`, the hygiene guards (§4) cover every `TEST()` that opens an
   environment, and the `debug_log` hijack and the `src/` inclusions go away
@@ -1179,6 +1199,14 @@ units may still stay in C — at least one test of the C API does.
   host-width legs are proven (§9, §11); a test of the memory order takes its
   proof from the proven-native arm64 cells or, on the unprobed ones, from
   real hardware (§7);
+- a dedup/refactor PR shows the scripted per-TEST check-site counts
+  unchanged — the `tests/ci/count_check_sites.py` before/after diff in the
+  PR body, any count change named and justified site by site (§12,
+  `@anchor:tests-agents-md-fidelity-instruments`);
+- a red check on a sample of the refactored tests is in the same PR body:
+  with the exercised behaviour broken (the fix reverted, a probe fault
+  armed, the helper's verdict inverted), a sampled test still fails
+  (§3, §12);
 - real library code, no simulacra, no `src/` inclusion outside the testing
   API (§3, §8);
 - a test that reads a call's output buffers asserts that call (`ASSERT_*`,
