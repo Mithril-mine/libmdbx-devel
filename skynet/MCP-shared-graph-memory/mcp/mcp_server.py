@@ -144,7 +144,8 @@ class McpServer:
              {"type": "object"}),
             ("keys_list", "Перечисление ключей записей по префиксу "
              "(pattern вида 'bug:crypto:*'); в отличие от recall, "
-             "cap которого — 10 записей; limit ограничивает выдачу.", [],
+             "cap которого — 10 записей; limit=0 — без лимита, "
+             "как у соседних листингов.", [],
              {"type": "object",
               "properties": {"pattern": {"type": "string"},
                              "limit": {"type": "integer"}}}),
@@ -755,7 +756,7 @@ class McpServer:
             limit = args.get("limit")
             return {"keys": s.keys(
                 args.get("pattern", ""),
-                limit=int(limit) if limit is not None else None)}
+                limit=int(limit) if limit else None)}
         if name == "exists":
             return {"exists": s.exists(args["key"])}
         if name == "dump_context":
