@@ -24,6 +24,16 @@ int dxb_fsync(const MDBX_env *env, enum osal_syncmode_bits mode_bits) {
   return osal_fsync(env->lazy_fd, mode_bits);
 }
 
+__cold void dxb_munmap(MDBX_env *env) {
+  if (env->dxb_mmap.base) {
+    osal_munmap(&env->dxb_mmap);
+#ifdef ENABLE_MEMCHECK
+    VALGRIND_DISCARD(env->valgrind_handle);
+    env->valgrind_handle = -1;
+#endif /* ENABLE_MEMCHECK */
+  }
+}
+
 __cold int dxb_pwrite(MDBX_env *env, const void *buf, uint64_t offset) {
 #if IS_WINDOWS
   if (env->ioring.overlapped_fd)

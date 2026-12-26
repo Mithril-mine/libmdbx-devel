@@ -2723,7 +2723,30 @@ typedef enum MDBX_option {
    *
    * The option value is specified in 1/65536 of second units: minimal 0 (no throttling), default is 5 seconds
    * (327680). */
-  MDBX_opt_shrink_retry_period
+  MDBX_opt_shrink_retry_period,
+
+  /** \brief Controls whether the last process to close the environment advises the OS
+   *  to drop the data file's cached pages.
+   *
+   * \details When the option is enabled, and the closing process is the last user of the
+   * environment (it has obtained the exclusive access while closing), a durable close
+   * advises the OS to drop the data file's clean cached pages. This is the counterpart of
+   * \ref mdbx_env_warmup(): the caller can tell the OS that the data is not needed for the
+   * foreseeable future, instead of leaving the pages to occupy the RAM until a memory
+   * pressure reclaims them.
+   *
+   * The advise is performed only for a durable close, i.e. when there is nothing unsynced,
+   * and after the data file has been unmapped, since the kernel never drops mapped pages.
+   * Read-only environments may use it as well, for their pages are clean. Environments opened
+   * without a lock file never perform the release, for without it there is no cross-process
+   * coordination and so no knowable "last user". The advise is
+   * advisory: an error is logged and ignored, and the close's return code is never changed.
+   *
+   * Boolean, default is 0 (disabled). Could be changed at any time before the close.
+   * The set and get operations return MDBX_ENOSYS on platforms without a per-file
+   * page-cache mechanism (Windows, and ones without POSIX_FADV_DONTNEED support), where
+   * the close behaves exactly as with the option disabled. */
+  MDBX_opt_release_cache_on_close
 } MDBX_option_t;
 
 /** \brief Sets the value of a extra runtime options for an environment.
