@@ -34,19 +34,25 @@
 
 ## На что смотреть дальше (хвосты кампании — заведённые issues)
 
-1. **Windows RDONLY mapping growth** ([#549](https://github.com/Mithril-mine/libmdbx-devel/issues/549)) — два Windows-only пути,
-   ни один не подтверждён рантаймом на Windows (major-if-confirmed):
+1. **Windows RDONLY mapping growth** ([#549](https://github.com/Mithril-mine/libmdbx-devel/issues/549)) — два Windows-only пути:
    - `windows-lck-restored-copy-opener-race` — подмена lck-файла
      восстановленной копией в сочетании с гонкой двух открывателей может
      привести второй открыватель к shared-return seize без эксклюзивного
      dxb-лока → два мира координации → параллельные писатели (тихая
      порча); свежая подмена обезвреживается 2-секундным дедлайном;
+     рантаймом на Windows не подтверждён (major-if-confirmed);
    - `windows-readonly-mmap-extent-fixed-at-open` — экстент RDONLY-mapping
      в native-Windows фиксируется на момент открытия (NtCreateSection
      MaximumSize), тогда как POSIX отображает полный лимит: читатель,
-     чей новый снапшот требует страниц за экстентом, получает EPERM в
-     `mdbx_txn_begin`; RDONLY fast path (map->current = размер без
-     расширения секции) недостижим через движок и unsound при достижении;
+     чей новый снапшот требует страниц за экстентом, получает
+     MDBX_UNABLE_EXTEND_MAPSIZE (-30785) в `mdbx_txn_begin` — отказ роста
+     подтверждён рантаймом (CI run 51903696161: обе читающие ноги клеток
+     win-cxx-v145-win32-debug-std23 и win-cxx-v145-x64-release-std23-nodbisp
+     упали с этим кодом); точная внутренняя ветвь отказа не установлена,
+     а ранний вывод про EPERM («хвост cannot-resize-without-un-map»)
+     тем же наблюдением опровергнут; RDONLY fast path (map->current =
+     размер без расширения секции) недостижим через движок и unsound при
+     достижении;
 2. **fix-vs-docs по тройке контрактов defrag** ([#550](https://github.com/Mithril-mine/libmdbx-devel/issues/550), issue [#55](https://github.com/Mithril-mine/libmdbx-devel/issues/55)) — нужно
    решение владельца «фикс или документируем»; тесты перевернутся по
    вердикту:
