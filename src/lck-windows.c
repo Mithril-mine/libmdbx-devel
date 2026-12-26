@@ -695,13 +695,35 @@ int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t cu
     const bool synced = env->lck_mmap.lck->unsynced_pages.weak == 0;
     osal_munmap(&env->lck_mmap);
     if (synced && !inprocess_neighbor && env->lck_mmap.fd != INVALID_HANDLE_VALUE &&
-        lck_upgrade(env, true) == MDBX_SUCCESS)
+        lck_upgrade(env, true) == MDBX_SUCCESS) {
       /* this will fail if LCK is used/mmapped by other process(es) */
       osal_fsetsize(env->lck_mmap.fd, 0);
+      /* The release-cache-on-close act at the site symmetric to lck-posix.c
+       * (`@anchor:lck-destroy-release-cache-on-close`): the durable close of
+       * the last user with the option on, inside the exclusive-access proof
+       * of lck_upgrade(). Windows performs no release here - there is no
+       * per-file mechanism: lck_release_cache_supported() returns false, so
+       * the option's set and get answer MDBX_ENOSYS and the option cannot be
+       * set on this platform. The wired call below keeps the no-op stub
+       * referenced, and the site keeps the twin shape for a future Windows
+       * mechanism. */
+      /* @anchor: lck-destroy-release-cache-on-close-windows */
+      if (synced && env->options.release_cache_on_close && env->lazy_fd != INVALID_HANDLE_VALUE)
+        lck_release_cache_on_close(env);
+    }
   }
   lck_unlock(env);
   return MDBX_SUCCESS;
 }
+
+/* Windows has no documented user-mode per-file mechanism to purge a file's
+ * cached pages from the standby list (the kernel-mode CcPurgeCacheSection is
+ * for file-system drivers), so MDBX_opt_release_cache_on_close answers
+ * MDBX_ENOSYS here and the close behaves as with the option disabled
+ * (https://github.com/Mithril-mine/libmdbx-devel/issues/53). */
+bool lck_release_cache_supported(void) { return false; }
+
+__cold void lck_release_cache_on_close(MDBX_env *env) { (void)env; }
 
 /*----------------------------------------------------------------------------*/
 /* liveness checking of a process working with DB (by pid) */

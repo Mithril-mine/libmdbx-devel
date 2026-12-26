@@ -52,6 +52,11 @@ MDBX_INTERNAL int __must_check_result dxb_resize(MDBX_env *const env, const pgno
 MDBX_INTERNAL int dxb_set_readahead(const MDBX_env *env, const pgno_t edge, const bool enable, const bool force_whole);
 MDBX_INTERNAL int dxb_msync(const MDBX_env *env, size_t length_pages, enum osal_syncmode_bits mode_bits);
 MDBX_INTERNAL int dxb_fsync(const MDBX_env *env, enum osal_syncmode_bits mode_bits);
+/* Unmaps the data file's main mapping and resets the memcheck bookkeeping: the
+ * one teardown of env_close(), rthc_afterfork() and the release-cache-on-close
+ * act (lck_release_cache_on_close(), for the kernel never drops mapped pages,
+ * so the file must lose its mapping before the advise). No-op when unmapped. */
+MDBX_INTERNAL void dxb_munmap(MDBX_env *env);
 /* Whether the datafile is worth shrinking: the same predicate the commit uses before it truncates the tail, but taken
  * from the geometry of a transaction that has not committed yet. It is a "maybe": the truncation may still be deferred
  * by the platform (Windows unmaps the file, so a reader or another process can postpone it). */

@@ -638,13 +638,8 @@ __cold void rthc_afterfork(void) {
      * absent in the child, so the destroy's munmap is a no-op there and what actually happens
      * is the bookkeeping's reset (the child must not hold a stale scrambled reference) */
     meta_rw_alias_destroy(env);
-    if (env->dxb_mmap.base) {
-      osal_munmap(&env->dxb_mmap);
-#ifdef ENABLE_MEMCHECK
-      VALGRIND_DISCARD(env->valgrind_handle);
-      env->valgrind_handle = -1;
-#endif /* ENABLE_MEMCHECK */
-    }
+    if (env->dxb_mmap.base)
+      dxb_munmap(env);
     env->lck = lckless_stub(env);
     rthc_drown(env);
   }

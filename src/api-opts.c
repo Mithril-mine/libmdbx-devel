@@ -524,6 +524,17 @@ __cold int mdbx_env_set_option(MDBX_env *env, const MDBX_option_t option, uint64
     env->options.shrink_retry_period = osal_16dot16_to_monotime((uint32_t)value);
     break;
 
+  case MDBX_opt_release_cache_on_close:
+    if (!lck_release_cache_supported())
+      err = MDBX_ENOSYS;
+    else if (value == /* default */ UINT64_MAX)
+      env->options.release_cache_on_close = false;
+    else if (value > 1)
+      err = MDBX_EINVAL;
+    else
+      env->options.release_cache_on_close = value != 0;
+    break;
+
   default:
     return LOG_IFERR(MDBX_EINVAL);
   }
@@ -640,6 +651,12 @@ __cold int mdbx_env_get_option(const MDBX_env *env, const MDBX_option_t option, 
 
   case MDBX_opt_shrink_retry_period:
     *pvalue = osal_monotime_to_16dot16(env->options.shrink_retry_period);
+    break;
+
+  case MDBX_opt_release_cache_on_close:
+    if (!lck_release_cache_supported())
+      return LOG_IFERR(MDBX_ENOSYS);
+    *pvalue = env->options.release_cache_on_close;
     break;
 
   default:

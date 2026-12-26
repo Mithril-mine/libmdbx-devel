@@ -908,6 +908,29 @@ __cold static int lck_dxb_form_take(MDBX_env *const neighbor, const bool read_pa
                 whole_file ? OFF_T_MAX : 1);
 }
 
+/* The MDBX_opt_release_cache_on_close act: the whole data file is advised
+ * over lazy_fd after it has been unmapped, for the kernel never drops mapped
+ * pages (see the option's description and
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/53). POSIX_FADV_DONTNEED
+ * never discards data: it drops only clean, unmapped pages, so a durable close
+ * leaves every page of the data file safe on the disk. Advisory: an error is
+ * logged and ignored, the close's return code is never changed. */
+/* @anchor: lck-release-cache-on-close-act */
+#ifdef POSIX_FADV_DONTNEED
+bool lck_release_cache_supported(void) { return true; }
+
+__cold void lck_release_cache_on_close(MDBX_env *env) {
+  dxb_munmap(env); /* mapped pages are never dropped, so unmap before the advise */
+  const int err = posix_fadvise(env->lazy_fd, 0, 0, POSIX_FADV_DONTNEED);
+  if (unlikely(err != 0))
+    NOTICE("release-cache: posix_fadvise(DONTNEED) error %d, ignored", err);
+}
+#else  /* no per-file page-cache mechanism (e.g. macOS) */
+bool lck_release_cache_supported(void) { return false; }
+
+__cold void lck_release_cache_on_close(MDBX_env *env) { (void)env; }
+#endif /* POSIX_FADV_DONTNEED */
+
 __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t current_pid) {
   eASSERT0(env, osal_getpid() == current_pid);
 
@@ -955,6 +978,13 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
         osal_munmap(&env->lck_mmap);
         if (synced && env->lck_mmap.fd != INVALID_HANDLE_VALUE)
           rc = ftruncate(env->lck_mmap.fd, 0) ? errno : 0;
+        /* The release-cache-on-close act runs here, inside the exclusive-access
+         * branch and while the sync state is at hand: the option is on and this
+         * is the durable close of the last user (lck_release_cache_on_close(),
+         * above). Advisory, so never changes rc. */
+        /* @anchor: lck-destroy-release-cache-on-close */
+        if (synced && env->options.release_cache_on_close && env->lazy_fd != INVALID_HANDLE_VALUE)
+          lck_release_cache_on_close(env);
         jitter4testing(false);
       }
     } else {

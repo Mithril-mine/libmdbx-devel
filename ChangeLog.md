@@ -28,6 +28,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
    ([#380](https://github.com/Mithril-mine/libmdbx/issues/380)).
  - Added the `FUTEX` locking method for macOS 14.4+ targets: the locks survive a crashed writer ([#565](https://github.com/Mithril-mine/libmdbx-devel/issues/565)).
  - Added the `MDBX_opt_shrink_retry_period` option to rate-limit futile datafile-shrink attempts ([#170](https://github.com/Mithril-mine/libmdbx-devel/issues/170)).
+ - Added the `MDBX_opt_release_cache_on_close` option to drop a closed database's cached pages ([#53](https://github.com/Mithril-mine/libmdbx-devel/issues/53)).
  - Added the non-throwing `slice::try_as_pod<T>()`, empty on a size mismatch ([#144](https://github.com/Mithril-mine/libmdbx-devel/issues/144)).
  - Added the `mdbx.lto` and `mdbx.sanitize` options to the Conan recipe.
  - Added the lock-region wipe-guard: a live scan panics on re-initialization at `MDBX_CHECKING >= 1`
