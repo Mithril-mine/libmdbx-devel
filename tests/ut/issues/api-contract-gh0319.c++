@@ -263,6 +263,19 @@ TEST(api_contract_gh0319, pp7_readers_full_after_dead_cleanup) {
     const pid_t pid = fork();
     ASSERT_GE(pid, 0);
     if (pid == 0) {
+      /* The child uses only ready[1] (its start byte) and done[0] (the
+       * wait for the kill): the inherited ready[0] and done[1] copies are
+       * closed here. The done[1] copy is the load-bearing one - while the
+       * children hold it, the pipe's write end never reaches EOF, so a
+       * parent that exits before the kill/reap phase (a failed assertion,
+       * an exception) leaves every child blocked in read(done[0]) forever,
+       * each holding its reader slot and the inherited stdio pipes - the
+       * orphaned-forks cascade of a red cell. The parent's own done[1]
+       * copy alone keeps the pipe unsignaled until the post-kill close,
+       * so the choreography is unchanged. The child cannot report the
+       * closes, their codes are dropped. */
+      close(ready[0]);
+      close(done[1]);
       MDBX_env *child = nullptr;
       char c = 0;
       const bool opened = mdbx_env_create(&child) == MDBX_SUCCESS && child != nullptr &&
