@@ -1092,3 +1092,72 @@ def test_stale_gate_combination_matrix(monkeypatch, capsys):
                 if stale:
                     assert d.skip is True           # ORCH-21
                     assert d.cancel_ids == []       # a stale run cancels nothing
+
+
+def test_inert_selection_skips_with_reason():
+    """The inert-docs tier at the planning core (docs/engineering/workflows.md,
+    `@anchor:ci-inert-docs-tier`): an empty anchored selection - the selector's
+    only empty answer - skips the gate with the "inert-docs" reason, empty
+    cells and no cancellations, and carries the dist attribute (only a
+    docs/**-only diff may skip the dist proof); an ordinary selection does
+    not skip; and an empty selection with a preserved in-flight run keeps the
+    literal [] (the coverage is in flight, not a policy skip) with the same
+    dist attribute. Pure inputs: nothing here depends on the checkout's own
+    HEAD."""
+    head = "f" * 40
+    d = orchestrate.plan(event="pull_request", head_sha=head, run_id="999",
+                         runs=[], skip_self=False, base_sha="e" * 40,
+                         is_ancestor=lambda s: False,
+                         followup_touches_common=lambda s: False,
+                         estimate_cells=lambda s: [],
+                         select_gate=lambda: "",
+                         dist_relevant_inert=lambda: False)
+    assert d.skip is True
+    assert d.skip_reason == "inert-docs"
+    assert d.cells == ""
+    assert d.cancel_ids == []
+    assert d.dist_relevant is False        # docs/**-only: dist skips too
+
+    d_root_md = orchestrate.plan(event="pull_request", head_sha=head, run_id="999",
+                                 runs=[], skip_self=False, base_sha="e" * 40,
+                                 is_ancestor=lambda s: False,
+                                 followup_touches_common=lambda s: False,
+                                 estimate_cells=lambda s: [],
+                                 select_gate=lambda: "",
+                                 dist_relevant_inert=lambda: True)
+    assert d_root_md.skip is True and d_root_md.cells == ""
+    assert d_root_md.dist_relevant is True  # a root *.md keeps dist running
+
+    d_unknown = orchestrate.plan(event="pull_request", head_sha=head, run_id="999",
+                                 runs=[], skip_self=False, base_sha="e" * 40,
+                                 is_ancestor=lambda s: False,
+                                 followup_touches_common=lambda s: False,
+                                 estimate_cells=lambda s: [],
+                                 select_gate=lambda: "")
+    assert d_unknown.dist_relevant is True  # no probe: fail-safe, dist runs
+
+    d_gate = orchestrate.plan(event="pull_request", head_sha=head, run_id="999",
+                              runs=[], skip_self=False, base_sha="e" * 40,
+                              is_ancestor=lambda s: False,
+                              followup_touches_common=lambda s: False,
+                              estimate_cells=lambda s: [],
+                              select_gate=lambda: "cell-a\ncell-b",
+                              dist_relevant_inert=lambda: True)
+    assert d_gate.skip is False
+    assert d_gate.cells == "cell-a\ncell-b"
+    assert d_gate.skip_reason == ""
+    assert d_gate.dist_relevant is False   # non-empty plan: the flag is unset
+
+    d_flight = orchestrate.plan(event="pull_request", head_sha=head, run_id="999",
+                                runs=[runinfo(911, "a" * 40, event="push",
+                                              status="in_progress")],
+                                skip_self=False, base_sha="e" * 40,
+                                is_ancestor=lambda s: True,
+                                followup_touches_common=lambda s: False,
+                                estimate_cells=lambda s: ["cell-a"],
+                                select_gate=lambda: "",
+                                dist_relevant_inert=lambda: True)
+    assert d_flight.skip is False
+    assert d_flight.cells == "[]"
+    assert d_flight.preserved == ["911"]
+    assert d_flight.dist_relevant is True  # empty spawn of an inert diff

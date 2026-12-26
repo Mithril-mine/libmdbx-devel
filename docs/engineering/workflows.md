@@ -158,6 +158,36 @@ remains only as the SourceCraft cube runner.
   of the preserved selection; any common-code change still cancels-and-reruns. Branch names
   are normalized (`refs/heads/` stripped) before the Actions API call, so supersede works
   for pushes too, not only for PRs.
+<!-- @anchor: ci-inert-docs-tier -->
+- **The inert-docs tier** — the first tier of the change selection
+  (`tests/ci/select-cells.py`): a diff whose every changed path is `docs/**`
+  or a repository-root `*.md` carries nothing any build cell compiles or
+  runs, so the dispatcher selects no build cell at all — the orchestrator
+  answers `skip` with the `inert-docs` reason (the same skip mechanic as the
+  same-SHA dedup), the `run` matrix stays skipped, and the cheap always-on
+  checks still run (`validate-config`, clang-format, the anchor scan, the
+  tests/ci pytest suite). The `dist` proof splits off the gate by the diff's
+  second attribute: a diff entirely under `docs/**` reaches none of the
+  archive's literal make rules (docs/ru and docs/en enter `DIST_EXTRA`
+  dynamically), so its dist skips with the gate; a diff carrying a
+  repository-root `*.md` — README.md, ChangeLog.md, SECURITY.md, the
+  AGENTS/CONTRIBUTING-for-amalgama sources — is the archive's cargo built by
+  literal rule names, and its `dist_relevant` answer keeps the dist job
+  running (a rename or a removal of one of them is exactly the failure dist
+  exists to catch). Nothing else shrinks: a mixed docs+code diff hits a
+  common prefix and selects the whole change-addressed gate; anything
+  non-common — `skynet/**` and `examples/**` included, they hold live code —
+  selects `push-quick` as before; a missing base anchor still selects the
+  fail-safe. The detection lives in the selector alone and fails open to
+  the prefix policy, an empty selection is its only empty answer (a
+  selection failure raises and reaches the fail-safe instead), so every
+  error path adds CI, none removes it. The side workflows carry `paths:`
+  filters of the same shape (`ci-probes`, `ci-special-builds` — the
+  build-input prefixes of the gate plus their own file;
+  `ci-mcp-shared-graph-memory` — the same plus
+  `skynet/MCP-shared-graph-memory/**`), so a docs-only change spawns none of
+  them; `ci-docs` (cheap and doc-sensitive) and `ci-codegraph` (already
+  filtered) stay untouched.
 - **Runner** — `.github/workflows/ci-run.yml` (`workflow_call`): checkout ref (fetch-depth 0 +
   tags), optional `setup-ndk` (Android `ndk` field) with NDK_PATH/ANDROID_NDK_HOME export,
   toolchain env (a registry `PATH` entry is prepended to the runner PATH in-process by

@@ -190,6 +190,7 @@ jobs:
     timeout-minutes: 60
     outputs:
       cells: ${{ steps.resolve.outputs.cells }}
+      dist-relevant: ${{ steps.resolve.outputs.dist-relevant }}
       ref: ${{ steps.resolve.outputs.ref }}
       scope: ${{ steps.resolve.outputs.scope }}
       codecov-upload: ${{ steps.resolve.outputs.codecov-upload }}
@@ -233,6 +234,11 @@ jobs:
           DEFAULT_BASE_REF=origin/master
           SCOPE="${EVENT_SCOPE:-fast}"
           REF=""
+          # Whether the dist proof must run despite an empty cells plan: an
+          # inert (markdown-only) diff still carries the archive's cargo when
+          # it touches a repository-root *.md - the orchestrator answers it
+          # in dist_relevant; every other plan leaves it false.
+          DIST_RELEVANT="false"
           # The codecov upload is opt-in (the codecov.io upload quota is
           # limited): the weekly schedule uploads, and so do the explicit
           # dispatches that set the codecov flag; the PR and push gates
@@ -275,10 +281,17 @@ jobs:
               echo "$ORCH"
               ORCH_SKIP=$(echo "$ORCH" | python3 -c 'import json,sys; print(json.load(sys.stdin)["skip"])')
               if [ "$ORCH_SKIP" = "True" ] || [ "$ORCH_SKIP" = "true" ]; then
-                echo "==> pull_request: skipped (duplicate run on the same SHA)"
+                # N3-truthful: the orchestrator skips for several reasons (a
+                # same-SHA duplicate, staleness ORCH-21, an open-PR defer
+                # ORCH-25, the inert-docs tier) - the reason travels in the
+                # JSON, the message does not guess it.
+                ORCH_REASON=$(echo "$ORCH" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("skip_reason", ""))')
+                echo "==> pull_request: orchestrator skip (${ORCH_REASON:-unspecified})"
                 CELLS="[]"
+                ORCH_DIST=$(echo "$ORCH" | python3 -c 'import json,sys; print("true" if json.load(sys.stdin).get("dist_relevant") else "false")')
               else
                 CELLS=$(echo "$ORCH" | python3 -c 'import json,sys; print(json.load(sys.stdin)["cells"])')
+                ORCH_DIST="false"
               fi
               SCOPE=fast
               if tests_changed "${PR_BASE_SHA}" "${PR_HEAD_SHA}"; then
@@ -308,10 +321,14 @@ jobs:
               echo "$ORCH"
               ORCH_SKIP=$(echo "$ORCH" | python3 -c 'import json,sys; print(json.load(sys.stdin)["skip"])')
               if [ "$ORCH_SKIP" = "True" ] || [ "$ORCH_SKIP" = "true" ]; then
-                echo "==> push: skipped (duplicate run on the same SHA)"
+                # See the pull_request leg above: the reason is not guessed.
+                ORCH_REASON=$(echo "$ORCH" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("skip_reason", ""))')
+                echo "==> push: orchestrator skip (${ORCH_REASON:-unspecified})"
                 CELLS="[]"
+                ORCH_DIST=$(echo "$ORCH" | python3 -c 'import json,sys; print("true" if json.load(sys.stdin).get("dist_relevant") else "false")')
               else
                 CELLS=$(echo "$ORCH" | python3 -c 'import json,sys; print(json.load(sys.stdin)["cells"])')
+                ORCH_DIST="false"
               fi
               SCOPE=fast
               if tests_changed "${PUSH_BEFORE}" "${PUSH_SHA}"; then
@@ -376,7 +393,11 @@ jobs:
           else
             JSON=$(tests/ci/resolve-cells.py "$CELLS" "$SCOPE" 2> >(sed 's/^/==> /' >&2) || { echo "resolve-cells failed" >&2; exit 1; })
           fi
+          if [ "${ORCH_DIST:-}" = "true" ]; then
+            DIST_RELEVANT="true"
+          fi
           echo "cells=${JSON}" >> "$GITHUB_OUTPUT"
+          echo "dist-relevant=${DIST_RELEVANT}" >> "$GITHUB_OUTPUT"
           echo "ref=${REF}" >> "$GITHUB_OUTPUT"
           echo "scope=${SCOPE}" >> "$GITHUB_OUTPUT"
           echo "codecov-upload=${CODECOV_UPLOAD}" >> "$GITHUB_OUTPUT"
@@ -407,9 +428,25 @@ jobs:
 
   dist:
     name: dist (linux)
+    needs: [resolve]
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    # The dist proof accompanies the gate and splits off it the same way the
+    # inert-docs tier splits the cells: a diff entirely under docs/** reaches
+    # none of the amalgamated archive's literal make rules (docs/ru and
+    # docs/en enter DIST_EXTRA dynamically via ls-files), so with no build
+    # cells selected its dist skips too. A markdown-only diff that carries a
+    # repository-root *.md is another matter: README.md, ChangeLog.md,
+    # SECURITY.md and the AGENTS/CONTRIBUTING-for-amalgama sources are built
+    # into the archive by literal rule names (GNUmakefile DIST_EXTRA and the
+    # dist-extra-rule evals), so a rename or a removal of one of them is
+    # exactly the failure dist exists to catch - the orchestrator answers
+    # dist_relevant for such a diff and this job runs despite the skipped
+    # gate. A same-SHA duplicate or another lineage skip keeps dist skipped
+    # (the twin or the newer run owns the proof), and any plan with cells
+    # runs dist as before.
+    if: >-
+      ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && (needs.resolve.outputs.cells != '[]' && needs.resolve.outputs.cells != '' || needs.resolve.outputs.dist-relevant == 'true') }}
     steps:
       - name: checkout
         uses: actions/checkout@v7

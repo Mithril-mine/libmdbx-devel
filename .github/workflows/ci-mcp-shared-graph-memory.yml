@@ -4,6 +4,10 @@ name: ci-mcp-shared-graph-memory
 # (skynet/MCP-shared-graph-memory). Pure CMake/CTest, no ci.sh: builds its own
 # host libmdbx via CTest fixtures and runs only the module pytest suite
 # (ctest -L mcp-shared-graph-memory). Not triggered on Android by design.
+#
+# The paths filter carries the build-input prefixes of the gate plus the
+# module's own tree and this workflow file: a docs-only change runs none of
+# it (docs/engineering/workflows.md, `@anchor:ci-inert-docs-tier`).
 
 env:
   CI: GITHUB
@@ -32,7 +36,31 @@ on:
   # checks on the PR.
   push:
     branches: [master]
+    paths:
+      - 'src/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'mdbx.h'
+      - 'mdbx.h++'
+      - 'mdbx++/**'
+      - 'GNUmakefile'
+      - 'Makefile'
+      - 'tests/**'
+      - 'skynet/MCP-shared-graph-memory/**'
+      - '.github/workflows/ci-mcp-shared-graph-memory.yml'
   pull_request:
+    paths:
+      - 'src/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'mdbx.h'
+      - 'mdbx.h++'
+      - 'mdbx++/**'
+      - 'GNUmakefile'
+      - 'Makefile'
+      - 'tests/**'
+      - 'skynet/MCP-shared-graph-memory/**'
+      - '.github/workflows/ci-mcp-shared-graph-memory.yml'
   schedule:
     - cron: "42 0 * * *"
       timezone: "Europe/Moscow"

@@ -20,6 +20,17 @@
 #     selector defaults --base to its DEFAULT_BASE and the orchestrator
 #     falls back to the same constant (pinned by import), and the shell and
 #     workflow spellings equal it (pinned by text where no import exists);
+#   * the three-tier change-selection policy is the selector's own answer
+#     (pinned by import over synthetic diffs, no git history): an inert
+#     diff (every path docs/** or a root-level *.md) selects nothing - the
+#     tier the orchestrator turns into a skip; the answer carries the dist
+#     attribute (only a docs/**-only diff may skip the dist proof, a
+#     root-level *.md keeps it running); any common-prefix hit, a mixed
+#     docs+code diff included, selects the whole change-addressed gate (a
+#     mixed PR never shrinks it); any other diff selects push-quick; the
+#     inert detection fails open (a raising predicate degrades to the
+#     prefix policy, never to an empty gate), and the fail-safe selection
+#     covers the gate, so a fatal error can only add cells;
 #   * the checking-first policy: every test-running cell carries an explicit
 #     -DMDBX_CHECKING>0, and the designated Release exceptions carry the
 #     `checking_exception` field instead — the field is the one source of
@@ -935,6 +946,136 @@ def check_selection_default(errors):
                               f"('{line.strip()}')")
 
 
+def check_selection_policy(cfg, errors):
+    """The three-tier change-selection policy, pinned by import over
+    synthetic diffs (no git history is read; the counts are the registry's
+    own answers, never frozen literals - the counts live in the registry
+    alone):
+
+      * an inert diff (every path docs/** or a repository-root *.md) selects
+        nothing - the tier the orchestrator turns into a skip with the
+        "inert-docs" reason; a nested *.md outside docs/ (skynet/**, a
+        doc-worded path anywhere else) is NOT inert and selects push-quick;
+      * the inert answer carries the dist attribute: only a diff entirely
+        under docs/** is not dist-relevant (the dist proof may skip), any
+        repository-root *.md (README.md, AGENTS.md - the archive's cargo
+        built by literal make rules) keeps the dist proof running;
+      * any common-prefix hit - a mixed docs+code diff included - selects
+        the whole change-addressed gate (a mixed PR never shrinks the gate);
+      * any other diff selects push-quick;
+      * the inert detection fails open: a raising predicate degrades to the
+        prefix policy (push-quick for a docs-only diff), never to an empty
+        gate;
+      * the fail-safe selection covers the gate, so a fatal selection error
+        can only add cells."""
+    sc = _import_rel("tests/ci/select-cells.py", "select_cells_policy_audit",
+                     errors)
+    if sc is None:
+        return
+    select_for_paths = getattr(sc, "select_for_paths", None)
+    if select_for_paths is None:
+        errors.append("tests/ci/select-cells.py: select_for_paths() is not "
+                      "found (the three-tier policy is pinned through it)")
+        return
+
+    gate = gated_cells(cfg, errors)
+    pushquick = list(cfg.get("profiles", {}).get("push-quick", []))
+    failsafe = None
+    failsafe_of = getattr(sc, "failsafe_cells", None)
+    if failsafe_of is not None:
+        try:
+            failsafe = failsafe_of(cfg)
+        except Exception as e:  # noqa: BLE001 — an error entry, not a traceback
+            errors.append(f"tests/ci/select-cells.py: failsafe_cells() "
+                          f"failed ({e})")
+
+    def routed(paths):
+        try:
+            return select_for_paths(cfg, paths)
+        except Exception as e:  # noqa: BLE001 — an error entry, not a traceback
+            errors.append(f"tests/ci/select-cells.py: select_for_paths() "
+                          f"failed on {paths} ({e})")
+            return None, None, None
+
+    def expect(paths, *, tier_want, cells_want=None, dist_want=None, label):
+        cells, tier, dist = routed(paths)
+        if tier is None:
+            return
+        if tier != tier_want or (cells_want is not None and cells != cells_want):
+            errors.append(f"tests/ci/select-cells.py: {label} selected "
+                          f"{len(cells or [])} cells at tier '{tier}' "
+                          f"(expected tier '{tier_want}'"
+                          + (" with an empty selection"
+                             if cells_want == [] else "")
+                          + (" with the whole gate"
+                             if gate is not None and cells_want == gate else "")
+                          + (" with push-quick"
+                             if pushquick and cells_want == pushquick else "")
+                          + ")")
+        if dist_want is not None and dist != dist_want:
+            errors.append(f"tests/ci/select-cells.py: {label} answered "
+                          f"dist-relevant={dist} (expected {dist_want})")
+
+    # the inert tier proper
+    docs_only = ["docs/engineering/workflows.md", "docs/README.md"]
+    expect(docs_only, tier_want="inert", cells_want=[], dist_want=False,
+           label="a docs/**-only diff")
+    expect(["docs/engineering/x.md"], tier_want="inert", cells_want=[],
+           dist_want=False, label="a docs/engineering diff")
+    expect(["README.md"], tier_want="inert", cells_want=[], dist_want=True,
+           label="a root README.md diff")
+    expect(["AGENTS.md"], tier_want="inert", cells_want=[], dist_want=True,
+           label="a root AGENTS.md diff")
+    expect(["README.md", "docs/engineering/workflows.md"],
+           tier_want="inert", cells_want=[], dist_want=True,
+           label="a mixed root-*.md + docs diff")
+    # the predicate's edges: a bare `docs`, a root `docs.md` and `docsX/**`
+    # are none of them under docs/** and none of them inert
+    for path in ("docs", "docs.md", "docsX/notes.md"):
+        expect([path], tier_want="push-quick", label=f"a '{path}' path")
+    expect(["skynet/knowledge-map.md"], tier_want="push-quick",
+           label="a nested *.md outside docs/")
+
+    # the other two tiers
+    mixed = docs_only + ["src/cursor.c"]
+    expect(mixed, tier_want="common", cells_want=gate,
+           label="a mixed docs+code diff")
+    expect(["skynet/README.md", "examples/sample.c"], tier_want="push-quick",
+           cells_want=pushquick, label="a non-common, non-inert diff")
+
+    # the fail-open of the detection: a raising predicate must degrade to
+    # the prefix policy (push-quick for a docs-only diff), never to an
+    # empty gate - an error may only add CI.
+    original = sc.hits_inert
+
+    def _raising(paths):
+        raise RuntimeError("synthetic detection failure")
+
+    sc.hits_inert = _raising
+    try:
+        cells, tier, dist = select_for_paths(cfg, docs_only)
+    except Exception as e:  # noqa: BLE001 — a leak is the defect itself
+        errors.append(f"tests/ci/select-cells.py: a raising inert detection "
+                      f"is not contained (it must fail open): {e}")
+    else:
+        if not cells or tier == "inert":
+            errors.append(f"tests/ci/select-cells.py: a raising inert "
+                          f"detection emptied the selection at tier '{tier}' "
+                          f"(it must fail open to push-quick)")
+        elif cells != pushquick:
+            errors.append(f"tests/ci/select-cells.py: a raising inert "
+                          f"detection degraded to {len(cells)} cells at tier "
+                          f"'{tier}' (expected push-quick)")
+    finally:
+        sc.hits_inert = original
+
+    if gate is not None and failsafe is not None and not set(gate) <= set(failsafe):
+        errors.append(f"tests/ci/select-cells.py: the fail-safe selection "
+                      f"does not cover the change-addressed gate ({len(gate)} "
+                      f"cells, {len(set(gate) - set(failsafe))} outside the "
+                      f"fail-safe) - a fatal selection error must only add "
+                      f"cells")
+
 
 # --- the option census (complements the checks above: per the owner's call,
 # the per-deviation enforcement was withdrawn in favour of the designed cell
@@ -1053,6 +1194,7 @@ def main():
     errors = []
     check_structure(cfg, errors)
     check_selection_default(errors)
+    check_selection_policy(cfg, errors)
     if args.cmd == "check-coverage":
         check_coverage(cfg, errors)
         check_option_census(cfg, errors)

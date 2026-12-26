@@ -103,7 +103,7 @@ Author: Leonid Yuriev \<leo@yuriev.ru\>. Home site: <https://libmdbx.dqdkfa.ru>.
 | [`systemtap-reference.md`](systemtap-reference.md) | SystemTap reference: user-space/kernel domains, session architecture, statement-probe syntax, target variables, observation vs injection, examples, error checklist |
 | `coverage-pilot-inventory.md` (deleted 2026-10-23, no successor) | Coverage-pilot inventory: per-test → module/function mapping, reachable-target accounting, success metric |
 | [`testing-infra-design.md`](testing-infra-design.md) | Testing Infrastructure v2 design (background): registry (`tests/ci/config.json`), orchestrator/runner workflows, request→cell mapping, flaky policy, rollout |
-| [`testing-infra-v3.md`](testing-infra-v3.md) | Testing Infrastructure v3 (implemented): two-tier change addressing, orchestrator supersede/preservation, runner, profiles, validation gates |
+| [`testing-infra-v3.md`](testing-infra-v3.md) | Testing Infrastructure v3 (implemented): three-tier change addressing (an inert docs-only diff selects no build cell), orchestrator supersede/preservation, runner, profiles, validation gates |
 | `techdebt.md` (deleted 2026-11-02, no successor) | Tech-debt inventory from source scan: TODO/FIXME/workaround markers by category |
 | [`workflows.md`](workflows.md) | Git branching, PR/review flow, CI triggers, release & amalgamation process |
 | [`skills/README.md`](../../skills/README.md) | SKILLS-иерархия L0–L4: superpowers/shared/roles/orchestrator, references (subsystem-map, module-lock-matrix) |

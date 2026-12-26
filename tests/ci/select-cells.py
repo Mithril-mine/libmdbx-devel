@@ -1,12 +1,26 @@
 #!/usr/bin/env python3
 """Infra v3 (C1): diff -> cell selection (CI v3.5 model, no path_zones).
 
-Maps the changed paths onto a two-tier policy:
+Maps the changed paths onto a three-tier policy:
+  * inert: every changed path is docs/** or a repository-root *.md -> an
+    empty selection, exit 0 with empty stdout (the explicit marker the
+    orchestrator reads as "skip the gate"): no build cell compiles or runs
+    any of it. skynet/**, examples/** and markdown outside docs/ are NOT
+    inert (live code and agent infrastructure) - they fall through to the
+    prefix policy as before. The inert answer carries a second attribute,
+    dist-relevant: an inert diff containing a repository-root *.md keeps
+    the dist proof running (the archive's cargo - README.md, ChangeLog.md,
+    AGENTS.md, SECURITY.md, CONTRIBUTING-for-amalgama.md - is built by
+    literal make rules that a rename or a removal breaks), while a diff
+    entirely under docs/** reaches no literal rule and skips it too;
   * any change touching a "common prefix" (src/, cmake/, CMakeLists.txt,
     mdbx.h, mdbx.h++, mdbx++/, GNUmakefile, Makefile, tests/ut/,
     tests/framework/, tests/ci/, .github/workflows/) -> the change-addressed
     gate = union(push-quick, win-gate);
   * otherwise (docs/, skynet/, isolated files) -> push-quick.
+An error inside the inert detection fails open to the prefix policy (a
+docs-only diff then selects push-quick, never nothing): an error may add
+CI, never subtract it.
 A gate covers the full Windows axis matrix (see validate-config.py), so a
 breakage in common code is always seen on every platform/toolset.
 
@@ -23,10 +37,12 @@ or one of the composed names, each standing for a union of profiles (see
 COMPOSED_MEMBERSHIP below for their composition and purpose).
 
 Output: newline-separated cell ids on stdout; stats on stderr.
-Exit: 0 = ok (non-empty selection ensured), 1 = nothing selected,
+Exit: 0 = ok (an empty stdout - from explicit paths or from git-diff-derived
+      ones alike - is the inert tier: no build cells), 1 = nothing selected,
       2 = usage/error."""
 
 import argparse
+import fnmatch
 import json
 import subprocess
 import sys
@@ -122,6 +138,64 @@ def hits_common(cfg, paths):
     return False
 
 
+def is_inert_path(path):
+    """One inert path: under docs/, or a repository-root *.md (a case-sensitive
+    fnmatch over the bare name only - a markdown file in any other directory,
+    skynet/** included, is not inert: the directories hold live code and agent
+    infrastructure). A bare name entering the docs namespace (`docs`,
+    `docs.md`) is not inert either: it would shadow the documentation tree's
+    own name, and the conservative reading only ever adds CI (the review's
+    edge pins)."""
+    if path.startswith("docs/"):
+        return True
+    return ("/" not in path and not path.startswith("docs")
+            and fnmatch.fnmatchcase(path, "*.md"))
+
+
+def hits_inert(paths):
+    """The inert tier: EVERY changed path is inert. An empty path list is
+    not inert (a no-op diff is refused by the caller, not skipped)."""
+    return bool(paths) and all(is_inert_path(p) for p in paths)
+
+
+def is_docs_path(path):
+    """One docs/ path: under the documentation tree, which the archive
+    assembles dynamically (docs/ru, docs/en enter DIST_EXTRA via ls-files)
+    and whose renames no literal make rule can break."""
+    return path.startswith("docs/")
+
+
+def hits_docs_only(paths):
+    """The dist-skip marker of the inert tier: EVERY changed path is under
+    docs/, so the diff reaches none of the archive's literal make rules
+    (the root *.md cargo of DIST_EXTRA - README.md, ChangeLog.md, AGENTS.md,
+    SECURITY.md, CONTRIBUTING-for-amalgama.md - is built by literal names).
+    An empty path list is not docs-only."""
+    return bool(paths) and all(is_docs_path(p) for p in paths)
+
+
+def select_for_paths(cfg, paths):
+    """The three-tier policy over an explicit path list; returns
+    (cell ids, tier, dist-relevant) with tier 'inert' | 'common' |
+    'push-quick'. dist-relevant is the second attribute of the inert answer:
+    False only when every path is under docs/** (the dist proof may skip),
+    True when the diff carries any path outside docs/** - for an inert diff
+    that is the repository-root *.md cargo with its literal make rules. The
+    inert detection fails open: an error inside hits_inert() degrades to the
+    prefix policy, so a broken detection selects push-quick for a docs-only
+    diff instead of nothing - an error may only add CI."""
+    try:
+        if hits_inert(paths):
+            return [], "inert", not hits_docs_only(paths)
+    except Exception as e:  # noqa: BLE001 — fail open toward more CI
+        print(f"select-cells: inert-diff detection failed ({e}); falling "
+              f"through to the path-prefix policy", file=sys.stderr)
+    if hits_common(cfg, paths):
+        return change_addressed_cells(cfg), "common", not hits_docs_only(paths)
+    return profile_cells(cfg, "push-quick") or [], "push-quick", \
+        not hits_docs_only(paths)
+
+
 def build_parser():
     """The CLI surface, built separately from main() so the consistency
     check of tests/ci/validate-config.py can pin the --base default to the
@@ -168,13 +242,23 @@ def main():
             if not paths:
                 print(f"select-cells: no changes vs {base}", file=sys.stderr)
                 return 1
-        # two-tier policy: common -> change-addressed gate, else push-quick
-        if hits_common(cfg, paths):
-            result = change_addressed_cells(cfg)
+        # three-tier policy: inert -> empty (the gate skips; the dist proof
+        # skips for docs/**-only diffs), common -> change-addressed gate,
+        # else push-quick
+        result, tier, dist_relevant = select_for_paths(cfg, paths)
+        if tier == "inert":
+            # An explicit empty selection, exit 0 with empty stdout: the
+            # marker the orchestrator reads as "skip the gate". A failure
+            # (a non-zero exit) would select the fail-safe instead - an
+            # error may only ever add CI, never subtract it.
+            print(f"select-cells: inert change (docs/** and root *.md only) "
+                  f"-> no build cells (dist-relevant: {dist_relevant})",
+                  file=sys.stderr)
+            return 0
+        if tier == "common":
             print("select-cells: common change -> change-addressed gate "
                   f"({len(result)} cells)", file=sys.stderr)
         else:
-            result = profile_cells(cfg, "push-quick") or []
             print("select-cells: non-common change -> push-quick "
                   f"({len(result)} cells)", file=sys.stderr)
 

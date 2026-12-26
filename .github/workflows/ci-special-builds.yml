@@ -10,11 +10,37 @@ name: ci-special-builds
 # ctest below passes --no-tests=error: the cells register their tests
 # unconditionally, so an empty selection is a broken registration and
 # must fail the cell instead of passing a run of nothing.
+#
+# The paths filter carries the build-input prefixes of the gate plus this
+# workflow file: a docs-only change runs none of it
+# (docs/engineering/workflows.md, `@anchor:ci-inert-docs-tier`).
 
 on:
   push:
     branches: [master]
+    paths:
+      - 'src/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'mdbx.h'
+      - 'mdbx.h++'
+      - 'mdbx++/**'
+      - 'GNUmakefile'
+      - 'Makefile'
+      - 'tests/**'
+      - '.github/workflows/ci-special-builds.yml'
   pull_request:
+    paths:
+      - 'src/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'mdbx.h'
+      - 'mdbx.h++'
+      - 'mdbx++/**'
+      - 'GNUmakefile'
+      - 'Makefile'
+      - 'tests/**'
+      - '.github/workflows/ci-special-builds.yml'
   workflow_dispatch:
 
 env:
