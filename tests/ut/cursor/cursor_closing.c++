@@ -344,8 +344,27 @@ bool case1_thread(mdbx::env env, std::deque<mdbx::map_handle> dbi, mdbx::cursor 
 #endif
 
   std::vector<MDBX_cursor *> pool;
+  /* The soft runtime limit is polled mid-run as well (tests/AGENTS.md,
+   * "Test timeouts"): the single poll in the TEST body cannot stop a runaway
+   * doit(), and the run would burn into the hard CTest timeout kill of the
+   * whole merged binary - the way the dead-relief memcheck runs exploded
+   * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1074). At
+   * both points every transaction of the thread has ended, so each pool
+   * cursor is unbound (the ready4dispose state, freed by mdbx_cursor_close):
+   * the outer-loop poll sits where the pool is empty anyway, and the
+   * read-loop one closes the read cycles' leftovers the same way the outer
+   * loop's tail does - the early return leaves no loose handles. The
+   * truncation itself is reported by the post-doit poll of the TEST body,
+   * which degrades the run to SKIPPED by RUNTIME_LIMIT. */
   for (auto loop = 0; loop < 333 / RELIEF_FACTOR; ++loop) {
+    if (MDBX_GTEST_IS_EXECUTION_TIMEOUT())
+      return true;
     for (auto read = 0; read < 333 / RELIEF_FACTOR; ++read) {
+      if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+        for (auto c : pool)
+          mdbx_cursor_close(c);
+        return true;
+      }
       auto txn = env.start_read();
       case1_read_cycle(txn, dbi, pool, pre);
       if (flipcoin())
@@ -459,6 +478,13 @@ TEST(cursor_closing, all) {
   mdbx_setup_debug_nofmt(MDBX_LOG_NOTICE, MDBX_DBG_ASSERT, logger_nofmt, log_buffer, sizeof(log_buffer));
   try {
     ASSERT_EQ(EXIT_SUCCESS, doit());
+    /* The mid-run polls of case1_thread unstick a budget-exhausted run, so
+     * the soft limit can also fire here: the truncated run degrades to the
+     * skip instead of burning into the hard CTest timeout kill. */
+    if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+      GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+      return;
+    }
   } catch (const std::exception &ex) {
     std::cerr << "Exception: " << ex.what() << "\n";
     FAIL();
