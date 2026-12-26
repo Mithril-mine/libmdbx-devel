@@ -314,6 +314,7 @@ TEST(meta_undo_fault_injection_gh0882, tail_target_write_fault_keeps_page_as_wri
 }
 
 TEST(meta_undo_fault_injection_gh0882, tail_target_draft_fault_keeps_draft_unselectable) {
+  const env_files_guard guard({kDbPath});
   MDBX_TST_TIMEOUT_SKIP();
   if (!probe_bus_ready()) {
     GTEST_SKIP() << "the probe-bus is unavailable (not compiled in or not activated): these cases cannot work";
@@ -333,7 +334,6 @@ TEST(meta_undo_fault_injection_gh0882, tail_target_draft_fault_keeps_draft_unsel
                     "site of the pwrite protocol is unreachable here";
     return;
   }
-  const env_files_guard guard({kDbPath});
   /* the image-phase fault of the gh1086 two-write protocol: the site fires on the commit's draft
    * write (the identity write skipped, the commit fails with the landed image under the zeroed
    * pair - the shape the two-write protocol guarantees). No undo follows: the target rests with

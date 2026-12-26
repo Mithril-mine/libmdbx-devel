@@ -176,18 +176,28 @@ TEST(repeated_delete_tail_gh0301, get_current_matches_next_after_last_dup_delete
  * (independently tracked, see https://github.com/Mithril-mine/libmdbx-devel/issues/388) value-loss defect family does.
  */
 TEST(repeated_delete_tail_gh0301, no_crash_on_heavy_shapes) {
-  MDBX_TST_TIMEOUT_SKIP();
+  /* The per-shape file names are derived before the guard (plain snprintf, no
+   * mdbx call), so one body-wide guard covers all the shapes and stays the
+   * body's first statement (tests/AGENTS.md, "Test hygiene & cleanup", the
+   * named-string form of https://github.com/Mithril-mine/libmdbx-devel/issues/1188):
+   * the constructor clears every shape's leftovers of an earlier crashed run,
+   * the destructor deletes all the files on every exit path - a fatal
+   * assertion inside one shape's iteration unwinds straight to it. */
   const struct {
     int a_values, a_len, b_values, b_len;
   } shapes[] = {{200, 100, 200, 100}, {3, 20, 200, 100}, {200, 100, 1, 20}, {200, 100, 3, 20}};
-  for (const auto &shape : shapes) {
-    char path[64];
-    snprintf(path, sizeof(path), "repeated_delete_tail_gh0301-h%dx%dx%dx%d.mdbx", shape.a_values, shape.a_len,
-             shape.b_values, shape.b_len);
-    const env_files_guard guard{path};
+  constexpr size_t shapes_count = sizeof(shapes) / sizeof(shapes[0]);
+  static_assert(shapes_count == 4, "the body-wide guard names every path; extend it with the array");
+  char paths[shapes_count][64];
+  for (size_t i = 0; i < shapes_count; ++i)
+    snprintf(paths[i], sizeof(paths[i]), "repeated_delete_tail_gh0301-h%dx%dx%dx%d.mdbx", shapes[i].a_values,
+             shapes[i].a_len, shapes[i].b_values, shapes[i].b_len);
+  const env_files_guard guard({paths[0], paths[1], paths[2], paths[3]});
+  MDBX_TST_TIMEOUT_SKIP();
+  for (size_t i = 0; i < shapes_count; ++i) {
     mdbx::env_managed env;
     MDBX_dbi dbi;
-    fill(path, shape.a_values, shape.a_len, shape.b_values, shape.b_len, env, &dbi);
+    fill(paths[i], shapes[i].a_values, shapes[i].a_len, shapes[i].b_values, shapes[i].b_len, env, &dbi);
     mdbx::txn_managed txn = env.start_write();
     mdbx::cursor_managed cursor = txn.open_cursor(mdbx::map_handle(dbi));
     MDBX_val k = val_of("A"), v;
