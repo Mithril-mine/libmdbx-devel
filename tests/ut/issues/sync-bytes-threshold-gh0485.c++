@@ -29,7 +29,7 @@ TEST(sync_bytes_threshold_gh0485, sync_bytes_over_range_is_rejected) {
   const env_files_guard guard({"issue485_syncbytes.mdbx"});
 
   mdbx::env_managed env("issue485_syncbytes.mdbx", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
 
   /* the page size drives the representable range: the threshold is a page
    * count in a uint32 atom, so the highest accepted value is

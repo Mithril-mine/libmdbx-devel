@@ -73,7 +73,7 @@ constexpr int kOpenIterations = 3000;
 
 void make_db(const char *path) {
   mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
   MUST_SILENT(mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi));
@@ -372,7 +372,7 @@ TEST(env_open_contention_gh0317, accede_writer_is_not_readonly) {
   ASSERT_EQ(1, read(ack[0], &b, 1)) << "the reader failed to start";
 
   mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), true);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), true);
   unsigned flags = 0;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_get_flags(env.handle(), &flags));
   EXPECT_EQ(0u, flags & unsigned(MDBX_RDONLY)) << "the ACCEDE writer inherited MDBX_RDONLY from the first opener";
@@ -394,12 +394,12 @@ TEST(env_open_contention_gh0317, sibling_open_refused_preserves_holder) {
   MDBX_TST_TIMEOUT_SKIP();
   make_db(kDbPath);
   mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   {
     mdbx::env_managed dup;
     const auto open_dup = [&] {
       dup = mdbx::env_managed(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                              mdbx::operate_parameters().write_file_io(), false);
+                              mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
     };
     ASSERT_EQ(MDBX_BUSY, mdbx_tst_rc_of(open_dup));
     /* the refused open leaves `dup` empty: the constructor closes the created handle on the way out */
@@ -498,12 +498,12 @@ TEST(env_open_contention_gh0317, same_dxb_another_lck_refused) {
   make_db(kDbPath);
   ASSERT_EQ(0, ::link(kDbPath, copy_path)) << "hardlink: " << strerror(errno);
   mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   {
     mdbx::env_managed dup;
     const auto open_dup = [&] {
       dup = mdbx::env_managed(copy_path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                              mdbx::operate_parameters().write_file_io(), false);
+                              mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
     };
     ASSERT_EQ(MDBX_BUSY, mdbx_tst_rc_of(open_dup)) << "the same datafile via another pathname must be refused";
     /* the refused open leaves `dup` empty: the constructor closes the created handle on the way out */

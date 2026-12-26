@@ -65,7 +65,8 @@ public:
       mdbx::env::remove(testdb);
     } catch (const mdbx::error &) {
     }
-    mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+    mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                          mdbx::env::operate_parameters(4).lazy_weak_tail());
     {
       mdbx::txn_managed txn = env.start_write();
       auto map = txn.create_map("", mdbx::key_mode::usual, mdbx::value_mode::multi);
@@ -93,7 +94,8 @@ public:
       return false;
 
     /* pagesize: obtain from the environment (platform-dependent). */
-    mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+    mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                          mdbx::env::operate_parameters(4).lazy_weak_tail());
     const uint32_t pagesize = uint32_t(env.get_pagesize());
     env.close();
 
@@ -155,7 +157,8 @@ public:
 };
 
 template <typename Fn> void expect_rejected(const char *db, bool validation, Fn &&body) {
-  auto opts = mdbx::env::operate_parameters(4).set_options(mdbx::env::operate_options().set_exclusive());
+  auto opts =
+      mdbx::env::operate_parameters(4).set_options(mdbx::env::operate_options().set_exclusive()).lazy_weak_tail();
   if (validation)
     opts.set_options(mdbx::env::operate_options().set_exclusive().set_enable_validation());
   int rc = 0;
@@ -225,7 +228,8 @@ TEST(subpage_offset_upper_gh0176, valid_dupsort_database_still_works) {
   DupsortDb db;
   ASSERT_TRUE(db.create()) << "must create a two-dup DUPSORT database";
   ASSERT_NE(0u, db.sub_off) << "N_DUP sub-page not found";
-  mdbx::env_managed env(db.testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(db.testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
   {
     mdbx::txn_managed txn = env.start_write();
     auto map = txn.open_map("", mdbx::key_mode::usual, mdbx::value_mode::multi);

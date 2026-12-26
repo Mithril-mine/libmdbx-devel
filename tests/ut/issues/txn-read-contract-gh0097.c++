@@ -46,7 +46,8 @@ TEST(txn_read_contract_gh0097, getters_usable_inside_read_transaction) {
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
 
   /* get_pagesize() and the limits built on it must work while the thread
    * holds a read transaction (they used to start their own read txn and
@@ -85,7 +86,8 @@ TEST(txn_read_contract_gh0097, sync_period_double_rejects_out_of_range) {
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
 
   EXPECT_THROW(env.set_sync_period__seconds_double(86400), std::invalid_argument)
       << "a period beyond the 16.16 range must be rejected, not converted with UB";

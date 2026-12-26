@@ -49,7 +49,7 @@ TEST(nested_fail_cursors_gh0326, failed_nested_commit_restores_parent_cursors) {
   const std::string db = "issue0326.mdbx";
   const env_files_guard guard({db.c_str()});
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   /* the parent's uncommitted fill and its cursor */
   MDBX_dbi dbi = 0;

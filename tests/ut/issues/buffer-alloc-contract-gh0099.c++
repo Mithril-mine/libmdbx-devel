@@ -70,7 +70,8 @@ TEST(buffer_alloc_contract_gh0099, buffer_from_txn_accepts_user_memory_and_empty
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
   const char *const payload = "user memory";
   mdbx::txn_managed txn = env.start_write();
   txn.create_map("t");
@@ -98,7 +99,8 @@ TEST(buffer_alloc_contract_gh0099, extract_returns_buffer_with_caller_allocator)
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
 
   mdbx::txn_managed txn = env.start_write();
   auto map = txn.create_map("t");

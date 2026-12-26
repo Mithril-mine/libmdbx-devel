@@ -158,7 +158,8 @@ TEST(cmp_acquire_edge_gh1132, rebind_publication_verdicts_fresh_reader) {
   unit_engine_logger engine_log;
 
   mdbx::env_managed env("issue1132-fresh.mdbx", mdbx::env_managed::create_parameters(),
-                        mdbx::operate_parameters().set_max_maps(8).no_sticky_threads().write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(8).no_sticky_threads().write_file_io().lazy_weak_tail(),
+                        false);
   MDBX_env *const h = env.handle();
 
   const MDBX_dbi dbi = choreography_base(h, "t");
@@ -199,7 +200,8 @@ TEST(cmp_acquire_edge_gh1132, rebind_publication_verdicts_stale_reader) {
   unit_engine_logger engine_log;
 
   mdbx::env_managed env("issue1132-stale.mdbx", mdbx::env_managed::create_parameters(),
-                        mdbx::operate_parameters().set_max_maps(8).no_sticky_threads().write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(8).no_sticky_threads().write_file_io().lazy_weak_tail(),
+                        false);
   MDBX_env *const h = env.handle();
 
   /* the reader's snapshot predates the table: the first-touch import below takes the base
@@ -421,8 +423,30 @@ TEST(cmp_acquire_edge_gh1132, cmp_dcmp_racing_rebinds_verdicts_valid) {
   const env_files_guard guard({"issue1132-stress.mdbx"});
   unit_engine_logger engine_log;
 
-  mdbx::env_managed env("issue1132-stress.mdbx", mdbx::env_managed::create_parameters(),
-                        mdbx::operate_parameters().set_max_maps(8).no_sticky_threads().write_file_io(), false);
+  /* The stress's geometry headroom is mode-robust by design: the pinned
+   * reader blocks the GC reclaim for the whole budget, so the file grows
+   * monotonically with the rebind rate - and the weak-tail mode multiplies
+   * that rate against the robust one, exhausting the default upper after
+   * 131k rebinds on the 16-KiB-page macOS cell (MDBX_MAP_FULL from the
+   * writer's commit, which aborted the choreography before the verdicts
+   * contract was checked). The default upper is no constant but the inverse
+   * golden ratio of the RAM-derived mappable limit
+   * (reasonable_db_maxsize(), src/global.c), so a scenario whose growth is
+   * driven by the budget must name its own bound: 256 GiB on the 64-bit
+   * legs - a sparse limit, the file grows only as used - and the maximal
+   * acceptable value elsewhere, which the engine clamps to the platform's
+   * mappable limit (a 32-bit intptr_t cannot hold the 256 GiB constant; the
+   * word-width leg is a runtime check per tests/AGENTS.md, "Cross-platform
+   * correctness"). The modest growth step keeps the file's growth granular
+   * where the upper-derived step would be gigabytes. */
+  const intptr_t stress_upper_bytes = (sizeof(size_t) >= 8)
+                                          ? static_cast<intptr_t>(int64_t(256) * mdbx::env::geometry::GiB)
+                                          : mdbx::env::geometry::maximal_value;
+  mdbx::env_managed env("issue1132-stress.mdbx",
+                        mdbx::env_managed::create_parameters().set_geometry(
+                            mdbx::env::geometry().set_size_upper(stress_upper_bytes).set_growth_step(64 << 20)),
+                        mdbx::operate_parameters().set_max_maps(8).no_sticky_threads().write_file_io().lazy_weak_tail(),
+                        false);
   MDBX_env *const h = env.handle();
   stress_state st;
   st.env = h;

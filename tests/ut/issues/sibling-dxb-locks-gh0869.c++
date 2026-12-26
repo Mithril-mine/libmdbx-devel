@@ -557,7 +557,7 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_refused_delete_close) {
    * flag. */
   {
     mdbx::env_managed creator(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                              mdbx::operate_parameters().write_file_io(), false);
+                              mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
     ASSERT_NO_THROW(creator.close());
   }
 
@@ -682,7 +682,7 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_failed_open_cleanup) {
    * lck_upgrade(), whose only caller is mdbx_env_set_flags(). The whole-file
    * probe below is refused by that byte alone. */
   mdbx::env_managed holder(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                           mdbx::operate_parameters().write_file_io(), false);
+                           mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   mdbx::txn_managed txn = holder.start_write();
   EXPECT_TRUE(txn);
 
@@ -749,7 +749,7 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_holder_close_with_a_lckles
    * flag. */
   {
     mdbx::env_managed creator(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                              mdbx::operate_parameters().write_file_io(), false);
+                              mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
     ASSERT_NO_THROW(creator.close());
   }
 
@@ -768,7 +768,7 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_holder_close_with_a_lckles
   /* The holder is a plain environment of this process with its lck descriptor
    * published; the legacy multi-open lets it coexist with the sibling below. */
   mdbx::env_managed holder(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                           mdbx::operate_parameters().write_file_io(), false);
+                           mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   /* The exclusive read-only sibling forced into the without-lck mode by the
    * fault site at the lck open, the same way the first leg's one is (raw C
@@ -828,7 +828,7 @@ TEST(sibling_dxb_locks_gh0869, delete_refuses_under_a_lckless_sibling_without_th
 
   {
     mdbx::env_managed creator(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                              mdbx::operate_parameters().write_file_io(), false);
+                              mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
     ASSERT_NO_THROW(creator.close());
   }
 
@@ -897,7 +897,7 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_preopen_descriptor_close) 
    * files and makes the process's one-shot choice of the fcntl op-codes,
    * classic by the guard's flag. */
   mdbx::env_managed holder(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                           mdbx::operate_parameters().write_file_io(), false);
+                           mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   /* The baseline: the holder's locks are on the data file, and a fresh opener
    * of another process is kept out by them. */
@@ -947,7 +947,7 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_holder_close_with_a_lckles
    * fault sites inject answers over objects that exist). */
   {
     mdbx::env_managed creator(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                              mdbx::operate_parameters().write_file_io(), false);
+                              mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
     ASSERT_NO_THROW(creator.close());
   }
 
@@ -965,7 +965,7 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_holder_close_with_a_lckles
   /* The holder is a plain environment of this process with its lck descriptor
    * published; the legacy multi-open lets it coexist with the sibling below. */
   mdbx::env_managed holder(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                           mdbx::operate_parameters().write_file_io(), false);
+                           mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   /* The read-only sibling without MDBX_EXCLUSIVE, into the without-lck mode
    * by the two injected answers (raw C API: a handle whose open is forced
@@ -1045,7 +1045,7 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_holder_close_with_mixed_fo
   /* A first environment creates the files and closes. */
   {
     mdbx::env_managed creator(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                              mdbx::operate_parameters().write_file_io(), false);
+                              mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
     ASSERT_NO_THROW(creator.close());
   }
 
@@ -1067,9 +1067,9 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_holder_close_with_mixed_fo
    * is; its open is the last take, so the pre-close state is its whole-file
    * form. */
   mdbx::env_managed holder_first(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                                 mdbx::operate_parameters().write_file_io(), false);
+                                 mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   mdbx::env_managed holder_byte(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                                mdbx::operate_parameters().write_file_io(), false);
+                                mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   MDBX_env *sibling = nullptr;
   {
     mdbx_tst::arm_fault("lck_setup_eacces", MDBX_EACCESS);
@@ -1140,7 +1140,7 @@ TEST(sibling_dxb_locks_gh0869, data_locks_survive_the_preopen_close_with_a_coope
    * below opens against an existing database. */
   {
     mdbx::env_managed creator(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                              mdbx::operate_parameters().write_file_io(), false);
+                              mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
     ASSERT_NO_THROW(creator.close());
   }
 
@@ -1241,7 +1241,7 @@ TEST(sibling_dxb_locks_gh0869, close_returns_under_a_window_contention) {
    * made classic by the guard's flag. */
   {
     mdbx::env_managed creator(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                              mdbx::operate_parameters().write_file_io(), false);
+                              mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
     ASSERT_NO_THROW(creator.close());
   }
 
@@ -1291,7 +1291,7 @@ TEST(sibling_dxb_locks_gh0869, close_returns_under_a_window_contention) {
    * whose byte form is disjoint from the contender's byte - the same loop
    * restores it while the contended neighbor's take fails. */
   mdbx::env_managed cooperator(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                               mdbx::operate_parameters().write_file_io(), false);
+                               mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   /* The environment whose close makes the window: a read-only lck-less one
    * (the sixth leg's rofs entry, raw C API for the same reasons) - with no

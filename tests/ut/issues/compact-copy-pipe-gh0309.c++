@@ -59,7 +59,7 @@ TEST(compact_copy_pipe_gh0309, compacting_copy_to_pipe_keeps_all_records) {
                         mdbx::env_managed::create_parameters()
                             .set_geometry(mdbx::geometry(-1, 1 << 20, 256 << 20, 1 << 20, -1, 4096))
                             .set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   /* Many small commits that rewrite the keys in a scattered order, so the source root moves away from the
    * page the walk writes last. */

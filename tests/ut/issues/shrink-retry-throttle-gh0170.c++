@@ -141,7 +141,7 @@ TEST(shrink_retry_throttle_gh0170, doomed_shrink_attempts_are_rate_limited) {
                         mdbx::env_managed::create_parameters()
                             .set_geometry(mdbx::geometry(256 << 10, -1, 64 << 20, 64 << 10, 64 << 10, -1))
                             .set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   /* a long retry period: the second doomed attempt inside the test must be
    * throttled, not merely unlucky with the timing */
   ASSERT_NO_THROW(env.set_extra_option(mdbx::env::extra_runtime_option::shrink_retry_period, 60 * 65536));

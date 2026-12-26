@@ -66,7 +66,7 @@ TEST(depthmask_height_gh0485, depthmask_rejects_crafted_height) {
   /* 1. a DUPSORT table with one key whose dupset is stored as a nested
    *    sub-tree (cursor_count_ex depth >= 2), grown page-size-independently */
   mdbx::env_managed env(dbname, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "t", MDBX_DUPSORT | MDBX_CREATE, &dbi));

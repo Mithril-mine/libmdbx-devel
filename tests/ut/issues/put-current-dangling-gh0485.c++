@@ -25,7 +25,7 @@ TEST(put_current_dangling_gh0485, put_current_dangling_cursor) {
   const env_files_guard guard({"issue485_put.mdbx"});
 
   mdbx::env_managed env("issue485_put.mdbx", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   /* two dups for one key, so the outer node carries N_DUP */
   mdbx::txn_managed txn = env.start_write();

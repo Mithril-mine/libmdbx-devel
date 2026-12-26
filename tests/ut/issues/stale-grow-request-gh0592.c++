@@ -73,7 +73,7 @@ TEST(stale_grow_request_gh0592, stale_grow_request_keeps_the_mapping) {
                         mdbx::env_managed::create_parameters()
                             .set_geometry(mdbx::geometry(0, 0, intptr_t(64) << 20, growth, -1, -1))
                             .set_file_mode_bits(0664),
-                        mdbx::operate_parameters().set_max_maps(2).write_mapped_io(), false);
+                        mdbx::operate_parameters().set_max_maps(2).write_mapped_io().lazy_weak_tail(), false);
 
   MDBX_envinfo info;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof(info)));

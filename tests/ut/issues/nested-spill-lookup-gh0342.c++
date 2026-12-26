@@ -73,7 +73,7 @@ TEST(nested_spill_lookup_gh0342, grandchild_finds_pages_spilled_for_the_child) {
                         mdbx::env_managed::create_parameters()
                             .set_geometry(mdbx::geometry(-1, -1, -1, -1, -1, 4096))
                             .set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env.handle(), MDBX_opt_spill_parent4child_denominator, 2));
   /* Above what the basal transaction dirties, below what the child's spill request needs. */
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env.handle(), MDBX_opt_txn_dp_limit, 1024));

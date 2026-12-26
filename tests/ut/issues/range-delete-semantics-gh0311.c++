@@ -90,7 +90,7 @@ TEST(range_delete_semantics_gh0311, pp1_failed_range_delete_makes_txn_uncommitta
       mdbx::env_managed::create_parameters()
           .set_geometry(mdbx::geometry(-1, INT64_C(1) << 20, INT64_C(1) << 28, INT64_C(1) << 20, -1, 4096))
           .set_file_mode_bits(0644),
-      mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+      mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   static char large[20000];
   memset(large, 'L', sizeof(large));
@@ -143,7 +143,7 @@ TEST(range_delete_semantics_gh0311, pp2_range_delete_all_keeps_sequence) {
   const std::string db = "issue0311s.mdbx";
   const env_files_guard guard({db.c_str()});
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
@@ -180,7 +180,7 @@ TEST(range_delete_semantics_gh0311, pp10_drop_main_with_named_tables_refused) {
   const env_files_guard guard({db.c_str()});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi u = 0, main_dbi = 0;

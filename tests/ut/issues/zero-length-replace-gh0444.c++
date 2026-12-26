@@ -33,7 +33,7 @@ TEST(zero_length_replace_gh0444, plain_same_size_empty_replace) {
   const env_files_guard guard({kPlainDbPath});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kPlainDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), true);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), true);
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi));
@@ -53,7 +53,7 @@ TEST(zero_length_replace_gh0444, z_inner_same_size_empty_replace) {
   const env_files_guard guard({"issue0444-dupsort.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDupsortDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), true);
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), true);
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DUPSORT | MDBX_CREATE, &dbi));

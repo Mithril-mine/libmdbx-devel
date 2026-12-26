@@ -72,7 +72,7 @@ size_t dupcount(MDBX_txn *txn, MDBX_dbi dbi, const char *key) {
 void fill(const char *path, int a_values, int a_len, int b_values, int b_len, mdbx::env_managed &env_out,
           MDBX_dbi *dbi_out) {
   mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(2).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
   mdbx::txn_managed txn = env.start_write();
   ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "t", MDBX_CREATE | MDBX_DUPSORT, dbi_out));
   put_values(txn.handle(), *dbi_out, "A", a_values, a_len);

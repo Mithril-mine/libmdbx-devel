@@ -42,7 +42,7 @@ TEST(defrag_dirty_txn_gh0306, defrag_inside_dirty_write_txn_commits_moved_pages)
       mdbx::env_managed::create_parameters()
           .set_geometry(mdbx::geometry(-1, INT64_C(1) << 20, INT64_C(1) << 28, INT64_C(1) << 20, -1, 4096))
           .set_file_mode_bits(0644),
-      mdbx::operate_parameters().write_file_io(), false);
+      mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   char val[120];
   memset(val, 'v', sizeof(val));

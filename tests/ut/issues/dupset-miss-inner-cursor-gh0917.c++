@@ -328,7 +328,7 @@ TEST(dupset_miss_inner_cursor_gh0917, dupfixed) {
   const env_files_guard guard({kDbPath});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0; /* initialized: MSVC cannot see through ASSERT_NO_FATAL_FAILURE (C4701) */
   ASSERT_NO_FATAL_FAILURE(make_table(env, MDBX_DUPSORT | MDBX_DUPFIXED, dbi));
   ASSERT_NO_FATAL_FAILURE(check_legs(env, dbi, "dupfixed"));
@@ -339,7 +339,7 @@ TEST(dupset_miss_inner_cursor_gh0917, integerdup) {
   const env_files_guard guard({kDbPath});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0; /* initialized: MSVC cannot see through ASSERT_NO_FATAL_FAILURE (C4701) */
   ASSERT_NO_FATAL_FAILURE(make_table(env, MDBX_DUPSORT | MDBX_DUPFIXED | MDBX_INTEGERDUP, dbi));
   ASSERT_NO_FATAL_FAILURE(check_legs(env, dbi, "integerdup"));
@@ -351,7 +351,7 @@ TEST(dupset_miss_inner_cursor_gh0917, nested_tree) {
   MDBX_TST_TIMEOUT_SKIP();
   {
     mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+                          mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
     MDBX_dbi dbi = 0; /* initialized: MSVC cannot see through ASSERT_NO_FATAL_FAILURE (C4701) */
     mdbx::txn_managed creation = env.start_write();
     ASSERT_EQ(MDBX_SUCCESS,
@@ -428,7 +428,7 @@ TEST(dupset_miss_inner_cursor_gh0917, nested_tree) {
    * assertion */
   {
     mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+                          mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
     mdbx::txn_managed txn = env.start_read();
     MDBX_dbi dbi = 0;
     ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), kTableName, MDBX_DUPSORT | MDBX_DUPFIXED, &dbi));
@@ -513,7 +513,7 @@ TEST(dupset_miss_inner_cursor_gh0917, nested_tree) {
    * instead of reporting the corruption. */
   {
     mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+                          mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
     mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi = 0;
     ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), kTableName, MDBX_DUPSORT | MDBX_DUPFIXED, &dbi));
@@ -528,7 +528,7 @@ TEST(dupset_miss_inner_cursor_gh0917, nested_tree) {
   }
   {
     mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+                          mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
     mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi = 0;
     ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), kTableName, MDBX_DUPSORT | MDBX_DUPFIXED, &dbi));

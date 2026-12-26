@@ -45,7 +45,8 @@ TEST(chk_tables_reset_gh0093, tables_is_reset_after_chk) {
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
   {
     mdbx::txn_managed txn = env.start_write();
     txn.create_map("t");
@@ -70,7 +71,8 @@ TEST(chk_tables_reset_gh0093, chk_reports_problems_in_ctx_not_as_exception) {
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
   {
     mdbx::txn_managed txn = env.start_write();
     txn.create_map("t");

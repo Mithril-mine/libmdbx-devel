@@ -97,7 +97,7 @@ TEST(enumerate_tables_race_gh0341, enumerate_tables_while_handles_change) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
   mdbx::env_managed db(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                       mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
+                       mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
 
   /* "kept" and "high" stay open; the slot of "other", below "high", is reused by "temp" and "other" in the loop */
   const char *const names[] = {"kept", "other", "spare", "high"};
@@ -180,7 +180,7 @@ TEST(enumerate_tables_race_gh0341, audit_with_named_table) {
   if (build_checking() < 3)
     GTEST_SKIP() << "the audit needs a MDBX_CHECKING=3 build (" << mdbx_build.options << ")";
   mdbx::env_managed db(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                       mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
+                       mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
 
   const int previous = mdbx_setup_debug(
       MDBX_LOG_DONTCHANGE, static_cast<MDBX_debug_flags_t>(MDBX_DBG_ASSERT | MDBX_DBG_AUDIT), MDBX_LOGGER_DONTCHANGE);

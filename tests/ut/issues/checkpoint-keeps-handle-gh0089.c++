@@ -46,7 +46,8 @@ TEST(checkpoint_keeps_handle_gh0089, checkpoint_badtxn_keeps_handle) {
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
 
   {
     mdbx::txn_managed txn = env.start_write();

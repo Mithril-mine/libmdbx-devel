@@ -58,7 +58,7 @@ void fill_and_commit(mdbx::env_managed &env, MDBX_dbi &dbi) {
 void verify_two_names(const std::string &db, const char *present, const char *absent, size_t expect_value_len,
                       const char *context) {
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   mdbx::txn_managed txn = env.start_read();
   MDBX_dbi d = 0;
   ASSERT_EQ(mdbx_dbi_open(txn.handle(), present, MDBX_DB_ACCEDE, &d), MDBX_SUCCESS);
@@ -74,7 +74,7 @@ TEST(rename_abort_restore_gh0307, top_level_rename_abort) {
   const std::string db = "issue0307-a.mdbx";
   const env_files_guard guard({db.c_str()});
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0;
   fill_and_commit(env, dbi);
 
@@ -99,7 +99,7 @@ TEST(rename_abort_restore_gh0307, nested_rename_abort_parent_commit) {
   const std::string db = "issue0307-b.mdbx";
   const env_files_guard guard({db.c_str()});
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0;
   fill_and_commit(env, dbi);
 
@@ -121,7 +121,7 @@ TEST(rename_abort_restore_gh0307, rename_commit_is_unchanged) {
   const std::string db = "issue0307-c.mdbx";
   const env_files_guard guard({db.c_str()});
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0;
   fill_and_commit(env, dbi);
 
@@ -142,7 +142,7 @@ TEST(rename_abort_restore_gh0307, top_level_double_rename_abort) {
   const std::string db = "issue0307-d.mdbx";
   const env_files_guard guard({db.c_str()});
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0;
   fill_and_commit(env, dbi);
 
@@ -163,7 +163,7 @@ TEST(rename_abort_restore_gh0307, nested_rename_commit_parent_abort) {
   const std::string db = "issue0307-e.mdbx";
   const env_files_guard guard({db.c_str()});
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0;
   fill_and_commit(env, dbi);
 
@@ -185,7 +185,7 @@ TEST(rename_abort_restore_gh0307, create_rename_abort_recreate) {
   const std::string db = "issue0307-f.mdbx";
   const env_files_guard guard({db.c_str()});
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   /* a table created and renamed in one aborted transaction: the slot is
    * slain on abort, the rename undo must not break the later re-create of
@@ -204,7 +204,7 @@ TEST(rename_abort_restore_gh0307, create_rename_abort_recreate) {
   ASSERT_NO_THROW(env.close());
 
   mdbx::env_managed env2(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                         mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                         mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   /* declared after env2, so it is released before the env on every exit path */
   mdbx::txn_managed txn2 = env2.start_write();
   ASSERT_EQ(mdbx_dbi_open(txn2.handle(), "s", MDBX_DB_ACCEDE, &dbi), MDBX_SUCCESS);
@@ -223,7 +223,7 @@ TEST(rename_abort_restore_gh0307, create_rename_abort_recreate) {
  * не портит ни данные, ни открываемость таблицы. */
 static void drop_in_nested_scenario(const std::string &db, bool parent_commit) {
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
@@ -252,7 +252,7 @@ static void drop_in_nested_scenario(const std::string &db, bool parent_commit) {
 
   /* reopen: состояние таблицы соответствует исходу родителя */
   env = mdbx::env_managed(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                          mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   txn = env.start_read();
   const int rc = mdbx_dbi_open(txn.handle(), "u", MDBX_DB_ACCEDE, &dbi);
   if (parent_commit) {
@@ -293,7 +293,7 @@ TEST(rename_abort_restore_gh0307, pp9_nested_drop_and_rename_commit_parent_abort
   const std::string db = "issue0307f.mdbx";
   const env_files_guard guard({db.c_str()});
   mdbx::env_managed env(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi u = 0, t2 = 0;
@@ -323,7 +323,7 @@ TEST(rename_abort_restore_gh0307, pp9_nested_drop_and_rename_commit_parent_abort
 
   /* reopen: abort родителя откатил всё — "u" и "t2" на месте, "t3" нет */
   env = mdbx::env_managed(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                          mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   txn = env.start_read();
   ASSERT_EQ(mdbx_dbi_open(txn.handle(), "u", MDBX_DB_ACCEDE, &u), MDBX_SUCCESS);
   ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t2", MDBX_DB_ACCEDE, &t2), MDBX_SUCCESS);

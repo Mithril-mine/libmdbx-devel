@@ -96,7 +96,7 @@ TEST(gc_handle_guard_gh0069, free_dbi_drop_is_rejected_and_gc_survives) {
   const char *const testdb = "issue69.mdbx";
 
   mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
   ASSERT_TRUE(populate_gc(env)) << "could not populate the GC tree";
 
   mdbx::txn_managed txn = env.start_write();
@@ -131,7 +131,7 @@ TEST(gc_handle_guard_gh0069, gc_open_with_create_is_rejected) {
   char kb[] = "key", vb[] = "value";
   {
     mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                          mdbx::operate_parameters().write_file_io(), false);
+                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
     mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi = MDBX_dbi(0xdeadbeef);
@@ -151,7 +151,7 @@ TEST(gc_handle_guard_gh0069, gc_open_with_create_is_rejected) {
   mdbx::env_managed env;
   const auto reopen = [&] {
     env = mdbx::env_managed(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                            mdbx::operate_parameters().write_file_io(), false);
+                            mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   };
   ASSERT_NO_THROW(reopen()) << "the database must reopen (the steady meta must not be corrupted)";
   mdbx::txn_managed reader = env.start_read();

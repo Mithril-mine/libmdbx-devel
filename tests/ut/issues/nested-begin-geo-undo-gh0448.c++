@@ -54,7 +54,7 @@ TEST(nested_begin_geo_undo_gh0448, failed_nested_begin_keeps_parent_geometry) {
   MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard files({"issue448.mdbx"});
   mdbx::env_managed env("issue448.mdbx", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed parent = env.start_write();
   MDBX_dbi dbi = 0;

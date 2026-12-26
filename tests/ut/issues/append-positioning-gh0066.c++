@@ -62,7 +62,8 @@ TEST(append_positioning_gh0066, append_builds_ordered_tree) {
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
 
   mdbx::txn_managed txn = env.start_write();
   auto map = txn.create_map("t");
@@ -125,7 +126,8 @@ TEST(append_positioning_gh0066, append_to_empty_and_exact_match) {
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
 
   mdbx::txn_managed txn = env.start_write();
   auto map = txn.create_map("t");

@@ -117,7 +117,7 @@ TEST(copy_range_fallback_gh0327, copy_survives_a_failure_after_a_partial_copy_fi
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
   mdbx::env_managed src(kSrc, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   mdbx::txn_managed txn = src.start_write();
   MDBX_dbi dbi = 0;
   ASSERT_EQ(mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);

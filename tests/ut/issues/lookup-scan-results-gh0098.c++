@@ -42,7 +42,8 @@ TEST(lookup_scan_results_gh0098, get_equal_or_great_exact_on_multimap) {
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
 
   mdbx::txn_managed txn = env.start_write();
   auto plain = txn.create_map("plain");
@@ -81,7 +82,8 @@ TEST(lookup_scan_results_gh0098, scan_and_batch_on_empty_and_end) {
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
 
   mdbx::txn_managed txn = env.start_write();
   auto empty = txn.create_map("empty");

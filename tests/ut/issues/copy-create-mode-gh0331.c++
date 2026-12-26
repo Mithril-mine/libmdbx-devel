@@ -58,7 +58,7 @@ void check_copy_modes(unsigned source_mode, unsigned expected, unsigned chmod_to
   const umask_scope umask_022;
   const env_files_guard guard({kSrc, kCopy, kCopyCompact});
   mdbx::env_managed src(kSrc, mdbx::env_managed::create_parameters().set_file_mode_bits(source_mode),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   ASSERT_EQ(mode_of(kSrc), source_mode & ~022u);
   if (chmod_to) {
     ASSERT_EQ(chmod(kSrc, chmod_to), 0);

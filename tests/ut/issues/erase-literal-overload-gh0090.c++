@@ -58,7 +58,8 @@ TEST(erase_literal_overload_gh0090, erase_literal_binds_to_key_not_bool) {
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
 
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.create_map("d", mdbx::key_mode::usual, mdbx::value_mode::multi);
@@ -111,7 +112,8 @@ TEST(erase_literal_overload_gh0090, erase_c_string_key_and_slice_value) {
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
 
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.create_map("d", mdbx::key_mode::usual, mdbx::value_mode::multi);
