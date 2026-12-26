@@ -413,6 +413,12 @@ test-memcheck:
 		CMAKE_OPT='$(CMAKE_OPT) -DMDBX_CHECKING=1 -DENABLE_UBSAN:BOOL=OFF -DENABLE_ASAN:BOOL=OFF -DENABLE_MEMCHECK:BOOL=ON' \
 		CFLAGS_EXTRA='$(CFLAGS_EXTRA) -Ofast -DENABLE_MEMCHECK' \
 		CTEST_OPT='$(CTEST_OPT) -T memcheck' build-test build-stochastic ctest
+# The Valgrind wall-time red line (tests/AGENTS.md, "Test timeouts",
+# issue https://github.com/Mithril-mine/libmdbx-devel/issues/1074): a unit
+# over 1800 s under memcheck fails the make; the ctest step above has just
+# written the DynamicAnalysis logs the checker reads.
+	@echo '  CHECK `tests/ci/check-valgrind-walltime.py @cmake-ninja-memcheck`...'
+	$(QUIET)python3 tests/ci/check-valgrind-walltime.py @cmake-ninja-memcheck
 	@echo '  RUNNING `tests/stochastic.sh --with-valgrind --loops 2`...'
 	$(QUIET)$(STOCHASTIC) --with-valgrind --loops 2 --pagesize min --db-upto-mb 256 --skip-make >$(TEST_LOG) || (cat $(TEST_LOG) && false)
 
