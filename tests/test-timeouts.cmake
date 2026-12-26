@@ -130,12 +130,18 @@ set(MDBX_TEST_TIMEOUTS
   # and 0.12s native
   # ([issue 1074](https://github.com/Mithril-mine/libmdbx-devel/issues/1074)) -
   # a Linux-only basis, while the Windows-x86-64 cells carry no scale factor
-  # (see the head comment): on win-msvc-v143-win32-release the two slowest
-  # subtests took 13.6s (9821ms + 3769ms) before the kill at the 30s
-  # boundary, the full runtime unmeasured (run 51835531906 there); the 120
-  # repeats the nested-loose-count-gh0067 calibration (the 120 of 4d7249299),
-  # ~9x the measured valgrind reference
-  "defrag-contract=120"
+  # (see the head comment). There, on win-mingw-64-release-shared-on-mscrt-on
+  # and win-mscl-x64-release-shared-on-mscrt-on the completed runs read
+  # 0.90s-46.07s (the 46.07s of run 51853876683, the 34.49s of the same
+  # day's full-scope night, run 51706744674), and the 30s boundary killed
+  # the unit twice per cell that day
+  # ([issue 1205](https://github.com/Mithril-mine/libmdbx-devel/issues/1205);
+  # runs 51861155444, 51863843975: the 30.01s/30.04s timeouts mid-cycle in
+  # the flush-heavy structure_limit_is_not_an_error subtest); the
+  # v143-win32 shape (run 51835531906, the two slowest subtests 13.6s before
+  # the kill) agrees. The 150 is ~3x of the 46.07s measured, rounded up to
+  # the 30s boundary.
+  "defrag-contract=150"
   "defrag-cursors=240"
   "defrag-cycle=330"
   "defrag-dirty-txn-gh0306=270"
@@ -311,11 +317,16 @@ set(MDBX_TEST_TIMEOUTS
   # its budget to a quarter under valgrind
   # ([issue 1074](https://github.com/Mithril-mine/libmdbx-devel/issues/1074)) and the solo
   # memcheck re-measure on that shape reads 251.5s - the sweep formula (the wall x the 1.3
-  # wide-cell margin, over the x42 factor, rounded up to the 30s boundary) gives the floor 30,
-  # whose 1260s ceiling keeps ~5x of the solo measure and ~2.5-3x of the corpus contention;
-  # native stays deadline-bound at ~20s, and the Windows cells (no scale factor) pass the
-  # floor's 30s ceiling at ~x1.5 - should that leg ever flap, the base rises.
-  "ro-txn-corrupted-under-commit-gh0380=30"
+  # wide-cell margin, over the x42 factor, rounded up to the 30s boundary) gave the pared
+  # shape's floor 30 on the Linux-only basis, the same as the defrag-contract lowering above;
+  # the Windows cells (no scale factor) ran at its edge - 20.01s-20.14s in the four reads
+  # of the pair, all passed (runs 51861155444, 51863843975), under the runner variance wave
+  # that killed defrag-contract there
+  # ([issue 1205](https://github.com/Mithril-mine/libmdbx-devel/issues/1205)). The 90 is
+  # ~3x of the 20.14s measured, rounded up to the 30s boundary - the sweep's own base, the
+  # valgrind ceiling at ~15x of the solo measure and ~7.5-9x of the corpus contention;
+  # native stays deadline-bound at ~20s.
+  "ro-txn-corrupted-under-commit-gh0380=90"
   "roundtrip-fuzz=90"
   "rthc-lckless-dtor-gh0016=30"
   "safe-middle-overflow-gh0028=30"
