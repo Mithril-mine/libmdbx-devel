@@ -806,6 +806,21 @@ int main() { return 0; }
         set_target_properties(${target} PROPERTIES INCLUDE_DIRECTORIES ${params_INCLUDE_DIRECTORY})
       endif()
 
+      # The memcheck flavor's compile-time reliefs of the heavy units (the
+      # RELIEF_FACTOR/DEEP cuts of cursor_closing, dupfix_multiple, txn and
+      # the siblings) gate on `#if defined(ENABLE_MEMCHECK)`: the library sees
+      # the option through its config.h, while the test TUs define
+      # MDBX_CONFIG_H without including that header, so the relief stays dead
+      # in this flavor and the unit runs its full load under the detector
+      # (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1074).
+      # The PCH anchor needs no such definition: no header parsed into the
+      # PCH branches on the macro, and a compiler keeps the PCH of a consumer
+      # carrying a definition its headers do not refer to - the same way the
+      # per-target MDBX_PROBES definitions work.
+      if(ENABLE_MEMCHECK)
+        target_compile_definitions(${target} PRIVATE ENABLE_MEMCHECK)
+      endif()
+
       # Reuse the shared precompiled header. Called after the standard and
       # include dirs are set so the flags match the anchor and the PCH is reused.
       # The ut_apply_pch macro is a no-op unless CMake >= 3.16 built the anchor.
@@ -1010,6 +1025,14 @@ int main() { return 0; }
 
     if(params_INCLUDE_DIRECTORY)
       set_target_properties(${target} PROPERTIES INCLUDE_DIRECTORIES ${params_INCLUDE_DIRECTORY})
+    endif()
+
+    # The memcheck flavor's compile definition for the merged binary's TUs:
+    # the same reason as in add_gtest() above (the units' compile-time
+    # reliefs gate on `#if defined(ENABLE_MEMCHECK)`, issue
+    # https://github.com/Mithril-mine/libmdbx-devel/issues/1074).
+    if(ENABLE_MEMCHECK)
+      target_compile_definitions(${target} PRIVATE ENABLE_MEMCHECK)
     endif()
 
     if(NOT params_NO_PCH)
