@@ -98,8 +98,7 @@ Canonical policy: [skynet/git-history-policy.md](skynet/git-history-policy.md).
 
 ## 4. General workflow
 
-- Method: [superpowers](skills/superpowers/README.md) — brainstorm → plan →
-  worktree → TDD → review → finish.
+- Method: [superpowers](skills/superpowers/README.md) — brainstorm → plan → worktree → TDD → review → finish.
 - Fix-and-review cycle: the coordinator plans a change and hands it to a coder
   subagent; two reviewer subagents review it in turn, the remarks going back to
   the coder until none is left; then CI and the first reviewer once more, and
@@ -303,8 +302,9 @@ aliasing mistakes that compile quietly on the other platform.
   ordering is inexpressible by atomic operations, refactoring or redesign —
   where the fields are atomic, release-stores of the fields themselves carry
   the order (the lemma `@anchor:explicit-fence-last-resort` of
-  docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md; the #1048 rework from three
-  producer fences to release-stores is the reference case).
+  docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md; the
+  [#1048](https://github.com/Mithril-mine/libmdbx-devel/issues/1048) rework from
+  three producer fences to release-stores is the reference case).
 - **Handshakes**: the order of operations of a handshake (a store of one location
   and a read of another) is argued from the C11 memory model operation by
   operation, before the code is written and in review; physical arguments ("one
@@ -322,8 +322,8 @@ aliasing mistakes that compile quietly on the other platform.
 - **API, ABI and the on-disk format are contracts.** A public signature, a
   struct layout, an on-disk field or a lock-file format is not changed without
   the owner's decision; the invariants and the ABI boundary live in
-  [docs/engineering/libmdbx-invariants/abi-boundary.md](docs/engineering/libmdbx-invariants/abi-boundary.md), the module map in
-  [docs/engineering/module-interfaces.md](docs/engineering/module-interfaces.md).
+  [docs/engineering/libmdbx-invariants/abi-boundary.md](docs/engineering/libmdbx-invariants/abi-boundary.md),
+  the module map in [docs/engineering/module-interfaces.md](docs/engineering/module-interfaces.md).
   A format change comes with the crafted-format corpus update, the docs and a
   ChangeLog note in the same PR; a lock-file format change additionally states
   the upgrade path for an already-existing environment.
@@ -423,8 +423,7 @@ shape of the code:
   drop it and say so in the PR.
 - **Test hooks**: library test hooks go into the testing API
   ([tests/AGENTS.md](tests/AGENTS.md), "The testing API (`tests/api.{h,c}`)"),
-  never into the public headers
-  and never behind an `#if` in the sources.
+  never into the public headers and never behind an `#if` in the sources.
 - **PR body**: states what was verified and how — build types, `ctest`
   scopes/labels, CI cells, measurements — not only what changed; it carries the
   enumeration of the change's interrelations (§8.7).
@@ -467,11 +466,10 @@ change therefore runs one cycle, proportionately to what it touches.
 - **Respect what is enumerated**: each item is handled — a twin gets the same
   change, a contract is restated wherever it is stated, a test is re-pinned —
   or is left alone with the reason stated in the PR body.
-- **Record what was discovered**, the day it is discovered — a conclusion that
-  stays in a review, an issue or a session is already lost (§15), and what
-  the author had to find out to make a change is the cheapest documentation
-  there is (what is worth a record is the criterion of "Nothing is learned
-  twice" below) — at three levels that point to each other:
+- **Record what was discovered**, the day it is discovered — what the author
+  had to find out to make a change is the cheapest documentation; what is
+  worth a record is the criterion of "Nothing is learned twice" in §15 — at
+  three levels that point to each other:
   - *at the site*: a comment names the other end and cites the canonical
     statement, so the reader of the code finds the link without leaving the
     file;
@@ -496,22 +494,19 @@ change therefore runs one cycle, proportionately to what it touches.
   unique in the repository, named by meaning (§13) and carrying the prefix of
   its area, e.g. `cursor-put-alldups-seek`; a whole function is cited by its
   name. A tag stays out of Doxygen comments — the strict audit fails on an
-  unknown command. The scanner `tools/scan_anchors.py` of the memory
-  module ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "The MCP servers")
-  is the grammar: it builds the registry (file, line, the enclosing symbol,
-  the context), refuses a malformed or duplicate tag and resolves every
-  reference of the documents and of the source comments (`--check`; a CI
-  gate) and rejects a new reference to a line number outside the explicit
-  exclusion list (E_LINE_REF) — the list only shrinks. It rejects a
-  numbered reference to a section of a document the same way
-  (E_SECTION_REF): that list only shrinks too; a listed file is exempt
-  only from references to other documents — a numbered reference to either
-  guideline file is rejected in it as anywhere — and the generated exports
-  of the store stay excluded forever. A citation that runs over several
-  numbers is replaced as a whole in one edit — after a partial replacement
-  the residual number loses the adjacent document name and the gate no
-  longer sees it. In the store the registry is the table `anchors`, and
-  `anchor:{slug}` is a node a record links to
+  unknown command. The scanner `tools/scan_anchors.py` of the memory module
+  ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "The MCP servers")
+  is the grammar: it builds the registry, refuses a malformed or duplicate
+  tag, resolves every reference of the documents and of the source comments
+  (`--check`; a CI gate) and rejects a new reference to a line number
+  (E_LINE_REF) or to a section of a document by number (E_SECTION_REF)
+  outside the exclusion lists, which only shrink; the section-reference list
+  exempts a listed file from references to other documents only, never from
+  a reference to either guideline file; the generated exports of the store
+  stay exempt forever. A citation that runs over several numbers is replaced
+  as a whole in one edit: after a partial replacement the gate no longer
+  sees the residual number. In the store the registry is the table
+  `anchors`, and `anchor:{slug}` is a node a record links to
   (`link(record, "related-to", "anchor:<slug>")`). A line number appears
   only in generated tables.
 - **A non-trivial algorithm is stated, not left to reverse-engineering**: a
@@ -538,8 +533,7 @@ change therefore runs one cycle, proportionately to what it touches.
   never in a later, separate pass.
 - Promptly remove temporary directories and other debris; monitor free disk
   space before and after test runs. Tests must clean up their own database
-  files — see [tests/AGENTS.md](tests/AGENTS.md),
-  `@anchor:tests-agents-md-hygiene`.
+  files — see [tests/AGENTS.md](tests/AGENTS.md), `@anchor:tests-agents-md-hygiene`.
 - Keep the test build tree on a disk-backed filesystem: on tmpfs the library
   logs the `in-core database` NOTICE, which only marked golden lines tolerate.
 - `make dist` stays green: dev-only material lives inside `dist-cutoff`
@@ -559,16 +553,13 @@ change therefore runs one cycle, proportionately to what it touches.
 
 ### 9.1 Testing instructions
 
-**Working with the tests - adding, changing or fixing them, and reworking,
-developing or extending the test infrastructure and its machinery -
-requires studying [tests/AGENTS.md](tests/AGENTS.md) first and following
-its rules throughout**: the ready-made test machinery (the support
-primitives, guards, timeout and budget components) must be used instead of
-hand-rolled logic, and the visible improvements of that machinery are
-carried out as part of the work.
+**Working with the tests - adding, changing or fixing them, or reworking or
+extending their infrastructure and machinery - requires studying
+[tests/AGENTS.md](tests/AGENTS.md) first and following its rules
+throughout**: the ready-made machinery must be used instead of hand-rolled logic,
+and its visible improvements are part of the same work.
 
-Options, targets, amalgamation and
-gotchas: [docs/engineering/build.md](docs/engineering/build.md).
+Options, targets, amalgamation and gotchas: [docs/engineering/build.md](docs/engineering/build.md).
 
 **Verification levels** — escalate as far as the change warrants
 ([docs/engineering/workflows.md](docs/engineering/workflows.md) §3): L1 the
@@ -612,8 +603,7 @@ make test-asan && make test-ubsan                    # sanitizers; make test-mem
 <!-- @anchor: agents-md-doc-map -->
 ## 10. Documentation map
 
-- [docs/engineering/README.md](docs/engineering/README.md) — documentation
-  index.
+- [docs/engineering/README.md](docs/engineering/README.md) — documentation index.
 - [docs/engineering/workflows.md](docs/engineering/workflows.md) — branching,
   PR/review flow, local validation, CI triggers.
 - [skynet/git-history-policy.md](skynet/git-history-policy.md) — history
@@ -624,15 +614,13 @@ make test-asan && make test-ubsan                    # sanitizers; make test-mem
   the MCP servers, the store's write policy and export, the skills update,
   the session restart, the background round; the file states how it is loaded.
 - [docs/engineering/changelog-codex.md](docs/engineering/changelog-codex.md),
-  [docs/engineering/issues-pr-codex.md](docs/engineering/issues-pr-codex.md) —
-  comms and ChangeLog codexes.
+  [docs/engineering/issues-pr-codex.md](docs/engineering/issues-pr-codex.md) — comms and ChangeLog codexes.
 - [docs/engineering/build.md](docs/engineering/build.md) — build options and
   targets, testing in depth, amalgamation (`make dist`), gotchas.
 - Testing documentation (rules, timeouts, hygiene, methodology, scenario
   specs, coverage, durability modes, CI infrastructure design) lives in
   [tests/AGENTS.md](tests/AGENTS.md), "Documentation map (testing)".
-- [docs/engineering/probe-bus.md](docs/engineering/probe-bus.md) — probe
-  conventions.
+- [docs/engineering/probe-bus.md](docs/engineering/probe-bus.md) — probe conventions.
 - [docs/engineering/libmdbx-invariants/](docs/engineering/libmdbx-invariants/),
   [docs/engineering/module-lock-matrix.md](docs/engineering/module-lock-matrix.md) —
   mandatory context for review profiles.
@@ -648,9 +636,8 @@ make test-asan && make test-ubsan                    # sanitizers; make test-mem
 - Each mandatory-context document (§1) states what it covers and lists its
   *known gaps* — the modules, subsystems, links, algorithms and open questions
   it does not yet answer for — so that an absence is a fact, not a freedom. A
-  gap met is closed by the work that met it (§8.7), not postponed; the rest,
-  with the references the code has outgrown, is closed by the background round
-  ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "The background round").
+  gap met is closed by the work that met it (§8.7), not postponed; the rest is
+  closed by the background round ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "The background round").
 
 ## 10.5. MCP servers
 
@@ -725,11 +712,10 @@ Run this before requesting review; the related skills
   commit message is part of the change's documentation, and its account of the move
   is read against the base;
 - [ ] a place inside a function is cited by a resolving anchor, never by a line
-      number;
+  number;
 - [ ] the interrelations of the change were enumerated before the code (§8.7)
-  and the enumeration in the PR body is closed;
-- [ ] a discovered link or algorithm is recorded at the three levels with its
-  proof; a known gap met is closed.
+  and the enumeration in the PR body is closed; a discovered link or algorithm
+  is recorded at the three levels with its proof; a known gap met is closed.
 
 **Tests** (details in [tests/AGENTS.md](tests/AGENTS.md), "Pre-publish
 checklist (tests)"):
@@ -752,10 +738,8 @@ checklist (tests)"):
   `Closes <the issue's full URL>` in its description; the body carries the
   verification evidence — what was run and what was not;
 - [ ] the verification levels of §9.1 are reached that the change warrants;
-- [ ] every deviation met on the way is fixed and has left a trace; the
-  task's analysis is with its result — the deviations with their class, the
-  lesson with its source, the outcome — a proposal or "nothing to change"
-  (§15);
+- [ ] every deviation met on the way is fixed and has left a trace; the task's
+  analysis is with its result (§15);
 - [ ] the PR is a draft until the work is complete and CI is green (§5);
 - [ ] a flavor whose cells are not part of the PR-time gate is proven on the PR head before
   the PR leaves draft ([docs/engineering/workflows.md](docs/engineering/workflows.md),
