@@ -26,7 +26,7 @@ deliberately.*
 
 | Option | When | Actions |
 | --- | --- | --- |
-| **Merge** | Work complete, review + CI green | `MergePullRequest` (choose squash/rebase per project convention; `delete_branch`), then remove the worktree, update changelog/issue status (`UpdateIssue` → closed), link PR to issue if not yet (`AddLinkedPRs`) |
+| **Merge** | Work complete, review + CI green | `MergePullRequest` (rebase/fast-forward preferred — the root `AGENTS.md`, "General workflow"; a merge commit only when the PR carries several independent, non-trivial changes, "General workflow"; `delete_branch`), then remove the worktree, update changelog/issue status (`UpdateIssue` → closed), link PR to issue if not yet (`AddLinkedPRs`) |
 | **Keep as PR** | Needs more iterations / human decision later | Leave draft/open; summarize open questions in the PR description |
 | **Discard** | Experiment failed or superseded | `DiscardPullRequest`, `git worktree remove --force`, delete branch |
 
@@ -41,8 +41,9 @@ deliberately.*
 
 ## Project notes (libmdbx)
 
-- Merge on SourceCraft can be squash or rebase (`MergePullRequest` body flags); follow the
-  maintainer's convention.
+- Merge on SourceCraft can be squash or rebase (`MergePullRequest` body flags); pick
+  rebase/fast-forward unless the PR carries several independent, non-trivial changes
+  (the root `AGENTS.md`, "Git history" / "General workflow").
 - After merging engine changes, watch the **daily CI cron** (03:42 UTC) for stochastic fallout;
   a post-merge regression should be reported as a new issue immediately.
 - The amalgamated `dist/` is regenerated at release time, not per merge — do not commit
