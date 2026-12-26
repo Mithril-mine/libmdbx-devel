@@ -204,8 +204,16 @@ namespace {
   mdbx_tst::drop_fd(ack[1]) /* given away to the child */;
   mdbx_tst::drop_fd(release[0]) /* given away to the child */;
   char report = '?';
-  if (1 != mdbx_tst::xread(ack[0], &report, 1)) {
-    ADD_FAILURE() << "the leg's child died before reporting";
+  /* The report read is budgeted (the same generous margin as the end's wait
+   * of release_and_reap_child() below): a child that wedges before its
+   * report - its open stuck, the pipe never closed - must fail the leg here
+   * instead of blocking this parent forever. A silent wedge held the
+   * captured-output descriptors through a forked child, the shape that turns
+   * a killed runaway into a cell that never concludes. */
+  const ssize_t got = mdbx_tst::xread_within(ack[0], &report, 1, mdbx_tst_scaled_wait_seconds(10));
+  if (got != 1) {
+    ADD_FAILURE() << (got < 0 && errno == ETIMEDOUT ? "the leg's child hangs before its report"
+                                                    : "the leg's child died before reporting");
     return -1 /* the reaper kills and reaps the child */;
   }
   if (report == 'f') {
@@ -220,8 +228,10 @@ namespace {
  * held inside the choice's window while the grandchild is forked and opens.
  * Returns the verdict for the parent (the gtest asserts stay there): 0 all
  * good, 4 the grandchild's fork failed, 5 the grandchild's first open did not
- * complete within its budget (it waited for the chooser held in the window,
- * or was forked before the chooser consumed the armed delay), 6 the
+ * complete within its budget (the transient-state code this unit pins holds
+ * it in the window forever; on the fixed code a miss is the scheduler's
+ * false red: forked before the chooser consumed the armed delay, or simply
+ * slow under the cell's load - see the attempt loop of the parent), 6 the
  * grandchild's first open failed, 7 the chooser thread's own open failed
  * (checked before the grandchild's outcome), 42 the armed delay was refused,
  * 3 an environment handle could not be created. */
@@ -568,18 +578,26 @@ TEST(first_open_choice_race_gh0891, fork_inside_the_choice_window_the_childs_fir
    * milliseconds against the chooser's few-microseconds path into the
    * consult, and that quarter is the whole margin: the fork lands after the
    * consult has consumed the delay unless the scheduler leaves the fresh
-   * thread unscheduled for longer than the settle. That starvation is the
-   * one way to a false red verdict 5: the grandchild forked before the
-   * consumption inherits the delay armed, sleeps it itself and misses its
-   * budget - reading as "it waited for the chooser" (the verdict's message
-   * names both causes; the testing API exposes no "delay consumed" marker
-   * to poll instead). The armed delay is two native seconds per one scaled
-   * second's worth of factor, and the grandchild's budget is a third of it -
-   * an open that waited for the chooser cannot fit into a budget so much
-   * shorter than the delay. */
+   * thread unscheduled for longer than the settle. The armed delay is two
+   * native seconds per one scaled second's worth of factor, and the
+   * grandchild's budget is half of it - an open that waited for the chooser
+   * cannot fit into a budget so much shorter than the delay, while the
+   * inheriting-the-delay open (below) cannot fit into it either: a budget
+   * past the delay would read that false red as a green. Two kinds of
+   * scheduler starvation miss the budget on the fixed code, both false reds
+   * of a loaded cell (the verdict's message names them; the testing API
+   * exposes no "delay consumed" marker to poll instead): the grandchild
+   * forked before the consumption inherits the delay armed and sleeps it
+   * itself, and the grandchild forked in the window may simply run slow - a
+   * fresh process' first open under the parallel cell's load. So the
+   * choreography is retried on the budget miss alone, the attempt-loop shape
+   * of the racing leg above: every other verdict is a defect this unit pins
+   * and fails at once, and the budget missed on every attempt - the
+   * transient-state code hanging the grandchild forever on each of them - is
+   * the leg's red. */
   const unsigned delay_ms = mdbx_tst_scaled_wait_seconds(2) * 1000u;
   const unsigned settle_ms = delay_ms / 4;
-  const double child_budget = delay_ms / 3000.0;
+  const double child_budget = delay_ms / 2000.0;
 
   /* The keeper runs through the choreography, see child_keeper(). */
   mdbx_tst::pipes_guard<2> pipes;
@@ -591,38 +609,55 @@ TEST(first_open_choice_race_gh0891, fork_inside_the_choice_window_the_childs_fir
   /* The whole fork-in-window choreography runs in a stage child of its own,
    * so this process stays unchosen and the racing leg's children inherit the
    * unchosen state regardless of the legs' order (the nightly shuffles). */
-  const pid_t stage = fork();
-  ASSERT_GE(stage, 0) << "stage: fork";
-  if (stage == 0) {
-    /* The parent's pipe ends are not this child's either, and its path ends
-     * in _exit() as well: drop the inherited ones by the ready primitive
-     * (tests/support/fd-guard.h++). */
-    mdbx_tst::drop_fd(ack[0]);
-    mdbx_tst::drop_fd(release[1]);
-    child_stage(db, delay_ms, settle_ms, child_budget) /* never returns: _exit()s */;
+  bool survived = false, only_budget_misses = true;
+  for (unsigned attempt = 0; attempt < 3; ++attempt) {
+    const pid_t stage = fork();
+    ASSERT_GE(stage, 0) << "attempt " << attempt << ": stage: fork";
+    if (stage == 0) {
+      /* The parent's pipe ends are not this child's either, and its path ends
+       * in _exit() as well: drop the inherited ones by the ready primitive
+       * (tests/support/fd-guard.h++). */
+      mdbx_tst::drop_fd(ack[0]);
+      mdbx_tst::drop_fd(release[1]);
+      child_stage(db, delay_ms, settle_ms, child_budget) /* never returns: _exit()s */;
+    }
+    mdbx_tst::child_guard stage_reaper(stage);
+    int status = 0;
+    /* The stage child ends no sooner than the armed delay elapses (it joins
+     * its chooser thread), so the budget covers the settle and the
+     * grandchild's whole wait on top of the delay - of this attempt alone,
+     * the next one waits with a budget of its own. */
+    ASSERT_TRUE(mdbx_tst::waited_status_within(stage, &status, mdbx_tst_scaled_wait_seconds(5)))
+        << "attempt " << attempt << ": the stage child hangs";
+    stage_reaper.release();
+    ASSERT_TRUE(WIFEXITED(status)) << "attempt " << attempt << ": the stage child was killed by the signal "
+                                   << (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+    const int verdict = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    if (verdict == 0) {
+      survived = true;
+      SUCCEED() << "attempt " << attempt << ": the grandchild's first open survived the window";
+      break;
+    }
+    if (verdict != 5) {
+      only_budget_misses = false;
+      ADD_FAILURE() << "attempt " << attempt << ": the fork-in-window leg failed: "
+                    << (verdict == 6    ? "the grandchild's first open failed"
+                        : verdict == 7  ? "the chooser thread's own open failed"
+                        : verdict == 4  ? "the grandchild's fork failed"
+                        : verdict == 42 ? "the armed delay was refused"
+                        : verdict == 3  ? "an environment handle could not be created"
+                                        : "an unexpected stage failure");
+      break;
+    }
+    /* The budget miss of the fixed code (see the budgets above): a fresh
+     * stage child re-arms the delay and races its own scheduler - the next
+     * attempt. */
   }
-  mdbx_tst::child_guard stage_reaper(stage);
-  int status = 0;
-  /* The stage child ends no sooner than the armed delay elapses (it joins its
-   * chooser thread), so the budget covers the settle and the grandchild's
-   * whole wait on top of the delay. */
-  ASSERT_TRUE(mdbx_tst::waited_status_within(stage, &status, mdbx_tst_scaled_wait_seconds(5)))
-      << "the stage child hangs";
-  stage_reaper.release();
-  ASSERT_TRUE(WIFEXITED(status)) << "the stage child was killed by the signal "
-                                 << (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
-  const int verdict = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-  EXPECT_EQ(0, verdict) << "the fork-in-window leg failed: "
-                        << (verdict == 5 ? "the grandchild's first open did not complete within its budget - it either "
-                                           "waited for the chooser held in the choice window or was forked before the "
-                                           "chooser consumed the armed delay (the chooser's open failed before the "
-                                           "window, and the grandchild inherits the delay armed)"
-                            : verdict == 6  ? "the grandchild's first open failed"
-                            : verdict == 7  ? "the chooser thread's own open failed"
-                            : verdict == 4  ? "the grandchild's fork failed"
-                            : verdict == 42 ? "the armed delay was refused"
-                            : verdict == 3  ? "an environment handle could not be created"
-                                            : "an unexpected stage failure");
+  if (!survived && only_budget_misses)
+    ADD_FAILURE() << "the fork-in-window leg failed: the grandchild's first open kept missing its budget "
+                     "on every attempt - it either waited for the chooser held in the choice window "
+                     "(the transient-state code this unit pins against) or was forked before the "
+                     "chooser consumed the armed delay every time";
 
   release_and_reap_child(release, keeper);
 }
