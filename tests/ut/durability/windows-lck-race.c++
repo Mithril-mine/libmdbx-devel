@@ -143,24 +143,47 @@ bool write_txns(MDBX_env *env, unsigned slot, unsigned count) {
   return true;
 }
 
-/* The spawned opener child: waits for its "go" event, opens the environment
- * as fast as possible, commits its write-transaction sequence and exits.
- * The exit code reports the outcome: 0 - the environment was opened and all
- * the writes were committed; 3 - the open failed; 4 - a write failed;
- * 5 - an internal setup failure. The files are owned by the parent, so the
- * child must only close its own handles on every exit path. A spawned
- * child: the C calls stay raw, nothing may throw before its exit. */
+/* The spawned opener child: signals "ready", waits for its "go" event,
+ * opens the environment as fast as possible, commits its write-transaction
+ * sequence and exits. The exit code reports the outcome: 0 - the
+ * environment was opened and all the writes were committed; 3 - the open
+ * failed; 4 - a write failed; 5 - an internal setup failure. The files are
+ * owned by the parent, so the child must only close its own handles on
+ * every exit path. A spawned child: the C calls stay raw, nothing may
+ * throw before its exit. */
 void run_opener_child(unsigned slot, unsigned iteration) {
   MDBX_env *env = nullptr;
   if (mdbx_env_create(&env) != MDBX_SUCCESS)
     _exit(5);
-  HANDLE go = OpenEventA(EVENT_MODIFY_STATE, FALSE, event_name("go", iteration, slot).c_str());
-  if (!go) {
+  /* the child sets ready and waits on go - the same split of the event
+   * access rights as the windows-mmap-extent reader role (a wait needs
+   * SYNCHRONIZE, EVENT_MODIFY_STATE alone answers WAIT_FAILED) */
+  HANDLE ready = OpenEventA(EVENT_MODIFY_STATE, FALSE, event_name("ready", iteration, slot).c_str());
+  HANDLE go = OpenEventA(SYNCHRONIZE, FALSE, event_name("go", iteration, slot).c_str());
+  if (!ready || !go) {
+    mdbx_env_close(env);
+    _exit(5);
+  }
+  /* The parent's documented handshake (opener_process::wait_ready()):
+   * ready goes up right before the wait for go, so the parent's launch
+   * offsets measure the phase between the two opens, not the spawn
+   * jitter. Past this point every failure is reported to the parent by
+   * the exit code (finish() reads it back), never by a timeout: the
+   * open-failure path exits 3 as soon as mdbx_env_open() answers, the
+   * parent counts the iteration from that code. A failure before the
+   * ready signal (here and above) is the documented broken-setup shape:
+   * the child ends at once with exit 5, wait_ready() sees the death
+   * through the process handle (the windows-mmap-extent reader_role
+   * pattern) instead of burning the readiness budget, the unreleased
+   * openers are reaped by their 1-second reap budget and the iteration
+   * is counted as setup-failed. */
+  if (!SetEvent(ready)) {
     mdbx_env_close(env);
     _exit(5);
   }
   const DWORD waited = WaitForSingleObject(go, kWaitReadyMs);
   CloseHandle(go);
+  CloseHandle(ready);
   if (waited != WAIT_OBJECT_0) {
     mdbx_env_close(env);
     _exit(5);
@@ -186,8 +209,10 @@ struct opener_process {
   PROCESS_INFORMATION pi{};
   HANDLE ready = nullptr, go = nullptr;
   bool spawned = false;
+  unsigned slot_index = 0;
 
   bool start(unsigned iteration, unsigned slot) {
+    slot_index = slot;
     ready = CreateEventA(nullptr, TRUE, FALSE, event_name("ready", iteration, slot).c_str());
     go = CreateEventA(nullptr, TRUE, FALSE, event_name("go", iteration, slot).c_str());
     if (!ready || !go) {
@@ -225,11 +250,22 @@ struct opener_process {
   }
 
   /* The child signals "ready" right before waiting for "go", so the parent's
-   * offsets measure the phase between the two opens, not the spawn jitter. */
+   * offsets measure the phase between the two opens, not the spawn jitter.
+   * The wait covers both the ready event and the child's death (the
+   * windows-mmap-extent reader_role::start() pattern): a child dying before
+   * the signal ends the wait at once with its exit code in the message,
+   * instead of costing a broken iteration the whole readiness budget. */
   bool wait_ready(unsigned slot) {
     if (!spawned)
       return false;
-    const DWORD got = WaitForSingleObject(ready, kWaitReadyMs);
+    const HANDLE ready_or_gone[2] = {ready, pi.hProcess};
+    const DWORD got = WaitForMultipleObjects(2, ready_or_gone, FALSE, kWaitReadyMs);
+    if (got == WAIT_OBJECT_0 + 1) {
+      DWORD code = 0;
+      GetExitCodeProcess(pi.hProcess, &code);
+      fprintf(stderr, "lck-race: opener-%u died before signaling ready, exit code %lu\n", slot, (unsigned long)code);
+      return false;
+    }
     if (got != WAIT_OBJECT_0)
       fprintf(stderr, "lck-race: opener-%u not ready in %lums (wait rc %lu)\n", slot, (unsigned long)kWaitReadyMs,
               (unsigned long)got);
@@ -266,6 +302,15 @@ struct opener_process {
     ready = go = nullptr;
     spawned = false;
     return code;
+  }
+
+  /* The destructor net of the windows-mmap-extent reader_role: finish()
+   * on every parent exit path, so a spawned opener never outlives the
+   * iteration (an unreleased one takes the 1-second reap). Idempotent:
+   * finish() resets the handles and the flag. */
+  ~opener_process() {
+    if (spawned)
+      finish(slot_index, false);
   }
 };
 
