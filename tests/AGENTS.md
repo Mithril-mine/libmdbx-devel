@@ -936,7 +936,11 @@ skipped the unit is not evidence. Registered does not mean executed.
 - **Green is not evidence by itself**: a new test must be shown to fail on
   the unfixed code (red before green), and the PR body says which leg
   proves it — a 64-bit host proves the 64-bit leg only, the 32-bit leg is
-  proven by the win32/armeabi cells and the linux-m32 cell.
+  proven by the win32/armeabi cells and the linux-m32 cell. The method: the
+  defect that turns the test red is named, injected on a never-merged
+  branch, and the cell is run on it - and the red run is read against the
+  rule of the mechanism it exercises: the injection must redden the target
+  cases, not an unrelated unit.
 - **The GCC (mingw) 32-bit Windows legs**: the mingw-32 cells are enabled
   by the compiler-flag pairs (`-DCMAKE_C_FLAGS=-m32`/
   `-DCMAKE_CXX_FLAGS=-m32`; a bare `-m32` cmake element fails the
