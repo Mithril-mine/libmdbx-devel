@@ -57,13 +57,15 @@ shared-graph-memory.mdbx — персистентная память роя на
 | `sys_headers_required_for(file)` | Системные заголовки файла по подтверждённым сканами символам |
 | `sys_known_on(file, config)` | Sys-символы файла, известные в конфиге toolchain. ВАЖНО: «нет в ответе» ≠ «нет на платформе» (конфиг = toolchain: mingw/clang-cl/cygwin дают разные наборы на одной ОС) |
 | `sys_uses_of(file)` / `sys_refs_of(symbol)` | Полное sys-использование файла / заголовки системного символа |
+| `sys_deps_load(headers, uses, replace?)` | Батчевая загрузка артефакта `scan_system_deps` (system-deps.json: headers + uses) в sys-таблицы; `replace=true` очищает sys-таблицы перед записью |
 | `symbol_definitions(name)` | Все карточки идентификатора: декларации и тела по всем TU. Только факты (linkage/сигнатуры/конфиги); решение «конфликт ли это» — за вызывающим |
 | `test_metrics_insert(test, duration_ms, labels?, timeout_sec?)` | Окно истории длительностей тест-кейса (минутное: last/min/max/p90, флаки) |
+| `test_metrics_batch(metrics)` | Батчевая запись метрик `{test: {...}}` в одной транзакции |
 | `test_metrics_get(test)` / `test_metrics_all(prefix?)` | Метрики теста / всех |
 | `coverage_insert(test, symbols, pct?, layer?)` / `coverage_batch(tests, layer?)` | Покрытие теста (набор fn:/type:/macro:), батч |
 | `coverage_get(test, layer?)` / `coverage_all(layer?)` / `coverage_remove(test, layer?)` | Покрытие / все / удалить (чистит и coverage_blocks) |
 | `coverage_symbols(symbol_prefix?, layer?)` | **Какие тесты защищают символ** (covered_by) |
-| `coverage_blocks_insert(test, blocks, layer?)` / `coverage_blocks_get(test, symbol, layer?)` | Блочная детализация: каким блокам символа тест прошёл |
+| `coverage_blocks_insert(test, blocks, layer?)` / `coverage_blocks_batch(tests, layer?)` / `coverage_blocks_get(test, symbol, layer?)` | Блочная детализация: каким блокам символа тест прошёл; батч `{test: [blocks]}` — одна транзакция |
 | `coverage_summary(module?, layer?)` | **Сводка покрытия**: union по модулям — covered/total символов+блоков, pct |
 | `coverage_gaps(module?, layer?)` | **Белые пятна**: символы модуля без покрытия ни одним тестом |
 | `ci_jobs_insert(job, body)` / `ci_jobs_all(prefix?)` | Параметры CI-джоб (`{workflow}/{job}`) |
@@ -88,6 +90,9 @@ shared-graph-memory.mdbx — персистентная память роя на
 | `cg_port_status(module?, layer?)` | **Приборная панель C→C++**: cpp_status по модулям + топ непортированных (по блокам) |
 | `cg_generations()` / `cg_snapshot()` | Поколение карты (canary.y; + ревизия/время догоняющего скана и последний его сбой, когда записаны — цель, когда известна; запись стоит до успешного скана: если ревизия совпала с головой master, последний прогон целился в другую голову и мог заменить базовый слой частично) / полный снимок |
 | `cg_diff(other?)` | Разница текущего снимка с прошлым (added/removed/common) |
+| `branch_register(ver, feature, n)` / `branch_list` / `branch_current` / `branch_activate(layer, expected_prev?)` / `branch_remove(layer)` / `branch_purge(layer, expected_current?)` | Слои веток (§«Ветки и слои»): регистрация / реестр / активный слой / активация (CAS `expected_prev`) / удаление записи реестра / удаление слоя СО ВСЕМИ данными (CAS `expected_current`; базовый и активный — запрещены) |
+| `cg_diff_branches(from, to)` | Структурный diff двух слоёв карты по содержимому (added/removed/common) |
+| `coverage_migrate(from, to, symbols?)` | Копия coverage/blocks/traces слоя в другой (merge ветки): источник цел, конфликт test_id/caller → перезапись |
 | `adr_update(name, ...)` / `adr_get(name)` | ADR: сохранить/прочитать архитектурное решение |
 | `adr_outline(prefix?)` / `adr_delete(name)` | Обзор ADR / удаление |
 | `cbm_link(our_key, cbm_node, cbm_project?)` / `cbm_unlink(our_key)` | Мост: наш fq-ключ ↔ узел codebase-memory-mcp |
@@ -466,7 +471,8 @@ E_SECTION_REF), устройство — раздел «anchors» в `docs/CODEG
 1. Помогла ли память (нашлось нужное, быстро)?
 2. Что было не так: пустые/ложные выборки, неверный тип/модуль, пропущенный
    синоним, избыточная запись?
-3. Что изменить: словарь (`vocab_add`/`remove_topic`), важность, тип, сам SKILL?
+3. Что изменить: словарь (`vocab_add`; снять тему — `remove_topic`, метод
+   нормализатора `Store.norm`, не MCP-инструмент), важность, тип, сам SKILL?
 
 Вывод — запись-самонаблюдение в `proc:meta:*` (например
 `proc:meta:usage-alignment`). Если менять нужно **схему/процедуру** (не отдельную
