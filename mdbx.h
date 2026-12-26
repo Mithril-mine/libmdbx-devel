@@ -2806,10 +2806,13 @@ LIBMDBX_API int mdbx_env_get_option(const MDBX_env *env, const MDBX_option_t opt
  *       environments over the same data file with concurrent write transactions (known limitation, see
  *       [issue #485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
  *
- * \note Known limitation on Windows: with \ref MDBX_RDONLY the mapping extent is fixed by the data file size
- *       at the opening moment. If the database is grown beyond this extent, starting a read transaction may
- *       fail with \ref MDBX_EPERM until the environment is re-opened (known limitation, see
- *       [issue #485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
+ * \note On Windows a \ref MDBX_RDONLY environment's mapping covers the geometry upper limit as of the
+ *       opening moment, like on other platforms, so a database growth within that limit is picked up by
+ *       read transactions transparently. Residual limitation: Windows is unable to extend a mapped
+ *       view in place, therefore if another process raises the geometry limit and the reader needs pages
+ *       beyond its open-time upper limit, starting a read transaction may fail with
+ *       \ref MDBX_EPERM or \ref MDBX_UNABLE_EXTEND_MAPSIZE until the environment is re-opened (see
+ *       [issue #549](https://github.com/Mithril-mine/libmdbx-devel/issues/549)).
  *
  * If the database is already exist and parameters specified early by \ref mdbx_env_set_geometry() are incompatible
  * (i.e. for instance, different page size) then \ref mdbx_env_open() will return \ref MDBX_INCOMPATIBLE or \ref

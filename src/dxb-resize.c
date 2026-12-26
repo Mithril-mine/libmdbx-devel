@@ -258,12 +258,15 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
   /* Whether the mapping can be extended in place (NtExtendSection: no unmap,
    * no address change): only a plain grow whose new size still fits the
    * current mapping limit AND the platform supports section extending (not
-   * under Wine, where NtExtendSection is unavailable and every resize needs
-   * unmap+remap). Such a grow needs no exclusive remap-lock and no thread
-   * suspension, so it cannot deadlock with long-lived readers.
+   * under Wine, where NtExtendSection is unavailable and the writer's grow
+   * needs unmap+remap). Such a grow needs no exclusive remap-lock and no
+   * thread suspension, so it cannot deadlock with long-lived readers.
    * Everything else — a grow beyond the limit, a shrink, or any request that
-   * permits un-mapping/remapping — needs the mapping to be unmapped and
-   * remapped, hence the exclusive remap-lock. */
+   * permits un-mapping/remapping — takes the exclusive remap-lock. A reader's
+   * growth within the limit is handled by osal_mresize() without un-mapping on
+   * both platforms: the section/view covers the whole limit (the section is
+   * created with the limit-sized MaximumSize for MDBX_RDONLY), so only the
+   * bookkeeping extent moves. */
   const bool no_remap_needed = (requested & txn_mresize_flags) == 0 && imports.NtExtendSection &&
                                pgno_ceil2os_bytes(env, size_pgno) <= env->dxb_mmap.limit;
   bool have_exclusive = false;

@@ -137,8 +137,20 @@ int osal_mmap(const int flags, osal_mmap_t *map, size_t size, const size_t limit
     }
   }
 
+  /* The RDONLY section spans the whole mapping limit, as the POSIX twin maps the whole limit up
+   * front: a section view is fixed at the moment of its creation (the OS is unable to resize a
+   * mapped view), so only a section covering the limit lets a reader pick up the file growth in
+   * place, within map->limit, without the un-map a reader cannot afford while other threads'
+   * transactions may hold pointers into the mapping. SEC_RESERVE keeps the cost to address space:
+   * no page beyond the file's current end is committed or written, and reads never reach beyond
+   * map->current - the pages appear in the view as the file grows, within the section's extent.
+   * The writable maps keep MaximumSize = the current size: their growth within the limit extends
+   * the section in place by NtExtendSection() inside the MEM_RESERVE'd view.
+   * The native-Windows RDONLY extent was pinned to the open-time file size here, what made a
+   * reader unable to pick up another process's growth - the runtime-confirmed defect
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/549 */
   LARGE_INTEGER SectionSize;
-  SectionSize.QuadPart = size;
+  SectionSize.QuadPart = (flags & MDBX_RDONLY) ? limit : size;
   err = NtCreateSection(&map->section,
                         /* DesiredAccess */
                         SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE |
@@ -168,7 +180,9 @@ int osal_mmap(const int flags, osal_mmap_t *map, size_t size, const size_t limit
   }
   ASSERT(map->base != MAP_FAILED);
 
-  map->current = (size_t)SectionSize.QuadPart;
+  /* the readable extent is the data's size, not the section's maximum: `size` was clamped to the
+   * file size above, and the section maximum may now exceed it for RDONLY (see NtCreateSection) */
+  map->current = size;
   map->limit = ViewSize;
 
   VALGRIND_MAKE_MEM_DEFINED(map->base, map->current);
@@ -379,6 +393,9 @@ int osal_mresize(const int flags, osal_mmap_t *map, size_t size, size_t limit) {
 
   if (limit == map->limit && size > map->current) {
     if ((flags & MDBX_RDONLY) && map->filesize >= size) {
+      /* the reader's pickup of another process's growth: the section covers the whole limit since
+       * the osal_mmap() (see its comment), so the grown pages are already inside the view and the
+       * file - only the bookkeeping extent follows them, no section extension and no remap */
       map->current = size;
       return MDBX_SUCCESS;
     } else if (!(flags & MDBX_RDONLY) &&
@@ -507,7 +524,11 @@ retry_file_and_section:
      * that already mapped (by another process) */
   }
 
-  SectionSize.QuadPart = size;
+  /* The same RDONLY shape as the open above: the section spans the geometry
+   * limit, so a later pick-up through the first leg of this function stays
+   * sound. Unreachable today (a RDONLY resize request carries no unmap/move
+   * bits and is turned away before this body), kept per the same-cause rule. */
+  SectionSize.QuadPart = (flags & MDBX_RDONLY) ? limit : size;
   status = NtCreateSection(&map->section,
                            /* DesiredAccess */
                            SECTION_QUERY | SECTION_MAP_READ | SECTION_EXTEND_SIZE |
@@ -531,7 +552,7 @@ retry_file_and_section:
   }
 
 retry_mapview:;
-  SIZE_T ViewSize = (flags & MDBX_RDONLY) ? size : limit;
+  SIZE_T ViewSize = (flags & MDBX_RDONLY) ? limit : size;
   status = NtMapViewOfSection(map->section, GetCurrentProcess(), &map->base,
                               /* ZeroBits */ 0,
                               /* CommitSize */ 0,
