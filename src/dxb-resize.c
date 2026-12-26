@@ -348,7 +348,10 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
      * mapping, or when a reader slot of this process is live (the caller's own slot counts when
      * its transaction is live, like in the POSIX scan); the same-address un-map/remap keeps all
      * these pointers valid. The exclusive remap-lock held here bars slot binding/unbinding, for
-     * lck_rdt_lock() takes it shared first. */
+     * lck_rdt_lock() takes it shared first. The begin-time pickup is always same-address because
+     * ro_seize() publishes the caller's own slot with a live txnid before txn_setup_primal() runs
+     * - relocation is revisited only by the per-transaction-base work item
+     * (https://github.com/Mithril-mine/libmdbx-devel/issues/424). */
     if (remap_requested && limit_bytes != env->dxb_mmap.limit) {
       if (env->txn)
         /* the base address of the mapping can't be changed since
@@ -375,9 +378,16 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
      * mapping kept at the same base address, but on Windows the OS kernel is unable to shrink a file while it
      * is mapped (a mapped section cannot be truncated), so there a shrink needs the un-map/remap, which must
      * be deferred while readers pin the remap-lock. See also
-     * https://libmdbx.dqdkfa.ru/dead-github/issues/170 and https://libmdbx.dqdkfa.ru/dead-github/issues/154. */
+     * https://libmdbx.dqdkfa.ru/dead-github/issues/170 and https://libmdbx.dqdkfa.ru/dead-github/issues/154.
+     *
+     * The raise's remap arm is gated by the REQUESTED capability, not by the post-veto mresize_flags: the
+     * veto above strips MAY_MOVE whenever this process's own live reader slot matches - the caller of a
+     * begin-time pickup included - and testing the post-veto bits here would skip the suspension that makes
+     * the same-address un-map/remap safe, leaving osal_mresize() to refuse at its room probe. The veto keeps
+     * controlling the MAY_MOVE bit passed to osal_mresize(): the remap is same-address under a live reader of
+     * this process, relocating only when none matches. */
     if (have_exclusive && ((size_bytes < env->dxb_mmap.current && (mresize_flags & txn_shrink_allowed)) ||
-                           (limit_bytes != env->dxb_mmap.limit && (mresize_flags & txn_unmap_or_move_allowed)))) {
+                           (limit_bytes != env->dxb_mmap.limit && (requested & txn_unmap_or_move_allowed)))) {
       /* Local threads must be suspended whenever the mapping is UNMAPPED and
        * re-created (a shrink, or a grow past the mapping limit), because the
        * base address may change and any thread touching the old view would
@@ -559,7 +569,12 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
   }
 
   if (rc == MDBX_SUCCESS) {
-    eASSERT0(env, limit_bytes == env->dxb_mmap.limit);
+    /* The Windows RDONLY un-map/remap re-creates the section at the
+     * requested size and maps its view with ViewSize=size (a view cannot
+     * exceed the section), so the mapping's limit comes out as the requested
+     * size, not as the caller's limit-keep - see osal_mresize(). */
+    eASSERT0(env,
+             env->dxb_mmap.limit == limit_bytes || ((env->flags & MDBX_RDONLY) && env->dxb_mmap.limit == size_bytes));
     eASSERT0(env, size_bytes <= env->dxb_mmap.filesize);
     if (remap_requested)
       eASSERT0(env, size_bytes == env->dxb_mmap.current);
@@ -592,7 +607,9 @@ bailout:
   }
   if (rc == MDBX_SUCCESS) {
     eASSERT0(env, env->dxb_mmap.limit >= env->dxb_mmap.current);
-    eASSERT0(env, limit_bytes == env->dxb_mmap.limit);
+    /* the same RDONLY un-map/remap outcome as the success block above */
+    eASSERT0(env,
+             env->dxb_mmap.limit == limit_bytes || ((env->flags & MDBX_RDONLY) && env->dxb_mmap.limit == size_bytes));
     eASSERT0(env, size_bytes <= env->dxb_mmap.filesize);
     if (remap_requested)
       eASSERT0(env, size_bytes == env->dxb_mmap.current);
