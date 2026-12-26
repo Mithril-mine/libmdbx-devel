@@ -38,7 +38,7 @@ def test_keys_all_and_prefix(store):
     assert prefix_keys and all(k.startswith("fact:platform:") for k in prefix_keys)
     limited = store.keys("", limit=3)
     assert len(limited) == 3
-    assert store.keys("", limit=0) == []  # limit=0 — ноль записей, не одна
+    assert store.keys("", limit=0) == all_keys  # limit=0 — без лимита, как у соседних листингов
 
 
 def test_safe_store_merged(store):
