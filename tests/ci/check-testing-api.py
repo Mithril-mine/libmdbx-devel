@@ -73,8 +73,10 @@ durability-default sweep:
     durability explicitly - a durability setter, a `durability::`
     constructor argument or a construction factory - or is read-only,
     where durability does not apply; a file is exempt only by its exact
-    path in _DURABILITY_EXEMPT_DETAILS, pairwise with its reason, and the
-    pin list shrinks as the sweep's lanes land.
+    path in _DURABILITY_EXEMPT_DETAILS, pairwise with its reason - the
+    files whose contract pins the durable default or the sync behavior
+    itself: the sweep is complete and its transitional per-lane admissions
+    are gone (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817).
 
 Usage: check-testing-api.py [repo-root]  (defaults to the repo of this file)
 Exit codes: 0 = clean, 1 = violations found (printed to stdout).
@@ -475,23 +477,27 @@ def check_unit_source_stems(index=None, root=None):
 # construction naming its durability) and the static factory
 # (`operate_parameters::name()`). The known default-constructed declarations
 # under tests/ut are all pinned today: the parameters unit's own locals and
-# seven writable opens beyond it - the six of the issues corpus
-# (managed-dtor-lifetime-gh0060.c++ two, nested-spill-abort-gh0010.c++,
-# txn-lifecycle-stress-gh0011.c++, options-flags-roundtrip-gh0318.c++ two;
-# each constructs, mutates and opens a real environment on the durable
-# default - the assignments that follow the declarations set other fields,
-# not durability - so the issues lane's post-merge pin-shrink follow-up
-# rewrites them into the named form or pins them with reasons) and the
-# durability lane's io-budget.c++ (its make_operate names the durability
-# per leg by the post-declaration assignment). A future bare
-# declaration outside a pin reddens.
+# the roundtrip_make_flags() leg of options-flags-roundtrip-gh0318.c++ (a
+# make_flags() conversion input, not an open - no durability applies). The
+# formerly pinned default-constructed opens (the issues corpus' six and the
+# durability lane's io-budget.c++ with its per-leg make_operate()) are
+# rewritten into the named form: the durability token sits in the
+# construction window, the follow-up assignments name the other fields only.
+# A future bare declaration outside a pin reddens.
+#
+# Known false positive of the construction shape: a function whose RETURN
+# TYPE is operate_parameters (`operate_parameters fn(`) matches too, and its
+# window swallows the signature plus the first body statement - a function
+# like that must name the durability as its first statement (the io-budget
+# make_operate() shape) to stay green.
 #
 # A file is exempt only by its exact path in _DURABILITY_EXEMPT_DETAILS,
 # pairwise with its reason (the _STEM_EXCEPTIONS pattern: an admission never
 # outlives the file state it was written for - a swept file stops needing its
 # pin and the entry is removed by the sweep that obsoleted it): the files
-# whose contract pins the durable default or the sync behavior itself, and
-# the files of the lanes the sweep has not reached yet. The list is sorted.
+# whose contract pins the durable default or the sync behavior itself. The
+# durability-default sweep is complete, its transitional per-lane admissions
+# are gone. The list is sorted.
 _DURABILITY_SETTER_RE = re.compile(
     r"\.(?:lazy_weak_tail|robust_synchronous|half_synchronous_weak_last|whole_fragile|set_durability)\s*\("
     r"|\bdurability\s*::"
@@ -512,250 +518,27 @@ _DURABILITY_EXEMPT_DETAILS = {
         "the unit's contract is the forced flush: sync_to_disk()/poll_sync_to_disk() assert the flush behavior the durability mode governs (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
     "ut/api/parameters.c++":
         "the unit's contract is the operate_parameters machinery itself, its defaults included - the durable default is pinned here, not chosen silently (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/cursor/cursor-api.c++":
-        "the cursor corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/cursor/cursor-multis.c++":
-        "the cursor corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/cursor/cursor_closing.c++":
-        "the cursor corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/cursor/cut-txn-error-probes.c++":
-        "the cursor corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/cursor/delete_after_tail.c++":
-        "the cursor corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/cursor/delete_range_contracts.c++":
-        "the cursor corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/cursor/distance_scroll_distribute.c++":
-        "the cursor corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/cursor/doubtless_positioning.c++":
-        "the cursor corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/cursor/foliage-dupfix.c++":
-        "the cursor corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/cursor/foliage-nav.c++":
-        "the cursor corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/cursor/key-comparators.c++":
-        "the cursor corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/cursor/mechanics-measure.c++":
-        "the cursor corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/cursor/multi-page-nav.c++":
-        "the cursor corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/cursor/multivalue-nav.c++":
-        "the cursor corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
     "ut/durability/crash-storm.c++":
-        "the durability lane: the crash-recovery units' subject is the durability semantics themselves, the durable mode is deliberate (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
+        "the crash-storm's subject is the durability contract itself: the SIGKILLed committing children's exact committed prefixes must survive and recover, the durable mode is the subject (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
     "ut/durability/dead-owner.c++":
-        "the durability lane: the crash-recovery units' subject is the durability semantics themselves, the durable mode is deliberate (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/durability/io-budget.c++":
-        "the durability lane: the crash-recovery units' subject is the durability semantics themselves, the durable mode is deliberate (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/durability/lck-less.c++":
-        "the durability lane: the crash-recovery units' subject is the durability semantics themselves, the durable mode is deliberate (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/durability/windows-lck-race.c++":
-        "the durability lane: the crash-recovery units' subject is the durability semantics themselves, the durable mode is deliberate (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/durability/windows-mmap-extent.c++":
-        "the durability lane: the crash-recovery units' subject is the durability semantics themselves, the durable mode is deliberate (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
+        "the dead-writer recovery matrix's subject is the durability semantics themselves: a writer dies holding the write lock and the survivors recover or strand by the documented modes, the durable mode is the subject (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
     "ut/env/lck-livepid.c++":
         "the durable default is load-bearing: the second-process leg opens the same database through the plain C API while the parent's environment stays open, and the engine refuses a rigorous durability mismatch between concurrent openers (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
     "ut/gc/defrag-steady.c++":
         "the durable fill environment is load-bearing: the test asserts the steady checkpoint the durable creation left behind, and the second scenario's premise is the durable environment itself (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/absent-open-anomaly-gh0987.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/absent-snapshot-table-codes-gh0630.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/alldups-single-value-gh0688.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
     "ut/issues/api-contract-gh0319.c++":
         "the unit's contract is the multi-process coherence of the open mode flags: 512 forked children open the database with plain C flags, and the engine refuses a rigorous durability mismatch among the processes of one database - a lazy parent's open answers MDBX_INCOMPATIBLE (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/append-positioning-gh0066.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/both-range-single-miss-hollow-gh0674.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/buffer-alloc-contract-gh0099.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/checkpoint-keeps-handle-gh0089.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/chk-callback-error-gh0314.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/chk-tables-reset-gh0093.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/cmp-acquire-edge-gh1132.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/commit-write-error-gh0321.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/compact-copy-pipe-gh0309.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/copy-create-direct-gh0331.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/copy-create-mode-gh0331.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/copy-fd-limit-gh0310.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/copy-onto-self-gh0450.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/copy-range-fallback-gh0327.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/copy-renew-ousted-gh0337.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/cursor-full-txn-error-gh0870.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/cursor-get-key-untouched-gh0940.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/cursor-put-current-at-eof-gh0958.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/dbi-handle-lifetime-gh1003.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/dbi-slot-clc-publication-gh1094.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
     "ut/issues/deferred-shrink-converge-gh0173.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/defrag-dirty-txn-gh0306.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/defrag-goal-edge-gh0600.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/defrag-no-progress-gh0614.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/del-put-error-poisons-txn-gh0757.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/depthmask-height-gh0485.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/distance-fulldepth-dupset-gh0453.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/dropped-table-cursor-baddbi-gh0976.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/dupset-height-seek-gh0454.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/dupset-miss-inner-cursor-gh0917.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/dupsort-seek-value-gh0378.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/enumerate-tables-race-gh0341.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/env-open-contention-gh0317.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/erase-literal-overload-gh0090.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/flush-error-fatal-gh0322.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/fork-env-locks-gh0329.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/futex-busy-ladders-gh0733.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/gc-handle-guard-gh0069.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/gc-list-walk-gh0619.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/geometry-mapping-gh0315.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/kick-laggards-retired-revalidate-gh1049.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/killed-writer-recovery-gh0328.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/lckless-ro-txn-gh0316.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/load-flags-restore-gh0312.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/lookup-scan-results-gh0098.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/managed-dtor-lifetime-gh0060.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/mapsize-fail-remap-gh0334.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/mapsize-fail-ro-gh0334.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
+        "the robust durability is load-bearing: the gap-must-survive-a-close/reopen leg pins that close/reopen alone does not reconcile the deferral, and that premise belongs to the robust close (the open_env() comment; issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
     "ut/issues/meta-undo-fault-injection-gh0882.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/nested-begin-geo-undo-gh0448.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/nested-child-refusal-gh0092.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/nested-fail-cursors-gh0326.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/nested-rollback-gh0103.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/nested-spill-abort-gh0010.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/nested-spill-lookup-gh0342.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/next-multiple-fresh-gh0687.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/non-error-results-gh0102.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/nonwritemap-meta-torn-read-gh0710.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
+        "the open_env(path, weak) helper deliberately toggles the two legs of the fsync fault injection: the durable construction is the other leg, whose commits skip the weak mode's meta-sync tail the fault site sits after (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
     "ut/issues/ntflush-granularity-gh0847.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/oldest-reader-scan-gh0325.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/open-by-name-not-stale-gh0995.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
+        "the unit pins the flush-leg counters of the deliberate durable and NOMETASYNC choreography: the durable write-through legs are the subject the counters are asserted against (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
     "ut/issues/options-flags-roundtrip-gh0318.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/pagesize-probe-meta0-gh0485.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/put-current-dangling-gh0485.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/pwritev-short-write.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/range-delete-semantics-gh0311.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/reader-slot-producer-fence-gh1048.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/rename-abort-restore-gh0307.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/repeated-delete-tail-gh0301.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/retired-pages-reserve-gh0605.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/ro-txn-corrupted-under-commit-gh0380.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/set-range-past-end-gh689.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/shrink-retry-throttle-gh0170.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/sibling-dxb-locks-gh0869.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/slain-dirty-basal-commit-gh1023.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/stale-grow-request-gh0592.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/stub-write-errors-gh0203.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/subpage-offset-upper-gh0176.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/sync-bytes-threshold-gh0485.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/try-insert-bool-gh0023.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/txn-amend-first-write-gh0696.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/txn-amend-ro-env-gh0694.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/txn-lifecycle-stress-gh0011.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/txn-read-contract-gh0097.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/txn-slicing-gh0077.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/validation-flag-roundtrip-gh0030.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/writemap-nosync-flush-gh0065.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/z2-crud-refuse-gh0691.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/issues/zero-length-replace-gh0444.c++":
-        "the issues corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
+        "the roundtrip_make_flags leg constructs operate_parameters as the make_flags() conversion's input - no environment is opened and no durability applies (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
     "ut/txn/crash_safety.c++":
-        "the txn corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/txn/crunched_delete.c++":
-        "the txn corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/txn/reverse_insertions.c++":
-        "the txn corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/txn/txn-dataops.c++":
-        "the txn corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/txn/txn-park.c++":
-        "the txn corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
-    "ut/txn/txn.c++":
-        "the txn corpus is swept by its own lane; the pin shrinks as that sweep lands (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
+        "the crash-recovery contract: the killed-writer legs assert the committed state survives the abnormal death and the recovery discards the uncommitted, the durable mode is the subject (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817)",
 }
-
 
 def _active_lines(code):
     """The line numbers outside every `#if 0` region of the code: the common

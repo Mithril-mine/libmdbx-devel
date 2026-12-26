@@ -31,9 +31,8 @@ TEST(validation_flag_roundtrip_gh0030, all) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "issue30";
   mdbx::env::remove(testdb);
-  mdbx::env::operate_parameters op(4);
+  mdbx::env::operate_parameters op = mdbx::env::operate_parameters(4).lazy_weak_tail();
   op.options.enable_validation = true;
-  op.durability = mdbx::env::durability::lazy_weak_tail;
   mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), op);
   unsigned raw = 0;
   mdbx_env_get_flags(env, &raw);

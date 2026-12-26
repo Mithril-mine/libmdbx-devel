@@ -273,7 +273,7 @@ TEST(windows_mmap_extent, reader_picks_up_growth_beyond_open_time_extent) {
                            mdbx::env_managed::create_parameters()
                                .set_geometry(mdbx::geometry(-1, -1, kUpperBytes, -1, -1, -1))
                                .set_file_mode_bits(0644),
-                           mdbx::operate_parameters().write_file_io(), false);
+                           mdbx::operate_parameters().robust_synchronous().write_file_io(), false);
 
   MDBX_dbi writer_dbi = 0;
   {

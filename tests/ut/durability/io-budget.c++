@@ -1220,26 +1220,24 @@ struct scenario_result {
   mdbx_tst::samples latency_sync, latency_write, latency_whole;
 };
 
-/* The operating parameters of one scenario's environment. */
+/* The operating parameters of one scenario's environment: every leg names its durability. */
 mdbx::env::operate_parameters make_operate(leg_id leg, mode_id mode) {
-  mdbx::env::operate_parameters op;
-  op.mode = (leg == leg_id::writemap) ? mdbx::env::mode::write_mapped_io : mdbx::env::mode::write_file_io;
+  mdbx::env::durability durability = mdbx::env::durability::robust_synchronous;
   switch (mode) {
-  default:
-  case mode_id::durable:
-    op.durability = mdbx::env::durability::robust_synchronous;
-    break;
   case mode_id::nometasync:
-    op.durability = mdbx::env::durability::half_synchronous_weak_last;
+    durability = mdbx::env::durability::half_synchronous_weak_last;
     break;
   case mode_id::safe_nosync:
-    op.durability = mdbx::env::durability::lazy_weak_tail;
+    durability = mdbx::env::durability::lazy_weak_tail;
     break;
   case mode_id::utterly_nosync:
-    op.durability = mdbx::env::durability::whole_fragile;
+    durability = mdbx::env::durability::whole_fragile;
+    break;
+  case mode_id::durable:
     break;
   }
-  return op;
+  return (leg == leg_id::writemap) ? mdbx::env::operate_parameters().write_mapped_io().set_durability(durability)
+                                   : mdbx::env::operate_parameters().write_file_io().set_durability(durability);
 }
 
 std::string scenario_filename(leg_id leg, mode_id mode) {
