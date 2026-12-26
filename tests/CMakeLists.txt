@@ -1310,7 +1310,23 @@ mdbx_scale_dir_test_timeouts()
 # unavailable, or the requested standard below its minimum) registers an echo
 # entry with the unit's name and a TIMEOUT - the helper sets the limit on it
 # too, inertly: the echo command ignores the environment.
-foreach(mdbx_runtime_limit_name IN ITEMS cursor-closing doubtless-positioning
+# `chk-exit` joins for the dead-letter cure its guard needs: the unit opens
+# with the RUNTIME_LIMIT skip (tests/ut/tools/chk-exit.c++), and a guard
+# without a configured limit is a dead letter - ci_runtime_limiter.is_timeout()
+# stays false forever and the hard timeout kills a runaway instead
+# (tests/AGENTS.md, "Runtime budget and timeouts"). The same cure the
+# ro-txn-corrupted-under-commit-gh0380 unit needed a manual registration-site
+# export for ([PR 1200](https://github.com/Mithril-mine/libmdbx-devel/pull/1200),
+# bfac28f43) - a subdirectory registration the helper cannot see; chk-exit is
+# registered in this file, so the shared helper serves it. The share derives
+# from the manifest base (chk-exit=150) through the x42 valgrind lift: 4725 on
+# a valgrind-bearing configure against the 48.5s solo memcheck wall (the
+# valgrind relief of
+# [issue 1074](https://github.com/Mithril-mine/libmdbx-devel/issues/1074)),
+# 112 where no valgrind lifts the TIMEOUT - the skip fires on a runaway only.
+# The nightly gate needs no repeat here: the helper exports nothing with
+# MDBX_TEST_GTEST_RUNTIME_LIMITS off - a nightly never skips.
+foreach(mdbx_runtime_limit_name IN ITEMS chk-exit cursor-closing doubtless-positioning
                                          crunched-delete distance-scroll-distribute
                                          get-cached-full mechanics-measure)
   mdbx_set_gtest_runtime_limit(${mdbx_runtime_limit_name})
