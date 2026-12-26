@@ -219,13 +219,19 @@ leave nothing behind on success either. This is enforced, not encouraged.
 
 - **gtest tests opening an environment**: declare
   `const env_files_guard guard({...file names...});` as the first statement of
-  the `TEST()` body (the constructor removes leftovers of an earlier crashed
-  run, the destructor deletes the files on every exit path through
-  `mdbx_env_delete()`, including the `-lck` companions and directory
-  environments). The environment, its transactions and their cursors are the
-  managed classes of the C++ API, declared **after** the file guard and each
-  after its owner, so they are closed before the files are deleted (see
-  "Hygiene and handles" below).
+  the `TEST()`, `TEST_F()` or `TEST_P()` body, before the
+  `MDBX_TST_TIMEOUT_SKIP()` preamble wherever the body carries one — the
+  constructor-side delete exists for the runs that end by a timeout, and a
+  skip costs nothing to a guard (the constructor removes leftovers of an
+  earlier crashed or timed-out run, the destructor deletes the files on
+  every exit path through `mdbx_env_delete()`, including the `-lck`
+  companions and directory environments). The environment, its transactions
+  and their cursors are the managed classes of the C++ API, declared
+  **after** the file guard and each after its owner, so they are closed
+  before the files are deleted (see "Hygiene and handles" below). When the
+  files are owned by the fixture instead — the guard held before the body —
+  the preamble follows it as the first statement of the body
+  (`meta-alias-exclusive-commit-gh0380.c++`).
   Examples: `tests/ut/issues/deferred-shrink-converge-gh0173.c++`,
   `gc-handle-guard-gh0069.c++`, `compact-copy-pipe-gh0309.c++`.
   Caveat: when a `TEST()` body re-runs itself as a spawned child (see
@@ -519,17 +525,22 @@ cell's.
   against a ~100 s norm, so the raise is meaningless and its lane is a
   diagnosis: instrument the choreography to catch
   the next fire, do not bump the budget.
+<!-- @anchor: tests-agents-md-runtime-limit -->
 - **The soft deadline only works when it is configured — every TEST of a
   heavy or long-running binary must carry the runtime-limit preamble**:
   `MDBX_TST_TIMEOUT_SKIP()` (or the explicit
   `if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) { GTEST_SKIP() << ...; }` shape)
-  at the very top of the `TEST()` body (the per-test hard timeouts back up
-  this soft gtest deadline: the soft limit bounds how deep a gtest binary
-  digs within a run, the hard timeout kills a runaway binary regardless -
-  `GTEST_RUNTIME_LIMIT`, see `tests/ci/run-cell.py`), and the registering
-  CMakeLists must export `GTEST_RUNTIME_LIMIT` for that test (a fraction of the
-  scaled ctest `TIMEOUT`, e.g. 3/4 — see the `mechanics-measure`
-  registration in `tests/CMakeLists.txt`). The guards without a
+  immediately after the file guard when the body declares one (§4), else
+  the first statement of the `TEST()`/`TEST_F()`/`TEST_P()` body - a
+  file-name declaration may precede the guard (the named-string form,
+  https://github.com/Mithril-mine/libmdbx-devel/issues/1188). The per-test
+  hard timeouts back up this soft gtest deadline: the soft limit bounds how
+  deep a gtest binary digs within a run, the hard timeout kills a runaway
+  binary regardless - `GTEST_RUNTIME_LIMIT`, see `tests/ci/run-cell.py`.
+  The registering CMakeLists must export `GTEST_RUNTIME_LIMIT` for that
+  test (a fraction of the scaled ctest `TIMEOUT`, e.g. 3/4 — see the
+  `mechanics-measure` registration in `tests/CMakeLists.txt`). The guards
+  without a
   configured limit are dead letters: `ci_runtime_limiter.is_timeout()`
   stays false forever, the binary runs unbounded and is killed by the
   hard timeout anyway (the windows cell killed `mechanics-measure` at
@@ -1274,7 +1285,11 @@ it is extended and refactored as part of that work, not postponed.
   [tests/ut/test-env.h++](ut/test-env.h++)):
   `MDBX_TST_TIMEOUT_SKIP()` (or the explicit
   `if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) { GTEST_SKIP() << ...; }` shape)
-  at the very top of every heavy `TEST()` body, the
+  immediately after the file guard when the body declares one (§4), else
+  the first statement, at the top of every heavy
+  `TEST()`/`TEST_F()`/`TEST_P()` body (a file-name declaration may precede
+  the guard - the named-string form,
+  https://github.com/Mithril-mine/libmdbx-devel/issues/1188), the
   `tests/test-timeouts.cmake` manifest entry (§6), and the
   `GTEST_RUNTIME_LIMIT` export at the registration site for the heavy
   binaries - through the test's `ENVIRONMENT` property, e.g.

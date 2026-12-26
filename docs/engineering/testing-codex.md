@@ -110,16 +110,20 @@ https://github.com/Mithril-mine/libmdbx-devel/issues/1160): на nightly обв�
 
 Правила принятия лимитера в тест:
 
-1. Проверка `MDBX_GTEST_IS_EXECUTION_TIMEOUT()` — **в самом начале тела
-   каждого** `TEST()` и `TEST_P()` **без исключений** (кроме однострочных
-   заглушек, тело которых само является безусловным `GTEST_SKIP()`, и
-   `ut/api/test-env-selftest.c++`, который тестирует сам лимитер); **нельзя** в
-   fixture `SetUp()`/`TearDown()` или в хелпере, вызываемом один раз на бинарь
-   (иначе deadline вычисляется один раз вместо per-test).
+1. Проверка `MDBX_GTEST_IS_EXECUTION_TIMEOUT()` — сразу после файлового
+   стража в теле, создающем файлы базы; иначе — первым оператором тела — в
+   каждом `TEST()`, `TEST_F()` и `TEST_P()` **без исключений**, кроме
+   однострочных заглушек, тело которых само является безусловным
+   `GTEST_SKIP()`, и `ut/api/test-env-selftest.c++`, который тестирует сам
+   лимитер (`@anchor:tests-agents-md-hygiene` в `tests/AGENTS.md`);
+   **нельзя** в fixture `SetUp()`/`TearDown()` или в хелпере, вызываемом
+   один раз на бинарь (иначе deadline вычисляется один раз вместо
+   per-test).
 2. Паттерн (образец: `tests/ut/issues/gc-duplicate-page-gh0083.c++`):
    ```c++
    #include "../test-env.h++"   // единая форма; каталог tests/ut добавлен в include-путь add_gtest()
    TEST(suite, name) {
+     // const env_files_guard guard({...}); — перед проверкой, если тело создаёт файлы
      if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
        GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
        return;
@@ -128,7 +132,9 @@ https://github.com/Mithril-mine/libmdbx-devel/issues/1160): на nightly обв�
    }
    ```
    Новый gtest-тест **обязан** следовать этому паттерну; при ревью проверяется
-   наличие guard'а в каждом `TEST()`/`TEST_P()`.
+   наличие guard'а в каждом `TEST()`, `TEST_F()` и `TEST_P()` (сразу после
+   файлового стража в теле, создающем файлы базы; иначе — первым оператором
+   тела; `@anchor:tests-agents-md-hygiene` в `tests/AGENTS.md`).
 3. При исчерпании лимита бинарь печатает `[  SKIPPED ] RUNTIME_LIMIT was
    reached` один раз; последующие проверки скипаются, rc=0 — жёсткий
    ctest-timeout (убийство процесса) не наступает.
