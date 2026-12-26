@@ -19,10 +19,11 @@
 # decides everything from injected inputs; `main()` is the effects layer
 # (GitHub API, git tags, the select-cells subprocess) feeding the core and
 # applying its decision. The external contract is unchanged: the CLI
-# arguments, the stdout JSON {"base_sha", "cells", "skip", "cancel_ids",
-# "preserved", "preserved_cells"} and stderr diagnostics. The orchestrator
-# always exits 0 after emitting its JSON (INV-3; argparse usage errors exit
-# 2) — the historical "exit 1 = fatal" contract is retired.
+# arguments, the stdout JSON {"base_sha", "cells", "skip", "skip_reason",
+# "dist_relevant", "cancel_ids", "preserved", "preserved_cells"} and stderr
+# diagnostics. The
+# orchestrator always exits 0 after emitting its JSON (INV-3; argparse usage
+# errors exit 2) — the historical "exit 1 = fatal" contract is retired.
 
 import argparse
 import datetime
@@ -217,7 +218,9 @@ def cells_for_paths(paths):
     used to estimate a preserved run's selection; ORCH-18).
 
     common_prefixes hit -> change-addressed gate (push-quick ∪ win-gate),
-    otherwise push-quick.
+    otherwise push-quick. The selector's inert-docs tier is deliberately not
+    applied here: the estimate prices runs already in flight, which were
+    spawned before any skip decision and are never emptied by one.
     """
     if not paths:
         return []
@@ -300,9 +303,19 @@ def same_sha_verdict(this_event: str, twin: RunInfo) -> str:
 
 @dataclass
 class Decision:
-    """The gate plan (pure data; main() applies it)."""
+    """The gate plan (pure data; main() applies it). skip_reason names the
+    coverage reason of a skip when it is the selection policy, not the run
+    lineage, that skips (the inert-docs tier; '' for the lineage skips).
+    dist_relevant answers, for an empty cells plan, whether the diff still
+    carries the dist proof's inputs: only a diff entirely under docs/**
+    reaches no literal make rule of the archive and may skip dist - a
+    repository-root *.md (README.md, ChangeLog.md, AGENTS.md, SECURITY.md,
+    CONTRIBUTING-for-amalgama.md) is the archive's cargo built by literal
+    names, so its diff keeps dist running."""
     skip: bool = False
     cells: str = ""
+    skip_reason: str = ""
+    dist_relevant: bool = False
     base_sha: str = ""
     cancel_ids: List[str] = None
     preserved: List[str] = None
@@ -319,7 +332,8 @@ def plan(event: str, head_sha: str, run_id: str, runs: List[RunInfo],
          is_ancestor: Callable[[str], bool],
          followup_touches_common: Callable[[str], bool],
          estimate_cells: Callable[[str], List[str]],
-         select_gate: Callable[[], str]) -> Decision:
+         select_gate: Callable[[], str],
+         dist_relevant_inert: Optional[Callable[[], bool]] = None) -> Decision:
     """The pure planning core: decide the gate from the injected inputs.
 
     runs — the head-branch listing (RunInfo); skip_self — this run must not
@@ -329,7 +343,12 @@ def plan(event: str, head_sha: str, run_id: str, runs: List[RunInfo],
     followup_touches_common(run_sha) — whether the diff run_sha...head_sha
     touches a common_prefixes file (ORCH-18); estimate_cells(run_sha) — the
     preserved run's estimated selection; select_gate() — the new selection
-    (diff vs the base anchor, or the fail-safe: the gate plus `full`).
+    (diff vs the base anchor, or the fail-safe: the gate plus `full`);
+    dist_relevant_inert() — whether the diff carries paths outside docs/**
+    (consulted only for an empty cells plan: a root-level *.md keeps the
+    dist proof running, docs/engineering/workflows.md,
+    `@anchor:ci-inert-docs-tier`); None — the classification is unknown and
+    dist runs (fail-safe toward more checking).
     """
     decision = Decision()
     if skip_self:
@@ -408,6 +427,30 @@ def plan(event: str, head_sha: str, run_id: str, runs: List[RunInfo],
         return decision
     if base_sha:
         selected = [l for l in select_gate().splitlines() if l]
+        if not selected and not preserved_cells:
+            # The selector's inert-docs tier (its first tier,
+            # docs/engineering/workflows.md, `@anchor:ci-inert-docs-tier`):
+            # an empty selection is its only empty answer and it is
+            # explicit — exit 0, "no build cell compiles or runs this diff"
+            # — while a selection failure raises instead and reaches the
+            # fail-safe, so an empty answer here is never a swallowed error.
+            # The gate skips (the same skip mechanic as the same-SHA dedup),
+            # with the reason in the JSON; whatever the loop above decided
+            # about the runs already in flight stands. No anchor is the
+            # fail-safe path above and never reaches this branch. The dist
+            # proof is split off the gate: it still runs unless the diff is
+            # entirely under docs/** — a repository-root *.md is the
+            # archive's cargo with literal make rules, and an unknown
+            # classification (no probe injected) keeps dist running.
+            decision.skip = True
+            decision.skip_reason = "inert-docs"
+            decision.cells = ""
+            decision.dist_relevant = (dist_relevant_inert() if dist_relevant_inert
+                                      is not None else True)
+            print(f"orchestrate: the selection is empty (inert-docs): "
+                  f"skipping the gate (dist-relevant: {decision.dist_relevant})",
+                  file=sys.stderr)
+            return decision
         if preserved_cells:
             spawn = [c for c in selected if c not in set(preserved_cells)]
             print(f"orchestrate: preserve metrics: selected {len(selected)}, "
@@ -415,8 +458,14 @@ def plan(event: str, head_sha: str, run_id: str, runs: List[RunInfo],
                   f"(kept in-flight runs: {len(decision.preserved)})", file=sys.stderr)
             # literal [] keeps the run job skipped while the preserved runs
             # carry the coverage; an empty string would read as the
-            # fatal-selection signal instead (INV-4).
+            # fatal-selection signal instead (INV-4). An empty selection is
+            # the selector's inert tier: the dist proof keeps its same
+            # docs-only exemption as the skip branch above.
             decision.cells = "\n".join(spawn) if spawn else "[]"
+            if not spawn:
+                decision.dist_relevant = (dist_relevant_inert()
+                                          if dist_relevant_inert is not None
+                                          else True)
         else:
             decision.cells = "\n".join(selected)
             print(f"orchestrate: selected {len(selected)} cells "
@@ -426,7 +475,8 @@ def plan(event: str, head_sha: str, run_id: str, runs: List[RunInfo],
         print(f"orchestrate: selected the fail-safe ({len(decision.cells.splitlines())} cells)",
               file=sys.stderr)
 
-    # INV-1: a skip always carries its coverage reason; an empty cells string
+    # INV-1: a skip always carries its coverage reason (the lineage skips in
+    # the run listing, the policy skip in skip_reason); an empty cells string
     # is only ever emitted together with skip (never-green-empty).
     assert decision.skip or decision.cells, "INV-1 violated: empty gate without skip"
     return decision
@@ -463,8 +513,9 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
-    out = {"base_sha": "", "cells": "", "skip": False, "cancel_ids": [],
-           "preserved": [], "preserved_cells": []}
+    out = {"base_sha": "", "cells": "", "skip": False, "skip_reason": "",
+           "dist_relevant": False, "cancel_ids": [], "preserved": [],
+           "preserved_cells": []}
     try:
         if not args.token:
             raise RuntimeError("GITHUB_TOKEN is empty")
@@ -550,6 +601,23 @@ def main(argv=None):
                 return select_cells(base_sha=base_sha)
             return select_cells(profile="fail-safe")
 
+        def dist_relevant_inert():
+            # The second attribute of the inert answer: whether the diff
+            # carries paths outside docs/** - for an inert diff that is a
+            # repository-root *.md, the archive's cargo with literal make
+            # rules (GNUmakefile DIST_EXTRA), so the dist proof must run.
+            # Consulted only for an empty cells plan; a classification error
+            # answers dist-relevant - the dist proof then runs (more
+            # checking, never less).
+            if not base_sha:
+                return True
+            try:
+                return not sc.hits_docs_only(diff_paths(base_sha, args.head_sha))
+            except Exception as e:  # noqa: BLE001 — fail-safe toward more CI
+                print(f"orchestrate: dist-relevance classification failed "
+                      f"({e}); keeping the dist proof", file=sys.stderr)
+                return True
+
         decision = plan(event=args.event, head_sha=args.head_sha,
                         run_id=str(args.run_id), runs=runs,
                         skip_self=stale or deferred_to_pr_gate,
@@ -561,7 +629,8 @@ def main(argv=None):
                             ["merge-base", "--is-ancestor", sha,
                              args.head_sha]).returncode == 0,
                         followup_touches_common=followup_touches_common,
-                        estimate_cells=estimate_cells, select_gate=select_gate)
+                        estimate_cells=estimate_cells, select_gate=select_gate,
+                        dist_relevant_inert=dist_relevant_inert)
 
         # 5. apply the cancellations; report confirmed ones only (ORCH-20).
         for rid in decision.cancel_ids:
@@ -569,6 +638,8 @@ def main(argv=None):
                 out["cancel_ids"].append(rid)
 
         out.update(skip=decision.skip, cells=decision.cells,
+                   skip_reason=decision.skip_reason,
+                   dist_relevant=decision.dist_relevant,
                    preserved=decision.preserved, preserved_cells=decision.preserved_cells)
         if decision.skip:
             out["cells"] = ""
@@ -584,8 +655,9 @@ def main(argv=None):
         except Exception as e2:  # noqa: BLE001 — fail-safe must not raise
             print(f"orchestrate: the fail-safe selection failed too: {e2}", file=sys.stderr)
             cells = ""
-        out = {"base_sha": "", "cells": cells, "skip": False, "cancel_ids": [],
-               "preserved": [], "preserved_cells": []}
+        out = {"base_sha": "", "cells": cells, "skip": False, "skip_reason": "",
+               "dist_relevant": False, "cancel_ids": [], "preserved": [],
+               "preserved_cells": []}
     finally:
         cleanup_tags(args.dry_run)
 

@@ -76,11 +76,18 @@
   emulation assumption. What a test of the order is worth, and where its red
   proof comes from: [tests/AGENTS.md](../../tests/AGENTS.md),
   "Cross-platform correctness".
-- **Two-tier change addressing** — `tests/ci/select-cells.py`: a diff touching any
+- **Three-tier change addressing** — `tests/ci/select-cells.py`: a diff whose every
+  changed path is inert (`docs/**` or a repository-root `*.md`) selects nothing —
+  no build cell compiles or runs it, and the orchestrator skips the gate
+  (docs/engineering/workflows.md, `@anchor:ci-inert-docs-tier`); the dist proof
+  splits off the gate and still runs when the diff carries a repository-root `*.md`
+  (the archive's cargo with literal make rules). A diff touching any
   `common_prefixes` entry selects the change-addressed gate
   (`push-quick` ∪ `win-gate`, covering the full Windows axis matrix), otherwise
-  `push-quick`. Explicit path lists, fixed profiles (`--profile`) and a diversity-
-  preserving cap (`--cap N`) are supported.
+  `push-quick`. A detection failure fails open to the prefix policy, and a diff
+  without a base anchor selects the fail-safe (the gate plus `full`). Explicit path
+  lists, fixed profiles (`--profile`) and a diversity-preserving cap (`--cap N`)
+  are supported.
 - **Dispatcher** — `.github/workflows/ci-dispatch.yml`: `push` (master) and
   `pull_request` (unfiltered: the gate must follow the PR whatever its current base,
   [#492](https://github.com/Mithril-mine/libmdbx-devel/issues/492)) run the

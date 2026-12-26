@@ -15,11 +15,37 @@ name: ci-probes
 # Supersedes ci-tracing (mprobe v1, tests/tracing/): the engine-side
 # probe-bus unified the taxonomy with a process-wide registry, control channel
 # (in-process mdbx_probe_ctl + file IPC) and no external tracer dependencies.
+#
+# The paths filter carries the build-input prefixes of the gate plus this
+# workflow file: a docs-only change runs none of it
+# (docs/engineering/workflows.md, `@anchor:ci-inert-docs-tier`).
 
 on:
   push:
     branches: [master]
+    paths:
+      - 'src/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'mdbx.h'
+      - 'mdbx.h++'
+      - 'mdbx++/**'
+      - 'GNUmakefile'
+      - 'Makefile'
+      - 'tests/**'
+      - '.github/workflows/ci-probes.yml'
   pull_request:
+    paths:
+      - 'src/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'mdbx.h'
+      - 'mdbx.h++'
+      - 'mdbx++/**'
+      - 'GNUmakefile'
+      - 'Makefile'
+      - 'tests/**'
+      - '.github/workflows/ci-probes.yml'
   workflow_dispatch:
 
 env:

@@ -101,6 +101,16 @@ its own). The first candidate yielding an ancestor anchor wins.
 
 ORCH-11. Selection delegates to `tests/ci/select-cells.py` (`--base <anchor>`; on no
 anchor `--profile fail-safe`). Any non-zero exit is a fatal signal handled by INV-3.
+An inert diff — every changed path `docs/**` or a repository-root `*.md` — is the
+selector's only empty answer: exit 0 with empty stdout, the explicit marker of the
+inert-docs tier (docs/engineering/workflows.md, `@anchor:ci-inert-docs-tier`); the
+gate skips with the `inert-docs` reason in the JSON. The answer carries a second
+attribute, dist-relevant: only a diff entirely under `docs/**` may skip the dist
+proof with the gate — a diff carrying a repository-root `*.md` (the archive's cargo
+built by literal make rules) answers `dist_relevant` and the dist job runs despite
+the skipped gate. A detection failure inside the selector fails open to the prefix
+policy (push-quick for a docs-only diff): an error may only add CI, never subtract
+it.
 
 ORCH-12. Tests-changed escalation: a diff touching `tests/` extends the scope to
 `fast+hygiene` (the hygiene check guards against leftover database files). Implemented
@@ -141,9 +151,11 @@ its lineage) → cancel (`kind = rewritten-history`).
 ORCH-18. **Preserve-unaffected supersede (issue [#224](https://github.com/Mithril-mine/libmdbx-devel/issues/224), coarse model).** A superseded run
 whose follow-up diff (`run_sha...head_sha`, three-dot) touches **no** `common_prefixes`
 file stays alive: its in-flight cells are provably unaffected. The new run spawns only
-the complement of the preserved selection, estimated with the same two-tier trigger
-model (`cells_for_paths` over `git diff base...run_sha`). Requirements: the run has a
-base anchor. The coverage invariant INV-4 holds for chains of preserved runs.
+the complement of the preserved selection, estimated with the two-tier trigger model
+(`cells_for_paths` over `git diff base...run_sha`; the selector's inert tier is
+deliberately not applied here — the runs priced by the estimate are already in flight).
+Requirements: the run has a base anchor. The coverage invariant INV-4 holds for chains
+of preserved runs.
 
 ORCH-19. Per-cell dependency modeling is a deliberate non-goal until the registry gains
 a cell→paths map (the coarse two-tier model is a conservative superset).
