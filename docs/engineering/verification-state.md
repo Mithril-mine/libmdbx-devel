@@ -34,19 +34,25 @@
 
 ## На что смотреть дальше (хвосты кампании — заведённые issues)
 
-1. **Windows RDONLY mapping growth** ([#549](https://github.com/Mithril-mine/libmdbx-devel/issues/549)) — два Windows-only пути,
-   ни один не подтверждён рантаймом на Windows (major-if-confirmed):
+1. **Windows RDONLY mapping growth** ([#549](https://github.com/Mithril-mine/libmdbx-devel/issues/549)) — два Windows-only пути:
+   - `windows-readonly-mmap-extent-fixed-at-open` — **подтверждён
+     рантаймом** (диспетч 8 клеток, 26.12: reader детерминированно получает
+     `MDBX_UNABLE_EXTEND_MAPSIZE` от ног отказа роста — не предсказанный
+     EPERM); фикс в ревью: RDONLY-секция создаётся с
+     `MaximumSize = geometry upper` под `SEC_RESERVE`
+     ([PR #1215](https://github.com/Mithril-mine/libmdbx-devel/pull/1215)) —
+     существующая первая нога bump в `osal_mresize` становится легитимным
+     pick-up'ом; резидуал — чужой raise верхнего лимита читателем
+     по-прежнему refused (пре-существующая redesign-полоса);
    - `windows-lck-restored-copy-opener-race` — подмена lck-файла
      восстановленной копией в сочетании с гонкой двух открывателей может
      привести второй открыватель к shared-return seize без эксклюзивного
      dxb-лока → два мира координации → параллельные писатели (тихая
-     порча); свежая подмена обезвреживается 2-секундным дедлайном;
-   - `windows-readonly-mmap-extent-fixed-at-open` — экстент RDONLY-mapping
-     в native-Windows фиксируется на момент открытия (NtCreateSection
-     MaximumSize), тогда как POSIX отображает полный лимит: читатель,
-     чей новый снапшот требует страниц за экстентом, получает EPERM в
-     `mdbx_txn_begin`; RDONLY fast path (map->current = размер без
-     расширения секции) недостижим через движок и unsound при достижении;
+     порча); свежая подмена обезвреживается 2-секундным дедлайном.
+     Рантайм-вердикт ожидает инструмент: репродьюсер зарегистрирован на
+     Windows-клетках (был внутри NOT WIN32-гейта), диагноз
+     молча-падающих opener-детей ведётся в
+     [PR #1197](https://github.com/Mithril-mine/libmdbx-devel/pull/1197);
 2. **fix-vs-docs по тройке контрактов defrag** ([#550](https://github.com/Mithril-mine/libmdbx-devel/issues/550), issue [#55](https://github.com/Mithril-mine/libmdbx-devel/issues/55)) — нужно
    решение владельца «фикс или документируем»; тесты перевернутся по
    вердикту:
