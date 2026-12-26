@@ -123,7 +123,7 @@ static bool create_base_db(const char *testdb, bool freeing_tail) {
     mdbx::env_managed env(
         testdb,
         mdbx::create_parameters().set_geometry(mdbx::env::geometry{}.set_pagesize(pagesize)).set_file_mode_bits(0644),
-        mdbx::operate_parameters());
+        mdbx::operate_parameters().lazy_weak_tail());
     auto txn = env.start_write();
     auto map = txn.create_map(nullptr, mdbx::key_mode::usual, mdbx::value_mode::multi_samelength);
     /* The key under test with two fixed-size values: the second value does not
@@ -423,7 +423,7 @@ TEST_F(cursor_full_txn_error_gh0870, put_current_after_inplace_change_marks_tran
   mdbx::env_managed env(
       kTestDb,
       mdbx::create_parameters().set_geometry(mdbx::env::geometry{}.set_pagesize(pagesize)).set_file_mode_bits(0644),
-      mdbx::operate_parameters());
+      mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.open_map(nullptr, mdbx::key_mode::usual, mdbx::value_mode::multi_samelength);
   mdbx::cursor_managed cursor = txn.open_cursor(map);
@@ -478,7 +478,7 @@ TEST_F(cursor_full_txn_error_gh0870, put_current_after_inplace_change_marks_tran
 
 TEST_F(cursor_full_txn_error_gh0870, copy_walk_marks_callers_read_only_transaction) {
   MDBX_TST_TIMEOUT_SKIP();
-  mdbx::env_managed env(kTestDb, mdbx::operate_parameters());
+  mdbx::env_managed env(kTestDb, mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_read();
   mdbx::map_handle map = txn.open_map(nullptr, mdbx::key_mode::usual, mdbx::value_mode::multi_samelength);
 
@@ -515,7 +515,7 @@ TEST_F(cursor_full_txn_error_gh0870, copy_walk_marks_callers_read_only_transacti
 
 TEST_F(cursor_full_txn_error_gh0870, copy_gc_record_corrupted_marks_callers_read_only_transaction) {
   MDBX_TST_TIMEOUT_SKIP();
-  mdbx::env_managed env(kGcDb, mdbx::operate_parameters());
+  mdbx::env_managed env(kGcDb, mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_read();
   mdbx::map_handle map = txn.open_map(nullptr, mdbx::key_mode::usual, mdbx::value_mode::multi_samelength);
 

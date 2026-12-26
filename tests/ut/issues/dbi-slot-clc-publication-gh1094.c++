@@ -319,8 +319,9 @@ TEST(dbi_slot_clc_publication_gh1094, fill_racing_recreate_keeps_slot_config) {
   /* the engine's own records (the racy rounds' NOTICE lines) route into the unit's file */
   unit_engine_logger engine_log;
 
-  mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters(),
-                        mdbx::operate_parameters().set_max_maps(kMaxMaps).no_sticky_threads().write_file_io(), false);
+  mdbx::env_managed env(
+      kDbPath, mdbx::env_managed::create_parameters(),
+      mdbx::operate_parameters().set_max_maps(kMaxMaps).no_sticky_threads().write_file_io().lazy_weak_tail(), false);
   shared_state st;
   st.env = env.handle();
 
@@ -485,7 +486,8 @@ TEST(dbi_slot_clc_publication_gh1094, rollback_publishes_restored_config) {
   unit_engine_logger engine_log;
 
   mdbx::env_managed env("issue1094-rollback.mdbx", mdbx::env_managed::create_parameters(),
-                        mdbx::operate_parameters().set_max_maps(8).no_sticky_threads().write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(8).no_sticky_threads().write_file_io().lazy_weak_tail(),
+                        false);
   MDBX_env *const h = env.handle();
 
   /* the reader's snapshot predates the table: any first-touch fetch inside it misses */
@@ -655,8 +657,9 @@ TEST(dbi_slot_clc_publication_gh1094, fill_hold_racing_recreate_repair_determini
   /* the engine's own records route into the unit's file, not the captured stdout */
   unit_engine_logger engine_log;
 
-  mdbx::env_managed env("issue1094-fill-hold.mdbx", mdbx::env_managed::create_parameters(),
-                        mdbx::operate_parameters().set_max_maps(kMaxMaps).no_sticky_threads().write_file_io(), false);
+  mdbx::env_managed env(
+      "issue1094-fill-hold.mdbx", mdbx::env_managed::create_parameters(),
+      mdbx::operate_parameters().set_max_maps(kMaxMaps).no_sticky_threads().write_file_io().lazy_weak_tail(), false);
   MDBX_env *const h = env.handle();
   unsigned violated_rounds = 0;
 
@@ -763,8 +766,9 @@ TEST(dbi_slot_clc_publication_gh1094, rebind_hold_poison_window_repair_determini
   const env_files_guard guard({"issue1094-rebind-hold.mdbx"});
   unit_engine_logger engine_log;
 
-  mdbx::env_managed env("issue1094-rebind-hold.mdbx", mdbx::env_managed::create_parameters(),
-                        mdbx::operate_parameters().set_max_maps(kMaxMaps).no_sticky_threads().write_file_io(), false);
+  mdbx::env_managed env(
+      "issue1094-rebind-hold.mdbx", mdbx::env_managed::create_parameters(),
+      mdbx::operate_parameters().set_max_maps(kMaxMaps).no_sticky_threads().write_file_io().lazy_weak_tail(), false);
   MDBX_env *const h = env.handle();
   unsigned violated_rounds = 0;
 

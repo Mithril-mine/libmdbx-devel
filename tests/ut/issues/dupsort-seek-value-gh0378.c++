@@ -120,7 +120,7 @@ pair_view read_pair(const MDBX_val &key, const MDBX_val &data) {
  * MDBX_GET_CURRENT position. */
 void check_legs(MDBX_db_flags_t flags) {
   mdbx::env_managed env(kDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi;
   {
     mdbx::txn_managed txn = env.start_write();
@@ -225,7 +225,7 @@ void run_leg(const char *name, mdbx::env_managed &env, MDBX_dbi dbi, bool from_s
  * fresh after a seek). */
 void make_single_value_table(const char *path, const char *name, MDBX_db_flags_t extra) {
   mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), name, MDBX_CREATE | extra, &dbi));
@@ -241,7 +241,7 @@ void make_single_value_table(const char *path, const char *name, MDBX_db_flags_t
  * current key on multi-value keys. */
 void make_multi_value_table(const char *path, const char *name) {
   mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), name, MDBX_CREATE | MDBX_DUPSORT, &dbi));
@@ -280,7 +280,7 @@ TEST(dupsort_seek_value_gh0378, gh0695_seek_rows_single_value) {
   make_single_value_table(kScanDupDbPath, "d", MDBX_DUPSORT);
 
   mdbx::env_managed env(kScanDupDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi;
   {
     mdbx::txn_managed txn = env.start_read();
@@ -307,7 +307,7 @@ TEST(dupsort_seek_value_gh0378, gh0695_plain_table) {
   make_single_value_table(kScanPlainDbPath, "p", MDBX_db_flags_t());
 
   mdbx::env_managed env(kScanPlainDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi;
   {
     mdbx::txn_managed txn = env.start_read();
@@ -332,7 +332,7 @@ TEST(dupsort_seek_value_gh0378, gh0695_multi_value_iteration) {
   make_multi_value_table(kScanDupDbPath, "d");
 
   mdbx::env_managed env(kScanDupDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi;
   {
     mdbx::txn_managed txn = env.start_read();
@@ -433,7 +433,7 @@ std::vector<op_result> run_leg(mdbx::env_managed &env, MDBX_dbi dbi, bool use_sc
  * answers MDBX_NOTFOUND past the tail). */
 void check_matrix(const char *name, MDBX_db_flags_t extra) {
   mdbx::env_managed env(kScanEofDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi;
   {
     mdbx::txn_managed txn = env.start_write();
@@ -508,7 +508,7 @@ struct step {
  * main table's dbi. */
 mdbx::env_managed make_env(MDBX_dbi &dbi) {
   mdbx::env_managed env(kDupAfterDelDbPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
   mdbx::txn_managed txn = env.start_write();
   EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "d", MDBX_CREATE | MDBX_DUPSORT, &dbi));
   MDBX_val a = {const_cast<char *>("a"), 1};

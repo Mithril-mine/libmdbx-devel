@@ -27,7 +27,8 @@ TEST(try_insert_bool_gh0023, all) {
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::path testdb = "try_insert_bool_gh0023";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
   auto txn = env.start_write();
   auto map = txn.create_map("t");
   auto r = txn.try_insert(map, mdbx::slice("k"), mdbx::slice("v"));

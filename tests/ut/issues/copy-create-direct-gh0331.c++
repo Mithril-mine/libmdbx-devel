@@ -115,7 +115,7 @@ TEST(copy_create_direct_gh0331, copy_to_new_path_without_direct_io) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
   mdbx::env_managed src(kSrc, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   mdbx::txn_managed txn = src.start_write();
   MDBX_dbi dbi = 0;
   MDBX_val key = {const_cast<char *>("key"), 3}, data = {const_cast<char *>("value"), 5};

@@ -164,7 +164,7 @@ TEST(stub_write_errors_gh0203, prefault_write_error_breaks_the_transaction) {
                         mdbx::env_managed::create_parameters()
                             .set_geometry(mdbx::geometry(-1, -1, 256 << 20, -1, -1, -1))
                             .set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_mapped_io().disable_readahead(), false);
+                        mdbx::operate_parameters().write_mapped_io().disable_readahead().lazy_weak_tail(), false);
 
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;

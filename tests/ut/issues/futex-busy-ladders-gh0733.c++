@@ -207,7 +207,7 @@ TEST(futex_busy_ladders_gh0733, blocking_busy_after_three_failing_probes) {
 #if defined(MDBX_PROBES)
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   const uint32_t gone = mdbx_tst::reaped_foreign_pid(&env);
   ASSERT_NE(gone, 0) << "no dead foreign holder's pid to plant";
@@ -247,7 +247,7 @@ TEST(futex_busy_ladders_gh0733, blocking_busy_after_three_transient_waits) {
 #if defined(MDBX_PROBES)
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   write_holder holder{env.handle()};
   std::thread thread([&holder] { holder.run(); });
@@ -292,7 +292,7 @@ TEST(futex_busy_ladders_gh0733, broken_waits_fail_the_environment) {
 #if defined(MDBX_PROBES)
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   write_holder holder{env.handle()};
   std::thread thread([&holder] { holder.run(); });
@@ -336,7 +336,7 @@ TEST(futex_busy_ladders_gh0733, try_lock_busy_at_first_failing_wait) {
 #if defined(MDBX_PROBES)
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   const uint32_t gone = mdbx_tst::reaped_foreign_pid(&env);
   ASSERT_NE(gone, 0) << "no dead foreign holder's pid to plant";
@@ -374,7 +374,7 @@ TEST(futex_busy_ladders_gh0733, try_lock_busy_at_first_failing_probe) {
 #if defined(MDBX_PROBES)
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   const uint32_t gone = mdbx_tst::reaped_foreign_pid(&env);
   ASSERT_NE(gone, 0) << "no dead foreign holder's pid to plant";
@@ -415,7 +415,7 @@ TEST(futex_busy_ladders_gh0733, ro_txn_busy_after_three_failing_probes) {
   MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_FUTEX, "the FUTEX locking ladders are the flavor's own");
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   const uint32_t gone = mdbx_tst::reaped_foreign_pid(&env);
   ASSERT_NE(gone, 0) << "no dead foreign holder's pid to plant";
@@ -460,7 +460,7 @@ TEST(futex_busy_ladders_gh0733, ro_txn_busy_after_three_transient_waits) {
   MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_FUTEX, "the FUTEX locking ladders are the flavor's own");
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   const pid_t holder = live_foreign_holder(env);
   ASSERT_GT(holder, 0) << "no live foreign holder to plant";

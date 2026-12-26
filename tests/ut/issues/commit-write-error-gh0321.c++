@@ -87,7 +87,7 @@ TEST(commit_write_error_gh0321, commit_reports_write_error_without_heap_corrupti
                         mdbx::env_managed::create_parameters()
                             .set_geometry(mdbx::geometry(-1, -1, INT64_C(1) << 30, INT64_C(1) << 24, -1, 256))
                             .set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   ASSERT_NO_THROW(env.set_extra_option(mdbx::env::extra_runtime_option::dp_limit, UINT64_C(1) << 20));
 
   mdbx::txn_managed txn = env.start_write();

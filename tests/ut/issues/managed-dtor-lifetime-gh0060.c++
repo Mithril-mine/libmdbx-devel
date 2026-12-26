@@ -50,6 +50,7 @@ TEST(managed_dtor_lifetime_gh0060, dtor_on_foreign_thread_must_not_terminate) {
   mdbx::env_managed::create_parameters cp;
   mdbx::env_managed::operate_parameters op;
   op.max_maps = 2;
+  op.durability = mdbx::env::durability::lazy_weak_tail;
   mdbx::env_managed env(mdbx::path(testdb), cp, op);
 
   std::optional<mdbx::txn_managed> w;
@@ -79,6 +80,7 @@ TEST(managed_dtor_lifetime_gh0060, close_busy_keeps_handle_alive) {
   mdbx::env_managed::create_parameters cp;
   mdbx::env_managed::operate_parameters op;
   op.max_maps = 2;
+  op.durability = mdbx::env::durability::lazy_weak_tail;
   mdbx::env_managed env(mdbx::path(testdb), cp, op);
 
   mdbx::txn_managed txn = env.start_write(); /* owned by the main thread */

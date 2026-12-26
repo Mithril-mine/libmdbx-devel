@@ -45,7 +45,7 @@ inline void must_put(MDBX_txn *txn, MDBX_dbi dbi, const std::string &k, const st
 /* The issues' local environment: a file-mode-0640 env with enough maps for the units' tables. */
 inline mdbx::env_managed open_env(const char *name) {
   return mdbx::env_managed(name, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
-                           mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                           mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 }
 
 /* Positions the cursor exactly on the pair, then makes the forward miss and checks the park's premises:

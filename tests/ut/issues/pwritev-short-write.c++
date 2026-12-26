@@ -114,7 +114,7 @@ TEST(pwritev_short_write, commit_reports_real_errno_on_short_pwritev) {
                         mdbx::env_managed::create_parameters()
                             .set_geometry(mdbx::geometry(8 << 20, -1, 32 << 20, 4 << 20, 4 << 20, -1))
                             .set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   /* The warm-up commit: everything lands far below the future limit, and the
    * lazy setup (the readers table and friends) is done while no limit holds. */

@@ -53,7 +53,7 @@ TEST(copy_onto_self_gh0450, copy_onto_own_live_dxb_rejected) {
   const env_files_guard files({kDb});
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;

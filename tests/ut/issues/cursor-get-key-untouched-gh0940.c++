@@ -68,7 +68,7 @@ void expect_key_arg_untouched(const MDBX_val &after, const void *buffer, const v
 TEST(cursor_get_key_untouched_gh0940, four_ops_keep_key_arg) {
   const env_files_guard guard({kDb});
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = open_table(txn.handle());

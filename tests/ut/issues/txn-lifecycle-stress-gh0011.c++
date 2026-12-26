@@ -86,6 +86,7 @@ TEST(txn_lifecycle_stress_gh0011, all) {
     op.options.no_sticky_threads = true;
     op.reclaiming.lifo = true;
     op.max_maps = 42;
+    op.durability = mdbx::env::durability::lazy_weak_tail;
     mdbx::env_managed env(testdb, cp, op);
     env.set_extra_option(mdbx::env::extra_runtime_option::dp_limit, 128 * 3) /* must be >= CURSOR_STACK_SIZE*4 */;
 

@@ -64,7 +64,8 @@ TEST(txn_slicing_gh0077, managed_writer_releases_the_writer_lock) {
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
 
   /* ending the managed writer (abort in the destructor) must free the writer
    * slot, so a second writer obtained with dont_wait must not get MDBX_BUSY */

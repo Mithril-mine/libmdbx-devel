@@ -142,6 +142,17 @@ void env_remove(const char *path) {
 bool open_env(mdbx::env_managed &out_env, MDBX_dbi *out_dbi, const char *path = kTestPath) {
   try {
     /* lower 256KiB, upper 64MiB, grow/shrink step 64KiB, shrink threshold 64KiB */
+    /* The robust durability is load-bearing here, not an omission (the sweep's
+     * durability-keep convention, docs/engineering/test-durability-strategy.md): the
+     * "the gap must survive a close/reopen" leg below pins that close/reopen
+     * alone does not reconcile the deferral, and that premise belongs to the
+     * robust close, whose env_sync() skips dxb_sync_locked() for a steady head
+     * meta. Under MDBX_SAFE_NOSYNC the close must force-forward the pending
+     * weak-tail through dxb_sync_locked() (the pending-txn force-forward),
+     * which re-runs the shrink predicate - and with the reader already gone
+     * the gap converges at the close itself (observed on the Windows cells as
+     * the `force-forward pending-txn` trace followed by the applied shrink,
+     * so the strict `logical < physical` assert failed 393216 vs 393216). */
     mdbx::env_managed env(path,
                           mdbx::env_managed::create_parameters()
                               .set_geometry(mdbx::geometry(256 << 10, -1, 64 << 20, 64 << 10, 64 << 10, -1))

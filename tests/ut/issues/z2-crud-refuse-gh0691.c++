@@ -72,7 +72,7 @@ protected:
 TEST_F(z2_crud_refuse_gh0691, plain_last_record_park_refuses_current) {
   MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kPlainDb});
-  mdbx::env_managed env(kPlainDb, mdbx::create_parameters(), mdbx::operate_parameters());
+  mdbx::env_managed env(kPlainDb, mdbx::create_parameters(), mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.open_map(nullptr);
   mdbx::cursor_managed cursor = txn.open_cursor(map);
@@ -138,7 +138,7 @@ TEST_F(z2_crud_refuse_gh0691, plain_last_record_park_refuses_current) {
 TEST_F(z2_crud_refuse_gh0691, dupsort_last_record_park_refuses_current) {
   MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kDupDb});
-  mdbx::env_managed env(kDupDb, mdbx::create_parameters(), mdbx::operate_parameters());
+  mdbx::env_managed env(kDupDb, mdbx::create_parameters(), mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.create_map(nullptr, mdbx::key_mode::usual, mdbx::value_mode::multi);
   mdbx::cursor_managed cursor = txn.open_cursor(map);
@@ -195,7 +195,7 @@ TEST_F(z2_crud_refuse_gh0691, dupsort_last_record_park_refuses_current) {
 TEST_F(z2_crud_refuse_gh0691, seek_miss_refuses_and_eof_soft_stays_usable) {
   MDBX_TST_TIMEOUT_SKIP();
   const env_files_guard guard({kControlDb});
-  mdbx::env_managed env(kControlDb, mdbx::create_parameters(), mdbx::operate_parameters());
+  mdbx::env_managed env(kControlDb, mdbx::create_parameters(), mdbx::operate_parameters().lazy_weak_tail());
   mdbx::txn_managed txn = env.start_write();
   mdbx::map_handle map = txn.open_map(nullptr);
   mdbx::cursor_managed cursor = txn.open_cursor(map);

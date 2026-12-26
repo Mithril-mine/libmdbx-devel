@@ -42,7 +42,7 @@ TEST(nested_rollback_gh0103, nested_write_rollback_keeps_running) {
   remove(testdb);
 
   mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed w = env.start_write();
   MDBX_dbi main_dbi = 0;

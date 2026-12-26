@@ -67,7 +67,7 @@ TEST(pagesize_probe_meta0_gh0485, open_via_intact_metas_with_damaged_meta0) {
                           mdbx::env_managed::create_parameters()
                               .set_geometry(mdbx::geometry(0, 0, 0, -1, -1, (int)pagesize))
                               .set_file_mode_bits(0644),
-                          mdbx::operate_parameters().write_file_io(), false);
+                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
     mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi = 0;
     ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_CREATE, &dbi));

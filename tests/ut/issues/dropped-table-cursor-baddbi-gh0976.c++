@@ -128,7 +128,7 @@ TEST(dropped_table_cursor_baddbi_gh0976, get) {
   const env_files_guard guard({kPath});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0;
   ASSERT_NO_FATAL_FAILURE(create_table(env, &dbi));
   mdbx::txn_managed ro = env.start_read();
@@ -148,7 +148,7 @@ TEST(dropped_table_cursor_baddbi_gh0976, read_entries) {
   const env_files_guard guard({kPath});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0;
   ASSERT_NO_FATAL_FAILURE(create_table(env, &dbi));
   mdbx::txn_managed ro = env.start_read();
@@ -191,7 +191,7 @@ TEST(dropped_table_cursor_baddbi_gh0976, write_entries) {
   const env_files_guard guard({kPath});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0;
   ASSERT_NO_FATAL_FAILURE(create_table(env, &dbi));
   mdbx::txn_managed ro = env.start_read();
@@ -213,7 +213,7 @@ TEST(dropped_table_cursor_baddbi_gh0976, foreign_dbi_close) {
   const env_files_guard guard({kPath});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi dbi = 0;
   ASSERT_NO_FATAL_FAILURE(create_table(env, &dbi));
   mdbx::txn_managed ro = env.start_read();
@@ -243,7 +243,7 @@ TEST(dropped_table_cursor_baddbi_gh0976, rebind) {
   const env_files_guard guard({kPath});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi live = 0, dbi = 0;
   ASSERT_NO_FATAL_FAILURE(create_table(env, "u", &live));
   ASSERT_NO_FATAL_FAILURE(create_table(env, &dbi));
@@ -280,7 +280,7 @@ TEST(dropped_table_cursor_baddbi_gh0976, copy_dest) {
   const env_files_guard guard({kPath});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi live = 0, dbi = 0;
   ASSERT_NO_FATAL_FAILURE(create_table(env, "u", &live));
   ASSERT_NO_FATAL_FAILURE(create_table(env, &dbi));
@@ -319,7 +319,7 @@ TEST(dropped_table_cursor_baddbi_gh0976, unbind_nested) {
   const env_files_guard guard({kPath});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi live = 0, dbi = 0;
   ASSERT_NO_FATAL_FAILURE(create_table(env, "u", &live));
   ASSERT_NO_FATAL_FAILURE(create_table(env, &dbi));
@@ -355,7 +355,7 @@ TEST(dropped_table_cursor_baddbi_gh0976, two_tables) {
   const env_files_guard guard({kPath});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
   MDBX_dbi lower = 0, higher = 0, topmost = 0;
   ASSERT_NO_FATAL_FAILURE(create_table(env, &lower));
   MDBX_txn *txn = nullptr;
@@ -429,7 +429,7 @@ TEST(dropped_table_cursor_baddbi_gh0976, txn_state_priority) {
   const env_files_guard guard({kPath});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
 
   /* (a) the erroneous reader; the dropped table is created last, so its slot is the top one */
   {

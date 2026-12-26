@@ -50,7 +50,7 @@ bool make_db(const char *path) {
   mdbx::env_managed env;
   const auto open = [&] {
     env = mdbx::env_managed(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                            mdbx::operate_parameters().write_file_io(), false);
+                            mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   };
   if (!mdbx_tst_expect_ok(mdbx_tst_rc_of(open), "mdbx_env_open(seed)"))
     return false;
@@ -89,7 +89,7 @@ void must_unlock(MDBX_env *env) {
  * is the amendment under test */
 mdbx::env_managed open_rw(const char *path) {
   return mdbx::env_managed(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                           mdbx::operate_parameters().write_file_io(), false);
+                           mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 }
 
 } // namespace

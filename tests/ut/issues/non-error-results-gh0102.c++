@@ -44,7 +44,8 @@ TEST(non_error_results_gh0102, thread_register_returns_false_when_already_regist
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
 
   /* A thread not yet registered: the first register assigns a slot. */
   EXPECT_TRUE(env.thread_register()) << "the first register assigns a slot";
@@ -64,7 +65,8 @@ TEST(non_error_results_gh0102, non_error_results_do_not_throw) {
     mdbx::env::remove(testdb);
   } catch (const mdbx::error &) {
   }
-  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(4));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(4).lazy_weak_tail());
 
   mdbx::txn_managed txn = env.start_write();
   auto plain = txn.create_map("plain");

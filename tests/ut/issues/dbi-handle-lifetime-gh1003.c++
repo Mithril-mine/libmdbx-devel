@@ -46,8 +46,9 @@ const char kValCtrl[] = "vu";
 MDBX_val val_of(const char *s) { return MDBX_val{const_cast<char *>(s), strlen(s)}; }
 
 mdbx::env_managed open_env() {
-  return mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
-                           mdbx::operate_parameters().set_max_maps(8).no_sticky_threads().write_file_io(), false);
+  return mdbx::env_managed(
+      kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
+      mdbx::operate_parameters().set_max_maps(8).no_sticky_threads().write_file_io().lazy_weak_tail(), false);
 }
 
 /* A committed environment state: "t" (default flags) holding k1->v1, the control "u" holding ku->vu. The env stays
@@ -545,8 +546,9 @@ TEST(dbi_handle_lifetime_gh1003, recreate_high_slot_undo_restores) {
   }
   /* The registry of this instance is empty: the tables are claimed in the open order, so a table beyond the
    * 256th name gets a slot past the byte range. The env stays open with all of them. */
-  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
-                        mdbx::operate_parameters().set_max_maps(320).no_sticky_threads().write_file_io(), false);
+  mdbx::env_managed env(
+      kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
+      mdbx::operate_parameters().set_max_maps(320).no_sticky_threads().write_file_io().lazy_weak_tail(), false);
   {
     mdbx::txn_managed setup = env.start_write();
     char name[8];

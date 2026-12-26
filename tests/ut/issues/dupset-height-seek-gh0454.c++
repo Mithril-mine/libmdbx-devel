@@ -37,7 +37,7 @@ uint16_t read_u16(const uint8_t *p) { return uint16_t(p[0] | (uint16_t(p[1]) << 
  * of duplicates, so the dupset is stored as a nested sub-DB (N_TREE). */
 void create_db(const char *path, unsigned dup_count) {
   mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
   ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t", MDBX_DUPSORT | MDBX_CREATE, &dbi), MDBX_SUCCESS);
@@ -110,7 +110,7 @@ struct wrong_size_key_result {
 wrong_size_key_result run_wrong_size_key(bool positioned, size_t key_len) {
   wrong_size_key_result r = {0, 0};
   mdbx::env_managed env("wrong_size_key_gh0690.mdbx", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(1).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
   EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "intkeys", MDBX_CREATE | MDBX_INTEGERKEY, &dbi));
@@ -192,7 +192,7 @@ TEST(dupset_height_seek_gh0454, crafted_dupset_height_returns_corrupted) {
   ASSERT_TRUE(craft_height(kDb, pagesize)) << "the nested dupset tree node must be found and patched";
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   mdbx::txn_managed txn = env.start_read();
   MDBX_dbi dbi = 0;
   ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t", MDBX_DUPSORT, &dbi), MDBX_SUCCESS);

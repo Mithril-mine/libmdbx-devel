@@ -155,7 +155,7 @@ TEST(set_range_past_end_gh689, fresh_cursor_plain_table) {
   const env_files_guard guard({kDbPlain});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDbPlain, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
@@ -175,7 +175,7 @@ TEST(set_range_past_end_gh689, fresh_cursor_dupsort_subpage) {
   const env_files_guard guard({kDbDup});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDbDup, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
@@ -199,7 +199,7 @@ TEST(set_range_past_end_gh689, fresh_cursor_dupfixed_subpage) {
   const env_files_guard guard({kDbDupFix});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDbDupFix, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
@@ -226,7 +226,7 @@ TEST(set_range_past_end_gh689, positioned_cursor_reference) {
   const std::string k1 = "k1", k5 = "k5", k9 = "k9";
   const std::string replaced = "replaced-on-a-record-by-gh689";
   mdbx::env_managed env(kDbPlain, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;

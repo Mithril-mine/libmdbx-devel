@@ -108,7 +108,7 @@ mdbx::env_managed open_env(const std::string &db, intptr_t pagesize = -1) {
                               .set_geometry(pagesize > 0 ? mdbx::geometry(-1, 1 << 20, 256 << 20, 1 << 20, -1, pagesize)
                                                          : mdbx::geometry(-1, -1, 256 << 20, -1, -1, -1))
                               .set_file_mode_bits(0644),
-                          mdbx::operate_parameters().set_max_maps(8).write_file_io(), false);
+                          mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
   };
   /* a failed open leaves `env` empty: the constructor closes the created handle on the way out */
   if (mdbx_tst_rc_of(open) != MDBX_SUCCESS)

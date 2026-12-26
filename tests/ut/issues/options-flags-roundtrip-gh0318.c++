@@ -72,6 +72,7 @@ TEST(options_flags_roundtrip_gh0318, read_on_writer_thread) {
   mdbx::env::operate_parameters params;
   params.mode = mdbx::env::mode::write_file_io;
   params.options = mdbx::env::operate_options(both_flags());
+  params.durability = mdbx::env::durability::lazy_weak_tail;
   mdbx::env_managed::create_parameters create;
   mdbx::env_managed env(mdbx::path(path), create, params);
   auto write = env.start_write();

@@ -52,7 +52,7 @@ MDBX_dbi open_table(MDBX_txn *txn) {
 TEST(next_multiple_fresh_gh0687, single_value_first_key) {
   const env_files_guard guard({kDb});
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = open_table(txn.handle());
@@ -98,7 +98,7 @@ TEST(next_multiple_fresh_gh0687, single_value_first_key) {
 TEST(next_multiple_fresh_gh0687, multi_value_first_key) {
   const env_files_guard guard({kDb});
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = open_table(txn.handle());

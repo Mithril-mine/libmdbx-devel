@@ -52,8 +52,9 @@ const char kLateKey2[] = "k2";
 const char kValueLate2[] = "v2";
 
 mdbx::env_managed open_env() {
-  return mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
-                           mdbx::operate_parameters().set_max_maps(8).no_sticky_threads().write_file_io(), false);
+  return mdbx::env_managed(
+      kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0640),
+      mdbx::operate_parameters().set_max_maps(8).no_sticky_threads().write_file_io().lazy_weak_tail(), false);
 }
 
 /* Creates the named table in a write transaction, puts one pair and commits; the dbi handle number is what the

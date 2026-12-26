@@ -139,7 +139,7 @@ TEST(chk_callback_error_gh0314, chk_survives_a_failing_callback) {
   const env_files_guard cleanup({kDb});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   {
     mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi = 0;
@@ -181,7 +181,7 @@ TEST(chk_callback_error_gh0314, chk_accounts_a_declined_scope) {
   const env_files_guard cleanup({kDb});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   {
     mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi = 0;
@@ -216,7 +216,7 @@ TEST(chk_callback_error_gh0314, chk_declined_gc_scope_has_no_phantom_problems) {
   const env_files_guard cleanup({kDb});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
   {
     mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi = 0;
@@ -246,7 +246,7 @@ TEST(chk_callback_error_gh0314, chk_declined_tree_scope_skips_gc_and_kv) {
   const env_files_guard cleanup({kDb});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   MDBX_chk_context_t ctx;
   const int rc = run_chk_full(env.handle(), MDBX_chk_extra, &ctx, 0, 1, MDBX_chk_tree, false, true, false);
@@ -264,7 +264,7 @@ TEST(chk_callback_error_gh0314, chk_declined_meta_scope_stops_the_check) {
   const env_files_guard cleanup({kDb});
   MDBX_TST_TIMEOUT_SKIP();
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
-                        mdbx::operate_parameters().set_max_maps(4).write_file_io(), false);
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
 
   MDBX_chk_context_t ctx;
   const int rc = run_chk_full(env.handle(), MDBX_chk_extra, &ctx, 0, 1, MDBX_chk_meta, false, true, false);

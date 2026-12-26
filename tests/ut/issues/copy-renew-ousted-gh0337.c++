@@ -147,7 +147,7 @@ TEST(copy_renew_ousted_gh0337, renew_txn_restarts_an_ousted_parked_copy) {
                         mdbx::env_managed::create_parameters()
                             .set_geometry(mdbx::geometry(kSize, kSize, kSize, -1, -1, 4096))
                             .set_file_mode_bits(0644),
-                        mdbx::operate_parameters().write_file_io(), false);
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
   mdbx::txn_managed txn = src.start_write();
   MDBX_dbi dbi = 0;
   int rc = mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi);
