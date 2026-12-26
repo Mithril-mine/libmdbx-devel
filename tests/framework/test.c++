@@ -166,7 +166,19 @@ void testcase::db_open() {
     // MDBX_opt_writethrough_threshold MDBX_opt_prefault_write_enable
   }
 
+  /* The open window rows (handshake-journal.h++): the smoke actors of the
+   * hang sat exactly here - after the start handshake, before the library's
+   * first "accede" log - so the pair brackets the single mdbx_env_open()
+   * call every actor makes through this helper, and the lock-state row
+   * names the files beside it (issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1162). The exit row
+   * is written before the failure takes the actor down: a failed open is
+   * the informative case. */
+  handshake_journal::emitf("open:enter", "mode=0x%x", unsigned(mode));
+  handshake_journal::emit_open_locks(config.params.pathname_db.c_str(), unsigned(mode));
+
   int err = mdbx_env_open(db_guard.get(), config.params.pathname_db.c_str(), mode, 0640);
+  handshake_journal::emitf("open:exit", "rc=%d", err);
   if (unlikely(err != MDBX_SUCCESS))
     failure_perror("mdbx_env_open()", err);
 

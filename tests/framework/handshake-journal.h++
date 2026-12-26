@@ -18,6 +18,8 @@
 #include "base.h++"
 #include "chrono.h++"
 
+#include <sys/stat.h>
+
 /* The multi-actor start-handshake diagnostic journal: every phase of the
  * overlord-actors start handshake (the spawn, the barrier's decrement/wait/
  * open, the ready-posts and their acceptance, the poll's timeouts) lands as a
@@ -158,6 +160,57 @@ inline void emitf(const char *phase, const char *fmt, ...) {
   if (n < 0)
     return;
   emit(phase, detail);
+}
+
+/* The open window of the actor's environment: the rows around the single
+ * mdbx_env_open() call every actor makes (testcase::db_open(), the one
+ * helper all the opens route through) - `open:enter` before the call, the
+ * lock-state row at the enter, `open:exit rc=<code>` after it. The diag run
+ * of the smoke-writemap hang caught four actors silent between the
+ * handshake's ready:accept and their first "accede" log line, so this
+ * window had no witness; the lock-state row is the plain stat (the
+ * existence and the size, no file reading, nothing created) of the lock
+ * file and the database beside it - a foreign or leftover lck at the open
+ * is the leading hypothesis of the hang. The paths mirror the library's
+ * layout (env_handle_pathname() of src/api-env.c): with NOSUBDIR the lock
+ * is "<pathname>-lck" beside the database itself, without it both live
+ * inside the "<pathname>" directory ("<pathname>/mdbx.lck",
+ * "<pathname>/mdbx.dat"). The library's auto-switches (an existing
+ * directory, a dxb-suffixed name) do not apply: the framework's pathnames
+ * are plain file names, as the actors' serialized config carries them. */
+
+inline void stat_file(const char *path, char *buf, size_t bufsize) {
+#if defined(_WIN32)
+  struct _stat64 st;
+  if (::_stat64(path, &st) != 0)
+#else
+  struct stat st;
+  if (::stat(path, &st) != 0)
+#endif
+  {
+    if (errno == ENOENT)
+      snprintf(buf, bufsize, "absent");
+    else
+      snprintf(buf, bufsize, "err=%d", errno);
+    return;
+  }
+  snprintf(buf, bufsize, "%llu", (unsigned long long)st.st_size);
+}
+
+inline void emit_open_locks(const char *pathname, unsigned mode) {
+  if (!enabled())
+    return;
+  std::string db_path(pathname), lck_path(pathname);
+  if (mode & unsigned(MDBX_NOSUBDIR)) {
+    lck_path += "-lck";
+  } else {
+    db_path += "/mdbx.dat";
+    lck_path += "/mdbx.lck";
+  }
+  char lck_state[32], db_state[32];
+  stat_file(lck_path.c_str(), lck_state, sizeof(lck_state));
+  stat_file(db_path.c_str(), db_state, sizeof(db_state));
+  emitf("open:locks", "lck=%s db=%s", lck_state, db_state);
 }
 
 } /* namespace handshake_journal */
