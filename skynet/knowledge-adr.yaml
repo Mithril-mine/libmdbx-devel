@@ -1,9 +1,9 @@
 # Экспорт ADR живой MCP-памяти в git (генерируется).
 # Регенерация: python3 skynet/MCP-shared-graph-memory/tools/export-knowledge.py
-# generated_at: 2026-12-26 00:37 UTC
+# generated_at: 2026-12-26 13:20 UTC
 
 adr:
-- name: mcp-integration-2026-11-28
+- name: "mcp-integration-2026-11-28"
   title: "mcp-integration-2026-11-28"
   status: "draft"
   context: "Два MCP-сервера (codebase-memory-mcp и shared-graph-memory.mdbx) работают параллельно без связи. Для глубокого рефакторинга libmdbx (C→C++) нужна единая карта."
@@ -14,7 +14,7 @@ adr:
     "cxx_port": "3 mapped: cursor_put, page_split, dxb_setup. Остальные 5 719 — none."
     "sgm": "179 записей, 6 732 символа, 58.1% покрытие, 32 моста, GC выполнен"
 
-- name: verification-campaign-protocol
+- name: "verification-campaign-protocol"
   title: "Verification campaign protocol (statement-level, 3 streams)"
   status: "accepted"
   context: "Pattern-level audit (issue #482) was rejected by the owner; the requirement is per-statement verification with proof or counterexample. Inventory: 155 files, 77,815 lines, ~1863 functions, ~9711 conditions. Owner decisions: three independent streams (A bottom-up lemmas, B adversarial, C structure-consumer pairs), full coverage incl. C++/osal/tools, results in docs/verification/ on branch verification/master-audit + a new issue; existing test/ASAN/UBSAN runs are NOT re-executed; tests/probes for analysis and defect reproduction are allowed."
