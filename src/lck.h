@@ -134,6 +134,20 @@ MDBX_INTERNAL int lck_init(MDBX_env *env, MDBX_env *inprocess_neighbor, int glob
 /// \return Error code (MDBX_PANIC) or zero on success.
 MDBX_INTERNAL int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_pid_t current_pid);
 
+/// \brief Whether the platform carries the per-file page-cache release mechanism
+///   (POSIX_FADV_DONTNEED) that \ref MDBX_opt_release_cache_on_close relies on;
+///   the option answers MDBX_ENOSYS where it is missing, and the close behaves
+///   as with the option disabled.
+MDBX_INTERNAL bool lck_release_cache_supported(void);
+
+/// \brief The act of \ref MDBX_opt_release_cache_on_close at the close: unmaps
+///   the data file (the kernel never drops mapped pages) and advises the OS to
+///   drop its clean cached pages over the whole file. Called for the durable
+///   last-user close only, advisory: an error is logged at NOTICE and never
+///   changes the close's return code (the issue
+///   https://github.com/Mithril-mine/libmdbx-devel/issues/53).
+MDBX_INTERNAL void lck_release_cache_on_close(MDBX_env *env);
+
 /// \brief Takes the classic (non-OFD) fcntl-locks of an in-process sibling
 ///   environment back after a close of a descriptor of its lck-file: any such
 ///   close drops ALL the per-process locks of the process on that file, the

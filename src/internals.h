@@ -641,6 +641,9 @@ struct MDBX_env {
     bool prefault_write;
     bool prefer_waf_insteadof_balance; /* Strive to minimize WAF instead of
                                           balancing pages fullment */
+    /* MDBX_opt_release_cache_on_close: advise the OS to drop the data file's
+     * clean cached pages at the durable last-user close. */
+    bool release_cache_on_close;
     bool need_dp_limit_adjust;
     struct {
       uint16_t limit;

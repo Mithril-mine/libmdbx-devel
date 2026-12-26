@@ -611,13 +611,8 @@ __cold int env_close(MDBX_env *env, bool resurrect_after_fork) {
   if (env->lck_mmap.lck)
     osal_munmap(&env->lck_mmap);
 
-  if (env->dxb_mmap.base) {
-    osal_munmap(&env->dxb_mmap);
-#ifdef ENABLE_MEMCHECK
-    VALGRIND_DISCARD(env->valgrind_handle);
-    env->valgrind_handle = -1;
-#endif /* ENABLE_MEMCHECK */
-  }
+  if (env->dxb_mmap.base)
+    dxb_munmap(env);
 
 #if IS_WINDOWS
   eASSERT0(env, !env->ioring.overlapped_fd || env->ioring.overlapped_fd == INVALID_HANDLE_VALUE);

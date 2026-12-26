@@ -1109,7 +1109,9 @@ public:
     /// \copydoc MDBX_opt_presync_threshold
     presync_threshold = MDBX_opt_presync_threshold,
     /// \copydoc MDBX_opt_shrink_retry_period
-    shrink_retry_period = MDBX_opt_shrink_retry_period
+    shrink_retry_period = MDBX_opt_shrink_retry_period,
+    /// \copydoc MDBX_opt_release_cache_on_close
+    release_cache_on_close = MDBX_opt_release_cache_on_close
   };
 
   /// \copybrief mdbx_env_set_option()
