@@ -71,8 +71,18 @@ namespace {
  * mdbx_tst_scaled_wait_seconds() at the use site). At the bound
  * tool_runner::run() kills and reaps a hung child and answers -2 for it. Two
  * bounded children plus the parent's own table scans stay inside the unit's
- * manifest entry (actor-prng-seed-gh0658=30 of tests/test-timeouts.cmake). */
-constexpr unsigned kChildRunSeconds = 10;
+ * manifest entry (actor-prng-seed-gh0658=150 of tests/test-timeouts.cmake).
+ *
+ * The budget is sized for the Windows cells' process-spawn latency, not for
+ * the pair's runtime (0.07-0.33 s normally): starting a fresh mdbx_test
+ * process on the loaded hosted runners there takes tens of seconds - the
+ * win-mingw-64 run (51930117503) killed the pair child by the former 10 s
+ * bound with no output at all, its neighbors' spawn-dominated times
+ * inflated 39-87x in the same run, while master's own run of the same cell
+ * passed the unit at 0.33 s. The 60 s native bound keeps the healthy-under-
+ * load starts inside, the env-open-contention-gh0317 shape (its 75 s child
+ * budget, manifest 150). */
+constexpr unsigned kChildRunSeconds = 60;
 
 /* The reader owns its environment through the managed C++ API (tests/AGENTS.md,
  * "Hygiene and handles"), the construction's code goes through
