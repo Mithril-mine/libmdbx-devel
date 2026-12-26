@@ -56,13 +56,15 @@
 #define ALIAS_ORPHAN_RESERVATIONS_CHECK 0
 #endif
 
+namespace {
+constexpr const char *kDbPath = "alias_orphan_reservations.mdbx";
+} /* namespace */
+
 #if ALIAS_ORPHAN_RESERVATIONS_CHECK
 
 #include <fstream>
 
 namespace {
-constexpr const char *kDbPath = "alias_orphan_reservations.mdbx";
-
 struct maps_snapshot {
   int anon_prot_none = 0;
   int db_named = 0;
@@ -108,11 +110,15 @@ void run_cycle(const char *path, bool zero_geometry) {
 #endif /* ALIAS_ORPHAN_RESERVATIONS_CHECK */
 
 TEST(alias_orphan_reservations, close_releases_all_alias_reservations) {
+  /* The guard is the first statement whatever leg the skips and the
+   * ALIAS_ORPHAN_RESERVATIONS_CHECK gate take below: the constructor clears
+   * the leftovers of an earlier crashed run, the destructor deletes the file
+   * on every exit path, the skip legs included (tests/AGENTS.md,
+   * "Test hygiene & cleanup"). */
+  const env_files_guard guard({kDbPath});
   MDBX_TST_TIMEOUT_SKIP();
   MDBX_TST_META_ALIAS_OPTION_SKIP();
 #if ALIAS_ORPHAN_RESERVATIONS_CHECK
-  const env_files_guard guard({kDbPath});
-
   const maps_snapshot before = scan_maps(kDbPath);
 
   run_cycle(kDbPath, /* zero_geometry */ true);

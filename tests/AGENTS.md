@@ -239,10 +239,20 @@ leave nothing behind on success either. This is enforced, not encouraged.
   the preamble follows it as the first statement of the body
   (`meta-alias-exclusive-commit-gh0380.c++`).
   Examples: `tests/ut/issues/deferred-shrink-converge-gh0173.c++`,
-  `gc-handle-guard-gh0069.c++`, `compact-copy-pipe-gh0309.c++`.
+  `gc-handle-guard-gh0069.c++`, `compact-copy-pipe-gh0309.c++`. A
+  file-name declaration may precede the guard (the named-string form,
+  https://github.com/Mithril-mine/libmdbx-devel/issues/1188): the names
+  are derived by plain, mdbx-free code before the guard, and one guard
+  names them all — a loop's per-iteration names included
+  (`repeated-delete-tail-gh0301.c++`).
   Caveat: when a `TEST()` body re-runs itself as a spawned child (see
   `shrink-throttle-scope-gh0217.c++`), the child must not construct the
-  guard — put it after the child-mode check.
+  guard — put it after the child-mode check. One further exception is
+  sanctioned, stating its reason at the site: a body whose legs
+  hold their own guards in scoped blocks, where the constructor-side
+  delete between the legs is load-bearing — every leg must find the
+  files absent no matter what an earlier leg spawned
+  (`tool-runner-win32-failures-gh0970.c++`).
 - **Chained smoke scenarios** (`mdbx_test` with `--dont-cleanup-after`, where
   later tests consume the files of earlier ones): wire each chain with CTest
   fixtures — `FIXTURES_SETUP` on the producer, `FIXTURES_REQUIRED` on the

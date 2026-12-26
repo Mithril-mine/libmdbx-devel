@@ -8,12 +8,6 @@
 #include <cstring>
 #include <string>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <cstdlib>
-#endif
-
 namespace {
 
 /* The file size via the C stdio, avoiding any platform-specific stat APIs. */
@@ -38,19 +32,13 @@ long long file_size(const char *path) {
  * The copy must be rejected with MDBX_EINVAL by the file-identity check
  * before any lock or destructive step. */
 TEST(copy_onto_self_gh0450, copy_onto_own_live_dxb_rejected) {
-  MDBX_TST_TIMEOUT_SKIP();
-#ifdef _WIN32
-  /* the legacy multi-open is a POSIX-only mode */
-#else
-  /* Exercise the legacy per-process locking: it cannot detect same-process
-   * conflicts, so without the fix the copy destroys the database. The flag
-   * is consumed at the library initialization, i.e. must be set before the
-   * first mdbx call (the env_files_guard below). */
-  mdbx_tst_setenv("MDBX_DBG_LEGACY_MULTIOPEN", "1");
-#endif
-
+  /* The engine's MDBX_DBG_LEGACY_MULTIOPEN flag is latched at the library
+   * load (mdbx_init() runs from the loader constructor hooks, src/global.c),
+   * so no body-time setenv can arm it - and this unit does not depend on it:
+   * the file-identity check rejects the copy in either lock flavor. */
   const char *const kDb = "issue450.mdbx";
   const env_files_guard files({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
 
   mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                         mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
