@@ -1383,10 +1383,8 @@ it is extended and refactored as part of that work, not postponed.
   of the tests directory**: Clang repeats the command-line `-D` on top of
   the PCH — a definition that matters for the PCH's own headers is given
   to the PCH anchor as well (`cmake/testing.cmake`).
-- **Un-hiding a function removes its `static`**: `MDBX_INTERNAL` is empty
-  outside the alloy build, so a function that leaves TU-local visibility
-  drops `static` from the definition — a forgotten one behind an
-  `MDBX_INTERNAL` declaration is rejected by the
-  `tests/ci/check-internal-static.py` lint (issue
-  https://github.com/Mithril-mine/libmdbx-devel/issues/753, the `hygiene`
-  ctest label).
+- **Un-hiding a function removes its `static`**: the rule itself stays in
+  the root [AGENTS.md](../AGENTS.md) ("Module interfaces") — on the test
+  side it is enforced by the `tests/ci/check-internal-static.py` lint (the
+  `hygiene` ctest label, issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/753).
