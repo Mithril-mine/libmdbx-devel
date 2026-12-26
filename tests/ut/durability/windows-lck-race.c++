@@ -88,7 +88,7 @@ namespace {
 constexpr unsigned kDefaultIterations = 200;
 constexpr unsigned kMaxIterations = 5000;
 const char *const kIterationsVar = "MDBX_TEST_LCK_RACE_ITERATIONS";
-const char *const kOpenerVar = "MDBX_TEST_LCK_RACE_OPENER"; /* "slot:iteration" */
+const char *const kOpenerVar = "MDBX_TEST_LCK_RACE_OPENER"; /* "slot:iteration:parent-pid" */
 const char *const kDb = "windows-lck-race.mdbx";
 const std::string kLck = std::string(kDb) + MDBX_LOCK_SUFFIX;
 constexpr unsigned kSeedRecords = 16;
@@ -108,10 +108,16 @@ constexpr unsigned kOffsetsMs[] = {0, 1, 4, 16, 64, 121, 300, 700, 1200, 1800, 2
  * initialization narrows it back, MSVC C4267 under /W4 /WX. */
 constexpr unsigned kOffsetsCount = unsigned(sizeof(kOffsetsMs) / sizeof(kOffsetsMs[0]));
 
-std::string event_name(const char *what, unsigned iteration, unsigned slot) {
+/* The names are scoped by the pid of the process that CREATES the events -
+ * the parent's, passed explicitly by every caller: the parent passes its
+ * own GetCurrentProcessId(), the child the parent's pid from the opener
+ * marker (the windows-mmap-extent reader role shape). A pid composed on
+ * the caller's side would never match - the parent and the child are two
+ * processes, and OpenEventA() of such a name fails with ERROR_FILE_NOT_FOUND
+ * (the silent pre-ready death of the first Windows dispatch). */
+std::string event_name(const char *what, unsigned long pid, unsigned iteration, unsigned slot) {
   char buf[96];
-  std::snprintf(buf, sizeof(buf), "Local\\mdbx-ut-lck-race-%s-%lu-%u-%u", what, (unsigned long)GetCurrentProcessId(),
-                iteration, slot);
+  std::snprintf(buf, sizeof(buf), "Local\\mdbx-ut-lck-race-%s-%lu-%u-%u", what, pid, iteration, slot);
   return std::string(buf);
 }
 
@@ -150,17 +156,36 @@ bool write_txns(MDBX_env *env, unsigned slot, unsigned count) {
  * failed; 4 - a write failed; 5 - an internal setup failure. The files are
  * owned by the parent, so the child must only close its own handles on
  * every exit path. A spawned child: the C calls stay raw, nothing may
- * throw before its exit. */
-void run_opener_child(unsigned slot, unsigned iteration) {
+ * throw before its exit. Every step up to the go wait prints its outcome
+ * to stderr: a broken-setup run must say why it breaks, not time out
+ * silently. The event names are composed with the parent's pid from the
+ * opener marker - the parent created the events under its own pid. */
+void run_opener_child(unsigned slot, unsigned iteration, unsigned long parent_pid) {
+  fprintf(stderr, "lck-race: opener-%u: child of parent %lu alive, iteration %u\n", slot, parent_pid, iteration);
+  fflush(stderr);
   MDBX_env *env = nullptr;
-  if (mdbx_env_create(&env) != MDBX_SUCCESS)
+  const int create_rc = mdbx_env_create(&env);
+  if (create_rc != MDBX_SUCCESS) {
+    fprintf(stderr, "lck-race: opener-%u: mdbx_env_create() failed, rc %d (%s)\n", slot, create_rc,
+            mdbx_strerror(create_rc));
+    fflush(stderr);
     _exit(5);
+  }
   /* the child sets ready and waits on go - the same split of the event
    * access rights as the windows-mmap-extent reader role (a wait needs
    * SYNCHRONIZE, EVENT_MODIFY_STATE alone answers WAIT_FAILED) */
-  HANDLE ready = OpenEventA(EVENT_MODIFY_STATE, FALSE, event_name("ready", iteration, slot).c_str());
-  HANDLE go = OpenEventA(SYNCHRONIZE, FALSE, event_name("go", iteration, slot).c_str());
+  const std::string ready_name = event_name("ready", parent_pid, iteration, slot);
+  const std::string go_name = event_name("go", parent_pid, iteration, slot);
+  HANDLE ready = OpenEventA(EVENT_MODIFY_STATE, FALSE, ready_name.c_str());
+  const DWORD ready_error = ready ? ERROR_SUCCESS : GetLastError();
+  HANDLE go = OpenEventA(SYNCHRONIZE, FALSE, go_name.c_str());
+  const DWORD go_error = go ? ERROR_SUCCESS : GetLastError();
   if (!ready || !go) {
+    fprintf(stderr, "lck-race: opener-%u: OpenEventA() failed: ready \"%s\" (error %lu), go \"%s\" (error %lu)\n", slot,
+            ready_name.c_str(), (unsigned long)ready_error, go_name.c_str(), (unsigned long)go_error);
+    fflush(stderr);
+    if (ready)
+      CloseHandle(ready);
     mdbx_env_close(env);
     _exit(5);
   }
@@ -172,12 +197,15 @@ void run_opener_child(unsigned slot, unsigned iteration) {
    * open-failure path exits 3 as soon as mdbx_env_open() answers, the
    * parent counts the iteration from that code. A failure before the
    * ready signal (here and above) is the documented broken-setup shape:
-   * the child ends at once with exit 5, wait_ready() sees the death
-   * through the process handle (the windows-mmap-extent reader_role
-   * pattern) instead of burning the readiness budget, the unreleased
-   * openers are reaped by their 1-second reap budget and the iteration
-   * is counted as setup-failed. */
+   * the child ends at once with exit 5 and its stderr reason, wait_ready()
+   * sees the death through the process handle (the windows-mmap-extent
+   * reader_role pattern) instead of burning the readiness budget, and the
+   * iteration is counted as setup-failed. */
   if (!SetEvent(ready)) {
+    fprintf(stderr, "lck-race: opener-%u: SetEvent(ready) failed, error %lu\n", slot, (unsigned long)GetLastError());
+    fflush(stderr);
+    CloseHandle(go);
+    CloseHandle(ready);
     mdbx_env_close(env);
     _exit(5);
   }
@@ -185,6 +213,8 @@ void run_opener_child(unsigned slot, unsigned iteration) {
   CloseHandle(go);
   CloseHandle(ready);
   if (waited != WAIT_OBJECT_0) {
+    fprintf(stderr, "lck-race: opener-%u: the go wait did not release (wait rc %lu)\n", slot, (unsigned long)waited);
+    fflush(stderr);
     mdbx_env_close(env);
     _exit(5);
   }
@@ -213,8 +243,11 @@ struct opener_process {
 
   bool start(unsigned iteration, unsigned slot) {
     slot_index = slot;
-    ready = CreateEventA(nullptr, TRUE, FALSE, event_name("ready", iteration, slot).c_str());
-    go = CreateEventA(nullptr, TRUE, FALSE, event_name("go", iteration, slot).c_str());
+    /* the events are created (and the names composed) under the parent's
+     * own pid - the marker carries it to the child for the matching opens */
+    const unsigned long self = GetCurrentProcessId();
+    ready = CreateEventA(nullptr, TRUE, FALSE, event_name("ready", self, iteration, slot).c_str());
+    go = CreateEventA(nullptr, TRUE, FALSE, event_name("go", self, iteration, slot).c_str());
     if (!ready || !go) {
       fprintf(stderr, "lck-race: iter %u: CreateEventA() failed for slot %u, error %lu\n", iteration, slot,
               GetLastError());
@@ -229,8 +262,11 @@ struct opener_process {
     std::string cmdline = "\"" + std::string(exe) +
                           "\" --gtest_filter=windows_lck_race.DISABLED_opener"
                           " --gtest_also_run_disabled_tests --gtest_brief=1";
-    char arg[24];
-    std::snprintf(arg, sizeof(arg), "%u:%u", slot, iteration);
+    /* slot:iteration:parent-pid - the widest uints are 33 characters plus
+     * the terminator; the marker is parsed with the same shape in
+     * DISABLED_opener */
+    char arg[40];
+    std::snprintf(arg, sizeof(arg), "%u:%u:%lu", slot, iteration, self);
     /* the helper reaches the environment block this CreateProcess() child
      * inherits; a failed set surfaces as the child's skip, i.e. as the
      * readiness failure of this spawn */
@@ -245,6 +281,9 @@ struct opener_process {
               start_error);
       return false;
     }
+    fprintf(stderr, "lck-race: iter %u: opener-%u spawned as pid %lu, marker '%s'\n", iteration, slot,
+            (unsigned long)pi.dwProcessId, arg);
+    fflush(stderr);
     spawned = true;
     return true;
   }
@@ -600,11 +639,12 @@ TEST(windows_lck_race, DISABLED_opener) {
     return;
   }
   unsigned slot = 0, iteration = 0;
-  if (sscanf(spawned, "%u:%u", &slot, &iteration) != 2 || slot >= kOpeners) {
+  unsigned long parent_pid = 0;
+  if (sscanf(spawned, "%u:%u:%lu", &slot, &iteration, &parent_pid) != 3 || slot >= kOpeners) {
     GTEST_SKIP() << "malformed opener marker " << spawned;
     return;
   }
-  run_opener_child(slot, iteration); /* never returns */
+  run_opener_child(slot, iteration, parent_pid); /* never returns */
 }
 
 TEST(windows_lck_race, restored_copy_two_opener_stress) {
