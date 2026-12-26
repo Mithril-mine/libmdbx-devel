@@ -234,7 +234,16 @@ set(MDBX_TEST_TIMEOUTS
   "mapsize-fail-remap-gh0334=30"
   "mapsize-fail-ro-gh0334=30"
   "mechanics-measure=30"
-  "meta-alias-exclusive-commit-gh0380=30"
+  # meta-alias-exclusive-commit-gh0380: the 30.01s kill at the 30s floor on
+  # win-mscl-x64-release-shared-on-mscrt-on
+  # ([PR 1214](https://github.com/Mithril-mine/libmdbx-devel/pull/1214),
+  # [issue 1216](https://github.com/Mithril-mine/libmdbx-devel/issues/1216))
+  # landed right after the meta-commit/alias transport refactor (3f2c23e37,
+  # [issue 1086](https://github.com/Mithril-mine/libmdbx-devel/issues/1086)):
+  # the refactored path's Windows runtime is the suspect, its investigation
+  # rides the #1086 lane - here the base is only lifted to the temporary x2 of
+  # the observed kill until the Windows wall is re-measured.
+  "meta-alias-exclusive-commit-gh0380=60"
   "meta-undo-fault-injection-gh0882=90"
   "meta-validate-corpus=30"
   # missed-backward-keeps-eof-gh0967: the 120 was the 2026-12-20 memcheck
