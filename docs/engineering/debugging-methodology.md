@@ -143,9 +143,12 @@ CMake-опции (`cmake/profile.cmake`):
 тестах — runtime-функция `mdbx_tst_running_on_valgrind()` из
 `tests/ut/test-env.c++` (клиентский запрос; valgrind.h включается только
 там, чтобы его макросы не сталкивались с заглушками `preface.h` в
-white-box TU); `ENABLE_MEMCHECK`-гейт остаётся только у самой библиотеки
+white-box TU); compile-time `ENABLE_MEMCHECK`-гейт несёт сама библиотека
 (без него `mdbx_running_on_Valgrind()` компилируется нулём и
-golden-section retry в `osal-mmap.c` мёртв):
+golden-section retry в `osal-mmap.c` мёртв); `cmake/testing.cmake`
+экспортирует макрос и gtest-целям тестов — ради их compile-time рельефов
+(`RELIEF_FACTOR`/`DEEP`; сам детект скипов остаётся runtime-функцией,
+[issue 1074](https://github.com/Mithril-mine/libmdbx-devel/issues/1074)):
 
 - Все «утечки» тестов — это «possibly lost»-артефакты fork-детей, умерших
   с открытым env по сценарию (crash/durability), унаследованные блоки TLS

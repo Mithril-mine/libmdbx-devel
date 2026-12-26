@@ -22,6 +22,24 @@ if(NOT CMAKE_CXX_COMPILER_LOADED)
   include(../cmake/compiler.cmake)
 endif()
 
+# The memcheck flavor's compile definition for every test target of this
+# scope and its subdirectories (the framework's `mdbx_test` included - it
+# does not branch on the macro, and the definition is harmless to it): the
+# units' compile-time reliefs (the RELIEF_FACTOR/DEEP cuts of cursor_closing,
+# dupfix_multiple, txn and the siblings) gate on
+# `#if defined(ENABLE_MEMCHECK)`, while the library sees the option through
+# its config.h and the test TUs define MDBX_CONFIG_H without including that
+# header - without this definition the relief stays dead in the flavor and
+# the unit runs its full load under the detector (issue
+# https://github.com/Mithril-mine/libmdbx-devel/issues/1074). The PCH anchor
+# (`mdbx_test_pch`, created by cmake/testing.cmake included in the parent
+# scope) needs no such definition: no header parsed into the PCH branches on
+# the macro, so a compiler keeps the PCH of the consumers that carry it - the
+# per-target MDBX_PROBES mechanics.
+if(ENABLE_MEMCHECK)
+  add_compile_definitions(ENABLE_MEMCHECK)
+endif()
+
 add_subdirectory(framework)
 
 # The locking flavor a build must take, for the cells of tests/ci/config.json
