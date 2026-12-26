@@ -36,7 +36,9 @@ on:
 jobs:
   resolve:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Job-level time limit (the owner's directive, 2026-12-26): 60 for the
+    # nightly (schedule) runs, 30 for every other trigger.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 60 || 30 }}
     outputs:
       cells: ${{ steps.resolve.outputs.cells }}
       ref: ${{ steps.resolve.outputs.ref }}

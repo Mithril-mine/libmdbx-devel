@@ -56,7 +56,10 @@ on:
 jobs:
   resolve:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Job-level time limits (the owner's directive, 2026-12-26): every job of
+    # this file carries 60 for the nightly (schedule) runs — the nightly gate
+    # and the compat-audit night alike — 30 for every other trigger.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 60 || 30 }}
     outputs:
       cells: ${{ steps.resolve.outputs.cells }}
       ref: ${{ steps.resolve.outputs.ref }}
@@ -116,7 +119,7 @@ jobs:
   # ci-dispush PR/push gate runs), for the amalgamated Windows cell below.
   dist:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name == 'schedule' && 60 || 30 }}
     steps:
       - name: checkout
         uses: actions/checkout@v7
@@ -164,7 +167,7 @@ jobs:
   amalgamated:
     needs: [resolve, dist]
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name == 'schedule' && 60 || 30 }}
     env:
       CI: GITHUB
     steps:
