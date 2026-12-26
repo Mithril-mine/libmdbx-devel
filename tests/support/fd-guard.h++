@@ -35,7 +35,12 @@
 
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <unistd.h>
+
+#include <chrono>
+
+#include <poll.h>
 
 namespace mdbx_tst {
 
@@ -69,6 +74,45 @@ inline ssize_t xread(const int fd, void *const buf, const size_t len) {
     n = ::read(fd, buf, len);
   while (n < 0 && errno == EINTR);
   return n;
+}
+
+/// \brief One budgeted read() through the descriptor: poll() waits for the
+///   descriptor's readiness within the budget of seconds (the caller scales
+///   it, tests/AGENTS.md, "Test timeouts"), then xread() takes the bytes -
+///   which are returned as xread() returns them: the bytes read, 0 at the end
+///   of the file, -1 on an error. When the budget runs out first, -1 is
+///   returned with `errno` set to ETIMEDOUT - a report a child may never send
+///   is waited for this way: the caller reports the hang and kills the child
+///   instead of blocking forever. A non-positive budget leaves exactly one
+///   readiness attempt. Both the poll and the read are restarted when a
+///   signal interrupts them (tests/AGENTS.md,
+///   `@anchor:tests-agents-md-determinism`). The budgeted form of xread().
+inline ssize_t xread_within(const int fd, void *const buf, const size_t len, const double seconds) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+  for (;;) {
+    const auto rest =
+        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+    /* The poll's timeout is an int: the budget is clamped to its range, so a
+     * huge (the valgrind's x42 scale) value neither truncates into a negative
+     * one nor loses more than the int's range of milliseconds of it. */
+    const int rest_ms = rest.count() >= INT32_MAX ? INT32_MAX : (rest.count() > 0 ? static_cast<int>(rest.count()) : 0);
+    pollfd waiter = {fd, POLLIN, 0};
+    int ready;
+    do
+      ready = ::poll(&waiter, 1, rest_ms);
+    while (ready < 0 && errno == EINTR);
+    if (ready < 0)
+      return -1;
+    if (ready == 0) {
+      errno = ETIMEDOUT;
+      return -1;
+    }
+    const ssize_t got = xread(fd, buf, len);
+    if (got >= 0 || errno != EAGAIN)
+      return got /* the bytes, the end of the file or a real error */;
+    /* The readiness was spurious (no byte yet): wait on, the deadline bounds
+     * the loop. */
+  }
 }
 
 /// \brief One dup2(), restarted when a signal interrupts it (tests/AGENTS.md,
