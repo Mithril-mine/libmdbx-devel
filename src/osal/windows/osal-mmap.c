@@ -405,6 +405,11 @@ int osal_mresize(const int flags, osal_mmap_t *map, size_t size, size_t limit) {
      * which relocates the base when the old base cannot host the new extent (the reservation below
      * conflicts, the fixed-base map view fails, and the MAY_MOVE leg re-maps elsewhere). The caller
      * strips the move permission when a relocation would be unsafe (dxb_resize()). */
+    /* The probe demands a free room up to the limit, while a same-address RDONLY
+     * remap needs only a view of the size - the false MDBX_UNABLE_EXTEND_MAPSIZE class
+     * is the known gap of the lemma `@anchor:dxb-resize-txn-begin-same-address-only`
+     * (https://github.com/Mithril-mine/libmdbx-devel/issues/549). */
+    /* @anchor: osal-mresize-raise-room-probe */
     PVOID BaseAddress = (PBYTE)map->base + map->limit;
     SIZE_T RegionSize = limit - map->limit;
     status = NtAllocateVirtualMemory(GetCurrentProcess(), &BaseAddress, 0, &RegionSize, MEM_RESERVE, PAGE_NOACCESS);

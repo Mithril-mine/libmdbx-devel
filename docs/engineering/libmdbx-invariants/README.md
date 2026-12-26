@@ -35,6 +35,7 @@
 | [lemma-explicit-fence-last-resort.md](lemma-explicit-fence-last-resort.md) | Явный fence — последнее средство |
 | [lemma-atomic64-whole-width-gate.md](lemma-atomic64-whole-width-gate.md) | Целословный 64-битный доступ легален только при целословной ширине обеих сторон |
 | [lemma-lck-region-wipe-guard.md](lemma-lck-region-wipe-guard.md) | Сторож второй инициализации lock-региона |
+| [lemma-dxb-resize-txn-begin-same-address-only.md](lemma-dxb-resize-txn-begin-same-address-only.md) | Подхват роста при старте транзакции — только по тому же адресу; перемещение базы — лишь явному запросу геометрии и вне живых указателей |
 
 Леммы и инварианты цитируются по слагу тега `<!-- @anchor: slug -->` (тег
 стоит строкой выше заголовка леммы); при указании пути называй конкретный
@@ -78,3 +79,20 @@ GBR на одиночном ключе сведён к `H` — лемма `curso
 `two-phase-reader-window-model`, до прогона litmus (arm/riscv cats, методология
 [#382](https://github.com/Mithril-mine/libmdbx/issues/382)); herd7 локально
 недоступен, красной ноги тестом не даёт и TSO-цель.
+
+Открытый вопрос: проба комнаты роста в `osal_mresize()` на Windows
+(src/osal/windows/osal-mmap.c, `@anchor:osal-mresize-raise-room-probe`)
+требует свободного диапазона до `limit`, тогда как same-address
+un-map/remap достаточно вида длиной `size` (RDONLY-вид `retry_mapview`) —
+занятость между `size` и `limit` даёт класс ложных отказов
+`MDBX_UNABLE_EXTEND_MAPSIZE` для подъёма с запрошенными правами и
+наложенным вето на перемещение (лемма
+`@anchor:dxb-resize-txn-begin-same-address-only`). Рядом —
+пре-существующее расхождение с публичным контрактом, не предмет этого
+замечания: Windows-подхват роста при старте транзакции (флаги 0) при
+свободной комнате подъёма возвращает `MDBX_EPERM`, тогда как док
+`mdbx_txn_begin_ex()` документирует для принятия чужого роста только
+`MDBX_UNABLE_EXTEND_MAPSIZE` — суть запрета верна, контракту противоречит
+именно код возврата; подтверждение на живом Windows и форма решения — за
+владельцем, открыто
+[#549](https://github.com/Mithril-mine/libmdbx-devel/issues/549).

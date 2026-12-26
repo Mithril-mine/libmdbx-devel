@@ -333,6 +333,9 @@ int txn_ro_start(MDBX_txn *txn, bool prepare_only) {
 
   eASSERT0(env, pgno2bytes(env, txn->geo.first_unallocated) <= env->dxb_mmap.current);
   eASSERT0(env, env->dxb_mmap.limit >= env->dxb_mmap.current);
+  /* The base is captured after the resize returned: a same-address growth is
+   * transparent to the reader - the lemma
+   * `@anchor:dxb-resize-txn-begin-same-address-only`. */
   txn->ro.base = env->dxb_mmap.base;
 #if IS_WINDOWS
   const size_t used_bytes = pgno2bytes(env, txn->geo.first_unallocated);

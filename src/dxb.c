@@ -1132,6 +1132,9 @@ __cold static int meta_rw_alias_setup(MDBX_env *env, void *preheld_span) {
    * the raise, so it goes below the base: four descending candidates are tried, and the pre-held
    * slot (reserved before the main mmap, see above) is the second chance, rejected unless it
    * lands below; the system choice is the last resort. */
+  /* This is what keeps every in-place pickup of the lemma
+   * `@anchor:dxb-resize-txn-begin-same-address-only` possible. */
+  /* @anchor: dxb-alias-below-base-keeps-raise-room */
   const uint64_t base64 = (uint64_t)(uintptr_t)env->dxb_mmap.base;
   /* the actual mapped length: the NUM_METAS-pages span clamped to the file/section size (a view
    * may not exceed a section on Windows), decided here once and reused for every unmap; the

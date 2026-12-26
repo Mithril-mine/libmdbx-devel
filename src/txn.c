@@ -312,6 +312,10 @@ int txn_setup_primal(MDBX_txn *txn) {
      * reduces the mapping for such a plain grow request. */
     if (txn->geo.upper > MAX_PAGENO + 1 || bytes2pgno(env, pgno2bytes(env, txn->geo.upper)) != txn->geo.upper)
       return MDBX_UNABLE_EXTEND_MAPSIZE;
+    /* No remap rights are requested: no un-map, the growth is in-place or a
+     * repeatable refusal - the lemma
+     * `@anchor:dxb-resize-txn-begin-same-address-only`. */
+    /* @anchor: txn-growth-pickup-no-remap-rights */
     err = dxb_resize(env, txn->geo.first_unallocated, txn->geo.end_pgno, txn->geo.upper, 0);
     eASSERT0(env, err != MDBX_SUCCESS || env->dxb_mmap.limit >= env->dxb_mmap.current);
     return err;

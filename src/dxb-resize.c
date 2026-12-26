@@ -224,7 +224,12 @@ MDBX_MAYBE_UNUSED static int dxb_alias_reattach_after_remap(MDBX_env *env, dxb_a
  * after the un-map/remap at the same address (the meta-rw-alias lemma of
  * docs/engineering/libmdbx-invariants/verification-catalog.md); on POSIX, where the alias is an independent VMA that
  * never moves with the base, a moved base instead triggers the relocation of the alias below the
- * new base, for the old address would cap every further raise (see meta_rw_alias_relocate_after_move()). */
+ * new base, for the old address would cap every further raise (see meta_rw_alias_relocate_after_move()).
+ * The whole raise/refusal contract - the never-relocating, in-place-or-repeatable-refusal
+ * growth pickup at a transaction start, the move-only-on-explicit-request-and-no-live-pointers
+ * rule - is stated by the lemma
+ * `@anchor:dxb-resize-txn-begin-same-address-only` of
+ * docs/engineering/libmdbx-invariants/lemma-dxb-resize-txn-begin-same-address-only.md. */
 __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t size_pgno, pgno_t limit_pgno,
                       unsigned mresize_flags) {
   /* the request as passed by the caller, before the platform-specific
@@ -333,6 +338,9 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
    * mremap() flags both read it, while the Windows exclusive-lock takeover above is unaffected,
    * for it decides by the requested flags. On POSIX the veto below additionally strips MAY_UNMAP
    * for a raise, so no same-address un-map/remap of a larger extent runs under the flag there. */
+  /* Unconditional on both platforms: no thread can be frozen under the flag,
+   * so no move ever - the lemma `@anchor:dxb-resize-txn-begin-same-address-only`. */
+  /* @anchor: dxb-resize-nostickythreads-strip-move */
   if ((env->flags & MDBX_NOSTICKYTHREADS) != 0)
     mresize_flags &= ~MDBX_MRESIZE_MAY_MOVE;
 
@@ -349,6 +357,10 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
      * its transaction is live, like in the POSIX scan); the same-address un-map/remap keeps all
      * these pointers valid. The exclusive remap-lock held here bars slot binding/unbinding, for
      * lck_rdt_lock() takes it shared first. */
+    /* The veto serves the same-address rule of the lemma
+     * `@anchor:dxb-resize-txn-begin-same-address-only`: a move under live
+     * pointers is stripped, never retried. */
+    /* @anchor: dxb-resize-raise-move-veto */
     if (remap_requested && limit_bytes != env->dxb_mmap.limit) {
       if (env->txn)
         /* the base address of the mapping can't be changed since
@@ -376,6 +388,10 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
      * is mapped (a mapped section cannot be truncated), so there a shrink needs the un-map/remap, which must
      * be deferred while readers pin the remap-lock. See also
      * https://libmdbx.dqdkfa.ru/dead-github/issues/170 and https://libmdbx.dqdkfa.ru/dead-github/issues/154. */
+    /* The suspension arm adds only txn_unmap_allowed: the un-map/remap keeps
+     * the base whenever no move was requested - the lemma
+     * `@anchor:dxb-resize-txn-begin-same-address-only`. */
+    /* @anchor: dxb-resize-suspend-unmap-only */
     if (have_exclusive && ((size_bytes < env->dxb_mmap.current && (mresize_flags & txn_shrink_allowed)) ||
                            (limit_bytes != env->dxb_mmap.limit && (mresize_flags & txn_unmap_or_move_allowed)))) {
       /* Local threads must be suspended whenever the mapping is UNMAPPED and
@@ -420,6 +436,10 @@ __cold int dxb_resize(MDBX_env *const env, const pgno_t allocated_pgno, pgno_t s
    * a raise then refuses instead of re-mapping (the MAP_FIXED leg of the same-address remap would
    * map the larger extent over whatever occupies the room on the platforms without
    * MAP_FIXED_NOREPLACE), while the in-place shrink and the same-base growth stay as they are. */
+  /* The POSIX twin strips the un-map as well: a raise under live pointers
+   * refuses instead of a same-address remap - the lemma
+   * `@anchor:dxb-resize-txn-begin-same-address-only`. */
+  /* @anchor: dxb-resize-raise-move-veto-posix */
   if (remap_requested && limit_bytes != env->dxb_mmap.limit) {
     if ((env->flags & MDBX_NOSTICKYTHREADS) != 0)
       mresize_flags &= ~(MDBX_MRESIZE_MAY_UNMAP | MDBX_MRESIZE_MAY_MOVE);
