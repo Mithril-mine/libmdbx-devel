@@ -39,7 +39,7 @@ TEST(ut_foliage_dupfix, lexical_dupfix) {
   }
   const mdbx::path testdb = "test-gap-fld-lex";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto map = txn.create_map("lex-dupfix", mdbx::key_mode::usual, mdbx::value_mode::multi_samelength);
@@ -87,7 +87,7 @@ TEST(ut_foliage_dupfix, ordinal_dupfix) {
   }
   const mdbx::path testdb = "test-gap-fld-ord";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto map = txn.create_map("ord-dupfix", mdbx::key_mode::ordinal, mdbx::value_mode::multi_samelength);

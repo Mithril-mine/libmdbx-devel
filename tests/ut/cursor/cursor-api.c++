@@ -36,7 +36,7 @@ TEST(cursor_api, navigation_and_estimate) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-cursor-api";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto map = txn.create_map("table");
@@ -73,7 +73,7 @@ TEST(cursor_api, count_multivalue) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-cursor-api";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   auto txn = env.start_write();
   auto map = txn.create_map("multi", mdbx::key_mode::usual, mdbx::value_mode::multi);
   for (int i = 0; i < 5; ++i) {
@@ -94,7 +94,7 @@ TEST(cursor_api, map_ops_lifecycle) {
   MDBX_TST_TIMEOUT_SKIP();
   const mdbx::path testdb = "test-cursor-api";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto a = txn.create_map("a");

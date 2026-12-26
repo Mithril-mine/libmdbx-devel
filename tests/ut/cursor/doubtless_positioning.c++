@@ -246,7 +246,8 @@ static bool test(mdbx::txn &txn, mdbx::map_handle dbi) {
 int doit() {
   mdbx::path db_filename = "test-posi";
   mdbx::env_managed::remove(db_filename);
-  mdbx::env_managed env(db_filename, mdbx::env_managed::create_parameters(), mdbx::env::operate_parameters(3));
+  mdbx::env_managed env(db_filename, mdbx::env_managed::create_parameters(),
+                        mdbx::env::operate_parameters(3).lazy_weak_tail());
 
   auto txn = env.start_write();
   auto single = txn.create_map("single", mdbx::key_mode::usual, mdbx::value_mode::single);

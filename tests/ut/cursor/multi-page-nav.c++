@@ -38,7 +38,7 @@ TEST(ut_multi_page_nav, navigation_across_pages) {
   }
   const mdbx::path testdb = "test-gap-tree-search";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto map = txn.create_map("main");
@@ -84,7 +84,7 @@ TEST(ut_multi_page_nav, dup_boundaries) {
   }
   const mdbx::path testdb = "test-gap-tree-search-dup";
   mdbx::env::remove(testdb);
-  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8));
+  mdbx::env_managed env(testdb, mdbx::create_parameters(), mdbx::operate_parameters().set_max_maps(8).lazy_weak_tail());
   {
     auto txn = env.start_write();
     auto map = txn.create_map("multi", mdbx::key_mode::usual, mdbx::value_mode::multi);
