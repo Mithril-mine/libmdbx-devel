@@ -39,7 +39,11 @@
 set(MDBX_TEST_TIMEOUTS
   "absent-open-anomaly-gh0987=30"
   "absent-snapshot-table-codes-gh0630=30"
-  "actor-prng-seed-gh0658=30"
+  # actor-prng-seed-gh0658: the 150 covers two mdbx_test children bounded by
+  # the in-test 60s lifetime budget each (the budget is sized for the
+  # Windows cells' process-spawn latency, see the unit's kChildRunSeconds
+  # comment), not the unit's own ~1s reference runtime.
+  "actor-prng-seed-gh0658=150"
   "alias-orphan-reservations=30"
   "alldups-single-value-gh0688=30"
   # api-contract-gh0319: the 690 was the manifest's initial calibration
