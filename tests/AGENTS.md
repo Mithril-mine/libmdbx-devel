@@ -920,13 +920,18 @@ skipped the unit is not evidence. Registered does not mean executed.
   flavor's sake, never through a bare `GTEST_SKIP()`: a cell built with
   `MDBX_TEST_EXPECT_LOCKING=<value>` (the dedicated flavor cells of
   `tests/ci/config.json`) turns a skip of the very flavor it declares into a
-  failure that ends the test, so a green cell proves that its flavor ran; the
-  units of the other flavors skip there as usual. A unit of several flavors
-  keeps its bare `GTEST_SKIP()` and enumerates the flavors it cannot work in,
-  so that a new flavor runs it; when the subject of the unit is a property
-  that only some flavors have (the recovery of a dead owner, for one), the
-  list may name the flavors that have it instead - then a new flavor is
-  skipped with the reason until its author extends it
+  failure that ends the test, so a green cell proves that its flavor ran —
+  once the reach of the declared flavor is proved: a diagnostic branch that
+  makes the cell build another flavor while keeping the declared one must
+  redden every case of the declared flavor (the PCH consumers included) in
+  the resulting run; a branch that only declares another flavor proves
+  nothing about them, for the skip macro fails the declared flavor's cases
+  alone. The units of the other flavors skip there as usual. A unit of
+  several flavors keeps its bare `GTEST_SKIP()` and enumerates the flavors
+  it cannot work in, so that a new flavor runs it; when the subject of the
+  unit is a property that only some flavors have (the recovery of a dead
+  owner, for one), the list may name the flavors that have it instead - then
+  a new flavor is skipped with the reason until its author extends it
   (`killed-writer-recovery-gh0328` keeps that form, `crash-storm` the first).
 - **Green is not evidence by itself**: a new test must be shown to fail on
   the unfixed code (red before green), and the PR body says which leg
