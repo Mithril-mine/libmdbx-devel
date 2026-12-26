@@ -1145,6 +1145,9 @@ units may still stay in C — at least one test of the C API does.
   real hardware (§7);
 - real library code, no simulacra, no `src/` inclusion outside the testing
   API (§3, §8);
+- a test that reads a call's output buffers asserts that call (`ASSERT_*`,
+  not `EXPECT_*`): a non-asserting check continues into the outputs of a
+  failed call, which are undefined;
 - hygiene guards on every `TEST()` that creates files; `hygiene-scan`
   green afterwards (§4);
 - per-operation logging goes to a file collected by the failure artifacts,
