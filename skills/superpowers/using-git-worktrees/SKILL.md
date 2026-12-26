@@ -17,9 +17,10 @@ experiments and multiple tasks never pollute each other.*
 ## Setup
 
 ```bash
-# from the main checkout
-git worktree add ../libmdbx-wt-<task> -b feature/<task>
-cd ../libmdbx-wt-<task>
+# from the session's main checkout — the worktree lives inside it
+# (the root AGENTS.md, "Work organization")
+git worktree add .skynet/wt/<task> -b <branch>
+cd .skynet/wt/<task>
 ```
 
 Then establish the green baseline in the worktree:
@@ -31,10 +32,12 @@ make smoke && ctest --output-on-failure   # level 1-2 pulse
 ## Discipline
 
 1. One task per worktree; branch name = task name.
-2. Commit small, verifiable steps (see `writing-plans` / `executing-plans`); commit message
-   references the plan/issue.
-3. Keep the worktree synced with `master` (`git fetch && git merge origin/master` or rebase)
-   to avoid stale-base surprises, especially before publishing a PR.
+2. Commit small, verifiable steps — one cause per commit, every commit working and green
+   (the root `AGENTS.md`, "Git history" and "Change discipline"); see `writing-plans` /
+   `executing-plans`; the commit message references the plan/issue.
+3. Keep the worktree synced with `master` (`git fetch && git rebase` — merging prefers
+   rebase/fast-forward, the root `AGENTS.md`, "General workflow") to avoid stale-base
+   surprises, especially before publishing a PR.
 4. Never build the stochastic suite in more than one worktree at once — tests use
    `/dev/shm/mdbx-test.*` / `tmp.db` paths and heavy CPU; serialize heavy runs.
 5. Sanitizer builds write into the worktree build dirs — keep them out of shared paths.
@@ -43,7 +46,8 @@ make smoke && ctest --output-on-failure   # level 1-2 pulse
 
 - Push the branch, open a draft PR (SourceCraft: `CreatePullRequest`), iterate, then
   `finishing-a-development-branch` decides merge vs keep vs discard.
-- After merge: `git worktree remove <wt>` and delete the branch.
+- After merge: `git worktree remove <wt>`, delete the branch and remove every temporary file
+  the worktree produced — clean up everything (the root `AGENTS.md`, "Work organization").
 
 ## Project notes (libmdbx)
 
