@@ -1091,13 +1091,6 @@ else()
             ut/durability/windows-mmap-extent.c++ ut/durability/windows-lck-race.c++)
         add_gtest_unit(t_durability-windows windows-mmap-extent SUITE windows_mmap_extent LABELS "ut;ut.durability")
         add_gtest_unit(t_durability-windows windows-lck-race SUITE windows_lck_race LABELS "ut;ut.durability")
-        if(WIN32)
-          # Red-by-design until https://github.com/Mithril-mine/libmdbx-devel/issues/549 is fixed: the registration
-          # stays (ctest -N lists both entries, the labels and the manifest timeouts are intact), the cells
-          # report them Not Run instead of red - see the comment above.
-          set_tests_properties(windows-mmap-extent PROPERTIES DISABLED TRUE)
-          set_tests_properties(windows-lck-race PROPERTIES DISABLED TRUE)
-        endif()
         if(NOT WIN32)
           # The crash-family merged binary (the t_api-surface scheme of
           # issue https://github.com/Mithril-mine/libmdbx-devel/issues/656): the fork-victim + probe-arming family shares one
