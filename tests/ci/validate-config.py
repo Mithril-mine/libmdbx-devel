@@ -45,7 +45,17 @@
 #     computed noun count) over the registry's notes, the canonical docs,
 #     tests/AGENTS.md and the workflow headers — a stale stated count is
 #     an error naming the place and the actual size, and `list-counts`
-#     lists the statements over the whole prose scope with their accounts.
+#     lists the statements over the whole prose scope with their accounts;
+#   * the ci-probes.yml target lists agree with the tree's probe
+#     registrations in both directions: every build --target name is
+#     registered and buildable by the step that names it and hosts a unit
+#     the workflow's ctest -R selects; every ctest -R alternative selects
+#     a registered unit whose host target a build step names; every unit
+#     the if(MDBX_PROBES) gates register on POSIX is selected by the
+#     workflow or by the registry's MDBX_PROBES carrier cell — the
+#     twice-missed list upkeep of issue #786, enforced as the generic
+#     comparison the owner chose (`check-probes-targets` lists the
+#     predicate set over the real tree).
 #
 # Exit codes: 0 = ok, 1 = validation errors/gaps, 2 = usage error.
 
@@ -1183,10 +1193,389 @@ def check_option_census(cfg, errors):
                 f"note - carry it or document the exclusion")
 
 
+# --- the ci-probes target lists: the workflow's explicit name lists must
+# agree with the tree's probe registrations in both directions — the generic
+# comparison the owner chose for the twice-missed list upkeep of
+# https://github.com/Mithril-mine/libmdbx-devel/issues/786 (a check, not a
+# private "update the list" rule; the both #656 consolidation rounds and the
+# #655 rename round left the workflow's build list stale and the need was
+# discovered after the fact, by a red cell). The registration side is scanned
+# from the two CMake files that hold the probe units' registrations (the
+# if(MDBX_PROBES) gates and the host clusters of their members); the
+# consumer side is .github/workflows/ci-probes.yml — the build --target
+# steps and the ctest -R selection; the registry (config.json, the source
+# the other checks validate) answers the coverage closure through its
+# MDBX_PROBES carrier cell, the scheduled leg whose ctest regex pins the
+# probes-registered set. The predicates:
+#   * every build --target name is a target the tree registers — a stale
+#     name fails the build leg (the both missed rounds' shape);
+#   * every build --target name is buildable by the step that names it: a
+#     registration under a NOT WIN32/UNIX gate runs on POSIX alone and must
+#     be named by the posix-only step, a WIN32-gated one runs on Windows
+#     alone and no step of the ubuntu/windows/macos matrix can build it;
+#   * every build --target name hosts at least one unit the workflow's
+#     ctest -R selects — a host of nothing is a stale build entry or the
+#     deletion of a selection name;
+#   * every ctest -R alternative selects at least one registered unit;
+#   * every selected unit's host target is named by a build step — the
+#     binary a selected unit needs is never built otherwise;
+#   * the coverage closure: every unit the probes gates register on POSIX
+#     is selected by the workflow's ctest -R or by the carrier cell's ctest
+#     regex — a registered probes target no CI consumer carries is the
+#     forward duty the missed rounds left unchecked. A Windows-only gated
+#     unit stays outside the closure: the registry carries no Windows
+#     probes cell by design (the option-census accounting of config.json,
+#     the coverage-honesty statement of tests/AGENTS.md), so no consumer
+#     exists for it to join (shrink-retry-throttle-gh0170, the WIN32+PROBES
+#     gate of https://github.com/Mithril-mine/libmdbx-devel/issues/170, is
+#     the standing instance);
+#   * the carrier cell's ctest regex names only registered units — the same
+#     staleness the workflow's selection is checked against, on the other
+#     consumer.
+#   Known blind spot (the tree's own shape, not the check's): the workflow
+#   deliberately runs a subset of a built cluster's units (t_issues-probes
+#   builds seven, the selection names five), so dropping one sibling of an
+#   already-covered host from the -R regex is invisible — the check pins
+#   the target-list agreement, not the selection's internal completeness.
+PROBES_WORKFLOW = ".github/workflows/ci-probes.yml"
+PROBES_CMAKE_SOURCES = ("tests/CMakeLists.txt",
+                        "tests/ut/issues/CMakeLists.txt")
+_PROBES_OPEN = re.compile(r"^(?:if|foreach|while|macro|function)\s*\((.*)\)$")
+_PROBES_IF = re.compile(r"^if\s*\((.*)\)$")
+_PROBES_ELSE = re.compile(r"^(else|elseif)\b")
+_PROBES_CLOSE = re.compile(r"^end(?:if|foreach|while|macro|function)\b")
+_PROBES_GTEST_MERGED = re.compile(
+    r"\badd_gtest_merged\s*\(\s*([^\s()]+)\s+SOURCES\b")
+_PROBES_GTEST_UNIT = re.compile(
+    r"\badd_gtest_unit\s*\(\s*([^\s()]+)\s+([^\s()]+)")
+_PROBES_ADD_UT = re.compile(r"\badd_ut\s*\(\s*([^\s()]+)")
+_PROBES_ANCHORED = re.compile(r"\^([A-Za-z0-9_.+-]+)\$")
+
+
+def _cm_strip_comment(line):
+    """The line without its trailing comment - a '#' outside the quotes."""
+    quote = None
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "#":
+            return line[:i]
+    return line
+
+
+def _cm_commands(text):
+    """The CMake commands of a file, one string per command: a command spans
+    source lines until its parenthesis balance closes (CMake needs no
+    continuation marks), the comments outside the quotes are stripped."""
+    out, buf = [], ""
+    for line in text.splitlines():
+        s = _cm_strip_comment(line).strip()
+        buf = s if not buf else buf + " " + s
+        if buf and buf.count("(") <= buf.count(")"):
+            out.append(buf)
+            buf = ""
+    if buf.strip():
+        out.append(buf)
+    return out
+
+
+def _cm_condition_flags(cond):
+    """How one CMake condition constrains the legs this check reasons about:
+    `probes` - the frame is the MDBX_PROBES gate itself (the workflow and
+    the carrier cell both spell -DMDBX_PROBES=ON, so the frame holds in the
+    build the check describes); `win32` - True when the condition holds on
+    Windows alone (a WIN32 gate), False when on POSIX alone (NOT WIN32,
+    UNIX), None when it says nothing about the platform (an option gate -
+    the workflow spells MDBX_BUILD_CXX=ON and takes the MDBX_BUILD_TOOLS
+    default ON, so a platform-silent frame is assumed to hold in its
+    configure; the check's stated model)."""
+    flags = {"probes": False, "win32": None}
+    if re.fullmatch(r"\s*MDBX_PROBES\s*", cond):
+        flags["probes"] = True
+    if re.search(r"\bNOT\s+WIN32\b", cond) or re.search(r"\bUNIX\b", cond):
+        flags["win32"] = False
+    elif re.search(r"\bWIN32\b", cond):
+        flags["win32"] = True
+    return flags
+
+
+def _cm_negated_flags(flags):
+    """The flags of an else() arm - the complement of its if() condition."""
+    return {"probes": flags["probes"],
+            "win32": None if flags["win32"] is None
+            else not flags["win32"]}
+
+
+def _probes_registrations(texts, errors):
+    """The test registrations of the probe units' CMake files: `units` maps
+    a ctest unit name to {target, source, gated, on_windows, on_posix},
+    `targets` maps a target name to the same flags plus its `units` set
+    (add_gtest_merged builds the binary, add_gtest_unit registers the
+    per-unit ctest entry, add_ut is the standalone unit target t_<name).
+    The flags come from the enclosing if()-frames: `gated` - a MDBX_PROBES
+    frame encloses the registration (the unit registers in the probes
+    builds alone); `on_windows`/`on_posix` - every frame holds on that leg.
+    A twice-registered unit is an error entry naming both places, never a
+    silent overwrite."""
+    units, targets = {}, {}
+
+    def record(unit, target, flags, rel):
+        reg = targets.setdefault(target, {"units": set()})
+        reg.update(flags)
+        reg["units"].add(unit)
+        if unit in units:
+            errors.append(f"{rel}: the unit '{unit}' registers twice (also "
+                          f"in {units[unit]['source']}) - the scan cannot "
+                          f"attribute its registration")
+            return
+        units[unit] = {"target": target, "source": rel, **flags}
+
+    for rel in sorted(texts):
+        stack = []
+        for cmd in _cm_commands(texts[rel]):
+            m = _PROBES_OPEN.match(cmd)
+            if m:
+                stack.append({"flags": _cm_condition_flags(m.group(1)),
+                              "if_cond": m.group(1)
+                              if _PROBES_IF.match(cmd) else None})
+                continue
+            m = _PROBES_ELSE.match(cmd)
+            if m and stack:
+                if m.group(1) == "else" and stack[-1]["if_cond"] is not None:
+                    stack[-1] = {"flags":
+                                 _cm_negated_flags(stack[-1]["flags"]),
+                                 "if_cond": None}
+                elif m.group(1) == "elseif":
+                    cm = re.match(r"^elseif\s*\((.*)\)$", cmd)
+                    stack[-1] = {"flags":
+                                 _cm_condition_flags(cm.group(1) if cm
+                                                     else ""),
+                                 "if_cond": None}
+                continue
+            if _PROBES_CLOSE.match(cmd):
+                if stack:
+                    stack.pop()
+                continue
+            flags = {"gated": any(f["flags"]["probes"] for f in stack),
+                     "on_windows": all(f["flags"]["win32"] is not False
+                                       for f in stack),
+                     "on_posix": all(f["flags"]["win32"] is not True
+                                     for f in stack)}
+            m = _PROBES_GTEST_MERGED.search(cmd)
+            if m:
+                targets.setdefault(m.group(1),
+                                   {"units": set()}).update(flags)
+                continue
+            m = _PROBES_GTEST_UNIT.search(cmd)
+            if m:
+                record(m.group(2), m.group(1), flags, rel)
+                continue
+            m = _PROBES_ADD_UT.search(cmd)
+            if m:
+                record(m.group(1), "t_" + m.group(1), flags, rel)
+    return units, targets
+
+
+def _probes_workflow_lists(text, errors):
+    """The explicit name lists of ci-probes.yml: the build --target names of
+    the all-OS and the posix-only steps and the ctest -R alternatives. The
+    steps are told apart by the nearest `if:` line above each build command
+    (the runner.os != 'Windows' condition marks the posix-only step); the
+    file's actual shape - the target list inline to the end of the command
+    line, the -R regex quoted. A workflow without the lists is a shape the
+    check cannot audit: an error entry, not an empty green pass."""
+    build_all, build_posix, ctest_alts = [], [], []
+    last_if = ""
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("- "):  # a step boundary: the previous if: is spent
+            last_if = ""
+        m = re.match(r"if:\s*(.*)$", s)
+        if m:
+            last_if = m.group(1)
+            continue
+        m = re.search(r"\bcmake\s+--build\s+\S+.*\s--target\s+(.+)$", s)
+        if m:
+            # the target list runs to the first flag (t1 t2 -j 4): the names
+            # never start with '-', the flags follow the list
+            names = []
+            for t in m.group(1).split():
+                if t.startswith("-"):
+                    break
+                names.append(t)
+            if re.search(r"runner\.os\s*!=\s*['\"]?Windows", last_if):
+                build_posix.extend(names)
+            else:
+                build_all.extend(names)
+            last_if = ""
+            continue
+        m = re.search(r"\bctest\s+.*?\s-R\s+(?:'([^']*)'|\"([^\"]*)\"|(\S+))",
+                      s)
+        if m:
+            regex = m.group(1) if m.group(1) is not None else (
+                m.group(2) if m.group(2) is not None else m.group(3))
+            ctest_alts.extend(a.strip() for a in regex.split("|")
+                              if a.strip())
+    if not (build_all or build_posix):
+        errors.append(f"{PROBES_WORKFLOW}: the workflow carries no build "
+                      f"--target list - the subject of the probes-targets "
+                      f"check is gone")
+    if not ctest_alts:
+        errors.append(f"{PROBES_WORKFLOW}: the workflow carries no ctest -R "
+                      f"selection - the subject of the probes-targets check "
+                      f"is gone")
+    return {"build_all": build_all, "build_posix": build_posix,
+            "ctest_alts": ctest_alts}
+
+
+def _probes_regex_hits(alt, names, where, errors):
+    """The registered names one ctest -R alternative selects: `^name$` is
+    the literal spelling of both consumers, anything else is matched as a
+    regex over the registered names - a broken regex is an error entry,
+    never a traceback. The second answer tells the literal spelling apart,
+    so a stale literal is named as such."""
+    m = _PROBES_ANCHORED.fullmatch(alt)
+    if m:
+        return {m.group(1)}, True
+    try:
+        return {n for n in names if re.search(alt, n)}, False
+    except re.error as e:
+        errors.append(f"{where}: the ctest alternative '{alt}' is a broken "
+                      f"regex ({e})")
+        return set(), False
+
+
+def _probes_carrier_cells(cfg, errors):
+    """The registry's MDBX_PROBES carrier cells: the cells spelling
+    -DMDBX_PROBES=ON (the census's boolean spellings) with a ctest regex -
+    the scheduled legs that run the probe-gated units by name. The registry
+    is the same source the other checks validate."""
+    carriers = []
+    for cell in cfg.get("cells", []):
+        raw = (_last_option(cell, "MDBX_PROBES") or "").strip().strip('"')
+        if _CENSUS_BOOL.get(raw.upper(), raw.upper()) != "ON":
+            continue
+        ctest = cell.get("ctest")
+        regex = ctest.get("regex") if isinstance(ctest, dict) else None
+        if not regex:
+            errors.append(f"cell {cell.get('id', '?')}: the MDBX_PROBES=ON "
+                          f"carrier carries no ctest regex - the coverage "
+                          f"closure of the probes-gated units is "
+                          f"unanswerable")
+            continue
+        carriers.append((cell.get("id", "?"), regex))
+    return carriers
+
+
+def check_probes_targets(cfg, errors, workflow_text=None, cmake_texts=None):
+    """The ci-probes.yml name lists vs the tree's probe registrations, both
+    directions (https://github.com/Mithril-mine/libmdbx-devel/issues/786) -
+    the predicate set is stated at the section comment above. The workflow
+    and CMake texts are injectable for the tests; without them the files
+    are read from the tree, and the registry answers the carrier side (the
+    MDBX_PROBES cells' ctest regexes)."""
+    if workflow_text is None:
+        workflow_text = _read_rel(PROBES_WORKFLOW, errors)
+        if workflow_text is None:
+            return
+    if cmake_texts is None:
+        cmake_texts = {}
+        for rel in PROBES_CMAKE_SOURCES:
+            text = _read_rel(rel, errors)
+            if text is None:
+                return
+            cmake_texts[rel] = text
+    units, targets = _probes_registrations(cmake_texts, errors)
+    lists = _probes_workflow_lists(workflow_text, errors)
+    registered = set(units)
+
+    selected = set()
+    for alt in lists["ctest_alts"]:
+        hits, literal = _probes_regex_hits(alt, registered,
+                                           PROBES_WORKFLOW, errors)
+        if literal:
+            name = next(iter(hits))
+            if name not in units:
+                errors.append(f"{PROBES_WORKFLOW}: the ctest -R alternative "
+                              f"'{alt}' names no unit the tree registers - "
+                              f"a renamed or removed registration left the "
+                              f"selection stale")
+        elif not hits:
+            errors.append(f"{PROBES_WORKFLOW}: the ctest -R alternative "
+                          f"'{alt}' selects nothing the tree registers")
+        selected |= hits
+
+    built = set(lists["build_all"]) | set(lists["build_posix"])
+    for step, names, posix_step in (("all-OS", lists["build_all"], False),
+                                    ("posix-only", lists["build_posix"],
+                                     True)):
+        for t in dict.fromkeys(names):
+            reg = targets.get(t)
+            if reg is None:
+                errors.append(f"{PROBES_WORKFLOW}: the {step} build names "
+                              f"target '{t}' - no target of that name is "
+                              f"registered in "
+                              f"{', '.join(PROBES_CMAKE_SOURCES)} (a "
+                              f"merged, renamed or removed target: the "
+                              f"build leg fails)")
+                continue
+            if not posix_step and not reg["on_windows"]:
+                errors.append(f"{PROBES_WORKFLOW}: the {step} build names "
+                              f"target '{t}' - its registration does not "
+                              f"run on Windows (a NOT WIN32/UNIX gate): the "
+                              f"Windows leg fails, name it in the "
+                              f"posix-only step")
+            if not reg["on_posix"]:
+                errors.append(f"{PROBES_WORKFLOW}: the {step} build names "
+                              f"target '{t}' - its registration does not "
+                              f"run on POSIX (a WIN32 gate): the Linux and "
+                              f"macOS legs fail, and no step of this "
+                              f"workflow can build it")
+            if not (reg["units"] & selected):
+                errors.append(f"{PROBES_WORKFLOW}: the {step} build names "
+                              f"target '{t}' - no unit the ctest -R "
+                              f"selection names lives in it (a stale build "
+                              f"entry, or a selection name was deleted)")
+    for u in sorted(selected & registered):
+        host = units[u]["target"]
+        if host not in built:
+            errors.append(f"{PROBES_WORKFLOW}: the ctest -R selection names "
+                          f"'{u}' whose host target '{host}' no build step "
+                          f"names - the binary is never built")
+
+    carriers = _probes_carrier_cells(cfg, errors)
+    carrier_names = set()
+    for cid, regex in carriers:
+        for alt in (a.strip() for a in regex.split("|")):
+            if not alt:
+                continue
+            hits, literal = _probes_regex_hits(alt, registered,
+                                               f"cell {cid}", errors)
+            if literal and not hits <= registered:
+                errors.append(f"cell {cid}: the ctest regex alternative "
+                              f"'{alt}' names no unit the tree registers - "
+                              f"a renamed or removed registration left the "
+                              f"carrier's pin stale")
+            carrier_names |= hits
+    ids = ", ".join(cid for cid, _ in carriers)
+    for u, reg in sorted(units.items()):
+        if (reg["gated"] and reg["on_posix"]
+                and u not in selected and u not in carrier_names):
+            errors.append(f"the probes-gated unit '{u}' (target "
+                          f"'{reg['target']}') is selected neither by "
+                          f"{PROBES_WORKFLOW}'s ctest -R nor by the "
+                          f"MDBX_PROBES carrier cell's ctest regex ({ids}) "
+                          f"- a registered probes target no CI consumer "
+                          f"carries")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("cmd", choices=("check-coverage", "check-structure",
-                                    "list-counts"))
+                                    "check-probes-targets", "list-counts"))
     ap.add_argument("--registry", default=str(REGISTRY))
     args = ap.parse_args()
 
@@ -1195,6 +1584,11 @@ def main():
     check_structure(cfg, errors)
     check_selection_default(errors)
     check_selection_policy(cfg, errors)
+    # the ci-dispatch validate-config job runs check-structure and
+    # check-coverage as separate invocations: both commands audit the
+    # ci-probes target lists through the unconditional call above, and the
+    # check-probes-targets command names it for a direct run
+    check_probes_targets(cfg, errors)
     if args.cmd == "check-coverage":
         check_coverage(cfg, errors)
         check_option_census(cfg, errors)

@@ -216,7 +216,14 @@ Per-site USDT-маркеры для внешней трассировки опи
 | `extra_probes` (`tests/ut/details/probes.c++`) | реестр/list/query/reset/arm/arm-once/disarm, fault-инъекция кода (multi-shot и однократная), alloc-fault, mode count, DEV_ASSERT-подсчёт |
 | `extra_probes_ipc` (`tests/ut/details/probes_ipc.c++`) | файловое IPC round-trip (cmd→sync→rep) |
 
-CI: `.github/workflows/ci-probes.yml` (ubuntu/windows/macos).
+CI: `.github/workflows/ci-probes.yml` (ubuntu/windows/macos). Явные списки
+имён воркфлоу — таргеты шагов сборки (`--target`) и выбор ctest `-R` — должны
+соглашаться с зарегистрированными в дереве probes-таргетами в обе стороны;
+сверку выполняет `check_probes_targets()` из `tests/ci/validate-config.py`
+(обе команды `check-structure`/`check-coverage` и выделенная
+`check-probes-targets`; замыкание покрытия — через MDBX_PROBES-carrier
+клетку реестра `tests/ci/config.json`;
+[issue #786](https://github.com/Mithril-mine/libmdbx-devel/issues/786)).
 
 ## 10. Где в коде
 

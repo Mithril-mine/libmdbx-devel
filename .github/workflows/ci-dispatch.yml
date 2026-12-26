@@ -96,10 +96,12 @@ jobs:
   validate-config:
     # Guarantee the registry is consistent, the change-addressed gate covers
     # the full axis matrix and the change-selection default base spellings
-    # agree (CI v3.5, see tests/ci/validate-config.py), and that the Python
+    # agree, and the ci-probes target lists match the registered probes
+    # targets (CI v3.5, see tests/ci/validate-config.py), and that the Python
     # tests of tests/ci pass: the orchestrator, the matrix resolver, the
     # single-cell runner's install step (tests/ci/test_run_cell.py), the
-    # testing-API pins, the selection-default consistency and the coverage
+    # testing-API pins, the selection-default consistency, the ci-probes
+    # target-lists agreement and the coverage
     # converter. A failure here blocks the whole dispatch, including the
     # weekly coverage export.
     runs-on: ubuntu-latest
@@ -154,7 +156,9 @@ jobs:
         # unit-name export check); tests/ci/test_check_license_headers.py
         # (the license-header lint of the test-suite files);
         # tests/ci/test_validate_config.py (the
-        # selection-default consistency of validate-config.py); and
+        # selection-default consistency of validate-config.py);
+        # tests/ci/test_validate_config_probes.py (the ci-probes
+        # target-lists agreement of validate-config.py); and
         # tests/ci/test_lcov_to_cobertura.py (the coverage converter). The
         # orchestrator tests read the git history of this checkout: the full
         # fetch above is what they need.

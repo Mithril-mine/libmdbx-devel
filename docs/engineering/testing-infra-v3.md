@@ -213,6 +213,20 @@ even when a run happens to select a coverage cell.
   defaults `--base` to its `DEFAULT_BASE` and the orchestrator falls back to
   the same constant (pinned by import), and the shell and workflow spellings
   equal it (pinned by text).
+- Both commands also run the ci-probes target-lists check
+  (`check_probes_targets`; the `check-probes-targets` command names it for a
+  direct run): the explicit name lists of `.github/workflows/ci-probes.yml` —
+  the build `--target` steps and the ctest `-R` selection — must agree with
+  the tree's probe registrations in both directions. Every build target is
+  registered and buildable by the step that names it and hosts a unit the
+  selection names; every selected unit's host target is built; every `-R`
+  alternative selects a registered unit; every POSIX-available unit the
+  `if(MDBX_PROBES)` gates register is selected by the workflow or pinned by
+  the registry's MDBX_PROBES carrier cell (a Windows-only gated unit stays
+  outside the closure — the registry carries no Windows probes cell by
+  design). The twice-missed list upkeep of the consolidation rounds is
+  enforced by the generic comparison instead of a private rule
+  ([#786](https://github.com/Mithril-mine/libmdbx-devel/issues/786)).
 - Both run as the blocking `validate-config` job of every dispatch and locally via
   `make test-ci-config`, together with the Python tests of `tests/ci` — the
   orchestrator (`test_orchestrate.py`, over the git history of the checkout), the
