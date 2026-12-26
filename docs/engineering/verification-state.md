@@ -48,11 +48,22 @@
      MDBX_UNABLE_EXTEND_MAPSIZE (-30785) в `mdbx_txn_begin` — отказ роста
      подтверждён рантаймом (CI run 51903696161: обе читающие ноги клеток
      win-cxx-v145-win32-debug-std23 и win-cxx-v145-x64-release-std23-nodbisp
-     упали с этим кодом); точная внутренняя ветвь отказа не установлена,
-     а ранний вывод про EPERM («хвост cannot-resize-without-un-map»)
-     тем же наблюдением опровергнут; RDONLY fast path (map->current =
+     упали с этим кодом); внутренняя ветвь отказа установлена разбором
+     фикса — veto вычитает MAY_MOVE при живом собственном слоте читателя,
+     отказ даёт probe-плечо osal_mresize() (занятый регион над mapping)
+     или отказ эксклюзивного remap-lock, а ранний вывод про EPERM
+     («хвост cannot-resize-without-un-map») наблюдением опровергнут
+     (EPERM — только при свободном регионе над mapping); RDONLY fast path (map->current =
      размер без расширения секции) недостижим через движок и unsound при
-     достижении;
+     достижении. Археология: вноситель — d672660341ed («refactor:
+     dxb_resize() принимает флаги запроса вместо режима»,
+     [issue #315](https://github.com/Mithril-mine/libmdbx-devel/issues/315),
+     26.11.11; stable-бэкпорт 9e24ded32) — до него pick-up работал с
+     2018 (un-map/remap mresize, e7922b65f), форма suspension + MAY_UNMAP
+     для неявного роста — с 2023 (a484a1f89); фикс:
+     [PR #1197](https://github.com/Mithril-mine/libmdbx-devel/pull/1197) —
+     неявный рост запрашивает remap через flag-схему
+     [issue #315](https://github.com/Mithril-mine/libmdbx-devel/issues/315);
 2. **fix-vs-docs по тройке контрактов defrag** ([#550](https://github.com/Mithril-mine/libmdbx-devel/issues/550), issue [#55](https://github.com/Mithril-mine/libmdbx-devel/issues/55)) — нужно
    решение владельца «фикс или документируем»; тесты перевернутся по
    вердикту:
