@@ -172,6 +172,12 @@
   environment variables are such state too: their set/restore goes through
   `mdbx_tst_setenv()`/`mdbx_tst_unsetenv()` of
   [tests/ut/test-env.h++](ut/test-env.h++).
+- **A binary merge keeps an explicit isolation list** — the fork scenarios,
+  the probe-fault families, the linkage specials (`--wrap`, static/dlsym),
+  the compile-flag units (`MDBX_PROBES`) and the self-exec children stay out
+  of the general clusters — in their own dedicated binaries (the fork/probes
+  clusters or standalone units), and the list of what stays standalone is
+  stated in the merge PR.
 
 <!-- @anchor: tests-agents-md-real-code -->
 ## 3. Tests must exercise the real code — no simulacra (MANDATORY)
