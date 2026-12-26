@@ -49,6 +49,51 @@ injection, the copy a session gets across root and worktree, the hook in a
 worktree workspace. The branch `skynet` is an unpublished archive; this file
 does not reference it.
 
+## Object ownership: issues, PRs, branches, worktrees
+
+Every agent keeps an explicit registry of its own objects — issues, pull
+requests, branches, worktrees and CI runs — tied to its session/task.
+
+- **The registry survives compaction and restarts**: it lives in an
+  external carrier — the session's HANDOFF file (for example
+  `HANDOFF.md` in the worktree or on the handoff branch), never in the
+  agent's working memory, which is exactly what a context compaction
+  wipes. After a compaction or restart, the active objects are
+  reconciled against the registry first.
+- **An object enters the registry when its task is received** (from the
+  owner or the coordinating session). Ownership is checked before work:
+  the issue assignee, the coordinator's assignment, the task-named
+  branch and the worktree path.
+- **The ownership marker**: while an agent works on an object, it comments
+  the issue/PR with exactly `skynet-{session-id}`. A marker with a
+  different session id means a conflict — the object is being worked on
+  by another agent; do not touch it and reconcile with the coordinator
+  or the owner. No marker on an object that the registry claims means a
+  lost or forgotten object — raise it with the coordinator.
+- **Markers are checked and maintained**: on every touch of an object the
+  agent re-reads the marker — a foreign marker means STOP and reconcile;
+  on an ownership handoff (a task moved to another agent) the previous
+  agent's marker is removed and the new agent's marker is set by the
+  new owner. Deleting a foreign marker without an ownership handoff is
+  a violation.
+- **Shared memory is ownership-marked**: the agents share memory files
+  and the store — a record written by one agent is not another agent's
+  task. Memory records and store summaries carry their author (the
+  agent/session that wrote them); before acting on a remembered item —
+  issues, PRs, tasks — the agent checks the author and the marker: a
+  record written by another agent is context, not an assignment.
+- **Foreign objects are not mutated**: no edits, no ready/merge, no
+  review cycles, no CI-run cancellations. Reading them, reviewing on the
+  coordinator's assignment, and asking questions in a foreign issue
+  remain fine — the forbidden thing is the ownership-changing action.
+- The rule's incident (2026-12-27): after a context compaction an agent
+  took the foreign
+  [PR #1197](https://github.com/Mithril-mine/libmdbx-devel/pull/1197)
+  and its issue for its own — budget wasted, another agent obstructed.
+  The same day a second agent-class failure was reported: agents do not
+  distinguish their shared-memory records from other agents' — one agent
+  "remembered" another agent's issues/PRs/tasks as its own.
+
 ## Comments on issues and pull requests
 
 - Comments posted to issues/PRs start with the line `// skynet here`. Comment
