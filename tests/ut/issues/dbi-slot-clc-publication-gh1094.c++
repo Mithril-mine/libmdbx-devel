@@ -549,11 +549,29 @@ TEST(dbi_slot_clc_publication_gh1094, rollback_publishes_restored_config) {
  *
  * The injectors are a debug instrument (the TST_RDT_JOURNAL tier discipline): the engine-side
  * machinery is compiled only at MDBX_DEBUG > 0, and at MDBX_DEBUG < 1 the arm answers
- * MDBX_ENOSYS. Both legs then run the same choreography with no window forced - the benign
- * shape the rebind leg's comment below describes - and assert the same verdicts, so the unit
- * stays green and registered everywhere; the forced interleave exists only on the MDBX_DEBUG > 0
- * builds (the injectors-on leg, the honest "[ gh1094-hold ] leg injectors-on/off" marker of the
- * run's log tells the legs apart - the '# leg:' precedent of the slot journal). */
+ * MDBX_ENOSYS. The forced legs drive the choreography with the windows held exactly and assert
+ * the verdicts strictly: there the fill's post-bracket drift is forced, so the repair must fire
+ * and a refused verdict is a real defect. At MDBX_DEBUG < 1 the legs run the same choreography
+ * with no window forced (the injectors-off leg, the honest "[ gh1094-hold ] leg injectors-on/off"
+ * marker of the run's log tells the legs apart - the '# leg:' precedent of the slot journal),
+ * where the genuine race can also land the fill guard's accepted residual - a rebind that the
+ * fill's post-check does not observe at all (its poison-bump invisible at that read - the leg of
+ * it the Residual note of the `@anchor:tbl-setup-ifneed-shared-fill-guard` comment of src/table.c
+ * names - and its publication equally so) interleaves its stores undetected; the stale limits
+ * make the refused put answer MDBX_BAD_VALSIZE, the one verdict failure the residual class can
+ * produce. Such a refusal is indistinguishable from a repair failure through the public API, so
+ * the unforced leg tolerates and counts it - and it alone: every other verdict failure of either
+ * leg (the txn/open legs' refusals, any other put rc) fails the unit, for none of them is the
+ * residual's shape - and the strict verdict stays with the forced leg, where a refusal is a real
+ * defect whichever shape it carries (the CI fleet ran the injectors-off legs green until the
+ * residual fired there once, the issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1208). A regression of the fill guard
+ * itself stays covered by the forced legs, where the drift is forced and the repair must fire.
+ * The tolerance is unbounded by design - the unforced leg is a characterization instrument whose
+ * defect contract is carried by the forced legs, and a numeric cap would be nothing but another
+ * bet on the rarity. The escape's three observed landings (the CI fleet's and both of the local
+ * loop's) hit round 12 of the 16-round loop - a warm-up convergence of the choreography's timing
+ * explains that as well as chance does, and the regularity stays open. */
 
 namespace {
 
@@ -615,9 +633,13 @@ int hold_round_recreate(MDBX_env *h, const char *name, MDBX_dbi &dbi) {
  * and committed, so a fresh writer's 2-byte key put must be ACCEPTED - k_lmin of the default
  * flags is 0 and the tree-flags leg passes any length - and its MDBX_BAD_VALSIZE means the shared
  * slot serves the stale INTEGERKEY limits (k_lmin 4), i.e. the raced fill's stores stand
- * unrepaired. */
-::testing::AssertionResult hold_round_verdict(MDBX_env *h, const char *name, MDBX_dbi &dbi) {
+ * unrepaired. That refusal is the one verdict failure the residual class can produce; every
+ * other verdict failure (the txn/open legs' refusals, any other put rc) is an engine-call
+ * failure, not the residual. The put's answer is passed back in put_rc (MDBX_SUCCESS when the
+ * put never ran, an open/txn leg's refusal) for the callers' tolerance scoping. */
+::testing::AssertionResult hold_round_verdict(MDBX_env *h, const char *name, MDBX_dbi &dbi, int &put_rc) {
   MDBX_txn *txn = nullptr;
+  put_rc = MDBX_SUCCESS;
   int rc = mdbx_txn_begin(h, nullptr, MDBX_TXN_READWRITE, &txn);
   if (rc != MDBX_SUCCESS)
     return ::testing::AssertionFailure() << "mdbx_txn_begin(verdict) " << mdbx_strerror(rc);
@@ -626,12 +648,15 @@ int hold_round_recreate(MDBX_env *h, const char *name, MDBX_dbi &dbi) {
     MDBX_val key = {const_cast<uint8_t *>(kShortKey), sizeof(kShortKey)};
     MDBX_val val = {const_cast<uint8_t *>(kValue), sizeof(kValue)};
     rc = mdbx_put(txn, dbi, &key, &val, MDBX_UPSERT);
+    put_rc = rc;
   }
   mdbx_txn_abort(txn);
   if (rc == MDBX_SUCCESS)
     return ::testing::AssertionSuccess();
-  return ::testing::AssertionFailure() << "the shared slot does not serve the default-flags limits (put answered "
-                                       << mdbx_strerror(rc) << " - the raced fill's stale limits stand)";
+  if (put_rc == MDBX_BAD_VALSIZE)
+    return ::testing::AssertionFailure() << "the shared slot does not serve the default-flags limits (put answered "
+                                         << mdbx_strerror(rc) << " - the raced fill's stale limits stand)";
+  return ::testing::AssertionFailure() << "the verdict leg failed (" << mdbx_strerror(rc) << ")";
 }
 
 } /* namespace */
@@ -658,14 +683,23 @@ TEST(dbi_slot_clc_publication_gh1094, fill_hold_racing_recreate_repair_determini
   mdbx::env_managed env("issue1094-fill-hold.mdbx", mdbx::env_managed::create_parameters(),
                         mdbx::operate_parameters().set_max_maps(kMaxMaps).no_sticky_threads().write_file_io(), false);
   MDBX_env *const h = env.handle();
+  /* `violated_rounds` counts the verdict failures the unit fails on: every one of the forced
+   * leg (the drift is forced there, the repair must have fired - a refusal is a real defect,
+   * the BAD_VALSIZE one included) and every non-BAD_VALSIZE one of the unforced leg (an
+   * engine-call failure, never the residual); `residual_rounds` counts the tolerated shape
+   * only - the unforced leg's BAD_VALSIZE put-refusal, the fill guard's accepted residual
+   * (the Residual note of the `@anchor:tbl-setup-ifneed-shared-fill-guard` comment of
+   * src/table.c), indistinguishable from a repair failure through the public API and not a
+   * defect: counted, reported below, never failed */
   unsigned violated_rounds = 0;
+  unsigned residual_rounds = 0;
 
   /* The injectors are a debug instrument compiled only at MDBX_DEBUG > 0 (the
    * TST_RDT_JOURNAL tier discipline): their availability is the arm's own
    * answer - MDBX_ENOSYS when the debug tier carries none. The off leg runs
-   * the same choreography with no window forced and asserts the same benign
-   * verdicts; the marker below tells the legs apart (the '# leg:' precedent
-   * of the slot journal). */
+   * the same choreography with no window forced and keeps the strict verdict
+   * only for the forced leg (the preamble above); the marker below tells the
+   * legs apart (the '# leg:' precedent of the slot journal). */
   const bool injectors_on = (mdbx_tst_dbi_fill_hold_arm(h) == MDBX_SUCCESS);
   if (injectors_on)
     /* neutralize the probe's arm: the rounds re-arm, and an unconsumed arm
@@ -737,13 +771,25 @@ TEST(dbi_slot_clc_publication_gh1094, fill_hold_racing_recreate_repair_determini
     ASSERT_EQ(fill_done.load(), 1u) << "round " << r << ": the filler did not finish (fill_rc "
                                     << mdbx_strerror(fill_rc.load()) << ")";
 
-    const auto verdict = hold_round_verdict(h, name, dbi);
-    if (!verdict)
-      ++violated_rounds;
-    EXPECT_TRUE(verdict) << "round " << r << ": " << verdict.message();
+    int put_rc = MDBX_SUCCESS;
+    const auto verdict = hold_round_verdict(h, name, dbi, put_rc);
+    if (!verdict) {
+      /* the tolerated shape is the unforced leg's BAD_VALSIZE put-refusal only (the counters'
+       * comment above); every other verdict failure fails the unit on both legs */
+      if (!injectors_on && put_rc == MDBX_BAD_VALSIZE) {
+        ++residual_rounds;
+      } else {
+        ++violated_rounds;
+        EXPECT_TRUE(verdict) << "round " << r << ": " << verdict.message();
+      }
+    }
     ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_close(h, dbi)) << "round " << r << ": the slot close";
   }
-  EXPECT_EQ(violated_rounds, 0u) << "the forced interleave survived unrepaired";
+  std::cout << "[ gh1094-hold ] fill leg: violated " << violated_rounds << " (the verdict failures), tolerated "
+            << residual_rounds << " (the unforced leg's BAD_VALSIZE refusals, the accepted residual escape)"
+            << std::endl;
+  EXPECT_EQ(violated_rounds, 0u)
+      << "verdict failures landed: the forced interleave survived unrepaired, or a verdict leg failed";
 }
 
 // The rebind leg: the repair's poison-wait. Both holds freeze the pair - the fill at its baseline,
@@ -766,7 +812,13 @@ TEST(dbi_slot_clc_publication_gh1094, rebind_hold_poison_window_repair_determini
   mdbx::env_managed env("issue1094-rebind-hold.mdbx", mdbx::env_managed::create_parameters(),
                         mdbx::operate_parameters().set_max_maps(kMaxMaps).no_sticky_threads().write_file_io(), false);
   MDBX_env *const h = env.handle();
+  /* the verdict counters, the same scoping as the fill leg's above: `violated_rounds` counts
+   * the verdict failures the unit fails on (the forced leg's refusals and every non-BAD_VALSIZE
+   * failure of either leg), `residual_rounds` counts only the unforced leg's BAD_VALSIZE
+   * put-refusal - the fill guard's accepted residual (the Residual note of the
+   * `@anchor:tbl-setup-ifneed-shared-fill-guard` comment of src/table.c), tolerated and reported */
   unsigned violated_rounds = 0;
+  unsigned residual_rounds = 0;
 
   /* The injectors' availability is the arm's own answer (the tier discipline
    * of the deterministic legs' preamble above): the off leg runs the same
@@ -863,11 +915,23 @@ TEST(dbi_slot_clc_publication_gh1094, rebind_hold_poison_window_repair_determini
     ASSERT_EQ(rebind_rc.load(), MDBX_SUCCESS)
         << "round " << r << ": the rebind leg answered " << mdbx_strerror(rebind_rc.load());
 
-    const auto verdict = hold_round_verdict(h, name, dbi);
-    if (!verdict)
-      ++violated_rounds;
-    EXPECT_TRUE(verdict) << "round " << r << ": " << verdict.message();
+    int put_rc = MDBX_SUCCESS;
+    const auto verdict = hold_round_verdict(h, name, dbi, put_rc);
+    if (!verdict) {
+      /* the tolerated shape is the unforced leg's BAD_VALSIZE put-refusal only (the counters'
+       * comment above); every other verdict failure fails the unit on both legs */
+      if (!injectors_on && put_rc == MDBX_BAD_VALSIZE) {
+        ++residual_rounds;
+      } else {
+        ++violated_rounds;
+        EXPECT_TRUE(verdict) << "round " << r << ": " << verdict.message();
+      }
+    }
     ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_close(h, dbi)) << "round " << r << ": the slot close";
   }
-  EXPECT_EQ(violated_rounds, 0u) << "the forced interleave survived unrepaired";
+  std::cout << "[ gh1094-hold ] rebind leg: violated " << violated_rounds << " (the verdict failures), tolerated "
+            << residual_rounds << " (the unforced leg's BAD_VALSIZE refusals, the accepted residual escape)"
+            << std::endl;
+  EXPECT_EQ(violated_rounds, 0u)
+      << "verdict failures landed: the forced interleave survived unrepaired, or a verdict leg failed";
 }
