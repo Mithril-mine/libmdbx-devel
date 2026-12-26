@@ -572,6 +572,17 @@ cell's.
   case dominates a unit's runtime, the manifest value is derived from that
   case's time, the case count and a wide-cell margin — not from a nominal
   whole-unit run.
+- **The Valgrind wall-time red line is enforced, not remembered**: a unit
+  measured over 1800 s wall under memcheck — 2× the 900 s rework line of
+  issue [#1074](https://github.com/Mithril-mine/libmdbx-devel/issues/1074) —
+  fails the make. `make test-memcheck` runs
+  [`tests/ci/check-valgrind-walltime.py`](ci/check-valgrind-walltime.py)
+  on the `@cmake-ninja-memcheck` tree right after its `ctest -T memcheck`
+  step (the checker reads the run's DynamicAnalysis logs, the in-flight
+  `.tmp*` ones included, and lists the offenders). The line bounds the
+  measured wall time, not the `TIMEOUT` budget: a unit over it is reworked
+  (scaled or shrunk under Valgrind, or split — the issue's item 2), never
+  re-budgeted by a higher manifest value.
 
 ## 7. Cross-platform correctness
 
