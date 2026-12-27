@@ -164,11 +164,22 @@
   unset debug flag or an armed probe leaks into the next unit of the
   same binary (the gh0116 stack-smash class). Note what is actually
   enforced: the per-entry runs do not catch such leaks, and the
-  whole-binary coverage exists only where a whole-binary entry exists
-  (the `rkl-full` shape); the `t_issues-*` clusters have none, so their
-  whole-binary health is checked manually (as the
-  [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656) review did) —
-  adding per-cluster unfiltered entries is the owner's decision. The process
+  whole-binary coverage exists where a whole-binary entry exists — and
+  every merged cluster carries one now (the owner's decision of issue
+  [#798](https://github.com/Mithril-mine/libmdbx-devel/issues/798)): each
+  `t_<area>-*` binary has a `<slug>-full` ctest entry (the
+  `add_gtest_full()` helper of
+  [cmake/testing.cmake](../cmake/testing.cmake) — the binary unfiltered
+  under `--gtest_shuffle`, all its units in the one process; the entry is
+  absent where the target is not built), labelled `ut.heavy` so it runs in
+  the full-scope nightly runs alone (the Windows full-scope cells —
+  win-gate and win-nightly — exclude the `-full$` names by their
+  `ctest.exclude`, the wall-time protection their durable-commit cost
+  dictates), with the `TIMEOUT` set to the sum of the cluster's
+  per-unit manifest bases. The standalone binaries keep their bespoke full
+  runs (`rkl-full`, `get-cached-full`, with their own env profiles); a new
+  standalone unit that leaks process-global state needs the same treatment.
+  The process
   environment variables are such state too: their set/restore goes through
   `mdbx_tst_setenv()`/`mdbx_tst_unsetenv()` of
   [tests/ut/test-env.h++](ut/test-env.h++).
@@ -342,7 +353,10 @@ Therefore:
   named by the unit registration: the ctest entry exports
   `MDBX_TST_UNIT_NAME` (cmake/testing.cmake) and the owner derives the name
   from it - the unit name plus the `.log` suffix (the CI artifact
-  collection gathers `tests/**/*.log`); a local run outside ctest falls
+  collection gathers `tests/**/*.log`; a whole-binary `<cluster>-full`
+  entry exports the entry's own name - its units share that one record
+  file, see "Merged clusters run each unit in its own process" above); a
+  local run outside ctest falls
   back to the executable name (for local debugging; the CI exports the
   variable, all but the hand-written `rkl-full` and `get-cached-full`
   entries, which bypass the chain and have no record owner today). The

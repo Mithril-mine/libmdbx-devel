@@ -80,6 +80,23 @@ TEST(probes_ipc, file_round_trip) {
   ASSERT_EQ(0, mdbx_tst_probe_ctl("sync", reply, sizeof(reply)));
   EXPECT_NE(strstr(reply, "ok"), nullptr);
 
+  /* The IPC directory is latched into the registry once per process (the
+   * mprobe_lazy_init() latch reads MDBX_PROBE_CTL at the registry's first
+   * touch). A whole-binary sibling that touched the registry before this
+   * unit - any unit of the merged binary running ahead of this one under
+   * --gtest_shuffle - latched it without the directory, and the env above
+   * cannot re-arm the latch: the run's drain stays inert and the rep file
+   * will never appear. The filtered entry (the unit's own process) always
+   * latches the directory itself and carries the coverage; here the
+   * unavailable instrument degrades to a skip with the reason
+   * (tests/AGENTS.md, "Merged clusters run each unit in its own process"). */
+  if (!mdbx_tst_probe_ipc_active()) {
+    fs::remove_all(kDir, ec);
+    GTEST_SKIP() << "the probe registry latched without the IPC directory "
+                    "(a sibling unit of the whole-binary run consumed the "
+                    "once-per-process latch)";
+  }
+
   /* Wait for the lazy drain to have produced replies. */
   snprintf(path, sizeof(path), "%s/rep", dir.c_str());
   FILE *rep = fopen(path, "rb");

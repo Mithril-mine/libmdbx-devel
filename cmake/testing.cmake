@@ -1094,6 +1094,96 @@ int main() { return 0; }
     endif()
   endfunction(add_gtest_unit)
 
+  # Registers the whole-binary (unfiltered) ctest entry of a MERGED multi-unit
+  # gtest binary - the per-cluster `-full` entry (issue
+  # https://github.com/Mithril-mine/libmdbx-devel/issues/798): the entry runs
+  # the binary with no --gtest_filter, all its units in the one process under
+  # --gtest_shuffle, so a leaked process-global state fails in CI instead of a
+  # manual run (tests/AGENTS.md, "Merged clusters run each unit in its own
+  # process"). The name convention follows the `rkl-full`/`get-cached-full`
+  # predecessors: the cluster's CTest slug (the target minus the `t_` prefix)
+  # plus `-full`; the record goes to the entry's own name (the
+  # MDBX_TST_UNIT_NAME below), never colliding with a per-unit writer.
+  # The chain is the add_gtest_unit() one: the ASAN options, the
+  # FIXTURES_REQUIRED ut-dlls wait, the platform scale (the in-test budgets of
+  # the cluster's units must scale exactly like they do on the filtered
+  # entries - the scaled hard TIMEOUT backs them). The PROBES option mirrors
+  # the filtered entries of the probe-driven units: where a cluster's units
+  # carry the MDBX_PROBES=1 export on their own entries, the whole-binary
+  # entry passes PROBES to activate the registry for the run too - and only
+  # there. Unactivated, a site's fire is a relaxed-load early-return
+  # (mdbx_probe_fire(), src/logging_and_debug.c) - the whole-binary run pays
+  # near nothing for the sites; activated, every fire pays the IPC drain and
+  # the record update, and the per-operation sites (the tree-search/cursor
+  # watch family) fire on every unit of the run - a cost the units' own
+  # unactivated reference runtimes (what the sum below keys on) does not
+  # carry. The budgets key the CI reference shape: the DEEP matrix switches
+  # (tests/ut/cursor/distance_scroll_distribute.c++) compile DEEP 5
+  # "caution, very long" into a local non-CI, non-memcheck, NDEBUG Linux
+  # build alone - every CI cell defines MDBX_CI (the `if(CI)` configure
+  # guard, CMakeLists.txt) and gets DEEP 4 (observed 2026-12-27: a local
+  # whole-binary t_cursor-nav run at DEEP 5 took 793.7s against the 510s
+  # sum ceiling; the CI-shaped reference is the units' own ~130s); where the
+  # bus is not built in the export is inert, like on the filtered entries.
+  # No manifest lookup: the whole-binary TIMEOUT is the cluster's envelope -
+  # the caller passes the sum of the cluster's per-unit manifest bases
+  # (tests/test-timeouts.cmake; each base is ~3x its unit's runtime in the
+  # slowest reference configuration, so the sum is ~3x the whole-binary run's
+  # runtime there - the same calibration one level up), and the mandatory
+  # argument keeps that derivation explicit. The caller passes the labels:
+  # the cluster's area label plus `ut.heavy` (the fast scope excludes
+  # ut.heavy, the full-scope nightlies run the entry, and the Windows
+  # full-scope cells - win-gate and win-nightly - exclude the `-full$`
+  # names - tests/ci/config.json). Where the
+  # target is absent (no GoogleTest at the requested standard, the
+  # tools/probes/platform gates) the entry is left absent - the guarded
+  # get-cached-full registration is the precedent.
+  function(add_gtest_full binary name)
+    set(options PROBES)
+    set(oneValueArgs TIMEOUT)
+    set(multiValueArgs LABELS)
+    cmake_parse_arguments(params "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
+
+    if(params_UNPARSED_ARGUMENTS)
+      message(FATAL_ERROR "Unknown keywords given to add_gtest_full(): \"${params_UNPARSED_ARGUMENTS}\".")
+    endif()
+
+    if(NOT TARGET ${binary})
+      # The cluster binary is not built: no entry, like the guarded
+      # get-cached-full registration (see the comment at the bottom of
+      # tests/CMakeLists.txt).
+      return()
+    endif()
+    if(NOT params_TIMEOUT)
+      message(FATAL_ERROR "add_gtest_full(${binary} ${name}): no TIMEOUT - pass the sum of"
+                " the cluster's per-unit manifest bases (tests/test-timeouts.cmake)")
+    endif()
+    add_test(NAME ${name} COMMAND $<TARGET_FILE:${binary}> --gtest_shuffle)
+    if(MDBX_TESTS_ASAN_OPTIONS)
+      set_property(TEST ${name} APPEND PROPERTY
+        ENVIRONMENT "${MDBX_TESTS_ASAN_OPTIONS}")
+    endif()
+    if(UT_DLL_COPY_TEST)
+      # The `ut_copy_dlls` pseudo-test copies the shared libraries required at
+      # runtime (e.g. googletest DLLs); wait for it via the ctest fixture, as
+      # add_gtest_unit() does.
+      set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED ut-dlls)
+    endif()
+    set_tests_properties(${name} PROPERTIES TIMEOUT ${params_TIMEOUT})
+    if(params_LABELS)
+      set_tests_properties(${name} PROPERTIES LABELS "${params_LABELS}")
+    endif()
+    mdbx_test_timeout_scale_factor(mdbx_gtest_scale)
+    set_property(TEST ${name} APPEND PROPERTY
+      ENVIRONMENT "MDBX_TEST_TIMEOUT_SCALE=${mdbx_gtest_scale}")
+    if(params_PROBES)
+      set_property(TEST ${name} APPEND PROPERTY
+        ENVIRONMENT "MDBX_PROBES=1")
+    endif()
+    set_property(TEST ${name} APPEND PROPERTY
+      ENVIRONMENT "MDBX_TST_UNIT_NAME=${name}")
+  endfunction(add_gtest_full)
+
 endif(BUILD_TESTING)
 
 cmake_policy(POP)

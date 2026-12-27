@@ -336,7 +336,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=ON without-msvc-crt=ON"
     },
@@ -351,7 +351,9 @@
         "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
         "-DMDBX_CHECKING=1"
       ],
-      "ctest": null,
+      "ctest": {
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
+      },
       "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON without-msvc-crt=ON; the win-nightly profile"
     },
     {
@@ -367,7 +369,9 @@
         "-DMDBX_ENABLE_EXCLUSIVE_FASTPATH:BOOL=OFF",
         "-DMDBX_AVOID_MSYNC:BOOL=OFF"
       ],
-      "ctest": null,
+      "ctest": {
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
+      },
       "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=ON without-msvc-crt=OFF; the win-nightly profile; EXCLUSIVE_FASTPATH=OFF (no test distinguishes the shapes today - gh0179 asserts its fastpath invariant only in the ON build, the rest of the unit runs under OFF); AVOID_MSYNC=OFF",
       "expected_sec": 1106
     },
@@ -383,7 +387,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON without-msvc-crt=OFF; the win-nightly profile",
       "expected_sec": 1106
@@ -400,7 +404,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=OFF without-msvc-crt=ON; the win-nightly profile",
       "expected_sec": 1106
@@ -417,7 +421,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=OFF without-msvc-crt=ON; the win-nightly profile",
       "expected_sec": 1106
@@ -436,7 +440,7 @@
         "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=OFF without-msvc-crt=OFF; the win-nightly profile",
       "expected_sec": 2212
@@ -454,7 +458,7 @@
         "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=OFF without-msvc-crt=OFF; the win-nightly profile",
       "expected_sec": 1106
@@ -472,7 +476,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v143 target=Win32 Debug dll=OFF without-msvc-crt=OFF; the win-nightly profile",
       "expected_sec": 2212
@@ -490,7 +494,7 @@
         "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=OFF without-msvc-crt=OFF; the win-nightly profile",
       "expected_sec": 1106
@@ -506,7 +510,9 @@
         "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
         "-DMDBX_CHECKING=1"
       ],
-      "ctest": null,
+      "ctest": {
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
+      },
       "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=ON without-msvc-crt=ON; the win-nightly profile"
     },
     {
@@ -550,7 +556,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=ON without-msvc-crt=OFF; the win-nightly profile",
       "expected_sec": 1106
@@ -568,7 +574,7 @@
         "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=ON without-msvc-crt=OFF; the win-nightly profile",
       "expected_sec": 1106
@@ -600,7 +606,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v145 target=ARM64 Release dll=ON without-msvc-crt=OFF; ARM64 beta-runner, full smoke suite; the win-nightly profile",
       "expected_sec": 1106
@@ -617,7 +623,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=OFF without-msvc-crt=ON; the win-nightly profile",
       "expected_sec": 1106
@@ -634,7 +640,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=OFF without-msvc-crt=ON; the win-nightly profile",
       "expected_sec": 1106
@@ -681,7 +687,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v145 target=x64 Debug dll=OFF without-msvc-crt=OFF; the win-nightly profile",
       "expected_sec": 2212
@@ -697,7 +703,9 @@
         "-DMDBX_WITHOUT_MSVC_CRT:BOOL=OFF",
         "-DMDBX_CHECKING=1"
       ],
-      "ctest": null,
+      "ctest": {
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
+      },
       "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=OFF without-msvc-crt=OFF"
     },
     {
@@ -713,7 +721,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v145 target=Win32 Debug dll=OFF without-msvc-crt=OFF; the win-nightly profile",
       "expected_sec": 2212
@@ -730,7 +738,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v145 target=Win32 Release dll=OFF without-msvc-crt=OFF; the win-nightly profile",
       "expected_sec": 1106
@@ -778,7 +786,9 @@
         "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
         "-DMDBX_CHECKING=1"
       ],
-      "ctest": null,
+      "ctest": {
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
+      },
       "note": "ci-windows-mscl studio=18 target=x64 Release dll=ON without-msvc-crt=ON; the win-nightly profile"
     },
     {
@@ -856,7 +866,9 @@
         "-DMDBX_WITHOUT_MSVC_CRT:BOOL=OFF",
         "-DMDBX_CHECKING=1"
       ],
-      "ctest": null,
+      "ctest": {
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
+      },
       "note": "ci-windows-mscl studio=18 target=x64 Release dll=ON without-msvc-crt=OFF; CXXFLAGS=-fno-elide-constructors: the copies are really made here - a pin that depends on a copy is seen here, an eliding compiler is blind to it (https://github.com/Mithril-mine/libmdbx-devel/pull/962)"
     },
     {
@@ -909,7 +921,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-mscl studio=18 target=x64 Release dll=OFF without-msvc-crt=ON; the win-nightly profile",
       "expected_sec": 1106
@@ -966,7 +978,7 @@
         "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-mscl studio=18 target=x64 Debug dll=OFF without-msvc-crt=OFF; the win-nightly profile",
       "expected_sec": 2212
@@ -986,7 +998,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-mscl studio=18 target=x64 Release dll=OFF without-msvc-crt=OFF; the win-nightly profile",
       "expected_sec": 1106
@@ -1042,7 +1054,7 @@
         "-DMDBX_BUILD_CXX:BOOL=OFF"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-mingw Debug dll=ON without-msvc-crt=ON bitness=64",
       "build_parallel": 4
@@ -1096,7 +1108,9 @@
         "-DMDBX_DEBUG=1",
         "-DMDBX_BUILD_CXX:BOOL=OFF"
       ],
-      "ctest": null,
+      "ctest": {
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
+      },
       "note": "ci-windows-mingw Debug dll=ON without-msvc-crt=ON bitness=32; the -m32 via CMAKE_C/CXX_FLAGS; the i686 toolchain via the install step (pacman -S mingw-w64-i686-toolchain; the toolchain group carries no make - mingw32-make resolves from the runner's inherited PATH, make is architecture-agnostic); the win-nightly profile",
       "build_parallel": 4
     },
@@ -1116,7 +1130,9 @@
         "-DMDBX_BUILD_CXX:BOOL=ON",
         "-DMDBX_ENABLE_BIGFOOT:BOOL=OFF"
       ],
-      "ctest": null,
+      "ctest": {
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
+      },
       "note": "ci-windows-mingw Release dll=ON without-msvc-crt=OFF bitness=64; the win-nightly profile; BIGFOOT=OFF (the fast-set bigfoot-off carrier)",
       "build_parallel": 4,
       "expected_sec": 523
@@ -1149,7 +1165,9 @@
         "-DMDBX_DEBUG=0",
         "-DMDBX_BUILD_CXX:BOOL=ON"
       ],
-      "ctest": null,
+      "ctest": {
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
+      },
       "note": "ci-windows-mingw Release dll=ON without-msvc-crt=OFF bitness=32; the -m32 via CMAKE_C/CXX_FLAGS; the i686 toolchain via the install step (pacman -S mingw-w64-i686-toolchain; the toolchain group carries no make - mingw32-make resolves from the runner's inherited PATH, make is architecture-agnostic); the win-nightly profile",
       "build_parallel": 4
     },
@@ -1169,7 +1187,7 @@
         "-DMDBX_BUILD_CXX:BOOL=ON"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-mingw Release dll=OFF without-msvc-crt=OFF bitness=64; the win-nightly profile",
       "build_parallel": 4,
@@ -1203,7 +1221,9 @@
         "-DMDBX_DEBUG=0",
         "-DMDBX_BUILD_CXX:BOOL=ON"
       ],
-      "ctest": null,
+      "ctest": {
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
+      },
       "note": "ci-windows-mingw Release dll=OFF without-msvc-crt=OFF bitness=32; the -m32 via CMAKE_C/CXX_FLAGS; the i686 toolchain via the install step (pacman -S mingw-w64-i686-toolchain; the toolchain group carries no make - mingw32-make resolves from the runner's inherited PATH, make is architecture-agnostic); the win-nightly profile",
       "build_parallel": 4
     },
@@ -1246,7 +1266,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-cxx-msvc toolset=v142 cxxstd=11 target=x64 Debug"
     },
@@ -1550,7 +1570,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-cxx-msvc toolset=v143 cxxstd=14 target=x64 Debug; the win-nightly profile",
       "expected_sec": 2212
@@ -1663,7 +1683,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "build_only": false,
       "note": "ci-cxx-msvc toolset=v143 ARM64, runs on the windows-11-vs2026-arm runner (arm64 runs natively on windows-11-vs2026-arm, see the arm64 memory-order note in testing-infra-v3.md); std17+checked-tier: the gtest units register and run here, the alias transport included (MDBX_META_RW_ALIAS is ON by default)"
@@ -1994,7 +2014,7 @@
         "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-cxx-msvc toolset=v145 cxxstd=23 target=Win32 Debug"
     },
@@ -2661,7 +2681,7 @@
         "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=OFF without-msvc-crt=OFF; all ENABLE_* inverted (alt-options); the win-nightly profile",
       "expected_sec": 620
@@ -2680,7 +2700,7 @@
         "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "win-gate; MDBX_META_RW_ALIAS=OFF (non-default, the option-off leg): the master's two-write pwrite() transport runs here and the alias units self-skip, the commit protocol itself is pinned by the gh0710/gh0882 units under the option-off transport"
     },
@@ -2714,7 +2734,7 @@
         "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON without-msvc-crt=OFF; NATIVE_SEH=OFF"
     },
@@ -2764,7 +2784,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|rkl-full|get-cached-full"
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
       },
       "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=ON without-msvc-crt=ON; the win-nightly profile",
       "expected_sec": 1106
@@ -3034,7 +3054,8 @@
     "push-quick profile: the linux, macos, android and windows legs (v142 win2022, v145 winlatest, mingw), fast scope, on every push to master and on every pull_request. The macos pair covers the two macOS axes: macos-latest (the current macOS arm64 image) and xcode-27 (macOS 27 + Xcode 27, the temporary forward axis until the macos-latest label migrates to macOS 27); the FUTEX flavor cell (AUTO with deployment target 14.4) stays nightly in mac-nightly. The android build-only leg keeps the android-21 framework/engine compilation gated on every change.",
     "the nightly profiles belong to the platform workflows (ci-linux/ci-windows/ci-macos/ci-android, full scope; ci-windows runs the win-gate and win-nightly profiles); the CI_NIGHTLY marker (GTEST_SHUFFLE) travels via the ci-run.yml nightly input; ci-linux additionally runs the classic `make check` gate.",
     "compat-audit profiles: the weekly compat-audit night (the owner's decision, 2026-12-25) - the cells of no other profile, the on-demand compatibility capacity (dispatchable per cell through ci-dispatch) run as a periodic gate: compat-audit-windows on the ci-windows schedule and compat-audit-android on the ci-android schedule, each cron two hours before its workflow's nightly leg on the same clock (the night from Thursday to Friday); the audit's reds triage like any red. validate-config check-structure pins each compat-audit-* profile to exactly the cells of no other profile, so a cell joining or leaving the profile-less mass moves the audit's lists; canonical statement: tests/AGENTS.md, the Coverage honesty section.",
-    "Option census accounting (validate-config check-coverage): the option states with no carrier in any scheduled profile, by design - MDBX_TXN_CHECKOWNER=OFF, MDBX_ENABLE_FAKE_NESTED_READONLY_TRANSACTIONS=ON, MDBX_META_RW_GUARD=OFF over ALIAS=ON, MDBX_PROBES (the census-default ON is pinned explicitly by the linux-gcc-ubuntu-latest-debug-probes-cxx-on carrier; the OFF state has no scheduled carrier - the dist/amalgamated builds' shape), MDBX_USE_MINCORE=OFF, MDBX_AVOID_FTOK=ON, MDBX_DISABLE_VALIDATION=ON, MDBX_DISABLE_GNU_SOURCE=ON, MDBX_APPLE_SPEED_INSTEADOF_DURABILITY=ON, MDBX_DEBUG_SPILLING=non-zero, MDBX_DEBUG_SEARCH_DISPATCHING=non-zero, MDBX_DEBUG_SEARCH_BRANCHLESS=non-zero, MDBX_DEBUG_GCU=non-zero, MDBX_BUILD_TOOLS=OFF, MDBX_INSTALL_STATIC=ON, MDBX_INSTALL_MANPAGES=OFF, MDBX_LINK_TOOLS_NONSTATIC=ON, and the auto-detected options left unpinned (MDBX_TRUST_RTC, MDBX_ENV_CHECKPID, MDBX_ARCH_TSO, MDBX_MMAP_NEEDS_JOLT, MDBX_USE_OFDLOCKS, MDBX_USE_FALLOCATE) - every other option state must be carried by a scheduled cell."
+    "Option census accounting (validate-config check-coverage): the option states with no carrier in any scheduled profile, by design - MDBX_TXN_CHECKOWNER=OFF, MDBX_ENABLE_FAKE_NESTED_READONLY_TRANSACTIONS=ON, MDBX_META_RW_GUARD=OFF over ALIAS=ON, MDBX_PROBES (the census-default ON is pinned explicitly by the linux-gcc-ubuntu-latest-debug-probes-cxx-on carrier; the OFF state has no scheduled carrier - the dist/amalgamated builds' shape), MDBX_USE_MINCORE=OFF, MDBX_AVOID_FTOK=ON, MDBX_DISABLE_VALIDATION=ON, MDBX_DISABLE_GNU_SOURCE=ON, MDBX_APPLE_SPEED_INSTEADOF_DURABILITY=ON, MDBX_DEBUG_SPILLING=non-zero, MDBX_DEBUG_SEARCH_DISPATCHING=non-zero, MDBX_DEBUG_SEARCH_BRANCHLESS=non-zero, MDBX_DEBUG_GCU=non-zero, MDBX_BUILD_TOOLS=OFF, MDBX_INSTALL_STATIC=ON, MDBX_INSTALL_MANPAGES=OFF, MDBX_LINK_TOOLS_NONSTATIC=ON, and the auto-detected options left unpinned (MDBX_TRUST_RTC, MDBX_ENV_CHECKPID, MDBX_ARCH_TSO, MDBX_MMAP_NEEDS_JOLT, MDBX_USE_OFDLOCKS, MDBX_USE_FALLOCATE) - every other option state must be carried by a scheduled cell.",
+    "The whole-binary (unfiltered) cluster entries: every merged t_<area>-* binary carries a <slug>-full ctest entry (issue https://github.com/Mithril-mine/libmdbx-devel/issues/798, the add_gtest_full() helper of cmake/testing.cmake; ut.heavy-labelled, so the fast scope excludes them by -LE ut\\.heavy, and the full-scope nightlies run them). The Windows full-scope cells (win-gate and win-nightly) exclude the whole-binary entries by the -full$ name suffix - the extension of the former rkl-full|get-cached-full pair, the same wall-time protection: a whole-binary run of every cluster would multiply the suites' wall on the Windows cells whose durable-commit cost dominates, so their whole-binary runs are carried by the other nightlies (linux/mac/android) alone, while the units' own filtered coverage on Windows is untouched, the win-gate legs included."
   ],
   "zones_notes": "CI v3.5 model: change-addressed gate = union(push-quick, win-gate). Push on master and every pull_request run push-quick (fast scope; Windows = v142 on win2022 + v145 on winlatest + mingw). A change touching any common_prefix (src/, CMakeLists.txt, mdbx.h, .github/workflows/, ...) is addressed by change-addressed = push-quick∪win-gate, which covers the full Windows axis matrix (v142/v143/v145, mscl, mingw, x64/win32/arm64, mscrt on/off, shared on/off, debug/release), Linux, macos, android. The repeated stochastic coverage belongs to the platform-nightly full-scope profiles (linux-nightly, win-gate, win-nightly, mac-nightly, android-nightly; ci-linux also runs `make check`); the sizes are the registry's own - tests/ci/select-cells.py --profile <name> answers one. Consistency and axis coverage are enforced by tests/ci/validate-config.py (CI job + make test-ci-config). The win-arm64 profile is dispatch-only (no scheduled workflow consumes it; all of its cells but the v145-arm64-release DLL/CRT cell, which also rides win-nightly, belong to no other profile).",
   "common_prefixes": [

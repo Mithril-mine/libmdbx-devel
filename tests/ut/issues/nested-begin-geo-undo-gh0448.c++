@@ -68,6 +68,12 @@ TEST(nested_begin_geo_undo_gh0448, failed_nested_begin_keeps_parent_geometry) {
    * has been mutated yet */
   char reply[256];
   ASSERT_EQ(0, mdbx_probe_ctl("reset txn_nested_start_enomem", reply, sizeof reply));
+  /* the seen-counter of the observed site is cumulative per process: zero
+   * it for this scenario's window, or a whole-binary sibling's fires
+   * (--gtest_shuffle of the <cluster>-full entries, tests/AGENTS.md
+   * "Merged clusters run each unit in its own process") land in the
+   * assertion below */
+  ASSERT_EQ(0, mdbx_probe_ctl("reset txn_nested_geo_undo", reply, sizeof reply));
   char fault_cmd[128];
   std::snprintf(fault_cmd, sizeof fault_cmd, "fault txn_nested_start_enomem %d", (int)MDBX_ENOMEM);
   ASSERT_EQ(0, mdbx_probe_ctl(fault_cmd, reply, sizeof reply));
