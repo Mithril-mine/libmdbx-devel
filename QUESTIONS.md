@@ -1,157 +1,58 @@
-# QUESTIONS.md — gh0817-shrink (issue #817, the closing pin-map shrink)
+# QUESTIONS.md — gh1240-envmode (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1240, the macOS FUTEX envmode refusals)
 
 Open questions / contradictions met on the way, per the brief. None of them
 blocked the work; each is stated with what the tree shows and what was done.
-Places are named by file, unit and leg — the anchor rule, never by a line
+Places are named by file, unit and function — the anchor rule, never by a line
 number.
 
-## 1. The brief's premise "these run on the DURABLE default today" is false for the declaration sites
+## 1. The failure numbers' direction is inverted: the envmode-diff ERROR prints its two values swapped
 
-The brief names six declaration sites (in managed-dtor-lifetime-gh0060.c++ the
-declarations of both its legs, nested-spill-abort-gh0010.c++'s `all` leg,
-txn-lifecycle-stress-gh0011.c++'s `all` leg, and options-flags-roundtrip-gh0318.c++'s
-`roundtrip_make_flags` and `read_on_writer_thread` legs) as "the 6 DURABLE
-DECLARATION SITES ... these run on the DURABLE default today (the follow-up
-assignment after the assignments was NOT applied; they are NOT light)".
+The brief (and the issue's reading) decode the red signature
+`current mode/flags 0x12054000 incompatible with requested 0x0` as "the
+region's envmode 0x12054000 against the opener's request 0x0". The tree says
+the opposite: the ERROR statement beside the `env_rigorous_envmode_diff()` call
+in `env_open()` passes `env->flags` (the opener's request) into the
+"current mode/flags" slot and `snap_flags` (the region's stored envmode) into
+the "requested" slot — the two arguments sit in each other's places. The true
+shapes, proven by a two-open probe program on Linux (the check is
+flavor-independent):
 
-The tree says otherwise: every one of these sites assigns
-`op.durability = mdbx::env::durability::lazy_weak_tail;` right after the
-declaration — added by the issues lane's commit 5b174c5a7 ("test: the issues
-units name the light durability of their opens", issue #817). They run
-**lazy_weak_tail**, not the durable default. What was not applied is the
-**named-form rewrite**: the post-declaration assignment sits outside the
-construction window the lint checks, so the sites stayed pinned.
+- `heal_leaves_the_live_sibling_alone`: the *lazy_weak_tail* sibling opener
+  (`0x12054000` = ENV_TXKEY | COALESCE | NOMETASYNC | SAFE_NOSYNC | NOSUBDIR)
+  refused against the *durable* region's envmode `0x0` of the raw C-API first
+  env;
+- `ro_txn_busy_after_three_transient_waits`: the *durable* forked holder
+  (`0x12004000`, `MDBX_ENV_DEFAULTS`) refused against the *lazy_weak_tail*
+  region's envmode `0x50000` of the parent's env.
 
-Consequence, within the owner-accepted direction ("rewrite into the named form
-ONLY if the units are light tests"): all five units are light (small RAII /
-regression scenarios, already committing in the light mode), and the rewrite
-moves the existing explicit choice into the construction window — the runtime
-durability of every site is preserved byte-for-byte. No unit was switched
-between durability modes anywhere in this change.
+Both signatures were reproduced byte-for-byte on Linux with the unfixed shapes.
+The swapped labels are an engine log defect of their own (they materially
+misled the issue's diagnosis) and are not fixed here — one cause, one commit;
+the fix belongs to the engine lane and the owner's word.
 
-## 2. A seventh post-declaration site the brief's list missed
+## 2. The Linux green of both units is a skip-green; no red-before-green is provable on Linux
 
-`validation-flag-roundtrip-gh0030.c++`'s `all` leg carries the same
-post-declaration-assignment shape (also from 5b174c5a7) and was still pinned by
-its transitional issues-corpus entry. Removing that pin without a rewrite would
-have reddened the lint, so the site got the same named-form rewrite. If it
-should have been treated differently (pinned instead), the pin can be restored —
-one entry in `_DURABILITY_EXEMPT_DETAILS`.
+Every failing TEST carries `MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_FUTEX)`, and
+the FUTEX flavor autoselects on macOS 14.4+ alone (`src/options.h`): the Linux
+cells run POSIX2008 by default, so these TESTs have never run on a Linux cell —
+the "green on Linux" is their skip. Consequently the FUTEX legs cannot be
+exercised on a Linux host at all (an explicit `MDBX_LOCKING=MDBX_LOCKING_FUTEX`
+request is `#error`ed for any non-Apple SDK at preprocessing time), and the
+red-before-green proof for the choreography change is: the macOS cell's
+byte-identical failures on two heads (the issue's evidence), plus the Linux
+probe reproducing both signatures with the unfixed shapes and opening cleanly
+with the fixed ones. The macos-lock-futex dispatch on this head is the final
+leg.
 
-## 3. Stale line numbers in the brief
+## 3. A same-class shape, unreachable by construction, left alone
 
-The brief's line numbers drifted against the tree it names: the two
-managed-dtor-lifetime-gh0060.c++ sites are its `dtor_on_foreign_thread_...`
-and `close_busy_keeps_handle_alive` legs (the brief's second number points one
-line above the second declaration), and options-flags-roundtrip-gh0318.c++'s
-conversion input is the `roundtrip_make_flags` leg's declaration (the brief's
-"70/71" numbers land in the `read_on_writer_thread` leg). The intent was
-applied to the actual places: the file keeps a pin whose reason states the
-real exception (a make_flags() conversion input, not an open — no durability
-applies), while the `read_on_writer_thread` writable open was rewritten into
-the named form.
-
-## 4. The durability-lane pins whose stated reason does not hold
-
-The shared reason "the crash-recovery units' subject is the durability semantics
-themselves, the durable mode is deliberate" does not hold for four of the six
-durability-directory files:
-
-- `io-budget.c++` — an I/O-budget measurement over the durability modes, every
-  leg named by its own post-declaration assignment (the PR #1196 review's F1
-  site). Rewritten into the named form (each leg constructs with
-  `set_durability()`), pin removed.
-- `lck-less.c++` — the lck-less entry-conditions matrix, no durability
-  assertion anywhere. The three opens name `.robust_synchronous()` explicitly
-  (the exact mode they silently ran before), pin removed.
-- `windows-lck-race.c++` — the lck restored-copy opener race (lock semantics,
-  not durability). Same treatment: the two opens name `.robust_synchronous()`,
-  pin removed.
-- `windows-mmap-extent.c++` — the pin was stale for the lint's window (its only
-  writable construction sits in the `#else` Windows leg the lint never sees).
-  The writable leg names `.robust_synchronous()` now (both legs of the
-  conditional reviewed), pin removed.
-
-These four name the **durable** mode deliberately, preserving today's exact
-runtime behavior — switching them to the light mode would have been a semantic
-change, which this shrink does not make. If the owner prefers these units moved
-to the sweep's light default instead, that is a separate decision.
-
-crash-storm.c++ and dead-owner.c++ keep their pins: their reason holds (the
-crash-recovery units' subject is the durability semantics themselves).
-
-## 5. The rebase round (CI triage of the draft PR)
-
-- The rebase onto origin/master resolved one conflict in the pin map: master's
-  api-contract-gh0319 work added a real keep (`ut/issues/api-contract-gh0319.c++`,
-  the rigorous durability mismatch among the forked openers) amid the
-  transitional entries the shrink removes. The keep stays — the map is 12
-  entries. Master's other issues-corpus changes do not touch the rewritten
-  files.
-- The anchor gate's six E_LINE_REF errors were this file's own line-number
-  citations (the file traveled into the commit untracked-to-tracked, and the
-  gate began to see it). Fixed by naming every place as this file now does;
-  the citations the gate rejected do not exist on origin/master at all.
-
-## 6. The sysdeps-macos red
-
-The run's only non-success job besides its dependent (sysdeps-merge, skipped):
-`sysdeps-macos` ended `cancelled` with zero executed steps, a runner never
-assigned, and the log fetch answers BlobNotFound (no blob was ever written).
-No test assertion was reached — the red is the macOS starvation / job-time
-cancellation class, not a test failure and not this change's rewrite. The
-`.robust_synchronous()` naming cannot change macOS behavior in any case: it
-names the field's own default member initializer
-(mdbx++/decl-env.h++, `operate_parameters::durability`), and the two files it
-touches on POSIX (lck-less.c++) or Windows-only (windows-lck-race.c++,
-windows-mmap-extent.c++) run in that sysdeps job only through lck-less.
-
-
-## 7. The arm64-debug red (safe64_write assert) is master-level, and the arm fix touches src/ under a borderline classification
-
-The `win-cxx-v143-win2022-arm64-debug-std17` cell of run 51986221215 died in
-`ro-txn-corrupted-under-commit-gh0380` (`safe64_write`'s checking assert, the
-misfire fixed at `@anchor:safe64-assert-atomic-read` in src/atomics-ops.h —
-the commit whose message carries this section). Facts that place the failure
-at master level, not this PR's diff:
-
-- The unit, its support includes and the whole `src/` are byte-identical
-  between the PR base (master 2258ba373) and the PR head; the PR changes nine
-  other test files and the pin map — whose testing-API lint lives in the same
-  file, tests/ci/check-testing-api.py — besides this ledger.
-- The same unit and cell already produced the reader-slot kick misfire fixed
-  on master by f5cd6f2d (issue #1175), with the same log signature
-  (`kick stuck reader[0 of 1] ...` immediately before the assert); this run's
-  log carries two such kicks (txnids 379/381 and 203/205), the second about a
-  millisecond before the death (the first about 18 ms before it).
-- The same cell ran the unit green on master's own full-flavor gate
-  (run 51974870937, head 4deb6d2b6, 40.06 s) 90 minutes earlier, and on this
-  PR's own earlier head e30451c70 — dispatch run 51965919623, job
-  160671860272, the unit passed 40.05 s in the same cell at 15:24Z — the
-  unit's own header says a single green run proves nothing for this
-  choreography.
-
-The recalibration 039faf5fa could not have changed the unit's runtime shape:
-that commit only exports a nightly-gated `GTEST_RUNTIME_LIMIT` at the
-registration site (a runaway-only guard, 945 s against a 16.92 s wall), and
-it is an ancestor of master's head, i.e. present in both the green and the
-red runs alike.
-
-The borderline: the fix edits src/atomics-ops.h — engine code — which the
-house classification reserves to the owner when the cause is "engine
-semantics", i.e. a defect in the publication protocol or its use. The cause
-here is not the protocol (the lemma `@anchor:reader-slot-txnid-writer-set`
-holds: only the owner publishes real txnids, only markers come from the
-kickers) but the checking reads of the safe64 family itself: plain, unordered
-`p->weak` loads that have no caching/ordering relation to the family's
-type-punned atomic stores, inside a loop whose retry shape the kicks open for
-real on weakly-ordered hardware. The change swaps those reads for the same
-`atomic_load64(..., mo_Relaxed)` the engine already uses for this exact word
-in ro_slot_clean() ("the atomic read rules out a torn assert"); on the
-whole-width legs it costs the same single read as the plain load (the
-split-read legs take the half-load stability ladder instead), and the zero
-footprint at `MDBX_CHECKING < 1` holds. Classified as checking-code hygiene,
-not semantics — the owner may wish to re-classify or re-home the one-sentence
+`byte_survives_the_fileid_failure_close` (the same file as the first red unit)
+opens its `env_b` durable against `env_a`'s lazy_weak_tail region — the same
+mixed-durability shape. The injected identity-query failure (`MDBX_EIO` at
+`@anchor:lck-setup-fileid-failure-restore`) fails that open inside
+`lck_setup()` before the envmode check, deterministically, so the refusal is
+unreachable there. Per the fix-class rule the band did not widen the fix to it;
+if the fault site ever moves, the `EXPECT_EQ(MDBX_EIO, ...)` pin reddens first.
 rule ("checking reads of safe64 words are atomic") in the lemma or
 tests/AGENTS.md; it is recorded at the site only for now.
 

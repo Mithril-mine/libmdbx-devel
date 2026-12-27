@@ -145,6 +145,16 @@ int ro_begin(mdbx::env_managed &env, mdbx::txn_managed &txn) {
  * is freed by the child; the bounded stay keeps a lost parent from hanging
  * the runner. Returns the child's pid, or -1 with the failure reported. */
 pid_t live_foreign_holder(mdbx::env_managed &env) {
+  /* The holder opens with the parent env's usable flags, read before the
+   * fork, first of all the durability mode: the parent runs lazy_weak_tail,
+   * and a SAFE_NOSYNC difference from the region's stored envmode is refused
+   * with MDBX_INCOMPATIBLE (env_rigorous_envmode_diff(), the mdbx_env_open()
+   * contract) - the refusal would kill this holder before the parent can
+   * observe the byte held. The read is here for the child's use alone: the
+   * child frees the inherited (atfork-drowned) handle before its own open. */
+  unsigned flags = 0;
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_get_flags(env.handle(), &flags))
+      << "the parent env's usable flags are not available for the holder's open";
   const pid_t pid = fork();
   EXPECT_GE(pid, 0) << "fork() failed";
   if (pid != 0)
@@ -157,7 +167,7 @@ pid_t live_foreign_holder(mdbx::env_managed &env) {
   MDBX_env *own = nullptr;
   int rc = mdbx_env_create(&own);
   if (rc == MDBX_SUCCESS)
-    rc = mdbx_env_open(own, kDb, MDBX_ENV_DEFAULTS, 0644);
+    rc = mdbx_env_open(own, kDb, (MDBX_env_flags_t)flags, 0644);
   if (rc != MDBX_SUCCESS) {
     if (own)
       mdbx_env_close(own);
