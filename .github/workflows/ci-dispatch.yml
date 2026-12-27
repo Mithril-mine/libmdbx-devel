@@ -98,12 +98,13 @@ jobs:
     # the full axis matrix and the change-selection default base spellings
     # agree, and the ci-probes target lists match the registered probes
     # targets (CI v3.5, see tests/ci/validate-config.py), and that the Python
-    # tests of tests/ci pass: the orchestrator, the matrix resolver, the
-    # single-cell runner's install step (tests/ci/test_run_cell.py), the
-    # testing-API pins, the selection-default consistency, the ci-probes
-    # target-lists agreement and the coverage
-    # converter. A failure here blocks the whole dispatch, including the
-    # weekly coverage export.
+    # tests of tests/ci and skynet/hooks pass: the orchestrator, the matrix
+    # resolver, the single-cell runner's install step
+    # (tests/ci/test_run_cell.py), the testing-API pins, the
+    # selection-default consistency, the ci-probes target-lists agreement,
+    # the coverage converter and the knowledge gate hook
+    # (skynet/hooks/test_knowledge_gate.py). A failure here blocks the
+    # whole dispatch, including the weekly coverage export.
     runs-on: ubuntu-latest
     # Job-level time limit (the owner's directive, 2026-12-26): 30 for every
     # job of this workflow — it never runs the nightlies (its own schedule is
@@ -147,7 +148,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 skynet/MCP-shared-graph-memory/tools/scan_anchors.py --check . --no-out --quiet
-      - name: the Python tests of tests/ci
+      - name: the Python tests of tests/ci and skynet/hooks
         # tests/ci/test_orchestrate.py - the anchor, the selection of the cells,
         # the supersession and the fail-safe of the orchestrator;
         # tests/ci/test_resolve_cells.py (the matrix resolver);
@@ -158,16 +159,17 @@ jobs:
         # tests/ci/test_validate_config.py (the
         # selection-default consistency of validate-config.py);
         # tests/ci/test_validate_config_probes.py (the ci-probes
-        # target-lists agreement of validate-config.py); and
-        # tests/ci/test_lcov_to_cobertura.py (the coverage converter). The
-        # orchestrator tests read the git history of this checkout: the full
-        # fetch above is what they need.
+        # target-lists agreement of validate-config.py);
+        # tests/ci/test_lcov_to_cobertura.py (the coverage converter); and
+        # skynet/hooks/test_knowledge_gate.py (the knowledge gate hook of
+        # skynet/AGENTS-swarm.md). The orchestrator tests read the git
+        # history of this checkout: the full fetch above is what they need.
         shell: bash
         run: |
           set -euo pipefail
           python3 -m venv .ci-py-venv
           .ci-py-venv/bin/pip install --quiet pytest
-          .ci-py-venv/bin/python -m pytest tests/ci -q
+          .ci-py-venv/bin/python -m pytest tests/ci skynet/hooks -q
 
   clang-format:
     # Enforce the AGENTS.md `@anchor:agents-md-code-style` "run
