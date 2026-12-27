@@ -186,8 +186,11 @@ void jitter_delay(bool extra = false);
 #endif /* Linux */
 
 /* Die with the parent: the fork clears PR_SET_PDEATHSIG, so every fork child
- * of the framework arms its own here, at its start, and probes the forker's
- * liveness. An overlord's death that runs no framework code - the
+ * of the framework arms its own here at its start and probes the forker's
+ * liveness; the fork.c++ run() entry folds onto this helper too, arming the
+ * forking process before its own forks - no fork window precedes the call
+ * there, so the probe is trivially true and the checked prctl is what the
+ * fold shares. An overlord's death that runs no framework code - the
  * lifetime-budget SIGKILL of tool_runner::run()
  * (tests/ut/issues/tool_runner.h++) and the ctest hard TIMEOUT - kills the
  * overlord alone, and the actor sits in a process group of its own
@@ -206,17 +209,27 @@ void jitter_delay(bool extra = false);
  * atexit(reclaim_semaphore_sets) with it
  * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/693).
  * The prctl answer is checked: a refusal (say, a seccomp-filtered
- * environment) would void the cure silently - a doomed fork child cannot log
- * usefully, so it _exits(EXIT_FAILURE) loudly and fails the run instead. The
- * liveness probe covers the fork-to-prctl race: a parent that died first can
- * never fire the signal, and the orphan _exits(EXIT_SUCCESS) - nothing
- * failed and the code is unobservable, for the mismatch means the parent is
- * dead. Only Linux carries the signal facility; elsewhere the probe alone
- * answers - a declared residual, the same as before the cure. */
+ * environment) would void the cure silently - a fork child is armed
+ * before any framework stdout/stdio state is established for it (the
+ * inherited streams are the forker's; the child's own logging starts at
+ * the reset_for_child() right after the arming), so the refusal is
+ * emitted without stdio or allocation - a fixed literal to stderr via a
+ * bare async-signal-safe write(), then _exit(EXIT_FAILURE) loudly fails
+ * the run. The run-entry caller has the full framework logging at hand
+ * and folds onto the same shape for uniformity. The liveness probe
+ * covers the fork-to-prctl race: a parent that died
+ * first can never fire the signal, and the orphan _exits(EXIT_SUCCESS) -
+ * nothing failed and the code is unobservable, for the mismatch means the
+ * parent is dead. Only Linux carries the signal facility; elsewhere the
+ * probe answers at its arming-moment check alone - a parent's death after
+ * it stays uncovered, a declared residual, the same as before the cure. */
 static inline void arm_parent_death_signal(const mdbx_pid_t expected_parent) {
 #if defined(__linux__) || defined(__gnu_linux__)
-  if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0)
+  if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0) {
+    static const char msg[] = "test framework: prctl(PR_SET_PDEATHSIG) failed - the parent-death cure is void\n";
+    (void)!write(STDERR_FILENO, msg, sizeof(msg) - 1);
     _exit(EXIT_FAILURE);
+  }
 #endif /* Linux */
   if (getppid() != expected_parent)
     _exit(EXIT_SUCCESS);

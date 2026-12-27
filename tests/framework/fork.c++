@@ -20,9 +20,6 @@
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
-#if defined(__linux__) || defined(__gnu_linux__)
-#include <sys/prctl.h>
-#endif
 
 class testcase_smoke4fork : public testcase {
   using inherited = testcase;
@@ -92,23 +89,13 @@ bool testcase_smoke4fork::run() {
   }
   const int deep = (int)history.size();
 
-  /* Die with the parent. When the overlord hard-aborts (--timeout deadline or
-   * failfast) it SIGKILLs every actor and its whole process group, but a deep
-   * fork child created at exactly that moment can miss the group kill and
-   * outlive the run as an orphaned process holding the DB lock (which stalled
-   * smoke-fault-chk after a hard-aborted smoke-fault). Make every fork-scenario
-   * process terminate on parent death: PR_SET_PDEATHSIG (SIGKILL, immediate,
-   * uncatchable) on Linux, plus a portable kill(ppid, 0) probe as a fallback
-   * for macOS/BSD. In normal flow a parent never exits while its fork children
-   * are alive (run() waits in waitpid), so this only fires on abort paths. */
-#if defined(__linux__) || defined(__gnu_linux__)
-  prctl(PR_SET_PDEATHSIG, SIGKILL);
-#endif
-  if (kill(getppid(), 0) != 0 && errno == ESRCH) {
-    log_notice("fork[deep %d, pid %d]: parent %ld died, exiting", deep, current_pid, (long)getppid());
-    log_flush();
-    exit(EXIT_SUCCESS);
-  }
+  /* Die with the parent: the arming folds onto the shared helper (utils.h++,
+   * arm_parent_death_signal) - the mechanism, the signal pick and the
+   * platform residual live there. No fork window precedes the call at this
+   * entry, so the helper's identity probe is trivially true here; what the
+   * fold shares is the checked prctl, whose refusal fails the run loudly
+   * instead of leaving the cure silently void. */
+  arm_parent_death_signal(getppid());
 
   int err = db_open__begin__table_create_open_clean(dbi);
   if (unlikely(err != MDBX_SUCCESS)) {
