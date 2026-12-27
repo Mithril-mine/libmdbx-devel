@@ -65,6 +65,26 @@
  * code takes the flipped kind for the probe's own and answers "dead": the live reader's slot is cleaned
  * and the attempt claims it. The by-value classification answers "live": the attempt is refused
  * MDBX_READERS_FULL and the slot stays listed.
+ *
+ * The fourth leg pins the bounded wait of the seize's lock-against-without-lck step (lck-posix.c,
+ * `@anchor:lck-seize-lock-against-without-lck`, `@anchor:lck-seize-without-lck-deadline`, the
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1271 defect): a holder child takes the opener's
+ * dxb pid byte through a raw descriptor of its own, on the classic F_SETLK op-code alone - the kinds
+ * conflict cross-wise (fcntl_locking(2): an open file description lock and a traditional record lock
+ * conflict even when taken by the same process), so the one holder collides with any kind of the
+ * opener's codes - and keeps the byte for a test-core time, while the opener - routed to the step by
+ * the keeper's shared lck-lock - opens the database. The unfixed step answers MDBX_BUSY after the
+ * three immediate retries (microseconds against the held window) and the open fails; the bounded
+ * deadline retries the step until the holder releases, and the open proceeds. The leg does not stage
+ * the one-shot choice itself, so it runs where the choice does not exist as well.
+ *
+ * The fifth leg pins the same step's whole-dxb classification: a whole-dxb holder (MDBX_EXCLUSIVE,
+ * without-lck) owns the byte 0, which is never a pid, so waiting cannot help and the refusal must
+ * stay immediate. A holder child opens the database with MDBX_EXCLUSIVE - keeping the whole dxb (its
+ * partial downgrade releases nothing of it) and the lck-file's byte [0,1) shared, and that shared
+ * byte is what routes the opener's seize down the shared ladder to the pinned step - and holds until
+ * the parent, opening the database in this process, is refused: the step must answer MDBX_BUSY well
+ * before the deadline, where the code without the probe burns the whole deadline first.
  */
 #include "mdbx.h"
 #include <gtest/gtest.h>
@@ -79,8 +99,10 @@
 #include "../test-env.h++"
 #include "tool_runner.h++"
 
+#include <fcntl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 
@@ -181,9 +203,34 @@ namespace {
   _exit(0);
 }
 
+/* The whole-dxb holder's child: opens the database with MDBX_EXCLUSIVE - the
+ * without-lck holder keeps the whole dxb (its partial downgrade releases
+ * nothing of it) and the lck-file's byte [0,1) shared, and that shared byte
+ * is what routes the opener's seize down the shared ladder to the pinned
+ * step - reports 'x' once open, 'f' on a failure, and holds until the
+ * parent's byte through `go_fd`. */
+[[noreturn]] void child_exclusive_holder(const char *const db, const int ack_fd, const int go_fd) {
+  MDBX_env *env = nullptr;
+  int rc = mdbx_env_create(&env);
+  if (rc == MDBX_SUCCESS)
+    rc = mdbx_env_open(env, db, MDBX_NOSUBDIR | MDBX_EXCLUSIVE, 0644);
+  const char report = (rc == MDBX_SUCCESS) ? 'x' : 'f';
+  if (mdbx_tst::xwrite(ack_fd, &report, 1) != 1)
+    _exit(6) /* the parent could not be told, nothing to hold then */;
+  if (rc != MDBX_SUCCESS) {
+    mdbx_env_close(env);
+    _exit(7);
+  }
+  char byte = 0;
+  (void)mdbx_tst::xread(go_fd, &byte, 1) /* blocks until the parent ends the leg */;
+  mdbx_env_close(env);
+  _exit(0);
+}
+
 /* The leg child's fork-and-ack, shared by all the legs: forks the child
- * (child_keeper() above, child_reader()), drops the ends given away to it,
- * and reads its report ('k' the keeper, 'r' the reader, 'f' a failure). The
+ * (child_keeper() above, child_reader(), child_exclusive_holder()), drops the
+ * ends given away to it, and reads its report ('k' the keeper, 'r' the reader,
+ * 'x' the exclusive holder, 'f' a failure). The
  * pid belongs to this helper: the reaper is armed right after the fork, so
  * a child that died before reporting or failed its open is killed and
  * reaped here instead of staying a zombie with the pid lost to the -1
@@ -472,6 +519,64 @@ void release_and_reap_child(int (&release)[2], const pid_t child) {
   }
   reaper.release();
   EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << "the leg's child failed";
+}
+
+/* The pid-byte's holder: a foreign process taking the opener's dxb byte
+ * through a raw descriptor of its own, on the classic F_SETLK op-code alone -
+ * the kinds conflict cross-wise (fcntl_locking(2), an open file description
+ * lock and a traditional record lock conflict even when taken by the same
+ * process), so the one holder collides with any kind of the opener's codes -
+ * the collision shape the seize's lock-against-without-lck step answers with
+ * its bounded wait. Takes the byte, reports 'h', keeps it for the given
+ * milliseconds and releases. Exits 0 on the done path, 2/3/4 on the setup's
+ * failures; the gtest asserts stay in the parent. */
+[[noreturn]] void child_pid_byte_holder(const char *const dxb, const mdbx_pid_t victim_pid, const unsigned hold_ms,
+                                        const int ack_fd) {
+  const int fd = open(dxb, O_RDWR);
+  if (fd < 0)
+    _exit(2);
+  struct flock take = {};
+  take.l_type = F_WRLCK;
+  take.l_whence = SEEK_SET;
+  take.l_start = (off_t)victim_pid;
+  take.l_len = 1;
+  if (fcntl(fd, F_SETLK, &take) != 0) {
+    close(fd);
+    _exit(3);
+  }
+  const char report = 'h';
+  if (mdbx_tst::xwrite(ack_fd, &report, 1) != 1) {
+    close(fd);
+    _exit(4) /* the parent could not be told, nothing to hold then */;
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(hold_ms));
+  struct flock release = {};
+  release.l_type = F_UNLCK;
+  release.l_whence = SEEK_SET;
+  release.l_start = (off_t)victim_pid;
+  release.l_len = 1;
+  (void)fcntl(fd, F_SETLK, &release);
+  close(fd);
+  _exit(0);
+}
+
+/* The opener: waits for the parent's byte (the holder's lock is in place by
+ * then), opens the database the keeper holds - its seize descends the
+ * shared-lck ladder to the lock-against-without-lck step, whose byte the
+ * holder keeps until its release - and reports the outcome through the exit
+ * code, 0 the open succeeded, 1 it failed. A failed open's handle is closed
+ * too: nothing leaks into the exit. */
+[[noreturn]] void child_pid_byte_opener(const char *const db, const int go_fd) {
+  char byte = 0;
+  if (mdbx_tst::xread(go_fd, &byte, 1) != 1)
+    _exit(4) /* the parent's go never came */;
+  MDBX_env *env = nullptr;
+  int rc = mdbx_env_create(&env);
+  if (rc == MDBX_SUCCESS)
+    rc = mdbx_env_open(env, db, MDBX_NOSUBDIR, 0644);
+  if (env)
+    mdbx_env_close(env);
+  _exit(rc == MDBX_SUCCESS ? 0 : 1);
 }
 
 } // namespace
@@ -821,4 +926,173 @@ TEST(first_open_choice_race_gh0891, liveness_probe_survives_the_concurrent_kind_
                                              "successful flip answered other than MDBX_NOTFOUND"
                             : verdict == 5 ? "a setup step of the stage child failed"
                                            : "an unexpected stage failure");
+}
+
+TEST(first_open_choice_race_gh0891, a_transient_holder_of_the_pid_byte_is_waited_out) {
+  const env_files_guard guard({"issue_gh0891.db"});
+  /* The same Valgrind wedge as the other legs, and more: the instrument
+   * inflates the opener's engine path (the ladder's descent to the pinned
+   * step) far beyond the holder's wall-clock window, and the window rides
+   * the same scale - both legs of the choreography lose their margins there. */
+  if (mdbx_tst_running_on_valgrind()) {
+    GTEST_SKIP() << "SKIPPED under Valgrind: the holder's wall-clock window and the opener's "
+                    "instrumented path lose their margins";
+  }
+  MDBX_TST_TIMEOUT_SKIP();
+  const char *db = "issue_gh0891.db";
+
+  /* The holder's window: a quarter of the scaled second's worth of factor,
+   * capped at the unscaled half of the seize's collision deadline. The hold
+   * has two duties of a different scalability: it must overlap the opener's
+   * few-milliseconds descent to the step (the unfixed step's three
+   * immediate retries answer within microseconds of the arrival), and it
+   * must fit into the seize's deadline
+   * (`@anchor:lck-seize-without-lck-deadline`, the derivation at
+   * LCK_SEIZE_COLLISION_DEADLINE of lck-posix.c) so the fixed code
+   * succeeds inside it. That deadline is an engine constant, and
+   * mdbx_tst_scaled_wait_seconds() lifts the test-side budgets alone: the
+   * scaled window alone crosses the two seconds at the scale nine, and the
+   * step answers MDBX_BUSY instead of waiting the release out - a budget
+   * scaled past a fixed engine window. The cap therefore rides no scale:
+   * its thousand milliseconds is the deadline's half, and the step's
+   * millisecond-stepped retries cross the release with the whole second in
+   * reserve. */
+  const unsigned hold_ms = std::min(mdbx_tst_scaled_wait_seconds(1) * 250u, 1000u);
+
+  /* The one pass: the holder's classic F_SETLK collides with the opener's
+   * codes of any kind (fcntl_locking(2), the kinds conflict cross-wise), so
+   * a single pass covers both, and no staging of the one-shot choice is
+   * needed - the leg runs where the choice does not exist as well. The
+   * keeper's shared lck-lock is what routes the opener's seize down the
+   * shared ladder to the pinned step. */
+  mdbx_tst::pipes_guard<2> keeper_pipes;
+  ASSERT_TRUE(keeper_pipes.make()) << "pipe() failed, errno " << errno;
+  int (&keeper_ack)[2] = keeper_pipes.ends[0], (&keeper_release)[2] = keeper_pipes.ends[1];
+  const pid_t keeper = fork_child_with_ack(db, keeper_ack, keeper_release, child_keeper);
+  ASSERT_GE(keeper, 0);
+
+  mdbx_tst::pipes_guard<2> pipes;
+  ASSERT_TRUE(pipes.make()) << "pipe() failed, errno " << errno;
+  int (&holder_ack)[2] = pipes.ends[0], (&opener_go)[2] = pipes.ends[1];
+
+  /* The opener is forked first, for its pid names the byte the holder
+   * takes; it waits for the parent's go, so the byte is certainly taken
+   * when the open descends to the step. */
+  fflush(nullptr) /* no buffered records into the forked children */;
+  const pid_t opener = fork();
+  ASSERT_GE(opener, 0) << "the opener: fork";
+  if (opener == 0) {
+    /* The parent's pipe ends are not this child's either, and its path ends
+     * in _exit() as well: drop the inherited ones by the ready primitive
+     * (tests/support/fd-guard.h++). */
+    mdbx_tst::drop_fd(keeper_ack[0]);
+    mdbx_tst::drop_fd(keeper_release[1]);
+    mdbx_tst::drop_fd(holder_ack[0]);
+    mdbx_tst::drop_fd(holder_ack[1]);
+    mdbx_tst::drop_fd(opener_go[1]);
+    child_pid_byte_opener(db, opener_go[0]) /* never returns: _exit()s */;
+  }
+  mdbx_tst::child_guard opener_reaper(opener);
+  mdbx_tst::drop_fd(opener_go[0]) /* given away to the opener */;
+
+  const pid_t holder = fork();
+  ASSERT_GE(holder, 0) << "the byte's holder: fork";
+  if (holder == 0) {
+    mdbx_tst::drop_fd(keeper_ack[0]);
+    mdbx_tst::drop_fd(keeper_release[1]);
+    mdbx_tst::drop_fd(holder_ack[0]);
+    mdbx_tst::drop_fd(opener_go[0]);
+    mdbx_tst::drop_fd(opener_go[1]);
+    child_pid_byte_holder(db, opener, hold_ms, holder_ack[1]) /* never returns: _exit()s */;
+  }
+  mdbx_tst::child_guard holder_reaper(holder);
+  mdbx_tst::drop_fd(holder_ack[1]) /* given away to the holder */;
+
+  char report = '?';
+  const ssize_t got = mdbx_tst::xread_within(holder_ack[0], &report, 1, mdbx_tst_scaled_wait_seconds(10));
+  ASSERT_EQ(got, 1) << (got < 0 && errno == ETIMEDOUT ? "the byte's holder hangs before its report"
+                                                      : "the byte's holder died before reporting");
+  ASSERT_EQ(report, 'h') << "the byte's holder failed to take the byte";
+
+  /* The byte is held; the opener's open must descend to the pinned step
+   * and wait the window out. */
+  const char go = 'g';
+  ASSERT_EQ(mdbx_tst::xwrite(opener_go[1], &go, 1), 1);
+  int status = 0;
+  ASSERT_TRUE(mdbx_tst::waited_status_within(opener, &status, mdbx_tst_scaled_wait_seconds(15)))
+      << "the opener hangs (an unbounded wait behind the byte?)";
+  opener_reaper.release();
+  ASSERT_TRUE(WIFEXITED(status)) << "the opener was killed by the signal "
+                                 << (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+  const int verdict = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  EXPECT_EQ(0, verdict) << "the open failed against the holder's window (the exit code " << verdict
+                        << "): the ladder's lock-against-without-lck step answered MDBX_BUSY "
+                           "on its three immediate retries instead of waiting the transient "
+                           "hold out";
+
+  /* The holder: it released the byte at the window's end and exited by
+   * now. */
+  mdbx_tst::drop_fd(holder_ack[0]);
+  status = 0;
+  ASSERT_TRUE(mdbx_tst::waited_status_within(holder, &status, mdbx_tst_scaled_wait_seconds(10)))
+      << "the byte's holder hangs after its window";
+  holder_reaper.release();
+  EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << "the byte's holder failed";
+
+  release_and_reap_child(keeper_release, keeper);
+}
+
+/* The whole-dxb holder's refusal threshold: a half of the seize's collision
+ * deadline (LCK_SEIZE_COLLISION_DEADLINE, the two seconds whose derivation
+ * stands beside the definition in src/lck-posix.c, the anchor
+ * `@anchor:lck-seize-without-lck-deadline`), in wall-clock milliseconds. The
+ * threshold rides no scale on purpose: mdbx_tst_scaled_wait_seconds() and the
+ * Valgrind factor lift the test-side budgets alone, while the deadline is an
+ * engine constant counted in the engine's monotime - the code without the
+ * probe burns the whole two seconds of it at any scale, and a threshold
+ * scaled past that deadline would read the burned wait as a pass (the same
+ * engine-window-versus-scaled-budget reasoning as the hold_ms derivation of
+ * the transient-holder leg above). The half keeps both verdicts far from it:
+ * the probed code's refusal is the ladder's few fcntl calls (milliseconds),
+ * the unprobed one is the whole deadline. */
+constexpr unsigned kLckSeizeCollisionDeadlineMs = 2000;
+
+TEST(first_open_choice_race_gh0891, a_whole_dxb_holder_open_is_refused_well_before_the_deadline) {
+  const env_files_guard guard({"issue_gh0891.db"});
+  /* The same Valgrind wedge as the other legs: the instrumented holder's
+   * open and the parent's timed one lose their margins under the
+   * instrument. */
+  if (mdbx_tst_running_on_valgrind()) {
+    GTEST_SKIP() << "SKIPPED under Valgrind: the forked holder and the timed refusal lose their margins";
+  }
+  MDBX_TST_TIMEOUT_SKIP();
+  const char *db = "issue_gh0891.db";
+
+  /* The holder runs through the leg, see child_exclusive_holder(): its
+   * whole-dxb lock owns the byte 0 (which is never a pid), and its
+   * lck-byte [0,1) shared is what routes this process's open down the
+   * shared ladder to the pinned step. */
+  mdbx_tst::pipes_guard<2> pipes;
+  ASSERT_TRUE(pipes.make()) << "pipe() failed, errno " << errno;
+  int (&ack)[2] = pipes.ends[0], (&release)[2] = pipes.ends[1];
+  const pid_t holder = fork_child_with_ack(db, ack, release, child_exclusive_holder);
+  ASSERT_GE(holder, 0);
+
+  /* The open of this process: MDBX_BUSY well before the deadline - the
+   * whole-dxb holder never goes away, so waiting cannot help. */
+  MDBX_env *env = nullptr;
+  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS) << "the opener's handle";
+  const auto open_started = std::chrono::steady_clock::now();
+  const int rc = mdbx_env_open(env, db, MDBX_NOSUBDIR, 0644);
+  const auto open_elapsed_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - open_started).count();
+  ASSERT_EQ(rc, MDBX_BUSY) << "the open against the whole-dxb holder must be refused MDBX_BUSY "
+                              "at the seize's lock-against-without-lck step";
+  EXPECT_LT(open_elapsed_ms, kLckSeizeCollisionDeadlineMs / 2)
+      << "the refusal took " << open_elapsed_ms << " ms - the step burned the seize's collision "
+      << "deadline instead of refusing the whole-dxb holder at once";
+  /* A failed open's handle is closed too: nothing leaks into the release. */
+  mdbx_env_close(env);
+
+  release_and_reap_child(release, holder);
 }
