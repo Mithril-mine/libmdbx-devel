@@ -381,6 +381,66 @@ Environment:
   }
 }
 
+/* The actors' job is the kill-on-close backstop of the spawn: every actor is
+ * assigned to it (osal_actor_start), the job carries the
+ * JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE limit, and so the OS terminates every
+ * member when the overlord's job handle closes - i.e. at the overlord's
+ * death, however it dies. The framework's own kill paths
+ * (osal_killall_actors*, abort_deadline) TerminateProcess the direct actors
+ * themselves; the case the job is here for is an external kill of the
+ * overlord - the lifetime-budget kill of tool_runner::run() or the ctest
+ * hard TIMEOUT: no framework code runs on such a death (Windows has no
+ * signal-driven graceful phase), and without the job the actor grandchildren
+ * survive it as orphans holding the database files, which cascades into
+ * hygiene-scan reds (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1243). The POSIX
+ * sibling covers every kill that runs framework code: the actors sit in
+ * process groups of their own (osal-unix.c++, osal_actor_start), so the
+ * framework's killall reaches each whole group, and an external SIGTERM
+ * lands in the overlord's handler and drains through the same killall. An
+ * external kill that runs no framework code does not: tool_runner::run()'s
+ * budget expiry is kill(pid, SIGKILL) (tool_runner.h++), the ctest hard
+ * TIMEOUT kills the overlord alone, and the self-grown groups survive
+ * holding the database files - the Linux mirror of this cascade, filed as
+ * issue https://github.com/Mithril-mine/libmdbx-devel/issues/1249.
+ *
+ * Two properties make the mechanism sound, and both are load-bearing:
+ *  - the job handle is NOT inheritable (the CreateJobObjectW's NULL security
+ *    attributes): the actor is spawned with bInheritHandles = TRUE, and an
+ *    inheritable handle would be duplicated into it, keeping the job alive
+ *    after the overlord's death - the kill-on-close would never fire;
+ *  - the actor is assigned before its first op (the suspended start), so
+ *    nothing an actor does can precede its membership.
+ * The mechanism requires a nested-job-capable host (Windows 8+) wherever a
+ * wrapping job exists (CI agents create such): on Win7 - the floor base.h++
+ * sets (_WIN32_WINNT 0x0601) - under a wrapping job the assignment fails
+ * with ERROR_ACCESS_DENIED and the run aborts at the first actor spawn; a
+ * pre-Win8 runtime fallback is the owner's separate decision, none is
+ * implemented here. Win7 without a wrapping job is unaffected.
+ * The actor's own children join the job by default (a child of a job member
+ * is a member itself), so the reap covers the tree beyond the direct actors.
+ * The creation is lazy - once, on the first actor (the only spawn site is
+ * main.c++'s single-threaded actor loop) - so the invariant lives on the
+ * spawn path that relies on it. The handle is never closed: the kill-on-close
+ * must fire at the overlord's death, whenever and however it comes. */
+static HANDLE hActorsJob = nullptr;
+
+static HANDLE actors_job(void) {
+  if (!hActorsJob) {
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (!job)
+      failure_perror("CreateJobObject(ActorsJob)", GetLastError());
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
+    memset(&limits, 0, sizeof(limits));
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
+      failure_perror("SetInformationJobObject(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)", GetLastError());
+    hActorsJob = job;
+    handshake_journal::emitf("setup:job", "kill-on-close=%p", hActorsJob);
+  }
+  return hActorsJob;
+}
+
 int osal_actor_start(const actor_config &config, mdbx_pid_t &pid) {
   if (children_size() == MAXIMUM_WAIT_OBJECTS)
     failure("Couldn't manage more that %u actors on Windows\n", MAXIMUM_WAIT_OBJECTS);
@@ -408,15 +468,30 @@ int osal_actor_start(const actor_config &config, mdbx_pid_t &pid) {
     return ERROR_BAD_LENGTH;
 
   PROCESS_INFORMATION ProcessInformation;
+  /* CREATE_SUSPENDED: the actor is assigned to the overlord's job (see
+   * actors_job) before its first op - a running actor could finish an
+   * operation, or the whole run, before the assignment lands, and a dead one
+   * cannot be assigned at all. */
   if (!CreateProcessA(exename, const_cast<char *>(cmdline.c_str()),
                       NULL, // Retuned process handle is not inheritable.
                       NULL, // Retuned thread handle is not inheritable.
                       TRUE, // Child inherits all inheritable handles.
-                      NORMAL_PRIORITY_CLASS | INHERIT_PARENT_AFFINITY,
+                      NORMAL_PRIORITY_CLASS | INHERIT_PARENT_AFFINITY | CREATE_SUSPENDED,
                       NULL, // Inherit the parent's environment.
                       NULL, // Inherit the parent's current directory.
                       &StartupInfo, &ProcessInformation))
     failure_perror(exename, GetLastError());
+
+  if (!AssignProcessToJobObject(actors_job(), ProcessInformation.hProcess)) {
+    /* On this leg the suspended child is NOT a job member yet: without the
+     * explicit kill the noreturn failure below would leave it suspended
+     * forever. (A ResumeThread failure needs no such kill - the child is
+     * already a job member, so the overlord's death reaps it.) */
+    TerminateProcess(ProcessInformation.hProcess, STATUS_CONTROL_C_EXIT);
+    failure_perror("AssignProcessToJobObject()", GetLastError());
+  }
+  if (ResumeThread(ProcessInformation.hThread) == (DWORD)-1)
+    failure_perror("ResumeThread()", GetLastError());
 
   CloseHandle(ProcessInformation.hThread);
   pid = ProcessInformation.dwProcessId;
