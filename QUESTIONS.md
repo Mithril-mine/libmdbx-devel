@@ -173,3 +173,41 @@ database without named tables exits 0 producing zero bytes — the caller
 cannot distinguish "empty dump" from "refused dump". Possibly intended
 `-a` semantics; flagged for the same review as the item above.
 
+---
+
+# QUESTIONS.md — gh1235-dump-nul-raw-keys (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1235, the dump -a NUL-key half)
+
+Open questions met on the way, per the brief. None of them blocked the work.
+Places are named by file and unit — the anchor rule, never by a line number.
+
+## 1. The issue's Guard follow-up (the roundtrip-fuzz NUL-key corpus class)
+
+The Guard section of issue
+https://github.com/Mithril-mine/libmdbx-devel/issues/1235 says the tools
+round-trip family "currently avoids NUL keys in raw MAIN records at the
+corpus site (commented in place)" and asks to enable that corpus class once
+the `-a` emission is fixed. The avoidance comment was absent at the base
+this fix was written on (`941594e8`) and is present since the round-trip
+corpus landed (`56888de4`, PR
+https://github.com/Mithril-mine/libmdbx-devel/pull/1239;
+`tests/ut/tools/roundtrip-fuzz.c++`, the `named_tables` shape: "The raw
+main-table records: their KEYS stay NUL-free, because the `mdbx_dump -a`
+enumeration currently drops raw records...") — the master this branch
+rebases onto (`d25cb99e1`) and every tree since the round-trip corpus
+landed (`56888de4`) carry it, so the enable path is exactly what the
+issue asks: removing the in-place NUL avoidance in the `named_tables` shape
+so its raw MAIN records travel the `-a` legs. Left to the owner: the new
+unit `tests/ut/issues/dump-a-nul-raw-keys-gh1235.c++` pins the fixed
+behaviour red-before-green meanwhile.
+
+The owner has since decided the NUL-named-table semantics on the PR review
+(directive folded into this commit): the `-a` walk probes every MAIN key as
+a table name (the `mdbx_dbi_open_ex2()` ACCEDE probe, the `mdbx_load` purge
+walk's precedent — the engine's own answer classifies the record, no
+key-shape guess), a raw record rides the trailing section whatever its key
+carries, and a NUL-named table (creatable via `mdbx_dbi_open2()`, which
+takes the name as a length-explicit slice; `dbi_open()` validates only the
+length) is refused with an error and a non-zero exit, because the text
+format's `database=` header cannot carry the name and `dump_tbl()` would
+truncate it at the NUL — never a silent loss. The unit's
+`dump_a_refuses_nul_named_table` pins the refusal.

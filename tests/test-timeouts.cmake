@@ -163,6 +163,7 @@ set(MDBX_TEST_TIMEOUTS
   "distribute-invalid-args-gh0033=30"
   "doubtless-positioning=240"
   "dropped-table-cursor-baddbi-gh0976=120"
+  "dump-a-nul-raw-keys-gh1235=30"
   "dump-arg-order-gh0071=30"
   "dump-truncation-gh0070=30"
   "dup-cursor-fulldepth-gh0084=60"
