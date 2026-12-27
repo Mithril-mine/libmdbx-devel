@@ -513,7 +513,7 @@ __cold int env_open(MDBX_env *env, mdbx_mode_t mode) {
 
     const MDBX_env_flags_t rigorous_diff = env_rigorous_envmode_diff(snap_flags, env->flags);
     if (unlikely(rigorous_diff)) {
-      ERROR("current mode/flags 0x%X incompatible with requested 0x%X, rigorous diff 0x%X", env->flags, snap_flags,
+      ERROR("current mode/flags 0x%X incompatible with requested 0x%X, rigorous diff 0x%X", snap_flags, env->flags,
             rigorous_diff);
       return MDBX_INCOMPATIBLE;
     }

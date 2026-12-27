@@ -340,6 +340,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - Minor:
     - Fixed `mdbx_strerror()` having no message for `MDBX_BACKLOG_DEPLETED`, crashing error handlers ([#96](https://github.com/Mithril-mine/libmdbx-devel/issues/96)).
     - Fixed the non-printf logger passing the full length on truncation; the message is terminated now ([#116](https://github.com/Mithril-mine/libmdbx-devel/issues/116)).
+    - Fixed the mode-mismatched open's diagnostic printing the current and requested modes swapped ([#1240](https://github.com/Mithril-mine/libmdbx-devel/issues/1240)).
 
 ### Appreciations:
 
