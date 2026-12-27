@@ -140,6 +140,14 @@ bool testcase_smoke4fork::run() {
     failure_perror("fork()", errno);
 
   if (child == 0) {
+    /* The fork clears the parent-death setting, and the run() entry above
+     * armed it for the forking process only: this child arms its own at the
+     * start of its first pass - the resurrect/smoke leg before the next
+     * run() re-entry would otherwise run uncovered, and a parent SIGKILLed
+     * inside that window would orphan this child with the database in its
+     * hands (the mechanism and the residual live at the helper,
+     * utils.h++ arm_parent_death_signal). */
+    arm_parent_death_signal(current_pid);
     /* The forked grandchild inherits the actor's open journal file (the same
      * class of handoff the actor start handles): forget it, so its rows - if
      * any - land in its own journal named by its own pid, never interleaving
