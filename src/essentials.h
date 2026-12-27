@@ -112,6 +112,12 @@ struct libmdbx_globals {
   bin128_t bootid;
   unsigned sys_pagesize, sys_allocation_granularity;
   size_t assume_ram_pages, mmap_limit, reasonable_db_maxsize;
+  /* The cgroupfs mount root for the process's-memory-limit probe of
+   * mdbx_get_sysraminfo(), nullptr = the default "/sys/fs/cgroup". Written
+   * only through the testing API (tests/api.{h,c},
+   * mdbx_tst_sysram_cgroup_root()): the seam for the tests' fake cgroupfs
+   * tree, never a user-facing knob. */
+  const char *sys_cgroup_root;
 #ifdef AT_UCACHEBSIZE
   unsigned sys_unified_cache_block;
 #endif /* AT_UCACHEBSIZE */

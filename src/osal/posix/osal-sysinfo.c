@@ -38,6 +38,274 @@ static intptr_t proc_meminfo_availpages(void) {
   fclose(proc_meminfo);
   return availpages;
 }
+
+/* Reads one unsigned decimal from a one-line cgroupfs file: the trailing
+ * whitespace is stripped, the unlimited sentinel is the exact "max" token
+ * (not any max-prefixed string), any other non-numeric content yields
+ * nothing. */
+__cold static bool cgroup_read_value(const char *path, uint64_t *out) {
+  FILE *const file = fopen(path, "r");
+  if (!file)
+    return false;
+  char buf[64];
+  const bool got = fgets(buf, sizeof(buf), file) != nullptr;
+  fclose(file);
+  if (!got)
+    return false;
+  buf[strcspn(buf, " \t\r\n")] = 0;
+  if (strcmp(buf, "max") == 0) {
+    *out = UINT64_MAX;
+    return true;
+  }
+  if (buf[0] < '0' || buf[0] > '9')
+    return false;
+  *out = strtoull(buf, nullptr, 10);
+  return true;
+}
+
+/* Reads one "key value" line of a flat-keyed file (memory.stat). */
+__cold static bool cgroup_read_keyed(const char *path, const char *key, uint64_t *out) {
+  FILE *const file = fopen(path, "r");
+  if (!file)
+    return false;
+  char line[256];
+  const size_t key_length = strlen(key);
+  bool got = false;
+  while (!got && fgets(line, sizeof(line), file) != nullptr) {
+    if (strncmp(key, line, key_length) == 0 && line[key_length] == ' ') {
+      *out = strtoull(line + key_length + 1, nullptr, 10);
+      got = true;
+    }
+  }
+  fclose(file);
+  return got;
+}
+
+/* The cgroup path of the current process in one hierarchy of
+ * /proc/self/cgroup: the unified "0::" line for cgroups v2, the line whose
+ * comma-separated controller list contains "memory" for cgroups v1. No
+ * warning here: an unreadable /proc/self/cgroup fails both hierarchies,
+ * and the both-fail decision of process_memory_limit() reports that - once
+ * per process. */
+__cold static bool cgroup_own_path(char *path, size_t size, const bool unified) {
+  FILE *const file = fopen("/proc/self/cgroup", "r");
+  if (!file)
+    return false;
+  char line[4096];
+  bool found = false;
+  while (!found && fgets(line, sizeof(line), file) != nullptr) {
+    const char *from = nullptr;
+    if (unified) {
+      if (strncmp(line, "0::", 3) == 0)
+        from = line + 3;
+    } else {
+      const char *const first = strchr(line, ':');
+      const char *const second = first ? strchr(first + 1, ':') : nullptr;
+      if (first && second) {
+        for (const char *token = first + 1; token < second;) {
+          const char *const comma = (const char *)memchr(token, ',', (size_t)(second - token));
+          const size_t length = (comma ? comma : second) - token;
+          if (length == 6 && memcmp(token, "memory", 6) == 0) {
+            from = second + 1;
+            break;
+          }
+          token = comma ? comma + 1 : second;
+        }
+      }
+    }
+    if (from) {
+      snprintf(path, size, "%.*s", (int)strcspn(from, "\n"), from);
+      found = true;
+    }
+  }
+  fclose(file);
+  return found;
+}
+
+/* cgroups v2: the smallest numeric memory.max along the own cgroup path up
+ * to the mount root, where "max" means no limit at the level. found =
+ * whether the hierarchy yields an answer at all, numeric = whether a real
+ * numeric limit was seen: a literal "0" is a kernel-accepted zero-byte
+ * limit, it is a candidate like any numeric value and is never replaced by
+ * an ancestor (the walk takes the smaller numeric value), while the
+ * unlimited answers are no candidates. The walk runs from the own level
+ * upward, so on equal numeric limits the descendant wins the tie and keeps
+ * its usage reading. The usage and the reclaimable file pages are read
+ * where the binding limit sits, for an ancestor's limit covers its whole
+ * subtree. Inside a container with a private cgroup namespace the own path
+ * is "/" and the files are the container's own, so the walk works
+ * unchanged; a limit set above the namespace root is invisible from inside
+ * it, the same accepted limitation as the JVM's implementation has. */
+__cold static uint64_t cgroup_v2_limit(const char *root, bool *found, bool *numeric, uint64_t *usage,
+                                       uint64_t *reclaimable) {
+  char rel[4096];
+  *found = false;
+  *numeric = false;
+  if (!cgroup_own_path(rel, sizeof(rel), true))
+    return 0;
+  uint64_t limit = 0;
+  for (;;) {
+    /* the plain concatenation: the own path is "/" or "/dir/subdir" */
+    const char *const sub = (rel[1] ? rel : "");
+    char file[sizeof(rel) + 128];
+    snprintf(file, sizeof(file), "%s%s/memory.max", root, sub);
+    uint64_t value;
+    if (cgroup_read_value(file, &value)) {
+      *found = true;
+      if (value != UINT64_MAX && (!*numeric || value < limit)) {
+        *numeric = true;
+        limit = value;
+        snprintf(file, sizeof(file), "%s%s/memory.current", root, sub);
+        if (!cgroup_read_value(file, usage)) {
+          *usage = 0;
+          WARNING("unreadable %s", file);
+        }
+        snprintf(file, sizeof(file), "%s%s/memory.stat", root, sub);
+        if (!cgroup_read_keyed(file, "inactive_file", reclaimable)) {
+          *reclaimable = 0;
+          WARNING("unreadable %s", file);
+        }
+      }
+    }
+    char *const slash = strrchr(rel, '/');
+    if (!slash || slash == rel) {
+      if (rel[1] == '\0')
+        break; /* the mount root has been processed */
+      strcpy(rel, "/");
+      continue;
+    }
+    *slash = '\0';
+  }
+  return limit;
+}
+
+/* cgroups v1: the hierarchical_memory_limit of the memory hierarchy already
+ * folds in every ancestor; the layout is the canonical "<root>/memory/<own>"
+ * of systemd - a controller mounted directly at the mount root is missed.
+ * The kernel reports "no limit" as PAGE_COUNTER_MAX pages rounded to the
+ * page size, so values of 2^62 and above mean unlimited. On the 32-bit
+ * kernels the same sentinel is smaller, PAGE_COUNTER_MAX << PAGE_SHIFT ≈
+ * 2^43, below this threshold - such an "unlimited" is taken for a ~8 TiB
+ * limit, which is harmless: the clamp reports the smaller of the host RAM
+ * and the limit, and a 32-bit host's RAM (PAE, up to 64 GiB) never reaches
+ * it. found = whether the hierarchy yields an answer, seen = whether it
+ * exists for this process at all (its unreadable memory.stat is reported by
+ * the both-fail decision of process_memory_limit() when it matters there,
+ * not here), numeric = whether a real numeric limit was seen. */
+__cold static uint64_t cgroup_v1_limit(const char *root, bool *found, bool *seen, bool *numeric, uint64_t *usage,
+                                       uint64_t *reclaimable) {
+  char rel[4096];
+  *found = false;
+  *seen = false;
+  *numeric = false;
+  if (!cgroup_own_path(rel, sizeof(rel), false))
+    return 0;
+  *seen = true;
+  const char *const sub = (rel[1] ? rel : "");
+  char file[sizeof(rel) + 160];
+  snprintf(file, sizeof(file), "%s/memory%s/memory.stat", root, sub);
+  uint64_t limit;
+  if (!cgroup_read_keyed(file, "hierarchical_memory_limit", &limit))
+    return 0;
+  *found = true;
+  if (limit >= (UINT64_C(1) << 62))
+    return 0; /* the kernel's PAGE_COUNTER_MAX "unlimited" */
+  *numeric = true;
+  if (!cgroup_read_keyed(file, "total_inactive_file", reclaimable)) {
+    *reclaimable = 0;
+    WARNING("unreadable %s", file);
+  }
+  snprintf(file, sizeof(file), "%s/memory%s/memory.usage_in_bytes", root, sub);
+  if (!cgroup_read_value(file, usage)) {
+    *usage = 0;
+    WARNING("unreadable %s", file);
+  }
+  return limit;
+}
+
+/* The hard memory limit (bytes) of the current process from the Linux
+ * cgroups, 0 = no limit: both hierarchies are probed and the smaller of
+ * the determined numeric limits is taken, for both are hard limits on the
+ * same process and on a hybrid v1+v2 host it may sit in either of them.
+ * memory.high and RLIMIT_AS are deliberate neither: a throttling threshold
+ * and an address-space limit are not hard memory limits. The mount root is
+ * "/sys/fs/cgroup", overridden only through the testing API
+ * (globals.sys_cgroup_root via mdbx_tst_sysram_cgroup_root()) - the
+ * test-suite's seam for a fake cgroupfs tree. */
+__cold static uint64_t process_memory_limit(uint64_t *usage, uint64_t *reclaimable) {
+  const char *root = globals.sys_cgroup_root;
+  if (!root || !*root)
+    root = "/sys/fs/cgroup";
+  bool found_v2 = false, numeric_v2 = false, found_v1 = false, seen_v1 = false, numeric_v1 = false;
+  uint64_t usage_v2 = 0, reclaimable_v2 = 0, usage_v1 = 0, reclaimable_v1 = 0;
+  const uint64_t limit_v2 = cgroup_v2_limit(root, &found_v2, &numeric_v2, &usage_v2, &reclaimable_v2);
+  const uint64_t limit_v1 = cgroup_v1_limit(root, &found_v1, &seen_v1, &numeric_v1, &usage_v1, &reclaimable_v1);
+  if (!found_v2 && !found_v1) {
+    /* Neither hierarchy yields an answer: the host-wide figures stand. The
+     * warning is one-shot per process - the probe runs at the library init,
+     * at every env open and on the readahead verdicts, so a cgroup-less
+     * host must not flood the log (the probe-bus lazy-init pattern). The
+     * discovery failures (no own-hierarchy line, an unreadable v1
+     * memory.stat) are reported here, once, only when they affect the
+     * outcome; the binding level's usage sub-file failures always warn, for
+     * there the limit is determined but its state is partially unknown. */
+    static mdbx_atomic_uint32_t warned;
+    if (0 == atomic_load32(&warned, mo_Relaxed)) {
+      atomic_store32(&warned, 1, mo_Relaxed);
+      if (seen_v1)
+        WARNING("cgroups v1 memory.stat unreadable under \"%s\"", root);
+      else
+        WARNING("the process's memory limit cannot be determined at \"%s\"", root);
+    }
+    return 0;
+  }
+  /* the smaller numeric limit is the effective one: the unlimited answers
+   * ("max", the v1 sentinel) are no candidates, and a literal "0" is the
+   * real zero-byte one that stays a candidate (the sub-page floor of
+   * sysram_apply_process_limit() is what ignores it) */
+  const bool v2_candidate = found_v2 && numeric_v2;
+  const bool v1_candidate = found_v1 && numeric_v1;
+  if (v1_candidate && (!v2_candidate || limit_v1 <= limit_v2)) {
+    *usage = usage_v1;
+    *reclaimable = reclaimable_v1;
+    return limit_v1;
+  }
+  if (v2_candidate) {
+    *usage = usage_v2;
+    *reclaimable = reclaimable_v2;
+    return limit_v2;
+  }
+  return 0;
+}
+
+/* Clamps the host-wide RAM figures (pages) by the process's hard memory
+ * limit: total = min(host, limit), avail = min(host, limit - (usage -
+ * reclaimable)), the issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/54's recipe. The
+ * (usage - reclaimable) term is the cgroup counterpart of the host
+ * MemAvailable-vs-MemFree distinction (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/46): the file cache
+ * the kernel reclaims first must not make the estimate under-report the room
+ * left within the limit. No limit found means no clamp (the host figures
+ * stand), with the WARNING from process_memory_limit() when neither
+ * hierarchy yields an answer. */
+__cold static void sysram_apply_process_limit(intptr_t *total_pages, intptr_t *avail_pages, const int log2page) {
+  uint64_t usage = 0, reclaimable = 0;
+  const uint64_t limit_bytes = process_memory_limit(&usage, &reclaimable);
+  if (!limit_bytes)
+    return;
+  const uint64_t limit_pages = limit_bytes >> log2page;
+  if (!limit_pages)
+    return; /* a limit below one page: clamping would starve the RAM-derived defaults with 0 pages */
+  const uint64_t used_bytes = (usage > reclaimable) ? usage - reclaimable : 0;
+  const uint64_t avail_pages64 = (used_bytes < limit_bytes) ? (limit_bytes - used_bytes) >> log2page : 0;
+  /* the narrowing is safe: a value is stored only after it is proven smaller
+   * than the host figure, which fits intptr_t */
+  if (total_pages && (uint64_t)*total_pages > limit_pages)
+    *total_pages = (intptr_t)limit_pages;
+  if (avail_pages && (uint64_t)*avail_pages > avail_pages64)
+    *avail_pages = (intptr_t)avail_pages64;
+}
 #endif /* Linux */
 
 __cold int mdbx_get_sysraminfo(intptr_t *page_size, intptr_t *total_pages, intptr_t *avail_pages) {
@@ -53,6 +321,11 @@ __cold int mdbx_get_sysraminfo(intptr_t *page_size, intptr_t *total_pages, intpt
     *page_size = pagesize;
   if (unlikely(pagesize < MDBX_MIN_PAGESIZE || !is_powerof2(pagesize)))
     return LOG_IFERR(MDBX_INCOMPATIBLE);
+
+  /* page-size-only queries need no RAM figures, and the limit probe below
+   * costs several file reads: nothing to do for them */
+  if (!total_pages && !avail_pages)
+    return MDBX_SUCCESS;
 
   const int log2page = globals.sys_pagesize_ln2;
   ASSERT(pagesize == (INT64_C(1) << log2page));
@@ -70,6 +343,8 @@ __cold int mdbx_get_sysraminfo(intptr_t *page_size, intptr_t *total_pages, intpt
       if (*avail_pages < 0)
         *avail_pages = (intptr_t)(((uint64_t)si.freeram * si.mem_unit) >> log2page);
     }
+    if (!sysram_report_legacy())
+      sysram_apply_process_limit(total_pages, avail_pages, log2page);
     return MDBX_SUCCESS;
   }
 #endif /* Linux */

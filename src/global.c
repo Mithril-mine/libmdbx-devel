@@ -218,6 +218,30 @@ static bool getenv_bool(const char *name, bool default_value) {
   return default_value;
 }
 
+/* The MDBX_SYSRAM_LEGACY opt-out of
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/54: restores the
+ * legacy host-wide report of mdbx_get_sysraminfo() instead of the values
+ * clamped by the process's memory limit. Read on every query: the default
+ * consumers run at the library init and at the env open, and the test suite
+ * toggles the variable in-process. The variable is read directly into a
+ * caller-owned buffer by osal_getenv_direct(), not through
+ * getenv_bool()/osal_getenv_singlethreaded(): the latter owns a
+ * process-wide buffer with realloc and is documented init-only, while this
+ * read runs on the concurrent public paths (the env open, the readahead
+ * verdicts). */
+MDBX_MAYBE_UNUSED MDBX_INTERNAL __cold bool sysram_report_legacy(void) {
+  char buf[16];
+  const int length = osal_getenv_direct("MDBX_SYSRAM_LEGACY", buf, sizeof(buf));
+  if (length < 0)
+    return false; /* absent, or longer than any boolean token */
+  /* the house boolean table: "yes"/"on"/"true"/"1" are ON, an empty value
+   * is the implied ON, everything else is off */
+  if (length == 0)
+    return true;
+  return strcasecmp(buf, "yes") == 0 || strcasecmp(buf, "on") == 0 || strcasecmp(buf, "true") == 0 ||
+         strcasecmp(buf, "1") == 0;
+}
+
 __cold static size_t assume_ram_pages(void) {
   intptr_t total_ram_pages, avail_ram_pages;
   int err = mdbx_get_sysraminfo(nullptr, &total_ram_pages, &avail_ram_pages);

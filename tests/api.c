@@ -209,6 +209,8 @@ __cold uint64_t mdbx_tst_override_mmap_limit(uint64_t limit) {
 
 __cold void mdbx_tst_restore_mmap_limit(uint64_t previous) { globals.mmap_limit = tst_clamp_limit(previous); }
 
+__cold void mdbx_tst_sysram_cgroup_root(const char *path) { globals.sys_cgroup_root = path; }
+
 /*----------------------------------------------------------------------------*/
 
 __cold bool mdbx_tst_troika_verify_fsm(void) { return troika_verify_fsm(); }

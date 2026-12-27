@@ -325,6 +325,17 @@ LIBMDBX_API uint64_t mdbx_tst_cpu_cycles(void);
  * \param previous  The value returned by mdbx_tst_override_mmap_limit(). */
 LIBMDBX_API void mdbx_tst_restore_mmap_limit(uint64_t previous);
 
+/** \brief Overrides the cgroupfs mount root for testing.
+ *
+ * Redirects the root that the process-memory-limit probe of
+ * mdbx_get_sysraminfo() walks (the Linux cgroups), so a test can present
+ * a fake cgroupfs tree deterministically. Dev-only and process-wide:
+ * install narrowly around the checked call and restore immediately.
+ *
+ * \param path  The mount root to install, nullptr restores the default
+ *              ("/sys/fs/cgroup"). The string must outlive the override. */
+LIBMDBX_API void mdbx_tst_sysram_cgroup_root(const char *path);
+
 /** \brief Reads the internal cursor state (the zone byte, stack top, index).
  *
  * Exposes the cursor state machine for characterization: the zone flags
