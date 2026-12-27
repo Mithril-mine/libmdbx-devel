@@ -1145,17 +1145,18 @@ else()
         # gate of the durability clusters below, where the two
         # registrations originally sat. The bodies gate themselves with
         # #ifdef _WIN32 and skip elsewhere, so the POSIX cells carry the
-        # same skip evidence as before. On Windows the entries stay
-        # DISABLED (the probes-units pattern, tests/AGENTS.md
-        # "Coverage honesty"): both legs assert the post-fix behavior,
-        # so the units are red-by-design until the issue's engine fix -
-        # the first Windows run kept every cell that executed them red
-        # (CI run 51903696161, both reader legs of the two win-cxx-v145
+        # same skip evidence as before. The parent tests run everywhere,
+        # durability-windows-full included (the engine fix landed; before
+        # it the parents themselves were DISABLED, red-by-design - the
+        # first Windows run kept every cell that executed them red,
+        # CI run 51903696161, both reader legs of the two win-cxx-v145
         # cells failed at the observed MDBX_UNABLE_EXTEND_MAPSIZE
-        # signature). The confirmation runs bypass the mark by invoking
-        # the merged binary directly with --gtest_also_run_disabled_tests
-        # (the same way the child roles are spawned); the marks are
-        # removed together with the fix.
+        # signature). The DISABLED_ marks name the child roles alone
+        # (DISABLED_reader_role, DISABLED_opener): the roles are spawned by
+        # their parents - the merged binary invoked directly with
+        # --gtest_also_run_disabled_tests and the role's marker variable -
+        # and are never ctest entries of their own; a standalone run
+        # without the marker skips by the guard in the role's body.
         add_gtest_merged(t_durability-windows SOURCES
             ut/durability/windows-mmap-extent.c++ ut/durability/windows-lck-race.c++)
         # The whole-binary run of the cluster (the add_gtest_full() helper,

@@ -71,25 +71,54 @@ tests/CMakeLists.txt plus 9510 s in tests/ut/issues/CMakeLists.txt).
 Two texts were aligned with that actual extent (tests/AGENTS.md, the
 merged-clusters rule; tests/ci/config.json notes).
 
-Left open, for the owner: the compat-audit-windows profile (59 cells, the
-weekly full-scope audit night, same ci-windows scope=full resolution and
-the same 60-minute job cap) still carries no `-full$` exclusion — those
-cells run everything today, `rkl-full` and `get-cached-full` included, so
-the audit already accepts the heaviest entries. Adding the pattern there
-protects the same cap but silently drops the pair from the audit's
-Windows runs (they remain covered by the linux/mac/android nightlies);
-leaving it as is adds the 31 entries' wall to the weekly audit. This lane
-does not decide the audit's composition; the same question covers the
-dispatch-only win-arm64 cells that belong to the audit's profile-less
-mass, and the two dispatch-reachable Windows full-scope cells of no
-profile (`win-cxx-v142-win2022-win32-release-std20`,
-`win-cxx-v145-winlatest-x64-release-std23`; both keep `"ctest": null`,
-neither belongs to win-gate or win-nightly) — a ci-dispatch of a
-full-scope profile (full, fail-safe) with scope=full runs every
-`<slug>-full` entry on them today, so the config note's "carried by the
-other nightlies alone" holds for the scheduled cells only. Until
-decided, the weekly audit may redden on the job cap once the
-`<slug>-full` entries land.
+Left open, for the owner: every cell that runs ctest at full scope without
+a `-full$` exclusion (issue
+https://github.com/Mithril-mine/libmdbx-devel/issues/1264 rewords the
+question this way; the earlier framing of this section was wrong in two
+places — the two `win-cxx` cells below are not of no profile, both belong
+to the `full` profile and the first to push-quick besides, and the
+win-arm64 cells belong to their own profile, not to the audit's
+profile-less mass). The scheduled classes of the question:
+
+- the compat-audit-windows profile (59 cells, the weekly full-scope audit
+  night, same ci-windows scope=full resolution and the same 60-minute job
+  cap) still carries no `-full$` exclusion — those cells run everything
+  today, `rkl-full` and `get-cached-full` included, so the audit already
+  accepts the heaviest entries. Adding the pattern there protects the same
+  cap but silently drops the pair from the audit's Windows runs (they
+  remain covered by the linux/mac/android nightlies); leaving it as is
+  adds the 31 entries' wall to the weekly audit. Until decided, the
+  weekly audit may redden on the job cap once the `<slug>-full` entries
+  land.
+- the weekly coverage schedule (the ci-dispatch Sunday export, the
+  `coverage` profile's three cells at full scope, non-nightly) runs
+  without the exclusion and without the nightly's runtime-limit opt-out:
+  the exported `GTEST_RUNTIME_LIMIT=540` applies to the `<slug>-full`
+  entries, so their heavy units `GTEST_SKIP` their tails — a green pass
+  with skipped tests, the exact failure mode the whole-binary entries
+  exist to catch — and the coverage cells' 30-minute job caps bound the
+  same run from the other side. The options: exclude `-full$` there, keep
+  the coverage export nightly-only in its scope, per-entry runtime limits,
+  or accept the skips.
+
+The dispatch-reachable classes, named for completeness (no schedule runs
+them at full scope today): the win-arm64 profile's 23 `"ctest": null`
+cells (its one ctest-carrying cell carries the exclusion; the profile is
+dispatch-only) and the three push-quick/full cells
+(`win-cxx-v142-win2022-win32-release-std20` — `full` and push-quick, fast
+scope there, `win-cxx-v145-winlatest-x64-release-std23` — `full`, and
+`win-msvc-v145-x64-debug-shared-on-mscrt-off-avoid-msync-off` —
+push-quick; all three keep `"ctest": null`, none carries a `-full$`
+exclusion) — a ci-dispatch of the `full` profile with scope=full runs
+every `<slug>-full` entry on them today, so the config note's "carried by
+the other nightlies alone" holds for the scheduled cells only.
+
+A residual of the gh0891 cure recorded here without rework: the
+fresh-process racer answers its verdict by the exit code, so a gtest SKIP
+inside the racer's own run would read as a pass — unreachable today (the
+body's skips are the parent's own, each checked before the exec, and the
+racer inherits the identical environment), a note for any future role
+body that may skip.
 
 ---
 
