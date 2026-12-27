@@ -255,6 +255,7 @@ jobs:
       dist-relevant: ${{ steps.resolve.outputs.dist-relevant }}
       ref: ${{ steps.resolve.outputs.ref }}
       scope: ${{ steps.resolve.outputs.scope }}
+      scheduled: ${{ steps.resolve.outputs.scheduled }}
       codecov-upload: ${{ steps.resolve.outputs.codecov-upload }}
     steps:
       - name: checkout
@@ -306,13 +307,25 @@ jobs:
           # dispatches that set the codecov flag; the PR and push gates
           # never upload, even when they happen to select a coverage cell.
           CODECOV_UPLOAD=false
+          # The scheduled scopes run without the runtime-limit skips (the
+          # owner's decision, 2026-12-28, issue
+          # https://github.com/Mithril-mine/libmdbx-devel/issues/1279): this
+          # workflow's own schedule is the weekly coverage export, and a
+          # dispatch that explicitly asks the full scope joins the scheduled
+          # semantics (run-cell.py exports no budget and fails a residual
+          # runtime-limit skip). The push/PR legs keep the budget exports.
+          SCHEDULED="false"
           case "$GITHUB_EVENT_NAME" in
             schedule)
               CODECOV_UPLOAD=true
+              SCHEDULED="true"
               ;;
             workflow_dispatch|repository_dispatch)
               if [ "${EVENT_CODECOV:-}" = "true" ]; then
                 CODECOV_UPLOAD=true
+              fi
+              if [ "${EVENT_SCOPE:-fast}" = "full" ]; then
+                SCHEDULED="true"
               fi
               ;;
           esac
@@ -462,6 +475,7 @@ jobs:
           echo "dist-relevant=${DIST_RELEVANT}" >> "$GITHUB_OUTPUT"
           echo "ref=${REF}" >> "$GITHUB_OUTPUT"
           echo "scope=${SCOPE}" >> "$GITHUB_OUTPUT"
+          echo "scheduled=${SCHEDULED}" >> "$GITHUB_OUTPUT"
           echo "codecov-upload=${CODECOV_UPLOAD}" >> "$GITHUB_OUTPUT"
 
   run:
@@ -484,6 +498,13 @@ jobs:
       coverage: ${{ matrix.coverage }}
       ndk: ${{ matrix.ndk }}
       ref: ${{ needs.resolve.outputs.ref }}
+      scheduled: ${{ needs.resolve.outputs.scheduled == 'true' }}
+      # Pinned false deliberately: this workflow never runs the platform
+      # nightlies (they belong to ci-linux/ci-macos/ci-windows/ci-android) -
+      # its own schedule is the weekly coverage export, whose no-skip
+      # semantics ride `scheduled` above. Pinned so the default is never
+      # what carries the decision.
+      nightly: false
       codecov-upload: ${{ needs.resolve.outputs.codecov-upload == 'true' }}
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

@@ -100,10 +100,36 @@ function default_cmake_test {
 	# instant; the in-test limiter picks the earliest of it and the LIMIT below.
 	# `export` of an unset name is a no-op, so this does not invent an empty var.
 	export GTEST_RUNTIME_DEADLINE
-	GTEST_SHUFFLE=1 GTEST_RUNTIME_LIMIT=99 MALLOC_CHECK_=7 MALLOC_PERTURB_=42 \
-	ctest --output-on-failure --parallel 3 --schedule-random --no-tests=error \
-	${CI_CTEST_SCOPE:+-L "${CI_CTEST_SCOPE}"} ${CI_CTEST_EXCLUDE_SCOPE:+-LE "${CI_CTEST_EXCLUDE_SCOPE}"} \
-	"${test_args[@]+"${test_args[@]}"}"
+	# The in-test budget rides the push/PR-like runs alone: a scheduled scope
+	# (CI_SCHEDULED=1 - the .sourcecraft ci-linux-nightly-full entry sets it)
+	# exports none, the units run to conclusion, and
+	# MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1 fails a residual firing limiter
+	# instead of a silent green skip (issues
+	# https://github.com/Mithril-mine/libmdbx-devel/issues/1160 and
+	# https://github.com/Mithril-mine/libmdbx-devel/issues/1279; the
+	# configure-side gate is pinned OFF by the caller's
+	# -DMDBX_TEST_GTEST_RUNTIME_LIMITS=OFF cmake arg). The deadline
+	# passthrough above is a budget too - a scheduled run drops it.
+	# GTEST_SHUFFLE stays on: nights shuffle.
+	# @anchor: sourcecraft-nightly-no-runtime-limits
+	if [ "${CI_SCHEDULED:-}" = "1" ]; then
+		unset GTEST_RUNTIME_DEADLINE
+		unset GTEST_RUNTIME_LIMIT
+		# The two ctest lines are literal duplicates on purpose: an env
+		# prefix is recognized only as a literal assignment word, so a
+		# parameter-expanded budget ("GTEST_RUNTIME_LIMIT=99" from a
+		# variable) would be run as a COMMAND NAME, not an assignment
+		# (bash -n cannot see it; set -e kills the function at the call).
+		GTEST_SHUFFLE=1 MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1 MALLOC_CHECK_=7 MALLOC_PERTURB_=42 \
+		ctest --output-on-failure --parallel 3 --schedule-random --no-tests=error \
+		${CI_CTEST_SCOPE:+-L "${CI_CTEST_SCOPE}"} ${CI_CTEST_EXCLUDE_SCOPE:+-LE "${CI_CTEST_EXCLUDE_SCOPE}"} \
+		"${test_args[@]+"${test_args[@]}"}"
+	else
+		GTEST_SHUFFLE=1 GTEST_RUNTIME_LIMIT=99 MALLOC_CHECK_=7 MALLOC_PERTURB_=42 \
+		ctest --output-on-failure --parallel 3 --schedule-random --no-tests=error \
+		${CI_CTEST_SCOPE:+-L "${CI_CTEST_SCOPE}"} ${CI_CTEST_EXCLUDE_SCOPE:+-LE "${CI_CTEST_EXCLUDE_SCOPE}"} \
+		"${test_args[@]+"${test_args[@]}"}"
+	fi
 }
 
 function default_cmake_build {

@@ -148,8 +148,13 @@ jobs:
       ref: ${{ needs.resolve.outputs.ref }}
       # The dispatch leg, not the schedule leg: the diagnostic runs mirror the
       # ci-windows cell job as a repository_dispatch executes it (GTEST_SHUFFLE
-      # off, the GTEST runtime budgets exported). No coverage cell is in the
-      # allow-list, so the CODECOV_TOKEN secret is not forwarded either
-      # (ci-run.yml declares it optional; the upload stays off).
+      # off). The cells run at the full scope, so the scheduled no-skip
+      # semantics apply (issue
+      # https://github.com/Mithril-mine/libmdbx-devel/issues/1279): no GTEST
+      # runtime budget is exported, a residual runtime-limit skip fails.
+      # No coverage cell is in the allow-list, so the CODECOV_TOKEN secret is
+      # not forwarded either (ci-run.yml declares it optional; the upload
+      # stays off).
       nightly: false
+      scheduled: true
       codecov-upload: false

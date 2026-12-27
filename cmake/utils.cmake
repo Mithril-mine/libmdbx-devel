@@ -637,23 +637,23 @@ endfunction()
 #> dist-cutoff-begin
 # The unit's name entry is `MDBX_TST_UNIT_NAME`.
 #< dist-cutoff-end
-# The gate of the per-unit in-test soft budgets (the SKIP-mechanics policy of
-# https://github.com/Mithril-mine/libmdbx-devel/issues/1160): with the gate OFF
+# The gate of the per-unit in-test soft budgets: with the gate OFF
 # mdbx_set_gtest_runtime_limit() exports nothing and the runtime-limit guards
-# stay inert. The nightly runs turn it off - tests/ci/run-cell.py pins it
-# through the configure (-DMDBX_TEST_GTEST_RUNTIME_LIMITS=OFF,
-# `@anchor:run-cell-nightly-no-runtime-limits`) along with dropping the
-# runner's environment, because these ENVIRONMENT properties are pinned at the
-# configure time and ignore the runner's environment - so the units run to
-# completion on a nightly. The PR/push legs keep the default (ON): the budgets
-# are exported as before.
+# stay inert. The scheduled scopes turn it off - the runners pin it through
+# the configure along with dropping the runner's environment, because these
+# ENVIRONMENT properties are pinned at the configure time and ignore the
+# runner's environment (the runner-driven cells: tests/ci/run-cell.py,
+# `@anchor:run-cell-nightly-no-runtime-limits`; the make-driven jobs:
+# `@anchor:make-check-no-runtime-limits`). Which scopes carry the budgets and
+# which do not is the canonical coverage-honesty rule of tests/AGENTS.md; the
+# wrapper mechanics live in testing-codex.md.
 # @anchor: gtest-runtime-limits-cmake-gate
 option(MDBX_TEST_GTEST_RUNTIME_LIMITS
        "Export the per-unit in-test GTEST_RUNTIME_LIMIT soft budgets" ON)
 
 function(mdbx_set_gtest_runtime_limit mdbx_runtime_limit_name)
   if(NOT MDBX_TEST_GTEST_RUNTIME_LIMITS)
-    # The nightly gate above: no export, a run that must not skip gets none.
+    # The scheduled gate above: no export, a run that must not skip gets none.
     return()
   endif()
   if(NOT TEST ${mdbx_runtime_limit_name})

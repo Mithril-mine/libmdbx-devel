@@ -249,6 +249,26 @@ def check_structure(cfg, errors):
                           f"'{c.get('runs-on')}'")
         if c.get("build_only") and c.get("ctest"):
             errors.append(f"cell {c['id']}: build_only with non-null ctest")
+        # The ctest selection values are handed to ctest -R/-E as single argv
+        # values (run-cell.py): a value that starts with '-' is parsed as a
+        # flag on CMake >= 4.0 (a dash plus a non-digit reads as an option,
+        # so the value reads as missing - "Invalid value used with -E") and
+        # the cell dies at the ctest invocation before running any test.
+        # Re-spell the pattern instead: ctest regexes are unanchored, so
+        # '.*-full$' names the same set as '-full$' (the coverage-export
+        # cells' 2026-12-28 repair, reproduced on cmake 4.2.3).
+        ctest_sel = c.get("ctest")
+        if isinstance(ctest_sel, dict):
+            for sel_key in ("regex", "exclude"):
+                sel_value = ctest_sel.get(sel_key)
+                if isinstance(sel_value, str) and sel_value.startswith("-"):
+                    flag = "-E" if sel_key == "exclude" else "-R"
+                    errors.append(
+                        f"cell {c['id']}: ctest.{sel_key} starts with '-': "
+                        f"ctest on CMake >= 4.0 parses the {flag} value as "
+                        f"a flag ('Invalid value used with {flag}') and the "
+                        f"cell dies before any test runs; re-spell the "
+                        f"pattern without the leading dash")
         if c.get("build_only") and c.get("emulator"):
             errors.append(f"cell {c['id']}: build_only with the emulator "
                           f"field - run-cell.py runs the emulator smoke "
@@ -1732,6 +1752,59 @@ def check_probes_targets(cfg, errors, workflow_text=None, cmake_texts=None):
                           f"carries")
 
 
+def check_ci_run_call_sites(errors, workflows_dir=None):
+    """Every reusable ci-run.yml call site passes BOTH the `nightly:` and the
+    `scheduled:` inputs. The scheduled no-skip semantics (the SKIP-mechanics
+    policy of issues https://github.com/Mithril-mine/libmdbx-devel/issues/1160
+    and https://github.com/Mithril-mine/libmdbx-devel/issues/1279) travel
+    these two inputs alone: run-cell.py takes the scheduled leg when either
+    is set, and a caller that forgets one of them silently falls back to the
+    input's default (false) - which is right for the push/PR-like legs and a
+    silent skip-export for a scheduled or full-scope one. The `with:` block
+    follows the `uses:` line in every caller; the block is its contiguous
+    deeper-indented tail (the same text-pinning style as the
+    selection-default spelling check, no YAML dependency)."""
+    workflows_dir = workflows_dir or REPO_ROOT / ".github" / "workflows"
+    uses_re = re.compile(r"^(\s*)uses:\s*\./\.github/workflows/ci-run\.yml\s*$")
+    with_re = re.compile(r"^(\s+)with:\s*$")
+    key_re = re.compile(r"^\s+\"?([A-Za-z-]+)\"?:")
+    for path in sorted(workflows_dir.glob("*.yml")):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for idx, line in enumerate(lines):
+            m = uses_re.match(line)
+            if not m:
+                continue
+            # The `with:` mapping is a sibling of `uses:` (the same indent);
+            # its entries are the contiguous deeper-indented tail after it.
+            with_line = next((j for j in range(idx + 1, len(lines))
+                              if with_re.match(lines[j])), None)
+            if with_line is None:
+                errors.append(f"{path.name}: the ci-run.yml call site "
+                              f"carries no 'with:' block at all")
+                continue
+            with_indent = len(with_re.match(lines[with_line]).group(1))
+            keys = set()
+            walk = with_line + 1
+            while walk < len(lines):
+                nxt = lines[walk]
+                if not nxt.strip() or nxt.lstrip().startswith("#"):
+                    walk += 1
+                    continue
+                if len(nxt) - len(nxt.lstrip()) <= with_indent:
+                    break
+                km = key_re.match(nxt)
+                if km:
+                    keys.add(km.group(1))
+                walk += 1
+            for required in ("nightly", "scheduled"):
+                if required not in keys:
+                    errors.append(
+                        f"{path.name}: the ci-run.yml call site passes no "
+                        f"'{required}:' input - the runtime-limit budgets "
+                        f"ride the nightly/scheduled inputs alone and a "
+                        f"missing one silently defaults to false")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("cmd", choices=("check-coverage", "check-structure",
@@ -1742,6 +1815,7 @@ def main():
     cfg = json.loads(Path(args.registry).read_text(encoding="utf-8"))
     errors = []
     check_structure(cfg, errors)
+    check_ci_run_call_sites(errors)
     check_selection_default(errors)
     check_selection_policy(cfg, errors)
     # the ci-dispatch validate-config job runs check-structure and

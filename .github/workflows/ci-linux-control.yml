@@ -60,8 +60,26 @@ jobs:
           doxygen --version
       - name: make check + test-ubsan + test-asan + C++11 test-assertion
         shell: bash
+        env:
+          # The scheduled no-skip semantics (the owner's decision,
+          # 2026-12-28, issue
+          # https://github.com/Mithril-mine/libmdbx-devel/issues/1279) - the
+          # same wiring as the ci-linux `check` job
+          # (`@anchor:make-check-no-runtime-limits`): this workflow answers
+          # the schedule and the dispatch legs alone, the flavors run the
+          # full corpus, so no runtime-limit budget is exported, a residual
+          # firing limiter fails instead of a silent green skip, and the
+          # per-unit CMake gate is pinned OFF through GNUMAKE_EXTRA_CMAKE
+          # (the dedicated GNUmakefile variable appended to every configure
+          # the flavors run; MDBX_BUILD_OPTIONS is composite - an env
+          # override there would drop its -DMDBX_CHECKING/-DMDBX_DEBUG
+          # derivation).
+          MDBX_TEST_EXPECT_NO_RUNTIME_SKIP: "1"
+          GNUMAKE_EXTRA_CMAKE: "-DMDBX_TEST_GTEST_RUNTIME_LIMITS=OFF"
         run: |
           set -euo pipefail
+          # The externally-set budgets included: a scheduled run exports none.
+          unset GTEST_RUNTIME_LIMIT GTEST_RUNTIME_DEADLINE
           make check
           make test-ubsan
           make test-asan

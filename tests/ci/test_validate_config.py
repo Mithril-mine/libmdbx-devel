@@ -119,6 +119,15 @@ member of win-gate or win-nightly carries the ctest.exclude wall-time
 protection - a promoted bearer inherits the profile's exclusion the day
 it joins:
 test_win_full_scope_member_without_exclude_is_flagged.
+And the scheduled-scope pins (check_structure +
+check_ci_run_call_sites, the runtime-limit SKIP-mechanics policy of
+issues #1160/#1279): a ctest selection value that starts with '-' is
+rejected (ctest on CMake >= 4.0 parses it as a flag) and every reusable
+ci-run.yml call site passes both the `nightly:` and the `scheduled:`
+inputs - the two carriers of the scheduled no-skip semantics:
+test_dash_leading_ctest_selection_is_flagged,
+test_ci_run_call_sites_need_both_marker_inputs,
+test_ci_run_call_sites_real_tree_is_complete.
 """
 
 import importlib.util
@@ -1136,7 +1145,8 @@ def finder_cfg():
     """A well-formed registry whose counts are internally consistent: 14
     cells, push-quick of 12, win-gate of 2 (one build-only, one the
     emulator pilot carrying the full-scope exclusion the win-gate
-    membership requires)."""
+    membership requires; the exclude is re-spelled like the registry's -
+    a dash-leading pattern is a CMake >= 4.0 -E flag error)."""
     return {"cells": [
         {"id": f"p{i}", "runs-on": "ubuntu-latest",
          "cmake": ["-DCMAKE_BUILD_TYPE=RelWithDebInfo", "-DMDBX_CHECKING=2"],
@@ -1146,7 +1156,7 @@ def finder_cfg():
          "ctest": None, "note": "t", "build_only": True},
         {"id": "w1", "runs-on": "ubuntu-latest",
          "cmake": ["-DCMAKE_BUILD_TYPE=Release", "-DMDBX_CHECKING=2"],
-         "ctest": {"exclude": "-full$"}, "note": "t",
+         "ctest": {"exclude": ".*-full$"}, "note": "t",
          "emulator": {"api-level": 30, "arch": "x86_64"}}],
         "profiles": {"push-quick": [f"p{i}" for i in range(12)],
                      "win-gate": ["w0", "w1"]},
@@ -1465,3 +1475,76 @@ def test_real_registry_has_no_version_duplicates():
     errors = []
     vc.check_version_duplicates(cfg, errors)
     assert errors == []
+def test_dash_leading_ctest_selection_is_flagged():
+    """A ctest selection value that starts with '-' is rejected by
+    check_structure: run-cell.py hands the value to ctest -R/-E as a single
+    argv element, and ctest on CMake >= 4.0 parses a dash-leading value as a
+    flag ("Invalid value used with -E"), so the cell dies at the ctest
+    invocation before running any test (the coverage-export cells'
+    '-full$' exclude, repaired to '.*-full$' - ctest regexes are unanchored,
+    so the match set is identical). A re-spelled pattern and the combined
+    Windows pattern (a '-' only mid-pattern, as a | alternative) pass."""
+    def cell_with(ctest):
+        return {"id": "cell-x", "runs-on": "windows-latest",
+                "cmake": ["-DCMAKE_BUILD_TYPE=Debug", "-DMDBX_CHECKING=2"],
+                "ctest": ctest, "note": "t"}
+
+    for bad in ({"exclude": "-full$"}, {"regex": "-heavy$"},
+                {"exclude": "-full$", "regex": "^ok$"},
+                {"regex": "-full$", "exclude": "^ok$"}):
+        errors = []
+        vc.check_structure({"cells": [cell_with(bad)], "profiles": {}},
+                           errors)
+        assert len(errors) == 1, (bad, errors)
+        assert "starts with '-'" in errors[0], (bad, errors)
+        assert "re-spell the pattern" in errors[0], (bad, errors)
+    for good in ({"exclude": ".*-full$"}, {"regex": "^probes$"},
+                 {"exclude": "crunched-delete|doubtless-positioning|-full$"},
+                 {"exclude": None}, None):
+        errors = []
+        vc.check_structure({"cells": [cell_with(good)], "profiles": {}},
+                           errors)
+        assert errors == [], (good, errors)
+
+
+def _ci_run_caller(tmp_path, name, with_block):
+    """A minimal caller workflow fixture: the `with:` block is the
+    contiguous deeper-indented tail of the `uses:` line, the shape every
+    real caller carries."""
+    lines = ["jobs:", "  run:", "    uses: ./.github/workflows/ci-run.yml",
+             "    with:"] + [f"      {line}" for line in with_block]
+    (tmp_path / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_ci_run_call_sites_need_both_marker_inputs(tmp_path):
+    """Every reusable ci-run.yml call site passes BOTH the `nightly:` and
+    the `scheduled:` inputs (check_ci_run_call_sites): the scheduled
+    no-skip semantics travel the two inputs alone and a forgotten one
+    silently defaults to false - the budget-bearing/scheduled decision
+    would ride the default instead of the caller. A complete caller and
+    the real tree pass; a caller missing either input is flagged."""
+    _ci_run_caller(tmp_path, "complete.yml",
+                   ["cell: x", "runs-on: ubuntu-latest", "nightly: false",
+                    "scheduled: true"])
+    errors = []
+    vc.check_ci_run_call_sites(errors, workflows_dir=tmp_path)
+    assert errors == [], errors
+
+    for missing in ("nightly", "scheduled"):
+        block = [entry for entry in ("cell: x", "runs-on: ubuntu-latest",
+                                     "nightly: false", "scheduled: true")
+                 if not entry.startswith(missing + ":")]
+        _ci_run_caller(tmp_path, f"missing-{missing}.yml", block)
+        errors = []
+        vc.check_ci_run_call_sites(errors, workflows_dir=tmp_path)
+        assert any(f"passes no '{missing}:' input" in e for e in errors), \
+            (missing, errors)
+
+
+def test_ci_run_call_sites_real_tree_is_complete():
+    """The real workflows complete the check: the six ci-run.yml callers
+    (ci-dispatch, the four platform gates, the smoke-writemap-hang
+    diagnostic) pass both marker inputs explicitly."""
+    errors = []
+    vc.check_ci_run_call_sites(errors)
+    assert errors == [], errors

@@ -90,15 +90,20 @@ CRT-попапов Windows (только на CI: env `CI` или `MDBX_TEST_NO_
 CI-обвязка: `tests/ci/run-cell.py` экспортирует
 `GTEST_RUNTIME_LIMIT = CI_CTEST_TIMEOUT − 60` (по умолчанию 540 при 600) и
 пробрасывает `GTEST_RUNTIME_DEADLINE`, если он задан снаружи;
-`GTEST_SHUFFLE=1` ставится только для nightly (`CI_NIGHTLY=1` в
-`ci-dispatch.yml`), рутинные ячейки идут в детерминированном порядке.
+`GTEST_SHUFFLE=1` ставится только для nightly (`CI_NIGHTLY=1`),
+рутинные ячейки идут в детерминированном порядке.
 
 Ночная политика SKIP-механики (issue
-https://github.com/Mithril-mine/libmdbx-devel/issues/1160): на nightly обвязка
-не экспортирует ни одну из бюджетных переменных — внешние значения тоже
-отбрасываются, `@anchor:run-cell-nightly-no-runtime-limits` — так что все
-стражи времени инертны и юниты выполняются целиком, а предохранителем остаются
-жёсткие масштабированные TIMEOUT'ы ctest. Побюджетные экспорты CMake
+https://github.com/Mithril-mine/libmdbx-devel/issues/1160, решением владельца
+2026-12-28 расширена на все плановые области — issue
+https://github.com/Mithril-mine/libmdbx-devel/issues/1279): на любом
+плановом прогоне (`CI_NIGHTLY=1` или `CI_SCHEDULED=1` в обвязке; полный
+перечень плановых областей задаёт каноническое правило tests/AGENTS.md,
+раздел Coverage honesty) обвязка не экспортирует ни одну из бюджетных
+переменных — внешние значения
+тоже отбрасываются, `@anchor:run-cell-nightly-no-runtime-limits` — так что
+все стражи времени инертны и юниты выполняются целиком, а предохранителем
+остаются жёсткие масштабированные TIMEOUT'ы ctest. Побюджетные экспорты CMake
 (`mdbx_set_gtest_runtime_limit()`) — свойства `ENVIRONMENT`, зафиксированные на
 этапе конфигурации и не зависящие от окружения обвязки, — гасятся тем же
 прогоном через `-DMDBX_TEST_GTEST_RUNTIME_LIMITS=OFF`
@@ -106,7 +111,8 @@ https://github.com/Mithril-mine/libmdbx-devel/issues/1160): на nightly обв�
 экспортирует маркер `MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1`: сработавший при нём
 лимитер означает, что бюджет протёк в процесс, и тест падает вместо молчаливого
 зелёного пропуска (`@anchor:runtime-limiter-no-skip-enforcement`). На PR/push
-и локальных прогонах всё как раньше.
+и локальных прогонах всё как раньше; `GTEST_SHUFFLE=1` остаётся только у
+nightly.
 
 Правила принятия лимитера в тест:
 

@@ -244,8 +244,9 @@ add_gtest_unit(t_issues-env-io ro-txn-corrupted-under-commit-gh0380 SUITE ro_txn
 # fires on a runaway only). Subdir registrations cannot go through the
 # shared mdbx_set_gtest_runtime_limit() helper - it runs in the parent scope
 # after the scaling and does not see them - so the budget is exported here,
-# at the registration site, as AGENTS.md prescribes, under the same nightly
-# gate the helper obeys (no export, an inert guard on CI_NIGHTLY runs).
+# at the registration site, as AGENTS.md prescribes, under the same
+# scheduled-scope gate the helper obeys (no export, an inert guard on a
+# scheduled run).
 if(MDBX_TEST_GTEST_RUNTIME_LIMITS)
   set_property(TEST ro-txn-corrupted-under-commit-gh0380 APPEND PROPERTY
     ENVIRONMENT "GTEST_RUNTIME_LIMIT=945")
