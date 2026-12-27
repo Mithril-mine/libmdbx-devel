@@ -31,9 +31,10 @@ import os
 import re
 import sys
 
-# The marker line the body must carry (issue #770, the proposed wording):
-# the explanation must follow on the same line, so a bare marker line fails
-# instead of passing silently.
+# The marker line the body must carry (issue
+# https://github.com/Mithril-mine/libmdbx-devel/issues/770, the proposed
+# wording): the explanation must follow on the same line, so a bare marker
+# line fails instead of passing silently.
 MARKER = "No user-facing impact:"
 
 # The changed path that turns the check on: any file under the engine
