@@ -563,6 +563,13 @@ MDBX_MAYBE_UNUSED static inline bool osal_isdirsep(pathchar_t c) {
 }
 
 MDBX_INTERNAL const char *osal_getenv_singlethreaded(const char *name, bool secure);
+
+/* Reads an environment variable directly into the caller-owned buffer,
+ * never the shared static buffer of osal_getenv_singlethreaded(): that one
+ * is documented init-only, and this read runs on the concurrent public
+ * paths. Returns the value's length, -1 when the variable is absent or
+ * does not fit the buffer. */
+MDBX_INTERNAL int osal_getenv_direct(const char *name, char *buf, size_t size);
 MDBX_INTERNAL bool osal_pathequal(const pathchar_t *l, const pathchar_t *r, size_t len);
 MDBX_INTERNAL pathchar_t *osal_fileext(const pathchar_t *pathname, size_t len);
 MDBX_INTERNAL int osal_fileexists(const pathchar_t *pathname);

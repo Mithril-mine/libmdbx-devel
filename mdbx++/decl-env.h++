@@ -557,14 +557,15 @@ public:
   /// \returns The default page size in bytes.
   static size_t default_pagesize() noexcept { return ::mdbx_default_pagesize(); }
 
-  /// \brief Information about the system RAM, see \ref ::mdbx_get_sysraminfo().
+  /// \brief Information about the RAM available to the current process,
+  /// see \ref ::mdbx_get_sysraminfo().
   struct sysraminfo {
     intptr_t page_size{0};   ///< The size of a memory page in bytes.
-    intptr_t total_pages{0}; ///< The number of all pages in the system.
-    intptr_t avail_pages{0}; ///< The number of currently available pages.
+    intptr_t total_pages{0}; ///< The number of the total RAM pages available to the process.
+    intptr_t avail_pages{0}; ///< The number of the RAM pages currently available to the process.
   };
-  /// \brief Returns information about the system RAM.
-  /// \returns The \ref sysraminfo of the system.
+  /// \brief Returns information about the RAM available to the current process.
+  /// \returns The \ref sysraminfo of the current process.
   MDBX_NODISCARD static inline sysraminfo get_sysraminfo();
 
   /// \brief A namespace-like holder of static functions returning the various

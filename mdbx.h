@@ -4305,18 +4305,31 @@ LIBMDBX_INLINE_API(int, mdbx_env_get_maxdbs, (const MDBX_env *env, MDBX_dbi *dbs
  * \returns The default size of database page in bytes. */
 MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API size_t mdbx_default_pagesize(void);
 
-/** \brief Returns basic information about system RAM.
- * This function provides a portable way to get information about available RAM
- * and can be useful in that it returns the same information that libmdbx uses
- * internally to adjust various options and control readahead.
+/** \brief Returns basic information about the RAM available to the current process.
+ * This function provides a portable way to get information about the RAM available
+ * to the current process and can be useful in that it returns the same information
+ * that libmdbx uses internally to adjust various options and control readahead.
+ *
+ * The reported figures are effective: when the process runs under a hard memory
+ * limit - a Linux cgroup (v2 or v1) or a Windows job object - the smaller of
+ * the host RAM and the limit is reported as the total, and the available
+ * figure does not exceed the limit. A Linux cgroup's usage is folded in: the
+ * available figure is reduced by the memory the limit has already consumed
+ * beyond the kernel-reclaimable file cache; a Windows job object bounds the
+ * committed private memory, and no usage is folded in. Setting the
+ * `MDBX_SYSRAM_LEGACY` environment variable restores the legacy behaviour,
+ * i.e. the host-wide figures regardless of any limit. When the limit cannot
+ * be determined (an unreadable or unparsable source), the host-wide figures
+ * are reported and a warning is logged once.
  * \ingroup c_statinfo
  *
  * \param [out] page_size     Optional address where the system page size
  *                            will be stored.
- * \param [out] total_pages   Optional address where the number of total RAM
- *                            pages will be stored.
- * \param [out] avail_pages   Optional address where the number of
- *                            available/free RAM pages will be stored.
+ * \param [out] total_pages   Optional address where the number of the total
+ *                            RAM pages available to the process will be stored.
+ * \param [out] avail_pages   Optional address where the number of the RAM
+ *                            pages currently available to the process
+ *                            will be stored.
  *
  * \returns A non-zero error value on failure and 0 on success. */
 LIBMDBX_API int mdbx_get_sysraminfo(intptr_t *page_size, intptr_t *total_pages, intptr_t *avail_pages);

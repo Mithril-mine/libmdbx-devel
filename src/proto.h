@@ -284,3 +284,6 @@ MDBX_INTERNAL MDBX_chk_line_t *MDBX_PRINTF_ARGS(2, 3) chk_print(MDBX_chk_line_t 
 MDBX_INTERNAL void chk_println_va(MDBX_chk_scope_t *const scope, enum MDBX_chk_severity severity, const char *fmt,
                                   va_list args);
 MDBX_INTERNAL void chk_println(MDBX_chk_scope_t *const scope, enum MDBX_chk_severity severity, const char *fmt, ...);
+
+/* global.c */
+MDBX_MAYBE_UNUSED MDBX_INTERNAL bool sysram_report_legacy(void);

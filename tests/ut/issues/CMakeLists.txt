@@ -3,7 +3,7 @@
 # registered by add_gtest_unit() with --gtest_filter=<suite>.* keeping the
 # names, labels, manifest timeouts and the Windows ut-dlls fixture. The SUITE
 # argument states the gtest suite of the unit (the files that shared four
-# suite names renamed their suites to their slugs). The twelve standalone
+# suite names renamed their suites to their slugs). The twenty standalone
 # units below keep their registration shapes: the compile-definition and
 # linkage specials, the self-exec children, and the unique-gate units -
 # merging them would break the flag-compatibility, linkage or platform rules
@@ -121,6 +121,12 @@ add_gtest_unit(t_issues-cxx-api u16string-length-gh0026 SUITE u16string_length_g
 add_gtest_unit(t_issues-cxx-api safe-middle-overflow-gh0028 SUITE safe_middle_overflow_gh0028 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cxx-api validation-flag-roundtrip-gh0030 SUITE validation_flag_roundtrip_gh0030 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cxx-api distribute-invalid-args-gh0033 SUITE distribute_invalid_args_gh0033 LABELS "ut;ut.issues")
+# sysraminfo-process-limit-gh0054 (https://github.com/Mithril-mine/libmdbx-devel/issues/54): standalone
+# on purpose, unlike the thematic clusters - the unit runs its own process, for its Windows leg puts
+# that process into a memory-limited job object for the rest of the run, which must not reach the
+# other units; the cgroup legs are Linux-only at runtime and skip elsewhere
+# (tests/AGENTS.md, "Coverage honesty").
+add_ut(sysraminfo-process-limit-gh0054 SOURCE "sysraminfo-process-limit-gh0054.c++" LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree replace-alias-cursor-gh0056 SUITE replace_alias_cursor_gh0056 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree node-offset-upper-gh0057 SUITE node_offset_upper_gh0057 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cxx-api managed-dtor-lifetime-gh0060 SUITE managed_dtor_lifetime_gh0060 LABELS "ut;ut.issues")
