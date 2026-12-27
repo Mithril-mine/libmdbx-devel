@@ -382,17 +382,19 @@ def main() -> int:
 
     # --- ctest --------------------------------------------------------------
     cell_ctest = cell.get("ctest") or {}
-    ctest_regex = cell_ctest.get("regex") or ""
-    ctest_exclude = cell_ctest.get("exclude") or ""
+    cell_regex = cell_ctest.get("regex") or ""
+    cell_exclude = cell_ctest.get("exclude") or ""
 
-    if ctest_regex or ctest_exclude:
-        # Cell explicitly narrows the test set (by name regex and/or exclusion);
-        # honor it as-is regardless of the scope.
+    if args.scope == "full":
+        # Full scope: plain ctest, or the cell's own narrowing honored as-is
+        # (by name, regex and/or exclusion).
+        ctest_regex, ctest_exclude, name_exclude = cell_regex, cell_exclude, ""
         by_label = False
-    elif args.scope == "full":
-        # Full scope: plain ctest unless the cell overrides it above.
-        ctest_regex = ""
-        ctest_exclude = ""
+    elif cell_regex:
+        # A cell selecting by name (the probes carrier) runs that selection
+        # in the fast scope as-is: a name regex does not compose with the
+        # label tier.
+        ctest_regex, ctest_exclude, name_exclude = cell_regex, cell_exclude, ""
         by_label = False
     else:
         # Fast tier: select by CTest labels (smoke-t1|ut.*|hygiene minus
@@ -401,8 +403,21 @@ def main() -> int:
         # leftover database files in the build directory on every CI cell,
         # not only on the master pushes (see issue https://github.com/Mithril-mine/libmdbx-devel/issues/417 and the
         # tests_changed() escalation this replaces).
+        #
+        # A cell's own ctest.exclude composes with the tier as the NAME
+        # exclude -E beside the label exclusion -LE ut\.heavy, each filter in
+        # its own domain (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1264):
+        # -LE matches labels, so a test name composed into the -LE pattern is
+        # inert there - the previous composed form held only because every
+        # excluded entry happened to carry the ut.heavy label, and a future
+        # cell excluding a non-heavy, non-label-carried name would silently
+        # NOT exclude it in the fast scope while the full scope's plain -E
+        # does. The label tier stays plain, the excluded names stay out by
+        # -E the same way they do at full scope, and the smoke-t2 set (which
+        # carries no fast-tier label) stays out of the PR-gate cells.
         ctest_regex = "smoke-t1|ut\\.|hygiene"
         ctest_exclude = "ut\\.heavy"
+        name_exclude = cell_exclude
         by_label = True
 
     # Runtime limiter for the gtest binaries (tests/ut/test-env.h++): a soft
@@ -463,6 +478,8 @@ def main() -> int:
             ctest_cmd += ["-L", ctest_regex]
         if ctest_exclude:
             ctest_cmd += ["-LE", ctest_exclude]
+        if name_exclude:
+            ctest_cmd += ["-E", name_exclude]
     else:
         if ctest_regex:
             ctest_cmd += ["-R", ctest_regex]
