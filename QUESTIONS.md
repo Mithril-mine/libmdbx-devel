@@ -69,35 +69,35 @@ tests/CMakeLists.txt plus 9510 s in tests/ut/issues/CMakeLists.txt).
 Two texts were aligned with that actual extent (tests/AGENTS.md, the
 merged-clusters rule; tests/ci/config.json notes).
 
-Left open, for the owner: every cell that runs ctest at full scope without
-a `-full$` exclusion (issue
-https://github.com/Mithril-mine/libmdbx-devel/issues/1264 rewords the
-question this way; the earlier framing of this section was wrong in two
-places — the two `win-cxx` cells below are not of no profile, both belong
-to the `full` profile and the first to push-quick besides, and the
-win-arm64 cells belong to their own profile, not to the audit's
-profile-less mass). The scheduled classes of the question:
+Recorded decision (the owner, 2026-12-28, issue
+https://github.com/Mithril-mine/libmdbx-devel/issues/1279): the
+runtime-limit skips exist in the budget-bearing scopes only — the canonical
+rule and the scope list live in tests/AGENTS.md (the coverage-honesty
+"budget-bearing scopes" bullet), the wrapper mechanics in
+testing-codex.md. The coverage export's composition follows: the
+`coverage` profile's three cells carry the `.*-full$` ctest exclude — the
+per-unit entries measure the same source lines the whole-binary entries do,
+and the unskipped whole-binary wall cannot hold inside the cells'
+30-minute job caps; what the export deliberately does not run (the bespoke
+whole-binary profiles `rkl-full`/`get-cached-full`, the shuffled
+whole-binary process-state check) is named in the registry's whole-binary
+note.
 
-- the compat-audit-windows profile (55 cells, the weekly full-scope audit
-  night, same ci-windows scope=full resolution and the same 60-minute job
-  cap) still carries no `-full$` exclusion — those cells run everything
-  today, `rkl-full` and `get-cached-full` included, so the audit already
-  accepts the heaviest entries. Adding the pattern there protects the same
-  cap but silently drops the pair from the audit's Windows runs (they
-  remain covered by the linux/mac/android nightlies); leaving it as is
-  adds the 31 entries' wall to the weekly audit. Until decided, the
-  weekly audit may redden on the job cap once the `<slug>-full` entries
-  land.
-- the weekly coverage schedule (the ci-dispatch Sunday export, the
-  `coverage` profile's three cells at full scope, non-nightly) runs
-  without the exclusion and without the nightly's runtime-limit opt-out:
-  the exported `GTEST_RUNTIME_LIMIT=540` applies to the `<slug>-full`
-  entries, so their heavy units `GTEST_SKIP` their tails — a green pass
-  with skipped tests, the exact failure mode the whole-binary entries
-  exist to catch — and the coverage cells' 30-minute job caps bound the
-  same run from the other side. The options: exclude `-full$` there, keep
-  the coverage export nightly-only in its scope, per-entry runtime limits,
-  or accept the skips.
+Stays open, narrowed to its residual, for the owner: the audit night's
+capacity. The compat-audit-windows cells (55 after the matrix-dedup flips
+of issue https://github.com/Mithril-mine/libmdbx-devel/issues/1282 — 37
+build-only, the 18 ctest-running ones all `"ctest": null`, no `-full$`
+exclusion, unchanged in this lane) run their weekly full-scope night under
+the same no-skip semantics already (they ride the `ci-windows` schedule's
+`nightly` input), so the `<slug>-full` entries run unskipped inside the
+60-minute job cap; whether that cap holds the wall once the entries land
+is the open question (issue
+https://github.com/Mithril-mine/libmdbx-devel/issues/1264 rewords it this
+way). The dispatch lane raises the same wall-vs-cap class: a scope=full
+dispatch now runs unskipped under the ci-run.yml job cap (30 minutes for a
+scheduled, non-nightly run — the 60-minute window stays schedule-bound)
+with 19 of the 25 `full`-profile cells carrying no ctest narrowing,
+awaiting evidence from a real dispatch.
 
 The dispatch-reachable classes, named for completeness (no schedule runs
 them at full scope today): the win-arm64 profile's 23 `"ctest": null`

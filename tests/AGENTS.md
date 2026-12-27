@@ -607,16 +607,15 @@ cell's.
   `SKIPPED by RUNTIME_LIMIT` states and keeps the cell green unless the
   unit pins a golden contract (below); the heavy phases may also truncate
   mid-matrix into a skipped state.
-  The nightly runs are the exception (the SKIP-mechanics policy of issue
-  https://github.com/Mithril-mine/libmdbx-devel/issues/1160): a nightly never
-  skips - `tests/ci/run-cell.py` exports no budget on them (`CI_NIGHTLY=1`,
-  `@anchor:run-cell-nightly-no-runtime-limits`) and pins the per-unit CMake
-  exports off (`@anchor:gtest-runtime-limits-cmake-gate`), so the guards stay
-  inert and every unit runs to completion, the scaled hard timeouts staying
-  the runaway cap; the marker exported instead
-  (`MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1`) turns a residual firing limiter into
-  a TEST failure (`@anchor:runtime-limiter-no-skip-enforcement`), not a green
-  skip.
+  The scheduled scopes are the exception — the canonical rule is the
+  coverage-honesty "budget-bearing scopes" bullet
+  (`@anchor:tests-agents-md-coverage-honesty`; the SKIP-mechanics policy of
+  issue https://github.com/Mithril-mine/libmdbx-devel/issues/1160): there no
+  budget is exported, the guards stay inert and every unit runs to
+  completion, the scaled hard timeouts staying the runaway cap;
+  `MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1` turns a residual firing limiter into
+  a TEST failure (`@anchor:runtime-limiter-no-skip-enforcement`), not a
+  green skip.
   <!-- @anchor: tests-agents-md-golden-contract-enforced -->
 - **A golden contract pinned by such phases is enforced separately from the
   measurement**: a never-skipping global test-environment listener, whose
@@ -981,6 +980,29 @@ skipped the unit is not evidence. Registered does not mean executed.
   `@anchor:testing-infra-one-test-run-per-build-options-combination`.
 - **A skip must explain itself**: `GTEST_SKIP()` with the reason and the
   condition; a silent `return` on an unmet precondition is forbidden.
+- **A runtime-limit skip exists in the budget-bearing scopes only** — the
+  push/PR CI and the fast-scope dispatches (the owner's decision,
+  2026-12-28, issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/1279): every
+  scheduled scope runs the units to conclusion — the platform nightlies,
+  the weekly coverage export, the compat-audit night, every full-scope
+  dispatch (ci-dispatch's, the platform workflows' dispatch legs and the
+  smoke-writemap-hang diagnostic included), and the make-driven and
+  SourceCraft scheduled legs (the `ci-linux` `check` job, the
+  `ci-linux-control` flavors, the SourceCraft `ci-linux-nightly-full`).
+  There the runner exports no `GTEST_RUNTIME_LIMIT`/`GTEST_RUNTIME_DEADLINE`
+  budget and `MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1` instead, so a residual
+  runtime-limit skip fails its test. A dispatch at the default fast scope
+  keeps the budgets: the operator asked for the quick scope — push/PR-like;
+  only a scope=full dispatch joins the scheduled semantics. The mechanism is
+  the runner's, not the test author's — a unit carries no scheduled-scope
+  condition of its own: the runner-driven cells through
+  `tests/ci/run-cell.py`
+  (`@anchor:run-cell-nightly-no-runtime-limits`), the make-driven jobs
+  through the `GNUMAKE_EXTRA_CMAKE` gate pin
+  (`@anchor:make-check-no-runtime-limits`), the SourceCraft nightly through
+  `tests/ci/ci.sh`
+  (`@anchor:sourcecraft-nightly-no-runtime-limits`).
 - **A unit specific to one locking flavor skips through
   `MDBX_TST_FLAVOR_SKIP(required, reason)`** (`required` is the
   `MDBX_TST_LOCKING_*` value the unit needs) whenever it skips for the
@@ -1415,14 +1437,13 @@ it is extended and refactored as part of that work, not postponed.
   explicitly at each heavy test's registration; `add_ut()` does not
   export a runtime limit. The scheme, its dead-letter failure mode and the
   graceful truncation of the heavy loops are stated in "Test timeouts"
-  above. On the nightly runs the whole scheme is off: `tests/ci/run-cell.py`
-  (`CI_NIGHTLY=1`, `@anchor:run-cell-nightly-no-runtime-limits`) pins
+  above. On every scheduled scope (the coverage-honesty
+  "budget-bearing scopes" rule) the whole scheme is off: the runners pin
   `-DMDBX_TEST_GTEST_RUNTIME_LIMITS=OFF` for the configure
-  (`@anchor:gtest-runtime-limits-cmake-gate`) and exports
+  (`@anchor:gtest-runtime-limits-cmake-gate`) and export
   `MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1`, so these registration-site exports
   are inert there and a firing limiter fails instead of skipping
-  (`@anchor:runtime-limiter-no-skip-enforcement`; issue
-  https://github.com/Mithril-mine/libmdbx-devel/issues/1160).
+  (`@anchor:runtime-limiter-no-skip-enforcement`).
 - **Availability preambles** ([tests/support/meta-alias-skip.h++](support/meta-alias-skip.h++)):
   `MDBX_TST_META_ALIAS_OPTION_SKIP()` at the top of a `TEST()` body pinned to the read-write
   meta alias (next to `MDBX_TST_TIMEOUT_SKIP()`), and

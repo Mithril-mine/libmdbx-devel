@@ -100,7 +100,8 @@ executables (see §6).
 
 Variables: `CC/CXX`, `CFLAGS_EXTRA`, `MDBX_DEBUG`, `MDBX_CHECKING`, `MDBX_BUILD_OPTIONS`
 (e.g. `-DMDBX_CHECKING=2 -DMDBX_DEBUG=0 -DMDBX_FORCE_ASSERTIONS=1 -DMDBX_DEBUG_SPILLING=1`),
-`MDBX_BUILD_TIMESTAMP`, `MDBX_BUILD_CXX` (default YES), `MDBX_BUILD_METADATA`,
+`GNUMAKE_EXTRA_CMAKE` (the extra CMake args the make-driven scheduled jobs forward into every
+configure), `MDBX_BUILD_TIMESTAMP`, `MDBX_BUILD_CXX` (default YES), `MDBX_BUILD_METADATA`,
 `MDBX_SMOKE_EXTRA` (extra args for `mdbx_test` in smoke targets), `DESTDIR`, `prefix`, `suffix`,
 `TEST_DB`, `TEST_LOG`, `TEST_ITER`.
 

@@ -56,6 +56,13 @@ CFLAGS_EXTRA ?=
 LD      ?= ld
 CMAKE	?= "$(shell which cmake 2>&-)"
 CMAKE_OPT ?= $(MDBX_BUILD_OPTIONS)
+# The extra cmake options a caller appends to every configure the `make
+# check` chain and the sanitizer/assertion flavors run - the scheduled
+# no-skip legs' gate pin (the ci-linux `check`/`ci-linux-control` jobs pass
+# -DMDBX_TEST_GTEST_RUNTIME_LIMITS=OFF through it,
+# `@anchor:make-check-no-runtime-limits`; the composite MDBX_BUILD_OPTIONS
+# below carries it to the Makefile-path compiles the smoke path runs).
+GNUMAKE_EXTRA_CMAKE ?=
 CTEST	?= ctest
 CTEST_OPT ?=
 # The number of parallel ctest jobs: the actual CPU cores, or 3 when undetectable.
@@ -74,7 +81,7 @@ UBSAN_OPTIONS	?=log_path=ubsan.log:print_stacktrace=1
 # build options
 MDBX_DEBUG           ?=
 MDBX_CHECKING        ?=
-MDBX_BUILD_OPTIONS   ?=$(if $(MDBX_DEBUG),-DMDBX_DEBUG=$(MDBX_DEBUG) ,)$(if $(MDBX_CHECKING),-DMDBX_CHECKING=$(MDBX_CHECKING) ,)
+MDBX_BUILD_OPTIONS   ?=$(if $(MDBX_DEBUG),-DMDBX_DEBUG=$(MDBX_DEBUG) ,)$(if $(MDBX_CHECKING),-DMDBX_CHECKING=$(MDBX_CHECKING) ,)$(GNUMAKE_EXTRA_CMAKE)
 MDBX_BUILD_TIMESTAMP ?=$(if $(SOURCE_DATE_EPOCH),$(SOURCE_DATE_EPOCH),$(shell date +%Y-%m-%dT%H:%M:%S%z))
 MDBX_BUILD_CXX       ?=YES
 MDBX_BUILD_METADATA  ?=
@@ -392,7 +399,7 @@ smoke-ubsan: MDBX_CHECKING=2
 smoke-ubsan: smoke
 test-ubsan:
 	$(QUIET)$(MAKE) --no-print-directory IOARENA=false FLAVOR=ubsan MDBX_CHECKING=2 \
-		CMAKE_OPT='$(CMAKE_OPT) -DMDBX_CHECKING=2 -DENABLE_UBSAN:BOOL=ON -DENABLE_ASAN:BOOL=OFF -DENABLE_MEMCHECK:BOOL=OFF' \
+		CMAKE_OPT='$(CMAKE_OPT) -DMDBX_CHECKING=2 -DENABLE_UBSAN:BOOL=ON -DENABLE_ASAN:BOOL=OFF -DENABLE_MEMCHECK:BOOL=OFF $(GNUMAKE_EXTRA_CMAKE)' \
 		CFLAGS_EXTRA='$(CFLAGS_EXTRA) -DENABLE_UBSAN -Ofast -fsanitize=undefined -fsanitize-undefined-trap-on-error -fno-sanitize-recover=all' \
 		test
 
@@ -401,7 +408,7 @@ smoke-asan: MDBX_CHECKING=2
 smoke-asan: smoke
 test-asan:
 	$(QUIET)$(MAKE) --no-print-directory IOARENA=false FLAVOR=asan MDBX_CHECKING=2 \
-		CMAKE_OPT='$(CMAKE_OPT) -DMDBX_CHECKING=2 -DENABLE_UBSAN:BOOL=OFF -DENABLE_ASAN:BOOL=ON -DENABLE_MEMCHECK:BOOL=OFF' \
+		CMAKE_OPT='$(CMAKE_OPT) -DMDBX_CHECKING=2 -DENABLE_UBSAN:BOOL=OFF -DENABLE_ASAN:BOOL=ON -DENABLE_MEMCHECK:BOOL=OFF $(GNUMAKE_EXTRA_CMAKE)' \
 		CFLAGS_EXTRA='$(CFLAGS_EXTRA) -Os -fsanitize=address' \
 		test
 
@@ -598,7 +605,7 @@ check:
 	@echo '  CHECK: clean, smoke+assertions, dist, install, tests, ctest, doxygen...'
 	$(QUIET)$(MAKE) --no-print-directory IOARENA=false clean
 	$(QUIET)$(MAKE) --no-print-directory IOARENA=false DESTDIR=$(shell pwd)/@check-install \
-		CMAKE_OPT='$(MDBX_BUILD_OPTIONS) -Werror=dev -Wno-error=non-target-directive' \
+		CMAKE_OPT='$(MDBX_BUILD_OPTIONS) -Werror=dev -Wno-error=non-target-directive $(GNUMAKE_EXTRA_CMAKE)' \
 		smoke-assertion ninja-assertions dist install test ctest test-doxygen
 smoke-assertion: MDBX_CHECKING=2
 smoke-assertion: smoke

@@ -57,6 +57,11 @@ jobs:
       ref: ${{ steps.resolve.outputs.ref }}
       scope: ${{ steps.resolve.outputs.scope }}
       nightly: ${{ github.event_name == 'schedule' }}
+      # The dispatch legs run the same full-scope profile, so they join the
+      # scheduled no-skip semantics too (the owner's decision, 2026-12-28,
+      # issue https://github.com/Mithril-mine/libmdbx-devel/issues/1279):
+      # anything that is not push/PR runs without the runtime-limit budgets.
+      scheduled: ${{ github.event_name == 'schedule' || contains(github.event_name, 'dispatch') }}
     steps:
       - name: checkout
         # The checkout without `ref:` is the two-ref dispatch contract (docs/engineering/workflows.md, `@anchor:ci-two-ref-dispatch-contract`): the resolve job reads THIS checkout's registry.
@@ -99,6 +104,7 @@ jobs:
       ndk: ${{ matrix.ndk }}
       ref: ${{ needs.resolve.outputs.ref }}
       nightly: ${{ needs.resolve.outputs.nightly == 'true' }}
+      scheduled: ${{ needs.resolve.outputs.scheduled == 'true' }}
       codecov-upload: ${{ github.event_name == 'schedule' }}
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -138,8 +144,25 @@ jobs:
           doxygen --version
       - name: make check
         shell: bash
+        env:
+          # The scheduled no-skip semantics (the owner's decision,
+          # 2026-12-28, issue
+          # https://github.com/Mithril-mine/libmdbx-devel/issues/1279):
+          # this job answers the schedule and the dispatch legs alone (the
+          # file carries no push/PR trigger), so the corpus runs to
+          # conclusion - no runtime-limit budget, a residual firing limiter
+          # fails instead of a silent green skip, and the per-unit CMake
+          # gate is pinned OFF through GNUMAKE_EXTRA_CMAKE (the dedicated
+          # GNUmakefile variable appended to every configure the check
+          # chain runs; MDBX_BUILD_OPTIONS is composite - an env override
+          # there would drop its -DMDBX_CHECKING/-DMDBX_DEBUG derivation).
+          # @anchor: make-check-no-runtime-limits
+          MDBX_TEST_EXPECT_NO_RUNTIME_SKIP: "1"
+          GNUMAKE_EXTRA_CMAKE: "-DMDBX_TEST_GTEST_RUNTIME_LIMITS=OFF"
         run: |
           set -euo pipefail
+          # The externally-set budgets included: a scheduled run exports none.
+          unset GTEST_RUNTIME_LIMIT GTEST_RUNTIME_DEADLINE
           make check
 
   dist:

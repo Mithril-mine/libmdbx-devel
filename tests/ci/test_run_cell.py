@@ -15,6 +15,7 @@ test_missing_installer_fails_closed,
 test_no_install_field_pays_nothing,
 test_push_leg_keeps_the_runtime_limits,
 test_nightly_stops_the_runtime_limits,
+test_scheduled_scope_stops_the_runtime_limits_without_shuffle,
 test_fast_scope_composes_the_label_tier_and_the_name_exclude,
 test_fast_scope_excludes_a_nonheavy_name_in_the_name_domain,
 test_fast_scope_plain_cell_keeps_the_label_tier,
@@ -235,7 +236,7 @@ def test_push_leg_keeps_the_runtime_limits(runner, monkeypatch):
     soft limit (or the externally-set value) is exported, the externally-set
     absolute deadline passes through, no enforcement marker is exported, and
     the per-unit budget gate is pinned ON - the export set is the default."""
-    for name in ("CI_NIGHTLY", "CI_CTEST_TIMEOUT",
+    for name in ("CI_NIGHTLY", "CI_SCHEDULED", "CI_CTEST_TIMEOUT",
                  "GTEST_RUNTIME_LIMIT", "GTEST_RUNTIME_DEADLINE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GTEST_RUNTIME_DEADLINE", "1234567890")
@@ -265,4 +266,25 @@ def test_nightly_stops_the_runtime_limits(runner, monkeypatch):
     assert "GTEST_RUNTIME_DEADLINE" not in env
     assert env["MDBX_TEST_EXPECT_NO_RUNTIME_SKIP"] == "1"
     assert env["GTEST_SHUFFLE"] == "1"
+    assert "-DMDBX_TEST_GTEST_RUNTIME_LIMITS=OFF" in _cmake_argv(fake)
+
+
+def test_scheduled_scope_stops_the_runtime_limits_without_shuffle(runner, monkeypatch):
+    """The other scheduled scopes (issue
+    https://github.com/Mithril-mine/libmdbx-devel/issues/1279): CI_SCHEDULED=1
+    (the weekly coverage export, a full-scope dispatch) carries the same
+    no-skip semantics as the nightly - no budget is exported, the
+    externally-set values included, MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1 rides
+    instead and the per-unit CMake gate is pinned OFF - but gains no shuffle:
+    GTEST_SHUFFLE stays nightly-only."""
+    monkeypatch.setenv("CI_SCHEDULED", "1")
+    monkeypatch.setenv("GTEST_RUNTIME_LIMIT", "7")
+    monkeypatch.setenv("GTEST_RUNTIME_DEADLINE", "1234567890")
+    fake, code = runner(CELL_PLAIN)
+    assert code == 0
+    env = _ctest_env(fake)
+    assert "GTEST_RUNTIME_LIMIT" not in env
+    assert "GTEST_RUNTIME_DEADLINE" not in env
+    assert env["MDBX_TEST_EXPECT_NO_RUNTIME_SKIP"] == "1"
+    assert "GTEST_SHUFFLE" not in env
     assert "-DMDBX_TEST_GTEST_RUNTIME_LIMITS=OFF" in _cmake_argv(fake)

@@ -49,11 +49,22 @@ on:
         default: false
         description: >-
           Nightly marker (schedule runs): run-cell.py enables GTEST_SHUFFLE=1
-          and stops exporting the runtime-limit budgets (GTEST_RUNTIME_LIMIT /
-          GTEST_RUNTIME_DEADLINE, the per-unit CMake exports included), so the
-          tests run to completion; MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1 is
-          exported instead, failing a residual runtime-limit skip (issue
-          https://github.com/Mithril-mine/libmdbx-devel/issues/1160)
+          on top of the scheduled no-skip semantics (the `scheduled` input
+          below) - a nightly implies them.
+      scheduled:
+        type: boolean
+        required: false
+        default: false
+        description: >-
+          Scheduled-scope marker for the scheduled scopes outside the platform
+          schedules (the weekly coverage export, a full-scope dispatch, issue
+          https://github.com/Mithril-mine/libmdbx-devel/issues/1279):
+          run-cell.py stops exporting the runtime-limit budgets
+          (GTEST_RUNTIME_LIMIT / GTEST_RUNTIME_DEADLINE, the per-unit CMake
+          exports included), so the tests run to completion;
+          MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1 is exported instead, failing a
+          residual runtime-limit skip. The job cap stays bound to `nightly`
+          alone - a scheduled run does not widen it.
       codecov-upload:
         type: boolean
         required: false
@@ -80,13 +91,17 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     # Job-level time limit (the owner's directive, 2026-12-26): 60 for the
     # nightly cells (inputs.nightly, the caller's schedule leg), 30 for
-    # everything else.
+    # everything else. The scheduled no-skip marker (issue
+    # https://github.com/Mithril-mine/libmdbx-devel/issues/1279) does not move
+    # the cap: the coverage export fits it by the registry's `-full$` ctest
+    # exclude, not by a wider window.
     timeout-minutes: ${{ inputs.nightly == true && 60 || 30 }}
     env:
       CI_CTEST_TIMEOUT: "600"
       # NOTE: a GITHUB_ENV export in the caller's resolve job does not reach
-      # this reusable-workflow job, so the marker travels as an explicit input.
+      # this reusable-workflow job, so the markers travel as explicit inputs.
       CI_NIGHTLY: ${{ inputs.nightly == true && '1' || '' }}
+      CI_SCHEDULED: ${{ inputs.scheduled == true && '1' || '' }}
     steps:
       - name: checkout
         uses: actions/checkout@v7

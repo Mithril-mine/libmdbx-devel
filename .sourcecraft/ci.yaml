@@ -56,10 +56,21 @@ workflows:
     env:
       CI: SourceCraft
       CI_ACTION: sourcecraft_ci
+      # The scheduled no-skip semantics (the owner's decision, 2026-12-28,
+      # issue https://github.com/Mithril-mine/libmdbx-devel/issues/1279,
+      # `@anchor:sourcecraft-nightly-no-runtime-limits` in tests/ci/ci.sh):
+      # this entry is the schedule leg - the corpus runs to conclusion, so
+      # no GTEST_RUNTIME_LIMIT budget is exported (the deadline passthrough
+      # dropped too) and a residual firing limiter fails instead of a
+      # silent green skip; GTEST_SHUFFLE stays on. The configure-side gate
+      # rides the explicit cmake args below (the env-borne MDBX_* options
+      # silently degrade to the default on the cmake-only path - see the
+      # note at the top of this file).
+      CI_SCHEDULED: '1'
     tasks:
       - name: ci-linux-nightly-full-task
         cubes:
           - name: ci-step
             image: dh-mirror.gitverse.ru/jakoch/cpp-devbox:forky-latest
             script:
-              - CC=clang CXX=clang++ test*/ci/ci.sh "-DCMAKE_BUILD_TYPE=MinSizeRel|-DMDBX_BUILD_CXX:BOOL=ON|-DENABLE_GCOV:BOOL=ON|-DMDBX_CHECKING=2|-DMDBX_DEBUG=0|-DMDBX_DEBUG_SPILLING=1"
+              - CC=clang CXX=clang++ test*/ci/ci.sh "-DCMAKE_BUILD_TYPE=MinSizeRel|-DMDBX_BUILD_CXX:BOOL=ON|-DENABLE_GCOV:BOOL=ON|-DMDBX_CHECKING=2|-DMDBX_DEBUG=0|-DMDBX_DEBUG_SPILLING=1|-DMDBX_TEST_GTEST_RUNTIME_LIMITS=OFF"

@@ -30,16 +30,27 @@
 #                         SKIP-mechanics policy of issue
 #                         https://github.com/Mithril-mine/libmdbx-devel/issues/1160),
 #                         MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1 is exported instead
-#                         (a residual runtime-limit skip fails) and the per-unit
+#                         (a residual runtime-limit skip fails), the per-unit
 #                         budget exports are pinned off in the configure via
-#                         -DMDBX_TEST_GTEST_RUNTIME_LIMITS=OFF
+#                         -DMDBX_TEST_GTEST_RUNTIME_LIMITS=OFF, and
+#                         GTEST_SHUFFLE=1 rides along
+#   CI_SCHEDULED          "1" on the other scheduled scopes (the weekly
+#                         coverage export, a full-scope dispatch - issue
+#                         https://github.com/Mithril-mine/libmdbx-devel/issues/1279):
+#                         the same no-skip semantics as CI_NIGHTLY, the
+#                         shuffle enablement excluded; a dispatch at the
+#                         default fast scope does NOT set it - the operator
+#                         asked for the quick scope, push/PR-like, and the
+#                         budgets stay
 #   GTEST_RUNTIME_LIMIT   relative in-test soft deadline in seconds (default
 #                         CI_CTEST_TIMEOUT-60), see tests/ut/test-env.h++;
-#                         exported on the PR/push runs only
+#                         exported on the budget-bearing runs only (push/PR
+#                         CI and fast-scope dispatches - tests/AGENTS.md, the
+#                         coverage-honesty rule)
 #   GTEST_RUNTIME_DEADLINE absolute in-test deadline in UTC epoch seconds;
 #                         passed through when set, so a whole parallel run can
 #                         share one stop instant (the earliest of the two wins);
-#                         exported on the PR/push runs only
+#                         exported on the budget-bearing runs only
 
 import argparse
 import json
@@ -234,11 +245,16 @@ def main() -> int:
 
     cell = parse_registry(args.cell)
     started_ns = time_ns()
-    # The nightly marker travels the channel the plumbing already has: the
-    # platform schedules pass ci-run.yml's `nightly` input, and ci-run.yml maps
-    # it to CI_NIGHTLY for the runner (the same env the GTEST_SHUFFLE
-    # enablement reads below).
+    # The scheduled-scope markers travel the channel the plumbing already has:
+    # the platform schedules (the nightlies and the compat-audit night) pass
+    # ci-run.yml's `nightly` input, the other scheduled scopes (the weekly
+    # coverage export, a full-scope dispatch - issue
+    # https://github.com/Mithril-mine/libmdbx-devel/issues/1279) pass its
+    # `scheduled` input, and ci-run.yml maps both to the runner's environment.
+    # Nightly is scheduled plus the GTEST_SHUFFLE enablement: one no-skip
+    # mechanism below, the shuffle stays nightly-only.
     nightly = os.environ.get("CI_NIGHTLY", "") == "1"
+    scheduled = nightly or os.environ.get("CI_SCHEDULED", "") == "1"
 
     if args.build_dir:
         build_dir = Path(args.build_dir)
@@ -317,11 +333,11 @@ def main() -> int:
     # The per-unit GTEST_RUNTIME_LIMIT exports (`mdbx_set_gtest_runtime_limit()`,
     # `@anchor:gtest-runtime-limits-cmake-gate` in cmake/utils.cmake) are CMake
     # test ENVIRONMENT properties: pinned at the configure, they ignore the
-    # runner's environment, so the nightly lever pins the CMake gate along with
+    # runner's environment, so a scheduled run pins the CMake gate along with
     # the env block below. Both legs pass the flag explicitly: a build dir
     # shared between the legs must not keep the other leg's cached value, and
     # the PR/push configuration stays the default (ON).
-    cmake_args.append("-DMDBX_TEST_GTEST_RUNTIME_LIMITS=%s" % ("OFF" if nightly else "ON"))
+    cmake_args.append("-DMDBX_TEST_GTEST_RUNTIME_LIMITS=%s" % ("OFF" if scheduled else "ON"))
 
     # Deterministic generator selection (legacy ci.sh semantics): default to
     # Ninja only when the cell does not pin -G/-A/-T and the build dir is new.
@@ -428,21 +444,23 @@ def main() -> int:
     # run can share one stop instant; the limiter picks the earliest of the two.
     #
     # The SKIP-mechanics policy (issue
-    # https://github.com/Mithril-mine/libmdbx-devel/issues/1160): a nightly run
-    # never skips. On CI_NIGHTLY=1 the runner exports neither budget - the
-    # externally-set ones included - so every runtime-limit guard is inert and
-    # the units run to completion, the scaled hard ctest TIMEOUTs staying the
-    # runaway cap; MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1 rides along instead, and
-    # a residual firing limiter fails the TEST rather than passing it with a
-    # silent green skip (`@anchor:runtime-limiter-no-skip-enforcement` in
-    # tests/ut/test-env.h++). GTEST_SHUFFLE=1 (random test order) stays
-    # nightly-only.
+    # https://github.com/Mithril-mine/libmdbx-devel/issues/1160, extended to
+    # every scheduled scope by issue
+    # https://github.com/Mithril-mine/libmdbx-devel/issues/1279; the
+    # canonical rule is tests/AGENTS.md's coverage-honesty budget-bearing
+    # bullet): a scheduled run (CI_NIGHTLY=1 or CI_SCHEDULED=1) exports
+    # neither budget - the externally-set ones included - so every
+    # runtime-limit guard is inert here; MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1
+    # rides along instead and a residual firing limiter fails the TEST
+    # (`@anchor:runtime-limiter-no-skip-enforcement`). The budget export
+    # below is the budget-bearing legs' behavior (push/PR CI and fast-scope
+    # dispatches). GTEST_SHUFFLE=1 (random test order) stays nightly-only.
     # @anchor: run-cell-nightly-no-runtime-limits
-    if nightly:
+    if scheduled:
         env.pop("GTEST_RUNTIME_LIMIT", None)
         env.pop("GTEST_RUNTIME_DEADLINE", None)
         env["MDBX_TEST_EXPECT_NO_RUNTIME_SKIP"] = "1"
-        print("==> nightly: no runtime limits are exported, the tests run to "
+        print("==> scheduled: no runtime limits are exported, the tests run to "
               "completion; MDBX_TEST_EXPECT_NO_RUNTIME_SKIP=1 fails a residual "
               "runtime-limit skip")
     else:

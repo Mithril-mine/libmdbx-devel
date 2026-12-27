@@ -1423,8 +1423,9 @@ mdbx_scale_dir_test_timeouts()
 # valgrind relief of
 # [issue 1074](https://github.com/Mithril-mine/libmdbx-devel/issues/1074)),
 # 112 where no valgrind lifts the TIMEOUT - the skip fires on a runaway only.
-# The nightly gate needs no repeat here: the helper exports nothing with
-# MDBX_TEST_GTEST_RUNTIME_LIMITS off - a nightly never skips.
+# The scheduled gate needs no repeat here: the helper exports nothing with
+# MDBX_TEST_GTEST_RUNTIME_LIMITS off - a scheduled run never skips
+# (tests/AGENTS.md, the coverage-honesty budget-bearing rule).
 foreach(mdbx_runtime_limit_name IN ITEMS chk-exit cursor-closing doubtless-positioning
                                          crunched-delete distance-scroll-distribute
                                          get-cached-full mechanics-measure)
