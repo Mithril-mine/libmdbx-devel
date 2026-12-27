@@ -334,9 +334,11 @@ __cold static void mdbx_init(void) {
    * https://github.com/Mithril-mine/libmdbx-devel/issues/54, read once at
    * the library init like the other MDBX_* booleans: a getenv() on the
    * concurrent public paths (the env open, the readahead verdicts) would
-   * not be safe against a concurrent setenv() from the application. The
-   * test suite toggles the global in-process through
+   * not be safe against a concurrent setenv() from the application. */
+  /*> dist-cutoff-begin */
+  /* The test suite toggles the global in-process through
    * mdbx_tst_sysram_report_legacy() of the testing API. */
+  /*< dist-cutoff-end */
   globals.sysram_report_legacy = getenv_bool("MDBX_SYSRAM_LEGACY", false);
   globals.loglevel = MDBX_LOG_NOTICE;
   ENSURE(osal_fastmutex_init(&globals.debug_lock) == 0);

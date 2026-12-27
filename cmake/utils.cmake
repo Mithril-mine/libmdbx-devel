@@ -615,9 +615,12 @@ endfunction()
 
 # The in-test soft budget of a heavy or long-running unit (tests/AGENTS.md,
 # "Test timeouts", "Runtime budget and timeouts"): the RUNTIME_LIMIT guards
-# (`MDBX_TST_TIMEOUT_SKIP()` and the explicit `MDBX_GTEST_IS_EXECUTION_TIMEOUT()`
-# shape) spend a share of the unit's own scaled ctest TIMEOUT (3/4), not the
+# spend a share of the unit's own scaled ctest TIMEOUT (3/4), not the
 # shared cell budget, and a guard without a configured limit is a dead letter.
+#> dist-cutoff-begin
+# The guards are the `MDBX_TST_TIMEOUT_SKIP()` and the explicit
+# `MDBX_GTEST_IS_EXECUTION_TIMEOUT()` shape.
+#< dist-cutoff-end
 # This is the single derivation of that share (issue
 # https://github.com/Mithril-mine/libmdbx-devel/issues/1065): the export goes
 # into the test's ENVIRONMENT, so it must happen in the test's registering
@@ -626,11 +629,14 @@ endfunction()
 # from the final (scaled) TIMEOUT, and the soft budget then follows the same
 # growth as the hard timeout it backs. APPENDing to ENVIRONMENT keeps the
 # entries the registration placed there first (the ASAN options, the timeout
-# scale, MDBX_TST_UNIT_NAME, the probe knobs) - the chain contract of
+# scale, the unit's name entry, the probe knobs) - the chain contract of
 # add_gtest_unit(): a (re)definition of ENVIRONMENT must not replace it. A
 # test absent from the directory (a guarded registration leaves its entry
 # absent) has nothing to configure; a registered test without a TIMEOUT
 # cannot yield a limit and fails the configure.
+#> dist-cutoff-begin
+# The unit's name entry is `MDBX_TST_UNIT_NAME`.
+#< dist-cutoff-end
 # The gate of the per-unit in-test soft budgets (the SKIP-mechanics policy of
 # https://github.com/Mithril-mine/libmdbx-devel/issues/1160): with the gate OFF
 # mdbx_set_gtest_runtime_limit() exports nothing and the runtime-limit guards
