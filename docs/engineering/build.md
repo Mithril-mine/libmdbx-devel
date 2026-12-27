@@ -458,9 +458,10 @@ dist: tags @dist-checked.tag libmdbx-sources-<version>.tar.gz
 
 - `tags`: `git fetch --tags --force` (version info required).
 - `@dist-checked.tag`: greps that `define xMDBX_ALLOY` did not absorb `MDBX_BUILD_SOURCERY`
-  (sed correctness check), then **builds and tests a standalone copy** `@dist-check`
-  (`make -C @dist-check all check ninja-assertions`) — this guarantees the amalgamated output
-  is self-sufficient before packaging.
+  (sed correctness check), greps the amalgamated output for the dev-only tst identifiers
+  (`mdbx_tst_`, `_tst_`, both letter cases — a leak fails the target with the match list), then **builds and tests
+  a standalone copy** `@dist-check` (`make -C @dist-check all check ninja-assertions`) — this
+  guarantees the amalgamated output is self-sufficient before packaging.
 - `check` target also depends on `dist`, so a full `make check` exercises amalgamation too.
 - `release-assets` additionally verifies the tree is at a clean annotated `v*` tag.
 

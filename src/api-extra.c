@@ -248,8 +248,11 @@ __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, voi
          * `@anchor:zero-used-never-held-with-valid-txnid` in
          * docs/engineering/libmdbx-invariants/lemma-zero-used-never-held-with-valid-txnid.md): a coherent-reading row
          * with the zeroed used is the recycle composite - a cross-instant pairing of the fields of different instants,
-         * which no slot ever held as its state. The listing must not carry such rows; the probe registry counts them
-         * for the diagnostics (see mdbx_tst_reader_list_zeroed_rows()). */
+         * which no slot ever held as its state. The listing must not carry such rows. */
+        /*> dist-cutoff-begin */
+        /* The probe registry counts them for the diagnostics
+         * (see mdbx_tst_reader_list_zeroed_rows()). */
+        /*< dist-cutoff-end */
         MPROBE_WATCH(reader_list_zeroed_row, (unsigned)txnid);
         continue;
       }

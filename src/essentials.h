@@ -116,21 +116,28 @@ struct libmdbx_globals {
    * https://github.com/Mithril-mine/libmdbx-devel/issues/54): restores the
    * legacy host-wide report of mdbx_get_sysraminfo() instead of the values
    * clamped by the process's memory limit. Read once at the library init
-   * from the environment (src/global.c, mdbx_init()); the test suite
-   * toggles it in-process through the testing API
+   * from the environment (src/global.c, mdbx_init()). */
+  /*> dist-cutoff-begin */
+  /* The test suite toggles it in-process through the testing API
    * (mdbx_tst_sysram_report_legacy()). */
+  /*< dist-cutoff-end */
   bool sysram_report_legacy;
   /* The cgroupfs mount root for the process's-memory-limit probe of
-   * mdbx_get_sysraminfo(), nullptr = the default "/sys/fs/cgroup". Written
-   * only through the testing API (tests/api.{h,c},
+   * mdbx_get_sysraminfo(), nullptr = the default "/sys/fs/cgroup". */
+  /*> dist-cutoff-begin */
+  /* Written only through the testing API (tests/api.{h,c},
    * mdbx_tst_sysram_cgroup_root()): the seam for the tests' fake cgroupfs
    * tree, never a user-facing knob. */
+  /*< dist-cutoff-end */
   const char *sys_cgroup_root;
   /* The /proc/self/cgroup file for the own-cgroup discovery of the same
-   * probe, nullptr = the real file. Written only through the testing API
+   * probe, nullptr = the real file. */
+  /*> dist-cutoff-begin */
+  /* Written only through the testing API
    * (mdbx_tst_sysram_proc_cgroup_path()): the seam that lets the v1 and
    * hybrid legs of the sysraminfo unit run on the v2-only hosts, never a
    * user-facing knob. */
+  /*< dist-cutoff-end */
   const char *sys_proc_cgroup_path;
 #ifdef AT_UCACHEBSIZE
   unsigned sys_unified_cache_block;

@@ -108,12 +108,15 @@ __cold static int cgroup_read_keyed(const char *path, const char *key, uint64_t 
 
 /* The cgroup path of the current process in one hierarchy of
  * /proc/self/cgroup: the unified "0::" line for cgroups v2, the line whose
- * comma-separated controller list contains "memory" for cgroups v1. The
- * file is the testing API's seam (globals.sys_proc_cgroup_path via
+ * comma-separated controller list contains "memory" for cgroups v1. */
+/* > dist-cutoff-begin */
+/* The file is the testing API's seam (globals.sys_proc_cgroup_path via
  * mdbx_tst_sysram_proc_cgroup_path()), nullptr = the real
- * /proc/self/cgroup. No warning here: an unreadable /proc/self/cgroup
- * fails both hierarchies, and the both-fail decision of
- * process_memory_limit() reports that - once per process. */
+ * /proc/self/cgroup. */
+/* < dist-cutoff-end */
+/* No warning here: an unreadable /proc/self/cgroup fails both hierarchies,
+ * and the both-fail decision of process_memory_limit() reports that - once
+ * per process. */
 __cold static bool cgroup_own_path(char *path, size_t size, const bool unified) {
   const char *const proc_cgroup_path = (globals.sys_proc_cgroup_path && *globals.sys_proc_cgroup_path)
                                            ? globals.sys_proc_cgroup_path
@@ -342,11 +345,14 @@ __cold static uint64_t cgroup_v1_limit(const char *root, bool *answered, bool *u
  * https://github.com/Mithril-mine/libmdbx-devel/issues/1258).
  * memory.high and RLIMIT_AS are deliberate neither: a throttling threshold
  * and an address-space limit are not hard memory limits. The mount root is
- * "/sys/fs/cgroup", overridden only through the testing API
+ * "/sys/fs/cgroup". */
+/* > dist-cutoff-begin */
+/* The mount root is overridden only through the testing API
  * (globals.sys_cgroup_root via mdbx_tst_sysram_cgroup_root()), and the
  * /proc/self/cgroup read of the own-path discovery likewise
  * (mdbx_tst_sysram_proc_cgroup_path()) - the test-suite's seams for a fake
  * cgroupfs tree. */
+/* < dist-cutoff-end */
 __cold static uint64_t process_memory_limit(uint64_t *room) {
   const char *root = globals.sys_cgroup_root;
   if (!root || !*root)

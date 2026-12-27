@@ -16,10 +16,12 @@
  * below): the top bit, raised by a waiter that stops waiting without a wake
  * and cleared by every write that frees the word or takes it over. The
  * constant is defined for every flavor - it is a part of that flavor's
- * lock-file format, no other flavor's layout builds on it - so the testing
- * API's mirror (MDBX_TST_LCK_WAITERS_FLAG of tests/api.h) is pinned against
- * it on every flavor, without a flavor cut; the flavor's own stamp mask
- * below keeps deriving from it. */
+ * lock-file format, no other flavor's layout builds on it; the flavor's own
+ * stamp mask below keeps deriving from it. */
+/*> dist-cutoff-begin */
+/* The testing API's mirror (MDBX_TST_LCK_WAITERS_FLAG of tests/api.h) is
+ * pinned against it on every flavor, without a flavor cut. */
+/*< dist-cutoff-end */
 #define LCK_FUTEX_WAITERS_FLAG (UINT64_C(1) << 63)
 
 #if MDBX_LOCKING == MDBX_LOCKING_WIN32FILES
