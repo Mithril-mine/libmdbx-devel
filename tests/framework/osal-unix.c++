@@ -491,9 +491,19 @@ int osal_actor_start(const actor_config &config, mdbx_pid_t &pid) {
     sigprocmask(SIG_UNBLOCK, &mask, nullptr);
   }
 
+  /* The forker's own pid, for the child's parent-liveness probe of
+   * arm_parent_death_signal(): after the parent's death getppid() never
+   * returns it again (the orphan is reparented), so the comparison cannot
+   * false-fire while the parent lives. */
+  const mdbx_pid_t self_pid = getpid();
   pid = fork();
 
   if (pid == 0) {
+    /* Die with the parent - the external-kill leg of
+     * issue https://github.com/Mithril-mine/libmdbx-devel/issues/1249: the
+     * mechanism, the signal pick and the platform residual live at the
+     * helper (utils.h++, arm_parent_death_signal). */
+    arm_parent_death_signal(self_pid);
     /* The forked child inherits the overlord's open journal file: forget it,
      * so the child's own rows land in its own journal named by its own pid. */
     handshake_journal::reset_for_child();
