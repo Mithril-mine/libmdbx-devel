@@ -240,6 +240,7 @@ int main(int argc, char *argv[]) {
   const char *outname = nullptr;
   unsigned envflags = 0;
   bool alldbs = false, list = false;
+  bool refused_nul_name = false;
   bool warmup = false;
   MDBX_warmup_flags_t warmup_flags = MDBX_warmup_default;
 
@@ -396,37 +397,74 @@ int main(int argc, char *argv[]) {
      * the trailing main-table section must skip them. */
     char **table_names = nullptr;
     unsigned n_table_names = 0;
+    /* The probes bind a dbi slot per probed key and log a NOTICE for every
+     * raw record that merely looks like a table name; raise the threshold
+     * for the scan so it stays silent, restore after (the mdbx_load purge
+     * walk's guard). Unlike that walk's `if (!quiet)`, the raise here is
+     * unconditional: under `-q` no logger setup runs at all and the
+     * engine's default level is MDBX_LOG_NOTICE, so a guarded raise would
+     * leave the scan flooding stderr with a NOTICE per raw record. */
+    mdbx_setup_debug(MDBX_LOG_WARN, MDBX_DBG_DONTCHANGE, MDBX_LOGGER_DONTCHANGE);
     while (MDBX_SUCCESS == (err = mdbx_cursor_get(cursor, &key, nullptr, MDBX_NEXT_NODUP))) {
       if (user_break) {
         err = MDBX_EINTR;
         break;
       }
 
-      if (memchr(key.iov_base, '\0', key.iov_len))
-        continue;
-      subname = osal_realloc(buf4free, key.iov_len + 1);
-      if (!subname) {
-        err = MDBX_ENOMEM;
-        break;
-      }
-
-      buf4free = subname;
-      memcpy_checklen(subname, key.iov_base, key.iov_len);
-      subname[key.iov_len] = '\0';
-
+      /* Every MAIN key is probed as a table name (the mdbx_dbi_open_ex2()
+       * ACCEDE probe, the mdbx_load purge walk's precedent): the engine's
+       * own answer classifies the record, no key-shape guess. An ordinary
+       * record answers MDBX_INCOMPATIBLE; an over-long key answers
+       * MDBX_EINVAL, for dbi_open() rejects a name longer than the engine's
+       * per-page bound (leaf_nodemax - NODESIZE - sizeof(tree_t)) before it
+       * looks at the record at all - a key the engine refuses to name a
+       * table with cannot be one, and the record is a raw main-table one
+       * riding the trailing main-table section below. A memchr() skip
+       * before the probe silently lost MAINs holding NUL-keyed records; a
+       * NUL-free over-long key failed the dump with a spurious EINVAL
+       * (https://github.com/Mithril-mine/libmdbx-devel/issues/1235). */
       MDBX_dbi sub_dbi;
-      err = mdbx_dbi_open_ex(txn, subname, MDBX_DB_ACCEDE, &sub_dbi, rescue ? equal_or_greater : nullptr,
-                             rescue ? equal_or_greater : nullptr);
+      err = mdbx_dbi_open_ex2(txn, &key, MDBX_DB_ACCEDE, &sub_dbi, rescue ? equal_or_greater : nullptr,
+                              rescue ? equal_or_greater : nullptr);
       if (unlikely(err != MDBX_SUCCESS)) {
-        if (err == MDBX_INCOMPATIBLE) {
+        if (err == MDBX_INCOMPATIBLE || err == MDBX_EINVAL) {
           have_raw = true;
           continue;
         }
-        error("mdbx_dbi_open", err);
+        error("mdbx_dbi_open_ex2", err);
         if (!rescue)
           break;
+      } else if (memchr(key.iov_base, '\0', key.iov_len)) {
+        /* The probe opened a table whose name carries an embedded NUL: the
+         * text format cannot represent it (the `database=` header is a text
+         * line, dump_tbl() takes a NUL-terminated C-string and would
+         * truncate the name), so refuse with an error instead of silently
+         * losing the table - the owner's decision (QUESTIONS.md); the
+         * engine itself accepts NUL-named tables via mdbx_dbi_open2(). The
+         * refusal fires during this scan, before any section is emitted. */
+        if (!quiet)
+          fprintf(stderr, "%s: refuse to dump a table whose name contains an embedded NUL\n", prog);
+        /* Release the probed slot: every scan exit releases it (the success
+         * path above). The close's own failure, if any, is reported and
+         * cannot shadow the refusal - the refusal stays the exit cause. */
+        int close_err = mdbx_dbi_close(env, sub_dbi);
+        if (unlikely(close_err != MDBX_SUCCESS))
+          error("mdbx_dbi_close", close_err);
+        err = MDBX_EINVAL;
+        refused_nul_name = true;
+        break;
       } else {
         count++;
+        subname = osal_realloc(buf4free, key.iov_len + 1);
+        if (!subname) {
+          err = MDBX_ENOMEM;
+          break;
+        }
+
+        buf4free = subname;
+        memcpy_checklen(subname, key.iov_base, key.iov_len);
+        subname[key.iov_len] = '\0';
+
         char **resized = osal_realloc(table_names, (n_table_names + 1) * sizeof(char *));
         if (!resized) {
           err = MDBX_ENOMEM;
@@ -434,36 +472,9 @@ int main(int argc, char *argv[]) {
         }
         table_names = resized;
         table_names[n_table_names++] = osal_strdup(subname);
-        if (list) {
-          tool_print_sanitized(subname, strlen(subname));
-          putchar('\n');
-        } else {
-          err = dump_tbl(txn, sub_dbi, subname, nullptr, 0);
-          if (unlikely(err != MDBX_SUCCESS)) {
-            if (!rescue)
-              break;
-            if (!quiet)
-              fprintf(stderr, "%s: %s: ignore %s for `%s` and continue\n", prog, envname, mdbx_strerror(err), subname);
-            /* Here is a hack for rescue mode, don't do that:
-             *  - we should restart transaction in case error due
-             *    database corruption;
-             *  - but we won't close cursor, reopen and re-positioning it
-             *    for new a transaction;
-             *  - this is possible since DB is opened in read-only exclusive
-             *    mode and transaction is the same, i.e. has the same address
-             *    and so on. */
-            err = mdbx_txn_reset(txn);
-            if (unlikely(err != MDBX_SUCCESS)) {
-              error("mdbx_txn_reset", err);
-              goto env_close;
-            }
-            err = mdbx_txn_renew(txn);
-            if (unlikely(err != MDBX_SUCCESS)) {
-              error("mdbx_txn_renew", err);
-              goto env_close;
-            }
-          }
-        }
+        /* Release the slot: the sections are dumped after the whole scan
+         * (the mdbx_load purge walk's pattern), so a long MAIN cannot
+         * exhaust maxdbs by the scan's own probes. */
         err = mdbx_dbi_close(env, sub_dbi);
         if (unlikely(err != MDBX_SUCCESS)) {
           error("mdbx_dbi_close", err);
@@ -473,6 +484,66 @@ int main(int argc, char *argv[]) {
     }
     mdbx_cursor_close(cursor);
     cursor = nullptr;
+    mdbx_setup_debug(MDBX_LOG_NOTICE, MDBX_DBG_DONTCHANGE, MDBX_LOGGER_DONTCHANGE);
+
+    /* The named tables' own sections, in the scan order - emitted after the
+     * whole scan, so the NUL-named-table refusal above fires before any
+     * section reaches the output and a `-f` file never holds a partial dump
+     * that silently lost the refused table. */
+    for (i = 0; i < (int)n_table_names && (err == MDBX_SUCCESS || err == MDBX_NOTFOUND); ++i) {
+      if (list) {
+        tool_print_sanitized(table_names[i], strlen(table_names[i]));
+        putchar('\n');
+        continue;
+      }
+      MDBX_dbi sub_dbi;
+      int rc = mdbx_dbi_open_ex(txn, table_names[i], MDBX_DB_ACCEDE, &sub_dbi, rescue ? equal_or_greater : nullptr,
+                                rescue ? equal_or_greater : nullptr);
+      if (unlikely(rc != MDBX_SUCCESS)) {
+        error("mdbx_dbi_open_ex", rc);
+        if (!rescue) {
+          err = rc;
+          break;
+        }
+        /* the scan bound this name to an openable table, so in the rescue
+         * mode just skip it and carry on with the next one */
+        continue;
+      }
+      rc = dump_tbl(txn, sub_dbi, table_names[i], nullptr, 0);
+      if (unlikely(rc != MDBX_SUCCESS)) {
+        if (!rescue) {
+          err = rc;
+          break;
+        }
+        if (!quiet)
+          fprintf(stderr, "%s: %s: ignore %s for `%s` and continue\n", prog, envname, mdbx_strerror(rc),
+                  table_names[i]);
+        /* Here is a hack for rescue mode, don't do that:
+         *  - we should restart transaction in case error due
+         *    database corruption;
+         *  - but we won't close cursor, reopen and re-positioning it
+         *    for new a transaction;
+         *  - this is possible since DB is opened in read-only exclusive
+         *    mode and transaction is the same, i.e. has the same address
+         *    and so on. */
+        err = mdbx_txn_reset(txn);
+        if (unlikely(err != MDBX_SUCCESS)) {
+          error("mdbx_txn_reset", err);
+          goto env_close;
+        }
+        err = mdbx_txn_renew(txn);
+        if (unlikely(err != MDBX_SUCCESS)) {
+          error("mdbx_txn_renew", err);
+          goto env_close;
+        }
+      }
+      rc = mdbx_dbi_close(env, sub_dbi);
+      if (unlikely(rc != MDBX_SUCCESS)) {
+        error("mdbx_dbi_close", rc);
+        err = rc;
+        break;
+      }
+    }
 
     /* The plain main-table records are dumped as a trailing section with an
      * explicitly empty `database=` value, which names the main table (see the
@@ -520,7 +591,10 @@ int main(int argc, char *argv[]) {
       fprintf(stderr, "Interrupted by signal/user\n");
     break;
   default:
-    if (unlikely(err != MDBX_SUCCESS))
+    /* The NUL-named-table refusal names its cause at the refusing site
+     * (the dump_tbl() control-character refusal's print-and-exit shape),
+     * so the generic mdbx_cursor_get() label would misname it. */
+    if (unlikely(err != MDBX_SUCCESS) && !refused_nul_name)
       error("mdbx_cursor_get", err);
   }
 
