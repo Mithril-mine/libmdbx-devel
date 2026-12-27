@@ -360,7 +360,13 @@ TEST(ut_lck_livepid_legacy, heal_leaves_the_live_sibling_alone) {
    * failed check in between leaves them open until the process ends. */
   MDBX_env *first = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&first));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(first, kDb, MDBX_NOSUBDIR, 0644));
+  /* The sibling below opens lazy_weak_tail, so the region's stored envmode
+   * must carry the same SAFE_NOSYNC mode: a durability-flags difference
+   * between the envmode and an opener's request is refused with
+   * MDBX_INCOMPATIBLE (env_rigorous_envmode_diff(), the mdbx_env_open()
+   * contract), and the refusal would end the sibling's open after the heal
+   * it drives, before the word checks below. */
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(first, kDb, MDBX_NOSUBDIR | MDBX_SAFE_NOSYNC, 0644));
 
   /* The first environment holds the write lock: its word is the generation of
    * this process, the stamp every environment of the process carries. */
