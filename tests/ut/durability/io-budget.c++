@@ -1666,6 +1666,8 @@ void report_device_channel(unit_log_file &log, leg_id leg, mode_id mode, const d
  * is order-independent (tests/AGENTS.md, "Determinism, ordering and signal robustness"). */
 TEST(io_budget, writemap_leg) {
 #if defined(__linux__) || defined(__APPLE__)
+  const env_files_guard guard({"io-budget-writemap-durable.mdbx", "io-budget-writemap-nometasync.mdbx",
+                               "io-budget-writemap-safe-nosync.mdbx", "io-budget-writemap-utterly-nosync.mdbx"});
 #if defined(__APPLE__)
   if (apple_speed_build())
     GTEST_SKIP() << "MDBX_APPLE_SPEED_INSTEADOF_DURABILITY opts into "
@@ -1673,8 +1675,6 @@ TEST(io_budget, writemap_leg) {
                     "and the Apple strict rows do not hold (the default "
                     "durability build is covered by the macos cells)";
 #endif
-  const env_files_guard guard({"io-budget-writemap-durable.mdbx", "io-budget-writemap-nometasync.mdbx",
-                               "io-budget-writemap-safe-nosync.mdbx", "io-budget-writemap-utterly-nosync.mdbx"});
   if (mdbx_tst_config_avoid_msync() != 0)
     GTEST_SKIP() << "MDBX_AVOID_MSYNC=1 reroutes the mapped transport "
                     "through explicit writes (dxb_sync_locked() takes the fd "
@@ -1705,6 +1705,8 @@ TEST(io_budget, writemap_leg) {
 
 TEST(io_budget, file_io_leg) {
 #if defined(__linux__) || defined(__APPLE__)
+  const env_files_guard guard({"io-budget-file-io-durable.mdbx", "io-budget-file-io-nometasync.mdbx",
+                               "io-budget-file-io-safe-nosync.mdbx", "io-budget-file-io-utterly-nosync.mdbx"});
 #if defined(__APPLE__)
   if (apple_speed_build())
     GTEST_SKIP() << "MDBX_APPLE_SPEED_INSTEADOF_DURABILITY opts into "
@@ -1712,8 +1714,6 @@ TEST(io_budget, file_io_leg) {
                     "and the Apple strict rows do not hold (the default "
                     "durability build is covered by the macos cells)";
 #endif
-  const env_files_guard guard({"io-budget-file-io-durable.mdbx", "io-budget-file-io-nometasync.mdbx",
-                               "io-budget-file-io-safe-nosync.mdbx", "io-budget-file-io-utterly-nosync.mdbx"});
   unit_log_file log;
   const bool probes_active = mdbx_tst_probes_active() != 0;
   const bool pgop_configured = pgop_stat_configured();

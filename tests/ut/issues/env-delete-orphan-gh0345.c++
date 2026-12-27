@@ -185,6 +185,11 @@ static bool wait_byte(int fd, char *out) {
    The fork() handshake below uses timeouts: no failure may hang the test. */
 TEST(env_delete_orphan_gh0345, ensure_unused_in_use) {
   for (int unlink_data = 0; unlink_data < 2; ++unlink_data) {
+    /* the per-iteration guard is the sanctioned loop shape (tests/AGENTS.md,
+     * "Test hygiene & cleanup"): each iteration's make_db() must find the files
+     * absent - the constructor-side delete between the iterations is
+     * load-bearing, a single body-wide guard would leave the previous
+     * iteration's database in place under it */
     const env_files_guard guard({kDb});
     make_db();
     int ready[2], done[2];
