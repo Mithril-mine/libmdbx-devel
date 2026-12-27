@@ -100,6 +100,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed a Windows RDONLY transaction failing to pick up growth when the room above is partly occupied ([#549](https://github.com/Mithril-mine/libmdbx-devel/issues/549)).
     - Fixed torn 64-bit txnid reads on 32-bit C11 builds ([#1087](https://github.com/Mithril-mine/libmdbx-devel/issues/1087)).
     - Fixed false `MDBX_BUSY` refusals or dropped file locks of another environment in the same process ([#1084](https://github.com/Mithril-mine/libmdbx-devel/issues/1084)).
+    - Fixed a false `MDBX_BUSY` from an open raced by another process's brief hold of the file locks ([#1271](https://github.com/Mithril-mine/libmdbx-devel/issues/1271)).
     - Fixed a transaction snapshot taken over a foreign tree on weakly-ordered CPUs ([#1085](https://github.com/Mithril-mine/libmdbx-devel/issues/1085)).
     - Fixed dropped-table handles: other-flags open creates a new table, closes at commit, survives abort ([#1003](https://github.com/Mithril-mine/libmdbx-devel/issues/1003)).
     - Fixed possible use of uninitialized table-handle state when a table is opened by name ([#1056](https://github.com/Mithril-mine/libmdbx-devel/issues/1056)).

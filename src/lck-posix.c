@@ -639,6 +639,19 @@ static int check_fstat(MDBX_env *env) {
   return rc;
 }
 
+/* The deadline of the lck_seize()'s bounded waits against a dxb-file lock
+ * collision, in seconds for osal_16dot16_to_monotime(): the transient holders
+ * - a kernel's file-lock recovery or another process's briefly overlapping
+ * hold - release within an open's duration, a millisecond-scale affair even
+ * under load, while the permanent ones - a without-lck process (it takes the
+ * whole dxb and releases nothing until its close), or under the
+ * per-description (OFD) op-codes this process's own sibling environment whose
+ * descriptions conflict on the byte - never go away. Two seconds cross the
+ * transient window with a wide margin and bound the permanent holder's freeze
+ * to the budget the user's open already tolerates on the neighboring legs of
+ * the same seize. */
+#define LCK_SEIZE_COLLISION_DEADLINE 2 /* seconds */
+
 __cold int lck_seize(MDBX_env *env) {
   ASSERT(env->lazy_fd != INVALID_HANDLE_VALUE);
   if (unlikely(osal_getpid() != env->pid))
@@ -713,7 +726,7 @@ retry:
     const uint64_t now = osal_monotime();
     if (!dxb_collision_since)
       dxb_collision_since = now;
-    else if (now - dxb_collision_since > osal_16dot16_to_monotime(2 * 65536))
+    else if (now - dxb_collision_since > osal_16dot16_to_monotime(LCK_SEIZE_COLLISION_DEADLINE * 65536))
       return MDBX_BUSY;
 
     /* Fallback to lck-shared */
@@ -761,9 +774,41 @@ retry:
     return rc;
   }
 
-  /* Lock against another process operating in without-lck or exclusive mode. */
+  /* Lock against another process operating in without-lck or exclusive mode.
+   * Unlike the dxb-exclusive leg above, a holder of this byte may be this
+   * process's own sibling environment (under the per-description OFD
+   * op-codes the process's own descriptions conflict, and the holder keeps
+   * the byte until its close), so no wait can outlast it: the deadline only
+   * crosses a transient hold and bounds the refusal's timing, the refusal
+   * itself stays the MDBX_BUSY below. */
   /* @anchor: lck-seize-lock-against-without-lck */
-  rc = lck_setlk_with3retries(env->lazy_fd, (env->flags & MDBX_RDONLY) ? F_RDLCK : F_WRLCK, env->pid, 1);
+  uint64_t without_lck_since = 0;
+  for (;;) {
+    rc = lck_setlk_with3retries(env->lazy_fd, (env->flags & MDBX_RDONLY) ? F_RDLCK : F_WRLCK, env->pid, 1);
+    if (likely(rc == MDBX_SUCCESS) || !osal_is_sharing_violation_error(rc))
+      break;
+    /* A whole-dxb holder (MDBX_EXCLUSIVE, without-lck) owns the byte 0, which is never a pid: waiting
+     * cannot help, so the refusal must stay immediate. The probe runs after the first refused setlk
+     * (the three immediate retries above are microseconds), so a plain join-open pays nothing for it:
+     * a whole-dxb holder is refused at once, a transient holder of a single pid byte is waited out by
+     * the deadline below. */
+    const int probed = lck_op(env->lazy_fd, op_getlk(), F_WRLCK, 0, 1);
+    if (probed != MDBX_RESULT_TRUE && probed != MDBX_RESULT_FALSE) {
+      /* A failed F_GETLK is reported by its own errno, not merged into the stale sharing violation. */
+      ERROR("%s, err %u", "the whole-dxb probe of the byte 0", probed);
+      rc = probed;
+      break;
+    }
+    if (probed == MDBX_RESULT_TRUE)
+      break /* the whole-dxb holder never goes away: the refusal stays immediate */;
+    /* @anchor: lck-seize-without-lck-deadline */
+    const uint64_t now = osal_monotime();
+    if (!without_lck_since)
+      without_lck_since = now;
+    else if (now - without_lck_since > osal_16dot16_to_monotime(LCK_SEIZE_COLLISION_DEADLINE * 65536))
+      break;
+    usleep(1000) /* a transient hold is an open's duration, no need to spin */;
+  }
   if (rc != MDBX_SUCCESS) {
     ERROR("%s, err %u", "lock-against-without-lck", rc);
     eASSERT0(env, MDBX_IS_ERROR(rc));
