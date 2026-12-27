@@ -81,7 +81,12 @@ CI check for fixable doxygen warnings is welcome; it must NOT be added to GitHub
   03:42 UTC. Cube limit 60m — keep smoke/test within budget.
 - **GitHub Actions**: the testing-infra-v3 gates — the change-addressed gate
   (`ci-dispatch` → `ci-run`) on push/PR, the per-platform nightly full-scope profiles,
-  plus the dedicated `ci-probes`/`ci-special-builds`/`ci-docs`/`ci-codegraph` workflows.
+  plus the dedicated `ci-probes`/`ci-special-builds`/`ci-docs`/`ci-codegraph` workflows
+  and the swarm-PR body gate `ci-task-trail` (an explicit `pull_request` types
+  list — `opened`, `edited`, `synchronize`, `reopened`, `ready_for_review`:
+  without the list GitHub runs only its default three, so a body edit or a
+  draft turning ready would not re-judge the PR; the trail of the task —
+  [skynet/fix-review-cycle.md](../../skynet/fix-review-cycle.md)).
 <!-- @anchor: ci-workflow-files-merge-gate-confirmed -->
 - **A workflow-files merge**: `.github/workflows/` is a common prefix, so the
   merge's push run selects the change-addressed gate; when that run is skipped
