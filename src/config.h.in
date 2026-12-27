@@ -6,13 +6,23 @@
 /* clang-format off */
 
 #cmakedefine LTO_ENABLED
+/* The sanitizer/memcheck flavors supply ENABLE_MEMCHECK and ENABLE_UBSAN also
+ * as bare command-line macros (the GNUmakefile flavors' CFLAGS_EXTRA forms,
+ * see docs/engineering/build.md), while the engine probes them by
+ * `#if defined(...)` (src/options.h, src/meta.h): the guards keep one
+ * definition point per build - the command line wins, the configure header
+ * fills it in (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1242). */
+#ifndef ENABLE_MEMCHECK
 #cmakedefine ENABLE_MEMCHECK
+#endif
 #cmakedefine ENABLE_GPROF
 #cmakedefine ENABLE_GCOV
 #cmakedefine ENABLE_DTRACE
 #cmakedefine ENABLE_SYSTEMTAP
 #cmakedefine ENABLE_ASAN
+#ifndef ENABLE_UBSAN
 #cmakedefine ENABLE_UBSAN
+#endif
 
 /* Internal debugging */
 #cmakedefine01 MDBX_DEBUG_SPILLING
