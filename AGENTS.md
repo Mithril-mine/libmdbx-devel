@@ -430,7 +430,12 @@ shape of the code:
   never into the public headers and never behind an `#if` in the sources.
 - **PR body**: states what was verified and how — build types, `ctest`
   scopes/labels, CI cells, measurements — not only what changed; it carries the
-  enumeration of the change's interrelations (§8.7).
+  enumeration of the change's interrelations (§8.7). For a swarm session the
+  PR body also carries the trail of the task — the consulted and recorded
+  knowledge, the analysis of deviations and the verdict on the rules — whose
+  grammar CI checks with `tests/ci/check_task_trail.py`
+  ([skynet/fix-review-cycle.md](skynet/fix-review-cycle.md),
+  `@anchor:fix-review-cycle-knowledge-card`).
 
 <!-- @anchor: agents-md-interrelations -->
 ### 8.7 Interrelations: enumerate, respect, record
@@ -727,8 +732,10 @@ Run this before requesting review; the related skills
 - [ ] a place inside a function is cited by a resolving anchor, never by a line
   number;
 - [ ] the interrelations of the change were enumerated before the code (§8.7)
-  and the enumeration in the PR body is closed; a discovered link or algorithm
-  is recorded at the three levels with its proof; a known gap met is closed.
+  and the enumeration in the PR body is closed; for a swarm session the
+  task-trail lines of the PR body pass `tests/ci/check_task_trail.py`;
+  a discovered link or algorithm is recorded at the three levels with its
+  proof; a known gap met is closed.
 
 **Tests** (details in [tests/AGENTS.md](tests/AGENTS.md), "Pre-publish
 checklist (tests)"):
@@ -756,8 +763,10 @@ checklist (tests)"):
 - [ ] the knowledge card was delivered in the brief and its facts carry their
   sources; the discovered knowledge is recorded (key → anchor/lemma/doc) or
   explicitly none with a reason; the deviations' analysis and the rules
-  verdict are in the PR body
-  ([skynet/knowledge-codex.md](skynet/knowledge-codex.md));
+  verdict are in the PR body — for a swarm session in the four trail lines
+  checked by `tests/ci/check_task_trail.py`
+  ([skynet/knowledge-codex.md](skynet/knowledge-codex.md),
+  [skynet/fix-review-cycle.md](skynet/fix-review-cycle.md));
 - [ ] the PR is a draft until the work is complete and CI is green (§5);
 - [ ] a flavor whose cells are not part of the PR-time gate is proven on the PR head before
   the PR leaves draft ([docs/engineering/workflows.md](docs/engineering/workflows.md),
