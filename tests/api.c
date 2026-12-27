@@ -677,6 +677,14 @@ __cold int mdbx_tst_lck_op_hold_release(void) { return lck_tst_lck_op_hold_relea
 
 __cold int mdbx_tst_lck_fcntl_ops_downgrade(void) { return lck_tst_fcntl_ops_downgrade(); }
 
+__cold int mdbx_tst_lck_fcntl_ops_unchosen(void) {
+  /* A thin forward: the engine's legs answer where the choice of the fcntl
+   * op-codes exists (the OFD locks of src/lck-posix.c) and refuse on the
+   * others (no OFD locks, Windows), see lck_tst_fcntl_ops_unchosen() in
+   * src/lck.h. */
+  return lck_tst_fcntl_ops_unchosen();
+}
+
 __cold int mdbx_tst_lck_inject_probe_err(const MDBX_env *env, const int err, const unsigned count) {
   if (unlikely(!env))
     return MDBX_EINVAL;

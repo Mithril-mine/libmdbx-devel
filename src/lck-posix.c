@@ -286,6 +286,19 @@ static __always_inline void tst_op_hold_consult(void) {
   }
 }
 
+/* The tests' read-only probe of the one-shot word's state: MDBX_RESULT_TRUE
+ * while the word is unchosen (zero - the next entrant makes the choice with
+ * the debug flags of its moment), MDBX_RESULT_FALSE once a triple is
+ * published. Unlike the forced downgrade below it writes nothing: the
+ * whole-binary premise probe of first-open-choice-race-gh0891 asks for the
+ * state the forked children inherit, and the ask must not disturb it - a
+ * destructive probe here would make the ask, not the answer, choose the
+ * classic leg for the rest of the process. Dev-only: the only caller is
+ * tests/api.c, cut from the amalgamated sources. */
+MDBX_INTERNAL int lck_tst_fcntl_ops_unchosen(void) {
+  return atomic_load32(&fcntl_ops_word, mo_AcquireRelease) == 0 ? MDBX_RESULT_TRUE : MDBX_RESULT_FALSE;
+}
+
 /* The tests' forced OFD-to-classic downgrade of the one-shot word: the same
  * CAS as the real downgrade of lck_op() (@anchor:lck-op-ofd-downgrade), so
  * the unit's leg lands a real-shaped kind-flip inside the held probe's
@@ -381,9 +394,10 @@ __cold static void choice_fcntl_once(void) {
 /*> dist-cutoff-begin */
 /* No choice exists on this leg, so the tests' hooks refuse: the testing
  * API's mdbx_tst_lck_choice_delay(), mdbx_tst_lck_op_hold_arm()/
- * mdbx_tst_lck_op_hold_hit()/mdbx_tst_lck_op_hold_release() and
- * mdbx_tst_lck_fcntl_ops_downgrade() forward here unchanged, and a zero
- * arming doubles as the choice's availability probe. The consult of
+ * mdbx_tst_lck_op_hold_hit()/mdbx_tst_lck_op_hold_release(),
+ * mdbx_tst_lck_fcntl_ops_downgrade() and mdbx_tst_lck_fcntl_ops_unchosen()
+ * forward here unchanged, and a zero arming doubles as the choice's
+ * availability probe. The consult of
  * lck_op() below is nothing here: there is no armed state to hold.
  * Dev-only: the caller is tests/api.c, cut from the amalgamated sources. */
 MDBX_INTERNAL int lck_tst_choice_delay(unsigned ms) {
@@ -394,6 +408,7 @@ MDBX_INTERNAL int lck_tst_lck_op_hold_arm(void) { return MDBX_ENOSYS; }
 MDBX_INTERNAL int lck_tst_lck_op_hold_hit(void) { return MDBX_ENOSYS; }
 MDBX_INTERNAL int lck_tst_lck_op_hold_release(void) { return MDBX_ENOSYS; }
 MDBX_INTERNAL int lck_tst_fcntl_ops_downgrade(void) { return MDBX_ENOSYS; }
+MDBX_INTERNAL int lck_tst_fcntl_ops_unchosen(void) { return MDBX_ENOSYS; }
 #define tst_op_hold_consult() ((void)0)
 /*< dist-cutoff-end */
 #endif /* MDBX_USE_OFDLOCKS */
