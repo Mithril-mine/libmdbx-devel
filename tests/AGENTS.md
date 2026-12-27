@@ -178,7 +178,9 @@
   `add_gtest_full()` helper of
   [cmake/testing.cmake](../cmake/testing.cmake) — the binary unfiltered
   under `--gtest_shuffle`, all its units in the one process; the entry is
-  absent where the target is not built), labelled `ut.heavy` so it runs in
+  absent where the target is not built, with no skip stub standing in for
+  it — unlike the per-unit entries' named skips of the old-standard cells),
+  labelled `ut.heavy` so it runs in
   the full-scope nightly runs alone: the fast scope keeps its label tier
   plain (`-L "smoke-t1|ut\.|hygiene" -LE ut\.heavy`) and applies the
   cell's own `ctest.exclude` where the cell carries one as the name
