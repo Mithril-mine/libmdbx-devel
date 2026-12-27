@@ -225,19 +225,6 @@ const char *osal_getenv_singlethreaded(const char *name, bool secure) {
   return getenv(name);
 }
 
-int osal_getenv_direct(const char *name, char *buf, size_t size) {
-  /* a plain per-call getenv(): no shared state, unlike the init-only
-   * buffer of osal_getenv_singlethreaded() above */
-  const char *const value = getenv(name);
-  if (!value)
-    return -1;
-  const size_t length = strlen(value);
-  if (length >= size)
-    return -1;
-  memcpy(buf, value, length + 1);
-  return (int)length;
-}
-
 /* > dist-cutoff-begin */
 #endif /* IS_WINDOWS/platform-gate */
 /* < dist-cutoff-end */

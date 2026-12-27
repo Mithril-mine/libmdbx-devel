@@ -577,20 +577,13 @@ MDBX_INTERNAL int osal_sysram_host_pages(intptr_t *total_pages, intptr_t *avail_
  * arm (src/osal/posix/osal-sysinfo.c) probes the cgroups, the Windows one
  * (src/osal/windows/osal-sysinfo.c) the job objects, the other platforms
  * carry no such probe and the hook is a no-op. Consults the
- * MDBX_SYSRAM_LEGACY opt-out and keeps the public call sites
- * conditional-free (the root AGENTS.md, "Preprocessor").
+ * MDBX_SYSRAM_LEGACY opt-out (globals.sysram_report_legacy) and keeps the
+ * public call sites conditional-free (the root AGENTS.md, "Preprocessor").
  * The consumers that budget live memory (the automatic
  * MDBX_opt_txn_dp_limit, the readahead verdicts) get the figures clamped
  * through mdbx_get_sysraminfo(), which calls this hook on the helper's
  * answer. */
 MDBX_INTERNAL void osal_sysram_apply_process_limit(intptr_t *total_pages, intptr_t *avail_pages);
-
-/* Reads an environment variable directly into the caller-owned buffer,
- * never the shared static buffer of osal_getenv_singlethreaded(): that one
- * is documented init-only, and this read runs on the concurrent public
- * paths. Returns the value's length, -1 when the variable is absent or
- * does not fit the buffer. */
-MDBX_INTERNAL int osal_getenv_direct(const char *name, char *buf, size_t size);
 MDBX_INTERNAL bool osal_pathequal(const pathchar_t *l, const pathchar_t *r, size_t len);
 MDBX_INTERNAL pathchar_t *osal_fileext(const pathchar_t *pathname, size_t len);
 MDBX_INTERNAL int osal_fileexists(const pathchar_t *pathname);

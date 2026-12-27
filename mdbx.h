@@ -4317,13 +4317,18 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API size_t mdbx_default_pagesize(void);
  * figure does not exceed the limit. A Linux cgroup's usage is folded in: the
  * available figure is reduced by the memory the limit has already consumed
  * beyond the kernel-reclaimable file cache; a Windows job object bounds the
- * committed private memory, and no usage is folded in. The default database
+ * committed private memory, and no usage is folded in. The available
+ * figure is also bounded by the room left at every constraint level of
+ * the hierarchy: an ancestor's limit occupied by other groups reduces it
+ * even when the own group's usage is zero. The default database
  * geometry, in contrast, is derived from the host-wide figures regardless of
  * any limit, for a database file need not fit in RAM. Setting the
- * `MDBX_SYSRAM_LEGACY` environment variable restores the legacy behaviour,
- * i.e. the host-wide figures regardless of any limit. When the limit cannot
- * be determined (an unreadable or unparsable source), the host-wide figures
- * are reported and a warning is logged once.
+ * `MDBX_SYSRAM_LEGACY` environment variable (read once at the library
+ * initialization, like the other `MDBX_*` boolean options) restores the
+ * legacy behaviour, i.e. the host-wide figures regardless of any limit.
+ * When the limit cannot be determined (an unreadable or unparsable
+ * source), the host-wide figures are reported and a warning is logged
+ * once.
  * \ingroup c_statinfo
  *
  * \param [out] page_size     Optional address where the system page size

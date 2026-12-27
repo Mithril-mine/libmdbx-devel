@@ -336,6 +336,30 @@ LIBMDBX_API void mdbx_tst_restore_mmap_limit(uint64_t previous);
  *              ("/sys/fs/cgroup"). The string must outlive the override. */
 LIBMDBX_API void mdbx_tst_sysram_cgroup_root(const char *path);
 
+/** \brief Overrides the /proc/self/cgroup file for testing.
+ *
+ * Redirects the file that the own-cgroup discovery of the
+ * process-memory-limit probe reads (the Linux cgroups), so a test can
+ * present the v1/hybrid hierarchy lines deterministically on any host,
+ * the v2-only runners included. Dev-only and process-wide: install
+ * narrowly around the checked calls and restore immediately.
+ *
+ * \param path  The file to read instead, nullptr restores the real
+ *              "/proc/self/cgroup". The string must outlive the override. */
+LIBMDBX_API void mdbx_tst_sysram_proc_cgroup_path(const char *path);
+
+/** \brief Toggles the MDBX_SYSRAM_LEGACY report mode for testing.
+ *
+ * Flips the global that mdbx_get_sysraminfo() consults instead of the
+ * MDBX_SYSRAM_LEGACY environment variable: the variable is read once at
+ * the library initialization (like the other MDBX_* booleans), and the
+ * in-process toggle of the test suite goes through this hook. Dev-only
+ * and process-wide.
+ *
+ * \param enabled  The mode to install.
+ * \returns        The previous mode, to restore when done. */
+LIBMDBX_API bool mdbx_tst_sysram_report_legacy(bool enabled);
+
 /** \brief Calls the engine's assume_ram_pages(): the RAM-derived estimate
  * behind the default database geometry.
  *

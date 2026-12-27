@@ -109,7 +109,7 @@ __cold int mdbx_get_sysraminfo(intptr_t *page_size, intptr_t *total_pages, intpt
  * The narrowing is safe: a value is stored only after it is proven smaller
  * than the host figure, which fits intptr_t. */
 __cold void osal_sysram_apply_process_limit(intptr_t *total_pages, intptr_t *avail_pages) {
-  if (!sysram_report_legacy()) {
+  if (!globals.sysram_report_legacy) {
     const uint64_t limit_bytes = job_memory_limit();
     const uint64_t limit_pages = limit_bytes >> globals.sys_pagesize_ln2;
     if (limit_pages) {
