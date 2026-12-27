@@ -141,6 +141,7 @@
 #include <vector>
 
 #include "../../support/env-guard.h++"
+#include "../../support/fs-type.h++"
 #include "../../support/log-file.h++"
 #include "../../support/stats.h++"
 
@@ -148,7 +149,6 @@
 #include <limits.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
-#include <sys/statfs.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <sys/types.h>
@@ -1176,30 +1176,6 @@ std::string backing_device_name(const char *path) {
   const char *slash = strrchr(resolved, '/');
   return slash ? slash + 1 : std::string(resolved);
 }
-
-std::string filesystem_type_of(const char *path) {
-  struct statfs sfs;
-  if (statfs(path, &sfs) != 0 && statfs(".", &sfs) != 0)
-    return std::string();
-  char buf[32];
-  snprintf(buf, sizeof buf, "magic 0x%lx", (unsigned long)sfs.f_type);
-  switch ((uint32_t)sfs.f_type) {
-  case UINT32_C(0xEF53) /* EXT4_SUPER_MAGIC, the ext family shares it */:
-    return "ext2/3/4";
-  case UINT32_C(0x58465342) /* XFS_SUPER_MAGIC */:
-    return "xfs";
-  case UINT32_C(0x9123683E) /* BTRFS_SUPER_MAGIC */:
-    return "btrfs";
-  case UINT32_C(0x01021994) /* TMPFS_MAGIC */:
-    return "tmpfs";
-  case UINT32_C(0x52654973) /* REISERFS_SUPER_MAGIC */:
-    return "reiserfs";
-  case UINT32_C(0x2FC12FC1) /* MSDOS_SUPER_MAGIC */:
-    return "vfat";
-  default:
-    return std::string(buf);
-  }
-}
 #endif /* __linux__ */
 
 /* ------------------------------------------------------- scenario runner */
@@ -1604,7 +1580,7 @@ void run_scenario(unit_log_file &log, leg_id leg, mode_id mode, bool probes_acti
 device_sample sample_device_channel(const char *dbname) {
   device_sample sample;
   sample.dev = backing_device_name(dbname);
-  sample.fstype = filesystem_type_of(dbname);
+  sample.fstype = mdbx_tst::filesystem_type_of(dbname);
   if (!sample.dev.empty())
     sample.stats = read_diskstats(sample.dev.c_str());
   return sample;

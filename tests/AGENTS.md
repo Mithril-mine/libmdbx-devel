@@ -87,6 +87,13 @@
   pipes, and the `mdbx_tst::xwrite()`/`mdbx_tst::xread()` I/O through them
   and `mdbx_tst::xdup2()`, the child-side rewiring, all restarted on EINTR
   (POSIX only).
+- [`tests/support/fs-type.h++`](support/fs-type.h++) —
+  `mdbx_tst::filesystem_type_of()`: the filesystem type of a path, best
+  effort (safe to include anywhere; a no-op on Windows) — the Linux statfs
+  magic mapped to a name (the in-core family mirrors the engine's
+  `osal_check_fs_incore()`, overlayfs included), the BSD/macOS
+  `f_fstypename`, an empty string on the other POSIX targets and when the
+  query fails. The disk-backed-cwd skips and the I/O-cost samplers use it.
 - [`tests/support/mapping-layout.h++`](support/mapping-layout.h++) —
   `dump_mapping_layout()`: the regions of a mapping's neighborhood
   (the Windows-only body, with each `MEM_MAPPED` region's backing-file
