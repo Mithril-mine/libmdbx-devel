@@ -211,6 +211,8 @@ __cold void mdbx_tst_restore_mmap_limit(uint64_t previous) { globals.mmap_limit 
 
 __cold void mdbx_tst_sysram_cgroup_root(const char *path) { globals.sys_cgroup_root = path; }
 
+__cold size_t mdbx_tst_assume_ram_pages(void) { return assume_ram_pages(); }
+
 /*----------------------------------------------------------------------------*/
 
 __cold bool mdbx_tst_troika_verify_fsm(void) { return troika_verify_fsm(); }

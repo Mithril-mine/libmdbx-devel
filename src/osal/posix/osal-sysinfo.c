@@ -242,9 +242,10 @@ __cold static uint64_t process_memory_limit(uint64_t *usage, uint64_t *reclaimab
   const uint64_t limit_v1 = cgroup_v1_limit(root, &found_v1, &seen_v1, &numeric_v1, &usage_v1, &reclaimable_v1);
   if (!found_v2 && !found_v1) {
     /* Neither hierarchy yields an answer: the host-wide figures stand. The
-     * warning is one-shot per process - the probe runs at the library init,
-     * at every env open and on the readahead verdicts, so a cgroup-less
-     * host must not flood the log (the probe-bus lazy-init pattern). The
+     * warning is one-shot per process - the probe runs on every public
+     * mdbx_get_sysraminfo() query, the env open and the readahead verdicts
+     * among them, so a cgroup-less host must not flood the log (the
+     * probe-bus lazy-init pattern). The
      * discovery failures (no own-hierarchy line, an unreadable v1
      * memory.stat) are reported here, once, only when they affect the
      * outcome; the binding level's usage sub-file failures always warn, for
@@ -277,6 +278,131 @@ __cold static uint64_t process_memory_limit(uint64_t *usage, uint64_t *reclaimab
   }
   return 0;
 }
+#endif /* Linux (the cgroups probe) */
+
+/* The host-wide RAM figures (pages), before any process's-memory-limit
+ * clamp: the total from sysinfo() with the sysconf()/sysctl() arms as the
+ * fallbacks, the available figure from /proc/meminfo's MemAvailable with
+ * the freeram fallback. The consumers that budget live memory (the
+ * automatic MDBX_opt_txn_dp_limit, the readahead verdicts) reach these
+ * through mdbx_get_sysraminfo(), which applies the process limit on top;
+ * the RAM-derived default geometry (assume_ram_pages(), src/global.c) uses
+ * this helper directly - a database file need not fit in RAM, so the limit
+ * must not shrink the default geo.upper (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1258). */
+__cold int osal_sysram_host_pages(intptr_t *total_pages, intptr_t *avail_pages) {
+#if defined(__linux__) || defined(__gnu_linux__)
+  struct sysinfo si;
+  if (sysinfo(&si) == 0) {
+    /* both totalram and freeram are in units of mem_unit bytes, which is greater than 1
+     * when the corresponding values are too large to fit in 32 bits */
+    const int log2page = globals.sys_pagesize_ln2;
+    if (total_pages)
+      *total_pages = (intptr_t)(((uint64_t)si.totalram * si.mem_unit) >> log2page);
+    if (avail_pages) {
+      *avail_pages = proc_meminfo_availpages();
+      if (*avail_pages < 0)
+        *avail_pages = (intptr_t)(((uint64_t)si.freeram * si.mem_unit) >> log2page);
+    }
+    return MDBX_SUCCESS;
+  }
+#endif /* Linux */
+
+  if (total_pages) {
+#if defined(_SC_PHYS_PAGES)
+    const intptr_t total_ram_pages = sysconf(_SC_PHYS_PAGES);
+    if (total_ram_pages == -1)
+      return errno;
+#elif defined(_SC_AIX_REALMEM)
+    const intptr_t total_ram_Kb = sysconf(_SC_AIX_REALMEM);
+    if (total_ram_Kb == -1)
+      return errno;
+    const intptr_t total_ram_pages = (total_ram_Kb << 10) >> globals.sys_pagesize_ln2;
+#elif defined(HW_USERMEM) || defined(HW_PHYSMEM64) || defined(HW_MEMSIZE) || defined(HW_PHYSMEM)
+    size_t ram, len = sizeof(ram);
+    static const int mib[] = {CTL_HW,
+#if defined(HW_USERMEM)
+                              HW_USERMEM
+#elif defined(HW_PHYSMEM64)
+                              HW_PHYSMEM64
+#elif defined(HW_MEMSIZE)
+                              HW_MEMSIZE
+#else
+                              HW_PHYSMEM
+#endif
+    };
+    if (sysctl(
+#ifdef SYSCTL_LEGACY_NONCONST_MIB
+            (int *)
+#endif
+                mib,
+            ARRAY_LENGTH(mib), &ram, &len, nullptr, 0) != 0)
+      return errno;
+    if (len != sizeof(ram))
+      return MDBX_ENOSYS;
+    const intptr_t total_ram_pages = (intptr_t)(ram >> globals.sys_pagesize_ln2);
+#else
+#error "FIXME: Get User-accessible or physical RAM"
+#endif
+    *total_pages = total_ram_pages;
+    if (total_ram_pages < 1)
+      return MDBX_ENOSYS;
+  }
+
+  if (avail_pages) {
+#if defined(_SC_AVPHYS_PAGES)
+    const intptr_t avail_ram_pages = sysconf(_SC_AVPHYS_PAGES);
+    if (avail_ram_pages == -1)
+      return errno;
+#elif defined(__MACH__)
+    mach_msg_type_number_t count;
+    mach_port_t mport = mach_host_self();
+#if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 100600
+    struct vm_statistics64 vmstat;
+    count = HOST_VM_INFO64_COUNT;
+    kern_return_t kerr = host_statistics64(mport, HOST_VM_INFO64, (host_info64_t)&vmstat, &count);
+    const intptr_t avail_ram_pages = vmstat.free_count + vmstat.purgeable_count;
+#else
+    vm_statistics_data_t vmstat;
+    count = HOST_VM_INFO_COUNT;
+    kern_return_t kerr = host_statistics(mport, HOST_VM_INFO, (host_info_t)&vmstat, &count);
+    const intptr_t avail_ram_pages = vmstat.free_count;
+#endif
+    mach_port_deallocate(mach_task_self(), mport);
+    if (unlikely(kerr != KERN_SUCCESS))
+      return MDBX_ENOSYS;
+#elif defined(VM_TOTAL) || defined(VM_METER)
+    struct vmtotal info;
+    size_t len = sizeof(info);
+    static const int mib[] = {CTL_VM,
+#if defined(VM_TOTAL)
+                              VM_TOTAL
+#elif defined(VM_METER)
+                              VM_METER
+#endif
+    };
+    if (sysctl(
+#ifdef SYSCTL_LEGACY_NONCONST_MIB
+            (int *)
+#endif
+                mib,
+            ARRAY_LENGTH(mib), &info, &len, nullptr, 0) != 0)
+      return errno;
+    if (len != sizeof(info))
+      return MDBX_ENOSYS;
+    const intptr_t avail_ram_pages = info.t_free + info.t_inact / 2;
+#else
+#error "FIXME: Get Available RAM"
+#endif
+    *avail_pages = avail_ram_pages;
+    if (avail_ram_pages < 1)
+      return MDBX_ENOSYS;
+  }
+
+  return MDBX_SUCCESS;
+}
+
+#if defined(__linux__) || defined(__gnu_linux__)
 
 /* Clamps the host-wide RAM figures (pages) by the process's hard memory
  * limit: total = min(host, limit), avail = min(host, limit - (usage -
@@ -289,7 +415,8 @@ __cold static uint64_t process_memory_limit(uint64_t *usage, uint64_t *reclaimab
  * left within the limit. No limit found means no clamp (the host figures
  * stand), with the WARNING from process_memory_limit() when neither
  * hierarchy yields an answer. */
-__cold static void sysram_apply_process_limit(intptr_t *total_pages, intptr_t *avail_pages, const int log2page) {
+__cold static void sysram_apply_process_limit(intptr_t *total_pages, intptr_t *avail_pages) {
+  const int log2page = globals.sys_pagesize_ln2;
   uint64_t usage = 0, reclaimable = 0;
   const uint64_t limit_bytes = process_memory_limit(&usage, &reclaimable);
   if (!limit_bytes)
@@ -305,6 +432,23 @@ __cold static void sysram_apply_process_limit(intptr_t *total_pages, intptr_t *a
     *total_pages = (intptr_t)limit_pages;
   if (avail_pages && (uint64_t)*avail_pages > avail_pages64)
     *avail_pages = (intptr_t)avail_pages64;
+}
+
+/* The process's-memory-limit clamp of the host-wide figures, the platform
+ * hook of src/osal/osal.h: the Linux arm probes the cgroups and consults
+ * the MDBX_SYSRAM_LEGACY opt-out, the non-Linux POSIX arms carry no such
+ * probe and the hook is a no-op - so the public call site stays
+ * conditional-free (the root AGENTS.md, "Preprocessor"). */
+__cold void osal_sysram_apply_process_limit(intptr_t *total_pages, intptr_t *avail_pages) {
+  if (!sysram_report_legacy())
+    sysram_apply_process_limit(total_pages, avail_pages);
+}
+#else
+/* The non-Linux POSIX arms carry no process's-memory-limit probe: the
+ * hook is a no-op. */
+__cold void osal_sysram_apply_process_limit(intptr_t *total_pages, intptr_t *avail_pages) {
+  (void)total_pages;
+  (void)avail_pages;
 }
 #endif /* Linux */
 
@@ -327,119 +471,13 @@ __cold int mdbx_get_sysraminfo(intptr_t *page_size, intptr_t *total_pages, intpt
   if (!total_pages && !avail_pages)
     return MDBX_SUCCESS;
 
-  const int log2page = globals.sys_pagesize_ln2;
-  ASSERT(pagesize == (INT64_C(1) << log2page));
-  (void)log2page;
+  ASSERT(pagesize == (INT64_C(1) << globals.sys_pagesize_ln2));
 
-#if defined(__linux__) || defined(__gnu_linux__)
-  struct sysinfo si;
-  if (sysinfo(&si) == 0) {
-    /* both totalram and freeram are in units of mem_unit bytes, which is greater than 1
-     * when the corresponding values are too large to fit in 32 bits */
-    if (total_pages)
-      *total_pages = (intptr_t)(((uint64_t)si.totalram * si.mem_unit) >> log2page);
-    if (avail_pages) {
-      *avail_pages = proc_meminfo_availpages();
-      if (*avail_pages < 0)
-        *avail_pages = (intptr_t)(((uint64_t)si.freeram * si.mem_unit) >> log2page);
-    }
-    if (!sysram_report_legacy())
-      sysram_apply_process_limit(total_pages, avail_pages, log2page);
-    return MDBX_SUCCESS;
-  }
-#endif /* Linux */
+  const int err = osal_sysram_host_pages(total_pages, avail_pages);
+  if (unlikely(err != MDBX_SUCCESS))
+    return LOG_IFERR(err);
 
-  if (total_pages) {
-#if defined(_SC_PHYS_PAGES)
-    const intptr_t total_ram_pages = sysconf(_SC_PHYS_PAGES);
-    if (total_ram_pages == -1)
-      return LOG_IFERR(errno);
-#elif defined(_SC_AIX_REALMEM)
-    const intptr_t total_ram_Kb = sysconf(_SC_AIX_REALMEM);
-    if (total_ram_Kb == -1)
-      return LOG_IFERR(errno);
-    const intptr_t total_ram_pages = (total_ram_Kb << 10) >> log2page;
-#elif defined(HW_USERMEM) || defined(HW_PHYSMEM64) || defined(HW_MEMSIZE) || defined(HW_PHYSMEM)
-    size_t ram, len = sizeof(ram);
-    static const int mib[] = {CTL_HW,
-#if defined(HW_USERMEM)
-                              HW_USERMEM
-#elif defined(HW_PHYSMEM64)
-                              HW_PHYSMEM64
-#elif defined(HW_MEMSIZE)
-                              HW_MEMSIZE
-#else
-                              HW_PHYSMEM
-#endif
-    };
-    if (sysctl(
-#ifdef SYSCTL_LEGACY_NONCONST_MIB
-            (int *)
-#endif
-                mib,
-            ARRAY_LENGTH(mib), &ram, &len, nullptr, 0) != 0)
-      return LOG_IFERR(errno);
-    if (len != sizeof(ram))
-      return LOG_IFERR(MDBX_ENOSYS);
-    const intptr_t total_ram_pages = (intptr_t)(ram >> log2page);
-#else
-#error "FIXME: Get User-accessible or physical RAM"
-#endif
-    *total_pages = total_ram_pages;
-    if (total_ram_pages < 1)
-      return LOG_IFERR(MDBX_ENOSYS);
-  }
-
-  if (avail_pages) {
-#if defined(_SC_AVPHYS_PAGES)
-    const intptr_t avail_ram_pages = sysconf(_SC_AVPHYS_PAGES);
-    if (avail_ram_pages == -1)
-      return LOG_IFERR(errno);
-#elif defined(__MACH__)
-    mach_msg_type_number_t count;
-    mach_port_t mport = mach_host_self();
-#if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 100600
-    struct vm_statistics64 vmstat;
-    count = HOST_VM_INFO64_COUNT;
-    kern_return_t kerr = host_statistics64(mport, HOST_VM_INFO64, (host_info64_t)&vmstat, &count);
-    const intptr_t avail_ram_pages = vmstat.free_count + vmstat.purgeable_count;
-#else
-    vm_statistics_data_t vmstat;
-    count = HOST_VM_INFO_COUNT;
-    kern_return_t kerr = host_statistics(mport, HOST_VM_INFO, (host_info_t)&vmstat, &count);
-    const intptr_t avail_ram_pages = vmstat.free_count;
-#endif
-    mach_port_deallocate(mach_task_self(), mport);
-    if (unlikely(kerr != KERN_SUCCESS))
-      return LOG_IFERR(MDBX_ENOSYS);
-#elif defined(VM_TOTAL) || defined(VM_METER)
-    struct vmtotal info;
-    size_t len = sizeof(info);
-    static const int mib[] = {CTL_VM,
-#if defined(VM_TOTAL)
-                              VM_TOTAL
-#elif defined(VM_METER)
-                              VM_METER
-#endif
-    };
-    if (sysctl(
-#ifdef SYSCTL_LEGACY_NONCONST_MIB
-            (int *)
-#endif
-                mib,
-            ARRAY_LENGTH(mib), &info, &len, nullptr, 0) != 0)
-      return LOG_IFERR(errno);
-    if (len != sizeof(info))
-      return LOG_IFERR(MDBX_ENOSYS);
-    const intptr_t avail_ram_pages = info.t_free + info.t_inact / 2;
-#else
-#error "FIXME: Get Available RAM"
-#endif
-    *avail_pages = avail_ram_pages;
-    if (avail_ram_pages < 1)
-      return LOG_IFERR(MDBX_ENOSYS);
-  }
-
+  osal_sysram_apply_process_limit(total_pages, avail_pages);
   return MDBX_SUCCESS;
 }
 

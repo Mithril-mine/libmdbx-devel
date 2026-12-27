@@ -287,3 +287,13 @@ MDBX_INTERNAL void chk_println(MDBX_chk_scope_t *const scope, enum MDBX_chk_seve
 
 /* global.c */
 MDBX_MAYBE_UNUSED MDBX_INTERNAL bool sysram_report_legacy(void);
+
+/* The RAM-derived estimate (pages) behind the default database geometry:
+ * the host-wide figures, never the ones clamped by the process's memory
+ * limit - a database file need not fit in RAM, so the limit must not
+ * shrink the default geo.upper (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1258). Un-hidden
+ * from global.c for the test suite: the figure under an installed fake
+ * limit is the pinned contract itself, for the library computes it once at
+ * the init, before any override could be installed. */
+MDBX_INTERNAL size_t assume_ram_pages(void);

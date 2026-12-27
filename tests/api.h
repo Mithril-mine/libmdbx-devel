@@ -336,6 +336,17 @@ LIBMDBX_API void mdbx_tst_restore_mmap_limit(uint64_t previous);
  *              ("/sys/fs/cgroup"). The string must outlive the override. */
 LIBMDBX_API void mdbx_tst_sysram_cgroup_root(const char *path);
 
+/** \brief Calls the engine's assume_ram_pages(): the RAM-derived estimate
+ * behind the default database geometry.
+ *
+ * The engine computes the value once at the library initialization, so the
+ * in-process geometry globals cannot show how a process's memory limit
+ * would feed the fresh computation; this forward lets a test present a
+ * fake limit (mdbx_tst_sysram_cgroup_root()) and pin the host-wide
+ * contract of that computation, a database file need not fit in RAM.
+ * Dev-only: a thin one-to-one forward, no logic of its own. */
+LIBMDBX_API size_t mdbx_tst_assume_ram_pages(void);
+
 /** \brief Reads the internal cursor state (the zone byte, stack top, index).
  *
  * Exposes the cursor state machine for characterization: the zone flags

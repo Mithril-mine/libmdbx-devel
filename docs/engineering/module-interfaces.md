@@ -64,7 +64,7 @@ internals.h ◄── каждый модуль src/*.c
 | `dml.h` | `dml_alloc/sort/search/append/free` (defrag arcs) |
 | `rthc.h` | `rthc_ctor/dtor/register/remove/lock/unlock/thread_dtor`, `workaround_glibc_bug21031` |
 | `lck.h` | `lck_setup/init/destroy/seize/downgrade/upgrade/rdt_lock/unlock/txn_lock/unlock/livepid_set/clear/check`, `lck_init_flavor`, `lck_ipclock_lock_finish/unlock_finish` (inline-воронки исходов), `lck_ipclock_ownerdead_hosed/recover`, `osal_ipclock_lock/unlock/failed` (flavor-интерфейс), `lck_futex_afterfork` (только `MDBX_LOCKING_FUTEX`, в остальных flavor'ах — no-op макрос), `lck_poke_wrt_owner/poke_rdt_owner/heal_raced_by_waiter` (dev-only, dist-cutoff: FUTEX-тело в `lck-futex.c`, остальные flavor'ы отвечают MDBX_ENOSYS заглушками в `lck-posix.c`/`lck-windows.c`; служат хукам testing API) |
-| `osal.h` | `osal_*` (память, mmap, файлы, потоки, barrier), `osal_futex_usable/wait/wake_all` (привязка FUTEX-flavor, `osal/posix/osal-futex.c` — macOS 14.4+ `os_sync_wait_on_address`) |
+| `osal.h` | `osal_*` (память, mmap, файлы, потоки, barrier), `osal_sysram_host_pages` / `osal_sysram_apply_process_limit` (host-wide RAM-фигуры и platform-hook их процессового лимита: Linux-проба cgroups в `osal/posix/osal-sysinfo.c`, job-объекты в `osal/windows/osal-sysinfo.c`, прочие платформы — no-op; потребители — `mdbx_get_sysraminfo()` (`osal-sysinfo.c`) и `assume_ram_pages()` (`global.c`)), `osal_futex_usable/wait/wake_all` (привязка FUTEX-flavor, `osal/posix/osal-futex.c` — macOS 14.4+ `os_sync_wait_on_address`) |
 | `comparators.h` | `cmp_uint32/64`, `cmp_uint`, align2/unaligned варианты |
 | `cogs.h` | `pv2pages`, `pages2pv`, лимиты `BRANCH_NODE_MAX/LEAF_NODE_MAX` |
 | `logging_and_debug.h` | `panic_*`, `ENSURE*`, `CHECKS0/1/2_ENABLED()` |

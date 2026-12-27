@@ -564,6 +564,27 @@ MDBX_MAYBE_UNUSED static inline bool osal_isdirsep(pathchar_t c) {
 
 MDBX_INTERNAL const char *osal_getenv_singlethreaded(const char *name, bool secure);
 
+/* The host-wide RAM figures (pages), before any process's-memory-limit
+ * clamp: the total and the available figures of the host as a whole. The
+ * consumers that budget live memory (the automatic MDBX_opt_txn_dp_limit,
+ * the readahead verdicts) get them clamped through mdbx_get_sysraminfo();
+ * the RAM-derived default geometry (assume_ram_pages(), src/global.c) uses
+ * this helper directly - a database file need not fit in RAM (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1258). */
+MDBX_INTERNAL int osal_sysram_host_pages(intptr_t *total_pages, intptr_t *avail_pages);
+
+/* The process's-memory-limit clamp of the host-wide figures: the Linux
+ * arm (src/osal/posix/osal-sysinfo.c) probes the cgroups, the Windows one
+ * (src/osal/windows/osal-sysinfo.c) the job objects, the other platforms
+ * carry no such probe and the hook is a no-op. Consults the
+ * MDBX_SYSRAM_LEGACY opt-out and keeps the public call sites
+ * conditional-free (the root AGENTS.md, "Preprocessor").
+ * The consumers that budget live memory (the automatic
+ * MDBX_opt_txn_dp_limit, the readahead verdicts) get the figures clamped
+ * through mdbx_get_sysraminfo(), which calls this hook on the helper's
+ * answer. */
+MDBX_INTERNAL void osal_sysram_apply_process_limit(intptr_t *total_pages, intptr_t *avail_pages);
+
 /* Reads an environment variable directly into the caller-owned buffer,
  * never the shared static buffer of osal_getenv_singlethreaded(): that one
  * is documented init-only, and this read runs on the concurrent public

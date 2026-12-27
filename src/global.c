@@ -221,9 +221,11 @@ static bool getenv_bool(const char *name, bool default_value) {
 /* The MDBX_SYSRAM_LEGACY opt-out of
  * https://github.com/Mithril-mine/libmdbx-devel/issues/54: restores the
  * legacy host-wide report of mdbx_get_sysraminfo() instead of the values
- * clamped by the process's memory limit. Read on every query: the default
- * consumers run at the library init and at the env open, and the test suite
- * toggles the variable in-process. The variable is read directly into a
+ * clamped by the process's memory limit. Read on every query: the
+ * consumers are the env open and the readahead verdicts (the init-time
+ * defaults reach only osal_sysram_host_pages(), which does not consult
+ * this flag), and the test suite toggles the variable in-process. The
+ * variable is read directly into a
  * caller-owned buffer by osal_getenv_direct(), not through
  * getenv_bool()/osal_getenv_singlethreaded(): the latter owns a
  * process-wide buffer with realloc and is documented init-only, while this
@@ -242,11 +244,20 @@ MDBX_MAYBE_UNUSED MDBX_INTERNAL __cold bool sysram_report_legacy(void) {
          strcasecmp(buf, "1") == 0;
 }
 
-__cold static size_t assume_ram_pages(void) {
+/* The RAM-derived estimate (pages) behind the default database geometry,
+ * see the declaration in src/proto.h for the contract: the host-wide
+ * figures of osal_sysram_host_pages(), not the ones clamped by the
+ * process's memory limit - the clamp stays where live memory is budgeted
+ * (the automatic MDBX_opt_txn_dp_limit, the readahead verdicts), while the
+ * default geo.upper is host-derived again (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1258). */
+__cold size_t assume_ram_pages(void) {
   intptr_t total_ram_pages, avail_ram_pages;
-  int err = mdbx_get_sysraminfo(nullptr, &total_ram_pages, &avail_ram_pages);
+  int err = osal_sysram_host_pages(&total_ram_pages, &avail_ram_pages);
   if (unlikely(err != MDBX_SUCCESS)) {
-    /* the 32-bit limit is good enough for fallback */
+    /* the 32-bit limit is good enough for fallback, but a probe failure is
+     * reported, not hidden: the estimate feeds the default geometry */
+    WARNING("the host RAM probe failed with %d, the fallback estimate stands", err);
     total_ram_pages = MAX_MAPSIZE32 / 3 >> globals.sys_pagesize_ln2;
     avail_ram_pages = total_ram_pages / 2;
   }
@@ -263,6 +274,9 @@ __cold static size_t assume_ram_pages(void) {
 }
 
 __cold static size_t mmap_limit(void) {
+  /* globals.assume_ram_pages is host-wide now (the default geometry must
+   * not shrink by the process's limit), so the sanitizer cap below bounds
+   * the test builds' footprint - its growth is intended. */
   STATIC_ASSERT(MAX_MAPSIZE < INTPTR_MAX);
   size_t limit = MAX_MAPSIZE;
 

@@ -41,6 +41,37 @@ __cold static uint64_t job_memory_limit(void) {
   return limit;
 }
 
+/* The host-wide RAM figures (pages), before the job-object clamp: the
+ * GlobalMemoryStatusEx() answer as is. The consumers that budget live
+ * memory reach these through mdbx_get_sysraminfo(), which applies the job
+ * limits on top; the RAM-derived default geometry (assume_ram_pages(),
+ * src/global.c) uses this helper directly - a database file need not fit
+ * in RAM, so the limit must not shrink the default geo.upper (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1258). */
+__cold int osal_sysram_host_pages(intptr_t *total_pages, intptr_t *avail_pages) {
+  MEMORYSTATUSEX info;
+  memset(&info, 0, sizeof(info));
+  info.dwLength = sizeof(info);
+  if (!GlobalMemoryStatusEx(&info))
+    return (int)GetLastError();
+
+  if (total_pages) {
+    const intptr_t total_ram_pages = (intptr_t)(info.ullTotalPhys >> globals.sys_pagesize_ln2);
+    *total_pages = total_ram_pages;
+    if (total_ram_pages < 1)
+      return MDBX_ENOSYS;
+  }
+
+  if (avail_pages) {
+    const intptr_t avail_ram_pages = (intptr_t)(info.ullAvailPhys >> globals.sys_pagesize_ln2);
+    *avail_pages = avail_ram_pages;
+    if (avail_ram_pages < 1)
+      return MDBX_ENOSYS;
+  }
+
+  return MDBX_SUCCESS;
+}
+
 __cold int mdbx_get_sysraminfo(intptr_t *page_size, intptr_t *total_pages, intptr_t *avail_pages) {
   if (!page_size && !total_pages && !avail_pages)
     return LOG_IFERR(MDBX_EINVAL);
@@ -59,39 +90,28 @@ __cold int mdbx_get_sysraminfo(intptr_t *page_size, intptr_t *total_pages, intpt
   if (!total_pages && !avail_pages)
     return MDBX_SUCCESS;
 
-  const int log2page = globals.sys_pagesize_ln2;
-  ASSERT(pagesize == (INT64_C(1) << log2page));
-  (void)log2page;
+  ASSERT(pagesize == (INT64_C(1) << globals.sys_pagesize_ln2));
 
-  MEMORYSTATUSEX info;
-  memset(&info, 0, sizeof(info));
-  info.dwLength = sizeof(info);
-  if (!GlobalMemoryStatusEx(&info))
-    return LOG_IFERR((int)GetLastError());
+  const int err = osal_sysram_host_pages(total_pages, avail_pages);
+  if (unlikely(err != MDBX_SUCCESS))
+    return LOG_IFERR(err);
 
-  if (total_pages) {
-    const intptr_t total_ram_pages = (intptr_t)(info.ullTotalPhys >> log2page);
-    *total_pages = total_ram_pages;
-    if (total_ram_pages < 1)
-      return LOG_IFERR(MDBX_ENOSYS);
-  }
+  osal_sysram_apply_process_limit(total_pages, avail_pages);
+  return MDBX_SUCCESS;
+}
 
-  if (avail_pages) {
-    const intptr_t avail_ram_pages = (intptr_t)(info.ullAvailPhys >> log2page);
-    *avail_pages = avail_ram_pages;
-    if (avail_ram_pages < 1)
-      return LOG_IFERR(MDBX_ENOSYS);
-  }
-
+/* The process's-memory-limit clamp of the host-wide figures, the Windows
+ * arm of the platform hook of src/osal/osal.h: the job limits bound
+ * committed private memory and give no usage figure to fold in, so both
+ * figures are clamped by the limit as is; this also keeps avail <= total
+ * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/54). The
+ * MDBX_SYSRAM_LEGACY opt-out is consulted as on the other platforms.
+ * The narrowing is safe: a value is stored only after it is proven smaller
+ * than the host figure, which fits intptr_t. */
+__cold void osal_sysram_apply_process_limit(intptr_t *total_pages, intptr_t *avail_pages) {
   if (!sysram_report_legacy()) {
-    /* The job limits bound committed private memory and give no usage
-     * figure to fold in, so both figures are clamped by the limit as is;
-     * this also keeps avail <= total
-     * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/54). The
-     * narrowing is safe: a value is stored only after it is proven smaller
-     * than the host figure, which fits intptr_t. */
     const uint64_t limit_bytes = job_memory_limit();
-    const uint64_t limit_pages = limit_bytes >> log2page;
+    const uint64_t limit_pages = limit_bytes >> globals.sys_pagesize_ln2;
     if (limit_pages) {
       /* a limit below one page is skipped over: clamping to 0 pages would
        * starve the RAM-derived defaults */
@@ -101,8 +121,6 @@ __cold int mdbx_get_sysraminfo(intptr_t *page_size, intptr_t *total_pages, intpt
         *avail_pages = (intptr_t)limit_pages;
     }
   }
-
-  return MDBX_SUCCESS;
 }
 
 /* > dist-cutoff-begin */

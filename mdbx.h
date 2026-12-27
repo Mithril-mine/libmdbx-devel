@@ -4308,7 +4308,8 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API size_t mdbx_default_pagesize(void);
 /** \brief Returns basic information about the RAM available to the current process.
  * This function provides a portable way to get information about the RAM available
  * to the current process and can be useful in that it returns the same information
- * that libmdbx uses internally to adjust various options and control readahead.
+ * that libmdbx uses internally to budget the memory used by dirty pages and
+ * control readahead.
  *
  * The reported figures are effective: when the process runs under a hard memory
  * limit - a Linux cgroup (v2 or v1) or a Windows job object - the smaller of
@@ -4316,7 +4317,9 @@ MDBX_NOTHROW_PURE_FUNCTION LIBMDBX_API size_t mdbx_default_pagesize(void);
  * figure does not exceed the limit. A Linux cgroup's usage is folded in: the
  * available figure is reduced by the memory the limit has already consumed
  * beyond the kernel-reclaimable file cache; a Windows job object bounds the
- * committed private memory, and no usage is folded in. Setting the
+ * committed private memory, and no usage is folded in. The default database
+ * geometry, in contrast, is derived from the host-wide figures regardless of
+ * any limit, for a database file need not fit in RAM. Setting the
  * `MDBX_SYSRAM_LEGACY` environment variable restores the legacy behaviour,
  * i.e. the host-wide figures regardless of any limit. When the limit cannot
  * be determined (an unreadable or unparsable source), the host-wide figures
