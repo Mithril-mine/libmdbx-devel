@@ -1265,7 +1265,7 @@ else()
     add_gtest_merged(t_tools-cli SOURCES
         ut/tools/roundtrip-fuzz.c++)
 
-    # The deterministic dump/load/copy round-trip family (https://github.com/Mithril-mine/libmdbx-devel/issues/552, SC-97): a
+    # The deterministic dump/load/copy round-trip family (https://github.com/Mithril-mine/libmdbx-devel/issues/552): a
     # shape x seed matrix feeding byte-exact scans of the reloaded and copied
     # databases, with the dump->load leg through real stdin/stdout pipes where
     # load-nul-byte-silent-truncation lived. POSIX-only (pipes and fork); the
