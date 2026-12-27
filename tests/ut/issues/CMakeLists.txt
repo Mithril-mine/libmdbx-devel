@@ -376,7 +376,8 @@ if(MDBX_BUILD_TOOLS)
       "gc-count-clamp-gh0076.c++"
       "load-flags-restore-gh0312.c++"
       "load-nul-line-gh0485.c++"
-      "load-purge-multitable-gh0485.c++")
+      "load-purge-multitable-gh0485.c++"
+      "dump-a-nul-raw-keys-gh1235.c++")
   add_gtest_unit(t_issues-tools load-nul-line-gh0485 SUITE load_nul_line_gh0485 LABELS "ut;ut.issues")
   set_property(TEST load-nul-line-gh0485 APPEND PROPERTY
     ENVIRONMENT "MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>")
@@ -650,6 +651,11 @@ if(MDBX_BUILD_TOOLS)
       ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>;MDBX_TOOL_STAT=$<TARGET_FILE:mdbx_stat>")
   add_gtest_unit(t_issues-tools gc-count-clamp-gh0076 SUITE gc_count_clamp_gh0076 LABELS "ut;ut.issues")
   add_gtest_unit(t_issues-tools load-flags-restore-gh0312 SUITE load_flags_restore_gh0312 LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-tools dump-a-nul-raw-keys-gh1235 SUITE dump_a_nul_raw_keys_gh1235 LABELS "ut;ut.issues")
+  # APPEND, never a replacement: the ENVIRONMENT chain of the registration
+  # (the ASAN options, the scale, MDBX_TST_UNIT_NAME) must survive
+  set_property(TEST dump-a-nul-raw-keys-gh1235 APPEND PROPERTY
+      ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>")
 endif()
 
 # The scenario-harness (tests/framework, the mdbx_test tool) behavior pin of
@@ -683,7 +689,7 @@ add_gtest_full(t_issues-cxx-api issues-cxx-api-full TIMEOUT 630 LABELS "ut;ut.is
 add_gtest_full(t_issues-env-io issues-env-io-full TIMEOUT 1200 PROBES LABELS "ut;ut.issues;ut.heavy")
 add_gtest_full(t_issues-gc-defrag issues-gc-defrag-full TIMEOUT 1140 LABELS "ut;ut.issues;ut.heavy")
 add_gtest_full(t_issues-fork issues-fork-full TIMEOUT 750 LABELS "ut;ut.issues;ut.heavy")
-add_gtest_full(t_issues-tools issues-tools-full TIMEOUT 270 LABELS "ut;ut.issues;ut.heavy")
+add_gtest_full(t_issues-tools issues-tools-full TIMEOUT 300 LABELS "ut;ut.issues;ut.heavy")
 add_gtest_full(t_issues-posix-env issues-posix-env-full TIMEOUT 240 LABELS "ut;ut.issues;ut.heavy")
 add_gtest_full(t_issues-posix-fork issues-posix-fork-full TIMEOUT 390 LABELS "ut;ut.issues;ut.heavy")
 add_gtest_full(t_issues-probes issues-probes-full TIMEOUT 450 PROBES LABELS "ut;ut.issues;ut.heavy")
