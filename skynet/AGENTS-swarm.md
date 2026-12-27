@@ -139,12 +139,26 @@ per harness — the roles, not installation paths:
   procedures, and archives managed across agent sessions; includes backup
   tiers, scan/coverage tools, the registry of the explicit code anchors
   ("Interrelations: enumerate, respect, record" in
-  [AGENTS.md](../AGENTS.md)), and `SKILL.md` for memory procedures.
+  [AGENTS.md](../AGENTS.md)), and `SKILL.md` for memory procedures. What is
+  knowledge, its lifecycle, delivery, the two loops and the metrics — the
+  canon of the process is
+  [skynet/knowledge-codex.md](knowledge-codex.md).
 - **Repository source**: `skynet/MCP-shared-graph-memory/` — the links are
   listed in the documentation map ("Documentation map" in
   [AGENTS.md](../AGENTS.md)).
 - **Knowledge index**: [skynet/knowledge-map.md](knowledge-map.md),
   with `skynet/knowledge-records.yaml` and `skynet/knowledge-adr.yaml`.
+<!-- @anchor: agents-swarm-find-record-without-key -->
+- **Finding a record without its key**: `lookup` by a term — the keys of the
+  records carrying all the terms; `keys_list` by a prefix — the full key
+  list of a family, unbounded; `recall` — by a key prefix, a glob in the
+  middle of the pattern finds nothing, and its answer caps at ten records
+  without paging (`keys_list` is the completeness tool); `search` mixes the
+  structural layer in with the full symbol bodies — for records, with a
+  small `limit` only. The key grammar and the normative wording of the
+  recipes — [skynet/knowledge-codex.md](knowledge-codex.md),
+  `@anchor:knowledge-codex-find-record`; the canon of the knowledge process
+  is that codex.
 - **Writes**: an agent records as it works
   ("Interrelations: enumerate, respect, record" in
   [AGENTS.md](../AGENTS.md)) — `safe_store` (a new key, or a merge that
@@ -204,10 +218,15 @@ Full workflow: [skynet/skill-tree.md](skill-tree.md).
 ## The background round
 
 Self-improvement and the engineering documentation run as a bounded round in
-the background: the owner launches it between the issue work — nothing waits
-for it, and a task does not start it. The self-improvement rules it serves
-are in [AGENTS.md](../AGENTS.md)
-("Self-improvement: the rules learn from the work"). The round follows the
+the background. The round is meant to run on a schedule — the
+`skynet-schedule` automation is introduced by a separate task; until it
+exists, the owner launches the round manually between the tasks. Nothing
+waits for the round, and a task does not start it; the target cadence —
+once a week — is the owner's to set. The
+self-improvement rules it serves are in [AGENTS.md](../AGENTS.md)
+("Self-improvement: the rules learn from the work"); the knowledge process
+the round serves — the lifecycle, the delivery, the two loops, the metrics —
+is [skynet/knowledge-codex.md](knowledge-codex.md). The round follows the
 [`documentation` profile](../skills/profiles/documentation/SKILL.md) in a
 fixed order:
 
@@ -216,10 +235,11 @@ fixed order:
    export ("The store's export into git"). The task analyses since the
    previous round are collected with their outcomes — a rule-change proposal
    or *nothing to change*.
-2. **Retrospect** — the deviations of the period by class: a class that
-   repeats gets one proposal in the report — a record, a check or a rule
-   change; a rule ignored twice is replaced; a rule without an incident is
-   proposed for removal.
+2. **Retrospect** — the deviations of the period by class, from the
+   `Analysis:`/`Rules:` lines of the PR bodies of the period and the
+   period's metrics: a class that repeats gets one proposal in the report —
+   a record, a check or a rule change; a rule ignored twice is replaced; a
+   rule without an incident is proposed for removal.
 3. **Repair** — the stale references: links, identifiers, anchor references,
    line references, numbered section references and lemma names that no
    longer resolve.
@@ -227,7 +247,9 @@ fixed order:
    [AGENTS.md](../AGENTS.md)), chosen by evidence: where the rework happened,
    what changed most, what the hot paths rely on.
 5. **Report** — in the round's draft PR: the links recorded by kind and level,
-   the repairs, the lessons with their outcomes, the tokens spent. Overhead is
+   the repairs, the lessons with their outcomes, the period's metrics (the
+   knowledge cards of the tasks, consulted/recorded, the recurring deviation
+   classes, the tokens spent). Overhead is
    measured, not estimated.
 
 The round is additive and reversible: records and links are added or merged,

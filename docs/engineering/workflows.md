@@ -34,6 +34,10 @@ flowchart LR
 
 - Issues: created/updated via SourceCraft MCP (`CreateIssue`, `UpdateIssue`, labels,
   linked PRs).
+- Knowledge: the coordinator hands the knowledge card with the task brief; the
+  knowledge process — what knowledge is, the lifecycle, the delivery, the two
+  loops, the metrics — is
+  [`skynet/knowledge-codex.md`](../../skynet/knowledge-codex.md).
 - Worktrees: the repo supports parallel worktrees; the Superpowers `using-git-worktrees`
   skill describes the discipline (see [`skills/superpowers/`](../../skills/superpowers/README.md)).
 <!-- @anchor: push-verified-ls-remote-never-piped -->

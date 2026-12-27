@@ -105,6 +105,10 @@ Canonical policy: [skynet/git-history-policy.md](skynet/git-history-policy.md).
   the pull request is made ready for review (§5). The roles with their models,
   the steps and the reviewer's brief:
   [skynet/fix-review-cycle.md](skynet/fix-review-cycle.md).
+- Knowledge: before a task the coordinator hands the knowledge card with the
+  brief; the single source of the knowledge-process rules — what knowledge is,
+  its layers and lifecycle, the delivery, the two loops, the metrics — is
+  [skynet/knowledge-codex.md](skynet/knowledge-codex.md).
 - Work by git-flow: branch → PR → review/CI. Before merging: the history is
   clean (fix commits folded into their sources) and **all** reviewer and bot
   comments are resolved.
@@ -469,7 +473,9 @@ change therefore runs one cycle, proportionately to what it touches.
 - **Record what was discovered**, the day it is discovered — what the author
   had to find out to make a change is the cheapest documentation; what is
   worth a record is the criterion of "Nothing is learned twice" in §15 — at
-  three levels that point to each other:
+  three levels that point to each other. The canon of the knowledge process —
+  the lifecycle of a record, its delivery to the point of use, the two loops,
+  the metrics — is [skynet/knowledge-codex.md](skynet/knowledge-codex.md):
   - *at the site*: a comment names the other end and cites the canonical
     statement, so the reader of the code finds the link without leaving the
     file;
@@ -610,6 +616,9 @@ make test-asan && make test-ubsan                    # sanitizers; make test-mem
   rewrite policy.
 - [skynet/fix-review-cycle.md](skynet/fix-review-cycle.md) — the fix-and-review
   cycle of subagents: the roles, the steps, the reviewer's brief.
+- [skynet/knowledge-codex.md](skynet/knowledge-codex.md) — the knowledge
+  process: what knowledge is, its layers and lifecycle, the delivery card, the
+  two loops and the metrics — the single source of those rules.
 - [skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md) — the swarm's own rules:
   the MCP servers, the store's write policy and export, the skills update,
   the session restart, the background round; the file states how it is loaded.
@@ -650,7 +659,11 @@ The two MCP servers, the store's write policy and its export into git:
 Every profile's mandatory context references `docs/engineering/*`
 (`libmdbx-invariants/` in every profile; `module-lock-matrix.md`,
 `module-interfaces.md`, `test-durability-strategy.md`, `build.md` by the
-profile's area); read them by link, do not duplicate the content. Where the
+profile's area); read them by link, do not duplicate the content. Every
+profile also carries the knowledge codex
+([skynet/knowledge-codex.md](skynet/knowledge-codex.md)) and memory hygiene
+([skills/shared/memory-hygiene/SKILL.md](skills/shared/memory-hygiene/SKILL.md))
+in its mandatory context. Where the
 profiles live and how to pick one by task:
 [skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), "Agent skills profiles"
 (table in [skills/README.md](skills/README.md)).
@@ -740,6 +753,11 @@ checklist (tests)"):
 - [ ] the verification levels of §9.1 are reached that the change warrants;
 - [ ] every deviation met on the way is fixed and has left a trace; the task's
   analysis is with its result (§15);
+- [ ] the knowledge card was delivered in the brief and its facts carry their
+  sources; the discovered knowledge is recorded (key → anchor/lemma/doc) or
+  explicitly none with a reason; the deviations' analysis and the rules
+  verdict are in the PR body
+  ([skynet/knowledge-codex.md](skynet/knowledge-codex.md));
 - [ ] the PR is a draft until the work is complete and CI is green (§5);
 - [ ] a flavor whose cells are not part of the PR-time gate is proven on the PR head before
   the PR leaves draft ([docs/engineering/workflows.md](docs/engineering/workflows.md),
@@ -855,13 +873,18 @@ is handled at two levels:
   every task ends with an analysis. The PR or issue carrying its result names
   the deviations met on the way, each with its class, the lesson with its
   source, and the outcome — a rule-change proposal or an explicit "nothing to
-  change". The owner ends the mode when seven consecutive days, counted from
+  change". The analysis and the rules verdict travel in the `Analysis:` and
+  `Rules:` lines of the PR body — the format and the knowledge process behind
+  them (the two loops, the delivery, the metrics) are
+  [skynet/knowledge-codex.md](skynet/knowledge-codex.md). The owner ends the
+  mode when seven consecutive days, counted from
   the day this section takes effect, pass without one significant omission and
   without one reason to change a rule; a significant omission is a deviation
   the rules should have prevented — one caught by the owner, a reviewer or CI
   instead of its author, or one a missing or wrong rule allowed. From then on
-  the same analysis is a retrospective once every three days, carried by the
-  background round ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md),
+  the same analysis is a retrospective carried by the
+  background round
+  ([skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md),
   "The background round"); the switch is an edit to this paragraph.
 
 ### The background round
