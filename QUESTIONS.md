@@ -27,8 +27,8 @@ flavor-independent):
 
 Both signatures were reproduced byte-for-byte on Linux with the unfixed shapes.
 The swapped labels are an engine log defect of their own (they materially
-misled the issue's diagnosis) and are not fixed here — one cause, one commit;
-the fix belongs to the engine lane and the owner's word.
+misled the issue's diagnosis); the owner directed the fix into this band, and
+it lands as the follow-up commit of this change.
 
 ## 2. The Linux green of both units is a skip-green; no red-before-green is provable on Linux
 
