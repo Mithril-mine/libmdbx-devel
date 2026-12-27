@@ -53,10 +53,8 @@ mixed-durability shape. The injected identity-query failure (`MDBX_EIO` at
 `lck_setup()` before the envmode check, deterministically, so the refusal is
 unreachable there. Per the fix-class rule the band did not widen the fix to it;
 if the fault site ever moves, the `EXPECT_EQ(MDBX_EIO, ...)` pin reddens first.
-rule ("checking reads of safe64 words are atomic") in the lemma or
-tests/AGENTS.md; it is recorded at the site only for now.
 
-## 8. The gh0798-whole-binary lane: the compat-audit-windows cells have no `-full$` exclusion (owner decision)
+## 4. The gh0798-whole-binary lane: the compat-audit-windows cells have no `-full$` exclusion (owner decision)
 
 The whole-binary lane (issue #798) extends the Windows wall protection: the
 win-gate and win-nightly cells that lacked any `ctest.exclude` (ten cells:
