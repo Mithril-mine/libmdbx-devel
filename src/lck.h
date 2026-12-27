@@ -268,6 +268,19 @@ MDBX_MAYBE_UNUSED MDBX_INTERNAL int lck_tst_lck_op_hold_release(void);
 ///   the choice (no OFD locks, Windows).
 MDBX_MAYBE_UNUSED MDBX_INTERNAL int lck_tst_fcntl_ops_downgrade(void);
 
+/// \brief Reports whether the one-shot choice of the fcntl op-codes
+///   (src/lck-posix.c, the OFD builds alone) is still unchosen - the word is
+///   zero and the next entrant makes the choice with the debug flags of its
+///   moment. Read-only: unlike lck_tst_fcntl_ops_downgrade() the word is
+///   never written, so the ask does not disturb the state it reports - the
+///   whole-binary premise probe of first-open-choice-race-gh0891 asks for the
+///   state the forked children inherit. Dev-only: the only caller is the
+///   testing API (tests/api.{h,c}), itself cut from the amalgamated sources.
+/// \return MDBX_RESULT_TRUE while the word is unchosen, MDBX_RESULT_FALSE
+///   once a triple is published (this process made the choice already), or
+///   MDBX_ENOSYS on the legs without the choice (no OFD locks, Windows).
+MDBX_MAYBE_UNUSED MDBX_INTERNAL int lck_tst_fcntl_ops_unchosen(void);
+
 /// \brief Plants a dead holder's liveness word into the FUTEX flavor's
 ///   write-txn lock: the given pid with the stamp zero, which no live process
 ///   carries - the leftover a crashed holder leaves behind - with the waiters

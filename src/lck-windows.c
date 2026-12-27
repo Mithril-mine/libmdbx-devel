@@ -649,9 +649,9 @@ bool lck_classic_chosen(void) { return false; }
 /* No fcntl op-codes and no choice of them on Windows: the tests' hooks
  * refuse (the testing API's mdbx_tst_lck_choice_delay(),
  * mdbx_tst_lck_op_hold_arm()/mdbx_tst_lck_op_hold_hit()/
- * mdbx_tst_lck_op_hold_release() and mdbx_tst_lck_fcntl_ops_downgrade()
- * forward here unchanged). Dev-only: the caller is tests/api.c, cut from
- * the amalgamated sources. */
+ * mdbx_tst_lck_op_hold_release(), mdbx_tst_lck_fcntl_ops_downgrade() and
+ * mdbx_tst_lck_fcntl_ops_unchosen() forward here unchanged). Dev-only: the
+ * caller is tests/api.c, cut from the amalgamated sources. */
 int lck_tst_choice_delay(unsigned ms) {
   (void)ms;
   return MDBX_ENOSYS;
@@ -660,6 +660,7 @@ int lck_tst_lck_op_hold_arm(void) { return MDBX_ENOSYS; }
 int lck_tst_lck_op_hold_hit(void) { return MDBX_ENOSYS; }
 int lck_tst_lck_op_hold_release(void) { return MDBX_ENOSYS; }
 int lck_tst_fcntl_ops_downgrade(void) { return MDBX_ENOSYS; }
+int lck_tst_fcntl_ops_unchosen(void) { return MDBX_ENOSYS; }
 
 /* The stubs of the testing API's flavor hooks: the WIN32FILES flavor carries
  * no lock region's opaque mutex at all, so the entry points refuse - see

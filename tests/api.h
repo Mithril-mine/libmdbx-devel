@@ -930,6 +930,22 @@ LIBMDBX_API int mdbx_tst_lck_op_hold_release(void);
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_lck_fcntl_ops_downgrade(void);
 
+/** \brief Reports whether the process's one-shot choice of the fcntl
+ * op-codes (src/lck-posix.c, the OFD-locks builds alone) is still unchosen:
+ * the word is zero and the next entrant into the choice makes it with the
+ * debug flags of its moment. Read-only - unlike
+ * \ref mdbx_tst_lck_fcntl_ops_downgrade() the word is never written, so a
+ * probe does not disturb the state it reports: the regression unit
+ * (first-open-choice-race-gh0891) asks for the state the forked children
+ * inherit, and the ask must not choose instead.
+ * \return MDBX_RESULT_TRUE while the word is unchosen, MDBX_RESULT_FALSE
+ *   once a triple is published (this process made the choice already - an
+ *   open ran in it, e.g. a sibling unit's in a whole-binary entry), or
+ *   MDBX_ENOSYS in a build without the op-codes' choice (no OFD locks,
+ *   Windows).
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_lck_fcntl_ops_unchosen(void);
+
 /** \brief Runs the FUTEX flavor's heal of the crash leftovers - the one an
  * open of the process performs (src/lck-futex.c) - with the first waiter of
  * another process played inside it: between the heal's read of the lock

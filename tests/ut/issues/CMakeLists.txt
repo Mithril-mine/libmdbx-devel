@@ -686,6 +686,18 @@ add_gtest_full(t_issues-fork issues-fork-full TIMEOUT 750 LABELS "ut;ut.issues;u
 add_gtest_full(t_issues-tools issues-tools-full TIMEOUT 270 LABELS "ut;ut.issues;ut.heavy")
 add_gtest_full(t_issues-posix-env issues-posix-env-full TIMEOUT 240 LABELS "ut;ut.issues;ut.heavy")
 add_gtest_full(t_issues-posix-fork issues-posix-fork-full TIMEOUT 390 LABELS "ut;ut.issues;ut.heavy")
+if(TARGET t_issues-posix-fork)
+  # the first-open-choice-race-gh0891 whole-binary path's fresh-process racer
+  # re-execs this cluster's binary from this entry (the only one where the
+  # chosen-word premise breaks): the path comes from the registration, since
+  # executable_dir() falls back to "." where /proc/self/exe is missing (the
+  # mapsize-fail-ro-gh0334 shape). The gate is the add_gtest_full() absence
+  # guard's own condition: the cluster's target (and so this TEST) does not
+  # exist on the Windows/macOS configure, where naming the TEST would fail
+  # the configure.
+  set_property(TEST issues-posix-fork-full APPEND PROPERTY
+               ENVIRONMENT "MDBX_TEST_GH891_SELF=$<TARGET_FILE:t_issues-posix-fork>")
+endif()
 add_gtest_full(t_issues-probes issues-probes-full TIMEOUT 450 PROBES LABELS "ut;ut.issues;ut.heavy")
 add_gtest_full(t_issues-probes-defs issues-probes-defs-full TIMEOUT 210 PROBES LABELS "ut;ut.issues;ut.heavy")
 

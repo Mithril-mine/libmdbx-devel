@@ -35,7 +35,13 @@
  *     in the issue's mixing scenario. On the unfixed assert-then-write code (with the consult added to
  *     it) the stalled thread's assert hits the racer's codes and the MDBX_PANIC kills the child (the
  *     parent reads the signal death as the failure); the fixed choice publishes one word and lets both
- *     opens succeed.
+ *     opens succeed. The choreography's premise is the process's UNCHOSEN word: the parent opens no
+ *     environment, and the filtered per-unit entry's process is fresh - but in a whole-binary entry (the
+ *     shuffled -full runs of the merged cluster) a sibling unit's open may have published the word
+ *     already, so the body probes the state first (mdbx_tst_lck_fcntl_ops_unchosen(), read-only; the
+ *     engine's hook family is enumerated in docs/engineering/module-interfaces.md, the lck rows of the
+ *     known-calls table) and, once chosen, re-executes a fresh process for the whole choreography (fork
+ *     inherits the word, exec resets it) instead of racing a chosen word.
  *   - fork_inside_the_choice_window_the_childs_first_open_survives: the stage child arms the delay and
  *     starts its chooser thread, which is held inside the choice window; the stage child then forks a
  *     grandchild. The grandchild inherits the word equal to zero and no armed delay (the consult
@@ -65,11 +71,13 @@
 
 #include "../../support/check.h++"
 #include "../../support/env-guard.h++"
+#include "../../support/env-var-guard.h++"
 #include "../../support/exit-code.h++"
 #include "../../support/fd-guard.h++"
 #include "../../support/thread-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
+#include "tool_runner.h++"
 
 #include <unistd.h>
 
@@ -468,6 +476,21 @@ void release_and_reap_child(int (&release)[2], const pid_t child) {
 
 } // namespace
 
+/* The spawned fresh-process racer's marker (the whole-binary path below):
+ * its value is the spawning parent's pid. A non-empty value makes this TEST
+ * the racer itself - the exec'd fresh image re-running the body - so the
+ * marker distinguishes the racer's own output in the captured stream and
+ * fails it loudly if a fresh image ever found the word chosen (the exec
+ * resets the one-shot word with the image, a process-global state the exec
+ * does not carry over). */
+constexpr char kFreshRaceVar[] = "MDBX_TEST_GH0891_FRESH_RACE";
+
+/* The racer's own executable path, passed by the registration (the
+ * mapsize-fail-ro-gh0334 shape): the ctest entries export
+ * MDBX_TEST_GH891_SELF=$<TARGET_FILE:t_issues-posix-fork>, a direct run
+ * without it looks next to the running executable. */
+constexpr char kSelfVar[] = "MDBX_TEST_GH891_SELF";
+
 TEST(first_open_choice_race_gh0891, concurrent_first_opens_survive_the_one_shot_choice) {
   const env_files_guard guard({"issue_gh0891.db"});
   /* The Valgrind-instrumented run does not survive the cell's wide
@@ -488,6 +511,81 @@ TEST(first_open_choice_race_gh0891, concurrent_first_opens_survive_the_one_shot_
   if (mdbx_tst_lck_choice_delay(0) == MDBX_ENOSYS)
     GTEST_SKIP() << "no fcntl op-codes choice in this build (no OFD locks)";
 
+  /* The premise of the choreography: the word is UNCHOSEN here, so each
+   * child inherits the unchosen state and races the choice of its own
+   * process. The parent never opens an environment, and the guard's
+   * constructor and destructor keep that true on every exit path: their
+   * mdbx_env_delete(MDBX_ENV_JUST_DELETE) refuses the whole lck handling
+   * (src/api-env.c, `@anchor:env-delete-classic-sibling-refusal`), so it
+   * never reaches lck_classic_locks() and makes no choice of its own -
+   * neither on the leftovers of a crashed earlier run, nor at the teardown.
+   * But the parent is not the whole story: in the filtered per-unit entry
+   * the process is fresh, while in a whole-binary entry (the shuffled -full
+   * runs of the merged cluster) a sibling unit's open may have published
+   * the word before this test runs - a forked child would inherit the
+   * chosen word, its racing opens would take the published op-codes and
+   * fail against the keeper's locks (lck_seize err EAGAIN), the red the
+   * whole-binary entries went red with
+   * (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1264). The
+   * read-only probe decides: unchosen - the choreography runs here; chosen
+   * - the race runs in a fresh process instead (below), for the choice is
+   * one-shot and cannot be un-made in this one. */
+  const int unchosen = mdbx_tst_lck_fcntl_ops_unchosen();
+  ASSERT_TRUE(unchosen == MDBX_RESULT_TRUE || unchosen == MDBX_RESULT_FALSE)
+      << "the choice-state probe refused (" << unchosen << ") where the availability probe passed";
+  const char *const spawned_racer = mdbx_tst_getenv(kFreshRaceVar);
+  if (unchosen == MDBX_RESULT_FALSE) {
+    /* The choice was made in this process already (a sibling unit's open of
+     * the whole-binary entry). The race runs in a fresh process: fork
+     * inherits the word, exec loads a fresh image with the word zero - the
+     * spawned racer re-runs this body, the probe above answers unchosen
+     * there, and the choreography runs in the filtered-entry's shape (the
+     * spawned-holder shape of dead-owner: the same binary, this test's
+     * filter, the marker naming the parent, the exit code as the verdict). */
+    ASSERT_FALSE(spawned_racer && *spawned_racer)
+        << "the spawned fresh-process racer (from pid " << (spawned_racer ? spawned_racer : "?")
+        << ") found the choice already made in its fresh image - the exec-reset premise broke";
+    /* CTest passes the path of this executable, since executable_dir() falls back to "." where /proc/self/exe is
+     * missing (e.g. FreeBSD); a direct run without it looks next to the running executable. No .exe suffix leg
+     * here, unlike the mapsize-fail-ro-gh0334 twin: this cluster is registered out of the NOT WIN32 gate. */
+    const char *const self = std::getenv(kSelfVar);
+    std::string exe = (self && *self) ? self : tool_runner::executable_dir() + "/t_issues-posix-fork";
+    ASSERT_EQ(access(exe.c_str(), X_OK), 0)
+        << "the fresh-process racer: the merged cluster's binary is not executable at " << exe;
+    /* The marker names the parent (the racer's provenance in the captured
+     * output); the guard restores the variable on every exit path. */
+    env_var_guard fresh_race_marker(kFreshRaceVar);
+    mdbx_tst_setenv(kFreshRaceVar, std::to_string(getpid()).c_str());
+    std::string filter =
+        "--gtest_filter=first_open_choice_race_gh0891.concurrent_first_opens_survive_the_one_shot_choice";
+    fflush(nullptr) /* no buffered records into the exec'd image */;
+    const pid_t racer = fork();
+    ASSERT_GE(racer, 0) << "the fresh-process racer: fork";
+    if (racer == 0) {
+      char *argv[] = {&exe[0], &filter[0], nullptr};
+      execv(exe.c_str(), argv) /* the fresh image: the word is zero there */;
+      _exit(127) /* exec failed; the parent reads the code as the defect */;
+    }
+    mdbx_tst::child_guard racer_reaper(racer);
+    int status = 0;
+    /* The racer carries this leg's own choreography (the keeper's acks, the
+     * three attempts' waits) on top of the exec'd gtest startup, so the
+     * budget gives it the same generous margin the legs' waits use. */
+    ASSERT_TRUE(mdbx_tst::waited_status_within(racer, &status, mdbx_tst_scaled_wait_seconds(30)))
+        << "the fresh-process racer hangs";
+    racer_reaper.release();
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
+      SUCCEED() << "the fresh-process racer (pid " << racer
+                << ") exercised the choice race in its fresh process: both racing opens succeeded";
+    else if (WIFSIGNALED(status))
+      ADD_FAILURE() << "the fresh-process racer (pid " << racer << ") was killed by the signal " << WTERMSIG(status)
+                    << " (the racer's own report is in the captured output above)";
+    else
+      ADD_FAILURE() << "the fresh-process racer (pid " << racer << ") exited with the code "
+                    << (WIFEXITED(status) ? WEXITSTATUS(status) : -1) << " (the race failed inside it)";
+    return;
+  }
+
   /* The duplicate in-process opens must cooperate to reach the choice
    * concurrently; the guard restores the process flags on every exit path. */
   const debug_flags_guard legacy_open(MDBX_DBG_LEGACY_MULTIOPEN);
@@ -507,14 +605,11 @@ TEST(first_open_choice_race_gh0891, concurrent_first_opens_survive_the_one_shot_
   ASSERT_GE(keeper, 0);
 
   for (unsigned attempt = 0; attempt < 3; ++attempt) {
-    /* The parent never opens an environment, so each child inherits the
-     * unchosen state and races the choice of its own process. The guard's
-     * constructor and destructor keep this true on every exit path: their
-     * mdbx_env_delete(MDBX_ENV_JUST_DELETE) refuses the whole lck handling
-     * (src/api-env.c, `@anchor:env-delete-classic-sibling-refusal`), so it
-     * never reaches lck_classic_locks() and makes no choice of its own -
-     * neither on the leftovers of a crashed earlier run, nor at the
-     * teardown. */
+    /* The unchosen state is proven by the probe above (the fresh-process
+     * racer lands here with the word zero its exec'd image carries) and
+     * kept on every exit path by the file guard's no-choice deletion (see
+     * the premise above), so each child inherits the unchosen state and
+     * races the choice of its own process. */
     const pid_t child = fork();
     ASSERT_GE(child, 0) << "attempt " << attempt << ": fork";
     if (child == 0) {
