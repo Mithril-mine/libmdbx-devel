@@ -917,7 +917,8 @@ skipped the unit is not evidence. Registered does not mean executed.
   link untested). The mingw-32 cells ride win-nightly: their word width
   goes through the compiler-flag pairs and their i686 toolchain through the
   registry `install` step (the x86_64-w64-mingw32 toolchain of the earlier
-  registry had failed them at link stage, run 49458454605, issue #923).
+  registry had failed them at link stage, run 49458454605, issue
+  [#923](https://github.com/Mithril-mine/libmdbx-devel/issues/923)).
   The linux-m32 cell rides linux-nightly the same way (issue
   https://github.com/Mithril-mine/libmdbx-devel/issues/1109): the `-m32`
   word width through the compiler-flag pair, the multilib toolchain
