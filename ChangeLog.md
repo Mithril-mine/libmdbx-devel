@@ -64,7 +64,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - Changed the routine open-time and database-creation logging from NOTICE to VERBOSE ([#535](https://github.com/Mithril-mine/libmdbx-devel/issues/535)).
  - Changed the `MDBX_ENABLE_BUNCHES_REMOVAL=0` build to compile again; a CI compile check added ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
  - Changed datafile growth to allocate only the added space, so growth on tmpfs is not quadratic.
- - Changed `mdbx_get_sysraminfo()` to follow the process's memory limit; `MDBX_SYSRAM_LEGACY` opts out ([#54](https://github.com/Mithril-mine/libmdbx-devel/issues/54)).
+ - Changed `mdbx_get_sysraminfo()`: follows the process's memory limit; the geometry stays host-wide ([#54](https://github.com/Mithril-mine/libmdbx-devel/issues/54)).
 
 ### Removed:
 
