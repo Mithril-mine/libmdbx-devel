@@ -14,7 +14,12 @@ test_failing_install_fails_cell_without_cmake,
 test_missing_installer_fails_closed,
 test_no_install_field_pays_nothing,
 test_push_leg_keeps_the_runtime_limits,
-test_nightly_stops_the_runtime_limits.
+test_nightly_stops_the_runtime_limits,
+test_fast_scope_composes_the_label_tier_and_the_name_exclude,
+test_fast_scope_excludes_a_nonheavy_name_in_the_name_domain,
+test_fast_scope_plain_cell_keeps_the_label_tier,
+test_full_scope_keeps_the_plain_exclude,
+test_regex_cell_honors_its_name_selection_in_both_scopes.
 """
 
 import importlib.util
@@ -73,11 +78,16 @@ CELL_INSTALL_FAIL = dict(CELL_INSTALL_OK, id="cell-install-fail")
 CELL_INSTALL_EXECFAIL = dict(CELL_INSTALL_OK, id="cell-install-execfail")
 CELL_PLAIN = {k: v for k, v in CELL_INSTALL_OK.items() if k != "install"}
 CELL_PLAIN = dict(CELL_PLAIN, id="cell-plain")
+CELL_EXCLUDE = dict(CELL_PLAIN, id="cell-exclude",
+                    ctest={"exclude": "crunched-delete|doubtless-positioning|-full$"})
+CELL_EXCLUDE_NAME = dict(CELL_PLAIN, id="cell-exclude-name",
+                         ctest={"exclude": "txn-dataops"})
+CELL_REGEX = dict(CELL_PLAIN, id="cell-regex", ctest={"regex": "^probes$|^probes-ipc$"})
 
 
 @pytest.fixture
 def runner(tmp_path, monkeypatch):
-    def _run(cell, rc_by_program=None, exec_fail=None):
+    def _run(cell, rc_by_program=None, exec_fail=None, scope=None):
         # Hermetic: no ninja generator, no ccache stats - the recorded
         # programs stay the runner's own cmake/ctest on any host.
         monkeypatch.setattr(rc.shutil, "which", lambda name: None)
@@ -87,8 +97,10 @@ def runner(tmp_path, monkeypatch):
         monkeypatch.setattr(rc, "REGISTRY", registry)
         fake = FakeRun(rc_by_program=rc_by_program, exec_fail=exec_fail)
         monkeypatch.setattr(rc, "run", fake)
-        monkeypatch.setattr(sys, "argv", [
-            "run-cell.py", cell["id"], "--build-dir", str(tmp_path / "build")])
+        argv = ["run-cell.py", cell["id"], "--build-dir", str(tmp_path / "build")]
+        if scope:
+            argv += ["--scope", scope]
+        monkeypatch.setattr(sys, "argv", argv)
         return fake, rc.main()
 
     return _run
@@ -140,6 +152,76 @@ def test_no_install_field_pays_nothing(runner):
 def _ctest_env(fake):
     """The environment the runner handed to ctest."""
     return fake.envs[fake.programs.index("ctest")]
+
+
+def _ctest_argv(fake):
+    """The ctest argv (the selection flags included)."""
+    return fake.argvs[fake.programs.index("ctest")]
+
+
+def test_fast_scope_composes_the_label_tier_and_the_name_exclude(runner):
+    """A fast-scope cell carrying ctest.exclude keeps the label tier: the
+    tier stays plain (-L/-LE) and the cell's exclude applies as the name
+    exclude -E beside it, each filter in its own domain
+    (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1264) - not
+    an exclude-only flip, and not a name pattern inside the -LE domain,
+    where it would be inert (-LE matches labels)."""
+    fake, code = runner(CELL_EXCLUDE)
+    assert code == 0
+    argv = _ctest_argv(fake)
+    assert argv[argv.index("-L") + 1] == "smoke-t1|ut\\.|hygiene"
+    assert argv[argv.index("-LE") + 1] == "ut\\.heavy"
+    assert argv[argv.index("-E") + 1] == "crunched-delete|doubtless-positioning|-full$"
+    assert "-R" not in argv
+
+
+def test_fast_scope_excludes_a_nonheavy_name_in_the_name_domain(runner):
+    """The latent-scenario pin: a cell excluding a test NAME that is neither
+    the ut.heavy label nor a label at all gets that name excluded in the
+    fast scope - through -E, the name domain (the name composed into the
+    -LE pattern would be inert there, silently running the excluded test in
+    the fast scope while the full scope's plain -E excludes it)."""
+    fake, code = runner(CELL_EXCLUDE_NAME)
+    assert code == 0
+    argv = _ctest_argv(fake)
+    assert argv[argv.index("-L") + 1] == "smoke-t1|ut\\.|hygiene"
+    assert argv[argv.index("-LE") + 1] == "ut\\.heavy"
+    assert argv[argv.index("-E") + 1] == "txn-dataops"
+
+
+def test_fast_scope_plain_cell_keeps_the_label_tier(runner):
+    """A cell without its own ctest narrowing runs the fast tier as before:
+    the label scope minus the heavy entries."""
+    fake, code = runner(CELL_PLAIN)
+    assert code == 0
+    argv = _ctest_argv(fake)
+    assert argv[argv.index("-L") + 1] == "smoke-t1|ut\\.|hygiene"
+    assert argv[argv.index("-LE") + 1] == "ut\\.heavy"
+
+
+def test_full_scope_keeps_the_plain_exclude(runner):
+    """The full scope keeps a cell's exclude as the plain -E name filter: the
+    composition is the fast tier's, the full scope has no label tier."""
+    fake, code = runner(CELL_EXCLUDE, scope="full")
+    assert code == 0
+    argv = _ctest_argv(fake)
+    assert argv[argv.index("-E") + 1] == "crunched-delete|doubtless-positioning|-full$"
+    assert "-L" not in argv and "-LE" not in argv and "-R" not in argv
+
+
+def test_regex_cell_honors_its_name_selection_in_both_scopes(runner):
+    """A cell selecting by name (the probes carrier) runs that selection
+    as-is in the fast scope too - a name regex does not compose with the
+    label tier, and the full scope keeps it unchanged."""
+    fake, code = runner(CELL_REGEX)
+    assert code == 0
+    argv = _ctest_argv(fake)
+    assert argv[argv.index("-R") + 1] == "^probes$|^probes-ipc$"
+    assert "-L" not in argv and "-LE" not in argv
+    fake, code = runner(CELL_REGEX, scope="full")
+    assert code == 0
+    argv = _ctest_argv(fake)
+    assert argv[argv.index("-R") + 1] == "^probes$|^probes-ipc$"
 
 
 def _cmake_argv(fake):

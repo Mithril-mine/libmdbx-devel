@@ -172,10 +172,16 @@
   [cmake/testing.cmake](../cmake/testing.cmake) — the binary unfiltered
   under `--gtest_shuffle`, all its units in the one process; the entry is
   absent where the target is not built), labelled `ut.heavy` so it runs in
-  the full-scope nightly runs alone (the Windows full-scope cells —
-  win-gate and win-nightly — exclude the `-full$` names by their
-  `ctest.exclude`, the wall-time protection their durable-commit cost
-  dictates), with the `TIMEOUT` set to the sum of the cluster's
+  the full-scope nightly runs alone: the fast scope keeps its label tier
+  plain (`-L "smoke-t1|ut\.|hygiene" -LE ut\.heavy`) and applies the
+  cell's own `ctest.exclude` where the cell carries one as the name
+  exclude `-E` beside it (tests/ci/run-cell.py), each filter in its own
+  domain — on such cells the heavy entries stay out by the label
+  exclusion and the excluded names by the name filter, never by an
+  exclude-only flip. The Windows full-scope
+  cells — win-gate and win-nightly — exclude the `-full$` names by their
+  `ctest.exclude` besides, the wall-time protection their durable-commit
+  cost dictates. The `TIMEOUT` is set to the sum of the cluster's
   per-unit manifest bases. The standalone binaries keep their bespoke full
   runs (`rkl-full`, `get-cached-full`, with their own env profiles); a new
   standalone unit that leaks process-global state needs the same treatment.
