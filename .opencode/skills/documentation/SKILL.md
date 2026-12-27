@@ -16,7 +16,10 @@ description: Profile for maintaining libmdbx documentation — the background ro
 > [`docs/ru/deep-dive/internals.md`](../../../docs/ru/deep-dive/internals.md)
 > (алгоритмы);
 > [`skynet/MCP-shared-graph-memory/SKILL.md`](../../../skynet/MCP-shared-graph-memory/SKILL.md)
-> (запись, связи, экспорт знаний).
+> (запись, связи, экспорт знаний);
+> [`skynet/knowledge-codex.md`](../../../skynet/knowledge-codex.md) (процесс
+> знания — обязателен для всех профилей),
+> [`skills/shared/memory-hygiene/SKILL.md`](../../../skills/shared/memory-hygiene/SKILL.md).
 
 ## Область
 

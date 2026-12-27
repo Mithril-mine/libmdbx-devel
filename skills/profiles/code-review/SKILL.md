@@ -9,7 +9,10 @@ description: Profile for reviewing libmdbx changes — C-core, C++ API and archi
 > [`docs/engineering/module-lock-matrix.md`](../../../docs/engineering/module-lock-matrix.md),
 > [AGENTS.md](../../../AGENTS.md),
 > `@anchor:agents-md-interrelations` (взаимосвязи: перечислить — соблюсти —
-> записать).
+> записать),
+> [`skynet/knowledge-codex.md`](../../../skynet/knowledge-codex.md) (процесс
+> знания — обязателен для всех профилей),
+> [`skills/shared/memory-hygiene/SKILL.md`](../../shared/memory-hygiene/SKILL.md).
 
 ## Область
 
