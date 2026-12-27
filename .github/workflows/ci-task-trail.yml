@@ -1,0 +1,80 @@
+# @anchor: ci-task-trail-workflow
+name: ci-task-trail
+
+# The task-trail gate of the swarm pull requests (skynet/fix-review-cycle.md,
+# «Карточка знания», `@anchor:fix-review-cycle-knowledge-card`, issue
+# https://github.com/Mithril-mine/libmdbx-devel/issues/1231): the PR body of
+# a swarm session carries the trail of the task - the consulted knowledge,
+# the recorded knowledge, the analysis of deviations and the verdict on the
+# rules - and the body must hold its format before the PR leaves draft. The
+# check runs for the swarm accounts only (SWARM_ACCOUNTS below - the single
+# place the list lives); any other author is skipped by design (the check
+# did not run, not passed).
+#
+# Triggers: the explicit `types` list - `opened`, `edited`, `synchronize`,
+# `reopened`, `ready_for_review`. Without the list GitHub would run only its
+# default three (`opened`, `synchronize`, `reopened`): the body is the only
+# thing this check judges, so an `edited` event must re-run it, and a draft
+# with a soft-verdict body must be re-judged when it turns ready
+# (`ready_for_review`) - otherwise a bad trail would pass green and stay
+# green. A push into an open PR (`synchronize`) or its reopening re-judges
+# the new head against the same body, so no head of a swarm PR stays without
+# a verdict. No `push` trigger: a push event carries no PR body, and a
+# branch without a pull request is not gated here. A draft PR fails soft
+# (warnings, exit 0); a ready-for-review PR fails the job on violations -
+# the gate blocks the swarm PRs only. An infrastructure failure (an
+# unusable anchor registry) exits 2 - a broken check, not a trail
+# violation.
+#
+# The PR body reaches the checker from the event file ($GITHUB_EVENT_PATH)
+# through a temp file - never through interpolation into the run script
+# (a body is arbitrary user text) and never through an environment
+# variable: the runner prints the env block into the job log, an
+# env-carried body would leak the whole PR body into it.
+#
+# What the check does not verify: the existence of the store keys (the
+# store is unreachable from CI) - the coordinator and the reviewer check
+# them (skynet/fix-review-cycle.md).
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+jobs:
+  task-trail:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+      - name: python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: the task trail of the PR body
+        shell: bash
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          # The swarm accounts (the logins the PRs of which are gated):
+          # the single place the list lives.
+          SWARM_ACCOUNTS: skynetdqdkfa
+        run: |
+          set -euo pipefail
+          jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" \
+            > "$RUNNER_TEMP/pr-body.txt"
+          args=(--author "$PR_AUTHOR" --accounts "$SWARM_ACCOUNTS" --root .)
+          if [ "$(jq -r '.pull_request.draft // "false"' \
+              "$GITHUB_EVENT_PATH")" = "true" ]; then
+            args+=(--draft)
+          fi
+          python3 tests/ci/check_task_trail.py \
+            --body-file "$RUNNER_TEMP/pr-body.txt" "${args[@]}"
