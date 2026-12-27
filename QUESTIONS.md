@@ -1,25 +1,3 @@
-# QUESTIONS.md — gh1231-knowledge-codex follow-up (the background-round task description and start prompt)
-
-Open questions / contradictions met on the way, per the brief. None of them
-blocked the work; the contradiction below is reported, not resolved
-silently — the decision it needs is the coordinator's/owner's.
-
-## 1. The brief's premise "the PR is ready" is false: PR 1256 is a draft on GitHub
-
-The brief states PR https://github.com/Mithril-mine/libmdbx-devel/pull/1256
-is ready-for-review, instructs not to remove the ready state, and closes
-with the check "`gh pr view 1256 --json isDraft` must stay false". The
-GitHub state at the work start (2026-12-27): `isDraft: true`, `state: OPEN`,
-head `22ba6070a` — the same head the brief names, so the branch is the
-expected one and only the draft state differs. The state was not touched:
-the follow-up commit lands on the branch, the PR body is updated, and the
-PR stays as found (a draft). For the coordinator: either the ready flip
-never happened or was reverted by another session; moving the PR to
-ready-for-review stays with the interactive coordinator session per the
-fix-and-review cycle.
-
----
-
 # QUESTIONS.md — gh1240-envmode (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1240, the macOS FUTEX envmode refusals)
 
 Open questions / contradictions met on the way, per the brief. None of them
