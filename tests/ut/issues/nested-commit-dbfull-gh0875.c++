@@ -237,9 +237,9 @@ TEST(nested_commit_dbfull_gh0875, tolerated_commit_of_freed_nested_handle) {
 #ifdef _WIN32
   GTEST_SKIP() << "the probe-bus file-IPC choreography is POSIX-only here";
 #else
+  const env_files_guard guard({"ncd-gh0875.db"});
   constexpr int kFirstSeed = 42, kLastSeed = 49;
   const std::string kOutStem = "ncd-gh0875-out-", kErrStem = "ncd-gh0875-err-";
-  const env_files_guard guard({"ncd-gh0875.db"});
   const scratch_guard out_scratches(kOutStem, kFirstSeed, kLastSeed);
   const scratch_guard err_scratches(kErrStem, kFirstSeed, kLastSeed);
 

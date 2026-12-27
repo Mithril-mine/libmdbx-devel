@@ -233,13 +233,13 @@ TEST(ntflush_granularity_gh0847, commits_survive_reopen_across_flush_legs) {
 }
 
 TEST(ntflush_granularity_gh0847, flush_legs_follow_syncmode_bits) {
+  const env_files_guard guard(
+      {kDataOnlyPath, kNoSyncPath, kDurableNoFlushPath, kSyncDataIodqPath, kFallbackPath, kMsyncLckPath});
+
   char reply[256];
   if (mdbx_tst_probes_active() != 1 || mdbx_tst_probe_ctl("sync", reply, sizeof reply) != 0)
     GTEST_SKIP() << "the probe-bus is not built in (MDBX_PROBES off) or not activated "
                     "(MDBX_PROBES=1 expected in the environment)";
-
-  const env_files_guard guard(
-      {kDataOnlyPath, kNoSyncPath, kDurableNoFlushPath, kSyncDataIodqPath, kFallbackPath, kMsyncLckPath});
 
   /* A small NOMETASYNC commit asks MDBX_SYNC_DATA: each of its three measured commits is served
    * by the data-only flush, and never by the full one. The count of three is exact, per

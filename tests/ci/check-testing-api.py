@@ -3,7 +3,7 @@
 `@anchor:tests-agents-md-testing-api`,
 issue https://github.com/Mithril-mine/libmdbx-devel/issues/519).
 
-Checks eight invariants of the staged "no direct inclusion" campaign and the
+Checks nine invariants of the staged "no direct inclusion" campaign and the
 durability-default sweep:
 
 (a) every `MDBX_TST_*` mirror macro defined in `tests/api.h` is pinned with
@@ -76,7 +76,25 @@ durability-default sweep:
     path in _DURABILITY_EXEMPT_DETAILS, pairwise with its reason - the
     files whose contract pins the durable default or the sync behavior
     itself: the sweep is complete and its transitional per-lane admissions
-    are gone (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817).
+    are gone (issue https://github.com/Mithril-mine/libmdbx-devel/issues/817);
+(i) the `env_files_guard` is the first guard-relevant statement of every
+    gtest body that declares one - the bodies found by their
+    `TEST(`/`TEST_F(`/`TEST_P(` registration lines, leading whitespace
+    allowed; the typed and custom gtest forms (`TYPED_TEST` and friends)
+    do not occur under tests/ut today, and a registration form the corpus
+    grows extends this scan with it - the file-guard-first rule of
+    tests/AGENTS.md, "Test hygiene & cleanup"
+    (`@anchor:tests-agents-md-hygiene`), issue
+    https://github.com/Mithril-mine/libmdbx-devel/issues/1188
+    (check_env_guard_first()). A file-NAME declaration may precede the guard
+    (the named-string form): the names are derived by plain, mdbx-free code
+    before the guard - no mdbx reference, no skip, no assert, no other
+    statement kind - and one guard names them all (every name declared in
+    the segment reappears in its own derivation or in the guard's
+    constructor arguments). The bodies of a whole file are exempt only by
+    the file's exact path in _GUARD_ORDER_EXEMPT_DETAILS, pairwise with the
+    reason the document states - the sanctioned structural exceptions,
+    one-to-one with the document.
 
 Usage: check-testing-api.py [repo-root]  (defaults to the repo of this file)
 Exit codes: 0 = clean, 1 = violations found (printed to stdout).
@@ -541,12 +559,27 @@ _DURABILITY_EXEMPT_DETAILS = {
 }
 
 def _active_lines(code):
-    """The line numbers outside every `#if 0` region of the code: the common
-    preprocessor cut only. Every other conditional is treated as taken (an
-    `#ifdef`/`#ifndef`/`#if defined()` arm's constructions stay checked - the
-    approximation only ever widens the check), and a construction hidden
-    inside a `#define` body is not seen (none exists under tests/ut)."""
-    active, stack = set(), []
+    """The line numbers outside every `#if 0` region of the code, plus the
+    per-arm decisions of the open conditionals: (active, decisions), where
+    `decisions[number - 1]` is the (node, arm) tuple of every conditional
+    open at the line. The common preprocessor cut only: only the `#if` arm
+    of an `#if 0` node is inactive, every other conditional is treated as
+    taken (an `#ifdef`/`#ifndef`/`#if defined()` arm's constructions stay
+    checked - the approximation only ever widens the check), and a
+    construction hidden inside a `#define` body is not seen (none exists
+    under tests/ut). The nodes number the `#if` occurrences; `#elif` and
+    `#else` open the next arm of the current node (per-arm decisions - the
+    arms of one conditional never compile together, so a line of another
+    arm never matches the decisions of the guard's own arm), `#endif`
+    closes it - the guard's own arm no longer holds the node, so the closed
+    block's lines are held against everything that follows: a block standing
+    between a body's start and its guard precedes the guard in every
+    configuration where the block compiles at all (the guard-order check of
+    the (i) item relies on exactly that). The state is recorded after the
+    directive line itself; a directive line carries the state it leaves
+    behind."""
+    active, decisions, stack = set(), [], []
+    node = 0
     for number, line in enumerate(code.splitlines(), 1):
         stripped = line.lstrip()
         if stripped.startswith("#"):
@@ -554,17 +587,16 @@ def _active_lines(code):
             if directive:
                 word, rest = directive.group(1), directive.group(2).strip()
                 if word in ("if", "ifdef", "ifndef"):
-                    stack.append(re.match(r"0\b|false\b", rest) is None)
-                elif word == "else" and stack:
-                    stack[-1] = not stack[-1]
-                elif word == "elif" and stack:
-                    stack[-1] = True
+                    stack.append([node, 0, re.match(r"0\b|false\b", rest) is not None])
+                    node += 1
+                elif word in ("elif", "else") and stack:
+                    stack[-1][1] += 1
                 elif word == "endif" and stack:
                     stack.pop()
-            continue
-        if all(stack):
+        elif all(not (if0 and arm == 0) for _, arm, if0 in stack):
             active.add(number)
-    return active
+        decisions.append(tuple((nid, arm) for nid, arm, _ in stack))
+    return active, decisions
 
 
 def check_operate_durability(root=None):
@@ -585,7 +617,7 @@ def check_operate_durability(root=None):
             with open(path, encoding="utf-8", errors="replace") as f:
                 text = f.read()
             code = _code_only(text)
-            active = _active_lines(code)
+            active = _active_lines(code)[0]
             for m in _OPERATE_CONSTRUCTION_RE.finditer(code):
                 line_no = code.count("\n", 0, m.start()) + 1
                 if line_no not in active:
@@ -603,6 +635,285 @@ def check_operate_durability(root=None):
                     "or another explicit env::durability), or admit the file in "
                     "_DURABILITY_EXEMPT_DETAILS with its reason (issue "
                     "https://github.com/Mithril-mine/libmdbx-devel/issues/817)".format(key, line_no))
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# (i) The file-guard-first rule of tests/AGENTS.md, "Test hygiene & cleanup"
+# (`@anchor:tests-agents-md-hygiene`, issue
+# https://github.com/Mithril-mine/libmdbx-devel/issues/1188): in every gtest
+# body that declares an env_files_guard - the bodies found by their
+# `TEST(`/`TEST_F(`/`TEST_P(` registration lines, leading whitespace
+# allowed; the typed and custom gtest forms (`TYPED_TEST` and friends) do
+# not occur under tests/ut today, and a registration form the corpus grows
+# extends this scan with it - the guard must be the body's first
+# guard-relevant statement. A file-NAME declaration may precede it (the
+# named-string form): the names are derived
+# by plain, mdbx-free code before the guard, and one guard names them all -
+# the guard's constructor arguments or the segment's own derivation must
+# reference every name the segment declares. Everything else follows the
+# guard: no mdbx reference, no skip (GTEST_SKIP, the MDBX_TST_* preambles),
+# no assert, no failure report, no return, no other statement kind.
+#
+# The scan is textual over the code only (_code_only(); comments and string
+# literals are blanked, so a "mdbx" inside a file-name literal is no
+# reference). The `#if 0` regions are skipped; the conditionals are resolved
+# per line by the shared conditional walker _active_lines() (the durability
+# check's helper, the single tracking of the file), and only the statements
+# of the guard's own arm-chain are held against the body - the sibling arm
+# of a conditional open at the guard never compiles together with the guard
+# (the compile-time `#ifdef _WIN32` skip arm of
+# nested-commit-dbfull-gh0875.c++ shapes the guard's arm there). A
+# conditional block that closes before the guard is held against it: it
+# precedes the guard in every configuration where it compiles at all, so a
+# runtime skip inside it belongs after the guard (the canon: a skip costs
+# nothing to the guard, and its constructor-side delete clears the leftovers
+# of an earlier crashed or timed-out run first).
+#
+# The check reads only the FIRST env_files_guard of a body. A body whose
+# first guard sits inside a scoped block or a loop (a per-leg, per-iteration
+# structure) is not guard-first at all - the per-leg shape is sanctioned
+# only for the files exempted below. A body that declares no guard is
+# outside this check's scope (the fixture-held and no-guard shapes are
+# stated by tests/AGENTS.md ("Test hygiene & cleanup", "Hygiene and
+# handles"), and the leftover files themselves are
+# caught by the hygiene-scan, not by an order rule).
+#
+# The named-string segment's initializer expressions are constrained by the
+# excluded tokens only: any call in them is textually mdbx-free by the same
+# token rule, but "plain" derivation helpers (std::to_string, snprintf,
+# chrono) are admitted freely - a helper that created a guarded file would
+# delete its own product through the guard's constructor, and a file created
+# outside the guard's names is the hygiene-scan's leftover, not an order
+# violation. The statement shapes are:
+#   - `char`/`std::string` declarations (const/static/constexpr-qualified,
+#     pointers, arrays), the anonymous `struct {...}` aggregate of the
+#     derivation's shape constants (repeated-delete-tail-gh0301.c++), a
+#     `constexpr` scalar feeding the derivation (the shapes_count of the
+#     same file), `static_assert(...)`, and a brace-free `for`/`if`/`while`
+#     whose only calls are snprintf/sizeof (the loop that fills the
+#     per-iteration names);
+#   - nothing else.
+#
+# A whole file is exempt only by its exact path in _GUARD_ORDER_EXEMPT_
+# DETAILS, pairwise with the reason the document states - the sanctioned
+# structural exceptions, one-to-one with the document (tests/AGENTS.md,
+# "Test hygiene & cleanup", names the same four files). The list is sorted.
+_GUARD_ORDER_EXEMPT_DETAILS = {
+    "ut/issues/env-delete-orphan-gh0345.c++":
+        "the loop's per-iteration guards: each iteration's premise is the files absent, the "
+        "constructor-side delete between the iterations is load-bearing - a body-wide guard "
+        "would leave the previous iteration's database in place (tests/AGENTS.md "
+        "\"Test hygiene & cleanup\")",
+    "ut/issues/overwrite-live-dest-gh0058.c++":
+        "the directory scope is declared before the guard so it is destroyed after it: the "
+        "files are deleted first, then the emptied directory is removed "
+        "(tests/AGENTS.md, \"Test hygiene & cleanup\")",
+    "ut/issues/shrink-throttle-scope-gh0217.c++":
+        "the child-mode re-run caveat: the spawned child must not construct the guard, it "
+        "follows the child-mode check "
+        "(tests/AGENTS.md, \"Test hygiene & cleanup\")",
+    "ut/issues/tool-runner-win32-failures-gh0970.c++":
+        "the per-leg guards in scoped blocks: the constructor-side delete between the legs is "
+        "load-bearing, every leg must find the files absent no matter what an earlier leg "
+        "spawned (tests/AGENTS.md "
+        "\"Test hygiene & cleanup\")",
+}
+
+_TEST_BODY_HEAD_RE = re.compile(r"^[ \t]*TEST(?:_[A-Z]+)?\s*\(", re.M)
+_GUARD_NAME_RE = re.compile(r"\benv_files_guard\b")
+_GUARD_EXCLUDED_RE = re.compile(
+    r"\bmdbx|GTEST_SKIP|GTEST_FAIL|ADD_FAILURE|\bASSERT_\w+|\bEXPECT_\w+|\bFAIL\s*\("
+    r"|\bSUCCEED\s*\(|\bMDBX_TST_\w+|\breturn\b|\bgoto\b|\bthrow\b")
+_GUARD_NAME_DECL_RE = re.compile(
+    r"^(?:static\s+)?(?:constexpr\s+)?(?:const\s+)?(?:char\b|std::string\b|struct\b)")
+_GUARD_CONSTEXPR_SCALAR_RE = re.compile(
+    r"^constexpr\s+(?:size_t|ssize_t|ptrdiff_t|int|unsigned|long|short|auto|bool)\b")
+_GUARD_CONTROL_RE = re.compile(r"^(?:for|if|while)\b")
+_GUARD_CONTROL_CALLS = frozenset(("for", "if", "while", "sizeof", "snprintf"))
+_GUARD_CALL_NAME_RE = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
+_GUARD_DECLARATOR_RE = re.compile(r"\b([A-Za-z_]\w*)\s*(?:=|\[|,|;)")
+
+
+def _guard_statement_violation(statement):
+    """The shape verdict of one pre-guard statement: None when the statement
+    is an admitted form (a name declaration, the derivation's aggregate and
+    its constexpr scalar, a static_assert, a brace-free derivation loop)."""
+    statement = statement.strip()
+    if not statement:
+        return None
+    if _GUARD_NAME_DECL_RE.match(statement):
+        if statement.startswith("struct") or " struct" in statement.split("{")[0][:32]:
+            return None  # the anonymous aggregate of the derivation's constants
+        if "{" in statement or "}" in statement:
+            return "no file-name declaration but a braced block"
+        return None
+    if _GUARD_CONSTEXPR_SCALAR_RE.match(statement) or statement.startswith("static_assert"):
+        if "{" in statement or "}" in statement:
+            return "no file-name declaration but a braced block"
+        return None
+    if _GUARD_CONTROL_RE.match(statement):
+        if "{" in statement or "}" in statement:
+            return "a braced control block precedes the guard"
+        calls = set(_GUARD_CALL_NAME_RE.findall(statement))
+        if not calls <= _GUARD_CONTROL_CALLS:
+            return "a control statement calling {} precedes the guard".format(
+                ", ".join(sorted(calls - _GUARD_CONTROL_CALLS)))
+        return None
+    return "a statement precedes the guard that is no file-name declaration"
+
+
+def check_env_guard_first(root=None):
+    """Every gtest body declaring an env_files_guard holds the guard as the
+    first guard-relevant statement, with the named-string form's allowance
+    and the per-file structural exemptions (_GUARD_ORDER_EXEMPT_DETAILS).
+    The bodies are the `TEST(`/`TEST_F(`/`TEST_P(` registrations the file
+    carries (leading whitespace allowed; the typed and custom gtest forms
+    do not occur under tests/ut today - the (i) comment block above states
+    the coverage and its growth rule), the conditionals are the shared
+    walker _active_lines()'s, and the rule with its reasons is stated at
+    that block (tests/AGENTS.md, "Test hygiene & cleanup", issue
+    https://github.com/Mithril-mine/libmdbx-devel/issues/1188)."""
+    root = root or ROOT
+    problems = []
+    ut_root = os.path.normpath(os.path.join(root, "tests", "ut"))
+    tests_root = os.path.normpath(os.path.join(root, "tests"))
+    cite = ("(tests/AGENTS.md, \"Test hygiene & cleanup\", issue "
+            "https://github.com/Mithril-mine/libmdbx-devel/issues/1188)")
+    for dirpath, _, names in os.walk(ut_root):
+        for name in sorted(names):
+            if not name.endswith((".c", ".c++", ".h++", ".h")):
+                continue
+            path = os.path.normpath(os.path.join(dirpath, name))
+            key = os.path.relpath(path, tests_root).replace(os.sep, "/")
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            code = _code_only(text)
+            lines = code.splitlines()
+            active, decisions = _active_lines(code)
+            for m in _TEST_BODY_HEAD_RE.finditer(code):
+                # the body's extent: from the '{' that follows the macro
+                # arguments to its matching '}'
+                depth, i = 1, m.end()
+                while depth and i < len(code):
+                    if code[i] == "(":
+                        depth += 1
+                    elif code[i] == ")":
+                        depth -= 1
+                    i += 1
+                open_at = code.find("{", i - 1)
+                if open_at < 0:
+                    continue
+                body_depth, close_at = 1, open_at + 1
+                while body_depth and close_at < len(code):
+                    if code[close_at] == "{":
+                        body_depth += 1
+                    elif code[close_at] == "}":
+                        body_depth -= 1
+                    close_at += 1
+                body = code[open_at + 1:close_at - 1]
+                gm = _GUARD_NAME_RE.search(body)
+                if not gm:
+                    continue  # no guard in the body: the fixture-held/no-guard scope
+                if key in _GUARD_ORDER_EXEMPT_DETAILS:
+                    continue  # the file's structural exception, sanctioned by the document
+                guard_line = code.count("\n", 0, open_at + 1 + gm.start()) + 1
+                if guard_line not in active:
+                    continue  # the guard is compiled out (`#if 0`)
+                sig = dict(decisions[guard_line - 1])
+                # the pre-guard segment: the guard's own arm-chain only, from
+                # the body's first line (its text after the '{') to the line
+                # before the guard's declaration - whose own leading `const`
+                # qualifier stays out of the segment
+                head = code[:open_at + 1 + gm.start()]
+                head_stripped = head.rstrip()
+                segment_end = len(head)
+                if head_stripped.endswith("const"):
+                    segment_end = len(head_stripped) - len("const")
+                segment_lines = []
+                body_start_line = code.count("\n", 0, open_at) + 1
+                nl = code.find("\n", open_at)
+                first_line_end = len(code) if nl < 0 else nl
+                for number in range(body_start_line, guard_line + 1):
+                    if number == guard_line and number == body_start_line:
+                        line = code[open_at + 1:segment_end]
+                    elif number == guard_line:
+                        line = code[code.rfind("\n", 0, segment_end) + 1:segment_end]
+                    elif number == body_start_line:
+                        line = code[open_at + 1:first_line_end]
+                    else:
+                        line = lines[number - 1]
+                    stripped = line.lstrip()
+                    if stripped.startswith("#"):
+                        continue
+                    if number not in active:
+                        continue
+                    if any(sig.get(nid, arm) != arm for nid, arm in decisions[number - 1]):
+                        continue  # a sibling arm: never compiles with the guard
+                    segment_lines.append(line)
+                segment = "\n".join(segment_lines)
+                where = "{}:{}".format(key, guard_line)
+                if segment.strip():
+                    hit = _GUARD_EXCLUDED_RE.search(segment)
+                    if hit:
+                        problems.append(
+                            "{}: {} precedes the env_files_guard - only mdbx-free file-name "
+                            "declarations may precede it, everything else follows the guard "
+                            "{}".format(where, hit.group(0).strip(), cite))
+                        continue
+                    # the statements: `;` at bracket depth 0
+                    statements, start = [], 0
+                    depths = {"(": 0, "{": 0, "[": 0}
+                    close_of = {")": "(", "}": "{", "]": "["}
+                    for pos, ch in enumerate(segment):
+                        if ch in depths:
+                            depths[ch] += 1
+                        elif ch in close_of:
+                            depths[close_of[ch]] -= 1
+                        elif ch == ";" and all(v == 0 for v in depths.values()):
+                            statements.append(segment[start:pos])
+                            start = pos + 1
+                    statements.append(segment[start:])
+                    shape_problem, statement = None, ""
+                    for statement in statements:
+                        shape_problem = _guard_statement_violation(statement)
+                        if shape_problem:
+                            break
+                    if shape_problem:
+                        problems.append("{}: {} {} - move the guard to the body's first "
+                                        "statement or admit the file in "
+                                        "_GUARD_ORDER_EXEMPT_DETAILS with its reason "
+                                        "{}".format(where, shape_problem,
+                                                    repr(statement.strip()[:80]), cite))
+                        continue
+                    # one guard names them all: every declared name reappears
+                    # in the derivation or in the guard's constructor arguments
+                    call_at = code.find("(", open_at + 1 + gm.start())
+                    arg_depth, j = 1, call_at + 1
+                    while arg_depth and j < len(code):
+                        if code[j] == "(":
+                            arg_depth += 1
+                        elif code[j] == ")":
+                            arg_depth -= 1
+                        j += 1
+                    guard_args = code[call_at + 1:j - 1]
+                    for declarator in _GUARD_DECLARATOR_RE.findall(segment):
+                        word = re.compile(r"\b{}\b".format(re.escape(declarator)))
+                        if len(word.findall(segment)) > 1 or word.search(guard_args):
+                            continue
+                        problems.append(
+                            "{}: the name {} declared before the env_files_guard is neither "
+                            "named by the guard nor used by the name derivation - one guard "
+                            "must name them all {}".format(where, declarator, cite))
+                # the guard at body level: any unclosed `{` before it is a
+                # per-leg/per-iteration scope, the sanctioned structure of the
+                # exempt files only
+                if body.count("{", 0, gm.start()) - body.count("}", 0, gm.start()) != 0:
+                    problems.append(
+                        "{}: the env_files_guard sits inside a scoped block or a loop - the "
+                        "guard must be the body's first statement; the per-leg structure is "
+                        "sanctioned only for the files exempted in "
+                        "_GUARD_ORDER_EXEMPT_DETAILS {}".format(where, cite))
     return problems
 
 
@@ -791,6 +1102,7 @@ def main(argv):
     problems += check_merged_suites(index)
     problems += check_unit_source_stems(index)
     problems += check_operate_durability()
+    problems += check_env_guard_first()
     problems += check_unit_name_export()
     problems += check_cited_guideline_heading()
     if problems:
@@ -807,8 +1119,9 @@ def main(argv):
           "the MDBX_TST_UNIT_NAME export and its APPEND-only chain checked, "
           "every writable operate_parameters() construction names its durability, "
           "the single sources' stems carry their units' names, "
-          "{} stem exception(s) admitted)".format(
-              len(mirrors), len(types), len(_STEM_EXCEPTIONS)))
+          "every env_files_guard is the first guard-relevant statement of its body, "
+          "{} stem exception(s) and {} guard-order exception(s) admitted)".format(
+              len(mirrors), len(types), len(_STEM_EXCEPTIONS), len(_GUARD_ORDER_EXEMPT_DETAILS)))
     return 0
 
 

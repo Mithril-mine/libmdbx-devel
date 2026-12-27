@@ -299,6 +299,7 @@ TEST(weak_checkpoint_open_gh0182, writable_open_same_boot_promotes_weak_to_stead
  * the probe-bus fault injection through the testing API and self-skip when
  * the build has no probes compiled in. */
 TEST(weak_checkpoint_open_gh0182, lckless_ro_exclusive_weak_requires_recovery) {
+  const env_files_guard guard({"issue182.mdbx"});
 #ifdef _WIN32
   /* The probe-injected without-lck mode on Windows leaves the datafile
    * mapped at teardown (error 32 on the guard's delete) and the
@@ -312,7 +313,6 @@ TEST(weak_checkpoint_open_gh0182, lckless_ro_exclusive_weak_requires_recovery) {
     return;
   }
 
-  const env_files_guard guard({"issue182.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
 
   const auto boot = make_weak_checkpoint_db();
@@ -346,6 +346,7 @@ TEST(weak_checkpoint_open_gh0182, lckless_ro_exclusive_weak_requires_recovery) {
 }
 
 TEST(weak_checkpoint_open_gh0182, lckless_ro_weak_never_rolls_back_to_older_steady) {
+  const env_files_guard guard({"issue182.mdbx"});
 #ifdef _WIN32
   GTEST_SKIP() << "the injected lckless scenarios are POSIX-flavored";
 #endif
@@ -355,7 +356,6 @@ TEST(weak_checkpoint_open_gh0182, lckless_ro_weak_never_rolls_back_to_older_stea
     return;
   }
 
-  const env_files_guard guard({"issue182.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
 
   const auto boot = make_weak_checkpoint_db();

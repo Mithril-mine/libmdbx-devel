@@ -54,13 +54,13 @@ static void tear_meta0(const char *path) {
 }
 
 TEST(pagesize_probe_meta0_gh0485, open_via_intact_metas_with_damaged_meta0) {
+  const env_files_guard guard({"issue485_meta0.mdbx"});
+
   const uint32_t sys_pagesize = detect_system_pagesize();
   ASSERT_GE(sys_pagesize, MDBX_MIN_PAGESIZE);
   /* the blind spot needs a database page size different from the system
    * one; pick one of the two candidates that always differs from it */
   const uint32_t pagesize = (sys_pagesize != 256) ? 256 : 16384;
-
-  const env_files_guard guard({"issue485_meta0.mdbx"});
 
   {
     mdbx::env_managed env("issue485_meta0.mdbx",

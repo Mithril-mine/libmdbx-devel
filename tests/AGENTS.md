@@ -232,7 +232,10 @@ forbidden in the test suite.
 
 Every test must remove the database files it creates on **every exit path** —
 including failed `ASSERT_*`, `GTEST_SKIP()` and partial corpus runs — and must
-leave nothing behind on success either. This is enforced, not encouraged.
+leave nothing behind on success either. This is enforced, not encouraged: the
+bullet's guard-first order by the `check_env_guard_first()` check of
+`tests/ci/check-testing-api.py`, the leftover files by the `hygiene-scan`
+below.
 
 - **gtest tests opening an environment**: declare
   `const env_files_guard guard({...file names...});` as the first statement of
@@ -258,12 +261,18 @@ leave nothing behind on success either. This is enforced, not encouraged.
   (`repeated-delete-tail-gh0301.c++`).
   Caveat: when a `TEST()` body re-runs itself as a spawned child (see
   `shrink-throttle-scope-gh0217.c++`), the child must not construct the
-  guard — put it after the child-mode check. One further exception is
-  sanctioned, stating its reason at the site: a body whose legs
-  hold their own guards in scoped blocks, where the constructor-side
-  delete between the legs is load-bearing — every leg must find the
-  files absent no matter what an earlier leg spawned
-  (`tool-runner-win32-failures-gh0970.c++`).
+  guard — put it after the child-mode check. Two further exceptions are
+  sanctioned, each stating its reason at the site: a body whose legs
+  hold their own guards in scoped blocks or loop iterations, where the
+  constructor-side delete between the legs is load-bearing — every leg
+  must find the files absent no matter what an earlier leg spawned
+  (`tool-runner-win32-failures-gh0970.c++`, the per-iteration loop of
+  `env-delete-orphan-gh0345.c++`); and a scope declared before the guard
+  so that it is destroyed after it — the guard's files must be deleted
+  before the emptied directory is removed
+  (`overwrite-live-dest-gh0058.c++`). The four exceptions are keyed by
+  file in the `_GUARD_ORDER_EXEMPT_DETAILS` of
+  `tests/ci/check-testing-api.py`, pairwise with these reasons.
 - **Chained smoke scenarios** (`mdbx_test` with `--dont-cleanup-after`, where
   later tests consume the files of earlier ones): wire each chain with CTest
   fixtures — `FIXTURES_SETUP` on the producer, `FIXTURES_REQUIRED` on the

@@ -23,8 +23,11 @@
 ///     const env_files_guard guard({kSource, kCopy});
 ///
 /// The canonical rule, with its sanctioned deviations (the named-string
-/// form, the child-mode re-run, the per-leg guards), is tests/AGENTS.md,
-/// "Test hygiene & cleanup" (`@anchor:tests-agents-md-hygiene`).
+/// form, the child-mode re-run, the per-leg and per-iteration guards, the
+/// destruction-order scope), is tests/AGENTS.md,
+/// "Test hygiene & cleanup" (`@anchor:tests-agents-md-hygiene`); the order
+/// itself is enforced by the `check_env_guard_first()` check of
+/// tests/ci/check-testing-api.py.
 ///
 /// The constructor removes leftovers of an earlier run (a crashed or timed-out
 /// previous test cannot clean up after itself), the destructor deletes the
