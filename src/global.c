@@ -218,32 +218,6 @@ static bool getenv_bool(const char *name, bool default_value) {
   return default_value;
 }
 
-/* The MDBX_SYSRAM_LEGACY opt-out of
- * https://github.com/Mithril-mine/libmdbx-devel/issues/54: restores the
- * legacy host-wide report of mdbx_get_sysraminfo() instead of the values
- * clamped by the process's memory limit. Read on every query: the
- * consumers are the env open and the readahead verdicts (the init-time
- * defaults reach only osal_sysram_host_pages(), which does not consult
- * this flag), and the test suite toggles the variable in-process. The
- * variable is read directly into a
- * caller-owned buffer by osal_getenv_direct(), not through
- * getenv_bool()/osal_getenv_singlethreaded(): the latter owns a
- * process-wide buffer with realloc and is documented init-only, while this
- * read runs on the concurrent public paths (the env open, the readahead
- * verdicts). */
-MDBX_MAYBE_UNUSED MDBX_INTERNAL __cold bool sysram_report_legacy(void) {
-  char buf[16];
-  const int length = osal_getenv_direct("MDBX_SYSRAM_LEGACY", buf, sizeof(buf));
-  if (length < 0)
-    return false; /* absent, or longer than any boolean token */
-  /* the house boolean table: "yes"/"on"/"true"/"1" are ON, an empty value
-   * is the implied ON, everything else is off */
-  if (length == 0)
-    return true;
-  return strcasecmp(buf, "yes") == 0 || strcasecmp(buf, "on") == 0 || strcasecmp(buf, "true") == 0 ||
-         strcasecmp(buf, "1") == 0;
-}
-
 /* The RAM-derived estimate (pages) behind the default database geometry,
  * see the declaration in src/proto.h for the contract: the host-wide
  * figures of osal_sysram_host_pages(), not the ones clamped by the
@@ -356,6 +330,14 @@ __cold static void mdbx_init(void) {
                           (getenv_bool("MDBX_DBG_LEGACY_OVERLAP", false) ? MDBX_DBG_LEGACY_OVERLAP : 0) |
                           (getenv_bool("MDBX_DBG_DONT_UPGRADE", false) ? MDBX_DBG_DONT_UPGRADE : 0) |
                           (getenv_bool("MDBX_DBG_ERR", false) ? MDBX_DBG_ERR : 0);
+  /* the MDBX_SYSRAM_LEGACY opt-out of
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/54, read once at
+   * the library init like the other MDBX_* booleans: a getenv() on the
+   * concurrent public paths (the env open, the readahead verdicts) would
+   * not be safe against a concurrent setenv() from the application. The
+   * test suite toggles the global in-process through
+   * mdbx_tst_sysram_report_legacy() of the testing API. */
+  globals.sysram_report_legacy = getenv_bool("MDBX_SYSRAM_LEGACY", false);
   globals.loglevel = MDBX_LOG_NOTICE;
   ENSURE(osal_fastmutex_init(&globals.debug_lock) == 0);
   osal_ctor();

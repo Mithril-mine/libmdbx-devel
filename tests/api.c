@@ -211,6 +211,14 @@ __cold void mdbx_tst_restore_mmap_limit(uint64_t previous) { globals.mmap_limit 
 
 __cold void mdbx_tst_sysram_cgroup_root(const char *path) { globals.sys_cgroup_root = path; }
 
+__cold void mdbx_tst_sysram_proc_cgroup_path(const char *path) { globals.sys_proc_cgroup_path = path; }
+
+__cold bool mdbx_tst_sysram_report_legacy(bool enabled) {
+  const bool previous = globals.sysram_report_legacy;
+  globals.sysram_report_legacy = enabled;
+  return previous;
+}
+
 __cold size_t mdbx_tst_assume_ram_pages(void) { return assume_ram_pages(); }
 
 /*----------------------------------------------------------------------------*/

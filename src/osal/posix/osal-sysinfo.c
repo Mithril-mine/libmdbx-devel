@@ -41,54 +41,84 @@ static intptr_t proc_meminfo_availpages(void) {
 
 /* Reads one unsigned decimal from a one-line cgroupfs file: the trailing
  * whitespace is stripped, the unlimited sentinel is the exact "max" token
- * (not any max-prefixed string), any other non-numeric content yields
- * nothing. */
-__cold static bool cgroup_read_value(const char *path, uint64_t *out) {
+ * (not any max-prefixed string), any other non-numeric content yields no
+ * value. Returns MDBX_SUCCESS with *out set, MDBX_ENOFILE when the file
+ * does not exist - a missing knob means "no limit at the level", not a
+ * failure - and MDBX_ENOSYS for any other read or parsage failure. */
+__cold static int cgroup_read_value(const char *path, uint64_t *out) {
   FILE *const file = fopen(path, "r");
   if (!file)
-    return false;
+    return (errno == ENOENT) ? MDBX_ENOFILE : MDBX_ENOSYS;
   char buf[64];
   const bool got = fgets(buf, sizeof(buf), file) != nullptr;
   fclose(file);
   if (!got)
-    return false;
+    return MDBX_ENOSYS;
   buf[strcspn(buf, " \t\r\n")] = 0;
   if (strcmp(buf, "max") == 0) {
     *out = UINT64_MAX;
-    return true;
+    return MDBX_SUCCESS;
   }
   if (buf[0] < '0' || buf[0] > '9')
-    return false;
-  *out = strtoull(buf, nullptr, 10);
-  return true;
+    return MDBX_ENOSYS;
+  /* the strict numeric parse: a partial number ("12x") or an out-of-range
+   * one is an unparsable source, not a silently truncated value (the
+   * mdbx.h contract warns for it once) */
+  char *end = nullptr;
+  errno = 0;
+  const unsigned long long value = strtoull(buf, &end, 10);
+  if (errno == ERANGE || *end != '\0')
+    return MDBX_ENOSYS;
+  *out = value;
+  return MDBX_SUCCESS;
 }
 
-/* Reads one "key value" line of a flat-keyed file (memory.stat). */
-__cold static bool cgroup_read_keyed(const char *path, const char *key, uint64_t *out) {
+/* Reads one "key value" line of a flat-keyed file (memory.stat), with the
+ * same MDBX_SUCCESS/MDBX_ENOFILE/MDBX_ENOSYS contract as
+ * cgroup_read_value() above; a file read but lacking the key is an
+ * MDBX_ENOSYS. */
+__cold static int cgroup_read_keyed(const char *path, const char *key, uint64_t *out) {
   FILE *const file = fopen(path, "r");
   if (!file)
-    return false;
+    return (errno == ENOENT) ? MDBX_ENOFILE : MDBX_ENOSYS;
   char line[256];
   const size_t key_length = strlen(key);
-  bool got = false;
-  while (!got && fgets(line, sizeof(line), file) != nullptr) {
+  while (fgets(line, sizeof(line), file) != nullptr) {
     if (strncmp(key, line, key_length) == 0 && line[key_length] == ' ') {
-      *out = strtoull(line + key_length + 1, nullptr, 10);
-      got = true;
+      /* the strict numeric parse, as cgroup_read_value() above: the value
+       * may be followed by whitespace only */
+      const char *const text = line + key_length + 1;
+      char *end = nullptr;
+      errno = 0;
+      const unsigned long long value = strtoull(text, &end, 10);
+      while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')
+        ++end;
+      if (errno == ERANGE || end == text || *end != '\0') {
+        fclose(file);
+        return MDBX_ENOSYS;
+      }
+      *out = value;
+      fclose(file);
+      return MDBX_SUCCESS;
     }
   }
   fclose(file);
-  return got;
+  return MDBX_ENOSYS;
 }
 
 /* The cgroup path of the current process in one hierarchy of
  * /proc/self/cgroup: the unified "0::" line for cgroups v2, the line whose
- * comma-separated controller list contains "memory" for cgroups v1. No
- * warning here: an unreadable /proc/self/cgroup fails both hierarchies,
- * and the both-fail decision of process_memory_limit() reports that - once
- * per process. */
+ * comma-separated controller list contains "memory" for cgroups v1. The
+ * file is the testing API's seam (globals.sys_proc_cgroup_path via
+ * mdbx_tst_sysram_proc_cgroup_path()), nullptr = the real
+ * /proc/self/cgroup. No warning here: an unreadable /proc/self/cgroup
+ * fails both hierarchies, and the both-fail decision of
+ * process_memory_limit() reports that - once per process. */
 __cold static bool cgroup_own_path(char *path, size_t size, const bool unified) {
-  FILE *const file = fopen("/proc/self/cgroup", "r");
+  const char *const proc_cgroup_path = (globals.sys_proc_cgroup_path && *globals.sys_proc_cgroup_path)
+                                           ? globals.sys_proc_cgroup_path
+                                           : "/proc/self/cgroup";
+  FILE *const file = fopen(proc_cgroup_path, "r");
   if (!file)
     return false;
   char line[4096];
@@ -122,51 +152,100 @@ __cold static bool cgroup_own_path(char *path, size_t size, const bool unified) 
   return found;
 }
 
+/* The room (bytes) left within one level's limit: the limit less the
+ * level's usage beyond the file cache the kernel reclaims first - its
+ * inactive AND active file pages, the both classes the host MemAvailable
+ * rule counts (the cgroup counterpart of the host
+ * MemAvailable-vs-MemFree distinction, issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/46). An unreadable
+ * key is reported and counts as zero, per the current warning policy for
+ * the answer levels' sub-files; the room never goes below zero. */
+__cold static uint64_t cgroup_level_room(uint64_t limit, uint64_t usage, uint64_t inactive, uint64_t active) {
+  /* the saturating sum: the file-cache pages are host-controlled values,
+   * but their addition must not wrap a hand-crafted tree into a false room */
+  const uint64_t file = (inactive > UINT64_MAX - active) ? UINT64_MAX : inactive + active;
+  if (usage > file)
+    usage -= file;
+  else
+    usage = 0;
+  return (limit > usage) ? limit - usage : 0;
+}
+
 /* cgroups v2: the smallest numeric memory.max along the own cgroup path up
- * to the mount root, where "max" means no limit at the level. found =
- * whether the hierarchy yields an answer at all, numeric = whether a real
- * numeric limit was seen: a literal "0" is a kernel-accepted zero-byte
- * limit, it is a candidate like any numeric value and is never replaced by
- * an ancestor (the walk takes the smaller numeric value), while the
- * unlimited answers are no candidates. The walk runs from the own level
- * upward, so on equal numeric limits the descendant wins the tie and keeps
- * its usage reading. The usage and the reclaimable file pages are read
- * where the binding limit sits, for an ancestor's limit covers its whole
- * subtree. Inside a container with a private cgroup namespace the own path
- * is "/" and the files are the container's own, so the walk works
- * unchanged; a limit set above the namespace root is invisible from inside
- * it, the same accepted limitation as the JVM's implementation has. */
-__cold static uint64_t cgroup_v2_limit(const char *root, bool *found, bool *numeric, uint64_t *usage,
-                                       uint64_t *reclaimable) {
+ * to the mount root, where "max" and a missing memory.max both mean no
+ * limit at the level - the v2 mount root carries no knob at all, the
+ * kernel answers "no limit here" by the file's absence, so a process
+ * sitting at "0::/" stays silent instead of firing the one-shot warning.
+ * Returns the smallest numeric limit in bytes, UINT64_MAX when none: a
+ * literal "0" is a kernel-accepted zero-byte limit, it is a candidate like
+ * any numeric value and is never replaced by an ancestor (the walk takes
+ * the smaller numeric value). *answered = whether the hierarchy gave a
+ * definitive answer (a knob read at some level, numeric or not, or absent
+ * everywhere), for the both-fail decision of process_memory_limit(); a
+ * knob that exists but is unreadable answers nothing from its level and
+ * is covered by that decision only when nothing answers anywhere. *room =
+ * the smallest room left over every numeric level: an ancestor's limit
+ * covers its whole subtree, so a parent with a larger limit but occupied
+ * by its siblings bounds the room without binding the total (the review of
+ * issue https://github.com/Mithril-mine/libmdbx-devel/issues/1258). The
+ * walk runs from the own level upward; the usage and the reclaimable file
+ * pages are read at every numeric level, where each room is measured.
+ * Inside a container with a private cgroup namespace the own path is "/"
+ * and the files are the container's own, so the walk works unchanged; a
+ * limit set above the namespace root is invisible from inside it, the same
+ * accepted limitation as the JVM's implementation has. */
+__cold static uint64_t cgroup_v2_limit(const char *root, bool *answered, uint64_t *room) {
   char rel[4096];
-  *found = false;
-  *numeric = false;
+  *answered = false;
+  *room = UINT64_MAX;
   if (!cgroup_own_path(rel, sizeof(rel), true))
-    return 0;
-  uint64_t limit = 0;
+    return UINT64_MAX; /* absent: no "0::" line for this process */
+  uint64_t limit = UINT64_MAX;
   for (;;) {
     /* the plain concatenation: the own path is "/" or "/dir/subdir" */
     const char *const sub = (rel[1] ? rel : "");
     char file[sizeof(rel) + 128];
     snprintf(file, sizeof(file), "%s%s/memory.max", root, sub);
     uint64_t value;
-    if (cgroup_read_value(file, &value)) {
-      *found = true;
-      if (value != UINT64_MAX && (!*numeric || value < limit)) {
-        *numeric = true;
-        limit = value;
+    const int err = cgroup_read_value(file, &value);
+    if (err == MDBX_SUCCESS) {
+      *answered = true;
+      if (value != UINT64_MAX) {
+        if (limit == UINT64_MAX || value < limit)
+          limit = value;
+        uint64_t usage = 0, inactive = 0, active = 0;
         snprintf(file, sizeof(file), "%s%s/memory.current", root, sub);
-        if (!cgroup_read_value(file, usage)) {
-          *usage = 0;
+        /* the answer level's sub-file failures warn per occurrence: a
+         * broken tree floods its own probe, the policy is deliberate and
+         * stays unlatched short of an owner decision */
+        if (cgroup_read_value(file, &usage) != MDBX_SUCCESS) {
+          usage = 0;
           WARNING("unreadable %s", file);
         }
         snprintf(file, sizeof(file), "%s%s/memory.stat", root, sub);
-        if (!cgroup_read_keyed(file, "inactive_file", reclaimable)) {
-          *reclaimable = 0;
-          WARNING("unreadable %s", file);
+        if (cgroup_read_keyed(file, "inactive_file", &inactive) != MDBX_SUCCESS) {
+          inactive = 0;
+          WARNING("unreadable %s (inactive_file)", file);
         }
+        if (cgroup_read_keyed(file, "active_file", &active) != MDBX_SUCCESS) {
+          active = 0;
+          WARNING("unreadable %s (active_file)", file);
+        }
+        const uint64_t room_level = cgroup_level_room(value, usage, inactive, active);
+        if (room_level < *room)
+          *room = room_level;
       }
+    } else if (err == MDBX_ENOFILE) {
+      /* a missing knob: the level answers "no limit here", silently */
+      *answered = true;
     }
+    /* any other knob error answers nothing from its level and stays
+     * silent here: when another level answers, the answer stands and the
+     * possibly-binding unreadable knob is not reported - the aggregate
+     * one-shot of process_memory_limit() covers only the case where no
+     * level of either hierarchy answers (the value legs pin these
+     * outcomes; the warnings are pinned by the
+     * warning_classification_captured leg) */
     char *const slash = strrchr(rel, '/');
     if (!slash || slash == rel) {
       if (rel[1] == '\0')
@@ -181,100 +260,134 @@ __cold static uint64_t cgroup_v2_limit(const char *root, bool *found, bool *nume
 
 /* cgroups v1: the hierarchical_memory_limit of the memory hierarchy already
  * folds in every ancestor; the layout is the canonical "<root>/memory/<own>"
- * of systemd - a controller mounted directly at the mount root is missed.
- * The kernel reports "no limit" as PAGE_COUNTER_MAX pages rounded to the
- * page size, so values of 2^62 and above mean unlimited. On the 32-bit
+ * of systemd. When the own group's memory.stat is absent, the mount root's
+ * own one is read instead: in a container with the host cgroup namespace
+ * (Docker on v1) the bind-mounted root is the group itself, so its
+ * memory.stat carries the container's limit; on a shared mount the root's
+ * hierarchical_memory_limit is the unlimited sentinel and the answer stays
+ * "no limit" - today's behavior. The kernel reports "no limit" as
+ * PAGE_COUNTER_MAX pages rounded to the page size, so values of 2^62 and
+ * above mean unlimited, mapped to the UINT64_MAX sentinel. On the 32-bit
  * kernels the same sentinel is smaller, PAGE_COUNTER_MAX << PAGE_SHIFT ≈
  * 2^43, below this threshold - such an "unlimited" is taken for a ~8 TiB
  * limit, which is harmless: the clamp reports the smaller of the host RAM
  * and the limit, and a 32-bit host's RAM (PAE, up to 64 GiB) never reaches
- * it. found = whether the hierarchy yields an answer, seen = whether it
- * exists for this process at all (its unreadable memory.stat is reported by
- * the both-fail decision of process_memory_limit() when it matters there,
- * not here), numeric = whether a real numeric limit was seen. */
-__cold static uint64_t cgroup_v1_limit(const char *root, bool *found, bool *seen, bool *numeric, uint64_t *usage,
-                                       uint64_t *reclaimable) {
+ * it. Returns the hierarchical_memory_limit in bytes, UINT64_MAX when no
+ * numeric limit was read. *answered = whether the hierarchy gave a
+ * definitive answer (its memory.stat read at some level, numeric or the
+ * unlimited sentinel, or absent everywhere - a missing memory.stat means
+ * "no limit here", not a failure). *unusable = the memory.stat that exists
+ * is unreadable - the both-fail decision of process_memory_limit() reports
+ * it with the v1-specific message when it matters there, not here;
+ * answered and unusable are never both set. *room = the room left within
+ * the answer level's limit (see cgroup_level_room()). */
+__cold static uint64_t cgroup_v1_limit(const char *root, bool *answered, bool *unusable, uint64_t *room) {
   char rel[4096];
-  *found = false;
-  *seen = false;
-  *numeric = false;
+  *answered = false;
+  *unusable = false;
+  *room = UINT64_MAX;
   if (!cgroup_own_path(rel, sizeof(rel), false))
-    return 0;
-  *seen = true;
+    return UINT64_MAX; /* absent: no memory-controller line for this process */
   const char *const sub = (rel[1] ? rel : "");
-  char file[sizeof(rel) + 160];
-  snprintf(file, sizeof(file), "%s/memory%s/memory.stat", root, sub);
+  char dir[sizeof(rel) + 32], file[sizeof(rel) + 160];
+  snprintf(dir, sizeof(dir), "%s/memory%s", root, sub);
+  snprintf(file, sizeof(file), "%s/memory.stat", dir);
   uint64_t limit;
-  if (!cgroup_read_keyed(file, "hierarchical_memory_limit", &limit))
-    return 0;
-  *found = true;
+  int err = cgroup_read_keyed(file, "hierarchical_memory_limit", &limit);
+  if (err == MDBX_ENOFILE && sub[0] != '\0') {
+    /* the mount-root fallback: the container bind-mount case (Docker on
+     * v1), where the root is the own group; on a "/" own path the own dir
+     * is the mount root itself - the identical file, no re-read */
+    snprintf(dir, sizeof(dir), "%s/memory", root);
+    snprintf(file, sizeof(file), "%s/memory.stat", dir);
+    err = cgroup_read_keyed(file, "hierarchical_memory_limit", &limit);
+  }
+  if (err == MDBX_ENOFILE) {
+    /* absent everywhere: the memory hierarchy answers "no limit" */
+    *answered = true;
+    return UINT64_MAX;
+  }
+  if (err != MDBX_SUCCESS) {
+    *unusable = true;
+    return UINT64_MAX;
+  }
+  *answered = true;
   if (limit >= (UINT64_C(1) << 62))
-    return 0; /* the kernel's PAGE_COUNTER_MAX "unlimited" */
-  *numeric = true;
-  if (!cgroup_read_keyed(file, "total_inactive_file", reclaimable)) {
-    *reclaimable = 0;
+    return UINT64_MAX; /* the kernel's PAGE_COUNTER_MAX "unlimited" */
+  uint64_t usage = 0, inactive = 0, active = 0;
+  if (cgroup_read_keyed(file, "total_inactive_file", &inactive) != MDBX_SUCCESS) {
+    inactive = 0;
+    WARNING("unreadable %s (total_inactive_file)", file);
+  }
+  if (cgroup_read_keyed(file, "total_active_file", &active) != MDBX_SUCCESS) {
+    active = 0;
+    WARNING("unreadable %s (total_active_file)", file);
+  }
+  snprintf(file, sizeof(file), "%s/memory.usage_in_bytes", dir);
+  if (cgroup_read_value(file, &usage) != MDBX_SUCCESS) {
+    usage = 0;
     WARNING("unreadable %s", file);
   }
-  snprintf(file, sizeof(file), "%s/memory%s/memory.usage_in_bytes", root, sub);
-  if (!cgroup_read_value(file, usage)) {
-    *usage = 0;
-    WARNING("unreadable %s", file);
-  }
+  *room = cgroup_level_room(limit, usage, inactive, active);
   return limit;
 }
 
 /* The hard memory limit (bytes) of the current process from the Linux
- * cgroups, 0 = no limit: both hierarchies are probed and the smaller of
- * the determined numeric limits is taken, for both are hard limits on the
- * same process and on a hybrid v1+v2 host it may sit in either of them.
+ * cgroups, 0 = no limit, with the smallest room left within any constraint
+ * level in *room: both hierarchies are probed, the smaller of the numeric
+ * limits bounds the total, and the smallest room over every probed level
+ * of both hierarchies bounds the available figure - on a hybrid v1+v2 host
+ * the total and the room may come from different hierarchies, for an
+ * ancestor's limit covers its whole subtree (the review of issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1258).
  * memory.high and RLIMIT_AS are deliberate neither: a throttling threshold
  * and an address-space limit are not hard memory limits. The mount root is
  * "/sys/fs/cgroup", overridden only through the testing API
- * (globals.sys_cgroup_root via mdbx_tst_sysram_cgroup_root()) - the
- * test-suite's seam for a fake cgroupfs tree. */
-__cold static uint64_t process_memory_limit(uint64_t *usage, uint64_t *reclaimable) {
+ * (globals.sys_cgroup_root via mdbx_tst_sysram_cgroup_root()), and the
+ * /proc/self/cgroup read of the own-path discovery likewise
+ * (mdbx_tst_sysram_proc_cgroup_path()) - the test-suite's seams for a fake
+ * cgroupfs tree. */
+__cold static uint64_t process_memory_limit(uint64_t *room) {
   const char *root = globals.sys_cgroup_root;
   if (!root || !*root)
     root = "/sys/fs/cgroup";
-  bool found_v2 = false, numeric_v2 = false, found_v1 = false, seen_v1 = false, numeric_v1 = false;
-  uint64_t usage_v2 = 0, reclaimable_v2 = 0, usage_v1 = 0, reclaimable_v1 = 0;
-  const uint64_t limit_v2 = cgroup_v2_limit(root, &found_v2, &numeric_v2, &usage_v2, &reclaimable_v2);
-  const uint64_t limit_v1 = cgroup_v1_limit(root, &found_v1, &seen_v1, &numeric_v1, &usage_v1, &reclaimable_v1);
-  if (!found_v2 && !found_v1) {
-    /* Neither hierarchy yields an answer: the host-wide figures stand. The
-     * warning is one-shot per process - the probe runs on every public
-     * mdbx_get_sysraminfo() query, the env open and the readahead verdicts
-     * among them, so a cgroup-less host must not flood the log (the
-     * probe-bus lazy-init pattern). The
-     * discovery failures (no own-hierarchy line, an unreadable v1
-     * memory.stat) are reported here, once, only when they affect the
-     * outcome; the binding level's usage sub-file failures always warn, for
-     * there the limit is determined but its state is partially unknown. */
-    static mdbx_atomic_uint32_t warned;
-    if (0 == atomic_load32(&warned, mo_Relaxed)) {
-      atomic_store32(&warned, 1, mo_Relaxed);
-      if (seen_v1)
-        WARNING("cgroups v1 memory.stat unreadable under \"%s\"", root);
-      else
-        WARNING("the process's memory limit cannot be determined at \"%s\"", root);
-    }
-    return 0;
+  bool answered_v2 = false, answered_v1 = false, unusable_v1 = false;
+  uint64_t room_v2 = UINT64_MAX, room_v1 = UINT64_MAX;
+  const uint64_t limit_v2 = cgroup_v2_limit(root, &answered_v2, &room_v2);
+  const uint64_t limit_v1 = cgroup_v1_limit(root, &answered_v1, &unusable_v1, &room_v1);
+  /* the smaller numeric limit is the effective total, and the smallest
+   * room over all the probed levels is the available-budget term: the
+   * unlimited answers ("max", the v1 sentinel) are no candidates and stay
+   * UINT64_MAX, while a literal "0" is the real zero-byte one that remains
+   * a candidate (the sub-page floor of sysram_apply_process_limit() is
+   * what ignores it) */
+  const uint64_t limit = (limit_v2 < limit_v1) ? limit_v2 : limit_v1;
+  const uint64_t room_min = (room_v2 < room_v1) ? room_v2 : room_v1;
+  if (limit != UINT64_MAX) {
+    *room = room_min;
+    return limit;
   }
-  /* the smaller numeric limit is the effective one: the unlimited answers
-   * ("max", the v1 sentinel) are no candidates, and a literal "0" is the
-   * real zero-byte one that stays a candidate (the sub-page floor of
-   * sysram_apply_process_limit() is what ignores it) */
-  const bool v2_candidate = found_v2 && numeric_v2;
-  const bool v1_candidate = found_v1 && numeric_v1;
-  if (v1_candidate && (!v2_candidate || limit_v1 <= limit_v2)) {
-    *usage = usage_v1;
-    *reclaimable = reclaimable_v1;
-    return limit_v1;
-  }
-  if (v2_candidate) {
-    *usage = usage_v2;
-    *reclaimable = reclaimable_v2;
-    return limit_v2;
+  if (answered_v2 || answered_v1)
+    return 0; /* a definitive no-limit: silent, the host figures stand */
+  /* Neither hierarchy yields an answer: the host-wide figures stand. The
+   * warning is one-shot per process - the probe runs on every public
+   * mdbx_get_sysraminfo() query, the env open and the readahead verdicts
+   * among them, so a cgroup-less host must not flood the log (the
+   * probe-bus lazy-init pattern). The
+   * discovery failures (no own-hierarchy line, an unreadable v1
+   * memory.stat, a v2 knob unreadable with nothing answered anywhere) are
+   * reported here, once, only when they leave no answer at all; an
+   * unreadable knob alongside an answered level stays silent, for the
+   * answer stands; the answer levels' usage sub-file failures always
+   * warn, for there the limit is determined but its state is partially
+   * unknown. */
+  static mdbx_atomic_uint32_t warned;
+  if (0 == atomic_load32(&warned, mo_Relaxed)) {
+    atomic_store32(&warned, 1, mo_Relaxed);
+    if (unusable_v1)
+      WARNING("cgroups v1 memory.stat unreadable under \"%s\"", root);
+    else
+      WARNING("the process's memory limit cannot be determined at \"%s\"", root);
   }
   return 0;
 }
@@ -405,27 +518,29 @@ __cold int osal_sysram_host_pages(intptr_t *total_pages, intptr_t *avail_pages) 
 #if defined(__linux__) || defined(__gnu_linux__)
 
 /* Clamps the host-wide RAM figures (pages) by the process's hard memory
- * limit: total = min(host, limit), avail = min(host, limit - (usage -
- * reclaimable)), the issue
- * https://github.com/Mithril-mine/libmdbx-devel/issues/54's recipe. The
- * (usage - reclaimable) term is the cgroup counterpart of the host
- * MemAvailable-vs-MemFree distinction (issue
- * https://github.com/Mithril-mine/libmdbx-devel/issues/46): the file cache
- * the kernel reclaims first must not make the estimate under-report the room
- * left within the limit. No limit found means no clamp (the host figures
+ * limit: total = min(host, the smallest numeric limit of both hierarchies),
+ * avail = min(host, the smallest room left within any constraint level of
+ * both hierarchies), the issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/54's recipe with the
+ * room generalized over the ancestors and both hierarchies (the review of
+ * issue https://github.com/Mithril-mine/libmdbx-devel/issues/1258). The
+ * room term is the cgroup counterpart of the host MemAvailable-vs-MemFree
+ * distinction (issue https://github.com/Mithril-mine/libmdbx-devel/issues/46):
+ * the file cache the kernel reclaims first - its inactive and active file
+ * pages alike - must not make the estimate under-report the room left
+ * within the limit. No limit found means no clamp (the host figures
  * stand), with the WARNING from process_memory_limit() when neither
  * hierarchy yields an answer. */
 __cold static void sysram_apply_process_limit(intptr_t *total_pages, intptr_t *avail_pages) {
   const int log2page = globals.sys_pagesize_ln2;
-  uint64_t usage = 0, reclaimable = 0;
-  const uint64_t limit_bytes = process_memory_limit(&usage, &reclaimable);
+  uint64_t room_bytes = 0;
+  const uint64_t limit_bytes = process_memory_limit(&room_bytes);
   if (!limit_bytes)
     return;
   const uint64_t limit_pages = limit_bytes >> log2page;
   if (!limit_pages)
     return; /* a limit below one page: clamping would starve the RAM-derived defaults with 0 pages */
-  const uint64_t used_bytes = (usage > reclaimable) ? usage - reclaimable : 0;
-  const uint64_t avail_pages64 = (used_bytes < limit_bytes) ? (limit_bytes - used_bytes) >> log2page : 0;
+  const uint64_t avail_pages64 = room_bytes >> log2page;
   /* the narrowing is safe: a value is stored only after it is proven smaller
    * than the host figure, which fits intptr_t */
   if (total_pages && (uint64_t)*total_pages > limit_pages)
@@ -440,7 +555,7 @@ __cold static void sysram_apply_process_limit(intptr_t *total_pages, intptr_t *a
  * probe and the hook is a no-op - so the public call site stays
  * conditional-free (the root AGENTS.md, "Preprocessor"). */
 __cold void osal_sysram_apply_process_limit(intptr_t *total_pages, intptr_t *avail_pages) {
-  if (!sysram_report_legacy())
+  if (!globals.sysram_report_legacy)
     sysram_apply_process_limit(total_pages, avail_pages);
 }
 #else

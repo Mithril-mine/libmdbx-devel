@@ -7,8 +7,10 @@ __cold int mdbx_is_readahead_reasonable(size_t volume, intptr_t redundancy) {
   if (volume <= 1024 * 1024 * 4ul)
     return MDBX_RESULT_TRUE;
 
-  intptr_t pagesize, total_ram_pages;
-  int err = mdbx_get_sysraminfo(&pagesize, &total_ram_pages, nullptr);
+  /* the single query asks both figures at once: the probe is several file
+   * reads, and the resize path pays it per verdict */
+  intptr_t pagesize, total_ram_pages, avail_ram_pages;
+  int err = mdbx_get_sysraminfo(&pagesize, &total_ram_pages, &avail_ram_pages);
   if (unlikely(err != MDBX_SUCCESS))
     return LOG_IFERR(err);
 
@@ -25,11 +27,6 @@ __cold int mdbx_is_readahead_reasonable(size_t volume, intptr_t redundancy) {
   const intptr_t redundancy_pages = (redundancy < 0) ? -(intptr_t)redundancy_rounded : (intptr_t)redundancy_rounded;
   if (volume_pages >= total_ram_pages || volume_pages + redundancy_pages >= total_ram_pages)
     return MDBX_RESULT_FALSE;
-
-  intptr_t avail_ram_pages;
-  err = mdbx_get_sysraminfo(nullptr, nullptr, &avail_ram_pages);
-  if (unlikely(err != MDBX_SUCCESS))
-    return LOG_IFERR(err);
 
   return (volume_pages + redundancy_pages >= avail_ram_pages) ? MDBX_RESULT_FALSE : MDBX_RESULT_TRUE;
 }

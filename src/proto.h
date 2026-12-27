@@ -286,8 +286,6 @@ MDBX_INTERNAL void chk_println_va(MDBX_chk_scope_t *const scope, enum MDBX_chk_s
 MDBX_INTERNAL void chk_println(MDBX_chk_scope_t *const scope, enum MDBX_chk_severity severity, const char *fmt, ...);
 
 /* global.c */
-MDBX_MAYBE_UNUSED MDBX_INTERNAL bool sysram_report_legacy(void);
-
 /* The RAM-derived estimate (pages) behind the default database geometry:
  * the host-wide figures, never the ones clamped by the process's memory
  * limit - a database file need not fit in RAM, so the limit must not

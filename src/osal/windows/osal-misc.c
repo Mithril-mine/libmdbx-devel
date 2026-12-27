@@ -235,23 +235,6 @@ const char *osal_getenv_singlethreaded(const char *name, bool secure) {
   return buf;
 }
 
-int osal_getenv_direct(const char *name, char *buf, size_t size) {
-  /* the SetLastError(ERROR_SUCCESS) reset: a success-with-empty value is
-   * not masked by a stale ERROR_ENVVAR_NOT_FOUND - the OSAL helper's own
-   * trick above. No shared state, unlike the init-only buffer of
-   * osal_getenv_singlethreaded(). */
-  SetLastError(ERROR_SUCCESS);
-  const DWORD length = GetEnvironmentVariableA(name, buf, (DWORD)size);
-  if (length == 0)
-    /* present-but-empty vs absent, told apart by the reason */
-    return (GetLastError() == ERROR_ENVVAR_NOT_FOUND) ? -1 : 0;
-  if (length >= size)
-    /* too small: the required size including the null was returned, and
-     * nothing usable was written */
-    return -1;
-  return (int)length;
-}
-
 /*--------------------------------------------------------------------------*/
 
 /* > dist-cutoff-begin */

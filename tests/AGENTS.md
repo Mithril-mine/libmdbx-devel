@@ -61,6 +61,11 @@
   destructor restores it on every exit path (a failed `ASSERT_*`
   included), so a TEST that sets a variable inside the window cannot leak
   it into the next unit of a merged binary.
+- `tests/support/legacy-mode-guard.h++` — the `legacy_mode_guard` RAII
+  owner of the process-wide `MDBX_SYSRAM_LEGACY` reporting-mode toggle
+  (`mdbx_tst_sysram_report_legacy()` of the testing API): the constructor
+  installs the mode, the destructor restores the previous one on every
+  exit path (a failed `ASSERT_*` included).
 - `tests/support/child-log.h++` — the captured-output bundle of a test that
   spawns a child through `tool_runner::run()`: `mdbx_tst::child_log_path()`
   derives the `<unit>-child.log` name, `mdbx_tst::slurp()` reads the whole
