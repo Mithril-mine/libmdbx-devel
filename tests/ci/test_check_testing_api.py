@@ -141,7 +141,7 @@ def test_quoted_source_is_registered():
 
 
 def test_unit_name_export_is_pinned():
-    # the load-bearing export: both registering functions of
+    # the load-bearing export: the registering functions of
     # cmake/testing.cmake carry the MDBX_TST_UNIT_NAME APPEND, no caller
     # in tests/**/CMakeLists.txt replaces the ENVIRONMENT chain, and the
     # bodies themselves hold the APPEND-only contract (the DLL PATH APPEND
@@ -159,7 +159,11 @@ def test_unit_name_export_body_set_is_flagged():
     append_re = (r'set_property\(TEST \$\{name\} APPEND PROPERTY\s*'
                  r'\n\s*ENVIRONMENT "MDBX_TST_UNIT_NAME=\$\{name\}"\)')
     parts = re.split("(" + append_re + ")", testing)
-    assert len(parts) == 5
+    # three compliant appenders carry the spelling today - add_gtest(),
+    # add_gtest_unit() and the whole-binary add_gtest_full() of issue 798 -
+    # and re.split() yields 2n+1 parts: the +2 against the old 5 are the
+    # third match and the between-part it adds
+    assert len(parts) == 7
     with tempfile.TemporaryDirectory() as root:
         os.makedirs(os.path.join(root, "cmake"))
         os.makedirs(os.path.join(root, "tests"))
@@ -169,13 +173,15 @@ def test_unit_name_export_body_set_is_flagged():
                 ("add_gtest", parts[0] + parts[1] + parts[2].replace(
                     "endif()",
                     'set_tests_properties(${name} PROPERTIES ENVIRONMENT "A=1")\n        endif()', 1)
-                 + parts[3] + parts[4]),
+                 + parts[3] + parts[4] + parts[5] + parts[6]),
                 ("add_gtest_unit", parts[0] + parts[1] + parts[2] + parts[3] + parts[4].replace(
                     "endif()",
-                    'set_tests_properties(${name} PROPERTIES ENVIRONMENT "A=1")\n        endif()', 1)),
+                    'set_tests_properties(${name} PROPERTIES ENVIRONMENT "A=1")\n        endif()', 1)
+                 + parts[5] + parts[6]),
                 # the clean direction: the appended DLL PATH spelling of
                 # add_gtest() is the contract's admitted form
-                ("clean", parts[0] + parts[1] + parts[2] + parts[3] + parts[4])):
+                ("clean", parts[0] + parts[1] + parts[2] + parts[3] + parts[4]
+                 + parts[5] + parts[6])):
             with open(os.path.join(root, "cmake", "testing.cmake"), "w") as f:
                 f.write(injected)
             problems = cta.check_unit_name_export(root)
@@ -221,9 +227,13 @@ def test_unit_name_export_mutations_are_flagged():
             assert "function(add_gtest)" in problems[0] and "does not export" in problems[0]
         # the add_gtest_unit() append dropped: named likewise
         parts = re.split("(" + append_re + ")", testing)
-        assert len(parts) == 5
+        # 7 = 2*3+1: the third compliant match is add_gtest_full()'s append
+        # (the whole-binary entries of issue 798) - it stays intact here, so
+        # the mutation is the only violation the checker sees
+        assert len(parts) == 7
         with open(os.path.join(root, "cmake", "testing.cmake"), "w") as f:
-            f.write(parts[0] + parts[1] + parts[2] + "# the export dropped" + parts[4])
+            f.write(parts[0] + parts[1] + parts[2] + "# the export dropped"
+                    + parts[4] + parts[5] + parts[6])
         problems = cta.check_unit_name_export(root)
         assert len(problems) == 1
         assert "function(add_gtest_unit)" in problems[0] and "does not export" in problems[0]

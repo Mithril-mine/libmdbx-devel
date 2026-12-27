@@ -146,7 +146,13 @@ TEST(log_file_selftest, truncate_once_append_within_process) {
  * name - the same ENVIRONMENT chain exports the timeout scale for every
  * entry it registers, so its presence marks one, and a dropped cmake
  * APPEND turns this pin red on the CI cells; a direct local run exports
- * neither and skips the leg. */
+ * neither and skips the leg. The whole-binary `<cluster>-full` entries of
+ * the merged clusters (the add_gtest_full() helper, issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/798) are the
+ * second registered shape: they run every unit of the cluster in the one
+ * process and export the entry's own name - the run's shared record file -
+ * so the run-shape leg admits it (the export's presence, the catch of a
+ * misspelled literal, holds for both shapes). */
 TEST(log_file_selftest, derive_record_name_legs_and_ci_export) {
   EXPECT_EQ(unit_log_file::derive_record_name("log-file-selftest", {"/path/t_x"}), "log-file-selftest.log");
   EXPECT_EQ(unit_log_file::derive_record_name(nullptr, {"/path/t_x"}), "t_x.log");
@@ -167,7 +173,20 @@ TEST(log_file_selftest, derive_record_name_legs_and_ci_export) {
   if (mdbx_tst_getenv("MDBX_TEST_TIMEOUT_SCALE")) {
     ASSERT_NE(mdbx_tst_getenv(unit_log_file::kUnitNameEnv), nullptr)
         << "the ctest registration must export " << unit_log_file::kUnitNameEnv;
-    EXPECT_STREQ(mdbx_tst_getenv(unit_log_file::kUnitNameEnv), "log-file-selftest");
+    const testing::UnitTest *const run = testing::UnitTest::GetInstance();
+    if (run->test_to_run_count() == run->total_test_count()) {
+      /* the whole-binary (unfiltered) shape: the export names the entry,
+       * not this unit - it must still be present and non-empty. The counts'
+       * equality is the unfiltered shape's signature only while the cluster
+       * carries no gtest-level DISABLED_ test (total_test_count() counts
+       * one, test_to_run_count() does not): a cluster that grows one flips
+       * this leg back to the strict branch and reddens the entry - revisit
+       * the check then. */
+      EXPECT_STRNE(mdbx_tst_getenv(unit_log_file::kUnitNameEnv), "")
+          << "the whole-binary entry must export its own record name";
+    } else {
+      EXPECT_STREQ(mdbx_tst_getenv(unit_log_file::kUnitNameEnv), "log-file-selftest");
+    }
   }
 }
 

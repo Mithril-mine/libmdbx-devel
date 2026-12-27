@@ -655,6 +655,34 @@ add_ut(actor-prng-seed-gh0658 SOURCE "actor-prng-seed-gh0658.c++" LABELS "ut;ut.
 # (the ASAN options, the scale, MDBX_TST_UNIT_NAME) must survive
 set_property(TEST actor-prng-seed-gh0658 APPEND PROPERTY ENVIRONMENT "MDBX_TEST_EXE=$<TARGET_FILE:mdbx_test>")
 
+# The per-cluster whole-binary entries (the add_gtest_full() helper, issue
+# https://github.com/Mithril-mine/libmdbx-devel/issues/798): each runs its
+# cluster's binary unfiltered, all its units in the one process under
+# --gtest_shuffle, so the "unit restores process-global state" rule of
+# tests/AGENTS.md is enforced by CI instead of a manual run (the gh0116
+# dangling-logger class of leak). The TIMEOUT is the sum of the cluster's
+# per-unit manifest bases (tests/test-timeouts.cmake) - the ~3x reference
+# envelope of the whole-binary run, the calibration one level up; the value
+# rides the same directory scale call below. PROBES mirrors the filtered
+# entries: only the clusters carrying the probe-driven units' own
+# MDBX_PROBES=1 exports pass it on (the activation engages the
+# per-operation probe sites of every unit in the run - a cost the
+# unactivated calibration does not cover, see add_gtest_full()). The gated
+# clusters keep their entries tied to their targets (the tools/probes
+# gates, the POSIX-only pairs): where the target is absent the entry is
+# absent, like get-cached-full.
+add_gtest_full(t_issues-txn issues-txn-full TIMEOUT 3000 PROBES LABELS "ut;ut.issues;ut.heavy")
+add_gtest_full(t_issues-cursor-tree issues-cursor-tree-full TIMEOUT 1230 LABELS "ut;ut.issues;ut.heavy")
+add_gtest_full(t_issues-cxx-api issues-cxx-api-full TIMEOUT 630 LABELS "ut;ut.issues;ut.heavy")
+add_gtest_full(t_issues-env-io issues-env-io-full TIMEOUT 1200 PROBES LABELS "ut;ut.issues;ut.heavy")
+add_gtest_full(t_issues-gc-defrag issues-gc-defrag-full TIMEOUT 1140 LABELS "ut;ut.issues;ut.heavy")
+add_gtest_full(t_issues-fork issues-fork-full TIMEOUT 750 LABELS "ut;ut.issues;ut.heavy")
+add_gtest_full(t_issues-tools issues-tools-full TIMEOUT 270 LABELS "ut;ut.issues;ut.heavy")
+add_gtest_full(t_issues-posix-env issues-posix-env-full TIMEOUT 240 LABELS "ut;ut.issues;ut.heavy")
+add_gtest_full(t_issues-posix-fork issues-posix-fork-full TIMEOUT 390 LABELS "ut;ut.issues;ut.heavy")
+add_gtest_full(t_issues-probes issues-probes-full TIMEOUT 450 PROBES LABELS "ut;ut.issues;ut.heavy")
+add_gtest_full(t_issues-probes-defs issues-probes-defs-full TIMEOUT 210 PROBES LABELS "ut;ut.issues;ut.heavy")
+
 # Scale the registered tests' TIMEOUTs by the platform/configuration factor
 # (see cmake/utils.cmake): the per-directory call keeps the issues' tests in
 # their own directory scope covered.

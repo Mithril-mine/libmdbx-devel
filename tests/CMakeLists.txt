@@ -610,6 +610,10 @@ else()
     add_gtest_merged(t_details-engines SOURCES
         ut/details/details_pnl.c++ ut/details/details_troika_fsm.c++
         ut/details/details_gc_dense_solve.c++ ut/details/details_scan4seq.c++)
+    # The whole-binary run of the cluster (the add_gtest_full() helper, issue
+    # https://github.com/Mithril-mine/libmdbx-devel/issues/798); the TIMEOUT
+    # is the sum of the cluster's per-unit manifest bases.
+    add_gtest_full(t_details-engines details-engines-full TIMEOUT 150 LABELS "ut;ut.details;ut.heavy")
     add_gtest_unit(t_details-engines pnl SUITE pnl LABELS "ut;ut.details;ut.gc")
     add_ut(rkl SOURCE ut/details/details_rkl.c++)
     set_tests_properties(rkl PROPERTIES LABELS "ut;ut.details;ut.gc")
@@ -697,6 +701,15 @@ else()
       endif()
       set_property(TEST probes-ipc APPEND PROPERTY
         ENVIRONMENT "MDBX_PROBES=1")
+      # The whole-binary run of the cluster (the add_gtest_full() helper, issue
+      # https://github.com/Mithril-mine/libmdbx-devel/issues/798); the TIMEOUT
+      # is the sum of the cluster's per-unit manifest bases.
+      add_gtest_full(t_details-probes details-probes-full TIMEOUT 150 PROBES LABELS "ut;ut.details;ut.heavy")
+      if(WIN32 AND TARGET t_details-probes)
+        # the probe-page/IPC handshake hangs on Windows (the two units' DISABLED
+        # marks above): the whole-binary run carries the same mark
+        set_tests_properties(details-probes-full PROPERTIES DISABLED TRUE)
+      endif()
     endif()
 
     add_ut(global-init SOURCE ut/api/global_init.c++ LIBRARY mdbx-static)
@@ -723,6 +736,10 @@ else()
           ut/details/meta_validate_corpus.c++ ut/details/crafted_meta_v039.c++
           ut/details/crafted_meta_v023.c++ ut/details/crafted_meta_v636.c++
           ut/details/alias_orphan_reservations.c++)
+      # The whole-binary run of the cluster (the add_gtest_full() helper, issue
+      # https://github.com/Mithril-mine/libmdbx-devel/issues/798); the TIMEOUT
+      # is the sum of the cluster's per-unit manifest bases.
+      add_gtest_full(t_details-meta-corpus details-meta-corpus-full TIMEOUT 150 LABELS "ut;ut.details;ut.heavy")
       add_gtest_unit(t_details-meta-corpus meta-validate-corpus SUITE meta_validate_corpus
           LABELS "ut;ut.details;ut.env")
       # the https://github.com/Mithril-mine/libmdbx-devel/issues/485 crafted-meta regression: crafted-meta-v039
@@ -752,6 +769,10 @@ else()
       endif()
       add_gtest_merged(t_dbi-capi SOURCES
           ut/dbi/rename_dbi.c++ ut/dbi/nested_drop_abort.c++)
+      # The whole-binary run of the cluster (the add_gtest_full() helper, issue
+      # https://github.com/Mithril-mine/libmdbx-devel/issues/798); the TIMEOUT
+      # is the sum of the cluster's per-unit manifest bases.
+      add_gtest_full(t_dbi-capi dbi-capi-full TIMEOUT 60 LABELS "ut;ut.dbi;ut.heavy")
       add_gtest_unit(t_dbi-capi rename-dbi SUITE rename_dbi LABELS "ut;ut.dbi")
       add_gtest_unit(t_dbi-capi nested-drop-abort SUITE nested_drop_abort LABELS "ut;ut.dbi;ut.txn")
       # walk-contracts owns its handles through the C++ API as well: placed as the blocks above.
@@ -768,6 +789,10 @@ else()
             ut/cursor/cursor_closing.c++ ut/cursor/cursor-api.c++
             ut/cursor/cursor-multis.c++ ut/cursor/delete_after_tail.c++
             ut/cursor/delete_range_contracts.c++)
+        # The whole-binary run of the cluster (the add_gtest_full() helper,
+        # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
+        # TIMEOUT is the sum of the cluster's per-unit manifest bases.
+        add_gtest_full(t_cursor-ops cursor-ops-full TIMEOUT 420 LABELS "ut;ut.cursor;ut.heavy")
         add_gtest_unit(t_cursor-ops cursor-closing SUITE cursor_closing LABELS "ut;ut.cursor;ut.heavy")
         # The dbi-core merged binary (the t_cursor-ops scheme): the four
         # C++-API dbi units share one executable, the per-unit ctest entries
@@ -778,6 +803,10 @@ else()
         add_gtest_merged(t_dbi-core SOURCES
             ut/dbi/early_close_dbi.c++ ut/dbi/maindb_ordinal.c++
             ut/dbi/dbi.c++ ut/dbi/dbi-defer.c++)
+        # The whole-binary run of the cluster (the add_gtest_full() helper,
+        # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
+        # TIMEOUT is the sum of the cluster's per-unit manifest bases.
+        add_gtest_full(t_dbi-core dbi-core-full TIMEOUT 120 LABELS "ut;ut.dbi;ut.heavy")
         add_gtest_unit(t_dbi-core early-close-dbi SUITE early_close_dbi LABELS "ut;ut.dbi;ut.env")
         add_gtest_unit(t_dbi-core maindb-ordinal SUITE maindb_ordinal LABELS "ut;ut.dbi")
         add_ut(dupfix-multiple SOURCE ut/dbi/dupfix_multiple.c++)
@@ -807,6 +836,10 @@ else()
             ut/cursor/multi-page-nav.c++ ut/cursor/key-comparators.c++
             ut/cursor/foliage-nav.c++ ut/cursor/foliage-dupfix.c++
             ut/cursor/multivalue-nav.c++)
+        # The whole-binary run of the cluster (the add_gtest_full() helper,
+        # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
+        # TIMEOUT is the sum of the cluster's per-unit manifest bases.
+        add_gtest_full(t_cursor-nav cursor-nav-full TIMEOUT 510 LABELS "ut;ut.cursor;ut.heavy")
         add_gtest_unit(t_cursor-nav doubtless-positioning SUITE doubtless_positioning LABELS "ut;ut.cursor;ut.heavy")
         # The txn-section merged binary (the t_api-surface scheme of issue
         # https://github.com/Mithril-mine/libmdbx-devel/issues/656): the per-unit ctest entries run it with
@@ -819,6 +852,10 @@ else()
         add_gtest_merged(t_txn-core SOURCES
             ut/txn/crunched_delete.c++ ut/txn/txn.c++ ut/txn/txn-dataops.c++
             ut/txn/txn-park.c++ ut/txn/reverse_insertions.c++)
+        # The whole-binary run of the cluster (the add_gtest_full() helper,
+        # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
+        # TIMEOUT is the sum of the cluster's per-unit manifest bases.
+        add_gtest_full(t_txn-core txn-core-full TIMEOUT 270 LABELS "ut;ut.txn;ut.heavy")
         add_gtest_unit(t_txn-core crunched-delete SUITE crunched_delete LABELS "ut;ut.txn;ut.heavy")
         add_gtest_unit(t_cursor-nav distance-scroll-distribute SUITE distance_scroll_distribute LABELS "ut;ut.cursor;ut.heavy")
         add_gtest_unit(t_dbi-core dbi SUITE ut_dbi LABELS "ut;ut.dbi")
@@ -850,6 +887,10 @@ else()
             ut/api/log-file-selftest.c++ ut/api/managed-lifecycle.c++ ut/api/test-env-selftest.c++
             ut/api/cursor_contracts.c++ ut/api/fluent-params.c++
             ut/api/chk-verdicts.c++ ut/api/transforms.c++)
+        # The whole-binary run of the cluster (the add_gtest_full() helper,
+        # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
+        # TIMEOUT is the sum of the cluster's per-unit manifest bases.
+        add_gtest_full(t_api-surface api-surface-full TIMEOUT 600 LABELS "ut;ut.api;ut.heavy")
         add_gtest_unit(t_api-surface buffers SUITE ut_buffers LABELS "ut;ut.api")
         add_ut(bunches-removal SOURCE ut/gc/bunches_removal.c++)
         # The gc merged binaries (the t_api-surface scheme of issue https://github.com/Mithril-mine/libmdbx-devel/issues/656):
@@ -859,11 +900,19 @@ else()
         # flag-compatibility rule).
         add_gtest_merged(t_gc-reclaim SOURCES
             ut/gc/gc-retire.c++ ut/gc/gc-dense-packing.c++)
+        # The whole-binary run of the cluster (the add_gtest_full() helper,
+        # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
+        # TIMEOUT is the sum of the cluster's per-unit manifest bases.
+        add_gtest_full(t_gc-reclaim gc-reclaim-full TIMEOUT 1410 LABELS "ut;ut.gc;ut.heavy")
         add_gtest_unit(t_gc-reclaim gc-retire SUITE ut_gc_retire LABELS "ut;ut.gc")
         add_gtest_unit(t_gc-reclaim gc-dense-packing SUITE ut_gc_dense_packing LABELS "ut;ut.gc")
         # The defrag merged binary (the t_gc-reclaim scheme above).
         add_gtest_merged(t_gc-defrag SOURCES
             ut/gc/defrag-gc-binding.c++ ut/gc/defrag-steady.c++)
+        # The whole-binary run of the cluster (the add_gtest_full() helper,
+        # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
+        # TIMEOUT is the sum of the cluster's per-unit manifest bases.
+        add_gtest_full(t_gc-defrag gc-defrag-full TIMEOUT 600 LABELS "ut;ut.gc;ut.heavy")
         add_gtest_unit(t_gc-defrag defrag-gc-binding SUITE ut_defrag_gc_binding LABELS "ut;ut.gc")
         add_gtest_unit(t_gc-defrag defrag-steady SUITE ut_defrag_steady LABELS "ut;ut.gc")
         # POSIX-only: fork()/waitpid()/sys/wait.h (см. second-open-locks-gh0059 и пр.)
@@ -913,6 +962,10 @@ else()
             ut/cxx/raii-lifecycles.c++ ut/cxx/txn-metadata.c++
             ut/cxx/transcoders-matrix.c++ ut/cxx/put-flags.c++
             ut/cxx/estimate.c++ ut/cxx/put-matrix.c++ ut/cxx/get-ex.c++)
+        # The whole-binary run of the cluster (the add_gtest_full() helper,
+        # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
+        # TIMEOUT is the sum of the cluster's per-unit manifest bases.
+        add_gtest_full(t_cxx-txn cxx-txn-full TIMEOUT 330 LABELS "ut;ut.cxx;ut.heavy")
         add_gtest_unit(t_cxx-txn commit-latency SUITE ut_commit_latency LABELS "ut;ut.cxx")
         add_gtest_unit(t_cxx-txn exceptions SUITE ut_exceptions LABELS "ut;ut.cxx")
         add_gtest_unit(t_cxx-txn raii-lifecycles SUITE ut_raii_lifecycles LABELS "ut;ut.cxx")
@@ -920,6 +973,10 @@ else()
         add_gtest_merged(t_api-gc SOURCES
             ut/api/defrag-cycle.c++ ut/api/defrag-contract.c++
             ut/api/defrag-cursors.c++)
+        # The whole-binary run of the cluster (the add_gtest_full() helper,
+        # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
+        # TIMEOUT is the sum of the cluster's per-unit manifest bases.
+        add_gtest_full(t_api-gc api-gc-full TIMEOUT 720 LABELS "ut;ut.api;ut.heavy")
         add_gtest_unit(t_api-gc defrag-cycle SUITE ut_defrag_cycle LABELS "ut;ut.api")
         add_gtest_unit(t_api-gc defrag-contract SUITE defrag_contract LABELS "ut;ut.api;ut.gc")
         if(MDBX_PROBES)
@@ -986,6 +1043,10 @@ else()
         # The cached-cluster merged binary (the t_api-surface scheme).
         add_gtest_merged(t_api-cached SOURCES
             ut/api/cache-get.c++ ut/api/cursor-batch.c++)
+        # The whole-binary run of the cluster (the add_gtest_full() helper,
+        # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
+        # TIMEOUT is the sum of the cluster's per-unit manifest bases.
+        add_gtest_full(t_api-cached api-cached-full TIMEOUT 60 LABELS "ut;ut.api;ut.heavy")
         add_gtest_unit(t_api-cached cursor-batch SUITE ut_cursor_batch LABELS "ut;ut.api;ut.cursor")
         add_gtest_unit(t_api-cached cache-get SUITE ut_cache_get LABELS "ut;ut.api;ut.txn")
         add_gtest_unit(t_api-surface transforms SUITE ut_transforms LABELS "ut;ut.api;ut.cxx")
@@ -997,6 +1058,10 @@ else()
             ut/cxx/buffer-clone-silo.c++ ut/cxx/buffer-empty-copy.c++ ut/cxx/buffer-aliasing.c++
             ut/cxx/buffer-null-source.c++
             ut/cxx/key-from.c++)
+        # The whole-binary run of the cluster (the add_gtest_full() helper,
+        # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
+        # TIMEOUT is the sum of the cluster's per-unit manifest bases.
+        add_gtest_full(t_cxx-slice cxx-slice-full TIMEOUT 240 LABELS "ut;ut.cxx;ut.heavy")
         add_gtest_unit(t_cxx-slice slice-view SUITE ut_slice_view LABELS "ut;ut.cxx")
         add_gtest_unit(t_cxx-slice key-from SUITE ut_key_from LABELS "ut;ut.cxx")
         add_gtest_unit(t_cxx-slice buffer-clone-silo SUITE ut_buffer_clone_silo LABELS "ut;ut.cxx")
@@ -1046,6 +1111,10 @@ else()
           # cut fail before or after a deletion
           # (issue https://github.com/Mithril-mine/libmdbx-devel/issues/670).
           add_gtest_merged(t_cursor-probes SOURCES ut/cursor/cut-txn-error-probes.c++)
+          # The whole-binary run of the cluster (the add_gtest_full() helper,
+          # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
+          # TIMEOUT is the sum of the cluster's per-unit manifest bases.
+          add_gtest_full(t_cursor-probes cursor-probes-full TIMEOUT 30 PROBES LABELS "ut;ut.cursor;ut.heavy")
           # The unit drives the probe-bus through probe-ctl.h++, whose
           # declaration gates on MDBX_PROBES (the t_issues-probes-defs scheme).
           if(TARGET t_cursor-probes)
@@ -1089,6 +1158,10 @@ else()
         # removed together with the fix.
         add_gtest_merged(t_durability-windows SOURCES
             ut/durability/windows-mmap-extent.c++ ut/durability/windows-lck-race.c++)
+        # The whole-binary run of the cluster (the add_gtest_full() helper,
+        # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
+        # TIMEOUT is the sum of the cluster's per-unit manifest bases.
+        add_gtest_full(t_durability-windows durability-windows-full TIMEOUT 960 LABELS "ut;ut.durability;ut.heavy")
         add_gtest_unit(t_durability-windows windows-mmap-extent SUITE windows_mmap_extent LABELS "ut;ut.durability")
         add_gtest_unit(t_durability-windows windows-lck-race SUITE windows_lck_race LABELS "ut;ut.durability")
         if(NOT WIN32)
@@ -1100,6 +1173,10 @@ else()
           add_gtest_merged(t_durability-crash SOURCES
               ut/durability/crash-storm.c++ ut/durability/crash-windows.c++
               ut/durability/lock-events.c++)
+          # The whole-binary run of the cluster (the add_gtest_full() helper,
+          # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
+          # TIMEOUT is the sum of the cluster's per-unit manifest bases.
+          add_gtest_full(t_durability-crash durability-crash-full TIMEOUT 240 PROBES LABELS "ut;ut.durability;ut.heavy")
           if(MDBX_PROBES)
             # Same as t_get-cached: C++ test TUs do not see the internal
             # config-cmake.h define, and the crash_storm/crash_windows
@@ -1147,6 +1224,10 @@ else()
           # deprivation - no probe arming, kept out of the crash family.
           add_gtest_merged(t_durability-recovery SOURCES
               ut/durability/dead-owner.c++ ut/durability/lck-less.c++)
+          # The whole-binary run of the cluster (the add_gtest_full() helper,
+          # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
+          # TIMEOUT is the sum of the cluster's per-unit manifest bases.
+          add_gtest_full(t_durability-recovery durability-recovery-full TIMEOUT 120 LABELS "ut;ut.durability;ut.heavy")
           add_gtest_unit(t_durability-recovery dead-owner SUITE dead_owner LABELS "ut;ut.durability")
           # The path of the binary for the release-wake case, which starts a
           # second copy of it as the holder of the write lock (the way
@@ -1275,6 +1356,10 @@ else()
     # identified purely by environment variables.
     add_gtest_merged(t_tools-cli SOURCES
         ut/tools/roundtrip-fuzz.c++)
+    # The whole-binary run of the cluster (the add_gtest_full() helper, issue
+    # https://github.com/Mithril-mine/libmdbx-devel/issues/798); the TIMEOUT
+    # is the sum of the cluster's per-unit manifest bases.
+    add_gtest_full(t_tools-cli tools-cli-full TIMEOUT 120 LABELS "ut;ut.tools;ut.heavy")
 
     # The deterministic dump/load/copy round-trip family (https://github.com/Mithril-mine/libmdbx-devel/issues/552): a
     # shape x seed matrix feeding byte-exact scans of the reloaded and copied

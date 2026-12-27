@@ -155,6 +155,41 @@ not semantics — the owner may wish to re-classify or re-home the one-sentence
 rule ("checking reads of safe64 words are atomic") in the lemma or
 tests/AGENTS.md; it is recorded at the site only for now.
 
+## 8. The gh0798-whole-binary lane: the compat-audit-windows cells have no `-full$` exclusion (owner decision)
+
+The whole-binary lane (issue #798) extends the Windows wall protection: the
+win-gate and win-nightly cells that lacked any `ctest.exclude` (ten cells:
+the two win-gate Release runners and the eight win-nightly ctest runners)
+now carry the same
+`crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$`
+pattern as the other 29 Windows cells, so the 31 new `<slug>-full`
+entries stay out of every scheduled nightly full-scope Windows run
+(win-gate and win-nightly; the nightly job cap is 60 minutes; the summed
+budgets of the new entries alone are 16770 s — 7260 s in
+tests/CMakeLists.txt plus 9510 s in tests/ut/issues/CMakeLists.txt).
+Two texts were aligned with that actual extent (tests/AGENTS.md, the
+merged-clusters rule; tests/ci/config.json notes).
+
+Left open, for the owner: the compat-audit-windows profile (59 cells, the
+weekly full-scope audit night, same ci-windows scope=full resolution and
+the same 60-minute job cap) still carries no `-full$` exclusion — those
+cells run everything today, `rkl-full` and `get-cached-full` included, so
+the audit already accepts the heaviest entries. Adding the pattern there
+protects the same cap but silently drops the pair from the audit's
+Windows runs (they remain covered by the linux/mac/android nightlies);
+leaving it as is adds the 31 entries' wall to the weekly audit. This lane
+does not decide the audit's composition; the same question covers the
+dispatch-only win-arm64 cells that belong to the audit's profile-less
+mass, and the two dispatch-reachable Windows full-scope cells of no
+profile (`win-cxx-v142-win2022-win32-release-std20`,
+`win-cxx-v145-winlatest-x64-release-std23`; both keep `"ctest": null`,
+neither belongs to win-gate or win-nightly) — a ci-dispatch of a
+full-scope profile (full, fail-safe) with scope=full runs every
+`<slug>-full` entry on them today, so the config note's "carried by the
+other nightlies alone" holds for the scheduled cells only. Until
+decided, the weekly audit may redden on the job cap once the
+`<slug>-full` entries land.
+
 ---
 
 # QUESTIONS.md — gh0552-tools-roundtrip (issue #552, the tools round-trip half)
