@@ -7,7 +7,10 @@ description: Profile for building libmdbx and running CI on all platforms — CI
 
 > Обязательный контекст: [`docs/engineering/test-durability-strategy.md`](../../../docs/engineering/test-durability-strategy.md),
 > [`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants/) (amalgamation),
-> [`docs/engineering/build.md`](../../../docs/engineering/build.md).
+> [`docs/engineering/build.md`](../../../docs/engineering/build.md),
+> [`skynet/knowledge-codex.md`](../../../skynet/knowledge-codex.md) (процесс
+> знания — обязателен для всех профилей),
+> [`skills/shared/memory-hygiene/SKILL.md`](../../shared/memory-hygiene/SKILL.md).
 
 ## Область
 

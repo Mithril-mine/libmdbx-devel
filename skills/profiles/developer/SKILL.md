@@ -6,7 +6,10 @@ description: Profile for developing libmdbx features — new API functions and w
 # Developer profile — развитие libmdbx
 
 > Обязательный контекст: [`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants/),
-> [`docs/engineering/test-durability-strategy.md`](../../../docs/engineering/test-durability-strategy.md).
+> [`docs/engineering/test-durability-strategy.md`](../../../docs/engineering/test-durability-strategy.md),
+> [`skynet/knowledge-codex.md`](../../../skynet/knowledge-codex.md) (процесс
+> знания — обязателен для всех профилей),
+> [`skills/shared/memory-hygiene/SKILL.md`](../../shared/memory-hygiene/SKILL.md).
 
 ## Область
 

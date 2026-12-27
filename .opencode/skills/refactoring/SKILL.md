@@ -7,7 +7,10 @@ description: Profile for deep refactoring of libmdbx (B+tree/CoW/GC/API) under c
 
 > Обязательный контекст: [`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants/),
 > [`docs/engineering/test-durability-strategy.md`](../../../docs/engineering/test-durability-strategy.md),
-> [`docs/engineering/module-lock-matrix.md`](../../../docs/engineering/module-lock-matrix.md).
+> [`docs/engineering/module-lock-matrix.md`](../../../docs/engineering/module-lock-matrix.md),
+> [`skynet/knowledge-codex.md`](../../../skynet/knowledge-codex.md) (процесс
+> знания — обязателен для всех профилей),
+> [`skills/shared/memory-hygiene/SKILL.md`](../../../skills/shared/memory-hygiene/SKILL.md).
 
 ## Область
 
