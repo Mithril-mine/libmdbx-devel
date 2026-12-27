@@ -218,11 +218,16 @@ Full workflow: [skynet/skill-tree.md](skill-tree.md).
 ## The background round
 
 Self-improvement and the engineering documentation run as a bounded round in
-the background. The round is meant to run on a schedule — the
-`skynet-schedule` automation is introduced by a separate task; until it
-exists, the owner launches the round manually between the tasks. Nothing
-waits for the round, and a task does not start it; the target cadence —
-once a week — is the owner's to set. The
+the background. The round runs on a schedule — the ZCode automation
+`skynet-schedule` launches it at least once every two weeks, and the owner
+may run it more often, up to daily. The automation's fixed start prompt —
+[skynet/background-round-start-prompt.md](background-round-start-prompt.md)
+(`@anchor:background-round-start-prompt`) — enters the `skynet-schedule`
+worktree, switches to `master`, pulls and executes the task in
+[skynet/background-round-task.md](background-round-task.md)
+(`@anchor:background-round-task`); the task description lives in git and is
+edited as needed. The owner may also launch the round manually. Nothing
+waits for the round, and a task does not start it. The
 self-improvement rules it serves are in [AGENTS.md](../AGENTS.md)
 ("Self-improvement: the rules learn from the work"); the knowledge process
 the round serves — the lifecycle, the delivery, the two loops, the metrics —

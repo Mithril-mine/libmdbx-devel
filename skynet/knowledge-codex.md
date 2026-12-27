@@ -227,11 +227,17 @@ kaizen-principles); правило, игнорированное дважды, �
 обратимость, внедрение отдельной задачей, наблюдения участников) —
 [skills/shared/kaizen-principles/SKILL.md](../skills/shared/kaizen-principles/SKILL.md).
 
-**Каденция.** Фоновый раунд задуман как запускаемый по расписанию:
-автоматизация (`skynet-schedule`) вводится отдельной задачей; до её
-появления раунд запускает владелец вручную между задачами. Ничего не ждёт
-раунда, и задача сама его не запускает. Целевая каденция — раз в неделю;
-каденцию задаёт владелец. Порядок шагов раунда и его границы —
+**Каденция.** Фоновый раунд запускается автоматизацией ZCode
+`skynet-schedule`; её фиксированный стартовый промпт —
+[skynet/background-round-start-prompt.md](background-round-start-prompt.md)
+(`@anchor:background-round-start-prompt`) — переход в worktree
+`skynet-schedule`, переключение на `master`, `git pull` и выполнение задачи
+из [skynet/background-round-task.md](background-round-task.md)
+(`@anchor:background-round-task`); описание задачи живёт в git, владелец
+правит его по необходимости. Периодичность — не реже одного раза в две
+недели; владелец может запускать чаще, вплоть до ежедневной, а если
+автоматизация не запущена — запустить раунд вручную. Ничего не ждёт раунда,
+и задача сама его не запускает. Порядок шагов раунда и его границы —
 [skynet/AGENTS-swarm.md](AGENTS-swarm.md), «The background round».
 
 <!-- @anchor: knowledge-codex-metrics -->
