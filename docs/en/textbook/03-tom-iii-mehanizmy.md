@@ -814,8 +814,8 @@ shared access to an already-open database, not the data file itself.
 > priority inheritance: with it glibc lets several processes at once into a non-robust mutex whose
 > holder has died, and parallel writers corrupt the database. Because of the missing recovery the
 > auto-selection avoids this mode: where robust mutexes are undetectable it falls back to `SYSV`,
-> whose semaphores the kernel releases on a process death. Only Android below API level 26, which
-> has no System V semaphores, still gets it. Everywhere else `POSIX2001` is opt-in for the setups
+> whose semaphores the kernel releases on a process death. Only Android, whose kernels have no
+> System V semaphores, still gets `POSIX2001`. Everywhere else it is opt-in for the setups
 > where System V IPC is unusable, with the limitation above accepted deliberately — and with the
 > exclusive re-seize at a fresh open as the only (coarse) repair.
 

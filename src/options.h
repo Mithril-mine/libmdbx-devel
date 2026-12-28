@@ -537,14 +537,15 @@
     !defined(__OHOS__) /* Harmony OS doesn't support robust mutexes at the end of 2025 */
 #define MDBX_LOCKING MDBX_LOCKING_POSIX2008
 #else
-/* Bionic declares the System V semaphore functions only since the API
- * level 26, so below it the SYSV fallback is unbuildable and the
- * POSIX-2001 process-shared mutexes are the only choice (without the
- * dead-owner recovery, see https://github.com/Mithril-mine/libmdbx-devel/issues/565). */
-#if !defined(__ANDROID_API__) || __ANDROID_API__ >= 26
-#define MDBX_LOCKING MDBX_LOCKING_SYSV
-#else
+/* Bionic has no robust mutexes, and Android has no System V semaphores:
+ * bionic declares them since the API level 26, but the kernels are built
+ * without CONFIG_SYSVIPC and answer ENOSYS. So the POSIX-2001 mutexes are
+ * the best choice left there (without the dead-owner recovery so far, see
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/982). */
+#if defined(__ANDROID_API__)
 #define MDBX_LOCKING MDBX_LOCKING_POSIX2001
+#else
+#define MDBX_LOCKING MDBX_LOCKING_SYSV
 #endif
 #endif
 #else /* FreeBSD: the __GLIBC_PREREQ() macro is unavailable there, so the robust check is separate. */
