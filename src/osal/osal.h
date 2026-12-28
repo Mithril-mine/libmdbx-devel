@@ -435,7 +435,9 @@ MDBX_MAYBE_UNUSED void osal_jitter(bool tiny);
 #else
 #define MAX_IO_BYTES UINT32_C(0x3f000000)
 
-#if defined(F_GETLK64) && defined(F_SETLK64) && defined(F_SETLKW64) && !defined(__ANDROID_API__)
+#if defined(F_GETLK64) && defined(F_SETLK64) && defined(F_SETLKW64)
+/* The structure is the wide one even with a 32-bit off_t (32-bit Android), for the
+ * kernel takes the F_OFD_* commands with the 64-bit offsets only. */
 #define MDBX_F_SETLK F_SETLK64
 #define MDBX_F_SETLKW F_SETLKW64
 #define MDBX_F_GETLK F_GETLK64
@@ -447,9 +449,6 @@ MDBX_MAYBE_UNUSED void osal_jitter(bool tiny);
 #define MDBX_FCNTL fcntl
 #endif
 #define MDBX_STRUCT_FLOCK struct flock64
-#ifndef OFF_T_MAX
-#define OFF_T_MAX UINT64_C(0x7fffFFFFfff00000)
-#endif /* OFF_T_MAX */
 #else
 #define MDBX_F_SETLK F_SETLK
 #define MDBX_F_SETLKW F_SETLKW
@@ -458,7 +457,7 @@ MDBX_MAYBE_UNUSED void osal_jitter(bool tiny);
 #define MDBX_STRUCT_FLOCK struct flock
 #endif /* MDBX_F_SETLK, MDBX_F_SETLKW, MDBX_F_GETLK */
 
-#if defined(F_OFD_SETLK64) && defined(F_OFD_SETLKW64) && defined(F_OFD_GETLK64) && !defined(__ANDROID_API__)
+#if defined(F_OFD_SETLK64) && defined(F_OFD_SETLKW64) && defined(F_OFD_GETLK64)
 #define MDBX_F_OFD_SETLK F_OFD_SETLK64
 #define MDBX_F_OFD_SETLKW F_OFD_SETLKW64
 #define MDBX_F_OFD_GETLK F_OFD_GETLK64
@@ -466,10 +465,11 @@ MDBX_MAYBE_UNUSED void osal_jitter(bool tiny);
 #define MDBX_F_OFD_SETLK F_OFD_SETLK
 #define MDBX_F_OFD_SETLKW F_OFD_SETLKW
 #define MDBX_F_OFD_GETLK F_OFD_GETLK
-#ifndef OFF_T_MAX
-#define OFF_T_MAX (((sizeof(off_t) > 4) ? INT64_MAX : INT32_MAX) & ~(size_t)0xFffff)
-#endif /* OFF_T_MAX */
 #endif /* MDBX_F_OFD_SETLK64, MDBX_F_OFD_SETLKW64, MDBX_F_OFD_GETLK64 */
+
+#ifndef OFF_T_MAX
+#define OFF_T_MAX ((sizeof(off_t) > 4) ? INT64_C(0x7fffFFFFfff00000) : INT64_C(0x7ff00000))
+#endif /* OFF_T_MAX */
 
 #endif /* !Windows */
 

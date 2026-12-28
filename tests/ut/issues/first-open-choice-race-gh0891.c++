@@ -85,6 +85,12 @@
  * byte is what routes the opener's seize down the shared ladder to the pinned step - and holds until
  * the parent, opening the database in this process, is refused: the step must answer MDBX_BUSY well
  * before the deadline, where the code without the probe burns the whole deadline first.
+ *
+ * The sixth leg pins the outcome of the choice: on Linux newer than 3.15 the locks belong to the
+ * descriptors. The kernel takes the F_OFD_* commands with the 64-bit offsets only, and
+ * lck_op() silently goes over to the per-process locks when they are refused - 32-bit Android, whose
+ * `struct flock` has the 32-bit ones, lived so
+ * (https://github.com/Mithril-mine/libmdbx-devel/issues/1321).
  */
 #include "mdbx.h"
 #include <gtest/gtest.h>
@@ -107,6 +113,7 @@
 #include <chrono>
 
 #include <atomic>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -578,6 +585,48 @@ void release_and_reap_child(int (&release)[2], const pid_t child) {
     mdbx_env_close(env);
   _exit(rc == MDBX_SUCCESS ? 0 : 1);
 }
+
+#if defined(__linux__) && defined(F_OFD_GETLK)
+/* Opens the database and asks the kernel through another descriptor whose the lock of its pid byte in the lck-file
+ * is. Exits 0 - of a descriptor (the pid in the answer is -1), 1 - of the process or nobody's, 2 - the kernel has no
+ * locks of descriptors, 3 - a failure. */
+[[noreturn]] void child_lock_owner_teller(const char *const db) {
+  MDBX_env *env = nullptr;
+  if (mdbx_env_create(&env) != MDBX_SUCCESS || mdbx_env_open(env, db, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS)
+    _exit(3);
+#if defined(__BIONIC__)
+  struct flock64 query = {};
+#else
+  struct flock query = {} /* a 32-bit glibc widens it for the kernel by itself */;
+#endif /* __BIONIC__ */
+  query.l_type = F_WRLCK;
+  query.l_whence = SEEK_SET;
+  query.l_start = getpid();
+  query.l_len = 1;
+  if (fcntl(open((std::string(db) + MDBX_LOCK_SUFFIX).c_str(), O_RDWR), F_OFD_GETLK, &query) != 0)
+    _exit(errno == EINVAL ? 2 : 3);
+  _exit(query.l_type != F_UNLCK && query.l_pid == -1 ? 0 : 1);
+}
+
+TEST(first_open_choice_race_gh0891, the_locks_belong_to_descriptors) {
+  const env_files_guard guard({"issue_gh0891.db"});
+  MDBX_TST_TIMEOUT_SKIP();
+  /* The child inherits the word, so it must be unchosen here: another test of the process could have made the choice
+   * or have downgraded it. */
+  if (mdbx_tst_lck_fcntl_ops_unchosen() != MDBX_RESULT_TRUE)
+    GTEST_SKIP() << "the build has no fcntl op-codes choice (no OFD locks), or this process has made it already";
+  const pid_t child = fork();
+  ASSERT_GE(child, 0);
+  if (child == 0)
+    child_lock_owner_teller("issue_gh0891.db");
+  const int told = waited_exit_code(child);
+  if (told == 2)
+    GTEST_SKIP() << "the kernel has no OFD locks";
+  ASSERT_NE(3, told) << "the child has failed to open the database, or to ask about its lock";
+  EXPECT_EQ(0, told)
+      << "the library went over to the per-process locks although the kernel has the ones of descriptors";
+}
+#endif /* Linux with the OFD locks */
 
 } // namespace
 
