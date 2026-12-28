@@ -75,6 +75,25 @@ jobs:
         fetch-depth: 0
         submodules: true
 
+    - name: enable core dumps (+ capture probe)
+      # The same capture the registry cells get in ci-run.yml (the owner's
+      # directive, 2026-12-28); the ctest step below raises RLIMIT_CORE
+      # itself. A red here is the runner image drifting, not a test failure.
+      shell: bash
+      env:
+        PROBE_STAGE: ${{ runner.temp }}/mdbx-core-probe
+      run: |
+        set -euo pipefail
+        tests/ci/enable-core-dumps.sh "${RUNNER_TEMP:-/tmp}/mdbx-cores" "$PROBE_STAGE"
+    - name: upload core dump probe (proof-of-concept)
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: core-probe-${{ matrix.os }}
+        path: ${{ runner.temp }}/mdbx-core-probe
+        if-no-files-found: ignore
+        retention-days: 3
+
     - uses: ilammy/msvc-dev-cmd@v1
       if: runner.os == 'Windows'
 
@@ -104,7 +123,27 @@ jobs:
     - name: test
       shell: bash
       run: |
+        # RLIMIT_CORE unlimited for the test processes (the OS-level capture
+        # is the `enable core dumps` step).
+        ulimit -c unlimited 2>/dev/null || true
         # The -R regex pins the registered names of the probe cells;
         # --no-tests=error fails the cell when a rename empties the
         # selection instead of passing a run of nothing.
         ctest --test-dir @ci-probes -R '^probes$|^probes-ipc$|^nested-rollback-restart-gh0103$|^txn-park-clone-gh0104$|^copy-range-fallback-gh0327$|^reader-lock-failure-gh0332$|^remap-suspend-failure-gh0333$|^copy-renew-ousted-gh0337$|^copy-create-direct-gh0331$|^mapsize-fail-remap-gh0334$|^meta-undo-fault-injection-gh0882$|^sibling-dxb-locks-gh0869$|^ntflush-granularity-gh0847$' --output-on-failure --no-tests=error --schedule-random -j 4
+
+    - name: collect core dumps
+      if: failure()
+      shell: bash
+      env:
+        CORE_STAGE: ${{ runner.temp }}/mdbx-cores-upload
+      run: |
+        set -euo pipefail
+        tests/ci/collect-core-dumps.sh "$CORE_STAGE" "${MDBX_TEST_COREDIR:-${RUNNER_TEMP:-/tmp}/mdbx-cores}"
+    - name: upload core dumps
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: cores-${{ matrix.os }}-${{ github.run_id }}
+        path: ${{ runner.temp }}/mdbx-cores-upload
+        if-no-files-found: ignore
+        retention-days: 7

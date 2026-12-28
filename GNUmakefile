@@ -75,8 +75,34 @@ FLAVOR_DIR = $(if $(FLAVOR),@cmake-ninja-$(FLAVOR),@cmake-ninja-build)
 # target directory for `make dist`
 DIST_DIR ?= dist
 # sanitizers
-ASAN_OPTIONS	?=log_path=asan.log:poison_history_size=42
-UBSAN_OPTIONS	?=log_path=ubsan.log:print_stacktrace=1
+# abort_on_error=1: a sanitizer failure abort()s instead of exit(1), so the
+# core dump machinery of the test targets below (and of the CI capture,
+# tests/ci/enable-core-dumps.sh) gets the core - the report still goes to
+# its log/stderr, and the run fails either way.
+ASAN_OPTIONS	?=log_path=asan.log:poison_history_size=42:abort_on_error=1
+UBSAN_OPTIONS	?=log_path=ubsan.log:print_stacktrace=1:abort_on_error=1
+
+# Core dumps for the crash-prone test targets (the owner's directive,
+# 2026-12-28): the recipe line's shell gets RLIMIT_CORE raised and, when the
+# caller has not provided a dump directory, a fresh MDBX_TEST_COREDIR -
+# @tmp/cores/<flavor>/<target>, the stale cores wiped before the run. The
+# guard keeps one source of truth: on CI the job-level MDBX_TEST_COREDIR of
+# tests/ci/enable-core-dumps.sh wins, and neither this layer nor
+# tests/stochastic.sh (which honours the preset variable the same way)
+# touches the system core_pattern; on a local machine the make-layer
+# directory is the dump dir, and tests/stochastic.sh sets its own relative
+# pattern when the variable is unset - so a local run under a pipe handler
+# (apport, systemd-coredump) keeps its cores wherever the handler puts them.
+# The dead children of the test framework are recorded as the `coredump`
+# status either way (tests/framework/osal-unix.c++). The flavors prefix
+# their subdirectories with $(FLAVOR), so `make test test-asan -j` does not
+# race over one dir, and the stale cores of a previous run are wiped before
+# the run - a red run's dump directory holds exactly its own cores.
+CORE_DUMP_ENV = ulimit -c unlimited 2>/dev/null || echo '  WARN: RLIMIT_CORE raise failed - core dumps stay off' >&2; \
+	if [ -z "$${MDBX_TEST_COREDIR:-}" ]; then \
+		rm -rf '@tmp/cores/$(if $(FLAVOR),$(FLAVOR)/)$@'; mkdir -p '@tmp/cores/$(if $(FLAVOR),$(FLAVOR)/)$@'; \
+		export MDBX_TEST_COREDIR='@tmp/cores/$(if $(FLAVOR),$(FLAVOR)/)$@'; \
+	fi;
 
 # build options
 MDBX_DEBUG           ?=
@@ -354,10 +380,10 @@ cmake-build:
 
 ctest: cmake-build
 	@echo "  RUN: ctest .. in $(FLAVOR_DIR)"
-	$(QUIET)ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS) $(CTEST) --test-dir $(FLAVOR_DIR) --parallel $(CTEST_JOBS) --schedule-random $(CTEST_OPT)
+	$(QUIET)$(CORE_DUMP_ENV) ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS) $(CTEST) --test-dir $(FLAVOR_DIR) --parallel $(CTEST_JOBS) --schedule-random $(CTEST_OPT)
 
 run-ut: mdbx_legacy_example $(call select_by,MDBX_BUILD_CXX,mdbx_modern_example,)
-	$(QUIET)for UT in $^; do echo "  Running $$UT" && ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS) ./$${UT} || exit -1; done
+	$(QUIET)$(CORE_DUMP_ENV) for UT in $^; do echo "  Running $$UT" && ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS) ./$${UT} || exit -1; done
 
 TEST_TARGETS :=
 TEST_BUILD_TARGETS :=
@@ -398,7 +424,7 @@ smoke-ubsan: CFLAGS_EXTRA += -DENABLE_UBSAN -Ofast -fsanitize=undefined -fsaniti
 smoke-ubsan: MDBX_CHECKING=2
 smoke-ubsan: smoke
 test-ubsan:
-	$(QUIET)$(MAKE) --no-print-directory IOARENA=false FLAVOR=ubsan MDBX_CHECKING=2 \
+	$(QUIET)$(CORE_DUMP_ENV) $(MAKE) --no-print-directory IOARENA=false FLAVOR=ubsan MDBX_CHECKING=2 \
 		CMAKE_OPT='$(CMAKE_OPT) -DMDBX_CHECKING=2 -DENABLE_UBSAN:BOOL=ON -DENABLE_ASAN:BOOL=OFF -DENABLE_MEMCHECK:BOOL=OFF $(GNUMAKE_EXTRA_CMAKE)' \
 		CFLAGS_EXTRA='$(CFLAGS_EXTRA) -DENABLE_UBSAN -Ofast -fsanitize=undefined -fsanitize-undefined-trap-on-error -fno-sanitize-recover=all' \
 		test
@@ -407,7 +433,7 @@ smoke-asan: CFLAGS_EXTRA += -Os -fsanitize=address
 smoke-asan: MDBX_CHECKING=2
 smoke-asan: smoke
 test-asan:
-	$(QUIET)$(MAKE) --no-print-directory IOARENA=false FLAVOR=asan MDBX_CHECKING=2 \
+	$(QUIET)$(CORE_DUMP_ENV) $(MAKE) --no-print-directory IOARENA=false FLAVOR=asan MDBX_CHECKING=2 \
 		CMAKE_OPT='$(CMAKE_OPT) -DMDBX_CHECKING=2 -DENABLE_UBSAN:BOOL=OFF -DENABLE_ASAN:BOOL=ON -DENABLE_MEMCHECK:BOOL=OFF $(GNUMAKE_EXTRA_CMAKE)' \
 		CFLAGS_EXTRA='$(CFLAGS_EXTRA) -Os -fsanitize=address' \
 		test
@@ -431,12 +457,12 @@ test-memcheck:
 
 test-assertions: test-assertion
 test-assertion:
-	$(QUIET)$(MAKE) --no-print-directory IOARENA=false FLAVOR=assertions \
+	$(QUIET)$(CORE_DUMP_ENV) $(MAKE) --no-print-directory IOARENA=false FLAVOR=assertions \
 		MDBX_BUILD_OPTIONS='$(MDBX_BUILD_OPTIONS) -DMDBX_CHECKING=2' test
 
 test-leak:
 	@echo '  RE-TEST with `-fsanitize=leak` option...'
-	$(QUIET)$(MAKE) IOARENA=false CXXSTD=$(CXXSTD) CFLAGS_EXTRA="-fsanitize=leak" test-stochastic
+	$(QUIET)$(CORE_DUMP_ENV) $(MAKE) IOARENA=false CXXSTD=$(CXXSTD) CFLAGS_EXTRA="-fsanitize=leak" test-stochastic
 
 mdbx_legacy_example: mdbx.h examples/example-mdbx.c libmdbx.$(SO_SUFFIX)
 	@echo '  CC+LD $@'
@@ -510,6 +536,17 @@ else
 .PHONY: smoke-t1 smoke-t2 smoke-t3 select-tests
 .PHONY: smoke-assertion long-test-assertion test-ci test-ci-extra test-ci-config check-posix-locking
 
+# The memcheck and qemu-cross recipes stay outside the CORE_DUMP_ENV set:
+# under Valgrind a crashed guest dies inside the synthetic CPU, Valgrind
+# itself reports the error and turns it into the --error-exitcode status,
+# and a core of the Valgrind process would be the launcher's memory, not
+# the guest's - no usable core to collect (test-valgrind, smoke-valgrind
+# and memcheck route into those recipes; test-ci-extra adds the qemu cross
+# cells, whose core of an emulated process is qemu's own). The exclusion is
+# per-recipe, not per-flavor: the ctest leg inside the test-memcheck flavor
+# still goes through the shared ctest target above and raises the limit -
+# harmless, Valgrind never dumps its guest.
+
 test-ci-extra: test-ci cross-gcc cross-qemu
 
 # Local, fast validation of the CI registry consistency and axis coverage, and
@@ -523,7 +560,7 @@ test-ci-config:
 # The local emulation of the CI: the gate validation above, then the classic
 # targets.
 test-ci: test-ci-config
-	$(QUIET)status=0; for T in check \
+	$(QUIET)$(CORE_DUMP_ENV) status=0; for T in check \
 		smoke-singleprocess smoke-fault smoke-memcheck \
 		test-leak test-asan test-ubsan test-singleprocess test-memcheck; \
 	do $(MAKE) $$T || { status=$$?; break; }; done; exit $$status
@@ -604,7 +641,7 @@ check: export MALLOC_PERTURB_ := 42
 check:
 	@echo '  CHECK: clean, smoke+assertions, dist, install, tests, ctest, doxygen...'
 	$(QUIET)$(MAKE) --no-print-directory IOARENA=false clean
-	$(QUIET)$(MAKE) --no-print-directory IOARENA=false DESTDIR=$(shell pwd)/@check-install \
+	$(QUIET)$(CORE_DUMP_ENV) $(MAKE) --no-print-directory IOARENA=false DESTDIR=$(shell pwd)/@check-install \
 		CMAKE_OPT='$(MDBX_BUILD_OPTIONS) -Werror=dev -Wno-error=non-target-directive $(GNUMAKE_EXTRA_CMAKE)' \
 		smoke-assertion ninja-assertions dist install test ctest test-doxygen
 smoke-assertion: MDBX_CHECKING=2
@@ -634,7 +671,7 @@ smoke: export MALLOC_CHECK_ := 7
 smoke: export MALLOC_PERTURB_ := 42
 smoke: build-stochastic
 	@echo '  SMOKE `mdbx_test basic`...'
-	$(QUIET)rm -f $(TEST_DB) $(TEST_DB)-copy $(TEST_LOG).gz && (set -o pipefail; export ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS); \
+	$(QUIET)$(CORE_DUMP_ENV) rm -f $(TEST_DB) $(TEST_DB)-copy $(TEST_LOG).gz && (set -o pipefail; export ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS); \
 		(./mdbx_test --duration 100 --table=+data.integer --keygen.split=29 --datalen.min=min --datalen.max=max --progress --console=no --repeat=$(TEST_ITER) --pathname=$(TEST_DB) --dont-cleanup-after $(MDBX_SMOKE_EXTRA) basic && \
 		./mdbx_test --duration 100 --mode=-writemap,-nosync-safe,-lifo --progress --console=no --repeat=$(TEST_ITER) --pathname=$(TEST_DB) --dont-cleanup-after $(MDBX_SMOKE_EXTRA) basic) \
 		| tee >(gzip --stdout >$(TEST_LOG).gz) | tail -n 99) \
@@ -642,7 +679,7 @@ smoke: build-stochastic
 
 smoke-singleprocess: build-stochastic
 	@echo '  SMOKE `mdbx_test --nested`...'
-	$(QUIET)rm -f $(TEST_DB) $(TEST_DB)-copy $(TEST_LOG).gz && (set -o pipefail; export ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS); \
+	$(QUIET)$(CORE_DUMP_ENV) rm -f $(TEST_DB) $(TEST_DB)-copy $(TEST_LOG).gz && (set -o pipefail; export ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS); \
 		(./mdbx_test --duration 100 --table=+data.integer --keygen.split=29 --datalen.min=min --datalen.max=max --progress --console=no --repeat=42 --pathname=$(TEST_DB) --dont-cleanup-after $(MDBX_SMOKE_EXTRA) --hill && \
 		./mdbx_test --duration 100 --progress --console=no --repeat=2 --pathname=$(TEST_DB) --dont-cleanup-before --dont-cleanup-after --copy && \
 		./mdbx_test --duration 100 --mode=-writemap,-nosync-safe,-lifo --progress --console=no --repeat=42 --pathname=$(TEST_DB) --dont-cleanup-after $(MDBX_SMOKE_EXTRA) --nested) \
@@ -651,7 +688,7 @@ smoke-singleprocess: build-stochastic
 
 smoke-fault: build-stochastic
 	@echo '  SMOKE `mdbx_test --inject-writefault=42 basic`...'
-	$(QUIET)rm -f $(TEST_DB) $(TEST_DB)-copy $(TEST_LOG).gz && (set -o pipefail; export ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS); \
+	$(QUIET)$(CORE_DUMP_ENV) rm -f $(TEST_DB) $(TEST_DB)-copy $(TEST_LOG).gz && (set -o pipefail; export ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS); \
 		./mdbx_test --duration 300 --progress --console=no --pathname=$(TEST_DB) --inject-writefault=42 --dump-config --dont-cleanup-after $(MDBX_SMOKE_EXTRA) basic \
 		| tee >(gzip --stdout >$(TEST_LOG).gz) | tail -n 99) || echo "Expect fault" \
 	; ./mdbx_chk -vvnw $(TEST_DB) && ([ ! -e $(TEST_DB)-copy ] || ./mdbx_chk -vvn $(TEST_DB)-copy || echo "May fault due invalid-database-signature")
@@ -659,7 +696,7 @@ smoke-fault: build-stochastic
 # $(1) = build directory, $(2) = ctest label regular expression, $(3) = extra ctest options
 define ctest-scenario-run
 	@echo '  RUN: ctest --label-regex $(2) in $(1)'
-	$(QUIET)ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS) $(CTEST) --test-dir $(1) \
+	$(QUIET)$(CORE_DUMP_ENV) ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS) $(CTEST) --test-dir $(1) \
 		--label-regex '$(2)' --output-on-failure --parallel $(CTEST_JOBS) --schedule-random $(3) $(CTEST_OPT)
 endef
 
@@ -691,16 +728,16 @@ select-tests:
 
 test-stochastic: build-stochastic
 	@echo '  RUNNING `tests/stochastic.sh --loops 2`...'
-	$(QUIET)$(STOCHASTIC) --whole-duration 600 --probe-duration 60 --pagesize min --dont-check-ram-size --loops 2 --db-upto-mb 256 --skip-make --taillog >$(TEST_LOG) || (cat $(TEST_LOG) && false)
+	$(QUIET)$(CORE_DUMP_ENV) $(STOCHASTIC) --whole-duration 600 --probe-duration 60 --pagesize min --dont-check-ram-size --loops 2 --db-upto-mb 256 --skip-make --taillog >$(TEST_LOG) || (cat $(TEST_LOG) && false)
 
 long-test: test-long
 test-long: build-stochastic
 	@echo '  RUNNING `tests/stochastic.sh --loops 42`...'
-	$(QUIET)$(STOCHASTIC) --loops 42 --db-upto-mb 1024 --pagesize min --extra --skip-make --taillog
+	$(QUIET)$(CORE_DUMP_ENV) $(STOCHASTIC) --loops 42 --db-upto-mb 1024 --pagesize min --extra --skip-make --taillog
 
 test-singleprocess: build-stochastic
 	@echo '  RUNNING `tests/stochastic.sh --single --loops 2`...'
-	$(QUIET)$(STOCHASTIC) --whole-duration 600 --probe-duration 60 --pagesize min --dont-check-ram-size --single --loops 2 --db-upto-mb 256 --skip-make --taillog >$(TEST_LOG) || (cat $(TEST_LOG) && false)
+	$(QUIET)$(CORE_DUMP_ENV) $(STOCHASTIC) --whole-duration 600 --probe-duration 60 --pagesize min --dont-check-ram-size --single --loops 2 --db-upto-mb 256 --skip-make --taillog >$(TEST_LOG) || (cat $(TEST_LOG) && false)
 
 memcheck: smoke-memcheck
 smoke-memcheck: VALGRIND=valgrind --trace-children=yes --log-file=valgrind-%p.log --leak-check=full --track-origins=yes --read-var-info=yes --error-exitcode=42 --suppressions=valgrind.supp
