@@ -77,7 +77,10 @@ static void ro_slot_release(MDBX_txn *txn) {
   reader_slot_t *slot = txn->ro.slot;
   MDBX_env *const env = txn->env;
   eASSERT0(env, ro_slot_pid(slot) == osal_getpid());
-  eASSERT0(env, !safe64_is_valid_ptr(&slot->txnid));
+  /* the slot's marker premise is our own ro_slot_clean()'s reset (txn_ro_reset
+   * runs before this release, and the slot is not handed away while the pid is
+   * held) - the opaque checking read, `@anchor:safe64-checking-read-opaque` */
+  eASSERT0(env, safe64_checking_load(&slot->txnid) >= SAFE64_INVALID_THRESHOLD);
   /* the cached pid is enough unless a child process inherits the reader table after fork();
    * in a child env->pid is zero (see rthc_afterfork), which must not match a free slot */
   const mdbx_pid_t own_pid = MDBX_ENV_CHECKPID ? osal_getpid() : env->pid;
@@ -156,7 +159,12 @@ static int ro_slot_clean(MDBX_txn *txn) {
     atomic_store32(&env->lck->rdt_refresh_flag, true, mo_Relaxed);
     TST_RDT_JOURNAL("ro_slot_clean:unpublish", slot - env->lck->rdt, unpublish_prior, unpublish_begin);
   } else {
-    ENSURE_OBJ(env, safe64_read(&slot->txnid) >= /* paranoia is appropriate here */ SAFE64_INVALID_THRESHOLD);
+    /* the slot's marker premise: our own unpublish reset above (this thread, sequenced)
+     * or the bind's reset - the opaque checking read, `@anchor:safe64-checking-read-opaque`.
+     * Assert-level (eASSERT0), not the pre-translation always-on ENSURE_OBJ: the instrument
+     * is an out-of-line call and must not be evaluated at the quietest levels, where the
+     * always-on form computed a cheap inline load */
+    eASSERT0(env, safe64_checking_load(&slot->txnid) >= /* paranoia is appropriate here */ SAFE64_INVALID_THRESHOLD);
   }
   return MDBX_SUCCESS;
 }
@@ -316,8 +324,10 @@ int txn_ro_start(MDBX_txn *txn, bool prepare_only) {
       /* the used field is NOT reset by mvcc_bind_slot(): a recycled slot of a killed process
        * carries the stale non-zero value here (mvcc_cleanup_dead() zeroes only the pid), so
        * asserting zero would be a false shot; the store below zeroes it for the prepared txn */
-      /* only the owner writes a valid txnid, the marker repels a kick - no concurrent txnid writer is reachable */
-      eASSERT0(env, slot->txnid.weak >= SAFE64_INVALID_THRESHOLD);
+      /* only the owner writes a valid txnid, the marker repels a kick - no concurrent txnid writer is reachable;
+       * the checking read is opaque (the volatile-view read form misfired on the weakly-ordered
+       * Windows-ARM64 legs, see safe64_checking_load() and its `@anchor:safe64-checking-read-opaque`) */
+      eASSERT0(env, safe64_checking_load(&slot->txnid) >= SAFE64_INVALID_THRESHOLD);
       atomic_store32(&slot->snapshot_pages_used, 0, mo_Relaxed);
     }
     txn->flags = txn_ro_flat | MDBX_TXN_FINISHED;
