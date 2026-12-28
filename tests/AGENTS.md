@@ -16,9 +16,10 @@
   `details_*` engine units, the on-disk format corpus, the probe units)
   belong to `tests/ut/details/` with the `ut.details` label. The `ut.api`
   area also includes the suite's own selftests — the `tests/support`
-  primitives (`log-file-selftest`, `support-eintr-selftest`) and
-  `tests/ut/test-env.h++` (`test-env-selftest`) — which have no area of
-  their own. The gtest-based units run where GoogleTest is usable at the
+  primitives (`log-file-selftest`, `support-eintr-selftest`,
+  `parent-death-cascade`) and `tests/ut/test-env.h++` (`test-env-selftest`)
+  — which have no area of their own. The gtest-based units run where
+  GoogleTest is usable at the
   requested C++ standard (C++17+);
   the old-standard cells register them as skips, so the pnl/rkl/txl engine
   branches and the format-corpus regressions (incl. the 32-bit
@@ -87,6 +88,12 @@
   child that has never opened the database, whose pid no liveness byte
   holds; the inherited (atfork-drowned) environment handle is freed in the
   child when the fork follows an open.
+- `tests/support/parent-death.h++` — the
+  `arm_parent_death_signal(expected_parent)` arming primitive shared by the
+  framework (fork.c++, osal-unix.c++) and the units (POSIX only; nothing on
+  Windows, where the framework's cascade is the actors' job of
+  osal-windows.c++): the invariant is the parent-death cascade of
+  `@anchor:framework-parent-death-cascade` below.
 - `tests/support/fd-guard.h++` — the `mdbx_tst::fd_guard` and
   `mdbx_tst::pipes_guard<N>` RAII owners of a test's own descriptor and
   pipes, and the `mdbx_tst::xwrite()`/`mdbx_tst::xread()` I/O through them
@@ -1508,3 +1515,42 @@ it is extended and refactored as part of that work, not postponed.
   side it is enforced by the `tests/ci/check-internal-static.py` lint (the
   `hygiene` ctest label, issue
   https://github.com/Mithril-mine/libmdbx-devel/issues/753).
+
+<!-- @anchor: framework-parent-death-cascade -->
+### The parent-death cascade of the framework's spawned processes
+
+Every process the framework spawns dies with its parent. On POSIX the death
+is the per-link `PR_SET_PDEATHSIG` SIGKILL: every fork child arms its own
+through `arm_parent_death_signal(expected_parent)`
+(tests/support/parent-death.h++, the leaf shared by the framework and the
+units) at its start — the fork children arm as their first work, the fork.c++
+run entry after its fork-depth bookkeeping. The arming sites are
+the actor fork child of `osal_actor_start()` (osal-unix.c++), the deep fork
+child and the run entry of fork.c++; the fork clears the setting, so every
+link of the fork chain carries its own arming and the chain covers
+transitively. The expected-parent race probe closes the fork-to-prctl
+window: a parent that died first can never fire the signal, and the orphan
+`_exit`s with `EXIT_SUCCESS` silently — nothing failed and the code is
+unobservable, for the mismatch means the parent is dead. The prctl refusal
+is loud: a fixed literal to stderr and `_exit(EXIT_FAILURE)` — a
+seccomp-filtered environment must not void the cure silently (issue
+https://github.com/Mithril-mine/libmdbx-devel/issues/1262). Only Linux
+carries the signal facility: on the other POSIX targets the probe answers at
+its arming-moment check alone, and a parent's death after it stays
+uncovered — a declared residual. On Windows the death is the actors' job of
+osal-windows.c++ (`actors_job()`): `osal_actor_start()` assigns every actor
+to it by `AssignProcessToJobObject()` at the suspended start, the job
+carries `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, the
+handle is not inheritable and is never closed — the OS terminates every
+member, the actors' own children included, when the overlord dies however it
+dies.
+
+The cascade stops at the overlord upward: the overlord (`mdbx_test`) does
+not arm, so a death above it — the ctest hard `TIMEOUT`, the runner — is not
+propagated to it; what dies with it is what it spawned. The regression unit
+`parent-death-cascade` (tests/ut/api/, the `ut.api` selftest area, standalone
+by the fork/self-exec rule of §2) pins the Linux cascade — the orphaned
+grandchild reaped by the SIGKILL, the race-probe refusal on a foreign
+expected_parent and the Windows job's kill-on-close through the local API;
+the framework's own actor-spawn arming is exercised by the framework cells on
+both platforms.

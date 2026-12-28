@@ -1138,6 +1138,16 @@ else()
         # the scaler contract runs everywhere.
         add_ut(support-eintr-selftest SOURCE ut/api/support-eintr-selftest.c++)
         set_tests_properties(support-eintr-selftest PROPERTIES LABELS "ut;ut.api")
+        # The parent-death cascade selftest stays standalone (the crash-safety
+        # shape): it forks children and re-executes its own binary for the
+        # Windows victim role, and a unit that forks or self-execs must not
+        # share a binary with the core. The Linux cascade leg skips on the
+        # other POSIX targets (the probe-only residual), the race-probe leg
+        # runs on every POSIX target, the Windows job leg runs on Windows -
+        # the invariant and the legs' split are stated at tests/AGENTS.md,
+        # `@anchor:framework-parent-death-cascade`.
+        add_ut(parent-death-cascade SOURCE ut/api/parent-death-cascade.c++)
+        set_tests_properties(parent-death-cascade PROPERTIES LABELS "ut;ut.api")
         add_gtest_unit(t_cxx-txn put-matrix SUITE ut_put_matrix LABELS "ut;ut.cxx;ut.txn;ut.dbi")
         add_gtest_unit(t_cxx-txn get-ex SUITE ut_get_ex LABELS "ut;ut.cxx;ut.txn")
         add_subdirectory(ut/issues)

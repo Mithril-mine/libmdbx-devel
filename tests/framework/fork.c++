@@ -89,12 +89,14 @@ bool testcase_smoke4fork::run() {
   }
   const int deep = (int)history.size();
 
-  /* Die with the parent: the arming folds onto the shared helper (utils.h++,
-   * arm_parent_death_signal) - the mechanism, the signal pick and the
-   * platform residual live there. No fork window precedes the call at this
-   * entry, so the helper's identity probe is trivially true here; what the
-   * fold shares is the checked prctl, whose refusal fails the run loudly
-   * instead of leaving the cure silently void. */
+  /* Die with the parent: the arming folds onto the shared helper
+   * (tests/support/parent-death.h++, arm_parent_death_signal) - the
+   * mechanism, the signal pick and the platform residual live there, the
+   * invariant at tests/AGENTS.md,
+   * `@anchor:framework-parent-death-cascade`. No fork window precedes the
+   * call at this entry, so the helper's identity probe is trivially true
+   * here; what the fold shares is the checked prctl, whose refusal fails
+   * the run loudly instead of leaving the cure silently void. */
   arm_parent_death_signal(getppid());
 
   int err = db_open__begin__table_create_open_clean(dbi);
@@ -133,7 +135,8 @@ bool testcase_smoke4fork::run() {
      * run() re-entry would otherwise run uncovered, and a parent SIGKILLed
      * inside that window would orphan this child with the database in its
      * hands (the mechanism and the residual live at the helper,
-     * utils.h++ arm_parent_death_signal). */
+     * tests/support/parent-death.h++ arm_parent_death_signal; the invariant
+     * at tests/AGENTS.md, `@anchor:framework-parent-death-cascade`). */
     arm_parent_death_signal(current_pid);
     /* The forked grandchild inherits the actor's open journal file (the same
      * class of handoff the actor start handles): forget it, so its rows - if

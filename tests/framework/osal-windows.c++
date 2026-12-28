@@ -385,7 +385,9 @@ Environment:
  * assigned to it (osal_actor_start), the job carries the
  * JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE limit, and so the OS terminates every
  * member when the overlord's job handle closes - i.e. at the overlord's
- * death, however it dies. The framework's own kill paths
+ * death, however it dies. The invariant is the Windows leg of the
+ * parent-death cascade, tests/AGENTS.md,
+ * `@anchor:framework-parent-death-cascade`. The framework's own kill paths
  * (osal_killall_actors*, abort_deadline) TerminateProcess the direct actors
  * themselves; the case the job is here for is an external kill of the
  * overlord - the lifetime-budget kill of tool_runner::run() or the ctest
