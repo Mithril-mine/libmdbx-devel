@@ -273,6 +273,12 @@ is extractable, the rule applies. The session id is taken from the hook
 input, not from a template variable. An edit whose path sits inside the
 state directory is skipped: the gate does not fence its own journal.
 
+As read from the harness bundle (2026-12-27, not measured live): the bundle
+registers exactly seven events — SessionStart, UserPromptSubmit, PreToolUse,
+PermissionRequest, PostToolUse, PostToolUseFailure, Stop — and no subagent
+lifecycle events; the hook input is JSON on stdin (session_id,
+hook_event_name, tool_name, tool_input, cwd).
+
 Not measured yet — the installation spike owes answers to: whether the
 hook input really carries the `mcp__<server>__<tool>` names (read from the
 harness code, never observed live), what `session_id` the subagent
