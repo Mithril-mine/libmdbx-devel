@@ -1412,7 +1412,15 @@ reuse.
 - Reopening the same database within one process is forbidden to protect from
   races; the legacy escape hatch is `MDBX_DBG_LEGACY_MULTIOPEN` (`mdbx.h`;
   also settable via the `MDBX_DBG_LEGACY_MULTIOPEN` environment variable,
-  `src/global.c`; the check lives in `src/lck-posix.c`).
+  `src/global.c`; the check lives in `src/lck-posix.c`). The flag takes effect
+  only at the process's one-time choice between the classic per-process and
+  the per-description (OFD) file locks; that published choice is inherited by
+  `fork()` and is never re-selected (the only change of the published kind is
+  the compatibility fallback where OFD locks are not supported), and
+  duplicated opens of one file in a process whose published choice is OFD
+  still answer `MDBX_BUSY` regardless of the flag, while the refusals
+  specific to duplicated openings, an exclusive-mode neighbor and
+  another-pathname duplicates of the same database, hold regardless.
 
 ## 23. WRITEMAP and related options
 
