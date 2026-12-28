@@ -17,6 +17,13 @@
 /// write-transaction lock, and the surviving processes must either recover or - for the modes without dead-owner
 /// recovery - strand in the documented way (issue https://github.com/Mithril-mine/libmdbx-devel/issues/565).
 ///
+/// `writers_exclude_each_other_after_writer_death`: the writers queued behind
+/// the holder at its death and the ones arriving right after it never share
+/// the write transaction, whatever the flavor: they recover one by one or
+/// strand all. Red when a second writer gets in beside the first, or when the
+/// C-library aborts a queued one
+/// (issue https://github.com/Mithril-mine/libmdbx-devel/issues/562).
+///
 /// The MDBX_LOCKING_FUTEX flavor builds its robust mutexes itself
 /// (src/lck-futex.c): a held lock word is classified at the acquisition by
 /// the holder's generation - a thread of this process, a leftover of a dead
@@ -106,6 +113,7 @@
 
 #include <signal.h>
 #include <stdlib.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -117,6 +125,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <string>
 #include <thread>
 #include <vector>
@@ -137,9 +147,26 @@ enum attempt_outcome {
   attempt_failed         /* the attempt returned an error */
 };
 
+/* The flavors without the dead-owner recovery: the lock of a dead holder
+ * stays held, and the waits for it never end. */
+bool flavor_strands() {
+  const int locking = mdbx_tst_config_locking_scheme();
+  return locking == MDBX_TST_LOCKING_POSIX2001 || locking == MDBX_TST_LOCKING_POSIX1988;
+}
+
+/* The page the forked participants of the exclusion test share. */
+struct exclusion_page {
+  std::atomic<int> ready{0};      /* the holder inside its transaction, the writers with the environment open */
+  std::atomic<int> arrive{0};     /* the holder is killed: the arriving writers start */
+  std::atomic<int> inside{0};     /* the writers inside a write transaction right now */
+  std::atomic<int> max_inside{0}; /* the most of them at once */
+};
+static_assert(ATOMIC_INT_LOCK_FREE == 2, "the page is shared by processes, so its atomics must be lock-free");
+
 /* The forked writer: begins a write transaction (thus holds the write lock)
- * and kills itself - the lock is left owned by a dead process. */
-void run_victim_writer() {
+ * and kills itself - the lock is left owned by a dead process. With a page it
+ * reports there and waits to be killed by the parent instead. */
+void run_victim_writer(exclusion_page *page = nullptr) {
   /* a forked child before _exit(): the C calls stay raw, an exception here
    * would not exit with the code but terminate the child */
   MDBX_env *env = nullptr;
@@ -152,6 +179,12 @@ void run_victim_writer() {
     _exit(103);
   fprintf(stderr, "dead-owner: the victim holds the write lock, dying\n");
   fflush(stderr);
+  if (page) {
+    alarm(mdbx_tst_scaled_wait_seconds(kAttemptWatchdogSeconds)); /* not to outlive a killed parent */
+    page->ready.fetch_add(1);
+    for (;;)
+      pause();
+  }
   raise(SIGKILL);
   _exit(104); /* unreachable */
 }
@@ -183,33 +216,61 @@ void run_lock_attempt() {
   _exit(0); /* attempt_succeeded */
 }
 
+/* How the forked attempter or writer has ended. */
+attempt_outcome outcome_of(const pid_t pid) {
+  int status = 0;
+  if (!mdbx_tst::waited_status(pid, &status))
+    return attempt_failed;
+  if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
+    return attempt_succeeded;
+  if (WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM)
+    return attempt_stranded;
+  if (WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT)
+    return attempt_aborted;
+  fprintf(stderr, "dead-owner: a child has failed with the wait status 0x%x\n", (unsigned)status);
+  return attempt_failed;
+}
+
 attempt_outcome run_attempt() {
   const pid_t pid = fork();
   if (pid < 0)
     return attempt_failed;
   if (pid == 0)
     run_lock_attempt(); /* never returns */
-  int status = 0;
-  if (!mdbx_tst::waited_status(pid, &status))
-    return attempt_failed;
-  if (WIFEXITED(status)) {
-    switch (WEXITSTATUS(status)) {
-    case 0:
-      return attempt_succeeded;
-    case 111:
-    case 112:
-      return attempt_failed;
-    default:
-      return attempt_failed;
-    }
-  }
-  if (WIFSIGNALED(status)) {
-    if (WTERMSIG(status) == SIGALRM)
-      return attempt_stranded;
-    if (WTERMSIG(status) == SIGABRT)
-      return attempt_aborted;
-  }
-  return attempt_failed;
+  return outcome_of(pid);
+}
+
+constexpr int kQueuedWriters = 3;   /* wait for the lock while its holder dies */
+constexpr int kArrivingWriters = 5; /* come for it right after the death */
+constexpr int kExclusionWatchdogSeconds = 5;
+
+/* The forked writer of the exclusion test: one write transaction, begun at
+ * once when the writer queues behind the holder, or after the holder's death. */
+void run_exclusion_writer(exclusion_page *page, const bool queued) {
+  /* a forked child before _exit(): the C calls stay raw, an exception here
+   * would not exit with the code but terminate the child */
+  alarm(mdbx_tst_scaled_wait_seconds(kExclusionWatchdogSeconds));
+  MDBX_env *env = nullptr;
+  if (mdbx_env_create(&env) != MDBX_SUCCESS)
+    _exit(111);
+  if (mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS)
+    _exit(112);
+  page->ready.fetch_add(1);
+  while (!queued && !page->arrive.load())
+    /* a busy wait: the arrival has to fall into the short time after the death */;
+  MDBX_txn *txn = nullptr;
+  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
+    _exit(113);
+  const int inside = page->inside.fetch_add(1) + 1;
+  int most = page->max_inside.load();
+  while (most < inside && !page->max_inside.compare_exchange_weak(most, inside))
+    /* `most` is re-read by the failed exchange */;
+  usleep(2000); /* long enough for a second writer to be seen beside this one */
+  page->inside.fetch_sub(1);
+  if (mdbx_txn_commit(txn) != MDBX_SUCCESS)
+    _exit(114);
+  mdbx_env_close(env);
+  _exit(0);
 }
 
 /*----------------------------------------------------------------------------*/
@@ -360,21 +421,57 @@ TEST(dead_owner, surviving_opener_after_writer_death) {
    * runtime accessor, no config includes): the plain POSIX-2001 mutexes and
    * the POSIX-1988 named semaphores cannot detect a dead owner (the
    * documented https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation - the survivors strand inside the
-   * C-library until the watchdog or die on its assert; the CHARACTERIZATION ROW flips to attempt_succeeded when the
-   * dead-owner repair protocol lands), while the robust POSIX-2008 mutexes and the System V semaphores (SEM_UNDO)
-   * recover: the survivor acquires the lock. */
-  const int locking = mdbx_tst_config_locking_scheme();
-  if (locking == MDBX_TST_LOCKING_POSIX2001) {
-    EXPECT_TRUE(outcome == attempt_stranded || outcome == attempt_aborted)
-        << "POSIX-2001 must strand (see https://github.com/Mithril-mine/libmdbx-devel/issues/565), got outcome "
-        << outcome;
-  } else if (locking == MDBX_TST_LOCKING_POSIX1988) {
-    EXPECT_TRUE(outcome == attempt_stranded || outcome == attempt_aborted)
-        << "POSIX-1988 must strand, got outcome " << outcome;
-  } else {
-    EXPECT_EQ(outcome, attempt_succeeded)
-        << "the surviving opener must recover from a dead writer, got outcome " << outcome;
+   * C-library until the watchdog; the CHARACTERIZATION ROW flips to attempt_succeeded when the dead-owner repair
+   * protocol lands), while the robust POSIX-2008 mutexes and the System V semaphores (SEM_UNDO) recover: the survivor
+   * acquires the lock. */
+  EXPECT_EQ(outcome, flavor_strands() ? attempt_stranded : attempt_succeeded)
+      << "the surviving opener must recover from a dead writer, or strand where the flavor has no recovery";
+}
+
+TEST(dead_owner, writers_exclude_each_other_after_writer_death) {
+  const env_files_guard files({kDb});
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
+  void *const shared = mmap(nullptr, sizeof(exclusion_page), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  ASSERT_NE(shared, MAP_FAILED) << "mmap() failed, errno " << errno;
+  exclusion_page *const page = new (shared) exclusion_page; /* unmapped by the exit of the process */
+
+  const auto everyone_ready = [page](const int count) {
+    const auto deadline = monotonic_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(3));
+    while (page->ready.load() < count && monotonic_clock::now() < deadline)
+      usleep(1000);
+    return page->ready.load() == count;
+  };
+
+  const pid_t victim = fork();
+  ASSERT_GE(victim, 0);
+  if (victim == 0)
+    run_victim_writer(page); /* never returns */
+  mdbx_tst::child_guard victim_reaper(victim);
+  ASSERT_TRUE(everyone_ready(1)) << "the victim has not taken the write lock";
+
+  pid_t writers[kQueuedWriters + kArrivingWriters];
+  std::vector<std::unique_ptr<mdbx_tst::child_guard>> reapers;
+  for (int i = 0; i < kQueuedWriters + kArrivingWriters; ++i) {
+    writers[i] = fork();
+    ASSERT_GE(writers[i], 0);
+    if (writers[i] == 0)
+      run_exclusion_writer(page, i < kQueuedWriters); /* never returns */
+    reapers.emplace_back(new mdbx_tst::child_guard(writers[i]));
+  }
+  ASSERT_TRUE(everyone_ready(1 + kQueuedWriters + kArrivingWriters)) << "the writers have not opened the environment";
+  usleep(100 * 1000); /* the queued ones get to the wait for the lock; a late one is just one more arriving */
+
+  ASSERT_EQ(kill(victim, SIGKILL), 0);
+  page->arrive.store(1);
+  for (int i = 0; i < kQueuedWriters + kArrivingWriters; ++i) {
+    const attempt_outcome outcome = outcome_of(writers[i]);
+    reapers[i]->release();
+    EXPECT_EQ(outcome, flavor_strands() ? attempt_stranded : attempt_succeeded)
+        << (i < kQueuedWriters ? "queued" : "arriving") << " writer #" << i;
+  }
+  EXPECT_LE(page->max_inside.load(), 1) << "several writers were inside a write transaction at once";
 }
 
 TEST(dead_owner, resurrected_child_holds_the_write_lock) {

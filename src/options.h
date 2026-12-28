@@ -445,7 +445,11 @@
 /** POSIX-1 Shared anonymous semaphores for \ref MDBX_LOCKING */
 #define MDBX_LOCKING_POSIX1988 1988
 
-/** POSIX-2001 Shared Mutexes for \ref MDBX_LOCKING */
+/** POSIX-2001 Shared Mutexes for \ref MDBX_LOCKING.
+ *
+ * The mutexes are not robust: the lock of a process that died holding it
+ * stays held until every process closes the environment. A call that waits for
+ * such a lock never returns, and \ref MDBX_TXN_TRY answers \ref MDBX_BUSY. */
 #define MDBX_LOCKING_POSIX2001 2001
 
 /** POSIX-2008 Robust Mutexes for \ref MDBX_LOCKING */
@@ -504,9 +508,8 @@
 /* Some platforms define the EOWNERDEAD error code even though they
  * don't support Robust Mutexes. Without robust mutexes there is no
  * recovery from a dead lock owner: a crashed writer strands the
- * write-lock for all other processes, and a non-robust PI mutex even
- * makes glibc abort or hang for its new waiters. Therefore the System
- * V semaphores are preferred as the fallback: SEM_UNDO releases them
+ * write-lock for all other processes. Therefore the System V
+ * semaphores are preferred as the fallback: SEM_UNDO releases them
  * on a process death and the owner's pid stays detectable in the lock
  * word. The POSIX-2001 mutexes remain available opt-in, for the setups
  * where the System V IPC is unusable, but they provide no dead-writer

@@ -1420,8 +1420,14 @@ __cold int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, int glob
 #endif
   if (rc)
     goto bailout;
-#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2008 */
 
+  /* The priority inheritance is for the robust mutexes only. The kernel keeps
+   * the owner of a PI mutex itself, and after the death of the holder of a
+   * non-robust one glibc reports success to the processes the kernel has
+   * refused: several of them get into the critical section at once. See the
+   * lemma `@anchor:nonrobust-mutex-never-prio-inherit`
+   * (docs/engineering/libmdbx-invariants/lemma-nonrobust-mutex-never-prio-inherit.md)
+   * and https://github.com/Mithril-mine/libmdbx-devel/issues/562. */
 #if defined(_POSIX_THREAD_PRIO_INHERIT) && _POSIX_THREAD_PRIO_INHERIT >= 0 && !defined(MDBX_SAFE4QEMU)
   rc = pthread_mutexattr_setprotocol(&ma, PTHREAD_PRIO_INHERIT);
   if (rc == ENOTSUP)
@@ -1429,6 +1435,7 @@ __cold int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, int glob
   if (rc && rc != ENOTSUP)
     goto bailout;
 #endif /* PTHREAD_PRIO_INHERIT */
+#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2008 */
 
   rc = pthread_mutexattr_settype(&ma, PTHREAD_MUTEX_ERRORCHECK);
   if (rc && rc != ENOTSUP)
