@@ -92,7 +92,7 @@ executables (see §6).
 | `test`, `test-assertion`/`test-assertions`, `test-singleprocess`, `test-long`, `test-ci`, `test-ci-extra` | scenarios (§6.4) |
 | `test-asan`, `test-ubsan`, `test-leak`, `test-memcheck` | sanitizer/valgrind (§6.4) |
 | `build-stochastic` | build `mdbx_test` + libs |
-| `ctest` | `cmake-build` (ninja) + `ctest --parallel nproc --schedule-random` |
+| `ctest` | `cmake-build` (ninja) + `ctest --parallel $(CTEST_JOBS) --schedule-random` (default 4) |
 | `run-ut` | run example binaries as smoke |
 | `check-posix-locking-{sysv,1988,2001,2008}` | `MDBX_BUILD_OPTIONS += -DMDBX_LOCKING=5/1988/2001/2008` + `check` |
 | `bench*` | ioarena benchmarks (couple/triplet/quartet) |
