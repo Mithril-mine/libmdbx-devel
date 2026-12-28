@@ -228,6 +228,7 @@ set(MDBX_TEST_TIMEOUTS
   "lckless-ro-txn-gh0316=30"
   "load-flags-restore-gh0312=90"
   "load-nul-line-gh0485=30"
+  "load-purge-longkey-gh1280=30"
   "load-purge-multitable-gh0485=30"
   "lock-events=60"
   "locking2001-recovery-gh0201=30"

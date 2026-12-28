@@ -1055,8 +1055,10 @@ int main(int argc, char *argv[]) {
          * (load-purge-multitable-trailing-main: -p failed with MDBX_INCOMPATIBLE on the trailing MAIN
          * section of every multi-table dump, leaving a partial load).
          * Purge the raw remainder instead: delete every MAIN record that
-         * does not name a table, using the same ACCEDE probe mdbx_dump
-         * uses to split a database into sections. */
+         * does not name a table, using the same ACCEDE probe and the same
+         * raw-record answers (MDBX_INCOMPATIBLE and the over-long-name
+         * MDBX_EINVAL) as mdbx_dump's scan, so the purge refuses nothing
+         * the dump emits and the plain load restores. */
         /* The probes bind a dbi slot per probed key and log a NOTICE for
          * every raw record that merely looks like a table name; raise the
          * threshold for the scan so the purge stays silent. */
@@ -1077,7 +1079,7 @@ int main(int argc, char *argv[]) {
           }
           MDBX_dbi named_dbi;
           const int probe_rc = mdbx_dbi_open_ex2(txn, &purge_key, MDBX_DB_ACCEDE, &named_dbi, nullptr, nullptr);
-          if (probe_rc != MDBX_INCOMPATIBLE) {
+          if (probe_rc != MDBX_INCOMPATIBLE && probe_rc != MDBX_EINVAL) {
             /* a table descriptor (or a probe error): never a raw record */
             if (unlikely(probe_rc != MDBX_SUCCESS)) {
               err = probe_rc;
@@ -1088,6 +1090,16 @@ int main(int argc, char *argv[]) {
             err = mdbx_cursor_get(purge_cursor, &purge_key, nullptr, MDBX_NEXT);
             continue;
           }
+          /* a raw MAIN record, classified by the engine's own answer with no
+           * key-shape guess: MDBX_EINVAL names a key longer than the API's
+           * table-name limit - mdbx_env_get_maxkeysize_ex(_, MDBX_DUPSORT),
+           * the public expression of leaf_nodemax - NODESIZE - sizeof(tree_t)
+           * that dbi_open() rejects before it looks at the record at all -
+           * and a key longer than the API limit cannot name a table.
+           * Refusing it here broke the
+           * purge of every dump that carries such raw records, ones the dump
+           * emits (its scan takes the same two answers) and the plain load
+           * restores (https://github.com/Mithril-mine/libmdbx-devel/issues/1280). */
           err = mdbx_cursor_del(purge_cursor, 0);
           if (unlikely(err != MDBX_SUCCESS))
             break;
