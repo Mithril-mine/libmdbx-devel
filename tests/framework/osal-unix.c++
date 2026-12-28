@@ -502,7 +502,9 @@ int osal_actor_start(const actor_config &config, mdbx_pid_t &pid) {
     /* Die with the parent - the external-kill leg of
      * issue https://github.com/Mithril-mine/libmdbx-devel/issues/1249: the
      * mechanism, the signal pick and the platform residual live at the
-     * helper (utils.h++, arm_parent_death_signal). */
+     * helper (tests/support/parent-death.h++, arm_parent_death_signal), the
+     * invariant at tests/AGENTS.md,
+     * `@anchor:framework-parent-death-cascade`. */
     arm_parent_death_signal(self_pid);
     /* The forked child inherits the overlord's open journal file: forget it,
      * so the child's own rows land in its own journal named by its own pid. */

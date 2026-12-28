@@ -242,3 +242,56 @@ repair is already repaired there, presumably by one of the commits this
 follow-up was cut after. Nothing else in `src/tools/` stores an unchecked
 `osal_strdup()` result (checked by grep over the tools' sources).
 
+---
+
+# QUESTIONS.md — gh1262-parent-death (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1262, the residuals 3+4)
+
+Contradictions and decisions met on the way. None of them blocked the work;
+the work continued on the recorded resolutions and names them in the report.
+
+## 1. The race-probe contract, brief item (b) vs the tree
+
+The brief says a child that arms with a WRONG `expected_parent` "must refuse
+(the documented stderr literal + `_exit(EXIT_FAILURE)`)". The tree's
+documented and implemented contract is the other shape: the mismatching
+orphan `_exit`s with **`EXIT_SUCCESS` and silently**
+(tests/support/parent-death.h++, ex tests/framework/utils.h++: "the orphan
+_exits(EXIT_SUCCESS) — nothing failed and the code is unobservable, for the
+mismatch means the parent is dead"); the stderr literal +
+`_exit(EXIT_FAILURE)` belongs to the **prctl refusal**, not to the parent
+mismatch. The unit pins the actual contract (exit `EXIT_SUCCESS`, empty
+captured stderr; a probe regression turns the leg red through the exit code
+and the captured marker). If the owner wants the mismatch to fail loudly
+instead, that is a helper change whose silent-exit unobservability rationale
+must be re-derived first — not done here.
+
+## 2. The loud-refusal leg is not behaviorally inducible
+
+`prctl(PR_SET_PDEATHSIG, SIGKILL)` fails on an unprivileged run only under a
+seccomp filter (or with an invalid signal — the helper passes the constant
+`SIGKILL`). No seccomp rig was built; the loud-refusal contract stays pinned
+by the helper's source and the lemma (which cites issue #1262), stated as
+such in the unit's header comment.
+
+## 3. Locations named by the brief vs the tree
+
+The helper is not in fork.c++: it lived in `tests/framework/utils.h++`
+(callers: fork.c++ x2, osal-unix.c++) and this work moved it verbatim to the
+shared leaf `tests/support/parent-death.h++` — the single copy, for the gtest
+unit must exercise the real helper without the framework's `base.h++` chain
+(the machinery-growth rule of tests/AGENTS.md, "The test machinery"; the
+"leaf compiles standalone" rule of the same section). The Windows "Job
+Object arming" is not in fork.c++ either: it is `actors_job()` plus the
+suspended-start assignment in `tests/framework/osal-windows.c++`
+(`osal_actor_start`). All four arming sites are named in the lemma.
+
+## 4. The lemma's placement
+
+The issue's sketch proposed `docs/engineering/libmdbx-invariants/`; the
+brief delegated the choice to the docs-map ownership. That catalog's README
+scopes it to the libmdbx engine's invariants (subsystems S1–S14, the ABI
+boundary, the review checklist of `src/`); the cascade is a
+testing-machinery contract, so the lemma went into tests/AGENTS.md — its
+closing subsection of the machinery section,
+`@anchor:framework-parent-death-cascade` — with the layout section listing
+the new support leaf and the four code sites citing the anchor.

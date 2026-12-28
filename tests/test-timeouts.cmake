@@ -300,6 +300,7 @@ set(MDBX_TEST_TIMEOUTS
   "pagesize-probe-meta0-gh0485=30"
   "pair-equal-miss-gh0305=30"
   "parameters=30"
+  "parent-death-cascade=30"
   "pnl=30"
   "prev-after-next-miss-gh0966=30"
   "probe-ctl-self-deadlock-gh0960=30"
