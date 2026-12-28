@@ -302,6 +302,10 @@ set(MDBX_TEST_TIMEOUTS
   "parameters=30"
   "parent-death-cascade=30"
   "pnl=30"
+  # posix2001-owner: opens more than twenty environments, which is 60
+  # synchronous writes, and the disk of a shared runner stalls for 40s
+  # sometimes (https://github.com/Mithril-mine/libmdbx-devel/issues/1297).
+  "posix2001-owner=60"
   "prev-after-next-miss-gh0966=30"
   "probe-ctl-self-deadlock-gh0960=30"
   "probes=30"

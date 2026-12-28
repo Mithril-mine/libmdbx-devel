@@ -276,10 +276,8 @@ enum class victim_fate { mid_commit_absent, mid_commit_weak_present, all_committ
  *    the held writer lock leave the write lock dead-owned, and every
  *    subsequent commit/open strands - the documented
  *    https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation turns the rounds into watchdog
- *    timeouts (as observed on the 2026-11-24 nightly, once the lock-1988/2001 cells ran this corpus for the first
- * time); under the Windows locking there is no fork at all. The skip enumerates exactly the modes the scenario cannot
- * work in: a newly added locking mode falls through to the honest run-or-fail, never to a silent skip (the
- * dead-owner.c++ corpus carries the strand characterization for these modes);
+ *    timeouts; under the Windows locking there is no fork at all. A newly added locking mode falls through to the
+ *    honest run-or-fail, never to a silent skip (the dead-owner.c++ corpus carries the strand characterization);
  *  - the WRITEMAP fork-kill scenarios wedge the Valgrind-instrumented
  *    process: after the victim's death the parent's recovery reopen spins
  *    at 100% CPU for hours issuing nothing but the rt_sigprocmask/gettid
@@ -312,13 +310,9 @@ std::string crash_window_skip_reason(bool dead_owner_at_death, bool writemap) {
   };
   if (incore_fs(fstype))
     return "SKIPPED: the cwd is on " + fstype + ", the windows assume a disk-backed cwd";
-  if (dead_owner_at_death) {
-    const int locking = mdbx_tst_config_locking_scheme();
-    if (locking == MDBX_TST_LOCKING_POSIX1988 || locking == MDBX_TST_LOCKING_POSIX2001 ||
-        locking == MDBX_TST_LOCKING_WIN32FILES)
-      return "SKIPPED: the dead-owner recovery is unavailable with this locking mode "
-             "(see https://github.com/Mithril-mine/libmdbx-devel/issues/565)";
-  }
+  if (dead_owner_at_death && !mdbx_tst_recovers_dead_owner())
+    return "SKIPPED: the dead-owner recovery is unavailable with this locking mode "
+           "(see https://github.com/Mithril-mine/libmdbx-devel/issues/565)";
   if (writemap && mdbx_tst_running_on_valgrind())
     return "SKIPPED under Valgrind: the WRITEMAP fork-kill recovery wedges the instrumented process";
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT())

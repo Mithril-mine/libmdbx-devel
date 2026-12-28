@@ -47,11 +47,10 @@
 // A child process opens the database, takes the write lock and is killed with
 // SIGKILL, while this process keeps the database open. This process must then get
 // the write lock within 5 seconds and commit. The test runs where the locking can
-// recover a dead owner (POSIX2008 robust mutexes, System V IPC), and where the
-// auto-selection picked POSIX1988 outside Solaris/SVR4 and Haiku, i.e. the defect
-// itself. It skips for POSIX2001 and for POSIX1988 chosen on purpose (an explicit
-// build option, or the Solaris/SVR4 and Haiku defaults): neither can recover a dead
-// owner by design.
+// recover a dead owner, and where the auto-selection picked POSIX1988 outside
+// Solaris/SVR4 and Haiku, i.e. the defect itself. It skips for POSIX1988 chosen on
+// purpose (an explicit build option, or the Solaris/SVR4 and Haiku defaults), which
+// cannot recover a dead owner by design.
 
 namespace {
 
@@ -104,12 +103,8 @@ TEST(killed_writer_recovery_gh0328, killed_writer_does_not_block_other_processes
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
   const std::string locking = locking_config();
-  const bool recovers = locking == "AUTO=2008" || locking == "2008" || locking == "AUTO=5" || locking == "5" ||
-                        /* The FUTEX flavor reclaims a dead writer's word through the budgeted
-                         * two-probe evidence of a MDBX_TXN_TRY loop (src/lck-futex.c). */
-                        locking == "AUTO=6" || locking == "6";
   const bool auto_posix1988 = locking == "AUTO=1988" && !posix1988_by_design();
-  if (!recovers && !auto_posix1988) {
+  if (!mdbx_tst_recovers_dead_owner() && !auto_posix1988) {
     GTEST_SKIP() << "LOCKING=" << locking << " cannot recover a dead lock owner by design";
   }
 

@@ -229,8 +229,6 @@ processes (or stop them) and restart.
 - **Stale readers** (left by aborted programs) make the database grow quickly;
   libmdbx checks for them at environment open and before database growth.
 - **Stale writers** are cleaned automatically (platform-dependent, via robust
-  mutexes); no known issues on the supported platforms, except two lockings
-  with which the lock of a dead writer stays held until every process closes the
-  database: `MDBX_LOCKING=2001`, the choice for Android
-  ([#982](https://github.com/Mithril-mine/libmdbx-devel/issues/982)), and
-  `MDBX_LOCKING=1988`, the choice for Solaris and Haiku.
+  mutexes for example); no known issues on the supported platforms, except
+  `MDBX_LOCKING=1988`, the choice for Solaris and Haiku: with it the lock of a
+  dead writer stays held until every process closes the database.

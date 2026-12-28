@@ -821,8 +821,9 @@ with fault injection (the probe-bus/MPROBE family).
   flavor-knowledge of the FUTEX flavor inside a flavor-agnostic hook: the
   counter's sole consumer is the wait of src/lck-futex.c, and on Windows
   EINTR is poisoned (src/osal/windows/push-posix-macros.h) - and one
-  `MDBX_LOCKING > 0`, the `mdbx_tst_lck_wrt_lock_bytes()` report, whose
-  `wrt_lock` field exists only where the lock region has one); a mismatch
+  `MDBX_LOCKING > 0`, the lookup of a lock object for
+  `mdbx_tst_lck_wrt_lock_bytes()` and `mdbx_tst_lck_poke_lock_bytes()`, whose
+  field exists only where the lock region has one); a mismatch
   is a subject of the review. The same accounting covers the gates on the
   build options: one `MDBX_DEBUG > 0` pair gates the dbi holds' forwards
   (the debug tier's forwards above it, the `MDBX_ENOSYS` stubs below it -
@@ -1029,10 +1030,11 @@ skipped the unit is not evidence. Registered does not mean executed.
   alone. The units of the other flavors skip there as usual. A unit of
   several flavors keeps its bare `GTEST_SKIP()` and enumerates the flavors
   it cannot work in, so that a new flavor runs it; when the subject of the
-  unit is a property that only some flavors have (the recovery of a dead
-  owner, for one), the list may name the flavors that have it instead - then
-  a new flavor is skipped with the reason until its author extends it
-  (`killed-writer-recovery-gh0328` keeps that form, `crash-storm` the first).
+  unit is a property that only some flavors have, the list may name the
+  flavors that have it instead - then
+  a new flavor is skipped with the reason until its author extends it.
+  The recovery of a dead owner is asked by `mdbx_tst_recovers_dead_owner()`
+  (tests/ut/test-env.h++), the only list of the flavors without it.
 - **Green is not evidence by itself**: a new test must be shown to fail on
   the unfixed code (red before green), and the PR body says which leg
   proves it — a 64-bit host proves the 64-bit leg only, the 32-bit leg is

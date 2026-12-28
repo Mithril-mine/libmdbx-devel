@@ -1233,14 +1233,16 @@ else()
           # process' first open: that case lives in the lck-livepid-legacy
           # unit below.)
           # The recovery merged binary (the t_durability-crash scheme
-          # above): the fork-based dead-writer matrix and the lck
+          # above): the fork-based dead-writer matrix, the corners of the
+          # POSIX-2001 mutexes' owners and the lck
           # deprivation - no probe arming, kept out of the crash family.
           add_gtest_merged(t_durability-recovery SOURCES
-              ut/durability/dead-owner.c++ ut/durability/lck-less.c++)
+              ut/durability/dead-owner.c++ ut/durability/lck-less.c++
+              ut/durability/posix2001-owner.c++)
           # The whole-binary run of the cluster (the add_gtest_full() helper,
           # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
           # TIMEOUT is the sum of the cluster's per-unit manifest bases.
-          add_gtest_full(t_durability-recovery durability-recovery-full TIMEOUT 150 LABELS "ut;ut.durability;ut.heavy")
+          add_gtest_full(t_durability-recovery durability-recovery-full TIMEOUT 180 LABELS "ut;ut.durability;ut.heavy")
           add_gtest_unit(t_durability-recovery dead-owner SUITE dead_owner LABELS "ut;ut.durability")
           # The path of the binary for the release-wake case, which starts a
           # second copy of it as the holder of the write lock (the way
@@ -1254,6 +1256,14 @@ else()
           # https://github.com/Mithril-mine/libmdbx-devel/issues/401 documented state): POSIX-only (the chmod(2) technique on the
           # lck file), root-gated in the test body.
           add_gtest_unit(t_durability-recovery lck-less SUITE lck_less LABELS "ut;ut.durability")
+          # The owners of the POSIX-2001 mutexes, for the builds with this
+          # locking: the linux-lock-2001-* cells of tests/ci/config.json.
+          # Its cases with a forced answer read the probe bus at runtime.
+          add_gtest_unit(t_durability-recovery posix2001-owner SUITE posix2001_owner LABELS "ut;ut.durability")
+          if(MDBX_PROBES)
+            set_property(TEST posix2001-owner APPEND PROPERTY
+              ENVIRONMENT "MDBX_PROBES=1")
+          endif()
           # The lock-events smoke (the https://github.com/Mithril-mine/libmdbx-devel/issues/562 follow-up): the call-time ordering
           # capture of the write-lock lifecycle via the ipclock_* probe sites,
           # with the same fork-based multi-process choreography; the probe

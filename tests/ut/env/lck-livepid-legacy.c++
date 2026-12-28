@@ -414,6 +414,36 @@ TEST(ut_lck_livepid_legacy, heal_leaves_the_live_sibling_alone) {
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(first));
 }
 
+/* The thread that holds the write lock by one environment comes for it by
+ * another one of the same process. The mutex carries the id of this very
+ * thread, exactly as a leftover does when the id of its dead owner has come to
+ * the thread, and the POSIX-2001 flavor takes such a leftover at once. Red when
+ * the thread robs itself: there would be two writers. */
+TEST(ut_lck_livepid_legacy, lock_held_by_a_sibling_is_not_taken) {
+  const env_files_guard guard({kDb});
+  const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
+  ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
+
+  mdbx::env_managed env_a(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
+  mdbx::env_managed env_b(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
+  mdbx::txn_managed holder = env_a.start_write(), robber;
+  const int refusal = mdbx_tst_rc_of([&] { robber = env_b.start_write(true); });
+  EXPECT_TRUE(refusal == MDBX_BUSY || refusal == EDEADLK) << mdbx_strerror(refusal);
+  const int locking = mdbx_tst_config_locking_scheme();
+  if (locking == MDBX_TST_LOCKING_POSIX2001 || locking == MDBX_TST_LOCKING_POSIX2008) {
+    /* the other flavors do not know who holds the lock, and wait for themselves */
+    EXPECT_EQ(mdbx_tst_rc_of([&] { robber = env_b.start_write(); }), EDEADLK);
+  }
+  if (robber) {
+    EXPECT_NO_THROW(robber.abort());
+  }
+  EXPECT_NO_THROW(holder.commit());
+  EXPECT_NO_THROW(robber = env_b.start_write());
+  EXPECT_NO_THROW(robber.abort());
+}
+
 /* The failing-open path of the same per-process drop: the failure branch of the
  * identity query of the just-opened lck descriptor
  * (`@anchor:lck-setup-fileid-failure-restore`) closes the fresh descriptor and,

@@ -226,7 +226,9 @@ static int meta_unsteady(MDBX_env *env, const txnid_t inclusive_upto, const pgno
 }
 
 __cold int meta_wipe_steady(MDBX_env *env, txnid_t inclusive_upto) {
-  int err = meta_unsteady(env, inclusive_upto, 0);
+  int err = lck_txn_verify(env);
+  if (likely(err == MDBX_SUCCESS))
+    err = meta_unsteady(env, inclusive_upto, 0);
   bool wiped = (err == MDBX_RESULT_TRUE);
   if (likely(!MDBX_IS_ERROR(err)))
     err = meta_unsteady(env, inclusive_upto, 1);

@@ -9,6 +9,11 @@ MDBX_INTERNAL void rthc_ctor(void);
 MDBX_INTERNAL void rthc_dtor(const mdbx_pid_t current_pid);
 MDBX_INTERNAL void rthc_lock(void);
 MDBX_INTERNAL void rthc_unlock(void);
+#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001
+/* The rthc_lock() for the one who must not wait for it: false when it is held,
+ * by the calling thread as well. See lck_rescue_begin(). */
+MDBX_INTERNAL bool rthc_trylock(void);
+#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2001 */
 
 /* The neighbors-check by the file identities, see the definition
  * in rthc.c for the refusal semantics. Must be called with rthc_lock() held. */

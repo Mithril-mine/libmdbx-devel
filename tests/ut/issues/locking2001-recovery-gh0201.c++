@@ -39,27 +39,24 @@
 // The 2001 scheme protects the reader table registration (rdt_lock) and the
 // write-transaction serialization (wrt_lock) with process-shared pthread
 // mutexes that are NOT robust (unlike the POSIX-2008 scheme). When a process
-// dies while holding such a mutex, the mutex stays permanently locked: a later
-// trylock returns EBUSY forever (and a blocking lock hangs), so the whole
-// database becomes unusable — new writers/readers fail in seemingly random
-// places of the stochastic multi-process swarm. This file:
+// dies while holding such a mutex, the C library leaves it locked, and it is up
+// to libmdbx to take it from the dead owner (src/osal/posix/osal-ipclock.c). This
+// file:
 //
 //   B1/B2/B3 — live-process coordination: writers are serialized by wrt_lock,
 //              readers are not blocked by rdt_lock, and a small multi-process
 //              swarm cooperates cleanly. These must pass on every POSIX scheme.
 //   C1       — owner death: a process is SIGKILLed while holding a write (or
 //              read-registration) lock; a subsequent MDBX_TXN_TRY open must
-//              NOT be stuck busy. This is where non-robust 2001 fails (EBUSY
-//              forever) while robust 2008 recovers via EOWNERDEAD.
+//              NOT be stuck busy: 2008 recovers via EOWNERDEAD of the C library,
+//              2001 finds the dead owner by itself.
 //   C2       — diagnostic: scan the opaque pthread_mutex_t bytes with memcmp()
 //              for the killed owner's pid. Finding it proves the mutex still
 //              belongs to the dead process; NOT finding it (no owner-like slot
 //              on this platform) is also information, not a failure.
 //
 // Portability: fork()+pipe()+waitpid() are POSIX-only, so the file is only
-// registered on !WIN32. The C scenarios assert the *recovery* behavior: on 2001
-// they are expected to fail until the scheme learns to recover the owner; on
-// 2008 they assert the EOWNERDEAD path keeps working.
+// registered on !WIN32.
 
 namespace {
 
@@ -194,28 +191,19 @@ static void child_swarm(const char *path, const bool writer, const unsigned nops
   _exit(0);
 }
 
-/* The kill-owner scenarios make sense only for the locking schemes with the
- * dead-owner recovery: POSIX2008 with really working process-shared robust
- * mutexes. Apple declares PTHREAD_MUTEX_ROBUST in the macOS 15+ headers, but
- * the recovery of a process-shared owner death does not work there in practice
- * (the lock stays BUSY forever, see issue https://github.com/Mithril-mine/libmdbx-devel/issues/402), so __APPLE__ is
- * excluded. For POSIX2001 the permanent BUSY after a dead owner is the documented limitation, so it is excluded as
- * well. */
-/* The owner-death recovery (the robust POSIX2008 mutexes) is exercised on
- * POSIX2008 builds only: SYSV provides its own recovery invisible at the
- * mutex level, POSIX2001/1988 strand by the documented https://github.com/Mithril-mine/libmdbx-devel/issues/565
- * limitation, and Apple declares PTHREAD_MUTEX_ROBUST in the macOS 15+ headers but the recovery of a process-shared
- * owner death does not work there in practice (the lock stays BUSY forever, see issue
- * https://github.com/Mithril-mine/libmdbx-devel/issues/402). The C1/C2 scenarios below check the resolved scheme at
- * runtime (via mdbx_tst_config_locking_scheme() from the testing API) and skip otherwise. */
+/* The kill-owner scenarios are for the mutex schemes which recover: SYSV has
+ * its own recovery, invisible at the mutex level. Apple declares
+ * PTHREAD_MUTEX_ROBUST in the macOS 15+ headers, but the recovery of a
+ * process-shared owner death does not work there in practice (the lock stays
+ * BUSY forever, see issue https://github.com/Mithril-mine/libmdbx-devel/issues/402). */
 static bool owner_death_recovery_supported() {
-  return mdbx_tst_config_locking_scheme() == 2008 && ![]() {
 #if defined(__APPLE__)
-    return true;
+  return false;
 #else
-    return false;
-#endif
-  }();
+  const int locking = mdbx_tst_config_locking_scheme();
+  return mdbx_tst_recovers_dead_owner() &&
+         (locking == MDBX_TST_LOCKING_POSIX2008 || locking == MDBX_TST_LOCKING_POSIX2001);
+#endif /* Apple */
 }
 
 // ---------------------------------------------------------------------------
@@ -458,8 +446,7 @@ static int kill_owner_and_trylock(const char *path, const bool writer) {
   }
 
   /* После гибели владельца попытка получить WR-lock не должна застревать в
-   * BUSY: либо сразу проходит (recovery сработал), либо — на non-robust 2001
-   * без фикса — навсегда EBUSY, что мы и фиксируем здесь как дефект. */
+   * BUSY: recovery срабатывает сразу либо с одной из ближайших попыток. */
   int rc = -1;
   for (int attempt = 0; attempt < 40; ++attempt) {
     MDBX_txn *txn = nullptr;
@@ -470,7 +457,6 @@ static int kill_owner_and_trylock(const char *path, const bool writer) {
     }
     if (rc != MDBX_BUSY)
       break;
-    /* Без фикса на 2001 здесь будет вечный BUSY; короткая пауза и retry. */
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
 
@@ -494,7 +480,7 @@ TEST(locking2001_recovery_gh0201, C1_kill_owner_wrt_recovered) {
   const env_files_guard guard({kTestPath});
   MDBX_TST_TIMEOUT_SKIP();
   if (!owner_death_recovery_supported()) {
-    GTEST_SKIP() << "SKIPPED: the kill-owner recovery is POSIX2008-specific and unavailable on this scheme/platform";
+    GTEST_SKIP() << "SKIPPED: the kill-owner recovery is mutex-specific and unavailable on this scheme/platform";
     return;
   }
   const int rc = kill_owner_and_trylock(kTestPath, /* writer */ true);
@@ -505,12 +491,9 @@ TEST(locking2001_recovery_gh0201, C1_kill_owner_rdt_recovered) {
   const env_files_guard guard({kTestPath});
   MDBX_TST_TIMEOUT_SKIP();
   if (!owner_death_recovery_supported()) {
-    GTEST_SKIP() << "SKIPPED: the kill-owner recovery is POSIX2008-specific and unavailable on this scheme/platform";
+    GTEST_SKIP() << "SKIPPED: the kill-owner recovery is mutex-specific and unavailable on this scheme/platform";
     return;
   }
   const int rc = kill_owner_and_trylock(kTestPath, /* reader-registration */ false);
   EXPECT_EQ(MDBX_SUCCESS, rc) << "a killed reader must not leave the reader-table lock permanently busy; got " << rc;
 }
-/* On the locking schemes without the dead-owner recovery (the legacy
- * POSIX2001/1988 and SYSV) the C1 tests runtime-skip: the recovery is
- * scheme-specific, per the https://github.com/Mithril-mine/libmdbx-devel/issues/565 characterization. */

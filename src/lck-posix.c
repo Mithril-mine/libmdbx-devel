@@ -61,6 +61,10 @@
  *   = F_RDLCK блокировка первого байта lck-файла, другие процессы не могут
  *     получить F_WRLCK и таким образом видят что БД используется.
  *   + F_WRLCK блокировка pid-байта в clk-файле после открытия БД.
+ *   + для MDBX_LOCKING_POSIX2001 кратковременная F_WRLCK блокировка байта
+ *     LCK_RESCUE_BYTE в lck-файле, пока блокировка забирается у умершего
+ *     владельца, см. lck_rescue_begin(). Открывающий БД процесс ждёт её
+ *     снятия, см. lck_await_rescuer().
  *   + для НЕ-эксклюзивного режима блокировка pid-байта в dxb-файле
  *     посредством F_RDLCK или F_WRLCK, в зависимости от MDBX_RDONLY.
  *   + для ЭКСКЛЮЗИВНОГО режима блокировка pid-байта всего dxb-файла
@@ -561,6 +565,55 @@ int lck_livepid_check(MDBX_env *env, uint32_t pid) {
   return lck_op(env->lck_mmap.fd, op_getlk(), F_WRLCK, pid, 1);
 }
 
+#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001
+int lck_livepid_lookup(const mdbx_filehandle_t fd, const uint32_t from, const uint32_t to, uint32_t *pid) {
+  ASSERT(from > 0 && from < to && to <= LCK_RESCUE_BYTE);
+  /* The op-code is settled: the environment has got its own locks by lck_op(). */
+  MDBX_STRUCT_FLOCK probe = {
+      .l_type = F_WRLCK, .l_whence = SEEK_SET, .l_start = (off_t)from, .l_len = (off_t)(to - from)};
+  if (unlikely(MDBX_FCNTL(fd, op_getlk(), &probe) == -1))
+    return errno;
+  if (probe.l_type == F_UNLCK)
+    return MDBX_RESULT_FALSE;
+  if (unlikely(probe.l_start < (off_t)from || probe.l_start >= (off_t)to))
+    return MDBX_BUSY;
+  *pid = (uint32_t)probe.l_start;
+  return MDBX_RESULT_TRUE;
+}
+
+/* The file lock is among the processes. The rthc_lock() is for the threads of this
+ * one, and for the classic file locks as well: a close of any descriptor of the
+ * lck-file would release the byte, but it is made under the rthc_lock() too. The
+ * one who opens the DB, and has not got the liveness byte yet, holds it already. */
+int lck_rescue_begin(MDBX_env *env) {
+  STATIC_ASSERT(LCK_RESCUE_BYTE < OFF_T_MAX);
+  if (env->registered_livepid && !rthc_trylock())
+    return MDBX_BUSY;
+  int err = MDBX_SUCCESS;
+  MPROBE_FAULT(lck_rescue_err, err);
+  if (likely(err == MDBX_SUCCESS))
+    err = lck_op(env->lck_mmap.fd, op_setlk(), F_WRLCK, LCK_RESCUE_BYTE, 1);
+  if (likely(err == MDBX_SUCCESS))
+    return MDBX_SUCCESS;
+  if (env->registered_livepid)
+    rthc_unlock();
+  if (osal_is_sharing_violation_error(err))
+    return MDBX_BUSY;
+  ERROR("%s, err %u", "rescue-lock", err);
+  return err;
+}
+
+int lck_rescue_end(MDBX_env *env) {
+  int err = lck_op(env->lck_mmap.fd, op_setlk(), F_UNLCK, LCK_RESCUE_BYTE, 1);
+  MPROBE_FAULT(lck_rescue_end_err, err);
+  if (env->registered_livepid)
+    rthc_unlock();
+  if (unlikely(err != MDBX_SUCCESS))
+    ERROR("%s, err %u", "rescue-unlock", err);
+  return err;
+}
+#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2001 */
+
 /*---------------------------------------------------------------------------*/
 
 #if MDBX_LOCKING > MDBX_LOCKING_SYSV && MDBX_LOCKING != MDBX_LOCKING_FUTEX
@@ -579,7 +632,10 @@ int lck_ipclock_destroy(osal_ipclock_t *ipc) {
 #if MDBX_LOCKING == MDBX_LOCKING_POSIX1988
   return sem_destroy(ipc) ? errno : 0;
 #elif MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
-  return pthread_mutex_destroy(ipc);
+  const int err = pthread_mutex_destroy(ipc);
+  /* A mutex which is still held is left by a dead owner, for only the last
+   * user destroys the mutexes, see lck_destroy(). */
+  return (MDBX_LOCKING == MDBX_LOCKING_POSIX2001 && err == EBUSY) ? MDBX_SUCCESS : err;
 #else
 #error "FIXME"
 #endif
@@ -649,8 +705,30 @@ static int check_fstat(MDBX_env *env) {
  * descriptions conflict on the byte - never go away. Two seconds cross the
  * transient window with a wide margin and bound the permanent holder's freeze
  * to the budget the user's open already tolerates on the neighboring legs of
- * the same seize. */
+ * the same seize. A POSIX-2001 open waits by the same measure for the rescuer
+ * of a lock, see lck_await_rescuer(). */
 #define LCK_SEIZE_COLLISION_DEADLINE 2 /* seconds */
+
+#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001
+/* The last step of a cooperative seize: the rescuer finishes, if there is one now
+ * (lck_rescue_begin()). It could have looked through the processes before this one
+ * locked the byte of its pid in the data-file. And if a thread of this process had
+ * held the lock before that, then released it and closed the DB, it must not lock
+ * the mutex again until the rescuer has finished: it would be taken for a dead
+ * owner, and robbed. */
+__cold static int lck_await_rescuer(MDBX_env *env) {
+  const uint64_t since = osal_monotime();
+  int rc;
+  while ((rc = lck_op(env->lck_mmap.fd, op_getlk(), F_WRLCK, LCK_RESCUE_BYTE, 1)) == MDBX_RESULT_TRUE) {
+    if (osal_monotime() - since > osal_16dot16_to_monotime(LCK_SEIZE_COLLISION_DEADLINE * 65536))
+      return MDBX_BUSY /* the rescuer is stopped, otherwise it takes microseconds */;
+    usleep(1000);
+  }
+  return rc;
+}
+#else
+#define lck_await_rescuer(env) MDBX_RESULT_FALSE
+#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2001 */
 
 __cold int lck_seize(MDBX_env *env) {
   ASSERT(env->lazy_fd != INVALID_HANDLE_VALUE);
@@ -819,7 +897,7 @@ retry:
 
   /* Done: return with shared locking. */
   /* @anchor: lck-seize-shared-return-false */
-  return MDBX_RESULT_FALSE;
+  return lck_await_rescuer(env);
 }
 
 int lck_downgrade(MDBX_env *env) {
@@ -1112,7 +1190,13 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
      * order is load-bearing as before: the lck close drops the siblings'
      * locks of that file for a moment, and this lock of the dxb-file is
      * what keeps a fresh opener that needs the write lock out of the
-     * database while they are being taken back. The neighbors here may
+     * database while they are being taken back. The MDBX_LOCKING_POSIX2001
+     * flavor relies on the same order: at any moment the process holds the
+     * byte of its pid in one of the two files at least, by which the live
+     * owner of a lock is told from a dead one (the lemma
+     * `@anchor:nonrobust-mutex-takeover`,
+     * docs/engineering/libmdbx-invariants/lemma-nonrobust-mutex-takeover.md).
+     * The neighbors here may
      * also be the ones found by the dxb identity for an environment with
      * no published lck descriptor (@anchor:rthc-drown-lckless-dxb-neighbor
      * and the fallback @anchor:rthc-drown-lckless-neighbor-fallback),
@@ -1328,6 +1412,111 @@ MDBX_INTERNAL int lck_ftok(int fd, const char *pathname, mdbx_ftok_t *ft) {
 }
 #endif /* MDBX_LOCKING == MDBX_LOCKING_SYSV */
 
+#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
+/* The attributes of the mutexes in the lck-file. */
+__cold static int ipclock_mutexattr_init(pthread_mutexattr_t *ma) {
+  int rc = pthread_mutexattr_init(ma);
+  if (rc)
+    return rc;
+
+  rc = pthread_mutexattr_setpshared(ma, PTHREAD_PROCESS_SHARED);
+  if (rc)
+    goto bailout;
+
+#if MDBX_LOCKING == MDBX_LOCKING_POSIX2008
+#if defined(PTHREAD_MUTEX_ROBUST) || defined(pthread_mutexattr_setrobust)
+  rc = pthread_mutexattr_setrobust(ma, PTHREAD_MUTEX_ROBUST);
+#elif defined(PTHREAD_MUTEX_ROBUST_NP) || defined(pthread_mutexattr_setrobust_np)
+  rc = pthread_mutexattr_setrobust_np(ma, PTHREAD_MUTEX_ROBUST_NP);
+#elif _POSIX_THREAD_PROCESS_SHARED < 200809L
+  rc = pthread_mutexattr_setrobust_np(ma, PTHREAD_MUTEX_ROBUST_NP);
+#else
+  rc = pthread_mutexattr_setrobust(ma, PTHREAD_MUTEX_ROBUST);
+#endif
+  if (rc)
+    goto bailout;
+
+  /* The priority inheritance is for the robust mutexes only. The kernel keeps
+   * the owner of a PI mutex itself, and after the death of the holder of a
+   * non-robust one glibc reports success to the processes the kernel has
+   * refused: several of them get into the critical section at once. See the
+   * lemma `@anchor:nonrobust-mutex-never-prio-inherit`
+   * (docs/engineering/libmdbx-invariants/lemma-nonrobust-mutex-never-prio-inherit.md)
+   * and https://github.com/Mithril-mine/libmdbx-devel/issues/562. */
+#if defined(_POSIX_THREAD_PRIO_INHERIT) && _POSIX_THREAD_PRIO_INHERIT >= 0 && !defined(MDBX_SAFE4QEMU)
+  rc = pthread_mutexattr_setprotocol(ma, PTHREAD_PRIO_INHERIT);
+  if (rc == ENOTSUP)
+    rc = pthread_mutexattr_setprotocol(ma, PTHREAD_PRIO_NONE);
+  if (rc && rc != ENOTSUP)
+    goto bailout;
+#endif /* PTHREAD_PRIO_INHERIT */
+#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2008 */
+
+  rc = pthread_mutexattr_settype(ma, PTHREAD_MUTEX_ERRORCHECK);
+  if (rc == MDBX_SUCCESS || rc == ENOTSUP)
+    return MDBX_SUCCESS;
+
+bailout:
+  pthread_mutexattr_destroy(ma);
+  return rc;
+}
+#endif /* MDBX_LOCKING_POSIX2001 || MDBX_LOCKING_POSIX2008 */
+
+#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001
+/* Proves that the C library keeps the owner of a mutex there, where
+ * osal_ipclock_owned() looks for it: on a mutex of the same kind as the locks. */
+MDBX_MAYBE_UNUSED __cold static int ipclock_selfcheck(void) {
+  pthread_mutexattr_t ma;
+  int rc = ipclock_mutexattr_init(&ma);
+  if (unlikely(rc != MDBX_SUCCESS))
+    return rc;
+  osal_ipclock_t probe;
+  rc = pthread_mutex_init(&probe, &ma);
+  pthread_mutexattr_destroy(&ma);
+  if (unlikely(rc != MDBX_SUCCESS))
+    return rc;
+
+  const bool before = osal_ipclock_owned(&probe, false);
+  rc = pthread_mutex_lock(&probe);
+  const bool locked = osal_ipclock_owned(&probe, false);
+  if (likely(rc == MDBX_SUCCESS))
+    rc = pthread_mutex_unlock(&probe);
+  const bool after = osal_ipclock_owned(&probe, false);
+  pthread_mutex_destroy(&probe);
+  if (unlikely(rc == MDBX_SUCCESS && (before || !locked || after))) {
+    rc = MDBX_INCOMPATIBLE;
+    ERROR("the owner of a mutex is not found inside of it (%u%u%u), so a lock of a dead process could not be "
+          "recovered: the C library is not compatible with MDBX_LOCKING=%u, err %d",
+          before, locked, after, MDBX_LOCKING, rc);
+  }
+  return rc;
+}
+
+/* Frees the locks left by a dead process, when this one opens the DB. The ids of
+ * its threads may already belong to the threads of this one, and as soon as the DB
+ * is opened here, everybody would take such a lock for held by a live owner. */
+__cold static int ipclock_settle(MDBX_env *env) {
+  osal_ipclock_t *const locks[] = {&env->lck_mmap.lck->rdt_lock, &env->lck_mmap.lck->wrt_lock};
+  for (size_t i = 0; i < ARRAY_LENGTH(locks); ++i) {
+    const int err = osal_ipclock_check(env, locks[i], EBUSY, true);
+    if (unlikely(err == EOWNERDEAD)) {
+      WARNING("%clock owner died, its lock is freed at the open", i ? 'w' : 'r');
+      pthread_mutex_unlock(locks[i]);
+    } else if (unlikely(err != MDBX_BUSY))
+      return err;
+  }
+  return MDBX_SUCCESS;
+}
+
+/* The lock was taken away from its live owner, which must never happen. The
+ * environment is out of use then, but the process may go on. */
+__cold static int ipclock_lost(MDBX_env *env, const osal_ipclock_t *ipc) {
+  ERROR("the %clock has been taken away from its live owner", (ipc == &env->lck->wrt_lock) ? 'w' : 'r');
+  env_set_fatal_error(env);
+  return MDBX_PANIC;
+}
+#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2001 */
+
 #if MDBX_LOCKING != MDBX_LOCKING_FUTEX
 __cold int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_flag) {
 #if MDBX_LOCKING == MDBX_LOCKING_SYSV
@@ -1423,6 +1612,19 @@ __cold int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, int glob
       if LCK already opened/used inside current process */
         ;
 
+#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001
+  int err = MDBX_SUCCESS;
+#if defined(__linux__) || defined(__gnu_linux__)
+  /* The insides of a mutex are known for the C libraries of Linux, elsewhere the
+   * flavor goes without the check of the owner and the recovery after it. */
+  err = ipclock_selfcheck();
+#endif /* Linux */
+  if (likely(err == MDBX_SUCCESS) && global_uniqueness_flag != MDBX_RESULT_TRUE)
+    err = ipclock_settle(env);
+  if (unlikely(err != MDBX_SUCCESS))
+    return err;
+#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2001 */
+
   /* FIXME: Unfortunately, there is no other reliable way but to long testing
    * on each platform. On the other hand, behavior like FreeBSD is incorrect
    * and we can expect it to be rare. Moreover, even on FreeBSD without
@@ -1447,53 +1649,13 @@ __cold int lck_init_flavor(MDBX_env *env, MDBX_env *inprocess_neighbor, int glob
 #endif
 
   pthread_mutexattr_t ma;
-  int rc = pthread_mutexattr_init(&ma);
+  int rc = ipclock_mutexattr_init(&ma);
   if (rc)
     return rc;
 
-  rc = pthread_mutexattr_setpshared(&ma, PTHREAD_PROCESS_SHARED);
-  if (rc)
-    goto bailout;
-
-#if MDBX_LOCKING == MDBX_LOCKING_POSIX2008
-#if defined(PTHREAD_MUTEX_ROBUST) || defined(pthread_mutexattr_setrobust)
-  rc = pthread_mutexattr_setrobust(&ma, PTHREAD_MUTEX_ROBUST);
-#elif defined(PTHREAD_MUTEX_ROBUST_NP) || defined(pthread_mutexattr_setrobust_np)
-  rc = pthread_mutexattr_setrobust_np(&ma, PTHREAD_MUTEX_ROBUST_NP);
-#elif _POSIX_THREAD_PROCESS_SHARED < 200809L
-  rc = pthread_mutexattr_setrobust_np(&ma, PTHREAD_MUTEX_ROBUST_NP);
-#else
-  rc = pthread_mutexattr_setrobust(&ma, PTHREAD_MUTEX_ROBUST);
-#endif
-  if (rc)
-    goto bailout;
-
-  /* The priority inheritance is for the robust mutexes only. The kernel keeps
-   * the owner of a PI mutex itself, and after the death of the holder of a
-   * non-robust one glibc reports success to the processes the kernel has
-   * refused: several of them get into the critical section at once. See the
-   * lemma `@anchor:nonrobust-mutex-never-prio-inherit`
-   * (docs/engineering/libmdbx-invariants/lemma-nonrobust-mutex-never-prio-inherit.md)
-   * and https://github.com/Mithril-mine/libmdbx-devel/issues/562. */
-#if defined(_POSIX_THREAD_PRIO_INHERIT) && _POSIX_THREAD_PRIO_INHERIT >= 0 && !defined(MDBX_SAFE4QEMU)
-  rc = pthread_mutexattr_setprotocol(&ma, PTHREAD_PRIO_INHERIT);
-  if (rc == ENOTSUP)
-    rc = pthread_mutexattr_setprotocol(&ma, PTHREAD_PRIO_NONE);
-  if (rc && rc != ENOTSUP)
-    goto bailout;
-#endif /* PTHREAD_PRIO_INHERIT */
-#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2008 */
-
-  rc = pthread_mutexattr_settype(&ma, PTHREAD_MUTEX_ERRORCHECK);
-  if (rc && rc != ENOTSUP)
-    goto bailout;
-
   rc = pthread_mutex_init(&env->lck_mmap.lck->rdt_lock, &ma);
-  if (rc)
-    goto bailout;
-  rc = pthread_mutex_init(&env->lck_mmap.lck->wrt_lock, &ma);
-
-bailout:
+  if (rc == MDBX_SUCCESS)
+    rc = pthread_mutex_init(&env->lck_mmap.lck->wrt_lock, &ma);
   pthread_mutexattr_destroy(&ma);
   return rc;
 #else
@@ -1530,6 +1692,7 @@ __cold int lck_heal_raced_by_waiter(MDBX_env *env) {
  * of whether it will read or write, and released on close by rthc_drown()
  * (the semantics and its coarseness - see lck_livepid_check() in lck.h). */
 __cold int lck_init(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_flag) {
+  env->registered_livepid = 0 /* the previous attempt to open this handle could have failed later than here */;
   int rc = lck_init_flavor(env, inprocess_neighbor, global_uniqueness_flag);
   /* The liveness byte is taken unconditionally: for the classic per-process
    * F_SETLK (chosen one-shot by choice_fcntl()) a second hold of the same
@@ -1552,16 +1715,17 @@ __cold int lck_init(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniq
 #if MDBX_LOCKING != MDBX_LOCKING_FUTEX
 __cold int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const int err) {
   int rc = err;
-#if MDBX_LOCKING == MDBX_LOCKING_POSIX2008 || MDBX_LOCKING == MDBX_LOCKING_SYSV
-
-#ifndef EOWNERDEAD
-#define EOWNERDEAD MDBX_RESULT_TRUE
-#endif /* EOWNERDEAD */
-
+#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008 ||                                \
+    MDBX_LOCKING == MDBX_LOCKING_SYSV
   if (err == EOWNERDEAD) {
     /* We own the mutex. Clean up after dead previous owner. */
 #if MDBX_LOCKING == MDBX_LOCKING_SYSV
     return lck_ipclock_ownerdead_recover(env, ipc);
+#elif MDBX_LOCKING == MDBX_LOCKING_POSIX2001
+    rc = lck_ipclock_ownerdead_recover(env, ipc);
+    if (MDBX_IS_ERROR(rc))
+      pthread_mutex_unlock(ipc);
+    return rc;
 #else
     /* The POSIX-2008 arm keeps its own body, for the consistent-marking must
      * run after the reader cleanup and before the unlock-on-failure. */
@@ -1591,8 +1755,6 @@ __cold int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, const int err
     return rc;
 #endif /* MDBX_LOCKING == MDBX_LOCKING_SYSV */
   }
-#elif MDBX_LOCKING == MDBX_LOCKING_POSIX2001
-  (void)ipc;
 #elif MDBX_LOCKING == MDBX_LOCKING_POSIX1988
   (void)ipc;
 #else
@@ -1627,7 +1789,14 @@ int osal_check_tid4bionic(void) {
 
 #if MDBX_LOCKING != MDBX_LOCKING_FUTEX
 int osal_ipclock_lock(MDBX_env *env, osal_ipclock_t *ipc, const bool dont_wait) {
-#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
+#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001
+  int rc = osal_check_tid4bionic();
+  if (likely(rc == 0)) {
+    rc = pthread_mutex_trylock(ipc);
+    if (unlikely(rc != MDBX_SUCCESS) || unlikely(!osal_ipclock_owned(ipc, false)))
+      rc = osal_ipclock_check(env, ipc, rc, dont_wait);
+  }
+#elif MDBX_LOCKING == MDBX_LOCKING_POSIX2008
   int rc = osal_check_tid4bionic();
   if (likely(rc == 0))
     rc = dont_wait ? pthread_mutex_trylock(ipc) : pthread_mutex_lock(ipc);
@@ -1670,6 +1839,12 @@ int osal_ipclock_unlock(MDBX_env *env, osal_ipclock_t *ipc) {
   int err = MDBX_ENOSYS;
 #if MDBX_LOCKING == MDBX_LOCKING_POSIX2001 || MDBX_LOCKING == MDBX_LOCKING_POSIX2008
   err = pthread_mutex_unlock(ipc);
+#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001
+  if (unlikely(err == EPERM) && osal_getpid() == env->pid) {
+    ipclock_lost(env, ipc);
+    err = MDBX_SUCCESS /* there is nothing to release */;
+  }
+#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2001 */
 #elif MDBX_LOCKING == MDBX_LOCKING_POSIX1988
   err = sem_post(ipc) ? errno : MDBX_SUCCESS;
 #elif MDBX_LOCKING == MDBX_LOCKING_SYSV
@@ -1737,6 +1912,18 @@ void lck_txn_unlock(MDBX_env *env) {
     panic_fmt(env, "%s-unlock error %d", "wrt", err);
   jitter4testing(true);
 }
+
+#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001
+int lck_txn_verify(MDBX_env *env) {
+  /* Nobody has taken the lock while the environment is being opened. With
+   * MDBX_NOSTICKYTHREADS a transaction may be served by another thread than the
+   * one that has taken the lock and will release it, but both are of this process. */
+  const MDBX_txn *const txn = env->basal_txn;
+  if (likely(!txn || !txn->owner || osal_ipclock_owned(&env->lck->wrt_lock, txn->owner != osal_thread_self())))
+    return MDBX_SUCCESS;
+  return ipclock_lost(env, &env->lck->wrt_lock);
+}
+#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2001 */
 
 /* Shrinking the datafile never needs un-mapping on POSIX (ftruncate works with
  * the mapping in place), so an attempt is never deferred for exclusivity or

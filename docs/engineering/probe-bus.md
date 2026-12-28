@@ -238,6 +238,15 @@ CI: `.github/workflows/ci-probes.yml` (ubuntu/windows/macos). Явные спи�
   POSIX-flavor'ов (`src/lck-posix.c`, `src/lck-futex.c`): call-time
   упорядочивание событий блокировки для диагностики инцидентов; используется
   durability-тестом `lock-events`.
+- `src/osal/posix/osal-ipclock.c` — владелец мьютексов `MDBX_LOCKING_POSIX2001`:
+  FAULT-точка `ipclock_owned` задаёт ответ проверки «владелец — этот поток»
+  (положительный код выключает проверку, отрицательный изображает ложный
+  захват), WATCH-точки `ipclock_false_capture`, `ipclock_takeover` и
+  `ipclock_nameless` считают ложные захваты, блокировки, забранные у умерших, и
+  занятые мьютексы без владельца. FAULT-точки `lck_rescue_err` в
+  `lck_rescue_begin()` и `lck_rescue_end_err` в `lck_rescue_end()`
+  (`src/lck-posix.c`) — отказ файлового замка спасателя и отказ его снятия.
+  Тест `posix2001-owner` опирается на все, кроме `ipclock_nameless`.
 - `src/osal/osal.h` — redirect аллокаций под `MDBX_PROBES` + `osal_*_raw`, в cutoff.
 - `src/atomics-types.h` / `src/atomics-ops.h` — `mdbx_atomic_size_t` и helpers.
 - `CMakeLists.txt` — option `MDBX_PROBES` (OFF, dist-cutoff);

@@ -447,9 +447,24 @@
 
 /** POSIX-2001 Shared Mutexes for \ref MDBX_LOCKING.
  *
- * The mutexes are not robust: the lock of a process that died holding it
- * stays held until every process closes the environment. A call that waits for
- * such a lock never returns, and \ref MDBX_TXN_TRY answers \ref MDBX_BUSY. */
+ * The mutexes are not robust, so the recovery after the death of a lock owner
+ * is up to libmdbx. It works on Linux and Android: glibc, musl and bionic keep
+ * the owner inside of the mutex, and the next one who comes for the lock takes
+ * it from a dead owner.
+ * - A waiting call does it within about 0.65 seconds after the death, a call
+ *   with \ref MDBX_TXN_TRY does it at once.
+ * - The lock of a live owner is never taken away, however long it is held.
+ * - An owner that died within the few instructions of the C library which take
+ *   or release the mutex leaves no trace of itself. Its lock stays held until
+ *   every process closes the environment, a call that waits for it logs a
+ *   warning.
+ * - If the owner is not found where the C library is expected to keep it, the
+ *   environment is not opened: \ref MDBX_INCOMPATIBLE.
+ *
+ * On other systems there is no recovery: the lock of a process that died
+ * holding it stays held until every process closes the environment. A call that
+ * waits for such a lock never returns, and \ref MDBX_TXN_TRY answers
+ * \ref MDBX_BUSY. */
 #define MDBX_LOCKING_POSIX2001 2001
 
 /** POSIX-2008 Robust Mutexes for \ref MDBX_LOCKING */
@@ -506,14 +521,14 @@
 #if defined(_POSIX_THREAD_PROCESS_SHARED) && _POSIX_THREAD_PROCESS_SHARED >= 200112L
 #if !defined(__FreeBSD__)
 /* Some platforms define the EOWNERDEAD error code even though they
- * don't support Robust Mutexes. Without robust mutexes there is no
- * recovery from a dead lock owner: a crashed writer strands the
- * write-lock for all other processes. Therefore the System V
+ * don't support Robust Mutexes. Without robust mutexes the kernel does
+ * not recover the lock of a dead owner. Therefore the System V
  * semaphores are preferred as the fallback: SEM_UNDO releases them
  * on a process death and the owner's pid stays detectable in the lock
  * word. The POSIX-2001 mutexes remain available opt-in, for the setups
- * where the System V IPC is unusable, but they provide no dead-writer
- * recovery (see the textbook's "Lock Implementations" and https://github.com/Mithril-mine/libmdbx-devel/issues/565). */
+ * where the System V IPC is unusable: libmdbx recovers them itself, but on
+ * Linux only (see the textbook's "Lock Implementations" and
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/565). */
 #if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) &&                                                          \
     __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 140400 && __has_include(<os/os_sync_wait_on_address.h>)
 /* Darwin provides no PTHREAD_MUTEX_ROBUST at all, so the robust behavior is
@@ -540,8 +555,7 @@
 /* Bionic has no robust mutexes, and Android has no System V semaphores:
  * bionic declares them since the API level 26, but the kernels are built
  * without CONFIG_SYSVIPC and answer ENOSYS. So the POSIX-2001 mutexes are
- * the best choice left there (without the dead-owner recovery so far, see
- * https://github.com/Mithril-mine/libmdbx-devel/issues/982). */
+ * the best choice left there. */
 #if defined(__ANDROID_API__)
 #define MDBX_LOCKING MDBX_LOCKING_POSIX2001
 #else
