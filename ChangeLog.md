@@ -42,9 +42,10 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - **Breaking:** Changed macOS 14.4+ default locking to `FUTEX`; an older build's concurrent open is refused ([#565](https://github.com/Mithril-mine/libmdbx-devel/issues/565)).
  - **Breaking:** Changed the C++ `env::mode`/`env::durability` enums to scoped; old names stay deprecated aliases.
  - **Breaking:** Changed the locking auto-selection to fallback to System V semaphores instead of the POSIX-2001
-   mutexes, which have no recovery from a dead lock owner
+   mutexes, which have no recovery from a dead lock owner; Android keeps the latter
    ([#565](https://github.com/Mithril-mine/libmdbx-devel/issues/565),
-   [#402](https://github.com/Mithril-mine/libmdbx-devel/issues/402)).
+   [#402](https://github.com/Mithril-mine/libmdbx-devel/issues/402),
+   [#1305](https://github.com/Mithril-mine/libmdbx-devel/issues/1305)).
  - Changed `mdbx_defrag` to name every stopping reason and suggest `mdbx_copy -c` for full compaction.
  - Changed Windows commit handling: doomed datafile-shrink attempts are skipped and rate-limited ([#170](https://github.com/Mithril-mine/libmdbx-devel/issues/170)).
  - Changed a busy-room mapsize raise to relocate the mapping; under MDBX_NOSTICKYTHREADS it is refused.
@@ -293,7 +294,6 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed `mdbx_env_copy()` failing with `EEXIST` on a filesystem without direct I/O ([#331](https://github.com/Mithril-mine/libmdbx-devel/issues/331)).
     - Fixed MSVC+AddressSanitizer builds failing to compile ([#62](https://github.com/Mithril-mine/libmdbx-devel/issues/62)).
     - Fixed linking with compiler-rt for `__builtin_cpu_supports()` by Clang.
-    - Fixed Android NDK builds failing to compile with the auto-selected System V locking below API 26.
     - Fixed C++ API compilation where `<compare>` is not pulled transitively (Android NDK).
     - Fixed a spurious opening assertion on the platforms packing local buffers loosely (macOS/arm64).
 

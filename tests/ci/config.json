@@ -2422,6 +2422,7 @@
       "runs-on": "ubuntu-24.04",
       "cmake": [
         "-DANDROID_ABI=x86_64",
+        "-DANDROID_PLATFORM=android-30",
         "-DCMAKE_TOOLCHAIN_FILE:PATH=${NDK_PATH}/build/cmake/android.toolchain.cmake",
         "-DCMAKE_BUILD_TYPE=Release",
         "-DMDBX_CHECKING=1"
@@ -2431,7 +2432,7 @@
         "api-level": 30,
         "arch": "x86_64"
       },
-      "note": "android ndk=r30 abi=x86_64 Release on an API-30 x86_64 emulator; B5 pilot (replaces build-only for this ABI); the NDK bumped from r27d after the 2026-11-22..24 nightly streak of the emulator boot timeouts; CHECKING=1 (the emulator smoke is engine testing)",
+      "note": "android ndk=r30 abi=x86_64 Release on an API-30 x86_64 emulator, built for the same API level (the NDK default is the lowest one, and the choice of the locking for the level 26 and above went unseen, https://github.com/Mithril-mine/libmdbx-devel/issues/1305); B5 pilot (replaces build-only for this ABI); the NDK bumped from r27d after the 2026-11-22..24 nightly streak of the emulator boot timeouts; CHECKING=1 (the emulator smoke is engine testing)",
       "ndk": "r30"
     },
     {

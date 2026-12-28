@@ -41,9 +41,10 @@
 ///
 /// The storm requires the dead-owner recovery for the surviving writers (a
 /// killed child leaves the write-transaction lock dead-owned): all the
-/// auto-selected locking modes provide it; the legacy POSIX-2001 mode
-/// strands by the documented https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation - there the per-child
-/// watchdog (alarm) turns a stranded sibling into a bounded, reported failure instead of a hung test.
+/// auto-selected locking modes provide it, except POSIX-2001 on Android and
+/// POSIX-1988 on Solaris/SVR4 and Haiku. The storm is skipped with these two
+/// (the documented https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation). The per-child watchdog
+/// (alarm) turns a stranded sibling into a bounded, reported failure instead of a hung test.
 ///
 /// The rounds (default 2) rebuild the environment each time, so the nightly
 /// accumulates the interleavings. Knobs: CRASH_STORM_WRITERS (default 6,
