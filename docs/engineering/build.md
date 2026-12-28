@@ -267,8 +267,22 @@ variant uses `--delay $((3+n*7))`. If multiple NUMA nodes exist, commands cycle 
 | `test-ci-extra` | `test-ci` + `cross-gcc` + `cross-qemu` |
 | `check` | recursive sequential: `clean` → `smoke-assertion ninja-assertions dist install test ctest test-doxygen` with `DESTDIR=@check-install` |
 
-Sanitizer env defaults: `ASAN_OPTIONS=log_path=asan.log:poison_history_size=42`,
-`UBSAN_OPTIONS=log_path=ubsan.log:print_stacktrace=1`. Valgrind suppressions file: `valgrind.supp`.
+Sanitizer env defaults: `ASAN_OPTIONS=log_path=asan.log:poison_history_size=42:abort_on_error=1`,
+`UBSAN_OPTIONS=log_path=ubsan.log:print_stacktrace=1:abort_on_error=1` — `abort_on_error=1` routes a
+sanitizer failure through `abort()`, so the core-dump capture gets the core. Valgrind suppressions
+file: `valgrind.supp`.
+
+Core dumps: the crash-prone test targets prepend `CORE_DUMP_ENV` (GNUmakefile) — `RLIMIT_CORE`
+unlimited and, when the caller has not provided one, a fresh `@tmp/cores/<flavor>/<target>` directory
+exported as `MDBX_TEST_COREDIR`, the stale cores wiped before the run. The system `core_pattern` is
+touched only where it is owned: on CI by `tests/ci/enable-core-dumps.sh` (which also proves the
+capture with a crash probe), and `tests/stochastic.sh` honours a preset `MDBX_TEST_COREDIR` instead
+of rewriting the pattern mid-run; on a local machine `tests/stochastic.sh` sets its own relative
+pattern when the variable is unset, so a run under a pipe handler (apport, systemd-coredump) keeps
+its cores wherever the handler puts them. A red run's cores are collected size-capped — 5 newest by
+mtime, 256MB per file, 1GB total, gzipped (`tests/ci/collect-core-dumps.sh`) — and uploaded as the
+`cores-<cell>-<run-id>` artifacts. The memcheck (Valgrind) and qemu cross flavors stay outside the
+set: no usable core of a synthetic guest exists.
 
 ### 6.5 CTest integration (`tests/CMakeLists.txt`, `tests/ut/issues/CMakeLists.txt`)
 

@@ -546,12 +546,26 @@ echo "=== use ${db_size_mb}M for DB"
 case ${UNAME} in
   Linux)
     ulimit -c unlimited
-    if [ "$(cat /proc/sys/kernel/core_pattern)" != "core.%E.%s.%p" ]; then
-      echo "core.%E.%s.%p > /proc/sys/kernel/core_pattern" >&2
-      if [ $(id -u) -ne 0 -a -n "$(which sudo 2>/dev/null)" ]; then
-        echo "core.%E.%s.%p" | sudo tee /proc/sys/kernel/core_pattern || true
-      else
-        (echo "core.%E.%s.%p" > /proc/sys/kernel/core_pattern) || true
+    if [ -n "${MDBX_TEST_COREDIR:-}" ]; then
+      # The CI capture owns both the dump directory and the kernel pattern
+      # (tests/ci/enable-core-dumps.sh pointed core_pattern there before the
+      # tests started): honour the preset variable and touch nothing - a
+      # rewrite here would steer the kernel away from the collect-visible
+      # directory mid-job and silently lose the later legs' cores.
+      echo "=== core dumps: capture is MDBX_TEST_COREDIR=${MDBX_TEST_COREDIR} (owned by the CI enable step, the pattern is not touched)"
+    else
+      # A local machine without the CI capture: this script's classic
+      # relative pattern, and only here the (attempted) system rewrite -
+      # where a pipe handler (apport, systemd-coredump) owns the pattern,
+      # the write fails or is a no-op and the cores follow the handler.
+      CORE_PATTERN="core.%E.%s.%p"
+      if [ "$(cat /proc/sys/kernel/core_pattern)" != "$CORE_PATTERN" ]; then
+        echo "$CORE_PATTERN > /proc/sys/kernel/core_pattern" >&2
+        if [ $(id -u) -ne 0 -a -n "$(which sudo 2>/dev/null)" ]; then
+          echo "$CORE_PATTERN" | sudo tee /proc/sys/kernel/core_pattern || true
+        else
+          (echo "$CORE_PATTERN" > /proc/sys/kernel/core_pattern) || true
+        fi
       fi
     fi
   ;;
@@ -661,8 +675,12 @@ trap "echo 'SIGPIPE(ignored)'" SIGPIPE
 if [ -z "${TEE4PIPE:-}" ]; then
   TEE4PIPE=$(tee --help | grep -q ' -p' && echo "tee -i -p" || echo "tee -i")
 fi
-export ASAN_OPTIONS="log_path=${TESTDB_DIR}/asan.log:poison_history_size=42"
-export UBSAN_OPTIONS="log_path=${TESTDB_DIR}/ubsan.log:print_stacktrace=1"
+# abort_on_error=1: a sanitizer failure abort()s instead of exit(1), so the
+# core dump capture of the caller (GNUmakefile's CORE_DUMP_ENV, the CI
+# tests/ci/enable-core-dumps.sh) gets the core - same default as the
+# GNUmakefile's ASAN_OPTIONS/UBSAN_OPTIONS above it.
+export ASAN_OPTIONS="log_path=${TESTDB_DIR}/asan.log:poison_history_size=42:abort_on_error=1"
+export UBSAN_OPTIONS="log_path=${TESTDB_DIR}/ubsan.log:print_stacktrace=1:abort_on_error=1"
 
 if [[ ${PREPARE_ONLY} == yes ]]; then
   echo "PREPARATION DONE"

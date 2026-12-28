@@ -102,6 +102,13 @@ jobs:
       # this reusable-workflow job, so the markers travel as explicit inputs.
       CI_NIGHTLY: ${{ inputs.nightly == true && '1' || '' }}
       CI_SCHEDULED: ${{ inputs.scheduled == true && '1' || '' }}
+      # A sanitizer failure exits quietly by default and no core is written;
+      # abort_on_error=1 reroutes it through abort(), so the core-dump capture
+      # (the `enable core dumps` step below) gets it - the report still goes
+      # to its log/stderr and the run fails either way. No-op for the builds
+      # without the sanitizers.
+      ASAN_OPTIONS: "abort_on_error=1"
+      UBSAN_OPTIONS: "abort_on_error=1"
     steps:
       - name: checkout
         uses: actions/checkout@v7
@@ -141,12 +148,51 @@ jobs:
                     file=sys.stderr)
               sys.exit(2)
           emu = cell.get("emulator") or {}
+          build_only = bool(cell.get("build_only", False))
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write("emulator=%s\n" % ("true" if emu else "false"))
+              # The core-dump capture step gates on both: nothing crashes on
+              # the runner itself for a build-only cell, and an emulator cell
+              # runs its tests inside the Android image.
+              f.write("build-only=%s\n" % ("true" if build_only else "false"))
               if emu:
                   f.write("api-level=%s\n" % emu.get("api-level", 30))
                   f.write("arch=%s\n" % emu.get("arch", "x86_64"))
           EOF
+
+      - name: enable core dumps (+ capture probe)
+        # Core dumps for the crash-prone test corpora (the owner's directive,
+        # 2026-12-28): the OS-level capture is set up per platform and PROVEN
+        # with a tiny crash probe (tests/ci/enable-core-dumps.sh). A red step
+        # here says the runner image stopped honouring cores (the image's
+        # apport/WER state drifted) - a green-but-silent capture would leave
+        # every red cell undiagnosable. The effective dump directory is
+        # exported as MDBX_TEST_COREDIR for the steps below; the probe core
+        # lands in the core-probe-<cell> artifact as the standing
+        # proof-of-concept, the cores of a red run are collected after ctest
+        # into cores-<cell>-<run-id>. Skipped for the build-only cells (the
+        # runner runs nothing that can crash) and for the emulator cells (the
+        # tests run inside the Android image, the runner's settings do not
+        # reach it).
+        if: ${{ steps.detect.outputs.emulator != 'true' && steps.detect.outputs.build-only != 'true' }}
+        shell: bash
+        env:
+          PROBE_STAGE: ${{ runner.temp }}/mdbx-core-probe
+        run: |
+          set -euo pipefail
+          tests/ci/enable-core-dumps.sh "${RUNNER_TEMP:-/tmp}/mdbx-cores" "$PROBE_STAGE"
+
+      - name: upload core dump probe (proof-of-concept)
+        # Always, so a failed probe still lands what it captured for the
+        # diagnosis; 3-day retention - the probe core is a standing proof,
+        # not a record to keep (the run log carries its size and location).
+        if: ${{ always() && steps.detect.outputs.emulator != 'true' && steps.detect.outputs.build-only != 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: core-probe-${{ inputs.cell }}
+          path: ${{ runner.temp }}/mdbx-core-probe
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: ensure ccache
         shell: bash
@@ -225,6 +271,9 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           set -euo pipefail
+          # RLIMIT_CORE unlimited for every test process below (children
+          # inherit it; the OS-level capture is the `enable core dumps` step).
+          ulimit -c unlimited 2>/dev/null || true
           EXTRA="-DINTERPROCEDURAL_OPTIMIZATION=OFF"
           # ccache does not work with the Visual Studio generator: the compile
           # launcher is not invoked for MSBuild, so the cache stays empty
@@ -282,6 +331,32 @@ jobs:
           export ANDROID_NDK_HOME="${{ steps.setup-ndk.outputs.ndk-path }}"
           tests/ci/run-cell.py "${{ inputs.cell }}" --scope "${{ inputs.scope }}" \
             --build-dir @ci-cmake-build 2>&1
+
+      - name: collect core dumps
+        # Only a red run ships cores: a green one has nothing to carry, and
+        # ASAN cores can weigh gigabytes - the collector caps the count (5)
+        # and the size (256MB per file, 1GB total), newest first, and gzips
+        # (tests/ci/collect-core-dumps.sh). The dump directory is the
+        # MDBX_TEST_COREDIR the `enable core dumps` step exported (/cores on
+        # macOS, where the kernel's corefile template rules).
+        if: ${{ failure() && steps.detect.outputs.emulator != 'true' && steps.detect.outputs.build-only != 'true' }}
+        shell: bash
+        env:
+          CORE_STAGE: ${{ runner.temp }}/mdbx-cores-upload
+        run: |
+          set -euo pipefail
+          tests/ci/collect-core-dumps.sh "$CORE_STAGE" "${MDBX_TEST_COREDIR:-${RUNNER_TEMP:-/tmp}/mdbx-cores}"
+
+      - name: upload core dumps
+        # 7-day retention: the cores of a red run live exactly as long as the
+        # triage of that run plausibly takes, then the storage is freed.
+        if: ${{ failure() && steps.detect.outputs.emulator != 'true' && steps.detect.outputs.build-only != 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: cores-${{ inputs.cell }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/mdbx-cores-upload
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: coverage report
         if: ${{ inputs.coverage }}

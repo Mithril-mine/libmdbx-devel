@@ -1017,7 +1017,11 @@ macro(setup_compile_flags)
     # at the startup and kills the test before it runs. This is the
     # documented ASan false-positive class for C++ programs (seen with
     # GCC 15 and -O3 codegen, silent at other optimization levels).
-    set(MDBX_TESTS_ASAN_OPTIONS "ASAN_OPTIONS=detect_odr_violation=0")
+    # abort_on_error=1 rides here (not only in the ambient ASAN_OPTIONS) because
+    # this ENVIRONMENT assignment replaces the ambient variable for the test
+    # processes: a sanitizer failure must abort() instead of exit(1) for the
+    # core-dump capture to get the core (the owner's directive, 2026-12-28).
+    set(MDBX_TESTS_ASAN_OPTIONS "ASAN_OPTIONS=detect_odr_violation=0:abort_on_error=1")
   endif()
 
   if(ENABLE_UBSAN)
