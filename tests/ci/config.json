@@ -2363,7 +2363,7 @@
         "-DMDBX_SMOKE_EXTRA=--loglevel=notice"
       ],
       "ctest": null,
-      "note": "MDBX_LOCKING matrix: 2001 x gcc; RelWithDebInfo checked tier (LOCKING is fixed on Windows, a platform limitation); the smoke scenarios log at notice level (MDBX_SMOKE_EXTRA): the DEBUG-verbosity flood through the shared stdout pipe froze the whole actor family at the duration boundary (issue https://github.com/Mithril-mine/libmdbx-devel/issues/613, the 2026-11-25 nightly); the fork actors are banned in the smoke scenario for this flavor (the ban at `@anchor:cases-basic-fork-actors-nonrobust-flavor-ban`): a fork child's mid-run resurrect re-runs lck_init_flavor() - the uniqueness window of the inventory https://github.com/Mithril-mine/libmdbx-devel/issues/986; the ban ends with the flavor's rework (https://github.com/Mithril-mine/libmdbx-devel/issues/982)"
+      "note": "MDBX_LOCKING matrix: 2001 x gcc; RelWithDebInfo checked tier (LOCKING is fixed on Windows, a platform limitation); the smoke scenarios log at notice level (MDBX_SMOKE_EXTRA): the DEBUG-verbosity flood through the shared stdout pipe froze the whole actor family at the duration boundary (issue https://github.com/Mithril-mine/libmdbx-devel/issues/613, the 2026-11-25 nightly)"
     },
     {
       "id": "linux-lock-2001-clang",
@@ -2381,7 +2381,7 @@
         "-DMDBX_SMOKE_EXTRA=--loglevel=notice"
       ],
       "ctest": null,
-      "note": "MDBX_LOCKING matrix: 2001 x clang; RelWithDebInfo checked tier (LOCKING is fixed on Windows, a platform limitation); the smoke scenarios log at notice level (MDBX_SMOKE_EXTRA): the DEBUG-verbosity flood through the shared stdout pipe froze the whole actor family at the duration boundary (issue https://github.com/Mithril-mine/libmdbx-devel/issues/613, the 2026-11-25 nightly); the fork actors are banned in the smoke scenario for this flavor (the ban at `@anchor:cases-basic-fork-actors-nonrobust-flavor-ban`): a fork child's mid-run resurrect re-runs lck_init_flavor() - the uniqueness window of the inventory https://github.com/Mithril-mine/libmdbx-devel/issues/986; the ban ends with the flavor's rework (https://github.com/Mithril-mine/libmdbx-devel/issues/982)"
+      "note": "MDBX_LOCKING matrix: 2001 x clang; RelWithDebInfo checked tier (LOCKING is fixed on Windows, a platform limitation); the smoke scenarios log at notice level (MDBX_SMOKE_EXTRA): the DEBUG-verbosity flood through the shared stdout pipe froze the whole actor family at the duration boundary (issue https://github.com/Mithril-mine/libmdbx-devel/issues/613, the 2026-11-25 nightly)"
     },
     {
       "id": "linux-lock-2008-gcc",
