@@ -267,10 +267,11 @@ variant uses `--delay $((3+n*7))`. If multiple NUMA nodes exist, commands cycle 
 | `test-ci-extra` | `test-ci` + `cross-gcc` + `cross-qemu` |
 | `check` | recursive sequential: `clean` → `smoke-assertion ninja-assertions dist install test ctest test-doxygen` with `DESTDIR=@check-install` |
 
-Sanitizer env defaults: `ASAN_OPTIONS=log_path=asan.log:poison_history_size=42:abort_on_error=1`,
+Sanitizer env defaults: `ASAN_OPTIONS=log_path=asan.log:poison_history_size=42:abort_on_error=1:disable_coredump=0`,
 `UBSAN_OPTIONS=log_path=ubsan.log:print_stacktrace=1:abort_on_error=1` — `abort_on_error=1` routes a
-sanitizer failure through `abort()`, so the core-dump capture gets the core. Valgrind suppressions
-file: `valgrind.supp`.
+sanitizer failure through `abort()`, so the core-dump capture gets the core, and the ASan-specific
+`disable_coredump=0` keeps ASan's own default (itself zeroing `RLIMIT_CORE`) from suppressing it.
+Valgrind suppressions file: `valgrind.supp`.
 
 Core dumps: the crash-prone test targets prepend `CORE_DUMP_ENV` (GNUmakefile) — `RLIMIT_CORE`
 unlimited and, when the caller has not provided one, a fresh `@tmp/cores/<flavor>/<target>` directory
@@ -279,7 +280,10 @@ touched only where it is owned: on CI by `tests/ci/enable-core-dumps.sh` (which 
 capture with a crash probe), and `tests/stochastic.sh` honours a preset `MDBX_TEST_COREDIR` instead
 of rewriting the pattern mid-run; on a local machine `tests/stochastic.sh` sets its own relative
 pattern when the variable is unset, so a run under a pipe handler (apport, systemd-coredump) keeps
-its cores wherever the handler puts them. A red run's cores are collected size-capped — 5 newest by
+its cores wherever the handler puts them. The make-layer targets themselves never touch the pattern:
+the kernel puts a local core wherever the system pattern says (the test process's cwd, or the
+handler's storage), and the prepared `MDBX_TEST_COREDIR` directory serves those who point the
+pattern at it themselves. A red run's cores are collected size-capped — 5 newest by
 mtime, 256MB per file, 1GB total, gzipped (`tests/ci/collect-core-dumps.sh`) — and uploaded as the
 `cores-<cell>-<run-id>` artifacts. The memcheck (Valgrind) and qemu cross flavors stay outside the
 set: no usable core of a synthetic guest exists.
