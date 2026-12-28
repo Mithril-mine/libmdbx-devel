@@ -270,7 +270,8 @@ variant uses `--delay $((3+n*7))`. If multiple NUMA nodes exist, commands cycle 
 Sanitizer env defaults: `ASAN_OPTIONS=log_path=asan.log:poison_history_size=42:abort_on_error=1:disable_coredump=0`,
 `UBSAN_OPTIONS=log_path=ubsan.log:print_stacktrace=1:abort_on_error=1` — `abort_on_error=1` routes a
 sanitizer failure through `abort()`, so the core-dump capture gets the core, and the ASan-specific
-`disable_coredump=0` keeps ASan's own default (itself zeroing `RLIMIT_CORE`) from suppressing it.
+`disable_coredump=0` keeps ASan's own default (lowering `RLIMIT_CORE` itself: to 1 on Linux, 0
+elsewhere) from suppressing it.
 Valgrind suppressions file: `valgrind.supp`.
 
 Core dumps: the crash-prone test targets prepend `CORE_DUMP_ENV` (GNUmakefile) — `RLIMIT_CORE`

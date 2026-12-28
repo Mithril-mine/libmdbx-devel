@@ -680,7 +680,8 @@ fi
 # tests/ci/enable-core-dumps.sh) gets the core - same default as the
 # GNUmakefile's ASAN_OPTIONS/UBSAN_OPTIONS above it. The ASan-only
 # disable_coredump=0 overrides ASan's own disable_coredump=1 default, which
-# zeroes RLIMIT_CORE and would silence the core even after abort().
+# lowers RLIMIT_CORE itself (to 1 on Linux, 0 elsewhere) and would silence
+# the core even after abort().
 export ASAN_OPTIONS="log_path=${TESTDB_DIR}/asan.log:poison_history_size=42:abort_on_error=1:disable_coredump=0"
 export UBSAN_OPTIONS="log_path=${TESTDB_DIR}/ubsan.log:print_stacktrace=1:abort_on_error=1"
 
