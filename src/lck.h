@@ -12,6 +12,10 @@ MDBX_INTERNAL int lck_ipclock_destroy(osal_ipclock_t *ipc);
 #endif /* MDBX_LOCKING > MDBX_LOCKING_SYSV */
 
 #if !IS_WINDOWS
+#ifndef EOWNERDEAD
+#define EOWNERDEAD MDBX_RESULT_TRUE
+#endif /* EOWNERDEAD */
+
 /* The interprocess-mutex (ipclock) interface of the POSIX locking flavors:
  * the flavor-specific arms of osal_ipclock_lock()/osal_ipclock_unlock()/
  * osal_ipclock_failed() live either in src/lck-posix.c (SYSV,
@@ -22,6 +26,52 @@ MDBX_INTERNAL int osal_ipclock_lock(MDBX_env *env, osal_ipclock_t *ipc, bool don
 MDBX_INTERNAL int osal_ipclock_unlock(MDBX_env *env, osal_ipclock_t *ipc);
 MDBX_INTERNAL int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, int err);
 
+#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001
+/// \brief Whether the calling thread is the owner of the lock, or any thread of
+///   this process, if `by_process` is set. This function and the next one are
+///   all that depends on the insides of the C libraries
+///   (src/osal/posix/osal-ipclock.c). A mutex of another kind than ours - the
+///   stub of an environment without a lck-file, or a region made by a build with
+///   other mutexes - is not judged: the answer is true.
+MDBX_INTERNAL bool osal_ipclock_owned(const osal_ipclock_t *ipc, bool by_process);
+
+/// \brief Goes on after the lock was not taken at the first attempt: waits for it
+///   (unless dont_wait), checks who the owner is and whether it is alive, and
+///   takes the lock from a dead one.
+/// \param rc is the outcome of the attempt, by pthread_mutex_trylock().
+/// \return MDBX_SUCCESS - the lock is taken; EOWNERDEAD - it is taken, and the
+///   cleanup after its dead owner is up to the caller; MDBX_BUSY - somebody
+///   holds it, for dont_wait only; EDEADLK - the calling thread holds it
+///   already; otherwise an error of the C library or of the file locks.
+MDBX_INTERNAL int osal_ipclock_check(MDBX_env *env, osal_ipclock_t *ipc, int rc, bool dont_wait);
+
+/// \brief The byte of the lck-file which is locked by the one who takes a lock
+///   from a dead owner. It is beyond the pids, i.e. the liveness bytes, and
+///   within the file offsets of the 32-bit systems.
+#define LCK_RESCUE_BYTE UINT32_C(0x40000000)
+
+/// \brief Lets one rescuer at a time, among all the processes, take a lock from
+///   its dead owner. Does not wait. A process that opens the DB meanwhile waits
+///   until the end.
+/// \return MDBX_SUCCESS if the caller may go on, under the rthc_lock(), and then
+///   has to call lck_rescue_end(); MDBX_BUSY when another rescuer is at work,
+///   otherwise an error code.
+MDBX_INTERNAL int lck_rescue_begin(MDBX_env *env);
+
+/// \brief Lets the next rescuer, and those who open the DB, go on.
+/// \return Error code or zero on success. After an error they have to wait until
+///   this environment is closed.
+MDBX_INTERNAL int lck_rescue_end(MDBX_env *env);
+
+/// \brief Looks for another process working with the DB by the byte of its pid,
+///   which it holds in the lck-file (lck_livepid_set()) and in the data-file
+///   (lck_seize()): any one with the pid not less than `from` and less than `to`.
+/// \param fd is the descriptor of one of these files.
+/// \return MDBX_RESULT_TRUE and the pid, MDBX_RESULT_FALSE when there is none,
+///   otherwise an error code, a lock of the whole file is MDBX_BUSY.
+MDBX_INTERNAL int lck_livepid_lookup(mdbx_filehandle_t fd, uint32_t from, uint32_t to, uint32_t *pid);
+#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2001 */
+
 /// \brief The head of the dead-owner recovery, for the flavors whose lock a
 ///   dead owner leaves taken (the caller owns it at this point): logs the
 ///   event and flags the env as hosed when the dead thread was one of ours.
@@ -30,14 +80,14 @@ MDBX_INTERNAL int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, int er
 /// \return MDBX_PANIC for the hosed env, otherwise MDBX_SUCCESS.
 MDBX_INTERNAL int lck_ipclock_ownerdead_hosed(MDBX_env *env, const osal_ipclock_t *ipc);
 
-#if MDBX_LOCKING == MDBX_LOCKING_SYSV || MDBX_LOCKING == MDBX_LOCKING_FUTEX
-/// \brief The dead-owner recovery of the flavors that reclaim a lock word
-///   after the dead owner (the SYSV owner-word, the FUTEX steal): the head
-///   above, then the stale reader slots are reclaimed.
+#if MDBX_LOCKING != MDBX_LOCKING_POSIX1988 && MDBX_LOCKING != MDBX_LOCKING_POSIX2008
+/// \brief The dead-owner recovery of the flavors that reclaim a lock
+///   after the dead owner (the SYSV owner-word, the FUTEX steal, the POSIX-2001
+///   takeover): the head above, then the stale reader slots are reclaimed.
 /// \return MDBX_RESULT_TRUE on success, otherwise an error code (including
 ///   MDBX_PANIC for the hosed case).
 MDBX_INTERNAL int lck_ipclock_ownerdead_recover(MDBX_env *env, osal_ipclock_t *ipc);
-#endif /* SYSV || FUTEX */
+#endif /* !POSIX1988 && !POSIX2008 */
 
 #if MDBX_LOCKING == MDBX_LOCKING_FUTEX
 /// \brief Runs in a forked child from rthc_afterfork(): the child drops the
@@ -407,6 +457,21 @@ MDBX_INTERNAL int lck_txn_lock(MDBX_env *env, bool dont_wait);
 
 /// \brief Releases write-transaction lock..
 MDBX_INTERNAL void lck_txn_unlock(MDBX_env *env);
+
+#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001
+/// \brief Verifies that the write lock is still held by the calling thread, or by
+///   the thread of this process whose transaction it serves
+///   (MDBX_NOSTICKYTHREADS): before the dirty pages are written to the data file,
+///   unless they are changed right in the map (MDBX_WRITEMAP), and before a
+///   meta-page is updated. This flavor takes the lock away from a dead owner; a
+///   live one must never be taken for dead, but if it is, it has to stop here
+///   instead of spoiling the database of its successor.
+/// \return MDBX_SUCCESS, or MDBX_PANIC when the lock is lost, the environment
+///   is unusable then.
+MDBX_INTERNAL int lck_txn_verify(MDBX_env *env);
+#else
+#define lck_txn_verify(env) MDBX_SUCCESS
+#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2001 */
 
 /// \brief Whether an `MDBX_EXCLUSIVE` environment keeps the normal (fast)
 ///   durable i/o path on Windows, enforcing exclusivity by constant byte-range

@@ -552,6 +552,10 @@ static bool rthc_fork_trylock(pthread_mutex_t *mutex) {
   return rc == 0;
 }
 
+#if MDBX_LOCKING == MDBX_LOCKING_POSIX2001
+bool rthc_trylock(void) { return rthc_fork_trylock(&rthc_mutex); }
+#endif /* MDBX_LOCKING == MDBX_LOCKING_POSIX2001 */
+
 __cold static void rthc_beforefork(void) {
   /* Also each registered environment's own mutexes, so that the child does not inherit the table-handle registry or
    * the mapping half-updated by another thread. Order: rthc_mutex, then per environment dbi_lock before remap_lock

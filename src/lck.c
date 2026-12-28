@@ -365,10 +365,10 @@ __cold int lck_ipclock_ownerdead_hosed(MDBX_env *env, const osal_ipclock_t *ipc)
 }
 #endif /* !IS_WINDOWS */
 
-#if !IS_WINDOWS && (MDBX_LOCKING == MDBX_LOCKING_SYSV || MDBX_LOCKING == MDBX_LOCKING_FUTEX)
+#if !IS_WINDOWS && MDBX_LOCKING != MDBX_LOCKING_POSIX1988 && MDBX_LOCKING != MDBX_LOCKING_POSIX2008
 __cold int lck_ipclock_ownerdead_recover(MDBX_env *env, osal_ipclock_t *ipc) {
   const int rc = lck_ipclock_ownerdead_hosed(env, ipc);
   const int check_rc = mvcc_cleanup_dead(env, ipc == &env->lck->rdt_lock, nullptr);
   return (rc == MDBX_SUCCESS) ? ((check_rc == MDBX_SUCCESS) ? MDBX_RESULT_TRUE : check_rc) : rc;
 }
-#endif /* !IS_WINDOWS && (SYSV || FUTEX) */
+#endif /* !IS_WINDOWS && !POSIX1988 && !POSIX2008 */

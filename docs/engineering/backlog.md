@@ -128,10 +128,8 @@ three needs the owner's word — fix before v0.15.1, or ship with it open.
   file structurally consistent, which is an observation, not a proof that the committed state always stays so.
   Not diagnosed. The leading hypothesis is a stale cursor or page state after `cursor_del()` inside one call; the issue holds the
   hypothesis list and a resume protocol that starts with probes, not with another run. **Needs owner decision** (§5).
-- [#562](https://github.com/Mithril-mine/libmdbx-devel/issues/562) — *the writer-crash smoke scenario aborts by assertions in the POSIX-2001 locking* — the unlock of the writer lock answering
-  `EPERM`, the commit-sync invariant — and the abort leaves a torn tree, which the checker that follows the scenario detected. Seen once
-  in a Debug nightly, not reproduced locally; the locking auto-selection no longer picks this mode, except on Android ([#566](https://github.com/Mithril-mine/libmdbx-devel/pull/566)). Not diagnosed.
-  **Needs owner decision** (§5).
+- [#562](https://github.com/Mithril-mine/libmdbx-devel/issues/562) — *the writer-crash smoke scenario aborts by assertions in the POSIX-2001 locking* — closed: the mutexes of this mode are
+  created without the priority inheritance ([#1222](https://github.com/Mithril-mine/libmdbx-devel/pull/1222)), and the lock of a dead owner is taken over ([#982](https://github.com/Mithril-mine/libmdbx-devel/issues/982)).
 - [#549](https://github.com/Mithril-mine/libmdbx-devel/issues/549) — *two Windows-only findings around the growth of a read-only mapping*, "major if confirmed": a reader may fail to begin
   after the writer grows the file, and a restored copy of the lock file combined with a two-opener race may admit a second coordination
   world. The confirmation instruments landed ([#574](https://github.com/Mithril-mine/libmdbx-devel/pull/574)); the issue waits for the runtime confirmation on a Windows host.
@@ -305,7 +303,6 @@ States re-checked on 2026-12-14; the recommendations are the agent's proposals. 
 | --- | --- | --- |
 | [#674](https://github.com/Mithril-mine/libmdbx-devel/issues/674), [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689), [#669](https://github.com/Mithril-mine/libmdbx-devel/issues/669) | Which state follows a failed exact-match seek, per operation; one past-the-end state or three? | The per-operation analysis first, on the measuring harness. One rule to hold in every row: after a failed seek `MDBX_GET_CURRENT` and `mdbx_cursor_put(MDBX_CURRENT)` agree — a record is readable and writable, or neither. For [#689](https://github.com/Mithril-mine/libmdbx-devel/issues/689): the seek-miss encoding landed unified in [#859](https://github.com/Mithril-mine/libmdbx-devel/pull/859) — one past-the-end slot for the seek paths; the number of the past-end states (the raw-step `Xb`/`Xv` exceptions remain) waits for the owner's verdict. |
 | [#657](https://github.com/Mithril-mine/libmdbx-devel/issues/657) | A hunt with probes before the release, or ship with it open? | Ship with it open and say so in the release notes; hunt after the checks of `stable` and `lts/0.13` end — the storm loads the host. |
-| [#562](https://github.com/Mithril-mine/libmdbx-devel/issues/562) | Does the non-robust POSIX-1988/2001 family block the release? | No: state it as a limitation of the two modes, which the auto-selection avoids, except 2001 on Android and 1988 on Solaris/SVR4 and Haiku. |
 | [#549](https://github.com/Mithril-mine/libmdbx-devel/issues/549) | Did the Windows confirmation of the two findings run? | Run the reproducer on a Windows host before the release; "major if confirmed" should not be shipped unconfirmed. |
 | The backports (§2.5) | Who backports the fixes of §2.2 to `stable` and `lts/0.13`, and are the gaps of the audit of 2026-11-29 still to be closed? | One agent per line, after the fixes land on `master`; the gaps of the audit first — they are of the data-loss class on `lts/0.13`. |
 | [#630](https://github.com/Mithril-mine/libmdbx-devel/issues/630) | Is the two-code split for an absent table intended? | Document it in `mdbx.h` now; a normalization waits for stage 2. |

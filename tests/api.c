@@ -645,19 +645,39 @@ __cold size_t mdbx_tst_reader_slot_txnid_offset(void) { return offsetof(reader_s
 
 __cold uint32_t mdbx_tst_lck_refresh_none(void) { return NOTHING_CHANGED_SIGNATURE; }
 
-__cold ptrdiff_t mdbx_tst_lck_wrt_lock_bytes(const MDBX_env *env, void *buf, size_t cap) {
+/* The lock object in the lock file and its size, or null when there is none:
+ * no lock file, or the WIN32FILES scheme, which carries no opaque mutex. */
+__cold static void *tst_lock_object(const MDBX_env *env, const bool reader_table, size_t *size) {
   if (unlikely(!env || !env->lck_mmap.lck))
-    return -1;
+    return nullptr;
 #if MDBX_LOCKING > 0
-  const size_t n = (cap < sizeof(env->lck_mmap.lck->wrt_lock)) ? cap : sizeof(env->lck_mmap.lck->wrt_lock);
-  memcpy(buf, &env->lck_mmap.lck->wrt_lock, n);
-  return (ptrdiff_t)n;
+  lck_t *const lck = env->lck_mmap.lck;
+  *size = sizeof(lck->wrt_lock);
+  return reader_table ? (void *)&lck->rdt_lock : (void *)&lck->wrt_lock;
 #else
-  /* WIN32FILES carries no opaque mutex: the report is "nothing to read". */
-  (void)buf;
-  (void)cap;
-  return -1;
+  (void)reader_table;
+  (void)size;
+  return nullptr;
 #endif /* MDBX_LOCKING > 0 */
+}
+
+__cold ptrdiff_t mdbx_tst_lck_wrt_lock_bytes(const MDBX_env *env, void *buf, size_t cap) {
+  size_t size = 0;
+  const void *const lock = tst_lock_object(env, false, &size);
+  if (unlikely(!lock))
+    return -1;
+  const size_t n = (cap < size) ? cap : size;
+  memcpy(buf, lock, n);
+  return (ptrdiff_t)n;
+}
+
+__cold int mdbx_tst_lck_poke_lock_bytes(const MDBX_env *env, const bool reader_table, const void *buf, size_t bytes) {
+  size_t size = 0;
+  void *const lock = tst_lock_object(env, reader_table, &size);
+  if (unlikely(!lock || bytes != size))
+    return MDBX_EINVAL;
+  memcpy(lock, buf, size);
+  return MDBX_SUCCESS;
 }
 
 __cold int mdbx_tst_lck_livepid_check(const MDBX_env *env, uint32_t pid) {

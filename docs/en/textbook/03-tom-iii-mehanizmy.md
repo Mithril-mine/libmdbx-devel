@@ -753,7 +753,9 @@ Build option `MDBX_LOCKING`:
 > continued in the other — but not with `SYSV`, `FUTEX`, `WIN32FILES`, or `POSIX1988` (their
 > signatures differ; an LCK of such a format is refused with `MDBX_VERSION_MISMATCH` for as long as a
 > process of the other build has the database open, and the first open without such a process
-> re-creates the lock region by itself).
+> re-creates the lock region by itself). Working with one database by both modes at once is better avoided: the
+> lock region keeps the mutexes of the build which has created it, and after the death of an owner a
+> `POSIX2008` process does not recover the mutexes of `POSIX2001`.
 
 > **macOS: the `FUTEX` flavour.** Darwin provides no `PTHREAD_MUTEX_ROBUST`, so for the builds
 > targeting macOS 14.4+ the auto-selection builds the robust mutex itself on the kernel's public
@@ -807,17 +809,23 @@ offsets of the key `lck_t` fields, so the constants above are just the per-primi
 The LCK format is versioned **separately** from the data format: a structure change breaks only
 shared access to an already-open database, not the data file itself.
 
-> **Warning: `POSIX2001` has no recovery from a dead lock owner.** The mode uses plain
-> (non-robust) process-shared mutexes: when a writer dies holding the write-lock, the surviving
-> processes can neither detect the death nor acquire the lock — a blocking start waits forever, and
-> one with `MDBX_TXN_TRY` answers `MDBX_BUSY`. The mutexes are deliberately created without
-> priority inheritance: with it glibc lets several processes at once into a non-robust mutex whose
-> holder has died, and parallel writers corrupt the database. Because of the missing recovery the
-> auto-selection avoids this mode: where robust mutexes are undetectable it falls back to `SYSV`,
-> whose semaphores the kernel releases on a process death. Only Android, whose kernels have no
-> System V semaphores, still gets `POSIX2001`. Everywhere else it is opt-in for the setups
-> where System V IPC is unusable, with the limitation above accepted deliberately — and with the
-> exclusive re-seize at a fresh open as the only (coarse) repair.
+> **`POSIX2001` recovers from a dead lock owner by itself, on Linux and Android.** The mode uses plain
+> (non-robust) process-shared mutexes: when a process dies holding one, neither the kernel nor the C
+> library frees it. But glibc, musl and bionic write the thread id of the owner into the mutex. So a
+> process which comes for the lock looks at the owner, asks the kernel whether it is alive, and takes the
+> lock from a dead one: a start with `MDBX_TXN_TRY` at once, a blocking start within about 0.65 seconds after
+> the death. A live owner is never robbed, however long it is silent. Rare cases are left where the owner is not
+> known as dead, first of all when it has died inside of the C library, within the few instructions that take or
+> release the mutex. Then the lock is free again only after all the processes have closed the database.
+>
+> On other systems the mode has no recovery: after the death of an owner a blocking start waits forever,
+> and one with `MDBX_TXN_TRY` answers `MDBX_BUSY`.
+>
+> The mutexes are deliberately created without priority inheritance: with it glibc lets several processes
+> at once into a non-robust mutex whose holder has died, and parallel writers corrupt the database. The
+> auto-selection prefers `POSIX2008` and then `SYSV`, whose semaphores the kernel releases on a process
+> death. It takes `POSIX2001` on Android only, where there is nothing else. Everywhere else the mode is opt-in, for
+> the setups where System V IPC is unusable.
 
 ### 19.3. Why LockFileEx on Windows Instead of Named Mutexes
 

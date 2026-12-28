@@ -809,6 +809,21 @@ LIBMDBX_API uint32_t mdbx_tst_lck_refresh_none(void);
  * \ingroup c_testing */
 LIBMDBX_API ptrdiff_t mdbx_tst_lck_wrt_lock_bytes(const MDBX_env *env, void *buf, size_t cap);
 
+/** \brief Replaces a lock object of the lock file by the given bytes, the
+ * opposite of \ref mdbx_tst_lck_wrt_lock_bytes(). With the image of a mutex
+ * held by a chosen thread a test plants what a dead owner leaves behind,
+ * whatever the insides of the mutex are. The lock is replaced
+ * unconditionally: nobody may use it meanwhile. For the posix2001-owner unit.
+ *
+ * \param env  The environment whose lock file to change.
+ * \param reader_table  The lock of the reader table instead of the write one.
+ * \param buf  The new bytes.
+ * \param bytes  Their number, which must be the size of the lock object.
+ * \return MDBX_SUCCESS, or MDBX_EINVAL for a null environment, another size, or
+ *   when there is no lock object (no lock file, the WIN32FILES scheme).
+ * \ingroup c_testing */
+LIBMDBX_API int mdbx_tst_lck_poke_lock_bytes(const MDBX_env *env, bool reader_table, const void *buf, size_t bytes);
+
 /** \brief Probes the process-liveness byte of the lock file for the given
  * pid (the internal \ref lck_livepid_check wrapper for testing).
  * \param env  The environment whose lock file to probe.

@@ -41,9 +41,9 @@
 ///
 /// The storm requires the dead-owner recovery for the surviving writers (a
 /// killed child leaves the write-transaction lock dead-owned): all the
-/// auto-selected locking modes provide it, except POSIX-2001 on Android and
-/// POSIX-1988 on Solaris/SVR4 and Haiku. The storm is skipped with these two
-/// (the documented https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation). The per-child watchdog
+/// auto-selected locking modes provide it, except POSIX-1988 on Solaris/SVR4 and
+/// Haiku. The storm is skipped with it (the documented
+/// https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation). The per-child watchdog
 /// (alarm) turns a stranded sibling into a bounded, reported failure instead of a hung test.
 ///
 /// The rounds (default 2) rebuild the environment each time, so the nightly
@@ -367,15 +367,12 @@ void run_storm_round(const bool writemap, const unsigned writers) {
 /* The whole storm: the rounds, each rebuilding the environment. */
 void run_storm(const bool writemap) {
   /* The storm requires the dead-owner recovery for the surviving writers
-   * (see the header comment): the POSIX-1988/2001 modes strand the lock on
+   * (see the header comment): the POSIX-1988 mode strands the lock on
    * the killed writer - the documented https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation makes the
-   * scenario unwinnable beyond its first in-commit death, and under the Windows locking there is no fork at all. The
-   * skip enumerates exactly the modes the scenario cannot work in: a newly added locking mode falls through to the
-   * honest run-or-fail, never to a silent skip (the dead-owner.c++ corpus carries the strand characterization for these
-   * modes). */
-  const int locking = mdbx_tst_config_locking_scheme();
-  if (locking == MDBX_TST_LOCKING_POSIX1988 || locking == MDBX_TST_LOCKING_POSIX2001 ||
-      locking == MDBX_TST_LOCKING_WIN32FILES) {
+   * scenario unwinnable beyond its first in-commit death, and under the Windows locking there is no fork at all. A
+   * newly added locking mode falls through to the honest run-or-fail, never to a silent skip (the dead-owner.c++
+   * corpus carries the strand characterization). */
+  if (!mdbx_tst_recovers_dead_owner()) {
     GTEST_SKIP() << "SKIPPED: the dead-owner recovery is unavailable with this locking mode "
                     "(see https://github.com/Mithril-mine/libmdbx-devel/issues/565)";
   }

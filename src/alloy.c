@@ -26,6 +26,7 @@
 #include "osal/posix/osal-futex.c"
 #include "osal/posix/osal-init.c"
 #include "osal/posix/osal-ioring.c"
+#include "osal/posix/osal-ipclock.c"
 #include "osal/posix/osal-misc.c"
 #include "osal/posix/osal-mmap.c"
 #include "osal/posix/osal-sysinfo.c"

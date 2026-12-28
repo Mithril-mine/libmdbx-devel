@@ -315,8 +315,8 @@ is why the meta-flush windows above exist only under `MDBX_WRITEMAP` — the
 exact scope the tests cover. The fork-based victim is POSIX-only; the
 multi-actor Windows coverage stays with the mdbx_test framework's
 `--inject-writefault` smoke scenarios. The registered skip ladder of the
-scenarios (the dead-owner recovery unavailability with the POSIX-1988 /
-POSIX-2001 locking modes — the documented limitation of
+scenarios (the dead-owner recovery unavailability with the POSIX-1988
+locking mode — the documented limitation of
 [issue 565](https://github.com/Mithril-mine/libmdbx-devel/issues/565) — and
 the WRITEMAP fork-kill wedge under Valgrind) lives in the test file.
 
