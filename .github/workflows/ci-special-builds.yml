@@ -66,6 +66,25 @@ jobs:
           fetch-depth: 0
           submodules: true
 
+      - name: enable core dumps (+ capture probe)
+        # The same capture the registry cells get in ci-run.yml (the owner's
+        # directive, 2026-12-28); the ctest step below raises RLIMIT_CORE
+        # itself. A red here is the runner image drifting, not a test failure.
+        shell: bash
+        env:
+          PROBE_STAGE: ${{ runner.temp }}/mdbx-core-probe
+        run: |
+          set -euo pipefail
+          tests/ci/enable-core-dumps.sh "${RUNNER_TEMP:-/tmp}/mdbx-cores" "$PROBE_STAGE"
+      - name: upload core dump probe (proof-of-concept)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: core-probe-locking-sysv
+          path: ${{ runner.temp }}/mdbx-core-probe
+          if-no-files-found: ignore
+          retention-days: 3
+
       - name: configure
         shell: bash
         run: |
@@ -84,7 +103,27 @@ jobs:
           MALLOC_CHECK_: "7"
           MALLOC_PERTURB_: "42"
         run: |
+          # RLIMIT_CORE unlimited for the test processes (the OS-level capture
+          # is the `enable core dumps` step).
+          ulimit -c unlimited 2>/dev/null || true
           ctest --test-dir @ci-special-locking-sysv --output-on-failure --no-tests=error
+
+      - name: collect core dumps
+        if: failure()
+        shell: bash
+        env:
+          CORE_STAGE: ${{ runner.temp }}/mdbx-cores-upload
+        run: |
+          set -euo pipefail
+          tests/ci/collect-core-dumps.sh "$CORE_STAGE" "${MDBX_TEST_COREDIR:-${RUNNER_TEMP:-/tmp}/mdbx-cores}"
+      - name: upload core dumps
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cores-locking-sysv-${{ github.run_id }}
+          path: ${{ runner.temp }}/mdbx-cores-upload
+          if-no-files-found: ignore
+          retention-days: 7
 
   locking-posix1988:
     runs-on: ubuntu-latest
@@ -94,6 +133,25 @@ jobs:
         with:
           fetch-depth: 0
           submodules: true
+
+      - name: enable core dumps (+ capture probe)
+        # The same capture the registry cells get in ci-run.yml (the owner's
+        # directive, 2026-12-28); the ctest step below raises RLIMIT_CORE
+        # itself. A red here is the runner image drifting, not a test failure.
+        shell: bash
+        env:
+          PROBE_STAGE: ${{ runner.temp }}/mdbx-core-probe
+        run: |
+          set -euo pipefail
+          tests/ci/enable-core-dumps.sh "${RUNNER_TEMP:-/tmp}/mdbx-cores" "$PROBE_STAGE"
+      - name: upload core dump probe (proof-of-concept)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: core-probe-locking-posix1988
+          path: ${{ runner.temp }}/mdbx-core-probe
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: configure
         shell: bash
@@ -113,7 +171,27 @@ jobs:
           MALLOC_CHECK_: "7"
           MALLOC_PERTURB_: "42"
         run: |
+          # RLIMIT_CORE unlimited for the test processes (the OS-level capture
+          # is the `enable core dumps` step).
+          ulimit -c unlimited 2>/dev/null || true
           ctest --test-dir @ci-special-locking-posix1988 --output-on-failure --no-tests=error
+
+      - name: collect core dumps
+        if: failure()
+        shell: bash
+        env:
+          CORE_STAGE: ${{ runner.temp }}/mdbx-cores-upload
+        run: |
+          set -euo pipefail
+          tests/ci/collect-core-dumps.sh "$CORE_STAGE" "${MDBX_TEST_COREDIR:-${RUNNER_TEMP:-/tmp}/mdbx-cores}"
+      - name: upload core dumps
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cores-locking-posix1988-${{ github.run_id }}
+          path: ${{ runner.temp }}/mdbx-cores-upload
+          if-no-files-found: ignore
+          retention-days: 7
 
   fallocate-range:
     runs-on: ubuntu-latest
@@ -123,6 +201,25 @@ jobs:
         with:
           fetch-depth: 0
           submodules: true
+
+      - name: enable core dumps (+ capture probe)
+        # The same capture the registry cells get in ci-run.yml (the owner's
+        # directive, 2026-12-28); the ctest step below raises RLIMIT_CORE
+        # itself. A red here is the runner image drifting, not a test failure.
+        shell: bash
+        env:
+          PROBE_STAGE: ${{ runner.temp }}/mdbx-core-probe
+        run: |
+          set -euo pipefail
+          tests/ci/enable-core-dumps.sh "${RUNNER_TEMP:-/tmp}/mdbx-cores" "$PROBE_STAGE"
+      - name: upload core dump probe (proof-of-concept)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: core-probe-fallocate-range
+          path: ${{ runner.temp }}/mdbx-core-probe
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: configure
         shell: bash
@@ -142,4 +239,24 @@ jobs:
           MALLOC_CHECK_: "7"
           MALLOC_PERTURB_: "42"
         run: |
+          # RLIMIT_CORE unlimited for the test processes (the OS-level capture
+          # is the `enable core dumps` step).
+          ulimit -c unlimited 2>/dev/null || true
           ctest --test-dir @ci-special-fallocate-range --output-on-failure --no-tests=error
+
+      - name: collect core dumps
+        if: failure()
+        shell: bash
+        env:
+          CORE_STAGE: ${{ runner.temp }}/mdbx-cores-upload
+        run: |
+          set -euo pipefail
+          tests/ci/collect-core-dumps.sh "$CORE_STAGE" "${MDBX_TEST_COREDIR:-${RUNNER_TEMP:-/tmp}/mdbx-cores}"
+      - name: upload core dumps
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cores-fallocate-range-${{ github.run_id }}
+          path: ${{ runner.temp }}/mdbx-cores-upload
+          if-no-files-found: ignore
+          retention-days: 7

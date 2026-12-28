@@ -61,8 +61,51 @@ jobs:
           bash --version | head -n 1
           cmake --version | head -n 1
           ninja --version
+      - name: enable core dumps (+ capture probe)
+        # The same capture the registry cells get in ci-run.yml (the owner's
+        # directive, 2026-12-28): on Darwin the cores follow kern.corefile
+        # (the default /cores), the step only makes sure the directory works
+        # and proves the capture with the crash probe; the make targets raise
+        # RLIMIT_CORE themselves (GNUmakefile's CORE_DUMP_ENV). A red here is
+        # the runner image drifting, not a test failure.
+        shell: bash
+        env:
+          PROBE_STAGE: ${{ runner.temp }}/mdbx-core-probe
+        run: |
+          set -euo pipefail
+          tests/ci/enable-core-dumps.sh "${RUNNER_TEMP:-/tmp}/mdbx-cores" "$PROBE_STAGE"
+      - name: upload core dump probe (proof-of-concept)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: core-probe-stochastic
+          path: ${{ runner.temp }}/mdbx-core-probe
+          if-no-files-found: ignore
+          retention-days: 3
       - name: make test-stochastic
         shell: bash
         run: |
           set -euo pipefail
           make test-stochastic
+      - name: collect core dumps
+        # A red stochastic run carries its cores (the cap and the gzip are
+        # the collector's, tests/ci/collect-core-dumps.sh; 7-day retention
+        # below).
+        if: failure()
+        shell: bash
+        env:
+          CORE_STAGE: ${{ runner.temp }}/mdbx-cores-upload
+        run: |
+          set -euo pipefail
+          tests/ci/collect-core-dumps.sh "$CORE_STAGE" "${MDBX_TEST_COREDIR:-/cores}"
+      - name: upload core dumps
+        # The cap and the gzip are the collector's; 7-day retention - the
+        # cores of a red run live exactly as long as the triage of that run
+        # plausibly takes.
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cores-stochastic-${{ github.run_id }}
+          path: ${{ runner.temp }}/mdbx-cores-upload
+          if-no-files-found: ignore
+          retention-days: 7
