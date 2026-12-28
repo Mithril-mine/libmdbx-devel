@@ -1169,7 +1169,16 @@ int main() { return 0; }
       # add_gtest_unit() does.
       set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED ut-dlls)
     endif()
-    set_tests_properties(${name} PROPERTIES TIMEOUT ${params_TIMEOUT})
+    # The whole-binary run executes the same suites the binary's per-unit
+    # registrations execute: two concurrent registrations in the one default
+    # working directory wipe each other's fixed-name scratch files (the
+    # roundtrip_fuzz strings/overflow collision, issue
+    # https://github.com/Mithril-mine/libmdbx-devel/issues/1278). A per-name
+    # directory isolates the whole-binary leg from the unit legs and from
+    # the other registrations.
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ctest-scratch/${name}")
+    set_tests_properties(${name} PROPERTIES TIMEOUT ${params_TIMEOUT}
+      WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ctest-scratch/${name}")
     if(params_LABELS)
       set_tests_properties(${name} PROPERTIES LABELS "${params_LABELS}")
     endif()

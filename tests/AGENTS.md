@@ -196,7 +196,11 @@
   cells — win-gate and win-nightly — exclude the `-full$` names by their
   `ctest.exclude` besides, the wall-time protection their durable-commit
   cost dictates. The `TIMEOUT` is set to the sum of the cluster's
-  per-unit manifest bases. The standalone binaries keep their bespoke full
+  per-unit manifest bases. The run's working directory is the per-name
+  `ctest-scratch/<name>` of the build tree: two concurrent registrations of
+  the one binary in the shared default working directory would wipe each
+  other's fixed-name scratch files (issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/1278). The standalone binaries keep their bespoke full
   runs (`rkl-full`, `get-cached-full`, with their own env profiles); a new
   standalone unit that leaks process-global state needs the same treatment.
   The process
