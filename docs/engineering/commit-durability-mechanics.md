@@ -305,9 +305,9 @@ are absent; the recovered tree stays usable for further writes.
 | meta-update-complete | `commit_meta_update_done`, identity published, weak sign | the WRITEMAP twin: a weak head of the crashed boot — the boot-id acceptance is exercised; the explicit-write/alias twin (the durable default): the head is published steady and already durable through the write-through `dsync_fd` — no boot-id acceptance at play | the victim txn present; under WRITEMAP accepted iff the boot-id matches | `crash_windows.writemap_kill_after_meta_update` (the WRITEMAP weak-sign case), `crash_windows.kill_after_meta_update` (the explicit-write steady-durable case) |
 | before-meta-flush (WRITEMAP) | `commit_meta_sync_begin`, meta not yet flushed | the head in the (shared) mapping, unsynced | the process-death model keeps the page cache: the victim txn present | `crash_windows.writemap_kill_before_meta_sync` |
 | after-meta-flush (WRITEMAP) | `commit_meta_sync_done` | a flushed (durable) head | the victim txn present | `crash_windows.writemap_kill_after_meta_sync` |
-| checkpoint-presync | `presync_data_flush_err`, inside a checkpoint of an accumulating mode — the second stage of the [issue 564](https://github.com/Mithril-mine/libmdbx-devel/issues/564) program | a weak head, the checkpoint dead before its sync | clean reopen; committed txns present | *(placeholder — lands with the test program)* |
-| checkpoint-metasync | `meta_sync_flush_err`, inside a checkpoint under `MDBX_WRITEMAP \| MDBX_NOMETASYNC` — the second stage of the [issue 564](https://github.com/Mithril-mine/libmdbx-devel/issues/564) program | a steady head whose meta flush died | clean reopen; committed txns present | *(placeholder — lands with the test program)* |
-| close-presync | `presync_data_flush_err`, inside the syncing close of an accumulating mode — the second stage of the [issue 564](https://github.com/Mithril-mine/libmdbx-devel/issues/564) program | a weak head, the close dead before its sync | clean reopen; committed txns present | *(placeholder — lands with the test program)* |
+| checkpoint-presync | `presync_data_flush_err`, inside a checkpoint of an accumulating mode — the second stage of the [issue 564](https://github.com/Mithril-mine/libmdbx-devel/issues/564) program | a weak head, the checkpoint dead before its sync | clean reopen; committed txns present | `crash_windows.checkpoint_kill_at_presync`, `crash_windows.checkpoint_kill_at_presync_writemap` |
+| checkpoint-metasync | `meta_sync_flush_err`, inside a checkpoint under `MDBX_WRITEMAP \| MDBX_NOMETASYNC` — the second stage of the [issue 564](https://github.com/Mithril-mine/libmdbx-devel/issues/564) program | a steady head whose meta flush died | clean reopen; committed txns present | `crash_windows.checkpoint_kill_at_metasync` |
+| close-presync | `presync_data_flush_err`, inside the syncing close of an accumulating mode — the second stage of the [issue 564](https://github.com/Mithril-mine/libmdbx-devel/issues/564) program | a weak head, the close dead before its sync | clean reopen; committed txns present | `crash_windows.close_kill_at_presync`, `crash_windows.close_kill_at_presync_writemap` |
 
 The non-WRITEMAP durable default has no separate meta-flush step (the meta
 goes through the write-through `dsync_fd` and is durable on return), which
@@ -338,9 +338,17 @@ boot-id (identity unavailable) matches nothing.
 **Per durable mode.** The deterministic iff-meta-done contract of the
 registry: a commit is visible after the crash iff its meta update had
 completed. The weak head the crash left is upgraded to steady by the first
-durable commit that follows (the sign-only leg) or by a checkpoint; a
-writable open may steady-sync/promote it, a read-only one reports that
-recovery is required and does not promote.
+durable commit that follows (the sign-only leg) or by a checkpoint; the
+recovery open itself only decides the acceptance — the steady sync
+completes later. Under the exclusive seize the boot-id match accepts the
+weak head as the head and charges its whole extent to the unsynced-pages
+counter (`env->lck->unsynced_pages.weak`, the boot-id branch of the
+validate/rollback loop in `dxb_setup()`, src/dxb.c), so the first
+following durable commit, checkpoint (`env_sync()`, src/env.c) or syncing
+close sees the charged counter and carries the fixation path's sync
+steps — the steady sync completes there, not at the open. A read-only
+open reports that recovery is required (`MDBX_WANNA_RECOVERY`) and does
+not promote.
 
 **Per accumulating mode (`MDBX_SAFE_NOSYNC`, `MDBX_NOMETASYNC`,
 `MDBX_UTTERLY_NOSYNC`, with or without `MDBX_WRITEMAP`).** Commits return
@@ -359,10 +367,97 @@ the Known gaps below cite).
 **What recovery never does.** The recovery selects a meta page and runs the
 usual environment initialization; it never rewrites data pages, never
 silently drops a completed meta update of the current boot, and never
-accepts a weak head whose boot-id does not match (an older steady page is
-selected instead). A failed sync at the pre-sync or meta-sync step that a
-retry could paper over sets `ENV_FATAL_ERROR` instead — the dropped-pages
-hazard of the failure model.
+accepts a weak head whose boot-id does not match — the rollback-to-steady
+instead: `meta_override()` (src/meta.c) rewrites the head slot with the
+erased meta, its txnid below `MIN_TXNID` and the sign stamped steady, the
+trees/geometry taken from the valid head or, when the head itself is
+invalid, from the older steady page. The write goes in the master's
+one-shot shape without the two-phase update, which the exclusive seize of
+the rollback loop licenses (no ordinary reader exists — the precondition
+comment of `meta_override()`), and the erased slot drops out of the
+troika's txnid ordering, so an older steady page is selected instead. A
+failed sync at the pre-sync or meta-sync step that a retry could paper over
+sets `ENV_FATAL_ERROR` instead — the dropped-pages hazard of the failure
+model.
+
+<!-- @anchor: recovery-ownership-gate -->
+### The seize ownership gate
+
+The recovery duties above are gated by the outcome of the lck seize
+(`lck_seize()` — src/lck-posix.c, src/lck-windows.c; called from
+`lck_setup()`, src/lck.c): `MDBX_RESULT_TRUE` means the exclusive ownership
+of the database, any other success means the cooperative attach — or, in
+the without-lck mode, the lck-less refusal path below.
+
+The automatic recovery — the validate/rollback loop of `dxb_setup()`
+(src/dxb.c) — runs under the exclusive seize only. On a cooperative attach
+whose head is not steady (`troika.recent != troika.prefer_steady`) the
+engine takes the meta pages as validated by the first process that opened
+the database (the in-code comment) and assumes "a collision with a running
+process, or an online weak checkpoint" — no rollback: the owner is expected
+to recover or to carry the weak head to steady itself. The read-only
+refusals sit on the same gate: a lck-less read-only open facing such a head
+has no owner to expect it from and refuses with `MDBX_WANNA_RECOVERY`
+("without-lck, unable recovery/rollback"); a
+read-only open that did seize the lck exclusively refuses with
+`MDBX_WANNA_RECOVERY` too — both when the boot-id match needs only the
+steady sync and when a rollback is needed ("unable in read-only mode").
+
+The rigorous mode check is owned by the same outcome.
+`env_rigorous_envmode_diff()` (src/env.c) — the refusal of a recorded
+durability-mode mix — is consulted on the cooperative non-read-only attach
+alone: the gate is
+`lck && lck_rc != MDBX_RESULT_TRUE && (env->flags & MDBX_RDONLY) == 0`, so
+the `MDBX_INCOMPATIBLE` refusal and the `MDBX_ACCEDE` pickup around it are
+skipped for read-only openers entirely. Under the exclusive seize a
+recorded mode never gets to conflict: the region wipe
+(`@anchor:lck-setup-locked-memset-wipe`, src/lck.c) erases the recorded
+envmode with the rest of the region before anything reads it, and the
+exclusive opener re-records its own mode afterwards
+(`env->lck->envmode.weak`, src/env.c) — durability-mode differences are not
+accounted under exclusive ownership.
+
+<!-- @anchor: cooperative-stale-mode-refusal -->
+### The cooperative stale-mode refusal
+
+The refusal of a recorded durability-mode mix is the documented
+mode-mixing contract (the `MDBX_ACCEDE` description in mdbx.h): a
+difference in `MDBX_NOMETASYNC`, `MDBX_SAFE_NOSYNC` or
+`MDBX_UTTERLY_NOSYNC` returns `MDBX_INCOMPATIBLE` unless the opener passes
+`MDBX_ACCEDE` — and the engine's mask is narrower than that list:
+`env_rigorous_envmode_diff()` compares only `MDBX_SAFE_NOSYNC |
+MDBX_UTTERLY_NOSYNC`, with `MDBX_WRITEMAP` pulled in when the recorded mode
+carries any `ENV_DURABILITY_FLAGS` bit (src/env.c), so a
+`MDBX_NOMETASYNC`-only difference never refuses by itself — in the
+incident's log the refusal was carried by the `MDBX_SAFE_NOSYNC` bit alone
+(rigorous diff 0x10000). The contract's dependence on the seize outcome,
+however, is not part of its documented statement — before this section it
+lived only in a test comment and the closed issue. The cooperative fallback
+of the seize
+(`@anchor:lck-seize-shared-return-false`, src/lck-posix.c) is
+contention-driven, not liveness-proven: it fires whenever the exclusive
+byte-0 try of the lck file answers with a lock conflict, and the code
+cannot distinguish a live opener from a destruction in progress — the
+"another live process" reading is an inference (the in-code comment names
+two indistinguishable causes). On that path the region is not wiped
+(`@anchor:lck-setup-locked-memset-wipe`), so a dead writer's recorded
+durability mode survives the attach, and the rigorous check of the
+cooperative attach refuses a durable opener — while the same open through
+the exclusive seize wipes the stale record and recovers.
+
+The incident that pinned this: the crash-window recovery of the
+checkpoint/close matrix — the
+[issue 564](https://github.com/Mithril-mine/libmdbx-devel/issues/564)
+program, [PR 1241](https://github.com/Mithril-mine/libmdbx-devel/pull/1241)
+— hit the refusal on a stale recorded mode: a reopen after a
+`MDBX_SAFE_NOSYNC` writer's death failed with `MDBX_INCOMPATIBLE` whenever
+the lck attached cooperatively
+([issue 1255](https://github.com/Mithril-mine/libmdbx-devel/issues/1255),
+closed). The landed fix is test-side: the accumulating legs reopen with
+`MDBX_ACCEDE` (`expect_recovery_state()` of
+[crash-windows.c++](../../tests/ut/durability/crash-windows.c++)), so the
+recovery never mixes modes; the refusal itself stands as documented
+behavior of the contract above.
 
 ## Known gaps
 
@@ -376,9 +471,6 @@ hazard of the failure model.
   cites; re-pin the document when it lands.
 - The auto-sync path (the `MDBX_opt_sync_bytes`/`MDBX_opt_sync_period`
   conditions) is mentioned as a trigger but not walked step by step.
-- The exact commit-level crash windows at the checkpoint and close steps are
-  deferred to the same rework; the rough osal-level windows land with the
-  test program (the placeholder rows of the registry above).
 - The steady sign value comes from `meta_sign_calculate()` (src/meta.h),
   which is currently a stub returning the bit-inverted `DATASIGN_NONE`
   (all-ones) — the
