@@ -1315,6 +1315,32 @@ and `structure.md`.*
   region free takes it exclusively and re-initializes it — after a clean
   close and after a crash alike.
 
+<!-- @anchor: lck-envmode-record-lifecycle -->
+**The envmode record.** Beside the locks and the reader table, the LCK region
+carries the open mode of the seizing opener: the `lck_t::envmode` field
+(`src/layout-lck.h`), over the `ENV_MODE_FLAGS` set (`src/internals.h`). At an
+open that seizes the region exclusively, the wipe re-initializes the region
+(`@anchor:lck-setup-locked-memset-wipe`, `src/lck.c`) and erases the record,
+after which the opener re-records its own mode — writer or reader alike, so
+the record may carry the `MDBX_RDONLY` bit (`src/env.c`). While the database
+stays open, the record is maintained: a cooperative read-write attach that
+finds a reader's record hands it over by a CAS (`src/env.c`); every
+cooperative write attach re-checks its flags against the record by the
+rigorous diff `env_rigorous_envmode_diff()` (`src/env.c`, declared in
+`src/proto.h`) and is refused with `MDBX_INCOMPATIBLE` on a mismatch; a
+runtime change of the changeable flags through `mdbx_env_set_flags()`
+(`mdbx.h`; `src/api-cold.c`) passes the same check — a rigorous mix is
+refused while another process is working with the database (the dont-wait
+upgrade decides), otherwise re-published into the record. The record carries no
+durable meaning of its own: it is maintained only while the coordination lock
+over the LCK's first byte is held (the exclusive attempt and the shared hold
+of `lck_seize()` alike) — its bytes persist in the region until a wipe erases
+them, so when a holder's release lingers the next open attaches cooperatively,
+reads the stale record and may be refused on it (the stale-mode refusal case
+of https://github.com/Mithril-mine/libmdbx-devel/issues/1255); once the locks
+are released, the next open seizes the region exclusively, wipes it and
+re-records its own mode.
+
 ## 19. The reader table (RLT) and the reader slot
 
 Slot structure (`src/layout-lck.h`):
