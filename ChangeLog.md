@@ -79,6 +79,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 ### Fixed:
 
  - Data safety and durability:
+    - Fixed a database corruption by parallel writers after a writer's crash with `MDBX_LOCKING=2001` ([#562](https://github.com/Mithril-mine/libmdbx-devel/issues/562)).
     - Fixed losing the fatal-error state on concurrent updates, which left a failed environment running ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).
     - Fixed a use-after-free of a table name when a renaming transaction aborted ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).
     - Fixed a table serving stale flags when its re-open races a concurrent scan ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).
@@ -348,7 +349,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 
 ### Appreciations:
 
- - [AskAlexSharov](https://github.com/AskAlexSharov) for fixing the System V locking semaphore-set leak on a failed open, and for reporting the inconsistent cursor state after `mdbx_cursor_scan()` reached the end of the data.
+ - [AskAlexSharov](https://github.com/AskAlexSharov) for fixing the System V locking semaphore-set leak on a failed open, for reporting the inconsistent cursor state after `mdbx_cursor_scan()` reached the end of the data, and for the analysis of the `MDBX_LOCKING=2001` database corruption.
  - [azhmur](https://github.com/azhmur) for reporting the `mdbx_cursor_get()` defect with the `MDBX_TO_*_GREATER_*` operations on DUPSORT tables, with a reproducer and the fix suggestion.
  - [Zabrane](https://github.com/Zabrane) for reporting the readers' spurious `MDBX_CORRUPTED` during non-WRITEMAP commits, with a reproducer and the two-step meta-page write fix.
  - [pragmaxim](https://github.com/pragmaxim) for reporting the readers' `MDBX_CORRUPTED` failures on the ERMS CPUs, with a reproducer and the follow-up root-cause analysis of the fast-string store reordering ([Mithril-mine/libmdbx#380](https://github.com/Mithril-mine/libmdbx/issues/380)).

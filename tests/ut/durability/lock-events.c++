@@ -426,8 +426,8 @@ TEST(lock_events, contention_capture) {
    * word) run both writers to the closing transaction past the killed holder. */
   const int locking = mdbx_tst_config_locking_scheme();
   if (locking == MDBX_TST_LOCKING_POSIX2001 || locking == MDBX_TST_LOCKING_POSIX1988) {
-    const bool a_stranded = WIFSIGNALED(status_a) && (WTERMSIG(status_a) == SIGALRM || WTERMSIG(status_a) == SIGABRT);
-    const bool b_stranded = WIFSIGNALED(status_b) && (WTERMSIG(status_b) == SIGALRM || WTERMSIG(status_b) == SIGABRT);
+    const bool a_stranded = WIFSIGNALED(status_a) && WTERMSIG(status_a) == SIGALRM;
+    const bool b_stranded = WIFSIGNALED(status_b) && WTERMSIG(status_b) == SIGALRM;
     EXPECT_TRUE(a_stranded && b_stranded)
         << "the writers must strand on the dead-owned lock, got " << a_stranded << b_stranded << a_exited << b_exited;
     EXPECT_FALSE(a_exited || b_exited) << "the writers must not complete past the dead holder";

@@ -1230,7 +1230,7 @@ else()
           # The whole-binary run of the cluster (the add_gtest_full() helper,
           # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
           # TIMEOUT is the sum of the cluster's per-unit manifest bases.
-          add_gtest_full(t_durability-recovery durability-recovery-full TIMEOUT 120 LABELS "ut;ut.durability;ut.heavy")
+          add_gtest_full(t_durability-recovery durability-recovery-full TIMEOUT 150 LABELS "ut;ut.durability;ut.heavy")
           add_gtest_unit(t_durability-recovery dead-owner SUITE dead_owner LABELS "ut;ut.durability")
           # The path of the binary for the release-wake case, which starts a
           # second copy of it as the holder of the write lock (the way

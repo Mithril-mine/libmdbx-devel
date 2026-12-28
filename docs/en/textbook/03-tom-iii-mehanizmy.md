@@ -809,14 +809,15 @@ shared access to an already-open database, not the data file itself.
 
 > **Warning: `POSIX2001` has no recovery from a dead lock owner.** The mode uses plain
 > (non-robust) process-shared mutexes: when a writer dies holding the write-lock, the surviving
-> processes can neither detect the death nor acquire the lock — with the glibc priority-inheriting
-> mutex a new waiter is even aborted or hung by the C-library itself. A stale ownership token can
-> also be satisfied by a recycled thread id, which breaks the single-writer exclusion and leads to
-> a double commit of the same transaction id, i.e. a corrupted database. Therefore the
-> auto-selection never chooses this mode anymore: where robust mutexes are undetectable it falls
-> back to `SYSV`, whose semaphores the kernel releases on a process death. `POSIX2001` remains
-> opt-in for the setups where System V IPC is unusable, with the limitation above accepted
-> deliberately — and with the exclusive re-seize at a fresh open as the only (coarse) repair.
+> processes can neither detect the death nor acquire the lock — a blocking start waits forever, and
+> one with `MDBX_TXN_TRY` answers `MDBX_BUSY`. The mutexes are deliberately created without
+> priority inheritance: with it glibc lets several processes at once into a non-robust mutex whose
+> holder has died, and parallel writers corrupt the database. Because of the missing recovery the
+> auto-selection avoids this mode: where robust mutexes are undetectable it falls back to `SYSV`,
+> whose semaphores the kernel releases on a process death. Only Android below API level 26, which
+> has no System V semaphores, still gets it. Everywhere else `POSIX2001` is opt-in for the setups
+> where System V IPC is unusable, with the limitation above accepted deliberately — and with the
+> exclusive re-seize at a fresh open as the only (coarse) repair.
 
 ### 19.3. Why LockFileEx on Windows Instead of Named Mutexes
 
