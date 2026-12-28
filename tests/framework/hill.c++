@@ -281,7 +281,7 @@ bool testcase_hill::run() {
     uint32_t nested_deepmask;
     err = mdbx_dbi_dupsort_depthmask(txn_guard.get(), dbi, &nested_deepmask);
     if (unlikely(err != MDBX_SUCCESS && err != MDBX_RESULT_TRUE))
-      failure_perror("mdbx_dbi_stat_nested_deepmask()", err);
+      failure_perror("mdbx_dbi_dupsort_depthmask()", err);
 
     /* An empty DUPSORT table makes mdbx_dbi_dupsort_depthmask() return
      * MDBX_SUCCESS with a zero mask: the --duration budget is the total over
