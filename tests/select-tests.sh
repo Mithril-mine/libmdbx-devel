@@ -84,20 +84,7 @@ else
 	fi
 fi
 
-# label-regex fragments; matches union into LABELS below
-declare -A AREA=(
-	[tests/ut/api/]='ut\.api'
-	[tests/ut/cxx/]='ut\.cxx'
-	[tests/ut/env/]='ut\.env'
-	[tests/ut/dbi/]='ut\.dbi'
-	[tests/ut/txn/]='ut\.txn'
-	[tests/ut/cursor/]='ut\.cursor'
-	[tests/ut/gc/]='ut\.gc'
-	[tests/ut/issues/]='ut\.issues'
-)
-
 LABELS=""
-HEAVY=0
 
 classify() {
 	local p="$1"
