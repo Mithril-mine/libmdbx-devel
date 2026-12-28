@@ -64,15 +64,18 @@
  * load-purge-multitable-trailing-main pipeline) and over a pre-populated
  * destination whose junk the purge must actually delete, and the
  * `mdbx_dump -s` / `mdbx_load -s` single-table shape. The raw main-table
- * keys carry embedded NUL bytes, their positions rotating
- * leading/middle/trailing across the records and the seeds (the Guard
- * follow-up of issue https://github.com/Mithril-mine/libmdbx-devel/issues/1235):
- * the old `mdbx_dump -a` enumeration skipped such records before the ACCEDE
+ * keys cover both classes: they carry embedded NUL bytes on every seed but
+ * 1, their positions rotating leading/middle/trailing across the records and
+ * the seeds (the Guard follow-up of issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1235), while seed 1
+ * keeps the ordinary NUL-free keys (the post-merge review of PR
+ * https://github.com/Mithril-mine/libmdbx-devel/pull/1293): the old
+ * `mdbx_dump -a` enumeration skipped NUL-keyed records before the ACCEDE
  * probe (dump-raw-main-nul-key-silently-dropped) and lost them silently from
  * the trailing MAIN section, and the corpus kept these keys NUL-free to
  * avoid it; since the enumeration's pre-scan fix a raw record rides the
- * trailing section whatever its key carries, and the corpus exercises that
- * class on every `-a` leg. Named-table content keys and values carry NULs
+ * trailing section whatever its key carries, and the corpus exercises both
+ * classes on the `-a` legs. Named-table content keys and values carry NULs
  * freely, and the main-table-only dump legs of the binary shape cover NUL
  * keys on the non-`-a` path.
  *
@@ -945,33 +948,37 @@ static named_content generate_named(unsigned seed) {
      * section whose header is followed by DATA=END right away */
     content.tables["emptytbl"] = {MDBX_db_flags_t(0), {}};
 
-  /* The raw main-table records: every key carries an embedded NUL byte,
-   * its position rotating leading/middle/trailing across the records and
-   * the seeds (the Guard follow-up of issue
-   * https://github.com/Mithril-mine/libmdbx-devel/issues/1235). The keys
-   * used to stay NUL-free because the old `mdbx_dump -a` enumeration
-   * dropped NUL-keyed raw records silently from the trailing MAIN section
+  /* The raw main-table records: their keys carry an embedded NUL byte on
+   * every seed but 1, its position rotating leading/middle/trailing across
+   * the records and the seeds (the Guard follow-up of issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1235), while seed 1
+   * keeps the ordinary NUL-free keys (the post-merge review of PR
+   * https://github.com/Mithril-mine/libmdbx-devel/pull/1293). The keys used
+   * to stay NUL-free because the old `mdbx_dump -a` enumeration dropped
+   * NUL-keyed raw records silently from the trailing MAIN section
    * (dump-raw-main-nul-key-silently-dropped); since the enumeration's
-   * pre-scan fix the records travel the `-a` legs byte-identically. The
-   * textual part keeps the keys unique and clear of the named tables'
-   * names (a key that opens as a table under the ACCEDE probe would be
-   * reclassified into a named section); the values carry NUL and high
-   * bytes freely. */
+   * pre-scan fix the records travel the `-a` legs byte-identically, and the
+   * corpus exercises both the NUL-bearing and the ordinary NUL-free classes
+   * on the `-a` legs. The textual part keeps the keys unique and clear of
+   * the named tables' names (a key that opens as a table under the ACCEDE
+   * probe would be reclassified into a named section); the values carry NUL
+   * and high bytes freely. */
   for (unsigned i = 0; i < raw_count; ++i) {
     rec r;
     snprintf(buf, sizeof(buf), "r%04u", i);
     r.key.assign(buf, buf + strlen(buf));
-    switch ((i + seed) % 3u) {
-    case 0: /* leading */
-      r.key.insert(r.key.begin(), UINT8_C(0x00));
-      break;
-    case 1: /* middle */
-      r.key.insert(r.key.cbegin() + r.key.size() / 2u, UINT8_C(0x00));
-      break;
-    default: /* trailing */
-      r.key.push_back(UINT8_C(0x00));
-      break;
-    }
+    if (seed != 1u) /* seed 1 keeps NUL-free keys only */
+      switch ((i + seed) % 3u) {
+      case 0: /* leading */
+        r.key.insert(r.key.begin(), UINT8_C(0x00));
+        break;
+      case 1: /* middle */
+        r.key.insert(r.key.cbegin() + r.key.size() / 2u, UINT8_C(0x00));
+        break;
+      default: /* trailing */
+        r.key.push_back(UINT8_C(0x00));
+        break;
+      }
     if (i % 3u == 0u)
       r.val.clear();
     else {
@@ -1075,17 +1082,6 @@ static void expect_named_content(const char *path, const named_content &expected
 static void named_roundtrip_case(const named_names &names, unsigned seed) {
   wipe_named_scratch(names);
   const named_content expected = generate_named(seed);
-  /* The corpus' self-check of the gh1235 Guard class (issue
-   * https://github.com/Mithril-mine/libmdbx-devel/issues/1235): every seed
-   * whose roster carries raw MAIN records exercises the NUL-bearing raw
-   * keys, so a roster or generator change cannot silently drop the class
-   * from the corpus again. */
-  if (!expected.raw.empty()) {
-    const bool nul_key_seen = std::any_of(expected.raw.begin(), expected.raw.end(), [](const rec &r) {
-      return std::find(r.key.begin(), r.key.end(), UINT8_C(0x00)) != r.key.end();
-    });
-    ASSERT_TRUE(nul_key_seen) << "seed " << seed << ": the raw MAIN records carry no embedded-NUL key";
-  }
   create_named_db(names.src.c_str(), expected);
   expect_named_content(names.src.c_str(), expected, "generated named content vs source scan");
 
