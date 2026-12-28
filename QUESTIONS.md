@@ -214,30 +214,6 @@ truncate it at the NUL — never a silent loss. The unit's
 
 ---
 
-# QUESTIONS.md — gh1289-dump-hygiene (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1289, the gh1235 final-review follow-ups)
-
-Open questions / contradictions met on the way, per the brief. None of them
-blocked the work; each is stated with what the tree shows and what was done.
-Places are named by file and function — the anchor rule, never by a line
-number.
-
-## 1. Two of the brief's three load.c strdup sites already carry the check
-
-The brief names the unchecked-`osal_strdup` sites in `mdbx_load` at the
-`forced_subname` reset in `readhdr()` and at the `database=` header
-handling of `readhdr()`, beside the `-s` option of `main()`. The tree says
-otherwise: the `readhdr()` sites already check the result and follow the
-existing failure path (`perror("strdup()")` + `exit(EXIT_FAILURE)`), and
-only the `-s` option site stores the unchecked result. The fix therefore
-covers the `-s` site alone (the option loop's own convention: the same
-`perror("strdup()")` message as the same-cause `readhdr()` path, the loop's
-`return EXIT_FAILURE` as the exit) — the same-cause class the brief asks to
-repair is already repaired there, presumably by one of the commits this
-follow-up was cut after. Nothing else in `src/tools/` stores an unchecked
-`osal_strdup()` result (checked by grep over the tools' sources).
-
----
-
 # QUESTIONS.md — gh1262-parent-death (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1262, the residuals 3+4)
 
 Contradictions and decisions met on the way. None of them blocked the work;
