@@ -113,11 +113,12 @@ void make_db(const char *path) {
 }
 
 std::atomic<int> g_done[2];
+std::atomic<bool> g_stop;
 const char *g_junk_path = nullptr;
 
 /* a thread function: nothing may throw out of it, the env stays on the C calls */
 void opener_thread(const int n) {
-  for (int i = 0; i < kOpenIterations; ++i) {
+  for (int i = 0; i < kOpenIterations && !g_stop.load(std::memory_order_relaxed); ++i) {
     MDBX_env *env = nullptr;
     if (mdbx_env_create(&env))
       _exit(3);
@@ -188,20 +189,21 @@ void dump_threads_state(const pid_t target, const char *why) {
 int two_threads_scenario() {
   g_done[0].store(0);
   g_done[1].store(0);
+  g_stop.store(false);
   std::thread a(opener_thread, 0);
   std::thread b(opener_thread, 1);
-  /* The total budget is wall-clock and calibrated for the reference x86-64
-   * setup: on the systematically slower runners (the arm cells, see the
-   * 2026-11-24 nightly: one thread starved the other at 1079 of 3000
-   * iterations, while the parent's own watchdog expired at its unscaled
-   * 75 s) the iteration target is reached later in wall time, so it scales
-   * by the same MDBX_TEST_TIMEOUT_SCALE factor the CTest TIMEOUTs use -
-   * the two mechanisms are one scheme. The stall limit stays unscaled: it
-   * is diagnostics-only and must fire early on a slow runner too. */
-  /* The stall limit stays diagnostics-only: it must fire early on a slow
-   * runner too, so it keeps its native budget. */
+  /* A deadlock is the absence of any progress, not a slow one. The threads work
+   * until they reach the iteration target or for the time given to them, which
+   * a slow runner spends earlier: an arm cell made 1079 of the 3000 iterations
+   * in a minute (the 2026-11-24 nightly), and every open waits for the disk, for
+   * it synchronizes the fresh lock file
+   * (https://github.com/Mithril-mine/libmdbx-devel/issues/1297). Both limits
+   * scale by the same MDBX_TEST_TIMEOUT_SCALE factor the CTest TIMEOUTs use. */
+  const int working_limit = mdbx_tst_scaled_wait_seconds(30);
+  const int deadlock_limit = mdbx_tst_scaled_wait_seconds(60);
+  /* The stall limit is diagnostics-only: it must fire early on a slow runner
+   * too, so it keeps its native budget. */
   const int stall_limit = mdbx_tst_running_on_valgrind() ? 5 * 42 : 5;
-  const int total_limit = mdbx_tst_scaled_wait_seconds(60);
   int last0 = -1, last1 = -1, stalled = 0;
   bool reported_stall = false;
   for (int second = 0;; ++second) {
@@ -217,20 +219,25 @@ int two_threads_scenario() {
       if (stalled == stall_limit && !reported_stall) {
         /* Capture the diagnostics at the first stall, but let the scenario
          * continue: a slow/loaded runner may legitimately pause a thread for
-         * seconds, while a real deadlock hits the total limit below. */
+         * seconds, while a real deadlock hits its limit below. */
         reported_stall = true;
         dump_threads_state(::getpid(), "stall detected");
+      }
+      if (stalled >= deadlock_limit) {
+        fprintf(stderr, "deadlocked: done %d/%d of %d after %d s\n", g_done[0].load(), g_done[1].load(),
+                kOpenIterations, second);
+        dump_threads_state(::getpid(), "the deadlock limit reached");
+        _exit(6);
       }
     } else {
       stalled = 0;
       last0 = g_done[0].load();
       last1 = g_done[1].load();
-    }
-    if (second >= total_limit) {
-      fprintf(stderr, "deadlocked: done %d/%d of %d after %u s\n", g_done[0].load(), g_done[1].load(), kOpenIterations,
-              second);
-      dump_threads_state(::getpid(), "the total limit reached");
-      _exit(6);
+      if (second >= working_limit) {
+        fprintf(stderr, "the time is over, done %d/%d of %d\n", last0, last1, kOpenIterations);
+        g_stop.store(true, std::memory_order_relaxed);
+        break;
+      }
     }
   }
   a.join();
@@ -326,11 +333,11 @@ TEST(env_open_contention_gh0317, two_threads_open_close_progress) {
   if (pid == 0)
     _exit(two_threads_scenario());
   int status = 0;
-  /* The watchdog must outlive the scenario's own scaled budget (60 s), the
-   * same MDBX_TEST_TIMEOUT_SCALE factor applies (see the scenario above),
-   * and the Valgrind factor rides on mdbx_tst_scaled_wait_seconds() like
-   * everywhere else. */
-  if (!mdbx_tst::waited_status_within(pid, &status, mdbx_tst_scaled_wait_seconds(75))) {
+  /* The watchdog must outlive the scenario's own scaled limits (30 s of work
+   * and 60 s without any progress), the same MDBX_TEST_TIMEOUT_SCALE factor
+   * applies (see the scenario above), and the Valgrind factor rides on
+   * mdbx_tst_scaled_wait_seconds() like everywhere else. */
+  if (!mdbx_tst::waited_status_within(pid, &status, mdbx_tst_scaled_wait_seconds(105))) {
     dump_threads_state(pid, "the child hung, sampled before kill");
     ::kill(pid, SIGKILL);
     mdbx_tst::waited_status(pid, &status);

@@ -89,7 +89,9 @@ constexpr unsigned kWritersLow = 4;
 constexpr unsigned kWritersHigh = 8;
 constexpr unsigned kRoundsDefault = 2;
 constexpr unsigned kRoundsHigh = 32;
-constexpr unsigned kChildWatchdogSeconds = 20;
+/* Each writer waits for the durable commits of all the others, and a disk of a runner stalls for about 40 seconds
+ * (https://github.com/Mithril-mine/libmdbx-devel/issues/1297). */
+constexpr unsigned kChildWatchdogSeconds = 60;
 
 /* The wall-clock child watchdog scales through the shared
  * mdbx_tst_scaled_wait_seconds() (tests/ut/test-env.h++), whose Valgrind detection is
