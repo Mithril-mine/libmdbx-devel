@@ -1,6 +1,6 @@
 # Экспорт ADR живой MCP-памяти в git (генерируется).
 # Регенерация: python3 skynet/MCP-shared-graph-memory/tools/export-knowledge.py
-# generated_at: 2026-12-26 13:20 UTC
+# generated_at: 2026-12-28 10:44 UTC
 
 adr:
 - name: "mcp-integration-2026-11-28"
