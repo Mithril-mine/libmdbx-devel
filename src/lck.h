@@ -22,13 +22,13 @@ MDBX_INTERNAL int osal_ipclock_lock(MDBX_env *env, osal_ipclock_t *ipc, bool don
 MDBX_INTERNAL int osal_ipclock_unlock(MDBX_env *env, osal_ipclock_t *ipc);
 MDBX_INTERNAL int osal_ipclock_failed(MDBX_env *env, osal_ipclock_t *ipc, int err);
 
-#if MDBX_LOCKING == MDBX_LOCKING_SYSV || MDBX_LOCKING == MDBX_LOCKING_POSIX2008 || MDBX_LOCKING == MDBX_LOCKING_FUTEX
 /// \brief The head of the dead-owner recovery, for the flavors whose lock a
 ///   dead owner leaves taken (the caller owns it at this point): logs the
 ///   event and flags the env as hosed when the dead thread was one of ours.
+///   Called also for the lock which another process has recovered after a
+///   thread of this one, see lck_txn_lock().
 /// \return MDBX_PANIC for the hosed env, otherwise MDBX_SUCCESS.
 MDBX_INTERNAL int lck_ipclock_ownerdead_hosed(MDBX_env *env, const osal_ipclock_t *ipc);
-#endif /* SYSV || POSIX2008 || FUTEX */
 
 #if MDBX_LOCKING == MDBX_LOCKING_SYSV || MDBX_LOCKING == MDBX_LOCKING_FUTEX
 /// \brief The dead-owner recovery of the flavors that reclaim a lock word

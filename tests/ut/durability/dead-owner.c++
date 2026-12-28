@@ -24,6 +24,14 @@
 /// C-library aborts a queued one
 /// (issue https://github.com/Mithril-mine/libmdbx-devel/issues/562).
 ///
+/// `abandoned_transaction_hoses_its_process`: a thread dies inside its write
+/// transaction, and its process lives on with the state of that transaction
+/// lost: the next write transaction of this process is refused with
+/// MDBX_PANIC, whoever has got the lock first after the death, this process or
+/// another one. Red when the process begins a new transaction over the abandoned
+/// one, or aborts on it
+/// (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1312).
+///
 /// The MDBX_LOCKING_FUTEX flavor builds its robust mutexes itself
 /// (src/lck-futex.c): a held lock word is classified at the acquisition by
 /// the holder's generation - a thread of this process, a leftover of a dead
@@ -426,6 +434,41 @@ TEST(dead_owner, surviving_opener_after_writer_death) {
    * acquires the lock. */
   EXPECT_EQ(outcome, flavor_strands() ? attempt_stranded : attempt_succeeded)
       << "the surviving opener must recover from a dead writer, or strand where the flavor has no recovery";
+}
+
+TEST(dead_owner, abandoned_transaction_hoses_its_process) {
+  const env_files_guard files({kDb});
+  if (mdbx_tst_config_locking_scheme() != MDBX_TST_LOCKING_POSIX2008) {
+    GTEST_SKIP() << "SKIPPED: the lock of a dead thread stays held with this locking while its process lives";
+  }
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+
+  for (const bool another_process_first : {false, true}) {
+    SCOPED_TRACE(another_process_first ? "another process gets the lock first" : "this process gets the lock first");
+    mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io(), false);
+    int begin_rc = INT32_MAX;
+    std::thread([&] {
+      /* a thread function must not throw, and the transaction has to be left
+       * unfinished: raw over the owner's handle */
+      MDBX_txn *abandoned = nullptr;
+      begin_rc = mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &abandoned);
+    }).join();
+    ASSERT_EQ(begin_rc, MDBX_SUCCESS);
+
+    if (another_process_first) {
+      ASSERT_EQ(run_attempt(), attempt_succeeded) << "the other process must recover the lock of the dead thread";
+    }
+    /* The C call: MDBX_PANIC is a fatal exception of the C++ API, which ends the process. */
+    MDBX_txn *txn = nullptr;
+    EXPECT_EQ(mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &txn), MDBX_PANIC)
+        << "the process has not noticed that its transaction was abandoned";
+    EXPECT_EQ(txn, nullptr);
+    EXPECT_EQ(run_attempt(), attempt_succeeded) << "the refusal must not keep the lock";
+    EXPECT_NO_THROW(env.close());
+  }
 }
 
 TEST(dead_owner, writers_exclude_each_other_after_writer_death) {
