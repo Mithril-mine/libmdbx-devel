@@ -659,6 +659,35 @@ The two MCP servers, the store's write policy and its export into git:
 [skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md), sections
 "The MCP servers" and "The store's export into git".
 
+<!-- @anchor: agents-md-project-language -->
+## 10.6. Язык документации и артефактов агентов
+
+Основной язык проекта — русский: документация (`docs/engineering/`, `skynet/`,
+руководства для разработчиков и агентов) и артефакты агентов (создаваемые
+issues, ревью, леджер `QUESTIONS.md`) ведутся по-русски. Английский текст там,
+где он нужен, получается машинным переводом русского оригинала и не ведётся
+как самостоятельный оригинал. Существующие английские оригиналы остаются до
+перевода; правка переводимого текста сначала вносится в русский оригинал.
+Документы вне этого перечисления (`README.md`, `CONTRIBUTING.md`, прочие
+не-engineering документы `docs/`) правилом не охватываются.
+
+Исключения:
+
+- документация по API (Doxygen-комментарии публичных заголовков) ведётся на
+  английском — `OUTPUT_LANGUAGE = English` в `docs/Doxyfile.in` и
+  англоязычная дист-аудитория публичных заголовков (`make test-doxygen`);
+- ChangeLog.md ведётся на английском — внешне-релизный артефакт экосистемы
+  Keep a Changelog, читается международными пользователями; русский
+  оригинал для него не ведётся — каноническое правило:
+  [changelog-codex.md](docs/engineering/changelog-codex.md);
+- ответы в пользовательских тредах — строго на языке адресата
+  ([issues-pr-codex.md](docs/engineering/issues-pr-codex.md), принцип
+  «Язык пользователя»; если язык определить нельзя — по-русски).
+
+Правило леджера вопросов:
+[skynet/fix-review-cycle.md](skynet/fix-review-cycle.md), подраздел
+«Леджер QUESTIONS.md».
+
 ## 11. Agent skills profiles
 
 Every profile's mandatory context references `docs/engineering/*`
