@@ -65,8 +65,8 @@ CMAKE_OPT ?= $(MDBX_BUILD_OPTIONS)
 GNUMAKE_EXTRA_CMAKE ?=
 CTEST	?= ctest
 CTEST_OPT ?=
-# The number of parallel ctest jobs: the actual CPU cores, or 3 when undetectable.
-NPROC	?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 3)
+# The number of parallel ctest jobs (the house -j4).
+CTEST_JOBS	?= 4
 # The flavor of the CMake build tree: empty for the default @cmake-ninja-build,
 # or a suffix like "asan"/"ubsan"/"memcheck"/"assertions" to configure and build
 # a dedicated @cmake-ninja-<flavor> tree (see the sanitizer/memcheck flavors).
@@ -354,7 +354,7 @@ cmake-build:
 
 ctest: cmake-build
 	@echo "  RUN: ctest .. in $(FLAVOR_DIR)"
-	$(QUIET)ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS) $(CTEST) --test-dir $(FLAVOR_DIR) --parallel $(NPROC) --schedule-random $(CTEST_OPT)
+	$(QUIET)ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS) $(CTEST) --test-dir $(FLAVOR_DIR) --parallel $(CTEST_JOBS) --schedule-random $(CTEST_OPT)
 
 run-ut: mdbx_legacy_example $(call select_by,MDBX_BUILD_CXX,mdbx_modern_example,)
 	$(QUIET)for UT in $^; do echo "  Running $$UT" && ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS) ./$${UT} || exit -1; done
@@ -660,7 +660,7 @@ smoke-fault: build-stochastic
 define ctest-scenario-run
 	@echo '  RUN: ctest --label-regex $(2) in $(1)'
 	$(QUIET)ASAN_OPTIONS=$(ASAN_OPTIONS) UBSAN_OPTIONS=$(UBSAN_OPTIONS) $(CTEST) --test-dir $(1) \
-		--label-regex '$(2)' --output-on-failure --parallel $(NPROC) --schedule-random $(3) $(CTEST_OPT)
+		--label-regex '$(2)' --output-on-failure --parallel $(CTEST_JOBS) --schedule-random $(3) $(CTEST_OPT)
 endef
 
 cmake-stochastic-build:
