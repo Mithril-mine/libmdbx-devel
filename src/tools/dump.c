@@ -63,8 +63,26 @@ static void error(const char *func, int rc) {
     fprintf(stderr, "%s: %s() error %d %s\n", prog, func, rc, mdbx_strerror(rc));
 }
 
+/* A table name carried length-explicitly: the VERSION=4 dump format names
+ * tables a text line cannot (NUL and control bytes included), so the
+ * C-string routines (strlen, printf "%s") are unusable on it. */
+typedef struct tbl_name {
+  char *bytes; /* a NUL byte is appended for diagnostics only */
+  size_t len;  /* the name's byte length */
+} tbl_name_t;
+
+/* Emit `prefix=` + the bytes as lowercase hex + a newline: the marked name
+ * pair's value line (see the grammar comment at the name-safe-set below). */
+static void print_hex_line(const char *prefix, const void *data, size_t bytes) {
+  fputs(prefix, stdout);
+  for (const unsigned char *c = data, *end = c + bytes; c < end; ++c)
+    printf("%02x", *c);
+  putchar('\n');
+}
+
 /* Dump in BDB-compatible format */
-static int dump_tbl(MDBX_txn *txn, MDBX_dbi dbi, char *name, const char *const *skip_names, const unsigned skip_count) {
+static int dump_tbl(MDBX_txn *txn, MDBX_dbi dbi, const tbl_name_t *name, const bool v4, const tbl_name_t *skip_names,
+                    const unsigned skip_count) {
   unsigned flags;
   int rc = mdbx_dbi_flags(txn, dbi, &flags);
   if (unlikely(rc != MDBX_SUCCESS)) {
@@ -86,7 +104,7 @@ static int dump_tbl(MDBX_txn *txn, MDBX_dbi dbi, char *name, const char *const *
     return rc;
   }
 
-  printf("VERSION=3\n");
+  printf("VERSION=%u\n", v4 ? 4 : 3);
   if (mode & GLOBAL) {
     mode -= GLOBAL;
     if (info.mi_geo.upper != info.mi_geo.lower)
@@ -106,12 +124,16 @@ static int dump_tbl(MDBX_txn *txn, MDBX_dbi dbi, char *name, const char *const *
   }
   printf("format=%s\n", mode & PRINT ? "print" : "bytevalue");
   if (name) {
-    if (tool_name_has_control(name)) {
-      if (!quiet)
-        fprintf(stderr, "%s: refuse to dump a table whose name contains control characters\n", prog);
-      return MDBX_EINVAL;
+    if (v4) {
+      /* The VERSION=4 marked pair: the name's byte length and the name's
+       * bytes as lowercase hex (the grammar at the name-safe-set below). */
+      printf("database-len=%zu\n", name->len);
+      print_hex_line("database=", name->bytes, name->len);
+    } else {
+      /* a representable name rides the line verbatim, as in every VERSION=3
+       * dump - the byte-identical output the clean dumps depend on */
+      printf("database=%s\n", name->bytes);
     }
-    printf("database=%s\n", name);
   }
   printf("type=btree\n");
   printf("db_pagesize=%u\n", ms.ms_psize);
@@ -158,7 +180,7 @@ static int dump_tbl(MDBX_txn *txn, MDBX_dbi dbi, char *name, const char *const *
       /* the records of named tables are dumped as their own sections */
       bool skipped = false;
       for (unsigned i = 0; i < skip_count; ++i) {
-        if (key.iov_len == strlen(skip_names[i]) && memcmp_checklen(key.iov_base, skip_names[i], key.iov_len) == 0) {
+        if (key.iov_len == skip_names[i].len && memcmp_checklen(key.iov_base, skip_names[i].bytes, key.iov_len) == 0) {
           skipped = true;
           break;
         }
@@ -236,11 +258,10 @@ int main(int argc, char *argv[]) {
   MDBX_dbi dbi;
   prog = argv[0];
   char *envname;
-  char *subname = nullptr, *buf4free = nullptr;
+  char *subname = nullptr;
   const char *outname = nullptr;
   unsigned envflags = 0;
   bool alldbs = false, list = false;
-  bool refused_nul_name = false;
   bool warmup = false;
   MDBX_warmup_flags_t warmup_flags = MDBX_warmup_default;
 
@@ -395,8 +416,12 @@ int main(int argc, char *argv[]) {
     MDBX_val key;
     /* The named tables' records are dumped as their own sections below, so
      * the trailing main-table section must skip them. */
-    char **table_names = nullptr;
+    tbl_name_t *table_names = nullptr;
     unsigned n_table_names = 0;
+    /* At least one name outside the safe set makes the whole file a
+     * VERSION=4 one: the sections are emitted after this scan, so the
+     * file's VERSION is uniform from its first line. */
+    bool v4_names = false;
     /* The probes bind a dbi slot per probed key and log a NOTICE for every
      * raw record that merely looks like a table name; raise the threshold
      * for the scan so it stays silent, restore after (the mdbx_load purge
@@ -441,49 +466,51 @@ int main(int argc, char *argv[]) {
         error("mdbx_dbi_open_ex2", err);
         if (!rescue)
           break;
-      } else if (memchr(key.iov_base, '\0', key.iov_len)) {
-        /* The probe opened a table whose name carries an embedded NUL: the
-         * text format cannot represent it (the `database=` header is a text
-         * line, dump_tbl() takes a NUL-terminated C-string and would
-         * truncate the name), so refuse with an error instead of silently
-         * losing the table - the owner's decision (QUESTIONS.md); the
-         * engine itself accepts NUL-named tables via mdbx_dbi_open2(). The
-         * refusal fires during this scan, before any section is emitted. */
-        if (!quiet)
-          fprintf(stderr, "%s: refuse to dump a table whose name contains an embedded NUL\n", prog);
-        /* Release the probed slot: every scan exit releases it (the success
-         * path above). The close's own failure, if any, is reported and
-         * cannot shadow the refusal - the refusal stays the exit cause. */
-        int close_err = mdbx_dbi_close(env, sub_dbi);
-        if (unlikely(close_err != MDBX_SUCCESS))
-          error("mdbx_dbi_close", close_err);
-        err = MDBX_EINVAL;
-        refused_nul_name = true;
-        break;
       } else {
         count++;
-        subname = osal_realloc(buf4free, key.iov_len + 1);
-        if (!subname) {
+        tbl_name_t *resized = osal_realloc(table_names, (n_table_names + 1) * sizeof(tbl_name_t));
+        if (resized)
+          table_names = resized;
+        char *copy = resized ? osal_malloc(key.iov_len + 1) : nullptr;
+        if (!copy) {
           err = MDBX_ENOMEM;
           break;
         }
+        tbl_name_t *const tn = &table_names[n_table_names++];
+        memcpy_checklen(copy, key.iov_base, key.iov_len);
+        copy[key.iov_len] = '\0';
+        tn->bytes = copy;
+        tn->len = key.iov_len;
+        /* The dump/load text format's table names (the grammar, mirrored by
+         * the `database=` handling in mdbx_load's readhdr()):
+         *  - a dump whose every table name is "representable" is written
+         *    exactly as the VERSION=3 format always was: a plain
+         *    `database=NAME` line per section, byte-identical output for
+         *    the clean databases (the golden corpus and the diff-based
+         *    tooling depend on it);
+         *  - a name is representable when it survives mdbx_load's line
+         *    machinery and its `database=` handler verbatim, i.e. every
+         *    byte outside [0x00..0x1F] and 0x7F: load's line_fetched_length()
+         *    refuses an embedded NUL and the LINE_SENTINEL (0x01) mimic,
+         *    valstr() terminates the value at a newline, the Windows
+         *    text-mode reads alter CR (eaten before the line's LF) and
+         *    stop at Ctrl-Z, and load's handler itself refuses the rest of
+         *    the control range (tool_data_has_control over the value). So
+         *    the safe set is
+         *    bytes 0x20..0x7E and 0x80..0xFF, and `tool_data_has_control()`
+         *    is its exact complement check;
+         *  - a dump with at least one unrepresentable name is written as
+         *    VERSION=4, and every section carrying a name emits the marked
+         *    pair `database-len=<N>` + `database=<lowercase hex of N
+         *    bytes>`; an older mdbx_load refuses such a file loudly at its
+         *    VERSION check. The trailing main-table section carries no
+         *    name and no pair (its records are raw, not a name).
+         * The supersession: dump no longer refuses NUL-named (#1276) or
+         * control-char-named (gh0072) tables - it represents them. */
+        /* @anchor: dump-v4-name-safe-set */
+        if (tool_data_has_control(tn->bytes, tn->len))
+          v4_names = true;
 
-        buf4free = subname;
-        memcpy_checklen(subname, key.iov_base, key.iov_len);
-        subname[key.iov_len] = '\0';
-
-        char **resized = osal_realloc(table_names, (n_table_names + 1) * sizeof(char *));
-        if (!resized) {
-          err = MDBX_ENOMEM;
-          break;
-        }
-        table_names = resized;
-        char *const dup = osal_strdup(subname);
-        if (!dup) {
-          err = MDBX_ENOMEM;
-          break;
-        }
-        table_names[n_table_names++] = dup;
         /* Release the slot: the sections are dumped after the whole scan
          * (the mdbx_load purge walk's pattern), so a long MAIN cannot
          * exhaust maxdbs by the scan's own probes. */
@@ -499,20 +526,21 @@ int main(int argc, char *argv[]) {
     mdbx_setup_debug((MDBX_log_level_t)(saved_log_state >> 16), MDBX_DBG_DONTCHANGE, MDBX_LOGGER_DONTCHANGE);
 
     /* The named tables' own sections, in the scan order - emitted after the
-     * whole scan, so the NUL-named-table refusal above fires before any
-     * section reaches the output and a `-f` file never holds a partial dump
-     * that silently lost the refused table. */
+     * whole scan, so the v4 decision above is known before the first
+     * `VERSION=` line and the file's format is uniform. */
     for (i = 0; i < (int)n_table_names && (err == MDBX_SUCCESS || err == MDBX_NOTFOUND); ++i) {
+      const tbl_name_t *const tn = &table_names[i];
       if (list) {
-        tool_print_sanitized(table_names[i], strlen(table_names[i]));
+        tool_print_sanitized(stdout, tn->bytes, tn->len);
         putchar('\n');
         continue;
       }
+      MDBX_val name = {.iov_base = tn->bytes, .iov_len = tn->len};
       MDBX_dbi sub_dbi;
-      int rc = mdbx_dbi_open_ex(txn, table_names[i], MDBX_DB_ACCEDE, &sub_dbi, rescue ? equal_or_greater : nullptr,
-                                rescue ? equal_or_greater : nullptr);
+      int rc = mdbx_dbi_open_ex2(txn, &name, MDBX_DB_ACCEDE, &sub_dbi, rescue ? equal_or_greater : nullptr,
+                                 rescue ? equal_or_greater : nullptr);
       if (unlikely(rc != MDBX_SUCCESS)) {
-        error("mdbx_dbi_open_ex", rc);
+        error("mdbx_dbi_open_ex2", rc);
         if (!rescue) {
           err = rc;
           break;
@@ -521,15 +549,17 @@ int main(int argc, char *argv[]) {
          * mode just skip it and carry on with the next one */
         continue;
       }
-      rc = dump_tbl(txn, sub_dbi, table_names[i], nullptr, 0);
+      rc = dump_tbl(txn, sub_dbi, tn, v4_names, nullptr, 0);
       if (unlikely(rc != MDBX_SUCCESS)) {
         if (!rescue) {
           err = rc;
           break;
         }
-        if (!quiet)
-          fprintf(stderr, "%s: %s: ignore %s for `%s` and continue\n", prog, envname, mdbx_strerror(rc),
-                  table_names[i]);
+        if (!quiet) {
+          fprintf(stderr, "%s: %s: ignore %s for `", prog, envname, mdbx_strerror(rc));
+          tool_print_sanitized(stderr, tn->bytes, tn->len);
+          fprintf(stderr, "` and continue\n");
+        }
         /* Here is a hack for rescue mode, don't do that:
          *  - we should restart transaction in case error due
          *    database corruption;
@@ -557,15 +587,16 @@ int main(int argc, char *argv[]) {
       }
     }
 
-    /* The plain main-table records are dumped as a trailing section with an
-     * explicitly empty `database=` value, which names the main table (see the
-     * `database=` handling in mdbx_load); the named-table records are skipped
-     * here as they belong to the tables' own sections above. */
+    /* The plain main-table records are dumped as a trailing section with no
+     * `database=` line at all (see the `database=` handling in mdbx_load);
+     * the named-table records are skipped here as they belong to the tables'
+     * own sections above. */
     if (!list && have_raw && (err == MDBX_SUCCESS || err == MDBX_NOTFOUND)) {
-      /* name = nullptr: the section carries no `database=` line, so mdbx_load
-       * (which resets the name at every section header) restores the records
-       * into the main table. */
-      err = dump_tbl(txn, MAIN_DBI, nullptr, (const char *const *)table_names, n_table_names);
+      /* name = nullptr: the section carries no `database=` line (no marked
+       * pair either - it names no table), so mdbx_load (which resets the
+       * name at every section header) restores the records into the main
+       * table. */
+      err = dump_tbl(txn, MAIN_DBI, nullptr, v4_names, table_names, n_table_names);
       if (unlikely(err != MDBX_SUCCESS))
         error("dump_tbl", err);
     } else if (!have_raw && !count && err == MDBX_NOTFOUND) {
@@ -574,10 +605,15 @@ int main(int argc, char *argv[]) {
       err = MDBX_NOTFOUND;
     }
     for (i = 0; i < (int)n_table_names; ++i)
-      osal_free(table_names[i]);
+      osal_free(table_names[i].bytes);
     osal_free(table_names);
   } else {
-    err = dump_tbl(txn, dbi, subname, nullptr, 0);
+    /* The `-s`/default single-section dump: the argv name is NUL-free by
+     * construction, but may carry control bytes - those make the file a
+     * VERSION=4 one (the marked pair, the grammar at the name-safe-set). */
+    tbl_name_t name = {.bytes = subname, .len = subname ? strlen(subname) : 0};
+    err = dump_tbl(txn, dbi, subname ? &name : nullptr, name.bytes && tool_data_has_control(name.bytes, name.len),
+                   nullptr, 0);
   }
 
   fflush(stdout);
@@ -603,10 +639,7 @@ int main(int argc, char *argv[]) {
       fprintf(stderr, "Interrupted by signal/user\n");
     break;
   default:
-    /* The NUL-named-table refusal names its cause at the refusing site
-     * (the dump_tbl() control-character refusal's print-and-exit shape),
-     * so the generic mdbx_cursor_get() label would misname it. */
-    if (unlikely(err != MDBX_SUCCESS) && !refused_nul_name)
+    if (unlikely(err != MDBX_SUCCESS))
       error("mdbx_cursor_get", err);
   }
 
@@ -615,7 +648,6 @@ txn_abort:
   mdbx_txn_abort(txn);
 env_close:
   mdbx_env_close(env);
-  free(buf4free);
 
   return err ? EXIT_FAILURE : EXIT_SUCCESS;
 }
