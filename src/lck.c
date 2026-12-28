@@ -350,8 +350,7 @@ void env_clear_incore_cache(const MDBX_env *const env) {
  * leaves taken. The outcome funnels of the lock and the unlock that every
  * flavor shares are the inline helpers of src/lck.h. */
 
-#if !IS_WINDOWS && (MDBX_LOCKING == MDBX_LOCKING_SYSV || MDBX_LOCKING == MDBX_LOCKING_POSIX2008 ||                     \
-                    MDBX_LOCKING == MDBX_LOCKING_FUTEX)
+#if !IS_WINDOWS
 __cold int lck_ipclock_ownerdead_hosed(MDBX_env *env, const osal_ipclock_t *ipc) {
   /* We own the mutex. The env is hosed if the dead thread was ours. */
   const bool rlocked = ipc == &env->lck->rdt_lock;
@@ -364,7 +363,7 @@ __cold int lck_ipclock_ownerdead_hosed(MDBX_env *env, const osal_ipclock_t *ipc)
   WARNING("%clock owner died, %s", (rlocked ? 'r' : 'w'), (rc ? "this process' env is hosed" : "recovering"));
   return rc;
 }
-#endif /* !IS_WINDOWS && (SYSV || POSIX2008 || FUTEX) */
+#endif /* !IS_WINDOWS */
 
 #if !IS_WINDOWS && (MDBX_LOCKING == MDBX_LOCKING_SYSV || MDBX_LOCKING == MDBX_LOCKING_FUTEX)
 __cold int lck_ipclock_ownerdead_recover(MDBX_env *env, osal_ipclock_t *ipc) {

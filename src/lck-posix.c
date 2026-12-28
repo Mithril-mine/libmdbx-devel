@@ -1710,11 +1710,16 @@ int lck_txn_lock(MDBX_env *env, bool dont_wait) {
   const int err = osal_ipclock_lock(env, &env->lck->wrt_lock, dont_wait);
   int rc = err;
   if (likely(env->basal_txn && !MDBX_IS_ERROR(err))) {
-    eASSERT0(env, !env->basal_txn->owner || err == /* если другой поток в этом-же процессе завершился
-                                                     не освободив блокировку */
-                                                MDBX_RESULT_TRUE);
-    env->basal_txn->owner = osal_thread_self();
     rc = MDBX_SUCCESS;
+    if (unlikely(env->basal_txn->owner) && err == MDBX_SUCCESS) {
+      /* Другой поток в этом же процессе завершился не освободив блокировку, но
+       * её восстановил другой процесс, поэтому здесь она получена как обычно. */
+      rc = lck_ipclock_ownerdead_hosed(env, &env->lck->wrt_lock);
+      if (rc != MDBX_SUCCESS)
+        osal_ipclock_unlock(env, &env->lck->wrt_lock);
+    }
+    if (likely(rc == MDBX_SUCCESS))
+      env->basal_txn->owner = osal_thread_self();
   }
   TRACE("<< err %d, rc %d", err, rc);
   return rc;
