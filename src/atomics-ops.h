@@ -446,6 +446,87 @@ MDBX_MAYBE_UNUSED static __always_inline uint64_t safe64_txnid_next(uint64_t txn
   return txnid;
 }
 
+/* The checking reads of the safe64 words are opaque to the optimizer: a real
+ * (__noinline) call pins the load at its program point, so the family's
+ * stores can neither be reordered past it nor serve it from a register
+ * sampled before them - a conforming compiler honors same-object coherence
+ * for the inline forms, but the checking code must not depend on that honor.
+ * Both inline forms misfired on the weakly-ordered Windows-ARM64 legs (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1257): the plain
+ * volatile-view read (`p->weak`, a different union member than the stores'
+ * atomic view) carried no model-level ordering relation to the family's
+ * stores and was hoisted above the thread's own intervening safe64_reset()
+ * store; the same-view atomic_load64() that replaced it (commit 004585c5)
+ * still misfired on the win-cxx-v145-winlatest-arm64 cell, where the
+ * /experimental:c11atomics codegen served the relaxed load with the value
+ * from before the thread's own stores. No schedule can put a foreign real
+ * txnid into the slot there (the lemma
+ * `@anchor:reader-slot-txnid-writer-set`), so in both cases the checking
+ * load itself was served stale, not the word's true content. The premise -
+ * the word carries the marker - is checked, not weakened; the logged value
+ * below tells a residual misfire's shape (the slot's own stale-but-real
+ * txnid vs a foreign one) without reproducing the platform locally.
+ *
+ * A caller asserts the marker premise - the word must carry the marker
+ * (>= SAFE64_INVALID_THRESHOLD) at the check, and the diagnostic below
+ * presumes exactly that; a caller expecting a real value must not reuse
+ * the helper as-is.
+ *
+ * The footprint: every call site is CHECK0-gated, so the zero footprint holds
+ * at MDBX_CHECKING < 1 and the gated expressions are eliminated there, not
+ * evaluated. ro_slot_clean()'s FINISHED-leg check moved from the always-on
+ * ENSURE_OBJ - which evaluated its inline load at every level - to this
+ * assert-level gate: the instrument is an out-of-line call and must not run
+ * at the quietest levels.
+ *
+ * The theorem-premise checking reads of the family's words - the word must
+ * carry the marker because of this thread's own stores - all go through this
+ * instrument: the safe64_reset()/safe64_write() pairs, the prepare-only slot
+ * check of txn_ro_start(), ro_slot_release()'s pre-release assert and
+ * ro_slot_clean()'s FINISHED-leg check. The left-inline reads have
+ * non-theorem premises - live concurrent state, not an own-store theorem -
+ * kept as-is with the per-site reasons:
+ *  - the cache entry's last_confirmed_txnid .weak reads and tASSERTs
+ *    (api-get-cached.c): user-managed shared state written plainly on the
+ *    owner's fast path and through the family on the contested path,
+ *    fail-closed and re-validated by its readers - the reads must observe
+ *    live updates, there is no own-store theorem to pin;
+ *  - txn_ro_park()'s tid/txnid reads: the kick of the slot is a legitimate
+ *    concurrent outcome the graceful mismatch refuses - the reads must
+ *    observe the current state;
+ *  - ro_slot_clean()'s non-parked equality pair (the atomic_load64() and the
+ *    "our txnid, above the cached oldest" assert): a concurrent hsr-kick is a
+ *    legitimate outcome, not an invariant violation - the read must observe
+ *    the current state;
+ *  - the parked-ouster kick-assert (mvcc-readers.c): the concurrent reader's
+ *    own progress between the sample and the reset-compare is legitimate -
+ *    and the #1257-class toolchain violation of same-thread coherence has
+ *    already been seen once, so the instrument is one call away;
+ *  - the ro_seize() admission assert (@anchor:ro-seize-publish-kick-admission):
+ *    the concurrent kick's marker is the admitted state it observes - and the
+ *    #1257-class toolchain violation of same-thread coherence has already been
+ *    seen once, so the instrument is one call away;
+ *  - the tid-word .weak asserts (ro_slot_checkpid/ro_slot_alloc/ro_seize):
+ *    same-thread identity values from the bind/park stores; the concurrent
+ *    tid legs (parked-ouster, hsr-dead) require the PARKED state or a dead
+ *    pid - excluded by the assert's own admitted-state leg and the pid sample;
+ *  - the cached_oldest_txnid.weak reads (mvcc_snapshot_oldest_rw/
+ *    mvcc_kick_laggards/ro_slot_clean): the writers' concurrently-advancing
+ *    advisory cache, protocol-monotone - the asserts validate protocol
+ *    monotonicity and live-state relations;
+ *  - mdbx_thread_unregister()'s eASSERT (api-extra.c): the eASSERT proves the
+ *    premise inapplicable - the word may legitimately carry a real txnid - but
+ *    does not shield against the misfire (it evaluates before the functional
+ *    BUSY check next to it, at CHECKING >= 1). */
+/* @anchor: safe64-checking-read-opaque */
+MDBX_MAYBE_UNUSED static __noinline uint64_t safe64_checking_load(const mdbx_atomic_uint64_t *p) {
+  const uint64_t snap = atomic_load64(p, mo_Relaxed);
+  if (unlikely(snap < SAFE64_INVALID_THRESHOLD))
+    ERROR("safe64-checking: the word at %p carries %" PRIaTXN " below the invalid-threshold",
+          __Wpedantic_format_voidptr(p), snap);
+  return snap;
+}
+
 /* Atomically make target value >= SAFE64_INVALID_THRESHOLD */
 MDBX_MAYBE_UNUSED static __always_inline void safe64_reset(mdbx_atomic_uint64_t *p, bool single_writer) {
   if (single_writer) {
@@ -470,11 +551,9 @@ MDBX_MAYBE_UNUSED static __always_inline void safe64_reset(mdbx_atomic_uint64_t 
     atomic_add32(&p->low, 1) /* avoid ABA in safe64_reset_compare() */;
 #endif /* MDBX_64BIT_CAS && MDBX_64BIT_ATOMIC */
   }
-  /* the checking read is atomic, never the plain p->weak: the safe64 stores
-   * are type-punned atomic writes, so a plain read carries no ordering or
-   * caching relation to them and may be served from before the store above
-   * (see safe64_write() and its `@anchor:safe64-assert-atomic-read`) */
-  ASSERT(atomic_load64(p, mo_Relaxed) >= SAFE64_INVALID_THRESHOLD);
+  /* the checking read is opaque - see safe64_checking_load() and its
+   * `@anchor:safe64-checking-read-opaque` */
+  ASSERT(safe64_checking_load(p) >= SAFE64_INVALID_THRESHOLD);
   jitter4testing(true);
 }
 
@@ -505,36 +584,30 @@ MDBX_MAYBE_UNUSED static __always_inline bool safe64_reset_compare(mdbx_atomic_u
 }
 
 MDBX_MAYBE_UNUSED static __always_inline void safe64_write(mdbx_atomic_uint64_t *p, const uint64_t v) {
-  /* The checking reads of this word are atomic (relaxed), never the plain
-   * p->weak: the stores of the safe64 family above are type-punned atomic
-   * writes, so a plain read has no ordering or caching relation to them -
-   * within the ro_seize()'s publish retry loop (src/txn-ro.c) the compiler
-   * may serve it from before the loop's own safe64_reset() and misfire on
-   * the stale-but-real txnid the loop republishes. The window opens for
-   * real: the kicks of mvcc_snapshot_oldest_rw() demote such stale
-   * publications, and on the weakly-ordered
-   * win-cxx-v143-win2022-arm64-debug-std17 cell the misfire was observed
-   * (the reader-slot kick choreography of issue
-   * https://github.com/Mithril-mine/libmdbx-devel/issues/1175, the same
-   * unit the issue https://github.com/Mithril-mine/libmdbx-devel/issues/380
-   * regression exercises). The lemma `@anchor:reader-slot-txnid-writer-set`
-   * (docs/engineering/libmdbx-invariants/lemma-reader-slot-txnid-writer-set.md)
-   * holds the word's writer-set. On the whole-width legs the relaxed load
-   * costs the same single read as the plain one (the split-read legs take
-   * the half-load stability ladder instead), and it rules the compiler's
-   * reuse out, the same way ro_slot_clean()'s snap reads the word
-   * (src/txn-ro.c, "the atomic read rules out a torn assert"). */
-  /* @anchor: safe64-assert-atomic-read */
-  ASSERT(atomic_load64(p, mo_Relaxed) >= SAFE64_INVALID_THRESHOLD);
+  /* The checking read of this word is opaque - see safe64_checking_load() and
+   * its `@anchor:safe64-checking-read-opaque`: the premise holds in every
+   * schedule (the lemma `@anchor:reader-slot-txnid-writer-set` holds the
+   * word's writer-set and the publishing thread owns the slot), while the
+   * checking read itself misfired twice on the weakly-ordered Windows-ARM64
+   * legs, in the ro_seize() publish-retry schedule (src/txn-ro.c) - first as
+   * the plain volatile-view read, then as the same-view atomic_load64() under
+   * the /experimental:c11atomics codegen (issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1257, the
+   * win-cxx-v145-winlatest-arm64 cell). On the whole-width legs the relaxed
+   * load costs the same single read as the plain one (the split-read legs
+   * take the half-load stability ladder instead), and this CHECK0-gated site
+   * keeps the zero footprint at MDBX_CHECKING < 1 (every call site of the
+   * helper is gated likewise, see the footprint note there). */
+  ASSERT(safe64_checking_load(p) >= SAFE64_INVALID_THRESHOLD);
 #if MDBX_64BIT_ATOMIC && MDBX_64BIT_CAS
   atomic_store64(p, v, mo_AcquireRelease);
 #else  /* MDBX_64BIT_ATOMIC */
   osal_fence_producer();
   /* update low-part but still value >= SAFE64_INVALID_THRESHOLD */
   atomic_store32(&p->low, (uint32_t)v, mo_Relaxed);
-  ASSERT(atomic_load64(p, mo_Relaxed) >= SAFE64_INVALID_THRESHOLD);
+  ASSERT(safe64_checking_load(p) >= SAFE64_INVALID_THRESHOLD);
   jitter4testing(true);
-  ASSERT(atomic_load64(p, mo_Relaxed) >= SAFE64_INVALID_THRESHOLD);
+  ASSERT(safe64_checking_load(p) >= SAFE64_INVALID_THRESHOLD);
   /* update high-part from SAFE64_INVALID_THRESHOLD to actual value */
   atomic_store32(&p->high, (uint32_t)(v >> 32), mo_AcquireRelease);
 #endif /* MDBX_64BIT_ATOMIC */
