@@ -12,9 +12,10 @@
 #            tried first, then sudo; a failure fails the step loudly). The
 #            GNUmakefile layer never does this to a user's machine - see the
 #            CORE_DUMP_ENV comment there;
-#   Darwin   no core_pattern: the cores follow kern.corefile (the default
-#            /cores/core.%P), the directory is only made sure to exist and
-#            be writable, and MDBX_TEST_COREDIR names it;
+#   Darwin   no core_pattern: kern.corefile is pointed at the fresh
+#            <coredir>/core.%P (direct write, then sudo, a failure fails
+#            the step) - no scan of the image's /cores - and
+#            MDBX_TEST_COREDIR names it;
 #   Windows  the WER LocalDumps key is created (full dumps of every crashing
 #            user process into <coredir>, at most 20 kept) and WER itself is
 #            re-enabled in case the image disabled it.
@@ -76,14 +77,20 @@ case "$OS" in
     say "core_pattern=$(cat /proc/sys/kernel/core_pattern)"
     ;;
   Darwin)
-    # The default corefile template of the image is honoured, only the
-    # directory is made sure: MDBX_TEST_COREDIR must name where the cores
-    # actually land, or the collection step would look elsewhere.
-    COREFILE="$(sysctl -n kern.corefile 2>/dev/null || echo '/cores/core.%P')"
-    COREDIR="$(dirname "$COREFILE")"
-    mkdir -p "$COREDIR" 2>/dev/null || sudo mkdir -p "$COREDIR"
+    # macOS has no core_pattern: kern.corefile is pointed at the fresh dump
+    # directory (created above). Leaving the image's default template would
+    # scatter the cores into the shared /cores, where a stateful runner's
+    # stale foreign dumps eat the collection cap - and the collection step
+    # would scan the whole /cores instead of this run's own directory. Same
+    # ladder as the Linux branch: the direct write, then sudo; a failure
+    # dies, for a capture silently running past the directory is
+    # undiagnosable.
+    COREFILE="$COREDIR/core.%P"
+    if ! (sysctl -w kern.corefile="$COREFILE" 2>/dev/null); then
+      sudo sysctl -w kern.corefile="$COREFILE" || die "cannot set kern.corefile (no direct write, no sudo) - cores would follow the image default, not the fresh dump dir"
+    fi
     [ -w "$COREDIR" ] || sudo chmod 1777 "$COREDIR"
-    say "kern.corefile=$COREFILE (dump dir $COREDIR)"
+    say "kern.corefile=$(sysctl -n kern.corefile) (dump dir $COREDIR)"
     ;;
   MINGW*|MSYS*|CYGWIN*)
     WINDIR="$COREDIR"
@@ -101,7 +108,12 @@ case "$OS" in
       $ErrorActionPreference = "Stop"
       $key = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps"
       New-Item -Path $key -Force | Out-Null
-      Set-ItemProperty -Path $key -Name Disabled -Value 0 -Type DWord
+      # Disabled is a WER-wide value living on the parent key: LocalDumps has
+      # no such value, a write there would be ignored and a WER the image
+      # disabled would dump nothing - re-enable it explicitly (idempotent
+      # also when the value is absent).
+      $wer = Split-Path $key
+      Set-ItemProperty -Path $wer -Name Disabled -Value 0 -Type DWord
       Set-ItemProperty -Path $key -Name DumpFolder -Value $env:MDBX_WER_DIR -Type ExpandString
       Set-ItemProperty -Path $key -Name DumpType -Value 2 -Type DWord
       Set-ItemProperty -Path $key -Name DumpCount -Value 20 -Type DWord
@@ -119,12 +131,11 @@ else
 fi
 
 # --- the capture probe ------------------------------------------------------
-# The dump location the probe watches: the export above is the runner truth,
-# but a bash variable is what this shell can actually read.
-case "$OS" in
-  Darwin) PROBE_DIR="$(dirname "$(sysctl -n kern.corefile 2>/dev/null || echo '/cores/core.%P')")" ;;
-  *)      PROBE_DIR="$COREDIR" ;;
-esac
+# The dump location the probe watches: the fresh dump directory itself, on
+# every platform - the Linux core_pattern is written there, the Darwin
+# kern.corefile is pointed there, the WER DumpFolder is set there; a bash
+# variable is what this shell can actually read.
+PROBE_DIR="$COREDIR"
 BEFORE="$(snapshot_dir "$PROBE_DIR")"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

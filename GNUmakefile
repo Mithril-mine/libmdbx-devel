@@ -78,8 +78,11 @@ DIST_DIR ?= dist
 # abort_on_error=1: a sanitizer failure abort()s instead of exit(1), so the
 # core dump machinery of the test targets below (and of the CI capture,
 # tests/ci/enable-core-dumps.sh) gets the core - the report still goes to
-# its log/stderr, and the run fails either way.
-ASAN_OPTIONS	?=log_path=asan.log:poison_history_size=42:abort_on_error=1
+# its log/stderr, and the run fails either way. The ASan-only
+# disable_coredump=0 fights ASan's own default disable_coredump=1, which
+# zeroes RLIMIT_CORE and would silence the core even after abort() (the
+# standalone UBSan has no such option, so it is not set there).
+ASAN_OPTIONS	?=log_path=asan.log:poison_history_size=42:abort_on_error=1:disable_coredump=0
 UBSAN_OPTIONS	?=log_path=ubsan.log:print_stacktrace=1:abort_on_error=1
 
 # Core dumps for the crash-prone test targets (the owner's directive,
@@ -87,12 +90,15 @@ UBSAN_OPTIONS	?=log_path=ubsan.log:print_stacktrace=1:abort_on_error=1
 # caller has not provided a dump directory, a fresh MDBX_TEST_COREDIR -
 # @tmp/cores/<flavor>/<target>, the stale cores wiped before the run. The
 # guard keeps one source of truth: on CI the job-level MDBX_TEST_COREDIR of
-# tests/ci/enable-core-dumps.sh wins, and neither this layer nor
-# tests/stochastic.sh (which honours the preset variable the same way)
-# touches the system core_pattern; on a local machine the make-layer
-# directory is the dump dir, and tests/stochastic.sh sets its own relative
-# pattern when the variable is unset - so a local run under a pipe handler
-# (apport, systemd-coredump) keeps its cores wherever the handler puts them.
+# tests/ci/enable-core-dumps.sh wins - it is the dump dir, that step has
+# pointed the system core_pattern at it - and tests/stochastic.sh honours
+# the preset variable the same way, not rewriting the pattern mid-run.
+# This make layer itself never touches the core_pattern: where a local core
+# actually lands is decided by the system core_pattern alone - a relative
+# pattern puts it into the test process's cwd, a pipe handler (apport,
+# systemd-coredump) into its own storage - so to collect into the prepared
+# directory locally, point the system core_pattern at the exported
+# directory yourself.
 # The dead children of the test framework are recorded as the `coredump`
 # status either way (tests/framework/osal-unix.c++). The flavors prefix
 # their subdirectories with $(FLAVOR), so `make test test-asan -j` does not
