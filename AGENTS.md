@@ -537,6 +537,10 @@ change therefore runs one cycle, proportionately to what it touches.
 - Build with `ninja` and `ccache`; run tests in parallel (`-j 4`).
 - Do not trigger unnecessary CI iterations; do not wait for red/failing runs —
   go fix them; cancel obsolete CI runs after merges.
+- Before reworking a PR, cancel all its CI runs first: the runs of a head
+  that is about to change occupy the runners for nothing, and the
+  orchestrator cancels superseded runs only when the replacement run
+  starts (the owner's direction, 2026-12-28).
 - One revision answers a review round: the review fixes are batched and pushed
   together before the gate runs — a push after the gate started is reserved for
   gates already known to be invalidated — and the PR body is updated by the same
@@ -556,6 +560,14 @@ change therefore runs one cycle, proportionately to what it touches.
   verification evidence (§8.6), and a "green but skipped" unit is not evidence
   at all. A check is reported as passed only if it ran — a platform or level
   not run is named as such.
+- A flaky failure is a blocker: a run, a cell or a test that passes and
+  fails with no change of the code between the runs is diagnosed and
+  fixed or made deterministic — never waved off as "just flaky", and a
+  ready-for-review PR carries no red leg of its own. The one exception is
+  a cancelled run on the macOS runners under their known overload: not a
+  defect, not a pass, not diagnosed, not waited for, named in the PR body
+  (the owner's direction, 2026-12-28; the cmp-acquire-edge-gh1132 red of
+  that day).
 - A change to a CI pipeline that the PR's gate does not execute (a coverage
   export, nightly-only cells) carries, before ready-for-review, either a green
   dispatch of that pipeline on the PR head (workflow_dispatch, linked in the
