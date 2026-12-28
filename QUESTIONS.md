@@ -78,7 +78,7 @@ to the `full` profile and the first to push-quick besides, and the
 win-arm64 cells belong to their own profile, not to the audit's
 profile-less mass). The scheduled classes of the question:
 
-- the compat-audit-windows profile (59 cells, the weekly full-scope audit
+- the compat-audit-windows profile (55 cells, the weekly full-scope audit
   night, same ci-windows scope=full resolution and the same 60-minute job
   cap) still carries no `-full$` exclusion — those cells run everything
   today, `rkl-full` and `get-cached-full` included, so the audit already

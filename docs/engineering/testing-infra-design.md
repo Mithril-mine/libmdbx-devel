@@ -82,7 +82,7 @@ Single source of truth. Structure:
       "env": { "CC": "gcc", "CXX": "g++" },
       "cmake": ["-DCMAKE_BUILD_TYPE=Devel", "-DMDBX_BUILD_CXX:BOOL=OFF"],
       "ctest": null,                    // default label set; or explicit
-      "build_only": false,              // true for Android build-only cells
+      "build_only": false,              // true for build-only cells: the Android matrix, the version-duplicate compile checks
       "emulator": {"api-level": 30, "arch": "x86_64"},  // B5 pilot: run on an AVD via adb
       "note": "SourceCraft ci-linux-debug-gcc equivalent"
     }
@@ -144,7 +144,7 @@ in a workflow matrix row: `runs-on`, toolchain env, cmake args, ctest args.
   3. Pure CMake configure + build (no `ci.sh`).
   4. CTest with per-cell label regex / excludes / parallel / timeout.
   5. On failure: upload `LastTest.log` + fault artifacts.
-- Cell-level `build_only: true` (Android) skips step 4.
+- Cell-level `build_only: true` (the Android cells, the version-duplicate compile checks of testing-infra-v3.md) skips step 4.
 
 ## 5. Request → cell mapping rules
 

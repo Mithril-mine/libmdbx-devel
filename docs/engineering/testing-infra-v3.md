@@ -39,6 +39,71 @@
   `MDBX_TEST_EXPECT_LOCKING=6`: a unit of that flavor that would skip turns into a
   failure, so the cell cannot be green without its flavor (a cell that built another
   flavor fails every unit of the declared one).
+  <!-- @anchor: testing-infra-one-test-run-per-build-options-combination -->
+- **The matrix runs the tests once per build-options combination** — the
+  registry carries a build-options combination's tests on the latest
+  toolchain/runner/SDK alone; a cell that differs from it only in the version
+  axes (the `-T|v142`/`v143`/`v145` toolset, the NDK r-series, the runner
+  image version) is a build-only compile check (`"build_only": true` +
+  `"ctest": null`) that still proves the combination configures and builds.
+  The distribution of
+  [#1282](https://github.com/Mithril-mine/libmdbx-devel/issues/1282) flipped
+  the win-cxx/win-msvc duplicates of the older toolchains to build-only and
+  validate-config's version-duplicate lint (`check_version_duplicates`, run
+  by both commands) keeps it that way: two cells that both carry a ctest
+  resolution while their field-based build signatures (the normalized
+  runner family, the cmake args, the CC/CXX env, the `ndk` field) are equal
+  are one error. The flip criterion is equal library build options: a
+  difference in any libmdbx option — an option, a standard, an arch —
+  defeats the comparison, so the option-deviation cells stay test cells,
+  while the test-parameter args (`-DMDBX_SMOKE_EXTRA`,
+  `-DMDBX_TEST_TIMEOUT_SCALE`, `-DMDBX_TEST_EXPECT_LOCKING`) do not
+  defeat it — the lint's signature normalizes them out the same way. The approved policy decisions riding
+  the same distribution: the
+  all-default v145 bearer `win-cxx-v145-winlatest-win32-release-std20`
+  joined `push-quick` beside its build-only v142 twin, and the v145 arm64
+  bearer `win-cxx-v145-winlatest-arm64-debug-std17` joined `win-gate`
+  beside `win-cxx-v143-win2022-arm64-debug-std17` (both promoted cells left
+  the `compat-audit-windows` lists — the audit holds exactly the
+  profile-less cells); the review round promoted the old-standard legs the
+  same way — `win-cxx-v145-winlatest-x64-debug-std11` joined `win-gate` and
+  `full`, `win-cxx-v145-winlatest-x64-debug-std14` joined `win-nightly` —
+  keeping the C++11/C++14 x64 MSVC test legs on nightly/gate carriers on
+  the latest toolchain (the old standards build the skipping gtest stubs
+  of tests/AGENTS.md, "A gtest unit disappears where GoogleTest is
+  unusable" — the stubs are what makes their coverage meaningful) and
+  leaving the audit under the complement rule (57 → 55); the
+  handshake-journal smoke extra
+  (`-DMDBX_SMOKE_EXTRA=--handshake-journal=yes`) of a flipped older cell
+  was adopted onto its surviving v145 bearer where the bearer lacked it
+  (`win-cxx-v145-winlatest-win32-release-std20`,
+  `win-msvc-v145-win32-release-shared-off-mscrt-on`,
+  `win-msvc-v145-x64-debug-shared-off-mscrt-on`,
+  `win-msvc-v145-x64-release-shared-off-mscrt-on`; the reversed pair
+  `win-msvc-v145-win32-release-shared-on-mscrt-on` already carried it), and
+  the `MDBX_TEST_TIMEOUT_SCALE=2` knob was dropped — not adopted on any
+  bearer (it remains spelled only on the build-only
+  `win-cxx-v142-win2022-win32-release-std20`, where it scales no test
+  because the cell runs none). The
+  deliberate test-cell survivors: the v143 arm64 std11/std14 cells and the
+  `win-cxx-v143-win2022-arm64-debug-std17-nodbifr` variant (no equal-signature
+  v145 twin), and the win-msvc v143 cells with no equal-signature v145 cell
+  (`x64-debug-shared-on-mscrt-off`, `x64-release-shared-on-mscrt-off`, the
+  `nativeseh-off` variant) or an options-differing v145 twin
+  (`x64-release-shared-on-mscrt-on`). Extending the registry: a new version
+  axis or a new build-relevant field requires extending the signature
+  normalizers — the CC/CXX digit-collapse can merge a future
+  mingw-64/mingw-32 word-width pair spelled via the toolchain paths
+  (word width must enter the signature explicitly if such cells appear;
+  today the `-m32` compiler-flag pairs keep them apart), env beyond CC/CXX
+  and the `install`/`emulator` fields are not compared (a cell that
+  differentiates a build through them requires adding that axis to the
+  signature, otherwise an equal-signature pair is flagged as a duplicate by
+  design today), a compound toolset spelling (`-T|v143,host=x64`) or a
+  dotted NDK version escapes the normalization, and the comparison is
+  order-sensitive over the cmake list without normalizing the
+  `-D VAR=VAL` space form — the registry writes cells in a canonical
+  order and form, and a new spelling extends the normalizers.
 - **The mscrt-off proof is non-Debug and MSVC-only** — the CRT-free proof
   lives in the non-Debug MSVC flavors alone: `CMakeLists.txt` applies
   `/NODEFAULTLIB` to the `mdbx` target inside `if(MSVC)`, with
@@ -192,7 +257,12 @@ even when a run happens to select a coverage cell.
 
 - `tests/ci/validate-config.py check-structure` — unique ids, required fields,
   runners from `KNOWN_RUNNERS`, profile references resolve, common prefixes exist
-  on disk, `build_only` cells carry no ctest, the `install` field is a non-empty
+  on disk, `build_only` cells carry no ctest, the wall-time protection of the
+  Windows full-scope profiles (every non-build-only member of `win-gate` or
+  `win-nightly` carries a `ctest.exclude` — a promoted bearer inherits the
+  profile's exclusion the day it joins, and a member without one runs the
+  whole-binary `-full` entries of the full-scope nightly unfiltered), the
+  `install` field is a non-empty
   list of non-empty argv lists of non-empty strings; the checking-first policy of
   the Registry bullet above (the explicit `MDBX_CHECKING > 0`, the
   `checking_exception` field with its shape — a non-empty reason on a Release
@@ -213,6 +283,15 @@ even when a run happens to select a coverage cell.
   defaults `--base` to its `DEFAULT_BASE` and the orchestrator falls back to
   the same constant (pinned by import), and the shell and workflow spellings
   equal it (pinned by text).
+- Both commands also run the version-duplicate lint
+  (`check_version_duplicates`): two cells that both carry a ctest resolution
+  while their field-based build signatures differ only in the version axes
+  (the toolset `-T|v142`/`v143`/`v145`, the NDK r-series, the runner image
+  version) are one error naming the group — the matrix runs the tests once
+  per build-options combination
+  ([#1282](https://github.com/Mithril-mine/libmdbx-devel/issues/1282), the
+  Registry bullet above); any cmake-arg difference defeats the comparison
+  and a `build_only` cell is exempt.
 - Both commands also run the ci-probes target-lists check
   (`check_probes_targets`; the `check-probes-targets` command names it for a
   direct run): the explicit name lists of `.github/workflows/ci-probes.yml` —
@@ -240,7 +319,10 @@ even when a run happens to select a coverage cell.
 
 - **New cell**: unique id, required fields, known runner; add to profiles
   deliberately — `check-coverage` fails on gate-axis gaps. New id schemes extend
-  `parse_axes`. State no counts anywhere (the Registry bullet, "Profiles and
+  `parse_axes`. A new version of a toolchain/runner/SDK does not add a test
+  cell: the newest version carries the tests and the older-version twins
+  become `build_only` (the version-duplicate lint of both commands fails
+  otherwise). State no counts anywhere (the Registry bullet, "Profiles and
   nightly ownership"): the registry length and
   `tests/ci/select-cells.py --profile <name>` answer them, and `check-structure`
   fails a stated count the registry does not have.

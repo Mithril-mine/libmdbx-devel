@@ -46,6 +46,20 @@
 #     tests/AGENTS.md and the workflow headers — a stale stated count is
 #     an error naming the place and the actual size, and `list-counts`
 #     lists the statements over the whole prose scope with their accounts;
+#   * the matrix runs the tests once per build-options combination: two
+#     cells that both carry a ctest resolution while their field-based
+#     build signatures differ only in the version axes (the toolset
+#     -T|v142/v143/v145, the NDK r-series, the runner image version) are
+#     an error naming the group — the older-version duplicates become
+#     build_only (issue #1282); any libmdbx-option difference (an option,
+#     a standard, a build type, an arch) defeats the comparison while the
+#     test-parameter args (-DMDBX_SMOKE_EXTRA, -DMDBX_TEST_TIMEOUT_SCALE,
+#     -DMDBX_TEST_EXPECT_LOCKING) do not, and a build_only cell is exempt;
+#   * the wall-time protection of the Windows full-scope profiles: every
+#     non-build-only member of win-gate or win-nightly carries a
+#     ctest.exclude — a promoted bearer inherits the profile's exclusion
+#     the day it joins, and a member without one runs the whole-binary
+#     -full entries of the full-scope nightly unfiltered;
 #   * the ci-probes.yml target lists agree with the tree's probe
 #     registrations in both directions: every build --target name is
 #     registered and buildable by the step that names it and hosts a unit
@@ -308,6 +322,27 @@ def check_structure(cfg, errors):
         for cid in ids:
             if cid not in by_id:
                 errors.append(f"profile '{pname}': unknown cell '{cid}'")
+
+    # the wall-time protection of the Windows full-scope profiles (the
+    # whole-binary -full entries of the merged clusters, the exclusion the
+    # durable-commit cost of the Windows cells dictates): a non-build-only
+    # member of win-gate or win-nightly runs the full-scope nightly leg and
+    # must carry the ctest.exclude name filter - a promoted bearer inherits
+    # the profile's protection the day it joins, and a member without it
+    # runs every -full entry unfiltered.
+    full_scope = set()
+    for pname in ("win-gate", "win-nightly"):
+        full_scope.update(cfg.get("profiles", {}).get(pname, []))
+    for c in cells:
+        if c.get("build_only") or c["id"] not in full_scope:
+            continue
+        ctest = c.get("ctest")
+        exclude = ctest.get("exclude") if isinstance(ctest, dict) else None
+        if not isinstance(exclude, str) or not exclude.strip():
+            errors.append(f"cell {c['id']}: a win-gate/win-nightly member "
+                          f"without a ctest.exclude - the full-scope "
+                          f"nightly runs the whole-binary -full entries on "
+                          f"it unfiltered; carry the wall-time exclusion")
 
     # The compat-audit profiles (the weekly compat-audit night) hold exactly
     # the registry cells that belong to no other profile - the frozen id
@@ -1193,6 +1228,131 @@ def check_option_census(cfg, errors):
                 f"note - carry it or document the exclusion")
 
 
+# --- the version-duplicate lint (the matrix runs the tests once per
+# build-options combination): cells that differ only in the version axes of
+# the toolchain/runner/SDK (the -T|v142/v143/v145 toolset, the NDK r-series,
+# the runner image version) and both carry tests are the duplication issue
+# #1282 removed from the matrix - the lint keeps it removed as a forward
+# guard. The comparison is field-based, never name tokens: the signature is
+# the normalized runner family, the normalized cmake args, the CC/CXX env
+# and the `ndk` field; two test-carrying cells whose signatures are EQUAL
+# are a violation pair. The flip criterion is equal LIBRARY build options:
+# the test-parameter args (-DMDBX_SMOKE_EXTRA, -DMDBX_TEST_TIMEOUT_SCALE,
+# -DMDBX_TEST_EXPECT_LOCKING) are stripped from the signature and do not
+# defeat it, while any
+# libmdbx-option difference (an option, a standard, a build type, an arch)
+# does - different build combinations by design, the
+# AVOID_MSYNC/EXCLUSIVE_FASTPATH inversion of the win-msvc v143-vs-v145
+# pair being the deliberate survivor. A build_only cell carries no ctest
+# resolution and is exempt: a build-only duplicate is the approved
+# distribution itself.
+#
+# Extending the registry: a new version axis or a new build-relevant field
+# requires extending the signature normalizers. The known boundary:
+# (a) the CC/CXX digit-collapse can merge a future mingw-64/mingw-32
+#     word-width pair spelled via the toolchain paths - a word-width axis
+#     must enter the signature explicitly if such cells appear (today the
+#     -m32 compiler-flag pairs keep them apart);
+# (b) env beyond CC/CXX and the `install`/`emulator` fields are not in the
+#     signature - when a cell uses such a field to differentiate a build
+#     (a CXXFLAGS-only or install-only variant), the new build-relevant
+#     axis must be added to the signature, otherwise an equal-signature
+#     pair is flagged as a duplicate by design today;
+# (c) a compound toolset spelling (`-T|v143,host=x64`) and a dotted NDK
+#     version escape the normalizers - new spellings extend them;
+# (d) the comparison is order-sensitive over the cmake list and does not
+#     normalize the `-D VAR=VAL` space form - the registry cells are
+#     written in a canonical order and form, and a new spelling extends
+#     the normalizers.
+_TOOLSET_ARG = re.compile(r"^(-T\|)v\d+$")
+_NDK_VERSION = re.compile(r"r\d+\w*")
+_ENV_DIGITS = re.compile(r"\d+")
+# the test parameters of the cmake line: they scale, annotate or declare
+# the test run (the smoke extra, the timeout scale, the expected locking
+# flavor), never the library build, so they are stripped from the
+# signature - a test-parameter-only difference is the version-duplicate
+# shape itself (a twin hidden behind a smoke extra must stay flagged)
+_TEST_PARAMETER_ARGS = ("-DMDBX_SMOKE_EXTRA", "-DMDBX_TEST_TIMEOUT_SCALE",
+                        "-DMDBX_TEST_EXPECT_LOCKING")
+
+
+def _runner_family(runner):
+    """The runner label without its image version: the whole windows*/macos*/
+    xcode* family is one version axis (windows-2022 == windows-latest, the
+    arm64 distinction lives in the -A| cmake arg - except the
+    win-mscl-arm64-* cells, whose arm64 distinction lives in the CC/CXX
+    toolchain paths, which the signature compares); ubuntu* keeps the -arm
+    arch marker (ubuntu-26.04-arm vs ubuntu-latest differ in arch, not just
+    in the image). An unknown label is its own family."""
+    if runner.startswith("windows"):
+        return "windows"
+    if runner.startswith("macos") or runner.startswith("xcode"):
+        return "macos"
+    if runner.startswith("ubuntu"):
+        return "ubuntu-arm" if runner.endswith("-arm") else "ubuntu"
+    return f"runner:{runner}"
+
+
+def _version_signature(cell):
+    """The build-relevant signature of a cell with the version axes and the
+    test parameters normalized away: (runner family, cmake args, CC/CXX
+    env, ndk). The toolset -T|vNNN arg, the digit runs of the CC/CXX values
+    (the Visual Studio version inside the clang-cl paths) and the r-series
+    `ndk` field normalize; the -DMDBX_SMOKE_EXTRA,
+    -DMDBX_TEST_TIMEOUT_SCALE and -DMDBX_TEST_EXPECT_LOCKING args are
+    stripped (test parameters, not libmdbx build options); every other
+    cmake arg - the build options, the C/C++ standard, the build type, the
+    arch - stays verbatim."""
+    args = []
+    for arg in cell.get("cmake") or []:
+        if arg.startswith(_TEST_PARAMETER_ARGS):
+            continue
+        m = _TOOLSET_ARG.match(arg)
+        args.append(f"{m.group(1)}vNNN" if m else arg)
+    env = cell.get("env") or {}
+    compilers = tuple(sorted((k, _ENV_DIGITS.sub("N", v))
+                             for k, v in env.items() if k in ("CC", "CXX")))
+    ndk = cell.get("ndk")
+    if isinstance(ndk, str) and _NDK_VERSION.fullmatch(ndk):
+        ndk = "ndk-version"
+    return (_runner_family(cell.get("runs-on") or ""), tuple(args),
+            compilers, ndk)
+
+
+def check_version_duplicates(cfg, errors):
+    """The version-duplicate lint: two cells that both carry a ctest
+    resolution (not build_only) while their version-normalized
+    build-relevant signatures are equal are one error naming the whole
+    group (https://github.com/Mithril-mine/libmdbx-devel/issues/1282; the
+    canonical rule: testing-infra-v3.md,
+    `@anchor:testing-infra-one-test-run-per-build-options-combination`).
+    A difference in any libmdbx build-relevant
+    field defeats the comparison, so a pair that differs in an option, a
+    standard or an arch is never flagged; the test-parameter args
+    (-DMDBX_SMOKE_EXTRA, -DMDBX_TEST_TIMEOUT_SCALE,
+    -DMDBX_TEST_EXPECT_LOCKING) and ctest differences do not defeat it -
+    the signature is the library build, and running the tests twice on one
+    build is the duplication itself. Extending the
+    registry: a new version axis or a new build-relevant field requires
+    extending the signature normalizers (the boundary is stated at the
+    section comment above)."""
+    groups = {}
+    for cell in cfg.get("cells", []):
+        if cell.get("build_only"):
+            continue
+        groups.setdefault(_version_signature(cell), []).append(cell["id"])
+    for ids in groups.values():
+        if len(ids) > 1:
+            errors.append(
+                "cells " + ", ".join(sorted(ids)) + ": the same "
+                "build-options combination differing only in the version "
+                "axes (toolset/NDK/runner image) all carry tests - the "
+                "matrix runs the tests once per build-options combination, "
+                "on the latest toolchain/runner/SDK: the older-version "
+                "duplicates become build_only (issue "
+                "https://github.com/Mithril-mine/libmdbx-devel/issues/1282)")
+
+
 # --- the ci-probes target lists: the workflow's explicit name lists must
 # agree with the tree's probe registrations in both directions — the generic
 # comparison the owner chose for the twice-missed list upkeep of
@@ -1586,9 +1746,11 @@ def main():
     check_selection_policy(cfg, errors)
     # the ci-dispatch validate-config job runs check-structure and
     # check-coverage as separate invocations: both commands audit the
-    # ci-probes target lists through the unconditional call above, and the
-    # check-probes-targets command names it for a direct run
+    # ci-probes target lists and the version-duplicate lint through the
+    # unconditional calls above, and the check-probes-targets command names
+    # the probes audit for a direct run
     check_probes_targets(cfg, errors)
+    check_version_duplicates(cfg, errors)
     if args.cmd == "check-coverage":
         check_coverage(cfg, errors)
         check_option_census(cfg, errors)
