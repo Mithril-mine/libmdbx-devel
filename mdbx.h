@@ -1057,7 +1057,37 @@ typedef enum MDBX_debug_flags {
    * \note May affect performance in \ref MDBX_WRITEMAP mode */
   MDBX_DBG_DUMP = 8,
 
-  /** Allow multi-opening environment(s) */
+  /** Allows duplicated opens of a database within one process, in the usual
+   * case of reopening via the same pathname: the LMDB-compatible legacy
+   * mode. Without the flag the second open of a database already opened by
+   * the process answers \ref MDBX_BUSY. The refusals specific to duplicated
+   * openings stand regardless of the flag: an exclusive-mode neighbor of
+   * the same process, and the same database opened via another pathname,
+   * where the duplicated openings would have no mutual exclusion (the
+   * neighbors are keyed by the file identity). An open made with
+   * \ref MDBX_EXCLUSIVE is refused while any neighbor exists regardless of
+   * this flag, as documented at \ref mdbx_env_open.
+   *
+   * The flag takes effect only at the process's one-time choice between the
+   * classic per-process and the per-description (OFD) file locks, made at
+   * the process's first file-lock operation with the debug flags of that
+   * moment. A published choice is final: it is inherited by fork() and is
+   * never re-selected (the only change of the published kind is the
+   * compatibility fallback where OFD locks are not supported, which is not
+   * flag-driven), so the flag set later does not switch the running process
+   * to the classic locks.
+   *
+   * \note On POSIX, duplicated opens of one file in a process whose
+   * published choice is the OFD locks still conflict on the per-description
+   * `[pid,1)` byte locks, which every environment takes through its own
+   * descriptors of the database and lock files; per-description locks
+   * conflict between two descriptors of one process, and the classic and
+   * OFD fcntl locks conflict across kinds as well (fcntl_locking(2)), so
+   * such a duplicated open answers \ref MDBX_BUSY regardless of this flag.
+   *
+   * \note The choice and the byte locks are POSIX specifics: on Windows the
+   * lock file is guarded by per-handle byte-range locks, and there is no
+   * lock-kind choice nor a per-process byte. */
   MDBX_DBG_LEGACY_MULTIOPEN = 16,
 
   /** Allow read and write transactions overlapping for the same thread. */

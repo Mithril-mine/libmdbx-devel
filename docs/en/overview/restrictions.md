@@ -204,7 +204,18 @@ locks POSIX file locks are used, and they break when one process opens a file
 multiple times (closing one instance drops all locks). libmdbx tracks and
 prevents this (`MDBX_BUSY`); the LMDB compatibility escape hatch is
 `mdbx_setup_debug(MDBX_DBG_LEGACY_MULTIOPEN, ...)` with lock recovery
-(possible pauses).
+(possible pauses). The flag takes effect only at the process's one-time
+choice between the classic per-process and the per-description (OFD) file
+locks: a published choice, including the one inherited by `fork()`, is never
+re-selected (the only change of the published kind is the compatibility
+fallback where OFD locks are not supported), and duplicated opens are
+supported only under a published classic choice, for the same pathname —
+the refusals specific to duplicated openings hold regardless of the flag:
+an exclusive-mode neighbor, and the same database opened via another
+pathname. When the published choice is OFD,
+duplicated opens of one file still conflict on the per-description `[pid,1)`
+byte locks and answer `MDBX_BUSY` regardless of the flag — see
+`MDBX_DBG_LEGACY_MULTIOPEN` in `mdbx.h`.
 
 ## Troubleshooting the LCK file
 
