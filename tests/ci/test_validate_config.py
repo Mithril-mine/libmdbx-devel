@@ -96,6 +96,29 @@ test_non_string_note_element_is_an_error_entry,
 test_malformed_zones_notes_field_is_an_error_entry.
 And the `list-counts` finder pins (round 4): test_finder_clean_tree_rc0,
 test_finder_unaccounted_doc_rc1, test_finder_table_row_printed_rc1.
+And the version-duplicate lint pins (check_version_duplicates, run by both
+commands): the matrix runs the tests once per build-options combination —
+two cells that both carry a ctest resolution while their field-based build
+signatures differ only in the version axes (the toolset -T|v142/v143/v145,
+the NDK r-series, the runner image version) are one error naming the
+group; any cmake-arg difference defeats the comparison, a build_only cell
+is exempt, and the comparison is field-based, never name tokens
+(https://github.com/Mithril-mine/libmdbx-devel/issues/1282):
+test_version_duplicate_pair_is_flagged,
+test_version_triple_is_one_group_error,
+test_options_differing_pair_is_not_flagged,
+test_adopted_bearer_restored_twin_is_flagged,
+test_expect_locking_only_difference_is_flagged,
+test_build_only_duplicate_is_exempt,
+test_version_signature_is_field_based,
+test_ndk_version_axis_is_normalized,
+test_version_check_runs_under_both_commands,
+test_real_registry_has_no_version_duplicates.
+And the wall-time-protection pin (check_structure): every non-build-only
+member of win-gate or win-nightly carries the ctest.exclude wall-time
+protection - a promoted bearer inherits the profile's exclusion the day
+it joins:
+test_win_full_scope_member_without_exclude_is_flagged.
 """
 
 import importlib.util
@@ -689,6 +712,42 @@ def test_build_only_with_emulator_is_flagged():
     assert "build_only with the emulator field" in errors[0]
 
 
+def test_win_full_scope_member_without_exclude_is_flagged():
+    """A non-build-only member of win-gate or win-nightly must carry the
+    ctest.exclude wall-time protection: a promoted bearer without it is
+    flagged, with the exclusion green - and a build_only member runs no
+    tests and is exempt."""
+    def member(cid, exclude=None, build_only=False):
+        cell = {"id": cid, "runs-on": "windows-latest",
+                "cmake": ["-T|v145", "-DCMAKE_BUILD_TYPE=Debug",
+                          "-DMDBX_CHECKING=2"],
+                "ctest": None, "note": "t"}
+        if exclude is not None:
+            cell["ctest"] = {"exclude": exclude}
+        if build_only:
+            cell["build_only"] = True
+        return cell
+
+    cfg = {"cells": [member("win-cxx-promoted")],
+           "profiles": {"win-gate": ["win-cxx-promoted"]}}
+    errors = []
+    vc.check_structure(cfg, errors)
+    assert any("win-cxx-promoted" in e and "ctest.exclude" in e
+               for e in errors)
+
+    cfg["cells"][0]["ctest"] = {"exclude": "crunched-delete|-full$"}
+    errors = []
+    vc.check_structure(cfg, errors)
+    assert not any("ctest.exclude" in e for e in errors)
+
+    cell = cfg["cells"][0]
+    cell["ctest"] = None
+    cell["build_only"] = True
+    errors = []
+    vc.check_structure(cfg, errors)
+    assert not any("ctest.exclude" in e for e in errors)
+
+
 def test_real_registry_satisfies_the_checking_policy():
     """The repository as committed: every test-running cell carries the
     explicit option or the field, and every field names a real exception."""
@@ -1076,7 +1135,8 @@ def test_malformed_zones_notes_field_is_an_error_entry():
 def finder_cfg():
     """A well-formed registry whose counts are internally consistent: 14
     cells, push-quick of 12, win-gate of 2 (one build-only, one the
-    emulator pilot)."""
+    emulator pilot carrying the full-scope exclusion the win-gate
+    membership requires)."""
     return {"cells": [
         {"id": f"p{i}", "runs-on": "ubuntu-latest",
          "cmake": ["-DCMAKE_BUILD_TYPE=RelWithDebInfo", "-DMDBX_CHECKING=2"],
@@ -1086,7 +1146,7 @@ def finder_cfg():
          "ctest": None, "note": "t", "build_only": True},
         {"id": "w1", "runs-on": "ubuntu-latest",
          "cmake": ["-DCMAKE_BUILD_TYPE=Release", "-DMDBX_CHECKING=2"],
-         "ctest": None, "note": "t",
+         "ctest": {"exclude": "-full$"}, "note": "t",
          "emulator": {"api-level": 30, "arch": "x86_64"}}],
         "profiles": {"push-quick": [f"p{i}" for i in range(12)],
                      "win-gate": ["w0", "w1"]},
@@ -1244,3 +1304,164 @@ def test_d_space_form_and_trimmed_value():
         vc.check_structure({"cells": [checking_cell(checking=arg)],
                             "profiles": {}}, errors)
         assert errors == [], arg
+
+
+# --- the version-duplicate lint (check_version_duplicates, run by both
+# validate-config commands): the matrix runs the tests once per
+# build-options combination - two cells that both carry a ctest resolution
+# while their field-based build signatures differ only in the version axes
+# (the toolset -T|v142/v143/v145, the NDK r-series, the runner image
+# version) are one error naming the whole group; any cmake-arg difference
+# defeats the comparison, a build_only cell is exempt, and the comparison
+# is field-based, never name tokens
+# (https://github.com/Mithril-mine/libmdbx-devel/issues/1282).
+
+
+def win_cell(cid, toolset, runner="windows-latest", standard="17", extra=(),
+             build_only=None):
+    """A minimal win-cxx cell: the toolset arg and the runner label are the
+    version axes, `extra` carries the defeating build options."""
+    cmake = ["-A|x64", f"-T|{toolset}", "-DCMAKE_BUILD_TYPE=Debug",
+             f"-DCMAKE_CXX_STANDARD={standard}",
+             "-DMDBX_CHECKING=2", "-DMDBX_DEBUG=1"]
+    cmake.extend(extra)
+    cell = {"id": cid, "runs-on": runner, "cmake": cmake, "ctest": None,
+            "note": "t"}
+    if build_only is not None:
+        cell["build_only"] = build_only
+    return cell
+
+
+def dup_errors(*cells):
+    errors = []
+    vc.check_version_duplicates({"cells": list(cells)}, errors)
+    return errors
+
+
+def test_version_duplicate_pair_is_flagged():
+    """Two test cells differing only in the toolset version and the runner
+    image version (the v142/win-2022 vs v143/windows-latest shape of the
+    flipped matrix): one error naming both ids and the cure."""
+    errors = dup_errors(win_cell("win-cxx-a", "v142", runner="windows-2022"),
+                        win_cell("win-cxx-b", "v143"))
+    assert len(errors) == 1
+    assert "win-cxx-a, win-cxx-b" in errors[0]
+    assert "build_only" in errors[0]
+    assert "once per build-options combination" in errors[0]
+
+
+def test_version_triple_is_one_group_error():
+    """The v142/v143/v145 trio of one combination is one error naming all
+    three cells - a group message, not a per-pair flood."""
+    errors = dup_errors(win_cell("win-cxx-a", "v142"),
+                        win_cell("win-cxx-b", "v143"),
+                        win_cell("win-cxx-c", "v145"))
+    assert len(errors) == 1
+    assert "win-cxx-a, win-cxx-b, win-cxx-c" in errors[0]
+
+
+def test_options_differing_pair_is_not_flagged():
+    """A pair whose libmdbx build options differ is never flagged - the
+    deliberate survivor: the win-msvc v143-vs-v145 pair with the
+    AVOID_MSYNC/EXCLUSIVE_FASTPATH inversion stays green, while a test
+    parameter is not a build option: a timeout-scale-only difference does
+    not defeat the comparison (the smoke-extra shape is pinned by
+    test_adopted_bearer_restored_twin_is_flagged)."""
+    inversion = ("-DMDBX_AVOID_MSYNC:BOOL=OFF",
+                 "-DMDBX_ENABLE_EXCLUSIVE_FASTPATH:BOOL=OFF")
+    assert dup_errors(
+        win_cell("win-msvc-a", "v143", extra=inversion),
+        win_cell("win-msvc-b", "v145")) == []
+    assert dup_errors(
+        win_cell("win-cxx-a", "v142"),
+        win_cell("win-cxx-b", "v145",
+                 extra=("-DMDBX_TEST_TIMEOUT_SCALE=2",))) != []
+
+
+def test_adopted_bearer_restored_twin_is_flagged():
+    """The adopted bearer's shape (win-cxx-v145-winlatest-win32-release-std20):
+    a restored test-cell twin of it that differs only in the smoke extra is
+    flagged - the signature normalizes -DMDBX_SMOKE_EXTRA and
+    -DMDBX_TEST_TIMEOUT_SCALE out, so hanging a test parameter on one twin
+    cannot pass the version-duplicate guard green."""
+    smoke = ("-DMDBX_SMOKE_EXTRA=--handshake-journal=yes",)
+    errors = dup_errors(
+        win_cell("win-cxx-v145-bearer", "v145", standard="20", extra=smoke),
+        win_cell("win-cxx-v142-twin", "v142", runner="windows-2022",
+                 standard="20"))
+    assert len(errors) == 1
+    assert "win-cxx-v142-twin, win-cxx-v145-bearer" in errors[0]
+
+
+def test_expect_locking_only_difference_is_flagged():
+    """A test-only setting is not a build option: two cells differing only
+    by -DMDBX_TEST_EXPECT_LOCKING (the declared flavor of the locking
+    cells) are one flagged group - parallel to the smoke-extra twin."""
+    errors = dup_errors(
+        win_cell("win-cxx-a", "v142",
+                 extra=("-DMDBX_TEST_EXPECT_LOCKING=6",)),
+        win_cell("win-cxx-b", "v145"))
+    assert len(errors) == 1
+    assert "win-cxx-a, win-cxx-b" in errors[0]
+
+
+def test_build_only_duplicate_is_exempt():
+    """A build_only cell carries no ctest resolution: the same version pair
+    with the older cell build_only is the approved distribution and is
+    green."""
+    assert dup_errors(
+        win_cell("win-cxx-a", "v142", build_only=True),
+        win_cell("win-cxx-b", "v143")) == []
+
+
+def test_version_signature_is_field_based():
+    """The comparison reads the fields, never the id tokens: two cells with
+    version-free ids and equal fields are flagged, and two cells whose ids
+    differ in a version token but whose fields differ (another C++
+    standard) are green."""
+    assert dup_errors(win_cell("combo-alpha", "v142"),
+                      win_cell("combo-beta", "v143")) != []
+    assert dup_errors(win_cell("win-cxx-v142-old", "v142", standard="11"),
+                      win_cell("win-cxx-v143-new", "v143", standard="17")) == []
+
+
+def test_ndk_version_axis_is_normalized():
+    """The `ndk` field is a version axis: two android-style test cells
+    differing only by the r-series value are flagged, and the NDK
+    normalization cannot merge cells of different ABIs."""
+    def android_cell(cid, ndk, abi):
+        return {"id": cid, "runs-on": "ubuntu-latest",
+                "cmake": [f"-DANDROID_ABI={abi}",
+                          "-DCMAKE_BUILD_TYPE=Release",
+                          "-DMDBX_CHECKING=2"],
+                "ctest": None, "note": "t", "ndk": ndk}
+    errors = dup_errors(android_cell("android-a", "r26d", "arm64-v8a"),
+                        android_cell("android-b", "r27d", "arm64-v8a"))
+    assert len(errors) == 1
+    assert "android-a, android-b" in errors[0]
+    assert dup_errors(android_cell("android-a", "r26d", "arm64-v8a"),
+                      android_cell("android-b", "r27d", "armeabi-v7a")) == []
+
+
+def test_version_check_runs_under_both_commands(tmp_path, monkeypatch, capsys):
+    """Both validate-config commands run the version-duplicate check: a
+    violating registry fails either of them."""
+    cfg = {"cells": [win_cell("win-cxx-a", "v142"),
+                     win_cell("win-cxx-b", "v143")],
+           "profiles": {}, "notes": [], "zones_notes": ""}
+    for cmd in ("check-structure", "check-coverage"):
+        registry = tmp_path / "config.json"
+        registry.write_text(json.dumps(cfg), encoding="utf-8")
+        monkeypatch.setattr(sys, "argv", ["validate-config.py", cmd,
+                                          "--registry", str(registry)])
+        assert vc.main() == 1
+        assert "win-cxx-a, win-cxx-b" in capsys.readouterr().err
+
+
+def test_real_registry_has_no_version_duplicates():
+    """The repository as committed: the flips removed the version-duplicate
+    groups and the lint is green - the forward guard stands watch."""
+    cfg = json.loads(vc.REGISTRY.read_text(encoding="utf-8"))
+    errors = []
+    vc.check_version_duplicates(cfg, errors)
+    assert errors == []

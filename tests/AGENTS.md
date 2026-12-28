@@ -927,7 +927,8 @@ skipped the unit is not evidence. Registered does not mean executed.
   validate-config check-structure: a cell joining or leaving the mass
   moves the audit's lists, or the check fails. The
   push-quick cells that never get a nightly full-scope run —
-  `win-cxx-v142-win2022-win32-release-std20` (all-default),
+  `win-cxx-v145-winlatest-win32-release-std20` (all-default; its v142
+  toolset twin rides beside it in the profile as a build-only leg),
   `win-msvc-v145-x64-debug-shared-on-mscrt-off-avoid-msync-off`,
   `linux-gcc-ubuntu-latest-relwithdebinfo-cxx-on-alt-options` and
   `linux-gcc-ubuntu-latest-relwithdebinfo-cxx-off` — the fast-only
@@ -961,6 +962,18 @@ skipped the unit is not evidence. Registered does not mean executed.
   https://github.com/Mithril-mine/libmdbx-devel/issues/1109): the `-m32`
   word width through the compiler-flag pair, the multilib toolchain
   through the registry `install` step.
+- **Tests run once per build-options combination**: the registry carries a
+  combination's tests on the latest toolchain/runner/SDK alone, and a cell
+  that differs from it only in the version axes (the toolchain
+  `-T|v142`/`v143`/`v145`, the NDK r-series, the runner image version) is a
+  build-only compile check — validate-config's version-duplicate lint fails
+  a registry where two test-carrying cells share a build signature. The
+  canonical statement and the approved policy decisions of the
+  distribution (the `push-quick`/`win-gate` bearer promotions, the
+  handshake-journal smoke-extra adoption onto the bearers, the dropped
+  `MDBX_TEST_TIMEOUT_SCALE=2`):
+  [docs/engineering/testing-infra-v3.md](../docs/engineering/testing-infra-v3.md),
+  `@anchor:testing-infra-one-test-run-per-build-options-combination`.
 - **A skip must explain itself**: `GTEST_SKIP()` with the reason and the
   condition; a silent `return` on an unmet precondition is forbidden.
 - **A unit specific to one locking flavor skips through

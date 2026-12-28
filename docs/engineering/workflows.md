@@ -109,7 +109,8 @@ remains only as the SourceCraft cube runner.
   ("cell"). Cell fields: `id`, `runs-on`, `env` (toolchain: `CC`/`CXX`/`PATH`/coverage
   transport; MDBX build options must be `cmake[]` args — an `MDBX_*` env key is forbidden,
   CMake never reads env), `cmake[]` (args, `flag|value` form),
-  `ctest` (`regex`/`exclude`/null), `build_only` (Android), `ndk` (Android NDK version, consumed
+  `ctest` (`regex`/`exclude`/null), `build_only` (the Android build-only matrix and the version-duplicate compile checks — testing-infra-v3.md,
+  `@anchor:testing-infra-one-test-run-per-build-options-combination`), `ndk` (Android NDK version, consumed
   by `setup-ndk` in ci-run.yml), `emulator` (B5 pilot: `{api-level, arch}` — the cell is built
   and its tests are replayed on a booted Android emulator via adb instead of ctest), `install`
   (optional argv lists run in-process by `run-cell.py` before the configure — e.g. the MSYS2

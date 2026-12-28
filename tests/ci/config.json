@@ -351,9 +351,8 @@
         "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
         "-DMDBX_CHECKING=1"
       ],
-      "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
-      },
+      "ctest": null,
+      "build_only": true,
       "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON without-msvc-crt=ON; the win-nightly profile"
     },
     {
@@ -386,11 +385,9 @@
         "-DMDBX_WITHOUT_MSVC_CRT:BOOL=OFF",
         "-DMDBX_CHECKING=1"
       ],
-      "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
-      },
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON without-msvc-crt=OFF; the win-nightly profile",
-      "expected_sec": 1106
+      "ctest": null,
+      "build_only": true,
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=ON without-msvc-crt=OFF; the win-nightly profile"
     },
     {
       "id": "win-msvc-v143-x64-release-shared-off-mscrt-off",
@@ -403,11 +400,9 @@
         "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
         "-DMDBX_CHECKING=1"
       ],
-      "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
-      },
-      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=OFF without-msvc-crt=ON; the win-nightly profile",
-      "expected_sec": 1106
+      "ctest": null,
+      "build_only": true,
+      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=OFF without-msvc-crt=ON; the win-nightly profile"
     },
     {
       "id": "win-msvc-v143-win32-release-shared-off-mscrt-off",
@@ -420,11 +415,9 @@
         "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON",
         "-DMDBX_CHECKING=1"
       ],
-      "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
-      },
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=OFF without-msvc-crt=ON; the win-nightly profile",
-      "expected_sec": 1106
+      "ctest": null,
+      "build_only": true,
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=OFF without-msvc-crt=ON; the win-nightly profile"
     },
     {
       "id": "win-msvc-v143-x64-debug-shared-off-mscrt-on",
@@ -439,11 +432,9 @@
         "-DMDBX_DEBUG=1",
         "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
-      "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
-      },
-      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=OFF without-msvc-crt=OFF; the win-nightly profile",
-      "expected_sec": 2212
+      "ctest": null,
+      "build_only": true,
+      "note": "ci-windows-msvc toolset=v143 target=x64 Debug dll=OFF without-msvc-crt=OFF; the win-nightly profile"
     },
     {
       "id": "win-msvc-v143-x64-release-shared-off-mscrt-on",
@@ -457,11 +448,9 @@
         "-DMDBX_CHECKING=1",
         "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
-      "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
-      },
-      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=OFF without-msvc-crt=OFF; the win-nightly profile",
-      "expected_sec": 1106
+      "ctest": null,
+      "build_only": true,
+      "note": "ci-windows-msvc toolset=v143 target=x64 Release dll=OFF without-msvc-crt=OFF; the win-nightly profile"
     },
     {
       "id": "win-msvc-v143-win32-debug-shared-off-mscrt-on",
@@ -475,11 +464,9 @@
         "-DMDBX_CHECKING=2",
         "-DMDBX_DEBUG=1"
       ],
-      "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
-      },
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Debug dll=OFF without-msvc-crt=OFF; the win-nightly profile",
-      "expected_sec": 2212
+      "ctest": null,
+      "build_only": true,
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Debug dll=OFF without-msvc-crt=OFF; the win-nightly profile"
     },
     {
       "id": "win-msvc-v143-win32-release-shared-off-mscrt-on",
@@ -493,11 +480,9 @@
         "-DMDBX_CHECKING=1",
         "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
-      "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
-      },
-      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=OFF without-msvc-crt=OFF; the win-nightly profile",
-      "expected_sec": 1106
+      "ctest": null,
+      "build_only": true,
+      "note": "ci-windows-msvc toolset=v143 target=Win32 Release dll=OFF without-msvc-crt=OFF; the win-nightly profile"
     },
     {
       "id": "win-msvc-v145-win32-release-shared-on-mscrt-off",
@@ -684,7 +669,8 @@
         "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=OFF",
         "-DMDBX_WITHOUT_MSVC_CRT:BOOL=OFF",
         "-DMDBX_CHECKING=2",
-        "-DMDBX_DEBUG=1"
+        "-DMDBX_DEBUG=1",
+        "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
       "ctest": {
         "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
@@ -701,7 +687,8 @@
         "-DCMAKE_BUILD_TYPE=Release",
         "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=OFF",
         "-DMDBX_WITHOUT_MSVC_CRT:BOOL=OFF",
-        "-DMDBX_CHECKING=1"
+        "-DMDBX_CHECKING=1",
+        "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
       "ctest": {
         "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
@@ -735,7 +722,8 @@
         "-DCMAKE_BUILD_TYPE=Release",
         "-DMDBX_BUILD_SHARED_LIBRARY:BOOL=OFF",
         "-DMDBX_WITHOUT_MSVC_CRT:BOOL=OFF",
-        "-DMDBX_CHECKING=1"
+        "-DMDBX_CHECKING=1",
+        "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
       "ctest": {
         "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
@@ -1239,6 +1227,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v142 cxxstd=11 target=Win32 Debug"
     },
     {
@@ -1252,6 +1241,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v142 cxxstd=11 target=Win32 Release"
     },
     {
@@ -1265,9 +1255,8 @@
         "-DMDBX_CHECKING=2",
         "-DMDBX_DEBUG=1"
       ],
-      "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
-      },
+      "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v142 cxxstd=11 target=x64 Debug"
     },
     {
@@ -1281,6 +1270,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v142 cxxstd=11 target=x64 Release"
     },
     {
@@ -1295,6 +1285,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v142 cxxstd=14 target=Win32 Debug"
     },
     {
@@ -1308,6 +1299,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v142 cxxstd=14 target=Win32 Release"
     },
     {
@@ -1322,6 +1314,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v142 cxxstd=14 target=x64 Debug"
     },
     {
@@ -1335,6 +1328,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v142 cxxstd=14 target=x64 Release"
     },
     {
@@ -1349,6 +1343,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v142 cxxstd=17 target=Win32 Debug"
     },
     {
@@ -1362,6 +1357,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v142 cxxstd=17 target=Win32 Release"
     },
     {
@@ -1376,6 +1372,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v142 cxxstd=17 target=x64 Debug"
     },
     {
@@ -1389,6 +1386,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v142 cxxstd=17 target=x64 Release"
     },
     {
@@ -1403,6 +1401,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v142 cxxstd=20 target=Win32 Debug"
     },
     {
@@ -1418,8 +1417,8 @@
         "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
       "ctest": null,
-      "note": "ci-cxx-msvc toolset=v142 cxxstd=20 target=Win32 Release; TEST_TIMEOUT_SCALE=2: the v142 toolset exceeds the reference-calibrated budgets on this cell (the 2026-12-23 nightly kill: nested-loose-count-gh0067 122.2s vs the 120 limit on master; the 0.18s asan reference and a 1.9-2.6x headroom on the mingw/v143 win32-release siblings make it a pure v142-toolchain slowdown)",
-      "expected_sec": 372
+      "build_only": true,
+      "note": "ci-cxx-msvc toolset=v142 cxxstd=20 target=Win32 Release; TEST_TIMEOUT_SCALE=2: the v142 toolset exceeds the reference-calibrated budgets on this cell (the 2026-12-23 nightly kill: nested-loose-count-gh0067 122.2s vs the 120 limit on master; the 0.18s asan reference and a 1.9-2.6x headroom on the mingw/v143 win32-release siblings make it a pure v142-toolchain slowdown)"
     },
     {
       "id": "win-cxx-v142-win2022-x64-debug-std20",
@@ -1433,6 +1432,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v142 cxxstd=20 target=x64 Debug"
     },
     {
@@ -1446,6 +1446,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v142 cxxstd=20 target=x64 Release"
     },
     {
@@ -1460,6 +1461,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 cxxstd=11 target=Win32 Debug"
     },
     {
@@ -1473,6 +1475,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 cxxstd=11 target=Win32 Release"
     },
     {
@@ -1487,6 +1490,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 cxxstd=11 target=x64 Debug"
     },
     {
@@ -1500,6 +1504,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 cxxstd=11 target=x64 Release"
     },
     {
@@ -1543,6 +1548,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 cxxstd=14 target=Win32 Debug"
     },
     {
@@ -1556,6 +1562,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 cxxstd=14 target=Win32 Release"
     },
     {
@@ -1569,11 +1576,9 @@
         "-DMDBX_CHECKING=2",
         "-DMDBX_DEBUG=1"
       ],
-      "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
-      },
-      "note": "ci-cxx-msvc toolset=v143 cxxstd=14 target=x64 Debug; the win-nightly profile",
-      "expected_sec": 2212
+      "ctest": null,
+      "build_only": true,
+      "note": "ci-cxx-msvc toolset=v143 cxxstd=14 target=x64 Debug; the win-nightly profile"
     },
     {
       "id": "win-cxx-v143-win2022-x64-release-std14",
@@ -1586,6 +1591,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 cxxstd=14 target=x64 Release"
     },
     {
@@ -1629,6 +1635,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 cxxstd=17 target=Win32 Debug"
     },
     {
@@ -1642,6 +1649,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 cxxstd=17 target=Win32 Release"
     },
     {
@@ -1656,6 +1664,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 cxxstd=17 target=x64 Debug"
     },
     {
@@ -1669,6 +1678,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 cxxstd=17 target=x64 Release"
     },
     {
@@ -1682,10 +1692,8 @@
         "-DMDBX_CHECKING=2",
         "-DMDBX_DEBUG=1"
       ],
-      "ctest": {
-        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
-      },
-      "build_only": false,
+      "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 ARM64, runs on the windows-11-vs2026-arm runner (arm64 runs natively on windows-11-vs2026-arm, see the arm64 memory-order note in testing-infra-v3.md); std17+checked-tier: the gtest units register and run here, the alias transport included (MDBX_META_RW_ALIAS is ON by default)"
     },
     {
@@ -1699,7 +1707,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "build_only": false,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 ARM64, runs natively on windows-11-vs2026-arm"
     },
     {
@@ -1714,6 +1722,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 cxxstd=20 target=Win32 Debug"
     },
     {
@@ -1727,6 +1736,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 cxxstd=20 target=Win32 Release"
     },
     {
@@ -1741,6 +1751,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 cxxstd=20 target=x64 Debug"
     },
     {
@@ -1754,6 +1765,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 cxxstd=20 target=x64 Release"
     },
     {
@@ -1768,7 +1780,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "build_only": false,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 ARM64, runs natively on windows-11-vs2026-arm"
     },
     {
@@ -1782,7 +1794,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "build_only": false,
+      "build_only": true,
       "note": "ci-cxx-msvc toolset=v143 ARM64, runs natively on windows-11-vs2026-arm"
     },
     {
@@ -1823,7 +1835,9 @@
         "-DMDBX_CHECKING=2",
         "-DMDBX_DEBUG=1"
       ],
-      "ctest": null,
+      "ctest": {
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
+      },
       "note": "ci-cxx-msvc toolset=v145 cxxstd=11 target=x64 Debug"
     },
     {
@@ -1877,7 +1891,9 @@
         "-DMDBX_CHECKING=2",
         "-DMDBX_DEBUG=1"
       ],
-      "ctest": null,
+      "ctest": {
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
+      },
       "note": "ci-cxx-msvc toolset=v145 cxxstd=14 target=x64 Debug"
     },
     {
@@ -1969,7 +1985,8 @@
         "-T|v145",
         "-DCMAKE_BUILD_TYPE=Release",
         "-DCMAKE_CXX_STANDARD=20",
-        "-DMDBX_CHECKING=1"
+        "-DMDBX_CHECKING=1",
+        "-DMDBX_SMOKE_EXTRA=--handshake-journal=yes"
       ],
       "ctest": null,
       "note": "ci-cxx-msvc toolset=v145 cxxstd=20 target=Win32 Release"
@@ -2439,7 +2456,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "build_only": false,
+      "build_only": true,
       "note": "(per winlatest->win2022) ci-cxx-msvc toolset=v142 cxxstd=23 target=x64 Debug"
     },
     {
@@ -2453,7 +2470,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "build_only": false,
+      "build_only": true,
       "note": "(per winlatest->win2022) ci-cxx-msvc toolset=v142 cxxstd=23 target=x64 Release"
     },
     {
@@ -2468,7 +2485,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "build_only": false,
+      "build_only": true,
       "note": "(per winlatest->win2022) ci-cxx-msvc toolset=v142 cxxstd=23 target=Win32 Debug"
     },
     {
@@ -2482,7 +2499,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "build_only": false,
+      "build_only": true,
       "note": "(per winlatest->win2022) ci-cxx-msvc toolset=v142 cxxstd=23 target=Win32 Release"
     },
     {
@@ -2497,7 +2514,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "build_only": false,
+      "build_only": true,
       "note": "(per winlatest->win2022) ci-cxx-msvc toolset=v143 cxxstd=23 target=x64 Debug"
     },
     {
@@ -2511,7 +2528,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "build_only": false,
+      "build_only": true,
       "note": "(per winlatest->win2022) ci-cxx-msvc toolset=v143 cxxstd=23 target=x64 Release"
     },
     {
@@ -2526,7 +2543,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": null,
-      "build_only": false,
+      "build_only": true,
       "note": "(per winlatest->win2022) ci-cxx-msvc toolset=v143 cxxstd=23 target=Win32 Debug"
     },
     {
@@ -2540,7 +2557,7 @@
         "-DMDBX_CHECKING=1"
       ],
       "ctest": null,
-      "build_only": false,
+      "build_only": true,
       "note": "(per winlatest->win2022) ci-cxx-msvc toolset=v143 cxxstd=23 target=Win32 Release"
     },
     {
@@ -2554,7 +2571,9 @@
         "-DMDBX_CHECKING=2",
         "-DMDBX_DEBUG=1"
       ],
-      "ctest": null,
+      "ctest": {
+        "exclude": "crunched-delete|distance-scroll-distribute|cursor-closing|doubtless-positioning|-full$"
+      },
       "build_only": false,
       "note": "ci-cxx-msvc toolset=v145 ARM64 cxxstd=17 Debug"
     },
@@ -2802,8 +2821,7 @@
         "-DMDBX_WITHOUT_MSVC_CRT:BOOL=ON"
       ],
       "ctest": null,
-      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=ON without-msvc-crt=ON; build-only with tests off: no test-support code compiled into the library - the production CRT-less link, provable where the test cells cannot link; the win-nightly profile",
-      "expected_sec": 1106
+      "note": "ci-windows-msvc toolset=v145 target=x64 Release dll=ON without-msvc-crt=ON; build-only with tests off: no test-support code compiled into the library - the production CRT-less link, provable where the test cells cannot link; the win-nightly profile"
     }
   ],
   "profiles": {
@@ -2818,6 +2836,7 @@
       "macos-xcode27-relwithdebinfo",
       "android-r29-arm64-v8a-release",
       "win-cxx-v142-win2022-win32-release-std20",
+      "win-cxx-v145-winlatest-win32-release-std20",
       "win-mingw-64-release-shared-on-mscrt-on",
       "win-msvc-v145-x64-debug-shared-on-mscrt-off-avoid-msync-off"
     ],
@@ -2839,6 +2858,7 @@
       "macos-xcode27-relwithdebinfo",
       "win-cxx-v142-win2022-win32-release-std20",
       "win-cxx-v142-win2022-x64-debug-std11",
+      "win-cxx-v145-winlatest-x64-debug-std11",
       "win-cxx-v143-win2022-arm64-debug-std17",
       "win-cxx-v145-winlatest-win32-debug-std23",
       "win-cxx-v145-winlatest-x64-release-std23",
@@ -2893,7 +2913,9 @@
     ],
     "win-gate": [
       "win-cxx-v142-win2022-x64-debug-std11",
+      "win-cxx-v145-winlatest-x64-debug-std11",
       "win-cxx-v143-win2022-arm64-debug-std17",
+      "win-cxx-v145-winlatest-arm64-debug-std17",
       "win-cxx-v145-winlatest-x64-release-std23-nodbisp",
       "win-cxx-v145-winlatest-win32-debug-std23",
       "win-mscl-x64-release-shared-on-mscrt-on",
@@ -2924,6 +2946,7 @@
       "win-mingw-64-release-shared-on-mscrt-on",
       "win-mingw-64-release-shared-off-mscrt-on",
       "win-cxx-v143-win2022-x64-debug-std14",
+      "win-cxx-v145-winlatest-x64-debug-std14",
       "win-msvc-v145-arm64-release-shared-on-mscrt-on",
       "win-msvc-v145-x64-release-shared-off-mscrt-on-alt-options",
       "win-mingw-32-debug-shared-on-mscrt-off",
@@ -3004,18 +3027,15 @@
       "win-cxx-v143-win2022-x64-release-std20",
       "win-cxx-v145-winlatest-win32-debug-std11",
       "win-cxx-v145-winlatest-win32-release-std11",
-      "win-cxx-v145-winlatest-x64-debug-std11",
       "win-cxx-v145-winlatest-x64-release-std11",
       "win-cxx-v145-winlatest-win32-debug-std14",
       "win-cxx-v145-winlatest-win32-release-std14",
-      "win-cxx-v145-winlatest-x64-debug-std14",
       "win-cxx-v145-winlatest-x64-release-std14",
       "win-cxx-v145-winlatest-win32-debug-std17",
       "win-cxx-v145-winlatest-win32-release-std17",
       "win-cxx-v145-winlatest-x64-debug-std17",
       "win-cxx-v145-winlatest-x64-release-std17",
       "win-cxx-v145-winlatest-win32-debug-std20",
-      "win-cxx-v145-winlatest-win32-release-std20",
       "win-cxx-v145-winlatest-x64-debug-std20",
       "win-cxx-v145-winlatest-x64-release-std20",
       "win-cxx-v145-winlatest-win32-release-std23",
@@ -3028,7 +3048,6 @@
       "win-cxx-v143-win2022-x64-release-std23",
       "win-cxx-v143-win2022-win32-debug-std23",
       "win-cxx-v143-win2022-win32-release-std23",
-      "win-cxx-v145-winlatest-arm64-debug-std17",
       "win-cxx-v145-winlatest-arm64-debug-std20",
       "win-cxx-v145-winlatest-arm64-release-std17",
       "win-cxx-v145-winlatest-arm64-release-std20"
