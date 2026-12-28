@@ -721,7 +721,9 @@ retry:
     }
 
     /* Bound the retries: a without-lck holder of the dxb never goes away, so spinning forever here would
-     * freeze the whole process (the whole flow runs under rthc_lock()). */
+     * hang this open forever. The seize is performed without rthc_lock() (lck_setup() releases it before
+     * the call, the try-shared step below says so too), so the wait wedges nothing beyond this open, and
+     * the deadline is what keeps its MDBX_BUSY refusal timely. */
     /* @anchor: lck-seize-dxb-collision-deadline */
     const uint64_t now = osal_monotime();
     if (!dxb_collision_since)
