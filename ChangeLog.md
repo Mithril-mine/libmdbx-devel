@@ -43,7 +43,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
  - **Breaking:** Changed macOS 14.4+ default locking to `FUTEX`; an older build's concurrent open is refused ([#565](https://github.com/Mithril-mine/libmdbx-devel/issues/565)).
  - **Breaking:** Changed the C++ `env::mode`/`env::durability` enums to scoped; old names stay deprecated aliases.
  - **Breaking:** Changed the locking auto-selection to fallback to System V semaphores instead of the POSIX-2001
-   mutexes, which have no recovery from a dead lock owner; Android keeps the latter
+   mutexes; Android keeps the latter
    ([#565](https://github.com/Mithril-mine/libmdbx-devel/issues/565),
    [#402](https://github.com/Mithril-mine/libmdbx-devel/issues/402),
    [#1305](https://github.com/Mithril-mine/libmdbx-devel/issues/1305)).
@@ -83,6 +83,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 
  - Data safety and durability:
     - Fixed a database corruption by parallel writers after a writer's crash with `MDBX_LOCKING=2001` ([#562](https://github.com/Mithril-mine/libmdbx-devel/issues/562)).
+    - Fixed an endless wait for the lock of a dead process with `MDBX_LOCKING=2001` on Linux and Android ([#982](https://github.com/Mithril-mine/libmdbx-devel/issues/982)).
     - Fixed going on after a thread died inside a write transaction if another process recovered first ([#1312](https://github.com/Mithril-mine/libmdbx-devel/issues/1312)).
     - Fixed losing the fatal-error state on concurrent updates, which left a failed environment running ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).
     - Fixed a use-after-free of a table name when a renaming transaction aborted ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).

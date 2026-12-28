@@ -36,6 +36,7 @@
 | [lemma-atomic64-whole-width-gate.md](lemma-atomic64-whole-width-gate.md) | Целословный 64-битный доступ легален только при целословной ширине обеих сторон |
 | [lemma-lck-region-wipe-guard.md](lemma-lck-region-wipe-guard.md) | Сторож второй инициализации lock-региона |
 | [lemma-nonrobust-mutex-never-prio-inherit.md](lemma-nonrobust-mutex-never-prio-inherit.md) | Межпроцессный не-robust мьютекс создаётся без наследования приоритета |
+| [lemma-nonrobust-mutex-takeover.md](lemma-nonrobust-mutex-takeover.md) | Не-robust мьютекс забирает у мёртвого владельца ровно один, у живого — никто |
 | [windows-reader-mapping-never-moved-until-per-txn-base.md](windows-reader-mapping-never-moved-until-per-txn-base.md) | Отображение читателя не перемещается — RDONLY-выборка роста не получает MAY_MOVE до per-transaction базового указателя (2026-12-27); Windows-выборка same-address-only |
 
 Леммы и инварианты цитируются по слагу тега `<!-- @anchor: slug -->` (тег

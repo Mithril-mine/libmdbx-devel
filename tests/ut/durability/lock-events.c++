@@ -33,11 +33,11 @@
 /// On Linux the test runs against whatever MDBX_LOCKING the build resolved
 /// to (POSIX-2008 by default): the writers proceed past the killed holder
 /// and at least one of them observes the recovered (MDBX_RESULT_TRUE)
-/// acquisition. On the modes without dead-owner recovery the strand is
+/// acquisition. On the mode without dead-owner recovery (POSIX-1988) the strand is
 /// captured the same way - the log's silence after the writers' last unlock
 /// is the strand signature, and their watchdog deaths are the expected
 /// outcome (the https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation, see dead-owner.c++). The value
-/// here is the instrumentation plumbing itself, exercised nightly on the lock-2001 cell too.
+/// here is the instrumentation plumbing itself, exercised nightly on the lock-1988 and lock-2001 cells too.
 
 #include "mdbx.h"
 #include <gtest/gtest.h>
@@ -177,7 +177,7 @@ lock_probe_snapshot query_lock_probes() {
   lock_probe_snapshot snap;
   if (!mdbx_tst_probes_active())
     return snap; /* no probe-bus in this build: the snapshot stays invalid */
-  char reply[1024];
+  char reply[4096];
   if (mdbx_tst_probe_ctl("query ipclock_*", reply, sizeof reply) != 0)
     return snap;
   snap.valid = true;
@@ -346,7 +346,7 @@ bool collect_child(pid_t pid, int &status, unsigned deadline_seconds) {
   return false;
 }
 
-/* Used only in the dead-owner recovery configurations (the POSIX-1988/2001
+/* Used only in the dead-owner recovery configurations (the POSIX-1988
  * cells strand their writers instead, see the caller below), so mark it to
  * stay buildable with -Werror in those configurations. */
 MDBX_MAYBE_UNUSED bool parse_writer_status(const char *status_flag, unsigned &txns, bool &recovered) {
@@ -417,15 +417,15 @@ TEST(lock_events, contention_capture) {
   const bool a_exited = WIFEXITED(status_a) && WEXITSTATUS(status_a) == 0;
   const bool b_exited = WIFEXITED(status_b) && WEXITSTATUS(status_b) == 0;
 
-  /* The outcome is selected by the locking flavor the build resolved (the
-   * runtime accessor, no config includes): under the plain POSIX-2001
-   * mutexes and the POSIX-1988 named semaphores there is no dead-owner
+  /* The outcome is selected by the locking flavor the build resolved: under
+   * the POSIX-1988 semaphores there is no dead-owner
    * recovery (the documented https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation - the characterization
    * row of dead-owner.c++ applies mid-contention too; the event log's silence after the writers' last unlock is the
-   * strand signature), while the recovery modes (robust POSIX-2008 mutexes, System V SEM_UNDO, the FUTEX flavor's owner
-   * word) run both writers to the closing transaction past the killed holder. */
+   * strand signature), while the recovery modes (robust POSIX-2008 mutexes, System V SEM_UNDO, the owner's id inside of
+   * the POSIX-2001 mutexes and of the FUTEX word) run both writers to the closing transaction past the killed holder.
+   */
   const int locking = mdbx_tst_config_locking_scheme();
-  if (locking == MDBX_TST_LOCKING_POSIX2001 || locking == MDBX_TST_LOCKING_POSIX1988) {
+  if (!mdbx_tst_recovers_dead_owner()) {
     const bool a_stranded = WIFSIGNALED(status_a) && WTERMSIG(status_a) == SIGALRM;
     const bool b_stranded = WIFSIGNALED(status_b) && WTERMSIG(status_b) == SIGALRM;
     EXPECT_TRUE(a_stranded && b_stranded)
@@ -441,10 +441,11 @@ TEST(lock_events, contention_capture) {
       EXPECT_TRUE(parse_writer_status(kStatusB, b_txns, b_recovered)) << "writer-b summary missing";
       EXPECT_GE(a_txns, 1u) << "writer-a must have committed past the contention";
       EXPECT_GE(b_txns, 1u) << "writer-b must have committed past the contention";
-      if (mdbx_tst_probes_active() && (locking == MDBX_TST_LOCKING_POSIX2008 || locking == MDBX_TST_LOCKING_FUTEX)) {
+      if (mdbx_tst_probes_active() && locking != MDBX_TST_LOCKING_SYSV) {
         /* The first acquisition of the dead-owned lock must report the
          * dead-owner recovery (MDBX_RESULT_TRUE): so do the robust mutex
-         * (EOWNERDEAD) and the FUTEX flavor's stolen word (the same outcome).
+         * (EOWNERDEAD), the FUTEX flavor's stolen word and the taken over
+         * POSIX-2001 mutex (the same outcome).
          * The System V flavor reports it too, when its owner word still names
          * the dead holder (the SEM_UNDO arm of src/lck-posix.c); that arm is
          * not asserted here. */

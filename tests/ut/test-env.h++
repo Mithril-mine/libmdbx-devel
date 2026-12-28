@@ -281,6 +281,26 @@ extern runtime_limiter ci_runtime_limiter;
     }                                                                                                                  \
   } while (0)
 
+/// Whether the locking of the build lets the others go on after the death of a lock
+/// owner. The POSIX-1988 semaphores do not know their owner, and for the POSIX-2001
+/// mutexes the library knows where to look for it on Linux only. A new
+/// flavor is taken for a recovering one, so its scenarios run and tell.
+static inline bool mdbx_tst_recovers_dead_owner() {
+  switch (mdbx_tst_config_locking_scheme()) {
+  case MDBX_TST_LOCKING_WIN32FILES:
+  case MDBX_TST_LOCKING_POSIX1988:
+    return false;
+  case MDBX_TST_LOCKING_POSIX2001:
+#if defined(__linux__)
+    return true;
+#else
+    return false;
+#endif /* Linux */
+  default:
+    return true;
+  }
+}
+
 static inline void mdbx_tst_ci_crt_suppress_popup() {
 #ifdef _WIN32
   /* Keep the interactive CRT popups for local debugging: suppress them only

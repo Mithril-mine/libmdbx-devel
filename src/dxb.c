@@ -1539,6 +1539,10 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
     target = (meta_t *)meta_tail(env, troika).ptr_c;
   }
 
+  rc = lck_txn_verify(env);
+  if (unlikely(rc != MDBX_SUCCESS))
+    goto fail;
+
   /* LY: step#2 - update meta-page. */
   DEBUG("writing meta%" PRIaPGNO " = root %" PRIaPGNO "/%" PRIaPGNO ", geo %" PRIaPGNO "/%" PRIaPGNO "-%" PRIaPGNO
         "/%" PRIaPGNO " +%u -%u, txn_id %" PRIaTXN ", %s",

@@ -32,15 +32,21 @@
 /// one, or aborts on it
 /// (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1312).
 ///
-/// The MDBX_LOCKING_FUTEX flavor builds its robust mutexes itself
-/// (src/lck-futex.c): a held lock word is classified at the acquisition by
-/// the holder's generation - a thread of this process, a leftover of a dead
-/// predecessor, or a foreign process whose liveness is probed; the try-lock
-/// never waits behind a live holder; the leftovers of a crash are healed at
-/// the open of the process that re-used the dead owner's pid. Darwin has no
-/// PTHREAD_MUTEX_ROBUST; the other flavors have no counterpart of these
-/// scenarios (the kernel releases the SYSV semaphores and marks the robust
-/// POSIX mutexes), and the tests skip there.
+/// `last_close_after_writer_death`: the last user closes the environment while
+/// the lock of a dead writer is still held. Red when the close fails.
+///
+/// `zombie_writer_does_not_strand`: the same as the surviving opener, but
+/// nobody has waited for the dead writer: its pid and its thread id still
+/// exist. Red when a zombie passes for a live owner.
+///
+/// `stopped_writer_is_waited_for`: a writer stopped by SIGSTOP inside its
+/// transaction is alive, however long it is silent: every try-lock of the others
+/// answers MDBX_BUSY, a waiting writer goes on waiting, and the stopped one
+/// commits after it is continued. Red when it is robbed.
+///
+/// The FUTEX and POSIX-2001 flavors tell a dead owner from a live one
+/// themselves, the kernel does it for the others. So the next scenarios, where the owner
+/// is alive, are the more important for these two, but hold for every flavor.
 ///
 /// `resurrected_child_holds_the_write_lock`: a child that resurrected the
 /// environment after fork() and holds the write lock keeps it while the
@@ -49,6 +55,32 @@
 /// promptly. Red when a live foreign holder is stolen from (the parent gets
 /// in before the child's commit), or when the try-lock sleeps before
 /// answering BUSY.
+///
+/// `try_is_prompt_behind_a_sibling_thread`: the try-lock behind a write
+/// transaction of another thread of the same process answers MDBX_BUSY
+/// promptly. Red when it sleeps before answering.
+///
+/// `wake_reaches_an_unrelated_process`: the waiter of another process is woken
+/// by the release, not by the expiry of its own wait. The holder of the write
+/// lock is a second copy of this executable started by exec(), an address
+/// space of its own unlike a forked child. Red when the hand-off costs the
+/// waiter its 640 ms wait, or when the waiter takes the lock from the live
+/// holder.
+///
+/// `blocking_waits_for_the_sibling_thread`: two blocking acquisitions wait for
+/// the lock a thread of this process holds, take it only after the release,
+/// and are woken by it. Red when the lock is taken over: a second writer
+/// gets in; when a waiter is answered MDBX_BUSY; or when the release leaves a
+/// waiter to sleep out a second wait of its own.
+///
+/// The MDBX_LOCKING_FUTEX flavor builds its robust mutexes itself
+/// (src/lck-futex.c): a held lock word is classified at the acquisition by
+/// the holder's generation - a thread of this process, a leftover of a dead
+/// predecessor, or a foreign process whose liveness is probed; the try-lock
+/// never waits behind a live holder; the leftovers of a crash are healed at
+/// the open of the process that re-used the dead owner's pid. The scenarios
+/// below play with its words, and skip on the other flavors; the counterparts for
+/// the POSIX-2001 mutexes are in posix2001-owner.c++.
 ///
 /// `stale_same_pid_word_is_reclaimed`: a leftover naming the current pid - with
 /// no waiter's flag on it, and with one - is reclaimed by the first acquisition,
@@ -80,29 +112,11 @@
 /// failed release and leaves the leftover in place: that waiter would sleep
 /// behind a dead holder for as long as the opener keeps the DB opened.
 ///
-/// `try_is_prompt_behind_a_sibling_thread`: the try-lock behind a write
-/// transaction of another thread of the same process answers MDBX_BUSY
-/// promptly. Red when it sleeps before answering.
-///
 /// `forked_child_takes_a_stamp_of_its_own`: a child that resurrected the
 /// environment after fork() writes the lock words with a stamp of its own,
 /// not the parent's. Red when the stamp is inherited: the leftover of an
 /// ancestor that died holding the word would then pass for the child's own
 /// generation once a descendant is given the ancestor's pid.
-///
-/// `wake_reaches_an_unrelated_process`: the waiter of another process is woken
-/// by the release, not by the expiry of its own wait. The holder of the write
-/// lock is a second copy of this executable started by exec(), an address
-/// space of its own unlike a forked child. Red when the hand-off costs the
-/// waiter its 640 ms wait, or when the waiter takes the lock from the live
-/// holder.
-///
-/// `blocking_waits_for_the_sibling_thread`: two blocking acquisitions wait for
-/// the word a thread of this process holds, take it only after the release,
-/// and are woken by it - the second waiter waits on the word with the flag of
-/// the first on it. Red when the own generation is taken over: a second writer
-/// gets in; when a waiter is answered MDBX_BUSY; or when the release leaves a
-/// waiter to sleep out a second wait of its own.
 
 /// POSIX-only at the fork level, like the crash-windows corpus.
 
@@ -154,13 +168,6 @@ enum attempt_outcome {
   attempt_aborted,       /* the attempt died by its own abort (glibc assert on a dead owner) */
   attempt_failed         /* the attempt returned an error */
 };
-
-/* The flavors without the dead-owner recovery: the lock of a dead holder
- * stays held, and the waits for it never end. */
-bool flavor_strands() {
-  const int locking = mdbx_tst_config_locking_scheme();
-  return locking == MDBX_TST_LOCKING_POSIX2001 || locking == MDBX_TST_LOCKING_POSIX1988;
-}
 
 /* The page the forked participants of the exclusion test share. */
 struct exclusion_page {
@@ -425,21 +432,67 @@ TEST(dead_owner, surviving_opener_after_writer_death) {
   ASSERT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL) << "the victim must die by SIGKILL";
 
   const attempt_outcome outcome = run_attempt();
-  /* The outcome is selected by the locking flavor the build resolved (the
-   * runtime accessor, no config includes): the plain POSIX-2001 mutexes and
-   * the POSIX-1988 named semaphores cannot detect a dead owner (the
+  /* The outcome is selected by the locking flavor the build resolved: the
+   * POSIX-1988 semaphores cannot detect a dead owner (the
    * documented https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation - the survivors strand inside the
-   * C-library until the watchdog; the CHARACTERIZATION ROW flips to attempt_succeeded when the dead-owner repair
-   * protocol lands), while the robust POSIX-2008 mutexes and the System V semaphores (SEM_UNDO) recover: the survivor
-   * acquires the lock. */
-  EXPECT_EQ(outcome, flavor_strands() ? attempt_stranded : attempt_succeeded)
+   * C-library until the watchdog), the others recover: the survivor acquires the lock. */
+  EXPECT_EQ(outcome, mdbx_tst_recovers_dead_owner() ? attempt_succeeded : attempt_stranded)
       << "the surviving opener must recover from a dead writer, or strand where the flavor has no recovery";
+}
+
+TEST(dead_owner, last_close_after_writer_death) {
+  const env_files_guard files({kDb});
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+  /* the raw C calls: the code of the close is the subject, and a fatal one ends the process in the C++ API */
+  MDBX_env *env = nullptr;
+  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
+  const pid_t victim = fork();
+  ASSERT_GE(victim, 0);
+  if (victim == 0)
+    run_victim_writer(); /* never returns; opens its own env on the same db */
+  int status = 0;
+  ASSERT_TRUE(mdbx_tst::waited_status(victim, &status))
+      << "the victim " << victim << " could not be waited for, errno " << errno;
+  ASSERT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL) << "the victim must die by SIGKILL";
+  EXPECT_EQ(mdbx_env_close(env), MDBX_SUCCESS) << "the lock of the dead writer is of no importance to the last user";
+}
+
+TEST(dead_owner, zombie_writer_does_not_strand) {
+  const env_files_guard files({kDb});
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
+
+  const pid_t victim = fork();
+  ASSERT_GE(victim, 0);
+  if (victim == 0)
+    run_victim_writer();                /* never returns; opens its own env on the same db */
+  mdbx_tst::child_guard reaper(victim); /* after the attempt */
+  siginfo_t info;
+  int rc;
+  do
+    rc = waitid(P_PID, static_cast<id_t>(victim), &info, WEXITED | WNOWAIT);
+  while (rc != 0 && errno == EINTR);
+  ASSERT_EQ(rc, 0) << "the victim " << victim << " could not be waited for, errno " << errno;
+  ASSERT_EQ(info.si_code, CLD_KILLED) << "the victim must die by a signal";
+
+  EXPECT_EQ(run_attempt(), mdbx_tst_recovers_dead_owner() ? attempt_succeeded : attempt_stranded)
+      << "the surviving opener must recover from a dead writer nobody has waited for";
 }
 
 TEST(dead_owner, abandoned_transaction_hoses_its_process) {
   const env_files_guard files({kDb});
-  if (mdbx_tst_config_locking_scheme() != MDBX_TST_LOCKING_POSIX2008) {
-    GTEST_SKIP() << "SKIPPED: the lock of a dead thread stays held with this locking while its process lives";
+  const int locking = mdbx_tst_config_locking_scheme();
+  if (locking != MDBX_TST_LOCKING_POSIX2008 && locking != MDBX_TST_LOCKING_POSIX2001) {
+    GTEST_SKIP() << "SKIPPED: the lock is owned by a process and not by a thread with this locking, so it stays held";
+  }
+  if (!mdbx_tst_recovers_dead_owner()) {
+    GTEST_SKIP() << "SKIPPED: the dead-owner recovery is unavailable with this locking mode";
   }
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
@@ -469,6 +522,106 @@ TEST(dead_owner, abandoned_transaction_hoses_its_process) {
     EXPECT_EQ(run_attempt(), attempt_succeeded) << "the refusal must not keep the lock";
     EXPECT_NO_THROW(env.close());
   }
+}
+
+TEST(dead_owner, stopped_writer_is_waited_for) {
+  const env_files_guard files({kDb});
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+  /* SIGPIPE ignored: a child gone before its command fails the write below, not this binary. */
+  const sigpipe_guard sigpipe;
+  ASSERT_TRUE(sigpipe.armed) << "sigaction(SIGPIPE) failed, errno " << errno;
+
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
+
+  /* Two pipes: the writer reports that it holds the write lock and, later, its
+   * commit time; the parent commands the commit. */
+  mdbx_tst::pipes_guard<2> pipes;
+  ASSERT_TRUE(pipes.make()) << "pipe() failed: " << errno;
+  int (&to_parent)[2] = pipes.ends[0], (&to_child)[2] = pipes.ends[1];
+
+  const pid_t writer = fork();
+  ASSERT_GE(writer, 0) << "fork() failed";
+  if (writer == 0) {
+    arm_child_watchdog();
+    close(to_parent[0]);
+    close(to_child[1]);
+    mdbx_tst_rc_of([&] { env.close(); }) /* the inherited (atfork-drowned) handle: free it */;
+    /* a forked child before _exit(): its own environment stays on the raw C
+     * calls, an exception would not exit with the code */
+    MDBX_env *own = nullptr;
+    MDBX_txn *txn = nullptr;
+    int exit_code = 2;
+    if (mdbx_env_create(&own) == MDBX_SUCCESS) {
+      if (mdbx_env_open(own, kDb, MDBX_NOSUBDIR, 0644) == MDBX_SUCCESS &&
+          mdbx_txn_begin(own, nullptr, MDBX_TXN_READWRITE, &txn) == MDBX_SUCCESS) {
+        exit_code = 3;
+        char byte = 1;
+        if (xwrite(to_parent[1], &byte, 1) == 1 && xread(to_child[0], &byte, 1) == 1) {
+          const int64_t committed_at = now_micros();
+          exit_code = (mdbx_txn_commit(txn) == MDBX_SUCCESS) ? 0 : 4;
+          if (xwrite(to_parent[1], &committed_at, sizeof(committed_at)) != (ssize_t)sizeof(committed_at))
+            exit_code = 5;
+        }
+      }
+      mdbx_env_close(own);
+    }
+    _exit(exit_code);
+  }
+  mdbx_tst::child_guard writer_reaper(writer);
+  mdbx_tst::drop_fd(to_parent[1]);
+  mdbx_tst::drop_fd(to_child[0]);
+  char byte = 0;
+  ASSERT_EQ(xread(to_parent[0], &byte, 1), 1) << "the writer died before taking the write lock";
+
+  ASSERT_EQ(kill(writer, SIGSTOP), 0);
+  int status = 0;
+  pid_t got;
+  do
+    got = waitpid(writer, &status, WUNTRACED);
+  while (got < 0 && errno == EINTR);
+  ASSERT_TRUE(got == writer && WIFSTOPPED(status)) << "the writer has not stopped, status " << status;
+
+  /* A blocking acquisition waits all the time the writer is stopped. Nothing
+   * below leaves the scope before the writer goes on: the thread ends with its hold. */
+  std::atomic<int64_t> acquired_at{0};
+  std::atomic<int> waiter_rc{INT32_MAX};
+  mdbx_tst::thread_joiner waiter([&, handle = env.handle()] {
+    /* a thread function must not throw: the transaction stays raw over the
+     * copied handle, its codes go to the atomics */
+    MDBX_txn *txn = nullptr;
+    const int rc = mdbx_txn_begin(handle, nullptr, MDBX_TXN_READWRITE, &txn);
+    acquired_at.store(now_micros(), std::memory_order_release);
+    waiter_rc.store(rc, std::memory_order_release);
+    if (txn)
+      mdbx_txn_abort(txn);
+  });
+
+  /* The span is a real-time one: longer than two capped waits (640 ms) of the
+   * flavors which look after the owner themselves. */
+  const auto until = monotonic_clock::now() + std::chrono::milliseconds(1500);
+  unsigned attempts = 0, refused = 0;
+  for (; monotonic_clock::now() < until; ++attempts) {
+    mdbx::txn_managed txn;
+    refused += mdbx_tst_rc_of([&] { txn = env.start_write(true); }) == MDBX_BUSY;
+    std::this_thread::sleep_for(kLatencyGap);
+  }
+  EXPECT_EQ(refused, attempts) << "the lock of the stopped writer was given to a try-lock";
+  EXPECT_EQ(acquired_at.load(std::memory_order_acquire), 0) << "the lock of the stopped writer was given to a waiter";
+
+  EXPECT_EQ(kill(writer, SIGCONT), 0);
+  EXPECT_EQ(xwrite(to_child[1], &byte, 1), 1) << "the writer is gone before the command";
+  int64_t committed_at = 0;
+  EXPECT_EQ(xread(to_parent[0], &committed_at, sizeof(committed_at)), (ssize_t)sizeof(committed_at))
+      << "the writer did not report its commit";
+  waiter.join_now();
+  EXPECT_EQ(waited_exit_code(writer), 0) << "the continued writer must commit";
+  writer_reaper.release();
+  EXPECT_EQ(waiter_rc.load(std::memory_order_acquire), MDBX_SUCCESS);
+  EXPECT_GE(acquired_at.load(std::memory_order_acquire), committed_at)
+      << "the waiter acquired the write lock before the commit of the continued writer";
 }
 
 TEST(dead_owner, writers_exclude_each_other_after_writer_death) {
@@ -511,7 +664,7 @@ TEST(dead_owner, writers_exclude_each_other_after_writer_death) {
   for (int i = 0; i < kQueuedWriters + kArrivingWriters; ++i) {
     const attempt_outcome outcome = outcome_of(writers[i]);
     reapers[i]->release();
-    EXPECT_EQ(outcome, flavor_strands() ? attempt_stranded : attempt_succeeded)
+    EXPECT_EQ(outcome, mdbx_tst_recovers_dead_owner() ? attempt_succeeded : attempt_stranded)
         << (i < kQueuedWriters ? "queued" : "arriving") << " writer #" << i;
   }
   EXPECT_LE(page->max_inside.load(), 1) << "several writers were inside a write transaction at once";
@@ -519,7 +672,6 @@ TEST(dead_owner, writers_exclude_each_other_after_writer_death) {
 
 TEST(dead_owner, resurrected_child_holds_the_write_lock) {
   const env_files_guard files({kDb});
-  MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_FUTEX, "the dead-owner handling below is specific to the FUTEX locking flavor");
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
@@ -904,7 +1056,6 @@ TEST(dead_owner, heal_survives_the_waiter_racing_it) {
 
 TEST(dead_owner, try_is_prompt_behind_a_sibling_thread) {
   const env_files_guard files({kDb});
-  MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_FUTEX, "the dead-owner handling below is specific to the FUTEX locking flavor");
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
@@ -937,10 +1088,9 @@ TEST(dead_owner, try_is_prompt_behind_a_sibling_thread) {
   ASSERT_TRUE(held.load(std::memory_order_acquire))
       << "the holder thread did not take the write lock, rc " << begin_rc.load(std::memory_order_acquire);
 
-  /* The word of the process' own generation is held by a live thread: the
-   * try-lock answers MDBX_BUSY without a liveness probe and without a
-   * sleep. The try-lock that sleeps before answering is 10 ms late at
-   * best. */
+  /* The lock is held by a live thread of this process: the
+   * try-lock answers MDBX_BUSY without a sleep. The try-lock that sleeps before
+   * answering is 10 ms late at best. */
   const int64_t median = median_micros(acquisition_latencies_micros(env, MDBX_TXN_TRY, MDBX_BUSY, 0));
   EXPECT_LT(median, try_latency_limit_micros())
       << "the try-lock sleeps behind a sibling thread instead of answering MDBX_BUSY at once";
@@ -1011,7 +1161,7 @@ TEST(dead_owner, forked_child_takes_a_stamp_of_its_own) {
 }
 
 /*----------------------------------------------------------------------------*/
-/* The release-wake across the processes (src/lck-futex.c): a waiter of another
+/* The release-wake across the processes: a waiter of another
  * process is woken by the release, and not by the expiry of its own wait. */
 
 namespace {
@@ -1034,10 +1184,11 @@ constexpr unsigned kWakeCycles = 3;
 /* How long the holder keeps the lock after reporting it. The waiter's
  * schedule (src/lck-futex.c) doubles its interval from 10 ms up to 640 ms:
  * its seventh wait begins 630 ms after the acquisition began and lasts the
- * whole cap. The release comes 200 ms into that wait, far from both of its
- * ends whatever the jitter of the two processes: a waiter that the release
- * does not wake sleeps out the rest of the wait, about 439 ms, while a
- * woken one acquires at once. */
+ * whole cap; the one of the POSIX-2001 flavor starts from 2.5 ms and comes to
+ * the same cap 637.5 ms after its beginning. The release comes 200 ms into that
+ * wait, far from both of its ends whatever the jitter of the two processes: a
+ * waiter that the release does not wake sleeps out the rest of the wait, about
+ * 439 ms, while a woken one acquires at once. */
 constexpr int kWakeHoldMillis = 10 + 20 + 40 + 80 + 160 + 320 + 200;
 /* The upper bound of the hand-offs' latencies, summed over the cycles here.
  * It is a latency and not a watchdog budget, so it does not scale with the
@@ -1078,7 +1229,6 @@ TEST(dead_owner, DISABLED_wake_holder) {
 
 TEST(dead_owner, wake_reaches_an_unrelated_process) {
   const env_files_guard files({kDb});
-  MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_FUTEX, "the release-wake below is specific to the FUTEX locking flavor");
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
@@ -1151,8 +1301,8 @@ TEST(dead_owner, wake_reaches_an_unrelated_process) {
 }
 
 /*----------------------------------------------------------------------------*/
-/* The own generation of a word: the word a thread of this process holds is
- * waited for, never taken (src/lck-futex.c) - by two blocking waiters of the
+/* The lock which a thread of this process holds is
+ * waited for, never taken - by two blocking waiters of the
  * same process, each woken by the release. The heal of a sibling
  * environment's open, which needs two environments in one process, is pinned
  * by the lck-livepid-legacy unit: that mode exists only under
@@ -1164,14 +1314,15 @@ namespace {
  * many milliseconds after the waiters have begun - a real-time span, longer
  * than the capped interval of the waiter's schedule (639.65 ms: 10 ms are
  * 655 units of the 16.16 schedule, and the cap is six doublings of it; a word
- * of the own generation is never probed, its waits run at the cap). The
+ * of the own generation is never probed, its waits run at the cap; the
+ * POSIX-2001 flavor doubles its waits from 2.5 ms and gets the same sum). The
  * release thus falls into the second wait of every waiter, and only the
  * release-wake ends that wait: one left asleep by the release sleeps it out
  * to its end, two capped waits after the waiter's own call at the earliest. */
 constexpr int kSiblingHoldMillis = 800;
 
-/* The waiters behind the holder: the second finds the waiter's flag that the
- * first has raised on the word, and waits on the word as it is. */
+/* The waiters behind the holder: the second finds the flag that the
+ * first has raised on the lock, and waits for the lock as it is. */
 constexpr unsigned kSiblingWaiters = 2;
 
 /* The upper bound of a waiter's whole acquisition, counted from its own
@@ -1196,8 +1347,6 @@ constexpr int64_t kSiblingAcquireLimitMicros = INT64_C(1179000);
 
 TEST(dead_owner, blocking_waits_for_the_sibling_thread) {
   const env_files_guard files({kDb});
-  MDBX_TST_FLAVOR_SKIP(MDBX_TST_LOCKING_FUTEX,
-                       "the own-generation handling below is specific to the FUTEX locking flavor");
   if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
   }
@@ -1230,7 +1379,7 @@ TEST(dead_owner, blocking_waits_for_the_sibling_thread) {
   ASSERT_TRUE(held.load(std::memory_order_acquire))
       << "the holder thread did not take the write lock, rc " << begin_rc.load(std::memory_order_acquire);
 
-  /* The blocking acquisitions behind the word of the process' own generation.
+  /* The blocking acquisitions behind the lock of the own process.
    * All the releasers hand the same release flag to the holder: a failed
    * assertion further down releases the holder first, and the waiters end by
    * themselves. */
@@ -1274,8 +1423,8 @@ TEST(dead_owner, blocking_waits_for_the_sibling_thread) {
    * behind the gate: the release must fall into the second wait of each
    * (kSiblingHoldMillis).
    * Both waiters must still be waiting when the capped interval of their own
-   * wait has passed (the own generation is never probed): a blocking
-   * acquisition that takes the own generation lets the second writer in. */
+   * wait has passed: a blocking
+   * acquisition that takes the lock over lets the second writer in. */
   go.store(true, std::memory_order_release);
   const auto begun_deadline = monotonic_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(2));
   for (unsigned i = 0; i < kSiblingWaiters; ++i) {

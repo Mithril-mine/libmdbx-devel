@@ -679,7 +679,11 @@ struct MDBX_env {
     int semid;
     mdbx_ftok_t ft;
   } me_sysv_ipc;
-#endif /* MDBX_LOCKING == MDBX_LOCKING_SYSV */
+#elif MDBX_LOCKING == MDBX_LOCKING_POSIX2001
+  /* Where the owner of a lock was found the last time: its process is asked
+   * first (src/osal/posix/osal-ipclock.c). */
+  mdbx_atomic_uint32_t ipclock_owner_pid;
+#endif /* MDBX_LOCKING */
   bool incore;
 
 #if MDBX_ENABLE_DBI_LOCKFREE

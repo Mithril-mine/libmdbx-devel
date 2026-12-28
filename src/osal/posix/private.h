@@ -35,6 +35,7 @@
 #include <sys/auxv.h>
 #include <sys/sendfile.h>
 #include <sys/statfs.h>
+#include <sys/syscall.h>
 #include <sys/sysinfo.h>
 #if defined(__ANDROID_API__)
 #include <android/log.h>
