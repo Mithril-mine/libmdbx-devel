@@ -36,6 +36,20 @@
 # multi-second (the dbi-slot-clc-publication-gh1094 cell's evidence), and
 # the 30s boundary died on win-msvc-v145-shared-off with the same no-timing
 # signature; 120 repeated the gh0067 calibration.
+# The disk of a shared Linux runner stalls as well: for about 40 seconds a
+# synchronous write took from 0.2 to 1.5s there, and a unit that makes 2000 of
+# them died at the 30s boundary
+# (https://github.com/Mithril-mine/libmdbx-devel/issues/1297). The lightest
+# environment makes three of them too: the lock file is synchronized twice at
+# the first open, the data file once at the last close. So a unit that opens ten
+# environments or more is above the floor, for it has to outlive such a stall:
+# alldups-single-value-gh0688 makes 317 of these writes, and from 28 up to 92 are
+# made by both-range-single-miss-hollow-gh0674, crafted-meta-v039,
+# cursor-put-current-at-eof-gh0958, cut-txn-error, dump-a-nul-raw-keys-gh1235,
+# fork-env-locks-gh0329, geometry-mapping-gh0315, lck-contention,
+# meta-validate-corpus, missed-backward-keeps-eof-gh0967,
+# nested-commit-dbfull-gh0875, pair-equal-miss-gh0305,
+# prev-after-next-miss-gh0966, release-cache-on-close, table-lifecycle-matrix.
 set(MDBX_TEST_TIMEOUTS
   "absent-open-anomaly-gh0987=30"
   "absent-snapshot-table-codes-gh0630=30"
@@ -45,7 +59,7 @@ set(MDBX_TEST_TIMEOUTS
   # comment), not the unit's own ~1s reference runtime.
   "actor-prng-seed-gh0658=150"
   "alias-orphan-reservations=30"
-  "alldups-single-value-gh0688=30"
+  "alldups-single-value-gh0688=120"
   # api-contract-gh0319: the 690 was the manifest's initial calibration
   # (ec6f05604, then named gh0319), ~3x of the ~230s its slowest reference
   # configuration read on the day. The geometry relief of
@@ -58,7 +72,7 @@ set(MDBX_TEST_TIMEOUTS
   "api-contract-gh0319=690"
   "append-positioning-gh0066=30"
   "backlog-error-message-gh0096=30"
-  "both-range-single-miss-hollow-gh0674=30"
+  "both-range-single-miss-hollow-gh0674=60"
   "buffer-aliasing=30"
   "buffer-alloc-contract-gh0099=30"
   "buffer-assign-noexcept-gh0078=30"
@@ -102,10 +116,12 @@ set(MDBX_TEST_TIMEOUTS
   "copy-renew-ousted-gh0337=120"
   "count-legacy-size-gh0068=90"
   "crafted-meta-v023=30"
-  "crafted-meta-v039=30"
+  "crafted-meta-v039=60"
   "crafted-meta-v636=30"
   "crash-safety=30"
-  "crash-storm=120"
+  # crash-storm: its two cases report a stranded lock by the 60s watchdog of
+  # their children, each in its turn, so the limit is above both.
+  "crash-storm=150"
   "crash-windows=60"
   "crunched-delete=120"
   "cursor-api=30"
@@ -115,8 +131,8 @@ set(MDBX_TEST_TIMEOUTS
   "cursor-full-txn-error-gh0870=30"
   "cursor-get-key-untouched-gh0940=30"
   "cursor-multis=30"
-  "cursor-put-current-at-eof-gh0958=30"
-  "cut-txn-error=30"
+  "cursor-put-current-at-eof-gh0958=60"
+  "cut-txn-error=60"
   "cyclic-branch-drop-gh0074=30"
   "dbi=30"
   "dbi-defer=30"
@@ -163,7 +179,7 @@ set(MDBX_TEST_TIMEOUTS
   "distribute-invalid-args-gh0033=30"
   "doubtless-positioning=240"
   "dropped-table-cursor-baddbi-gh0976=120"
-  "dump-a-nul-raw-keys-gh1235=30"
+  "dump-a-nul-raw-keys-gh1235=60"
   "dump-arg-order-gh0071=30"
   "dump-truncation-gh0070=30"
   "dup-cursor-fulldepth-gh0084=60"
@@ -194,7 +210,7 @@ set(MDBX_TEST_TIMEOUTS
   "flush-error-fatal-gh0322=30"
   "foliage-dupfix=30"
   "foliage-nav=30"
-  "fork-env-locks-gh0329=30"
+  "fork-env-locks-gh0329=60"
   "fork-mutex-child-gh0324=30"
   "futex-busy-ladders-gh0733=30"
   "gc-count-clamp-gh0076=30"
@@ -206,7 +222,7 @@ set(MDBX_TEST_TIMEOUTS
   "gc-list-walk-gh0619=30"
   "gc-retire=90"
   "gc-store-retired=30"
-  "geometry-mapping-gh0315=30"
+  "geometry-mapping-gh0315=60"
   "get-cached=30"
   "get-ex=30"
   "global-init=30"
@@ -221,7 +237,7 @@ set(MDBX_TEST_TIMEOUTS
   # (kBudgetSeconds=20 native, scaled) bounds a degraded run
   "kick-laggards-retired-revalidate-gh1049=30"
   "killed-writer-recovery-gh0328=30"
-  "lck-contention=30"
+  "lck-contention=60"
   "lck-less=60"
   "lck-livepid=30"
   "lck-livepid-legacy=30"
@@ -250,7 +266,7 @@ set(MDBX_TEST_TIMEOUTS
   # the observed kill until the Windows wall is re-measured.
   "meta-alias-exclusive-commit-gh0380=60"
   "meta-undo-fault-injection-gh0882=90"
-  "meta-validate-corpus=30"
+  "meta-validate-corpus=60"
   # missed-backward-keeps-eof-gh0967: the 120 was the 2026-12-20 memcheck
   # sweep's base (1d784e3dc of
   # [PR 1066](https://github.com/Mithril-mine/libmdbx-devel/pull/1066)), taken
@@ -259,14 +275,15 @@ set(MDBX_TEST_TIMEOUTS
   # 2026-12-25 re-measure at -j48 with that relief reads 14.5s under valgrind
   # and 0.02s native
   # ([issue 1074](https://github.com/Mithril-mine/libmdbx-devel/issues/1074)):
-  # the floor's 30x42 = 1260s ceiling is ~87x the measured.
-  "missed-backward-keeps-eof-gh0967=30"
+  # the floor's 30x42 = 1260s ceiling is ~87x the measured. The 60 is for its
+  # synchronous writes, see the header.
+  "missed-backward-keeps-eof-gh0967=60"
   "multi-page-nav=30"
   "multiple-iovlen=30"
   "multivalue-nav=30"
   "nested-begin-geo-undo-gh0448=60"
   "nested-child-refusal-gh0092=30"
-  "nested-commit-dbfull-gh0875=30"
+  "nested-commit-dbfull-gh0875=60"
   "nested-drop-abort=30"
   "nested-fail-cursors-gh0326=30"
   # nested-loose-count-gh0067: the 26.47s win-msvc-v143-win32-release calibration
@@ -298,7 +315,7 @@ set(MDBX_TEST_TIMEOUTS
   "overload-resolution-gh0101=30"
   "overwrite-live-dest-gh0058=30"
   "pagesize-probe-meta0-gh0485=30"
-  "pair-equal-miss-gh0305=30"
+  "pair-equal-miss-gh0305=60"
   "parameters=30"
   "parent-death-cascade=30"
   "pnl=30"
@@ -306,7 +323,7 @@ set(MDBX_TEST_TIMEOUTS
   # synchronous writes, and the disk of a shared runner stalls for 40s
   # sometimes (https://github.com/Mithril-mine/libmdbx-devel/issues/1297).
   "posix2001-owner=60"
-  "prev-after-next-miss-gh0966=30"
+  "prev-after-next-miss-gh0966=60"
   "probe-ctl-self-deadlock-gh0960=30"
   "probes=30"
   "probes-ipc=120"
@@ -319,7 +336,7 @@ set(MDBX_TEST_TIMEOUTS
   "rdt-length-clamp-gh0079=30"
   "reader-lock-failure-gh0332=30"
   "reader-slot-producer-fence-gh1048=60"
-  "release-cache-on-close=30"
+  "release-cache-on-close=60"
   "release-cursors-export-gh0485=30"
   "remap-suspend-failure-gh0333=30"
   "rename-abort-restore-gh0307=150"
@@ -388,7 +405,7 @@ set(MDBX_TEST_TIMEOUTS
   "sync-bytes-threshold-gh0485=30"
   "sysraminfo-memunit-gh0339=30"
   "sysraminfo-process-limit-gh0054=30"
-  "table-lifecycle-matrix=30"
+  "table-lifecycle-matrix=60"
   "tables-and-chk=30"
   "templates-compile-gh0100=30"
   "test-env-selftest=30"

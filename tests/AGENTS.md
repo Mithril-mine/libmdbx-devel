@@ -718,8 +718,10 @@ cell's.
   `durability::robust_synchronous`), and a durable commit is a
   `FlushFileBuffers` on Windows: 312–389 ms on the win-msvc cells and
   67–79 ms on win-mscl against 0–1 ms on Linux (timing probe runs of
-  [PR #812](https://github.com/Mithril-mine/libmdbx-devel/pull/812)). A unit
-  that commits per operation names the mode it needs or scales its budget
+  [PR #812](https://github.com/Mithril-mine/libmdbx-devel/pull/812)). The disk
+  of a shared Linux runner stalls too: for tens of seconds each such write takes
+  up to 1.5 s ([#1297](https://github.com/Mithril-mine/libmdbx-devel/issues/1297)).
+  A unit that commits per operation names the mode it needs or scales its budget
   for the platform.
 - **A key held as `const char *` is never compared with `==`/`!=` against
   another `const char *`** — that compares pointers. GCC and Clang merge

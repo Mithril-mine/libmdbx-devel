@@ -72,11 +72,16 @@ const char *const kTestPath = "locking2001_recovery_gh0201.mdbx";
 // https://github.com/Mithril-mine/libmdbx-devel/issues/983) - the guard's
 // constructor keeps the next run clean in that case.
 
+/* The locks are the subject and not the durability, so the commits do not wait for the disk: the swarm makes thousands
+ * of them, and a stalled disk of a runner ate the whole time limit
+ * (https://github.com/Mithril-mine/libmdbx-devel/issues/1297). MDBX_SAFE_NOSYNC is not enough for that: the reclaiming
+ * needs a steady commit each time it runs out of the pages, about every eighth one here. Only processes die in this
+ * unit, and their written pages stay in the page cache. */
 static MDBX_env *open_env(const char *path) {
   MDBX_env *env = nullptr;
   if (mdbx_env_create(&env) != MDBX_SUCCESS)
     return nullptr;
-  if (mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
+  if (mdbx_env_open(env, path, MDBX_NOSUBDIR | MDBX_UTTERLY_NOSYNC, 0644) != MDBX_SUCCESS) {
     mdbx_env_close(env);
     return nullptr;
   }
