@@ -404,7 +404,14 @@ int main(int argc, char *argv[]) {
      * unconditional: under `-q` no logger setup runs at all and the
      * engine's default level is MDBX_LOG_NOTICE, so a guarded raise would
      * leave the scan flooding stderr with a NOTICE per raw record. */
-    mdbx_setup_debug(MDBX_LOG_WARN, MDBX_DBG_DONTCHANGE, MDBX_LOGGER_DONTCHANGE);
+    /* The raise returns the previous settings with the level in the bits
+     * 16-31 (mdbx_setup_debug(), per mdbx.h), and the restore brings back
+     * exactly that level: a hard-coded one would assume the caller's own
+     * setup instead of preserving it. Both calls are straight-line
+     * neighbours of the scan loop, so every leg out of the scan - and the
+     * rescue-mode `goto env_close` legs of the section loop below, which
+     * run strictly after the restore - passes through both. */
+    const int saved_log_state = mdbx_setup_debug(MDBX_LOG_WARN, MDBX_DBG_DONTCHANGE, MDBX_LOGGER_DONTCHANGE);
     while (MDBX_SUCCESS == (err = mdbx_cursor_get(cursor, &key, nullptr, MDBX_NEXT_NODUP))) {
       if (user_break) {
         err = MDBX_EINTR;
@@ -471,7 +478,12 @@ int main(int argc, char *argv[]) {
           break;
         }
         table_names = resized;
-        table_names[n_table_names++] = osal_strdup(subname);
+        char *const dup = osal_strdup(subname);
+        if (!dup) {
+          err = MDBX_ENOMEM;
+          break;
+        }
+        table_names[n_table_names++] = dup;
         /* Release the slot: the sections are dumped after the whole scan
          * (the mdbx_load purge walk's pattern), so a long MAIN cannot
          * exhaust maxdbs by the scan's own probes. */
@@ -484,7 +496,7 @@ int main(int argc, char *argv[]) {
     }
     mdbx_cursor_close(cursor);
     cursor = nullptr;
-    mdbx_setup_debug(MDBX_LOG_NOTICE, MDBX_DBG_DONTCHANGE, MDBX_LOGGER_DONTCHANGE);
+    mdbx_setup_debug((MDBX_log_level_t)(saved_log_state >> 16), MDBX_DBG_DONTCHANGE, MDBX_LOGGER_DONTCHANGE);
 
     /* The named tables' own sections, in the scan order - emitted after the
      * whole scan, so the NUL-named-table refusal above fires before any

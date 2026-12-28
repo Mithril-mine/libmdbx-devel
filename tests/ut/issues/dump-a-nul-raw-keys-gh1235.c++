@@ -193,12 +193,34 @@ TEST(dump_a_nul_raw_keys_gh1235, dump_a_refuses_nul_named_table) {
  * looking at the record) - one with a NUL at offset 1, one NUL-free - plus
  * the named table. Both raw records must ride the trailing section, not
  * break the dump: the base lost the NUL-keyed one silently and failed the
- * dump with a spurious EINVAL on the NUL-free one. */
-static char long_nul_key[1990];
-static char long_free_key[1990];
-
-void create_long_raw_keys_db(const char *path) {
+ * dump with a spurious EINVAL on the NUL-free one.
+ *
+ * The length is derived from the opened env's own geometry, never
+ * hard-coded (the page-size independence rule of tests/AGENTS.md): the
+ * public mdbx_env_get_maxkeysize_ex(_, MDBX_DUPSORT) is computed by
+ * the engine as the very `leaf_nodemax - NODESIZE - sizeof(tree_t)`
+ * expression that dbi_open() bounds a table name with (the TABLE_NAME_MAX
+ * note in src/cogs.h), so it tracks the page size: a 1990-byte key was
+ * over-long only for the 4 KiB pages, on the 16 KiB ones (macOS arm64) the
+ * bound is ~8 KiB and the MDBX_EINVAL leg was never exercised. The margin
+ * is the half of the gap to MAIN's own key limit - the
+ * mdbx_env_get_maxkeysize_ex(_, MDBX_DB_DEFAULTS) flavour, the bound a
+ * plain record key must stay within to be insertable - so the derived key
+ * rides strictly above the name bound with the other half of the window in
+ * reserve. Both ends of the window are asserted, making the leg's premise
+ * checked, not assumed; no numeric floor is applied, as it could only fire
+ * where it would break the insertability premise (a sub-4KiB default page
+ * size, which no supported host has). */
+void create_long_raw_keys_db(const char *path, std::vector<char> &long_nul_key, std::vector<char> &long_free_key) {
   mdbx::env_managed env = open_shape_env(path);
+
+  const int name_bound = mdbx_env_get_maxkeysize_ex(env.handle(), MDBX_DUPSORT);
+  const int put_bound = mdbx_env_get_maxkeysize_ex(env.handle(), MDBX_DB_DEFAULTS);
+  ASSERT_GT(name_bound, 0) << "the public table-name bound must be available";
+  ASSERT_GE(put_bound, name_bound) << "MAIN's own key limit must leave room above the name bound";
+  const size_t long_key_size = (size_t)name_bound + ((size_t)(put_bound - name_bound) + 2) / 2;
+  ASSERT_GT(long_key_size, (size_t)name_bound) << "the derived key must exceed the table-name bound";
+  ASSERT_LE(long_key_size, (size_t)put_bound) << "the derived key must stay insertable into MAIN";
 
   mdbx::txn_managed txn = env.start_write();
   MDBX_dbi named = 0;
@@ -207,15 +229,15 @@ void create_long_raw_keys_db(const char *path) {
   ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), named, &k, &v, MDBX_UPSERT));
   MDBX_dbi main_dbi = 0;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &main_dbi));
-  memset(long_nul_key, 'a', sizeof(long_nul_key));
+  long_nul_key.assign(long_key_size, 'a');
   long_nul_key[1] = '\0';
-  memset(long_free_key, 'b', sizeof(long_free_key));
+  long_free_key.assign(long_key_size, 'b');
   {
-    MDBX_val rk = {long_nul_key, sizeof(long_nul_key)}, rv = {(void *)"lv", 2};
+    MDBX_val rk = {long_nul_key.data(), long_nul_key.size()}, rv = {(void *)"lv", 2};
     ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main_dbi, &rk, &rv, MDBX_UPSERT));
   }
   {
-    MDBX_val rk = {long_free_key, sizeof(long_free_key)}, rv = {(void *)"fv", 2};
+    MDBX_val rk = {long_free_key.data(), long_free_key.size()}, rv = {(void *)"fv", 2};
     ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main_dbi, &rk, &rv, MDBX_UPSERT));
   }
   ASSERT_NO_THROW(txn.commit());
@@ -227,14 +249,15 @@ TEST(dump_a_nul_raw_keys_gh1235, dump_a_emits_over_long_raw_keys) {
   const char *const dbname = "issue1235-long.mdbx";
   const char *const dumpname = "issue1235-long.dump";
   const char *const restored = "issue1235-long-restored.mdbx";
-  create_long_raw_keys_db(dbname);
+  std::vector<char> long_nul_key, long_free_key;
+  create_long_raw_keys_db(dbname, long_nul_key, long_free_key);
 
   ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", dumpname, dbname}));
   const std::string text = read_text(dumpname);
   ASSERT_NE(std::string::npos, text.find("database=named")) << "the named table must keep its own section";
-  EXPECT_NE(std::string::npos, text.find(" " + bytevalue_hex(long_nul_key, sizeof(long_nul_key)) + "\n 6c76\n"))
+  EXPECT_NE(std::string::npos, text.find(" " + bytevalue_hex(long_nul_key.data(), long_nul_key.size()) + "\n 6c76\n"))
       << "the over-long NUL-keyed raw record must ride the trailing section";
-  EXPECT_NE(std::string::npos, text.find(" " + bytevalue_hex(long_free_key, sizeof(long_free_key)) + "\n 6676\n"))
+  EXPECT_NE(std::string::npos, text.find(" " + bytevalue_hex(long_free_key.data(), long_free_key.size()) + "\n 6676\n"))
       << "the over-long NUL-free raw record must ride the trailing section";
 
   /* and mdbx_load restores both raw records */
@@ -244,11 +267,11 @@ TEST(dump_a_nul_raw_keys_gh1235, dump_a_emits_over_long_raw_keys) {
     mdbx::txn_managed txn = env.start_read();
     MDBX_dbi dbi = 0;
     ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_ACCEDE, &dbi));
-    MDBX_val rk = {long_nul_key, sizeof(long_nul_key)}, value = {nullptr, 0};
+    MDBX_val rk = {long_nul_key.data(), long_nul_key.size()}, value = {nullptr, 0};
     ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), dbi, &rk, &value));
     ASSERT_EQ(2u, value.iov_len);
     ASSERT_EQ(0, memcmp(value.iov_base, "lv", 2)) << "the over-long NUL-keyed record must be restored with its value";
-    MDBX_val fk = {long_free_key, sizeof(long_free_key)};
+    MDBX_val fk = {long_free_key.data(), long_free_key.size()};
     ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), dbi, &fk, &value));
     ASSERT_EQ(2u, value.iov_len);
     ASSERT_EQ(0, memcmp(value.iov_base, "fv", 2)) << "the over-long NUL-free record must be restored with its value";
