@@ -378,7 +378,13 @@ Therefore:
   (a merged-binary cluster runs unit processes in parallel), with a **large
   `setvbuf` buffer** (1 MB - the default 4 KB turns 22k lines into ~1400
   flush syscalls, and a single such write costs milliseconds on some runner
-  VMs); stdout carries only the digest summary lines. The record file is
+  VMs); stdout carries only the digest summary lines. The whole-binary
+  (`add_gtest_full`) entries write into their per-entry
+  `<build>/tests[/ut/issues]/wd/<name>` directories since the
+  issue https://github.com/Mithril-mine/libmdbx-devel/issues/1284
+  isolation (the per-unit entries keep their directory's default cwd -
+  `<build>/tests`, the issues cluster `<build>/tests/ut/issues`).
+  The record file is
   named by the unit registration: the ctest entry exports
   `MDBX_TST_UNIT_NAME` (cmake/testing.cmake) and the owner derives the name
   from it - the unit name plus the `.log` suffix (the CI artifact

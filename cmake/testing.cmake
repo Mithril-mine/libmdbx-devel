@@ -1159,6 +1159,36 @@ int main() { return 0; }
                 " the cluster's per-unit manifest bases (tests/test-timeouts.cmake)")
     endif()
     add_test(NAME ${name} COMMAND $<TARGET_FILE:${binary}> --gtest_shuffle)
+    # The whole-binary run shares its binary, its units' fixed cwd-relative
+    # database names and - without this property - the default working
+    # directory with the cluster's per-unit entries: a full-scope cell runs
+    # this entry CONCURRENTLY with them (parallel ctest workers), two live
+    # processes on the same fixed paths - on Windows the lck carries no
+    # FILE_SHARE_DELETE and the sibling churn ends in
+    # ERROR_SHARING_VIOLATION(32) (issue
+    # https://github.com/Mithril-mine/libmdbx-devel/issues/1284). Several
+    # concurrently running copies of one test on the env-guard's shared
+    # fixed paths are inadmissible (tests/support/env-guard.h++, issue
+    # https://github.com/Mithril-mine/libmdbx-devel/issues/1117); the
+    # per-entry working directory is the registration-side cut: the whole
+    # run takes its own. The directory is made at configure time (ctest
+    # creates none) beside the default cwd - the CMAKE_CURRENT_BINARY_DIR
+    # of this call - so the run's record file and journals stay under
+    # `<build>/tests/**` for the `cell-failure` artifact
+    # (.github/workflows/ci-run.yml, `tests/**/*.log`), and the per-unit
+    # entries keep the default cwd (their paths land in the build dir as
+    # today). rkl-full and get-cached-full (the two add_test-registered
+    # whole-binary entries) keep the default cwd - they open no
+    # shared-named database files with their per-unit siblings (rkl-full
+    # opens none; get-cached-full uses its own MDBX_GET_CACHED_DBNAME) -
+    # the isolation targets the add_gtest_full family's shared-path
+    # shape. The other cwd couplings are none: the entry launches the
+    # binary via the absolute `$<TARGET_FILE:...>`, the Windows cells find
+    # their DLLs beside the executable (the ut_copy_dlls fixture copies
+    # them there), and the FIXTURES are ctest-level, not cwd-relative.
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/wd/${name}")
+    set_tests_properties(${name} PROPERTIES
+      WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/wd/${name}")
     if(MDBX_TESTS_ASAN_OPTIONS)
       set_property(TEST ${name} APPEND PROPERTY
         ENVIRONMENT "${MDBX_TESTS_ASAN_OPTIONS}")
