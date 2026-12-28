@@ -83,6 +83,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 
  - Data safety and durability:
     - Fixed a database corruption by parallel writers after a writer's crash with `MDBX_LOCKING=2001` ([#562](https://github.com/Mithril-mine/libmdbx-devel/issues/562)).
+    - Fixed going on after a thread died inside a write transaction if another process recovered first ([#1312](https://github.com/Mithril-mine/libmdbx-devel/issues/1312)).
     - Fixed losing the fatal-error state on concurrent updates, which left a failed environment running ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).
     - Fixed a use-after-free of a table name when a renaming transaction aborted ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).
     - Fixed a table serving stale flags when its re-open races a concurrent scan ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).
