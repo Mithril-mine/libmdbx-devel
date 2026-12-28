@@ -283,7 +283,13 @@ bool testcase_hill::run() {
     if (unlikely(err != MDBX_SUCCESS && err != MDBX_RESULT_TRUE))
       failure_perror("mdbx_dbi_stat_nested_deepmask()", err);
 
-    if (err != MDBX_SUCCESS) {
+    /* An empty DUPSORT table makes mdbx_dbi_dupsort_depthmask() return
+     * MDBX_SUCCESS with a zero mask: the --duration budget is the total over
+     * the repeats and may end during a repeat's preamble, leaving the table
+     * empty. The mask-to-text loop below assumes a set bit, so a zero mask
+     * would spin forever in it (https://github.com/Mithril-mine/libmdbx-devel/issues/1162);
+     * an empty sub-tree set is reported by the plain-depth notice instead. */
+    if (err != MDBX_SUCCESS || nested_deepmask == 0) {
       log_notice("hill: reached %d tree depth", stat.ms_depth);
     } else {
       std::string str;
