@@ -189,9 +189,17 @@ namespace {
 [[noreturn]] void child_reader(const char *const db, const int ack_fd, const int go_fd) {
   MDBX_env *env = nullptr;
   MDBX_txn *txn = nullptr;
+  /* The probe of the lock file is the subject, so its verdict must not be put right by the one of the data file, which
+   * follows it (https://github.com/Mithril-mine/libmdbx-devel/issues/1318). This reader works with the classic locks
+   * and gives its byte of the data file up: any close of the file does it. */
+  mdbx_setup_debug(MDBX_LOG_DONTCHANGE, MDBX_DBG_LEGACY_MULTIOPEN, MDBX_LOGGER_DONTCHANGE);
   int rc = mdbx_env_create(&env);
   if (rc == MDBX_SUCCESS)
     rc = mdbx_env_open(env, db, MDBX_NOSUBDIR, 0644);
+  if (rc == MDBX_SUCCESS) {
+    const int fd = open(db, O_RDWR);
+    rc = (fd >= 0 && close(fd) == 0) ? MDBX_SUCCESS : errno;
+  }
   if (rc == MDBX_SUCCESS)
     rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn);
   const char report = (rc == MDBX_SUCCESS) ? 'r' : 'f';
@@ -918,6 +926,9 @@ TEST(first_open_choice_race_gh0891, liveness_probe_survives_the_concurrent_kind_
    * availability probe and leaves the state disarmed. */
   if (mdbx_tst_lck_choice_delay(0) == MDBX_ENOSYS)
     GTEST_SKIP() << "no fcntl op-codes choice in this build (no OFD locks)";
+  if (mdbx_tst_lck_fcntl_ops_unchosen() != MDBX_RESULT_TRUE)
+    GTEST_SKIP() << "this process has made its choice already, so the reader could not take the classic locks and give "
+                    "its byte of the data file up";
 
   /* The leg runs in a stage child of its own (the choreography's
    * environment, fill transactions and victim thread are its), so this

@@ -210,7 +210,8 @@ MDBX_INTERNAL void lck_release_cache_on_close(MDBX_env *env);
 ///   environment back after a close of a descriptor of its lck-file: any such
 ///   close drops ALL the per-process locks of the process on that file, the
 ///   sibling's operational byte (offset 0) and process-liveness byte (offset
-///   pid) included, and a live process without its byte reads as dead.
+///   pid) included. Until the latter is back, a live process is known by the
+///   byte of its pid in the data-file only, see lck_livepid_check().
 ///   The process-liveness byte is taken back first, by the non-blocking
 ///   F_SETLK; the operational byte follows. A failed restore flags the sibling
 ///   with ENV_FATAL_ERROR, for nothing then stays held for an environment that
@@ -524,8 +525,9 @@ MDBX_INTERNAL int lck_livepid_clear(MDBX_env *env);
 ///   alive-flag of working with DB (indicative lock) or using another way.
 /// \return
 ///   MDBX_RESULT_TRUE (-1) - if the process with the given PID should be
-///     treated as alive and working with DB: the lck-file byte is present
-///     (POSIX) or the pid is running (Windows, where there is no byte).
+///     treated as alive and working with DB: the byte of its pid is locked in
+///     the lck-file, or it is locked in the data-file and the pid is running
+///     (POSIX), or just the pid is running (Windows, where there is no byte).
 ///   MDBX_RESULT_FALSE (0) - if the process with the given PID is absent
 ///     or not working with DB (the indication is not present).
 ///   Otherwise (not 0 and not -1) - error code.
@@ -533,7 +535,9 @@ MDBX_INTERNAL int lck_livepid_clear(MDBX_env *env);
 ///   than the old "has a registered reader slot": a slot left by a dead
 ///   process whose pid was re-used by a live opener is reported live and
 ///   will not be reclaimed until that opener closes. This is safe (a live
-///   slot is never reclaimed) but delays the GC.
+///   slot is never reclaimed) but delays the GC. The same is while a read-only
+///   environment without a lck-file, which locks the whole data-file, is opened
+///   somewhere and the pid is of a zombie or was re-used by any process.
 /// \note A "free" answer for the caller's own pid carries no evidence: a
 ///   process's own lock never conflicts with its own request - the classic
 ///   per-process lock with its own process, and on darwin the per-descriptor

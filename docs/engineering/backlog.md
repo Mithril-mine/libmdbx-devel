@@ -115,8 +115,9 @@ three needs the owner's word — fix before v0.15.1, or ship with it open.
   (`src/lck.c`) and `mdbx_env_delete()` — are fixed by [#865](https://github.com/Mithril-mine/libmdbx-devel/pull/865), merged 2026-12-13: both restore through the shared
   `lck_sibling_restore()`, and the deletion answers `MDBX_BUSY` while an environment of this process is open on the database. A concurrent
   first open of one database by two threads reaches these paths without the debug option that otherwise forbids two environments for one
-  database in a process. From that moment a live process reads as dead for the others — its reader slots are reclaimable, a lock it holds
-  is taken over. Preconditions: the classic locks (`fcntl(F_SETLK)`) — a build or a file system without the per-descriptor ones — and
+  database in a process. Until its byte is back, a live process is known as alive by the same byte of the data file
+  ([#1318](https://github.com/Mithril-mine/libmdbx-devel/issues/1318)); before that its reader slots were reclaimable, a lock it held was
+  taken over. Preconditions: the classic locks (`fcntl(F_SETLK)`) — a build or a file system without the per-descriptor ones — and
   two environments, or two first opens, in one process. The comments of the issue add more facts — a window inside the restore that
   `lck_destroy()` performs today among them — and propose a structural cure: hand the descriptor over to the sibling and close it with
   the last environment. The refusal does not see an environment that runs without-lck (its lock file could not be opened); the dxb-close

@@ -282,6 +282,13 @@ MDBX_MAYBE_UNUSED static inline mdbx_pid_t osal_getpid(void) {
 #endif
 }
 
+#if !IS_WINDOWS
+/* Whether there is such a process or a thread at all; an unclear answer means there is. */
+MDBX_MAYBE_UNUSED static inline bool osal_pid_exists(const uint32_t id) {
+  return kill((pid_t)id, 0) == 0 || errno != ESRCH;
+}
+#endif /* !Windows */
+
 MDBX_MAYBE_UNUSED static inline uintptr_t osal_thread_self(void) {
   mdbx_tid_t thunk;
   STATIC_ASSERT(sizeof(uintptr_t) >= sizeof(thunk));

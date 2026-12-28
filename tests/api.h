@@ -824,9 +824,10 @@ LIBMDBX_API ptrdiff_t mdbx_tst_lck_wrt_lock_bytes(const MDBX_env *env, void *buf
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_lck_poke_lock_bytes(const MDBX_env *env, bool reader_table, const void *buf, size_t bytes);
 
-/** \brief Probes the process-liveness byte of the lock file for the given
- * pid (the internal \ref lck_livepid_check wrapper for testing).
- * \param env  The environment whose lock file to probe.
+/** \brief Asks whether the process of the given pid works with the database:
+ * by the byte of the pid in the lock file or, when that one is free, in the
+ * data file (the internal \ref lck_livepid_check wrapper for testing).
+ * \param env  The environment whose files to probe.
  * \param pid  The process id to check.
  * \return MDBX_RESULT_TRUE (alive), MDBX_RESULT_FALSE (dead), or an error.
  * \ingroup c_testing */

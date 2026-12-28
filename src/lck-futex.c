@@ -71,15 +71,16 @@
  * about to answer MDBX_BUSY (a try-lock) and leave a blocked one asleep until
  * its next timeout.
  *
- * The robust behavior rests on the process-liveness byte of the lck-file,
- * not on any process-status syscall:
+ * The robust behavior rests on the process-liveness byte, not on any
+ * process-status syscall:
  *  - a process with an opened environment holds the one-byte F_WRLCK of the
  *    lck-file at its own pid's offset (lck_livepid_set): the byte is taken
  *    by lck_init() at the open for every opener of every flavor, released at
  *    the close (rthc_drown) and dropped by the kernel at the process's death.
- *  - the liveness probe is one F_GETLK at that byte (lck_livepid_check): a
- *    conflict means the owner is alive and working with the DB right now, no
- *    conflict confirms the death. The byte's meaning is "this pid has the DB
+ *  - the liveness probe is a F_GETLK at that byte, and at the same byte of the
+ *    data file when the first one is free and the pid is running
+ *    (lck_livepid_check): a conflict means the owner is alive and working with
+ *    the DB right now, no conflict confirms the death. The byte's meaning is "this pid has the DB
  *    open" (INV-S9-3): a live process that re-used the dead owner's pid reads
  *    alive, and this false liveness is the safe answer - the contenders wait.
  *  - the acquisition never probes its own pid: the probe of a process's own
@@ -215,31 +216,30 @@
  *    the own generation - the stub's after the mint, or one that a thread of
  *    the parent left taken - is refused, and swallowed as the unlock of a
  *    forked child (lck_ipclock_unlock_finish).
- *  - the robust behavior rests on the per-descriptor record locks: a
- *    descriptor's close drops the locks of that descriptor alone, so the
- *    byte of a live environment lives as long as the environment. The classic
- *    per-process locks do not carry it: there a close of any descriptor of
- *    the lock file drops every lock the process holds on it, and a live
- *    process without its byte reads as dead - its reader slots are reclaimed
- *    and its lock words are taken over after two "free" probes. Every close
- *    of that kind needs two environments of one process for the same
- *    database. They coexist under MDBX_DBG_LEGACY_MULTIOPEN (the flag, set
- *    before the first lock call, selects the classic locks too), and without
- *    the flag they coexist for a moment when two threads open the same
- *    database for the first time concurrently: the neighbors-check that
- *    precedes the open of the lock file passes an environment whose
- *    descriptor is not published yet (rthc_neighbor_check), and the refusal
- *    comes only after the lock file was opened: from lck_seize() where the
- *    locks of two descriptors of one process conflict (the per-descriptor
- *    ones do), otherwise from lck_setup_locked() once the file is seized -
- *    to the thread that meets the other one there, one of the two or both.
+ *  - the robust behavior rests on the record locks. With the
+ *    per-descriptor ones a descriptor's close drops the locks of that
+ *    descriptor alone, so the byte of a live environment lives as long as
+ *    the environment. With the classic per-process ones a close of any
+ *    descriptor of the lock file drops every lock the process holds on
+ *    it. Until the byte is taken back the process is known by the byte of
+ *    its pid in the data file, which it never loses at the same time
+ *    (lck_livepid_check()). Every close of that kind needs two
+ *    environments of one process for the same database. They coexist
+ *    under MDBX_DBG_LEGACY_MULTIOPEN (the flag, set before the first lock
+ *    call, selects the classic locks too), and without the flag they
+ *    coexist for a moment when two threads open the same database for the
+ *    first time concurrently: the neighbors-check that precedes the open
+ *    of the lock file passes an environment whose descriptor is not
+ *    published yet (rthc_neighbor_check), and the refusal comes only
+ *    after the lock file was opened: from lck_seize() where the locks of
+ *    two descriptors of one process conflict (the per-descriptor ones
+ *    do), otherwise from lck_setup_locked() once the file is seized - to
+ *    the thread that meets the other one there, one of the two or both.
  *    With the classic locks the close of a refused open runs the restore of
  *    the first path below:
  *     - the close of a sibling's descriptor in lck_destroy() takes the byte
- *       back at once, before the operational byte whose restore may wait; so
- *       only a preemption of the restoring thread between those two syscalls
- *       longer than the base interval lets the two probes through. When a
- *       close fails, or the liveness restore itself does, the byte is not
+ *       back at once, before the operational byte whose restore may wait. When
+ *       a close fails, or the liveness restore itself does, the byte is not
  *       taken back: the sibling is only flagged as failed;
  *     - the same restore takes the sibling as it stands. One that has seized
  *       the database exclusively and is still inside its open - the usual
@@ -260,12 +260,7 @@
  *    system has none - so the concurrent first open reaches these paths
  *    there. A duplicate open that starts later is refused before
  *    the lock file is opened, and an environment is closed while it is still
- *    registered. The evidence of a takeover is tied to the generation of the
- *    word, the same at every acquisition of one process, so the two probes
- *    may be answered in two such windows of one held word.
- *    https://github.com/Mithril-mine/libmdbx-devel/issues/692 carries the
- *    family, which belongs to the common lck code and to the stale-reader
- *    cleanup of every POSIX flavor as well, and the structural cure.
+ *    registered.
  */
 
 #include "internals.h"

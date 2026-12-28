@@ -51,6 +51,7 @@
 #include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/exit-code.h++"
+#include "../../support/fd-guard.h++"
 #include "../../support/reaped-pid.h++"
 #include "../../support/thread-guard.h++"
 #include "../probe-ctl.h++"
@@ -143,7 +144,12 @@ int ro_begin(mdbx::env_managed &env, mdbx::txn_managed &txn) {
  * naming it probe a held answer - and stays until the test kills it, which
  * releases the byte with the process. The inherited (atfork-drowned) handle
  * is freed by the child; the bounded stay keeps a lost parent from hanging
- * the runner. Returns the child's pid, or -1 with the failure reported. */
+ * the runner. The child reports the end of its open, and the parent waits for
+ * the report instead of asking the liveness probe: the probe answers "alive"
+ * in the middle of the open, by the byte of the data file
+ * (https://github.com/Mithril-mine/libmdbx-devel/issues/1318), and a word
+ * planted at that moment is healed by the rest of the open, for it names the
+ * opener's pid. Returns the child's pid, or -1 with the failure reported. */
 pid_t live_foreign_holder(mdbx::env_managed &env) {
   /* The holder opens with the parent env's usable flags, read before the
    * fork, first of all the durability mode: the parent runs lazy_weak_tail,
@@ -155,10 +161,27 @@ pid_t live_foreign_holder(mdbx::env_managed &env) {
   unsigned flags = 0;
   EXPECT_EQ(MDBX_SUCCESS, mdbx_env_get_flags(env.handle(), &flags))
       << "the parent env's usable flags are not available for the holder's open";
+  mdbx_tst::pipes_guard<1> pipes;
+  if (!pipes.make()) {
+    ADD_FAILURE() << "pipe() failed, errno " << errno;
+    return -1;
+  }
+  int (&report)[2] = pipes.ends[0];
   const pid_t pid = fork();
   EXPECT_GE(pid, 0) << "fork() failed";
-  if (pid != 0)
-    return pid /* the parent: the child is the holder, or -1 from the failed fork */;
+  if (pid < 0)
+    return pid;
+  char opened = 0;
+  if (pid > 0) {
+    mdbx_tst::child_guard reaper(pid);
+    mdbx_tst::drop_fd(report[1]);
+    if (mdbx_tst::xread_within(report[0], &opened, 1, mdbx_tst_scaled_wait_seconds(10)) != 1) {
+      ADD_FAILURE() << "the holder has not opened the database in time";
+      return -1;
+    }
+    reaper.release();
+    return pid;
+  }
   /* the child: free the inherited (atfork-drowned) handle, then a fresh
    * open of its own takes the liveness byte (tests/AGENTS.md, the test
    * machinery: raw C calls of a forked child, `_exit()` - the inherited
@@ -168,7 +191,7 @@ pid_t live_foreign_holder(mdbx::env_managed &env) {
   int rc = mdbx_env_create(&own);
   if (rc == MDBX_SUCCESS)
     rc = mdbx_env_open(own, kDb, (MDBX_env_flags_t)flags, 0644);
-  if (rc != MDBX_SUCCESS) {
+  if (rc != MDBX_SUCCESS || mdbx_tst::xwrite(report[1], &opened, 1) != 1) {
     if (own)
       mdbx_env_close(own);
     _exit(2);
@@ -178,28 +201,6 @@ pid_t live_foreign_holder(mdbx::env_managed &env) {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   mdbx_env_close(own);
   _exit(0);
-}
-
-/* The bounded wait for the holder to take its liveness byte: the wall-clock
- * deadline scales with the suite (tests/AGENTS.md, "Test timeouts"). Returns
- * false - and reports the failure itself - when the byte is not held in
- * time, so the caller's assertions read a well-defined state. */
-bool wait_byte_held(mdbx::env_managed &env, uint32_t pid) {
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(10));
-  for (;;) {
-    const int alive = mdbx_tst_lck_livepid_check(env.handle(), pid);
-    if (alive == MDBX_RESULT_TRUE)
-      return true;
-    if (alive != MDBX_RESULT_FALSE) {
-      ADD_FAILURE() << "the holder's liveness probe failed: " << mdbx_strerror(alive);
-      return false;
-    }
-    if (std::chrono::steady_clock::now() > deadline) {
-      ADD_FAILURE() << "the holder has not taken its liveness byte in time";
-      return false;
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
 }
 
 } // namespace
@@ -475,7 +476,6 @@ TEST(futex_busy_ladders_gh0733, ro_txn_busy_after_three_transient_waits) {
   const pid_t holder = live_foreign_holder(env);
   ASSERT_GT(holder, 0) << "no live foreign holder to plant";
   mdbx_tst::child_guard holder_guard(holder);
-  ASSERT_TRUE(wait_byte_held(env, (uint32_t)holder));
   ASSERT_EQ(mdbx_tst_lck_poke_rdt_owner(env.handle(), (uint32_t)holder), MDBX_SUCCESS);
 
   {

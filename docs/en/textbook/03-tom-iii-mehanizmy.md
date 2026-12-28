@@ -791,13 +791,11 @@ Build option `MDBX_LOCKING`:
 > through the per-descriptor file locks. Where the classic per-process ones are in effect instead
 > (a build with `MDBX_USE_OFDLOCKS=0`, a file system without them, or `MDBX_DBG_LEGACY_MULTIOPEN`), a close of
 > any descriptor of the LCK file drops the byte of every environment of the process on that database: the
-> library takes it back at once, and only a preemption of the restoring thread longer than the base interval,
-> or a failed restore, can be mistaken for the process's death. Such a close is the one of a sibling
-> environment, and the one of an open refused when two threads of one process open the same database for the
-> first time concurrently; the one of an open that a failed identity check of the lock file refuses restores
-> nothing. That restore takes a sibling as it stands: one still inside its first open, which begins by
-> seizing the database exclusively, gets the cooperative locks back, and another process can open the
-> database while it still believes itself the only one.
+> library takes it back at once, and until then the process is known as alive by the same byte of the data
+> file. Such a close is the one of a sibling environment, and the one of an open refused when two threads of
+> one process open the same database for the first time concurrently. That restore takes a sibling as it
+> stands: one still inside its first open, which begins by seizing the database exclusively, gets the
+> cooperative locks back, and another process can open the database while it still believes itself the only one.
 > The wait/wake primitives are weak-linked: on an older host `mdbx_env_create()` fails with
 > `MDBX_ENOSYS` instead of hanging.
 
