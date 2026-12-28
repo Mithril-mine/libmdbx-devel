@@ -104,14 +104,22 @@ static inline int lck_ipclock_unlock_finish(MDBX_env *env, const int err) {
 /// \brief Initialization of synchronization primitives linked with MDBX_env
 ///   instance both in LCK-file and within the current process.
 /// \param
-///   global_uniqueness_flag = true - denotes that there are no other processes
-///     working with DB and LCK-file. Thus the function MUST initialize
+///   global_uniqueness_flag = true - denotes that the exclusive ownership
+///     was acquired by the seize, i.e. no holder contends the coordination
+///     byte-0 lock of the lck-file. Thus the function MUST initialize
 ///     shared synchronization objects in memory-mapped LCK-file.
-///   global_uniqueness_flag = false - denotes that at least one process is
-///     already working with DB and LCK-file, including the case when DB
-///     has already been opened in the current process. Thus the function
-///     MUST NOT initialize shared synchronization objects in memory-mapped
-///     LCK-file that are already in use.
+///   global_uniqueness_flag = false - denotes that this process does not
+///     hold the coordination byte-0 lock exclusively - either the
+///     exclusive try was refused by another holder (a live process
+///     working with DB and LCK-file (including the case when DB has
+///     already been opened in the current process), an opener in flight,
+///     or a lock whose release the kernel has not yet completed - not
+///     necessarily any live user, the stale-lock candidate of the issue
+///     https://github.com/Mithril-mine/libmdbx-devel/issues/1255, whose
+///     holder the issue leaves unidentified), or an in-process sibling
+///     was detected and the acquired exclusive lock downgraded. Thus
+///     the function MUST NOT initialize shared synchronization objects in
+///     memory-mapped LCK-file that are already in use.
 /// \return Error code or zero on success.
 MDBX_INTERNAL int lck_init(MDBX_env *env, MDBX_env *inprocess_neighbor, int global_uniqueness_flag);
 
@@ -350,10 +358,24 @@ MDBX_INTERNAL bool lck_inprocess_sibling(const MDBX_env *key_holder);
 ///   objects initialization), which will be downgraded to OS-exclusive or
 ///   shared via explicit calling of lck_downgrade().
 /// \return
-///   MDBX_RESULT_TRUE (-1) - if an exclusive lock was acquired and thus
-///     the current process is the first and only after the last use of DB.
-///   MDBX_RESULT_FALSE (0) - if a shared lock was acquired and thus
-///     DB has already been opened and now is used by other processes.
+///   MDBX_RESULT_TRUE (-1) - if an exclusive ownership was acquired and
+///     thus, in the with-lck mode, no holder contends the coordination
+///     byte-0 lock of the lck-file at the seize instant - the current
+///     process proceeds as the first and only after the last use of DB,
+///     as far as the locks show.
+///   MDBX_RESULT_FALSE (0) - if a shared lock was acquired and thus, in
+///     the with-lck mode, the exclusive try met another holder of the
+///     coordination byte-0 lock of the lck-file - a live process using
+///     the DB, an opener in flight, or a lock whose release the kernel
+///     has not yet completed, i.e. not necessarily any live user (the
+///     stale-lock candidate of the issue
+///     https://github.com/Mithril-mine/libmdbx-devel/issues/1255, whose
+///     holder the issue leaves unidentified).
+///   In the without-lck mode (no lck-file) no coordination byte-0 lock of
+///     the lck-file is at play: the POSIX leg returns MDBX_RESULT_TRUE
+///     with a whole-file lock of the data file (exclusive for a read-write
+///     open, shared for a read-only one), the Windows leg returns
+///     MDBX_SUCCESS (the FALSE value) with a shared lock of the data file.
 ///   Otherwise (not 0 and not -1) - error code.
 MDBX_INTERNAL int lck_seize(MDBX_env *env);
 
