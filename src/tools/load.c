@@ -652,6 +652,11 @@ int main(int argc, char *argv[]) {
       free(subname);
       forced_subname = optarg;
       subname = osal_strdup(optarg);
+      if (!subname) {
+        if (!quiet)
+          perror("strdup()");
+        return EXIT_FAILURE;
+      }
       break;
     case 'N':
       putflags |= MDBX_NOOVERWRITE | MDBX_NODUPDATA;
