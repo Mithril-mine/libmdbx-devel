@@ -93,6 +93,21 @@ These stamps let the CoW machinery determine the page state relative to the curr
   (`upper`), growth step (`growth_step`), shrink threshold (`shrink_threshold`). The file grows
   automatically as needed (by pages aligned to the growth step) and can shrink when the free tail
   exceeds the threshold and nobody holds it.
+<!-- @anchor: internals-default-geometry-derivation-en -->
+- **The default geometry** (a fresh environment without an explicit geometry) derives from the
+  host-wide figures: `assume_ram_pages()` (`src/global.c`) takes `(total + avail)/2` pages of
+  `osal_sysram_host_pages()` — **without the process's limit clamp**: a database file need not
+  fit in RAM, and the clamp stays where live memory is budgeted (`MDBX_opt_txn_dp_limit`, the
+  readahead verdicts, the public `mdbx_get_sysraminfo()` report with the cgroups room left
+  within every constraint level) (issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/1258). The upper bound is
+  `reasonable_db_maxsize()`: at most 79/128 of the platform's mappable limit and at most
+  207/128 of the estimated RAM (the headroom: the RAM figures differ between processes —
+  otherwise the next step of a dump/load pipeline would refuse the database with
+  `MDBX_TOO_LARGE`). A RAM probe failure is reported, not hidden: a WARNING and the fallback
+  estimate. `MDBX_SYSRAM_LEGACY=1` restores the legacy unclamped public report; the memcheck
+  test builds cap the default at 512 MiB (the ~48x `--track-origins` tax, issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/1092).
 - The "first unallocated page" pointer (`first_unallocated`) separates used space from the pure tail
   of the file, where new pages can be appended.
 

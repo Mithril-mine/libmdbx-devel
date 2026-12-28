@@ -1,6 +1,6 @@
 # Экспорт проектных знаний живой MCP-памяти (генерируется).
 # Регенерация: python3 skynet/MCP-shared-graph-memory/tools/export-knowledge.py
-# generated_at: 2026-12-26 13:20 UTC
+# generated_at: 2026-12-28 10:44 UTC
 
 vocab:
   modules:
@@ -22,6 +22,7 @@ vocab:
     - docs
     - dxb
     - gc
+    - git
     - global
     - issue485
     - issue485-fix-campaign
@@ -53,6 +54,7 @@ vocab:
     - txn-ro
     - unaligned
     - verification
+    - windows-mmap
   topics:
     - api-cursor:bunch-unpositioned-poison
     - api-cursor:cut-admission
@@ -70,7 +72,9 @@ vocab:
     - ci:dispatch-selection
     - ci:gather-half-filled
     - ci:lto-stringop-compiler
+    - ci:matrix-dedup
     - ci:msvc-crtfree-debug
+    - ci:scheduled-no-skip
     - commit:durability-window-matrix
     - core:cpp-api-layer
     - core:data-structures-pnl
@@ -103,6 +107,7 @@ vocab:
     - cxx:get-batch-staging
     - cxx:inline-api-missing
     - cxx:printable-ascii
+    - dbi:dbi-name-defer
     - dbi:fill-guard-residual
     - dbi:unimported-slot-shape
     - defrag:adopted-txn-midtxn
@@ -111,6 +116,8 @@ vocab:
     - delegation:protocol
     - docs:anchors-pin
     - docs:explicit-code-anchors
+    - docs:lck-envmode-record
+    - docs:recovery-ownership-gate
     - dxb:geo-wrap
     - dxb:pagesize-discovery-blindspot
     - dxb:readahead-anchor-overflow
@@ -119,6 +126,7 @@ vocab:
     - gc:dense-solver-liveness
     - gc:gc-store-retired
     - gc:store-retired-fifo
+    - git:rebase-moving-master
     - global:rthc-postfini-reuse
     - issue485-fix-campaign:stash-lesson
     - issue485:final-rollup
@@ -143,6 +151,7 @@ vocab:
     - meta:asan-fork
     - meta:ast-data-lifecycle
     - meta:background-round
+    - meta:background-round-cadence
     - meta:backlog-reader
     - meta:catch-up-scan
     - meta:ci-fix-rewrite
@@ -162,23 +171,29 @@ vocab:
     - meta:history-rewrite-policy
     - meta:issue-named-full
     - meta:kernel-claims-sourced
+    - meta:knowledge-branch-orphan
+    - meta:knowledge-codex
     - meta:knowledge-map
     - meta:lesson-advice-first
     - meta:loop-second-round
     - meta:lru-sync-design
     - meta:map-data-passport
+    - meta:mcp-suite-needs
     - meta:merged-target-settings
     - meta:no-swarm-state
     - meta:not-run-configure
     - meta:pipeline-step-import
+    - meta:pr-diagnosis-describes
     - meta:prose-names-predicate
     - meta:reachability-verdict-sourced
     - meta:refactor-map-phase
     - meta:refactor-map-phases
     - meta:refactor-map-pilot
     - meta:refactor-map-scanner
+    - meta:renegatum-mcp-deploy
     - meta:rule-instrument-facts
     - meta:rule-text-review
+    - meta:scan-anchors-indexed
     - meta:schema-refactor-map
     - meta:set-e-chains
     - meta:stale-mechanism-texts
@@ -187,10 +202,16 @@ vocab:
     - meta:step-did-work
     - meta:stop-gate-coverage
     - meta:stop-instrument
+    - meta:store-key-grammar
+    - meta:store-lookup-without
     - meta:sync-tap-chain
+    - meta:task-trail-mechanism
     - meta:teardown-unit-boundaries
     - meta:test-sync-unwind
+    - meta:trail-ci-check
     - meta:troika-dump-tail
+    - meta:workflow-header-no
+    - meta:zcode-hooks-facts
     - mvcc-readers:cleanup-dead-negative
     - mvcc:cached-oldest-forged
     - mvcc:hsr-decline-loop
@@ -229,15 +250,18 @@ vocab:
     - testing:corpus-organization
     - testing:cxx-api-registration
     - testing:durable-default
+    - testing:engine-flags-latched
     - testing:env-files-guard
     - testing:fail-safe
     - testing:fork-child-killed
+    - testing:full-vs-unit
     - testing:gc-details-rework
     - testing:llvm-cov-export
     - testing:managed-txn-env
     - testing:memory-order
     - testing:no-simulacrum
     - testing:oracle-independent
+    - testing:parent-death-cascade
     - testing:perf-profile
     - testing:pin-insert-position
     - testing:pipe-page-accounting
@@ -254,7 +278,9 @@ vocab:
     - tools:cli-exit-message
     - tools:copy-signal-options
     - tools:drop-abort-terminated
+    - tools:dump-format
     - tools:dump-locked-stdio
+    - tools:dump-nul-key
     - tools:gcc-wrestrict-array
     - tools:load-isxdigit-signed
     - tools:load-nul-swallow
@@ -346,6 +372,7 @@ vocab:
     - verification:unsafe-meta-read
     - verification:walk-accounting-exact
     - verification:walk-containment-chain
+    - windows-mmap:rdonly-never-moved
 
 records:
 - key: bug:api-cursor:bunch-unpositioned-poison
@@ -408,6 +435,11 @@ records:
   date: 2026-12-12
   importance: 1.0
   summary: "ASAN/Valgrind poison at a transaction end raced the write-txn liveness: dxb_sanitize_tail(nullptr) ran in the reader thread (txn-ro.c ro_slot_clean) and took its poison bound by racy reads of env->basal_txn, basal_txn->owner and the writer's wr.troika (stored non-atomically at begin, and mid-commit by meta_wipe_steady/make-steady on the gc_alloc_ex path); a stale view took the no-write-txn bound (NUM_METAS via mvcc_largest_this) and poisoned [readers' largest edge, poison_edge) — the live write txn's snapshot pages including its GC tree. The writer died with a bogus ASAN \"unknown-crash\"/wild-pointer report whose shadow was clean at report time (the reader's next begin unpoisoned concurrently with the report construction). Only the relwithdebinfo-asan cell was affected (the poison machinery is sanitizer-gated); the gh0380 unit's reader-spin + MDBX_NOSTICKYTHREADS + grow/shrink-geometry choreography drives the path at full speed, gh0710's sticky choreography does not reach it. Fixed by PR #885 (commit b690a4c7d, on master d123a292dd): the write lock arbitrates liveness — a foreign thread poisons only when lck_txn_lock(env,true) succeeds, a live foreign write txn skips the poison, and the owner path takes a fresh meta_tap() instead of the stored troika (which also removes the manual mdbx_txn_lock staleness of the same cause). Evidence: a canary forcing the foreign path to the NUM_METAS bound reproduced the exact CI signature on the first stress run (25 clean runs of the unpatched code otherwise — narrow window); the unpatched cell rerun was green, so the red was the race itself."
+- key: bug:testing:full-vs-unit
+  type: bug
+  date: 2026-12-28
+  importance: 0.7
+  summary: "Two concurrent ctest registrations of the one gtest binary in the shared default working directory wipe each other's fixed-name scratch files: the whole-binary -full leg (--gtest_shuffle) and the filtered unit leg of the same cluster (roundtrip_fuzz strings/overflow collision, issue https://github.com/Mithril-mine/libmdbx-devel/issues/1278). Cure: add_gtest_full() registers each -full leg with WORKING_DIRECTORY=<build>/tests/ctest-scratch/<name> created at configure; the trap is named in tests/AGENTS.md (merged clusters paragraph). The same issue's other half: the make-driven corpus ctest legs ran --parallel nproc (48 on the dev host) against the AGENTS.md 9.1 house -j4 - replaced by CTEST_JOBS ?= 4 in GNUmakefile (both sites, NPROC removed, build.md row updated)."
 - key: bug:testing:win-mingw-coverage
   type: bug
   date: 2026-12-03
@@ -438,6 +470,11 @@ records:
   date: 2026-09-27
   importance: 0.9
   summary: "MCP-сервер памяти стартует read-only (SHARED_GRAPH_MEMORY_READONLY, дефолт 1); запись только после явного db_set_mode(readonly=false). Причина: защита от случайных/двойных write-агентов и молчаливой потери данных. Открытие БД сначала read-only; при WANNA_RECOVERY пользователь явно выбирает mdbx_chk или rw-open. Utterly_nosync исключён из ротации db_set_mode и доступен только через опасный db_enable_utterly_nosync."
+- key: decision:meta:background-round-cadence
+  type: decision
+  date: 2026-12-27
+  importance: 0.8
+  summary: "The owner's decision of 2026-12-27 on the background round cadence: the round runs on the ZCode automation skynet-schedule, launched by a FIXED start prompt - skynet/background-round-start-prompt.md (@anchor:background-round-start-prompt): in the skynet-schedule worktree, git checkout master && git pull, then execute the task in skynet/background-round-task.md (@anchor:background-round-task); the task description lives in git and the owner edits it as needed, the start prompt stays fixed; the environment specifics (host access, local notes, paths) stay in the automation configuration, never in the tracked files. Cadence: at least once every two weeks; the owner may run it more often, up to daily; if the automation is not running, the owner runs the round manually; nothing waits for the round and a task never starts it. The task file carries Goals, Procedure 1-8 (read the context; worktree setup; volume gate by commits since the last background round; drain into git; retrospect on the Analysis/Rules lines and metrics; repair with scan_anchors; document one slice of known gaps; report with the round's metrics), How the work is done (subagents, commits to the background-round branch only, one draft PR, additive/reversible), Limits. Merged into master via PR https://github.com/Mithril-mine/libmdbx-devel/pull/1256 (9195de06b). Author: the coordinator session sess_96449426, 2026-12-27; sources: issue https://github.com/Mithril-mine/libmdbx-devel/issues/1231, skynet/knowledge-codex.md @anchor:knowledge-codex-double-loop, skynet/AGENTS-swarm.md The background round."
 - key: decision:meta:backlog-reader
   type: decision
   date: 2026-12-08
@@ -463,6 +500,11 @@ records:
   date: 2026-12-06
   importance: 0.9
   summary: "Owner's decision of 2026-12-06 for libmdbx-devel: an issue is named by its full link - a markdown link or the full URL - in every text, the messages of commits included. The inaccuracy that allowed bare numbers was in CONTRIBUTING.md, which showed a closing signature with one; it is corrected by https://github.com/Mithril-mine/libmdbx-devel/pull/716 (merged as 16fe106a). The rule itself is AGENTS.md section 7 (a bare issue number is noise, commits and code included). The messages of the FUTEX locking flavor's commits were reworded to it before the merge (https://github.com/Mithril-mine/libmdbx-devel/pull/675, its review https://github.com/Mithril-mine/libmdbx-devel/pull/675#issuecomment-7464153380). Consequence for an agent: before publishing, scan the messages, the descriptions and the comments for a bare issue number with the links and the code spans removed - a quoted old text counts too; where a rule and the practice of the repository disagree (the subjects of master's commits carried bare numbers), the rule holds and the disagreement goes to the owner. Still the owner's decision, put on 2026-12-07: the example of the closing signature in AGENTS.md section 4, and the bare numbers of the development documents."
+- key: decision:meta:knowledge-codex
+  type: decision
+  date: 2026-12-27
+  importance: 0.95
+  summary: "Owner's decision of 2026-12-27: the knowledge process of the swarm is a top-level codex, not scattered prose - skynet/knowledge-codex.md (RU, the single canonical source of the knowledge-process rules; the other documents cite it and do not restate it). It defines what knowledge is and is not; the layers and their boundaries (git - the truth; the store shared-graph-memory - the index with keys, links and observations, exported into git by the background round; the session memory - working notes, not knowledge); the lifecycle of a unit of knowledge (birth -> proof from code, test or log -> three-level fixation: anchor at the site, lemma or document, store record with key and links -> export -> delivery -> use -> revision -> retirement by the owner); the delivery card (the coordinator gathers 5-10 lines from the store and the code graph before the task and hands it in the coder's and reviewer's briefs, every fact with its source; the contract is skynet/fix-review-cycle.md, @anchor:fix-review-cycle-knowledge-card); the roles; the find/record recipes (lookup by term, keys_list by prefix, recall by key prefix capped at ten, search mixes symbol bodies; the key grammar type:module:topic, topic at most three words, up to 30 chars, the canonical key is quoted back); the two loops with kaizen (single loop PDCA in a task; double loop per period: one result per recurring class by the funnel - advice at the point of use in the store, then a check if mechanizable, then a rule-change proposal to the owner; the discipline one proposal per class, one implemented improvement per period); the metrics (the knowledge card per task, consulted/recorded, hits/misses, the recurring classes, the cost of re-discovery; the target values are the owner's); the tooling as a servant, not a goal. The delivery of the codex: all six skills profiles and memory-hygiene carry it in the mandatory context (.opencode copies synced, SKILLS-UPDATED), AGENTS.md sections 4/8.7/10/11/14/15 cite it, the background round cadence is a scheduled automation (skynet-schedule, a separate task; until it exists the owner launches the round manually; the target weekly cadence is the owner's), the safe_store and normalize_key descriptions carry the key grammar pinned by tests/test_key_grammar_doc.py. Open to the owner: the skynet-schedule contract, the orphan branch knowledge (not integrated, not to be touched until the owner decides), two pre-existing profile defects (a dead link to docs/engineering/test-coverage.md in the testing profile; the B21 session id in the platform-build profile). Author: the coordinator session sess_96449426, 2026-12-27; sources: issue https://github.com/Mithril-mine/libmdbx-devel/issues/1231, PR https://github.com/Mithril-mine/libmdbx-devel/pull/1256, the advice decision:meta:lesson-advice-first."
 - key: decision:meta:lesson-advice-first
   type: decision
   date: 2026-12-08
@@ -498,6 +540,16 @@ records:
   date: 2026-12-08
   importance: 1.0
   summary: "step-already-did-the-work - a reuse point, not a rule: a branch that mirrors a sibling state checks whether the preceding step already did the work; covered by AGENTS.md §8.5. Considered on 2026-12-08, nothing to change. Source: https://github.com/Mithril-mine/libmdbx-devel/issues/767 (the round-2 review of PR 741)."
+- key: decision:meta:task-trail-mechanism
+  type: decision
+  date: 2026-12-27
+  importance: 0.9
+  summary: "Owner's decision of 2026-12-27: the trail of a task is to be a checked artifact, not a prose rule - the fix-review cycle opens a coder brief with the records found before the task (Consulted) and closes the coder report with where each found fact reached git (Recorded); the PR body of a swarm session carries three machine-readable lines (Knowledge-consulted, Knowledge-recorded, Analysis), checked by a script in CI for the swarm accounts only, a draft PR reported and a ready PR blocked; a knowledge gate hook is an experiment with a term and a rollback trigger. OUTCOME of the first implementation (PR https://github.com/Mithril-mine/libmdbx-devel/pull/1236, the same day): the owner judged the result as holding no proposal, solution or approach worthy of review; PR 1236 and the lemma PR 1234 are closed, the commits stay at refs/pull/1236/head (96f310360) and refs/pull/1234/head (1082362d1), the issue is released. Why it fell short: the check verifies a format, not a consultation; the only real enforcement was the hook, unmeasured and not installed; the causes that keep the sessions away from the store were documented, not removed - a record is not reachable from the code (the records of one subject sat in different key families, unlinked), search returns symbol bodies instead of records, the key grammar is stated nowhere at the point of use. Measured baseline: of the last 60 PR bodies 24 name the store by keyword; no workflow looked at a PR body; the reviewer profiles carry no MCP tools; the store keeps no usage counters. The cost of the attempt: about 57 million tokens of flash workers and reviewers. A next approach has to remove the causes or deliver the knowledge at the point of use, not add a format to fill. Author: the coordinator session sess_96449426; sources: issue https://github.com/Mithril-mine/libmdbx-devel/issues/1231 and the advice decision:meta:lesson-advice-first."
+- key: decision:meta:trail-ci-check
+  type: decision
+  date: 2026-12-27
+  importance: 0.7
+  summary: "The task-trail CI check landed on master (PR https://github.com/Mithril-mine/libmdbx-devel/pull/1236, merge d25cb99e1): tests/ci/check_task_trail.py verifies the four literal lines of a swarm PR body - Knowledge-consulted, Knowledge-recorded (a store key -> @anchor:<slug> or repo path, or none (<reason>)), Analysis (<slug>: <class> -> <outcome>, classes from AGENTS.md Self-improvement, or nothing to change (<reason>)), Rules (rule-change proposal <URL> or nothing to change (<reason>)); the trail is the LAST four recognized lines of the body (Rules/Analysis are common words, so a stray list item or a fenced/indented/quoted/HTML-commented line is not a trail line; two complete blocks are a duplicate); a pipe inside a parenthesized reason is allowed, a pipe outside is a violation; anchors resolve against the tree via the registry imported from scan_anchors.py; the workflow ci-task-trail runs on types: [opened, edited, synchronize, reopened, ready_for_review] (the bare pull_request default would miss edited and ready_for_review), for the swarm accounts only (a list in the workflow, skynetdqdkfa), a draft PR warns and a ready PR is blocked, exit 2 is an infrastructure failure; the existence of store keys is not checkable from CI - the coordinator and the reviewer check them. The contract lives in skynet/fix-review-cycle.md under @anchor:fix-review-cycle-knowledge-card (the canon of PR 1256), not duplicated. Split by the reviewer's request: the hook experiment is a separate PR 1269 (skynet/hooks/knowledge_gate.py, @anchor:agents-swarm-knowledge-gate-hook), the pr-scope URL fix PR 1270. Author: the coordinator session sess_96449426; sources: issue https://github.com/Mithril-mine/libmdbx-devel/issues/1231, PR 1236."
 - key: fact:build:cmake-notes
   type: fact
   date: 2026-09-27
@@ -593,6 +645,11 @@ records:
   date: 2026-12-08
   importance: 0.7
   summary: "`gh api` posts a comment body from a file only with `-F` (or `--input`); `-f body=@file` posts the literal argument — review answers were lost and junk comments had to be deleted twice in one PR ([PR #665](https://github.com/Mithril-mine/libmdbx-devel/pull/665), comment 7294763457); verify the posted comment reads back."
+- key: fact:meta:knowledge-branch-orphan
+  type: fact
+  date: 2026-12-27
+  importance: 0.6
+  summary: "The orphan branch knowledge exists in the repository (locally and on the renegatum remote) and is an LSM-model experiment (experience/{recent,compacted,principles,ref,state}); it has no merge-base with master (verified 2026-12-27) and is referenced nowhere in the tracked development tree. Status: an open question to the owner - do not delete it and do not use it in tasks until the owner decides (skynet/knowledge-codex.md, @anchor:knowledge-codex-orphan-knowledge-branch). Author: the coordinator session sess_96449426, 2026-12-27; sources: PR https://github.com/Mithril-mine/libmdbx-devel/pull/1256, issue https://github.com/Mithril-mine/libmdbx-devel/issues/1231."
 - key: fact:meta:knowledge-map
   type: fact
   date: 2026-09-27
@@ -618,6 +675,11 @@ records:
   date: 2026-12-08
   importance: 0.7
   summary: "Prose describing what a predicate checks names the predicate, never restates its comparison by hand — a hand-restated bound survives the predicate's change and becomes a contradiction (src/cursor.h is_filled: \"(unsigned)flags < z_eof_soft\" vs `flags < z_eof_hard`, [issue #677](https://github.com/Mithril-mine/libmdbx-devel/issues/677); [PR #745](https://github.com/Mithril-mine/libmdbx-devel/pull/745), comment 7514668606)."
+- key: fact:meta:renegatum-mcp-deploy
+  type: fact
+  date: 2026-12-28
+  importance: 0.7
+  summary: "The deployed copy of the shared-graph-memory server on renegatum (~/.local/share/shared-graph-memory/) lags the repository tree: the repo's mcp_server.py defines keys_list and vocab_list, the deployed copy does not - the ZCode subagent profiles (worker-glm-flash, the reviewers) list those tools and cannot launch; the harness refuses with 'Required MCP tool is not available in the parent MCP snapshot'. The launcher inserts its own bundled directory into sys.path, so the cure is the owner's pending renegatum deploy replacing that bundled mcp/ copy. Until then the background rounds run coordinator-side edits; the knowledge export on the host works with MDBX_SO_PATH pointing at any built libmdbx.so. Author: the background round session sess_00397a49, 2026-12-28; sources: the round's PR, the export of 2026-12-28."
 - key: fact:meta:static-assert-header
   type: fact
   date: 2026-12-08
@@ -678,6 +740,11 @@ records:
   date: 2026-12-09
   importance: 0.7
   summary: "TESTING TRAP (third time, found 2026-12-09 on the cut-API units, https://github.com/Mithril-mine/libmdbx-devel/pull/812): a test unit commits in the durable mode unless it asks for another - both APIs default to it: MDBX_SYNC_DURABLE = 0 in the C API (\"Default robust and durable sync mode\", mdbx.h) and durability::robust_synchronous in operate_parameters() of the C++ API (mdbx++/decl-env.h++), so the idiom operate_parameters().write_file_io() of PR 810 opens the environment durable too. A durable commit is a FlushFileBuffers on Windows: 312-389 ms on win-msvc-v145-x64, 67-79 ms on win-mscl-x64, 0-1 ms on Linux (timing probe runs 48395801143, 48395808569, 48395814435). A unit that commits per cell of a matrix grows from under a second to tens of seconds: cut-txn-error 2.38-13.02 s on the Windows cells and a timeout of 30 s on the first attempt of the gate (26.03 s on another cell); with MDBX_SAFE_NOSYNC (.lazy_weak_tail()) 0.49-3.40 s; delete-range-contracts 19.44-107.29 s -> 5.86-30.45 s. docs/engineering/test-durability-strategy.md says the opposite of the code: SYNC_DURABLE for crash-recovery tests only, SAFE_NOSYNC \"the default for most tests\". Earlier occurrences were fixed unit by unit: https://github.com/Mithril-mine/libmdbx-devel/issues/647 (two units), the unit of https://github.com/Mithril-mine/libmdbx-devel/pull/763 (found by a review). HOW TO APPLY: a unit that tests no durability opens its environment with .lazy_weak_tail() from the start - in the idiom line itself; a timeout of a cell is diagnosed from the durations of every test of the unit across the cells plus a timing probe, and the largest duration on the screen is not the culprit (two wrong diagnoses preceded this one: a one-off stall, the growth of the datafile). Trap of reasoning: the units were durable BEFORE their conversion to the C++ API as well (mdbx_env_open without a sync flag) - \"the conversion made them durable\" was false. Scale: about 119 constructions of operate_parameters() in 45 files of tests/ut on the durable default (a mechanical count). Open with the owner: https://github.com/Mithril-mine/libmdbx-devel/issues/817. Related: fact:api-cursor:empty-cut-eof, fact:testing:managed-txn-env."
+- key: fact:testing:engine-flags-latched
+  type: fact
+  date: 2026-12-26
+  importance: 0.6
+  summary: "A body-time mdbx_tst_setenv() can never arm an engine-consumed environment flag: engine flags (e.g. MDBX_DBG_LEGACY_MULTIOPEN) are latched once in mdbx_init() which runs from the loader constructor hooks before main; body-time setenv is a silent no-op for them — test-side arming is the MDBX_TEST_* variables read at their use sites, the process environment at registration, a standalone binary, or mdbx_setup_debug. Incident: the review of PR #1224 (issue #1188) caught a canonized false exception built on this no-op; cured by removing the setenv (the unit is flavor-independent), the truthful comment lives in tests/ut/issues/copy-onto-self-gh0450.c++."
 - key: fact:testing:env-files-guard
   type: fact
   date: 2026-12-20
@@ -713,6 +780,11 @@ records:
   date: 2026-12-09
   importance: 0.7
   summary: "TESTING TRAP (the closed pull request https://github.com/Mithril-mine/libmdbx-devel/pull/736, found 2026-12-08): an oracle of a test derived from the rule of the implementation proves the implementation only. The state matrix of the cut APIs ran every action from every cursor state and was GREEN on a regression: its oracle was the same rule as the code - the record MDBX_GET_CURRENT answers, read on a twin table. Three cross-reviews answered ok; an adversarial review with the task to disprove compared each family of actions with the behaviour of the parent and found three regressions. HOW TO APPLY: for a contract of the form \"action X equals the call Y\" the oracle is a DIFFERENTIAL TWIN - a second table with the same records, the same scenario, the call Y; then the code, the count and the records of both tables are compared. For every other action the expectation follows from the definition of its family of actions, and the families are listed before the oracle is written. Before a change of an admission is published, each family is compared with the parent: a difference where the parent was defined and safe is a regression, not a new semantics. A review verdict is no proof - for a doubtful place a separate reviewer is asked to disprove, and each claim is checked against the code or CI. MECHANICS: two cursors on one twin table cannot both repeat the delete of the same record, so the probe that consumes the cursor state (MDBX_GET_CURRENT) needs a THIRD table; the untouched twin serves the check that a refusal changed nothing. Where stated in git: the block comment of the state matrix in tests/ut/cursor/delete_range_contracts.c++ (cut_state_matrix). Proof: https://github.com/Mithril-mine/libmdbx-devel/pull/812 - cut_state_matrix checks the two record deletes against mdbx_cursor_del() on a twin table, and the admission of the closed pull request turns 4 tests red in both cells (CI runs 48184171333 and 48184176482). Related: fact:api-cursor:cut-admission."
+- key: fact:testing:parent-death-cascade
+  type: fact
+  date: 2026-12-28
+  importance: 0.6
+  summary: "The parent-death cascade contract of the test framework (the #1262 residuals, lane gh1262-parent-death): every process the framework spawns arms \"die with the parent\" — POSIX: prctl(PR_SET_PDEATHSIG, SIGKILL) per link with the expected-parent race probe (getppid vs the expected pid; a foreign parent = the wrong-parent case → SILENT _exit(EXIT_SUCCESS), the probe's refusal — the loud stderr+EXIT_FAILURE literal belongs to the prctl-call refusal only, not the wrong-parent case); Windows: the Job Object (actors_job), kill-on-close. The regression unit tests/ut/api/parent-death-cascade.c++ pins: the orphaned grandchild is reaped with WTERMSIG==SIGKILL (the test as PR_SET_CHILD_SUBREAPER to wait for it), the foreign-parent refusal, the Job-Object kill-on-close (Windows cells). Lemma: tests/AGENTS.md @anchor:framework-parent-death-cascade; helper: tests/support/parent-death.h++ (single copy; framework callers via utils.h++ re-include). Windows behavior proven by the Windows CI cells running the unit; both mingw widths -Werror syntax-proven locally."
 - key: fact:testing:pin-insert-position
   type: fact
   date: 2026-12-10
@@ -743,6 +815,16 @@ records:
   date: 2026-12-13
   importance: 0.7
   summary: "FINAL (measured, supersedes both earlier versions): on the windows-latest GitHub runner fleet a line written through the stdout that ctest captures costs about 1.1 ms (1,268 ns on Linux) - the fleet taxes per-line captured output, not libmdbx (every engine call around it is sub-microsecond there). Measured by timing the parts of a mechanics-measure scenario on such a runner: 1,097,668 of 2,203,207 ns per scenario is the printf of one ~250-byte line through the pipe. The only fast-scope units taxed are the only ones printing tens of thousands of lines in release cells: mechanics-measure (22.4k own CM lines - the 120 s kills of issue 749) and reverse-insertions (73.5k trace lines - 32-168 s against 0.49 s on windows-2022); get-cached prints nothing in release (its 91k log lines are DEBUG-only) and is fast. Chatty-on-DEBUG units are NOT taxed - check what a unit prints in the release configuration, not in a debug build. Fix: per-scenario records go to a file (mechanics-measure.log, removed on exit), traces gated behind an env switch (MDBX_REVERSE_VERBOSE) - PR 889. Refuted en route: per-transaction OS locking, stdout per se (it is the captured-pipe path that costs), clock reads, probe bus. Method: segment timers inside the unit, reported by a deliberate FAIL so --output-on-failure dumps them; syscall profile with strace on Linux; cell-metrics correlation across all cells of one run."
+- key: fact:tools:dump-format
+  type: fact
+  date: 2026-12-28
+  importance: 0.75
+  summary: "The dump/load text format VERSION=4 (issue 1291, the owner's decided design): a dump whose table names are all \"representable\" is written exactly as VERSION=3 today (byte-identical, zero churn); a dump containing at least one unrepresentable name is written VERSION=4, and within v4 EVERY table section carries the marked pair database-len=<N> + database=<lowercase hex of N bytes> (uniform, no mixing). The safe set (bytes that survive the header line verbatim) = 0x20-0x7E and 0x80-0xFF; anything else (NUL, newline, CR, Ctrl-Z, the LINE_SENTINEL 0x01, control range) makes the name unrepresentable - the exact complement check is tool_data_has_control(), stated at @anchor:dump-v4-name-safe-set in src/tools/dump.c. New load: accepts 3 and 4; in v3 a database-len line directly preceding database= switches that one name to hex decoding (the unambiguous marker - a real plain name never carries it, so clean v3 data cannot be distorted); in v4 every name decodes via the pair; decode failure (bad hex, length mismatch, dangling marker, markerless database= in v4) = loud exit; tables open via mdbx_dbi_open_ex2 (length-explicit). OLD load: hits the existing VERSION check (unsupported value 4) and exits loudly - the loudness mechanism, proven on a pre-lane binary (v0.15.0-1277: rc=1 with the message; the lane's load: rc=0). Supersedes: the #1276 NUL-named-table dump refusal and the gh0072 control-char dump refusal (both now represented via v4); -l prints unprintable names sanitized. Round-trip: dump v4 -> load -> re-dump byte-identical (proven on a NUL+control-byte name). Bottom-up compat: v3 dumps readable by everything forever; old dumps of exotic-named tables never existed (the old dump refused)."
+- key: fact:tools:dump-nul-key
+  type: fact
+  date: 2026-12-28
+  importance: 0.7
+  summary: "mdbx_dump -a NUL-key classification (issue 1235, PR lane gh1235): the fix implements the INV-T1 partition contract of fact:verification:tools-contracts in the shipped tool. (1) Each MAIN key outside the named-tables partition is probed by mdbx_dbi_open_ex2(MDBX_DB_ACCEDE); MDBX_INCOMPATIBLE => the record rides the trailing MAIN raw section (no database= header, load restores it to the main table); other probe errors => clean failure, never silent loss. (2) A key longer than the max key size classifies as raw the same way (the probe refuses it before any name-validity question). (3) NUL-EMBEDDING keys are never table names (stay raw); a NUL-NAMED table is accepted by the ENGINE via mdbx_dbi_open2 (length-explicit slice; dbi_open validates only the length) but the TEXT dump format cannot represent the name (dump_tbl truncates at the NUL, the database= header carries no length) — the tool refuses with MDBX_EINVAL + stderr before emitting a truncated name. (4) The refusal is atomic: checked before any section is emitted. Pinned by tests/ut/issues/dump-a-nul-raw-keys-gh1235.c++ (issue-shape leg, NUL-named refusal, long keys, atomicity, -q quiet). Truncated names in old dumps: a dump made by the pre-fix tool of a NUL-named table emitted the name cut at the NUL — the load side then created a SHORTER-NAMED table; the fix's refusal prevents new truncations, old dumps load as they loaded."
 - key: fact:tools:gcc-wrestrict-array
   type: fact
   date: 2026-12-18
@@ -833,11 +915,21 @@ records:
   date: 2026-12-08
   importance: 0.7
   summary: "A test that exercises a loop drives the state so the loop takes its second round — the first form re-read the lock word before its CAS, the CAS succeeded and the retry loop under test was never taken; the final test raises the flag on the value the heal read (dead-owner.c++; [PR #675](https://github.com/Mithril-mine/libmdbx-devel/pull/675), comment 7457640355)."
+- key: proc:meta:mcp-suite-needs
+  type: proc
+  date: 2026-12-27
+  importance: 0.6
+  summary: "The full pytest suite of the shared-graph-memory module (pytest skynet/MCP-shared-graph-memory/tests -q) needs the host libmdbx build first: run python3 skynet/MCP-shared-graph-memory/tools/build_libmdbx.py (the ci-mcp-shared-graph-memory cell's own sequence); without it the DB fixtures fail en masse with OSError cannot load library libmdbx.so (a cffi load error, change-independent - a stash baseline proved it). Verified 2026-12-27 by a worker of the knowledge-codex PR. Author: the coordinator session sess_96449426; sources: PR https://github.com/Mithril-mine/libmdbx-devel/pull/1256, skynet/MCP-shared-graph-memory/tests/."
 - key: proc:meta:not-run-configure
   type: proc
   date: 2026-12-08
   importance: 0.7
   summary: "A \"not run\"/\"not covered\" claim is stated from the cell's own configure summary and test registration, the way a \"passed\" is — \"no cell arms the probes on the flavor\" was repeated for nine rounds while the summaries said MDBX_PROBES: ON ([PR #675](https://github.com/Mithril-mine/libmdbx-devel/pull/675), comment 7443951221)."
+- key: proc:meta:pr-diagnosis-describes
+  type: proc
+  date: 2026-12-27
+  importance: 0.7
+  summary: "A diagnosis comment of an in-flight pull request describes THAT pull request's code, not master: a fact taken from it (the Windows suspension arm grants MDBX_MRESIZE_MAY_UNMAP to the growth pickup - true on the PR's head, false on master, where the pickup passes flags 0 and the arm never runs) entered a coder brief and from it a lemma, and the coder's own check missed it because it verified what the arm adds, not when it runs. Rule of thumb: before a fact from another PR's discussion enters a brief, re-trace it on the base revision; state every thesis about a branch together with its entry condition. Incident: the first review of PR https://github.com/Mithril-mine/libmdbx-devel/pull/1234 on 2026-12-27. Author: the coordinator session sess_96449426. Related: decision:windows-mmap:rdonly-never-moved."
 - key: proc:meta:reachability-verdict-sourced
   type: proc
   date: 2026-12-08
@@ -853,6 +945,11 @@ records:
   date: 2026-12-08
   importance: 0.7
   summary: "A rule-text change is reviewed by the mechanism the words prescribe (does the form actually work), the twins (copies, the GIGACODE.md symlink, the `*-for-amalgama` variants, the dist mapping) and the section citations — AGENTS.md's `Closes #N` example survived CONTRIBUTING.md's correction ([PR #737](https://github.com/Mithril-mine/libmdbx-devel/pull/737), comment 7488712031)."
+- key: proc:meta:scan-anchors-indexed
+  type: proc
+  date: 2026-12-27
+  importance: 0.55
+  summary: "tools/scan_anchors.py of the memory module (skynet/MCP-shared-graph-memory/tools/scan_anchors.py) enumerates the source files with `git ls-files`: a new file is scanned only after `git add`, so a `--check` on a tree with an untracked new file reports green without having seen it - stage a new file before trusting the check. Verified in the scanner's code on 2026-12-27 (the module docstring and the helper that runs `git ls-files -z`). Author: the coordinator session sess_96449426; found in PR https://github.com/Mithril-mine/libmdbx-devel/pull/1234."
 - key: proc:meta:set-e-chains
   type: proc
   date: 2026-12-08
@@ -868,6 +965,16 @@ records:
   date: 2026-12-08
   importance: 0.7
   summary: "When two consecutive fixes change nothing observable, stop patching and instrument: one CI round of temporary ERROR()-probe verdicts (16,534 lines) answered where the writers sat and ended the macOS strand of [PR #675](https://github.com/Mithril-mine/libmdbx-devel/pull/675) in two rounds (comments 7299491138, 7299935269, 7300416928)."
+- key: proc:meta:store-key-grammar
+  type: proc
+  date: 2026-12-27
+  importance: 0.7
+  summary: "The store key grammar, stated from skynet/MCP-shared-graph-memory/mcp/normalize.py (the function _normalize_topic): exactly three segments type:module:topic; the module and the topic must be in the vocabulary (a new one is registered on the first write); the topic is lowercased, split into words, loses the stop words (the, a, of, for, to, with, and, or...; the Russian ones too) and every word containing a digit, keeps AT MOST THREE WORDS joined by dashes. A topic of more than three words, or one with stop words or digit-words, is silently rewritten to the canonical form and safe_store returns the resulting key in its answer - read the returned key back and cite exactly it (on 2026-12-27 four requested topics of four words came back cut to three: store-lookup-without-key became store-lookup-without, workflow-header-no-counts became workflow-header-no). A topic longer than 30 characters after normalization, or an empty one, is REFUSED with an error, not rewritten. Name a record with three content words from the start. Author: the coordinator session sess_96449426, 2026-12-27; corrected the same day after a worker read the code (the first wording said a long topic is rewritten - the code refuses it); the git statement is PR https://github.com/Mithril-mine/libmdbx-devel/pull/1236."
+- key: proc:meta:store-lookup-without
+  type: proc
+  date: 2026-12-27
+  importance: 0.75
+  summary: "Finding a store record without its key, stated from the server's implementation (skynet/MCP-shared-graph-memory/mcp/store.py): lookup by a term returns the record keys through the inverted index; recall takes a literal key PREFIX (bug:osal:*), so a glob in the middle (*:windows-mmap:*) finds nothing; search mixes the structural layer into its answer and a symbol hit carries the full function body - a query in common words costs thousands of tokens of irrelevant bodies, so lookup and recall serve records and search is used only with a small limit. Stated in git at skynet/AGENTS-swarm.md, the shared-graph-memory.mdbx subsection, by PR https://github.com/Mithril-mine/libmdbx-devel/pull/1236. Author: the coordinator session sess_96449426, 2026-12-27; observed on the live server the same day (two search calls returned about thirty thousand tokens of symbol bodies). Related: decision:meta:task-trail-mechanism."
 - key: proc:meta:teardown-unit-boundaries
   type: proc
   date: 2026-12-08
@@ -878,6 +985,16 @@ records:
   date: 2026-12-08
   importance: 0.7
   summary: "A synchronization primitive added to a test is checked on its unwind paths as well as its happy path — a start-together gate turned a throwing thread creation into a hang of the test (dead-owner.c++, caught before the push; [PR #675](https://github.com/Mithril-mine/libmdbx-devel/pull/675), comment 7457640355)."
+- key: proc:meta:workflow-header-no
+  type: proc
+  date: 2026-12-27
+  importance: 0.6
+  summary: "tests/ci/validate-config.py (its count-statements check, the constants COUNT_DOC_PLACES and COUNT_WORKFLOW_DIR and the function that iterates the statements) rejects count statements - numbers of cells, jobs or flavors - in the headers of the workflows under .github/workflows and in the named documents: the registry tests/ci/config.json is the one source of the counts. A new workflow header states no numbers. Verified in the validator's code on 2026-12-27 by PR https://github.com/Mithril-mine/libmdbx-devel/pull/1236 (the workflow ci-task-trail.yml was written under this rule). Author: the coordinator session sess_96449426."
+- key: proc:meta:zcode-hooks-facts
+  type: proc
+  date: 2026-12-28
+  importance: 0.6
+  summary: "ZCode hooks as read from the harness bundle on 2026-12-27; three items measured live by the background round on 2026-12-28 (the session journals). Measured: the hook input DOES carry the mcp__<server>__<tool> names for both the deferred-wrapped and the resident MCP calls; the denial reason DOES reach the model (the deny JSON with its reason was quoted back); the journal and the consult state follow the session's CURRENT cwd - a session moving checkout->worktree switches journals mid-session and its consult count resets, an observed false denial (the consult registered in the checkout journal, the edit denied against the fresh worktree journal), and a worktree journal dies with the worktree cleanup. Still unmeasured: the per-call latency under the real harness, whether ${ZCODE_PROJECT_DIR} expands in the command string. The configuration is the top-level hooks key of <repo>/.zcode/config.json (git-ignored, per machine) and needs hooks.enabled: true; a matcher is a case-sensitive regular expression over the tool name; the input is JSON on stdin (session_id, hook_event_name, tool_name, tool_input, cwd); the output is a strict JSON (PreToolUse hookSpecificOutput.permissionDecision of allow, ask or deny, with permissionDecisionReason) or exit code 2 for a deny; a workspace hook runs only after the owner's approval in the client, bound to the hook text. Source: skynet/AGENTS-swarm.md @anchor:agents-swarm-knowledge-gate-hook; the git statement is PR https://github.com/Mithril-mine/libmdbx-devel/pull/1236. Author: the coordinator session sess_96449426, 2026-12-27; the measurement merged by the background round session sess_00397a49, 2026-12-28."
 - key: proc:practice:alice-consult-implementations
   type: proc
   date: 2026-09-26
@@ -995,9 +1112,63 @@ links:
 - subject: decision:meta:no-swarm-state
   predicate: related-to
   object: proc:meta:background-round
+- subject: fact:meta:renegatum-mcp-deploy
+  predicate: related-to
+  object: proc:meta:background-round
+- subject: decision:meta:background-round-cadence
+  predicate: related-to
+  object: decision:meta:knowledge-codex
+- subject: fact:meta:knowledge-branch-orphan
+  predicate: related-to
+  object: decision:meta:knowledge-codex
+- subject: decision:meta:trail-ci-check
+  predicate: related-to
+  object: decision:meta:knowledge-codex
+- subject: decision:meta:knowledge-codex
+  predicate: related-to
+  object: decision:meta:lesson-advice-first
+- subject: decision:meta:knowledge-codex
+  predicate: related-to
+  object: decision:meta:task-trail-mechanism
+- subject: decision:meta:knowledge-codex
+  predicate: related-to
+  object: proc:meta:store-lookup-without
+- subject: decision:meta:knowledge-codex
+  predicate: related-to
+  object: proc:meta:store-key-grammar
+- subject: decision:meta:knowledge-codex
+  predicate: related-to
+  object: proc:meta:mcp-suite-needs
 - subject: decision:meta:issue-named-full
   predicate: related-to
   object: decision:meta:history-rewrite-policy
+- subject: decision:meta:trail-ci-check
+  predicate: related-to
+  object: decision:meta:task-trail-mechanism
+- subject: decision:meta:trail-ci-check
+  predicate: related-to
+  object: proc:meta:zcode-hooks-facts
+- subject: decision:meta:task-trail-mechanism
+  predicate: related-to
+  object: decision:meta:lesson-advice-first
+- subject: proc:meta:store-lookup-without
+  predicate: related-to
+  object: decision:meta:task-trail-mechanism
+- subject: proc:meta:zcode-hooks-facts
+  predicate: related-to
+  object: decision:meta:task-trail-mechanism
+- subject: proc:meta:store-key-grammar
+  predicate: related-to
+  object: decision:meta:task-trail-mechanism
+- subject: decision:meta:task-trail-mechanism
+  predicate: related-to
+  object: proc:meta:workflow-header-no
+- subject: decision:meta:task-trail-mechanism
+  predicate: related-to
+  object: proc:meta:scan-anchors-indexed
+- subject: proc:meta:store-key-grammar
+  predicate: related-to
+  object: proc:meta:store-lookup-without
 - subject: fact:core:sync-modes
   predicate: related-to
   object: decision:meta:lru-sync-design
@@ -1067,3 +1238,6 @@ links:
 - subject: proc:testing:ci-red-proof
   predicate: extends
   object: proc:testing:ci-single-cell
+- subject: fact:tools:dump-format
+  predicate: related-to
+  object: fact:tools:dump-nul-key

@@ -207,6 +207,17 @@
   environment variables are such state too: their set/restore goes through
   `mdbx_tst_setenv()`/`mdbx_tst_unsetenv()` of
   [tests/ut/test-env.h++](ut/test-env.h++).
+<!-- @anchor: tests-agents-md-engine-flags-latched -->
+- **A body-time `mdbx_tst_setenv()` never arms an engine-consumed flag** —
+  the engine flags (e.g. `MDBX_DBG_LEGACY_MULTIOPEN`) are latched once in
+  `mdbx_init()`, which runs from the loader constructor hooks before `main`;
+  a body-time setenv is a silent no-op for them. The test-side arming of the
+  engine behavior is the `MDBX_TEST_*` variables read at their use sites, the
+  process environment at registration, a standalone binary, or
+  `mdbx_setup_debug()` (issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/1188; the truthful
+  site comment lives in
+  [tests/ut/issues/copy-onto-self-gh0450.c++](ut/issues/copy-onto-self-gh0450.c++)).
 - **A binary merge keeps an explicit isolation list** — the fork scenarios,
   the probe-fault families, the linkage specials (`--wrap`, static/dlsym),
   the compile-flag units (`MDBX_PROBES`) and the self-exec children stay out
