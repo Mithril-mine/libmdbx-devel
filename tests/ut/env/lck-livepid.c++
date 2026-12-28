@@ -21,10 +21,13 @@
 ///    a child that opens and then closes its own environment;
 ///  - the release at env close while the opener is still alive (the
 ///    explicit clear, not the kernel's death-release).
-/// The first two fail on the pre-change code, where the byte was taken
-/// lazily at the first reader registration (mvcc_bind_slot) and a
-/// write-only opener read as dead while alive; the third pins the release
-/// side of the same lifecycle. The sibling-close restore under the legacy
+/// The first one fails on the pre-change code, where the byte was taken
+/// lazily at the first reader registration (mvcc_bind_slot). The second one
+/// tells the verdict only: a write-only opener read as dead while alive on
+/// that code, but since
+/// https://github.com/Mithril-mine/libmdbx-devel/issues/1318 the byte of the
+/// data file answers for it as well. The third pins the release side of the
+/// same lifecycle. The sibling-close restore under the legacy
 /// multi-open mode lives in the `lck-livepid-legacy` source, for it must
 /// run in a process whose locking was chosen before any open.
 

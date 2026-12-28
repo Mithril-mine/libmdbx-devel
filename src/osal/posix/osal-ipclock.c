@@ -215,9 +215,6 @@ static int mutex_lock_portion(osal_ipclock_t *ipc, const unsigned microseconds) 
 #endif /* _POSIX_TIMEOUTS */
 }
 
-/* Whether there is such a process or a thread at all; an unclear answer means there is. */
-static bool pid_exists(const uint32_t id) { return kill((pid_t)id, 0) == 0 || errno != ESRCH; }
-
 /* Whether the thread belongs to one of the other processes which work with the
  * DB, with a pid in the given range, by their bytes in the given file. */
 static bool thread_attached(MDBX_env *env, const mdbx_filehandle_t fd, const uint32_t tid, uint32_t from, uint32_t to) {
@@ -226,7 +223,7 @@ static bool thread_attached(MDBX_env *env, const mdbx_filehandle_t fd, const uin
     const int err = lck_livepid_lookup(fd, from, to, &pid);
     if (err == MDBX_RESULT_FALSE)
       return false;
-    if (err != MDBX_RESULT_TRUE || !pid_exists(pid) /* the process of another pid-namespace */)
+    if (err != MDBX_RESULT_TRUE || !osal_pid_exists(pid) /* the process of another pid-namespace */)
       return true /* unknown is not dead */;
     if (thread_probe(pid, tid) != ESRCH) {
       atomic_store32(&env->ipclock_owner_pid, pid, mo_Relaxed);
@@ -267,7 +264,7 @@ static bool owner_is_dead(MDBX_env *env, const uint32_t owner) {
    * drops the one of the lck-file, so who has missed the latter and asks about the
    * former after that, finds it. The other way round both could be missed. */
   return !thread_attached(env, env->lck_mmap.fd, owner, 1, LCK_RESCUE_BYTE) &&
-         !(pid_exists(owner) && thread_attached(env, env->lazy_fd, owner, 1, LCK_RESCUE_BYTE));
+         !(osal_pid_exists(owner) && thread_attached(env, env->lazy_fd, owner, 1, LCK_RESCUE_BYTE));
 }
 
 /* Gives the mutex of the dead owner to the calling thread. Returns

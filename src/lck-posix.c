@@ -36,7 +36,8 @@
  *    и оперирует только всем файлом целиком.
  *  - Для контроля процессов, работающих с БД, используются однобайтовые
  *    range-блокировки lck-файла посредством fcntl(F_SETLK). При этом
- *    в качестве позиции используется pid процесса.
+ *    в качестве позиции используется pid процесса. Если этот байт свободен,
+ *    а процесс есть, проверяется такой же байт dxb-файла.
  *  - Для первоначального захвата и shared/exclusive выполняется блокировка
  *    основного файла БД и при успехе lck-файла.
  *
@@ -561,8 +562,20 @@ int lck_livepid_clear(MDBX_env *env) {
 
 int lck_livepid_check(MDBX_env *env, uint32_t pid) {
   ASSERT(env->lck_mmap.fd != INVALID_HANDLE_VALUE);
+  ASSERT(env->lazy_fd != INVALID_HANDLE_VALUE);
   ASSERT(pid > 0);
-  return lck_op(env->lck_mmap.fd, op_getlk(), F_WRLCK, pid, 1);
+  const int rc = lck_op(env->lck_mmap.fd, op_getlk(), F_WRLCK, pid, 1);
+  if (rc != MDBX_RESULT_FALSE || pid == (uint32_t)env->pid || !osal_pid_exists(pid))
+    return rc;
+  /* The byte of the lck-file is free, but the process exists, and it is another
+   * one. It is a zombie, or a stranger which was given the pid of a dead one, or
+   * it is alive and has lost the byte, for a moment or for longer: the classic
+   * locks are dropped by a close of any descriptor of the file. But it holds the
+   * same byte of the data-file (lck_seize()), and lck_destroy() takes that one
+   * back before it closes the lck-file. So who has not found the first byte,
+   * finds the second one, if it asks in this order, see
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1318. */
+  return lck_op(env->lazy_fd, op_getlk(), F_WRLCK, pid, 1);
 }
 
 #if MDBX_LOCKING == MDBX_LOCKING_POSIX2001
@@ -971,10 +984,10 @@ __cold int lck_sibling_restore(MDBX_env *const sibling) {
   if (!classic_locks_p())
     return MDBX_SUCCESS;
   /* The process-liveness byte is taken back first, by the non-blocking
-   * F_SETLK: while it is absent the live sibling reads as dead, with all that
-   * follows for a process believed dead - the stale-reader cleanup and the
-   * liveness probes of the flavors that reclaim a dead owner's lock. The
-   * operational byte follows: an opener that has got this byte exclusively in
+   * F_SETLK: while it is absent, only the byte of the data-file tells the live
+   * sibling from a dead one, for the stale-reader cleanup and for the flavors
+   * that reclaim a dead owner's lock (lck_livepid_check()). The operational
+   * byte follows: an opener that has got this byte exclusively in
    * the meantime (lck_seize) makes its F_SETLKW wait, and the liveness byte
    * must not be absent for that long. When the liveness restore fails, the
    * operational byte is not taken back either: the sibling is flagged as
@@ -1190,10 +1203,10 @@ __cold int lck_destroy(MDBX_env *env, MDBX_env *inprocess_neighbor, const mdbx_p
      * order is load-bearing as before: the lck close drops the siblings'
      * locks of that file for a moment, and this lock of the dxb-file is
      * what keeps a fresh opener that needs the write lock out of the
-     * database while they are being taken back. The MDBX_LOCKING_POSIX2001
-     * flavor relies on the same order: at any moment the process holds the
-     * byte of its pid in one of the two files at least, by which the live
-     * owner of a lock is told from a dead one (the lemma
+     * database while they are being taken back. By the same order the others
+     * know that the process is alive: at any moment it holds the byte of its
+     * pid in one of the two files at least (lck_livepid_check(), and for the
+     * owners of the MDBX_LOCKING_POSIX2001 locks the lemma
      * `@anchor:nonrobust-mutex-takeover`,
      * docs/engineering/libmdbx-invariants/lemma-nonrobust-mutex-takeover.md).
      * The neighbors here may
