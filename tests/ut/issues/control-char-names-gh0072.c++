@@ -20,6 +20,7 @@
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -39,9 +40,12 @@ namespace {
 // A table name may contain any byte except NUL, so a name containing a newline
 // made `mdbx_dump` emit a second `database=` header line (routing the restore
 // into a different table) and leaked control/escape sequences into the
-// terminal through `mdbx_dump -l` and `mdbx_stat -a`. Dumping such a table is
-// now refused, listing/stat print a sanitized name, and `mdbx_load` rejects a
-// `database=` header value that contains control characters.
+// terminal through `mdbx_dump -l` and `mdbx_stat -a`. Listing/stat print a
+// sanitized name, and `mdbx_load` rejects a `database=` header value that
+// contains control characters. The dump side first refused such tables; since
+// the VERSION=4 grammar of https://github.com/Mithril-mine/libmdbx-devel/issues/1291
+// it represents them (the `database-len=` + hex `database=` marked pair), and
+// an older mdbx_load refuses such a dump loudly at its VERSION check.
 
 static const std::string dump_tool = tool_runner::tool_path("mdbx_dump");
 static const std::string load_tool = tool_runner::tool_path("mdbx_load");
@@ -82,15 +86,55 @@ static int run_tool(const std::vector<std::string> &args, const char *stdout_fil
   return tool_runner::run(args, nullptr, stdout_file);
 }
 
-TEST(control_char_names_gh0072, dump_refuses_control_char_table_name) {
-  const env_files_guard guard({"issue72.mdbx", "issue72-list.mdbx", "issue72-stat.mdbx"});
+TEST(control_char_names_gh0072, dump_represents_control_char_table_name_as_v4) {
+  const env_files_guard guard({"issue72.mdbx", "issue72-v4.dump", "issue72-v4-restored.mdbx"});
   MDBX_TST_TIMEOUT_SKIP();
   const char *const dbname = "issue72.mdbx";
+  const char *const dumpname = "issue72-v4.dump";
+  const char *const restored = "issue72-v4-restored.mdbx";
   remove_env(dbname);
   create_hostile_db(dbname);
 
-  EXPECT_NE(run_tool({dump_tool, "-a", dbname}), 0) << "dumping a table whose name breaks the header format must fail";
+  /* Superseded by the VERSION=4 grammar of
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1291 (the
+   * dump-v4-name-safe-set anchor): a name with a newline (or any other
+   * control byte) can no longer break the header format - the dump
+   * represents it by the marked pair `database-len=` + the lowercase hex
+   * of the name's bytes, and an older mdbx_load refuses such a file
+   * loudly at its VERSION check. `x` + LF + `y` is 3 bytes: 780a79. */
+  ASSERT_EQ(0, run_tool({dump_tool, "-q", "-a", "-f", dumpname, dbname}))
+      << "dumping a table with a control-character name must represent it, not fail";
+  {
+    std::ifstream in(dumpname, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+    EXPECT_NE(std::string::npos, text.find("VERSION=4\n")) << "an unrepresentable name makes the file a VERSION=4 one";
+    EXPECT_NE(std::string::npos, text.find("database-len=3\ndatabase=780a79\n"))
+        << "the marked pair must carry the newline-named table: " << text;
+  }
+  /* the round-trip: the restored table answers under its exact name */
+  ASSERT_EQ(0, run_tool({load_tool, "-q", "-f", dumpname, restored}));
+  {
+    /* the idiom of create_hostile_db above: an explicit modest upper
+     * bound, since the dump carries the geometry to mdbx_load anyway */
+    mdbx::env_managed env(
+        restored,
+        mdbx::env_managed::create_parameters().set_geometry(mdbx::geometry(-1, -1, 16 << 20)).set_file_mode_bits(0644),
+        mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
+    mdbx::txn_managed txn = env.start_read();
+    const char newline_name[] = {'x', '\n', 'y'};
+    MDBX_val name = {(void *)newline_name, sizeof(newline_name)};
+    MDBX_dbi sub = 0;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open2(txn.handle(), &name, MDBX_DB_ACCEDE, &sub));
+    MDBX_stat st;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn.handle(), sub, &st, sizeof(st)));
+    ASSERT_EQ(1u, st.ms_entries) << "the newline-named table must be restored with its record";
+    ASSERT_NO_THROW(txn.abort());
+    ASSERT_NO_THROW(env.close());
+  }
 
+  remove(dumpname);
+  remove_env(restored);
   remove_env(dbname);
 }
 

@@ -35,12 +35,15 @@ namespace {
  * MDBX_INCOMPATIBLE - or MDBX_EINVAL for a key longer than the engine's
  * table-name bound, which `dbi_open()` rejects before looking at the
  * record at all - and rides the trailing MAIN section. The named tables'
- * sections are emitted only after the whole scan, so the refusal below
- * never leaves a partial dump. A table whose NAME carries an embedded NUL
+ * sections are emitted only after the whole scan, so the file's format is
+ * uniform from its first line. A table whose NAME carries an embedded NUL
  * is accepted by the engine (`mdbx_dbi_open2()` takes the name as a
- * slice), but the dump text format cannot carry it (the `database=` header
- * is a text line), so the dump refuses it with an error - the owner's
- * decision, not a silent loss; the dump format and the load side carry
+ * slice); the dump format represents such names since the VERSION=4
+ * grammar of https://github.com/Mithril-mine/libmdbx-devel/issues/1291
+ * (the `database-len=` + hex `database=` pair, which superseded the
+ * former NUL-named refusal - the old tools refuse a VERSION=4 dump
+ * loudly at their VERSION check): the legs below pin the representation
+ * and the byte-exact round-trip. The dump format and the load side carry
  * NUL-keyed records fine (the load-side sibling was fixed by the
  * load-nul-byte-silent-truncation of
  * https://github.com/Mithril-mine/libmdbx-devel/issues/485). */
@@ -168,24 +171,50 @@ void create_nul_named_table_db(const char *path) {
   ASSERT_NO_THROW(env.close());
 }
 
-TEST(dump_a_nul_raw_keys_gh1235, dump_a_refuses_nul_named_table) {
-  const env_files_guard guard({"issue1235-nulname.mdbx", "issue1235-nulname.dump", "issue1235-nulname.err"});
+TEST(dump_a_nul_raw_keys_gh1235, dump_a_represents_nul_named_table_as_v4) {
+  const env_files_guard guard({"issue1235-nulname.mdbx", "issue1235-nulname.dump", "issue1235-nulname-restored.mdbx",
+                               "issue1235-nulname-redump.dump"});
   const char *const dbname = "issue1235-nulname.mdbx";
   const char *const dumpname = "issue1235-nulname.dump";
-  const char *const errname = "issue1235-nulname.err";
+  const char *const restored = "issue1235-nulname-restored.mdbx";
+  const char *const redump = "issue1235-nulname-redump.dump";
   create_nul_named_table_db(dbname);
 
-  /* The dump text format cannot carry a NUL-containing table name (the
-   * `database=` header is a text line), so the dump must refuse with a
-   * non-zero exit - the owner's decision - and name the cause on stderr,
-   * never exit 0 with the table silently lost (the unfixed tool's
-   * behaviour: it exited 0 and lost the table). */
-  ASSERT_NE(0, tool_runner::run({dump_tool, "-a", "-f", dumpname, dbname}, nullptr, nullptr, errname));
-  const std::string err = read_text(errname);
-  EXPECT_NE(std::string::npos, err.find("refuse to dump a table whose name contains an embedded NUL"))
-      << "the refusal must name the cause: " << err;
-  EXPECT_EQ(std::string::npos, err.find("mdbx_cursor_get"))
-      << "the refusal must not be followed by the mislabeled mdbx_cursor_get() line: " << err;
+  /* The VERSION=4 grammar (the dump-v4-name-safe-set anchor of
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1291) supersedes
+   * the former refusal: the dump must succeed and represent the NUL-named
+   * table by the marked pair (`database-len=` + the name's bytes as
+   * lowercase hex), never exit 0 with the table silently lost (the
+   * unfixed tool's behaviour) and never refuse (the interim behaviour).
+   * `na` + NUL + `me` is 5 bytes: 6e61006d65. */
+  ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", dumpname, dbname}));
+  const std::string text = read_text(dumpname);
+  EXPECT_NE(std::string::npos, text.find("VERSION=4\n")) << "an unrepresentable name makes the file a VERSION=4 one";
+  EXPECT_NE(std::string::npos, text.find("database-len=5\ndatabase=6e61006d65\n"))
+      << "the marked pair must carry the NUL-named table: " << text;
+
+  /* the round-trip: `mdbx_load` of the v4 dump restores the table under
+   * its exact NUL-bearing name, and the re-dump is byte-identical */
+  ASSERT_EQ(0, tool_runner::run({load_tool, "-q", "-f", dumpname, restored}));
+  {
+    mdbx::env_managed env = open_shape_env(restored);
+    mdbx::txn_managed txn = env.start_read();
+    MDBX_val name = {(void *)nul_table_name, sizeof(nul_table_name)};
+    MDBX_dbi named = 0;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open2(txn.handle(), &name, MDBX_DB_ACCEDE, &named));
+    MDBX_stat st;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn.handle(), named, &st, sizeof(st)));
+    ASSERT_EQ(1u, st.ms_entries) << "the NUL-named table must be restored with its record";
+    MDBX_val k = {(void *)"nk", 2}, value = {nullptr, 0};
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), named, &k, &value));
+    ASSERT_EQ(2u, value.iov_len);
+    ASSERT_EQ(0, memcmp(value.iov_base, "nv", 2)) << "the record must be restored with its value";
+  }
+  ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", redump, restored}));
+  {
+    const std::string again = read_text(redump);
+    ASSERT_EQ(text, again) << "the re-dump of the restored database must be the same v4 text";
+  }
 }
 
 /* The over-long raw keys: MAIN records whose keys exceed the engine's
@@ -306,23 +335,42 @@ void create_alpha_and_nul_named_db(const char *path) {
   ASSERT_NO_THROW(env.close());
 }
 
-TEST(dump_a_nul_raw_keys_gh1235, dump_a_refusal_leaves_no_partial_dump) {
-  const env_files_guard guard({"issue1235-atomic.mdbx", "issue1235-atomic.dump", "issue1235-atomic.err"});
+TEST(dump_a_nul_raw_keys_gh1235, dump_a_v4_covers_every_table_completely) {
+  const env_files_guard guard({"issue1235-atomic.mdbx", "issue1235-atomic.dump", "issue1235-atomic-restored.mdbx"});
   const char *const dbname = "issue1235-atomic.mdbx";
   const char *const dumpname = "issue1235-atomic.dump";
-  const char *const errname = "issue1235-atomic.err";
+  const char *const restored = "issue1235-atomic-restored.mdbx";
   create_alpha_and_nul_named_db(dbname);
 
-  /* the refusal must fire before any section is written: the `-f` file
-   * holds no dump at all, not a valid-looking partial one that silently
-   * lost the refused table (an interim behaviour wrote alpha's section and
-   * exited non-zero with a file mdbx_load accepted) */
-  ASSERT_NE(0, tool_runner::run({dump_tool, "-a", "-f", dumpname, dbname}, nullptr, nullptr, errname));
+  /* the representation must be complete: with the NUL-named table present
+   * every section is a VERSION=4 one carrying the marked pair (no mixing
+   * of plain and marked names inside one file), and `mdbx_load` restores
+   * both tables - neither is lost (the interim refusal's concern, now
+   * moot, was a partial dump that silently dropped one table) */
+  ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", dumpname, dbname}));
   const std::string text = read_text(dumpname);
-  EXPECT_TRUE(text.empty()) << "the -f file must not hold a partial dump: " << text;
-  const std::string err = read_text(errname);
-  EXPECT_NE(std::string::npos, err.find("refuse to dump a table whose name contains an embedded NUL"))
-      << "the refusal must name the cause: " << err;
+  EXPECT_EQ(std::string::npos, text.find("VERSION=3\n")) << "a v4 file must not mix v3 sections: " << text;
+  EXPECT_NE(std::string::npos, text.find("database-len=5\ndatabase=616c706861\n"))
+      << "alpha must carry the marked pair too (uniform v4): " << text;
+  EXPECT_NE(std::string::npos, text.find("database-len=4\ndatabase=7a006d65\n"))
+      << "the NUL-named table must carry the marked pair: " << text;
+
+  ASSERT_EQ(0, tool_runner::run({load_tool, "-q", "-f", dumpname, restored}));
+  {
+    mdbx::env_managed env = open_shape_env(restored);
+    mdbx::txn_managed txn = env.start_read();
+    MDBX_dbi alpha = 0;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "alpha", MDBX_DB_ACCEDE, &alpha));
+    MDBX_stat st;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn.handle(), alpha, &st, sizeof(st)));
+    ASSERT_EQ(1u, st.ms_entries) << "alpha must be restored";
+    static const char z_nul_me[] = {'z', '\0', 'm', 'e'};
+    MDBX_val name = {(void *)z_nul_me, sizeof(z_nul_me)};
+    MDBX_dbi named = 0;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open2(txn.handle(), &name, MDBX_DB_ACCEDE, &named));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn.handle(), named, &st, sizeof(st)));
+    ASSERT_EQ(1u, st.ms_entries) << "the NUL-named table must be restored";
+  }
 }
 
 /* The raw-heavy shape: a MAIN holding 2000 NUL-free raw records, every one

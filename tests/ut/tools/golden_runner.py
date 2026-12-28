@@ -409,6 +409,20 @@ class Runner:
         if not (d / "named.db").is_file():
             sys.exit("named fixture build failed")
 
+    def fresh_v4_named(self, d: Path):
+        """Deterministic DB with two exotic-named tables (a name with the
+        0x01 sentinel and newline bytes, a NUL-bearing one) plus a raw
+        main-table record: the fixtures/v4-named.dump VERSION=4 stream
+        (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291),
+        fixed geometry."""
+        shutil.rmtree(d, ignore_errors=True)
+        d.mkdir(parents=True)
+        subprocess.run([self.load_bin, "-nq", "-f", str(FIXTURES / "v4-named.dump"),
+                        "-G", "67108864:67108864:0:0:4096", str(d / "named.db")],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not (d / "named.db").is_file():
+            sys.exit("v4-named fixture build failed")
+
     # -- compare / update ---------------------------------------------------
     def compare_or_update(self, name: str, rc: int, stdout: bytes, stderr: bytes) -> bool:
         d = self.work / "out" / name
@@ -604,6 +618,15 @@ def build_cases(r: Runner):
             r.run_case("concise_dups", 0, [B, "-c", "-s", "duptbl", d / "base.db"])
         add("concise_dups", concise_dups)
 
+        # The VERSION=4 dump format (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291):
+        # a roster carrying an unrepresentable name (a NUL or control byte)
+        # is dumped as a VERSION=4 file where EVERY named section carries
+        # the marked pair `database-len=<N>` + `database=<lowercase hex of
+        # N bytes>`; the trailing main-table section stays pair-free.
+        fixture_case("v4_named", 0, lambda d: [B, "-a", d / "named.db"], r.fresh_v4_named)
+        # the -l listing prints such names sanitized (control bytes -> '?')
+        fixture_case("v4_list", 0, lambda d: [B, "-l", d / "named.db"], r.fresh_v4_named)
+
     elif r.tool == "load":
         def roundtrip():
             d = r.work / "load_rt"
@@ -767,6 +790,204 @@ def build_cases(r: Runner):
             (d / "ver.dump").write_bytes(b"VERSION=2\nHEADER=END\nDATA=END\n")
             r.run_case("bad_version", 1, [B, "-nf", d / "ver.dump", d / "ver.db"])
         add("bad_version", bad_version)
+
+        def v4_badlen():
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291: a `database-len=` whose byte count
+            # disagrees with the hex value (two hex digits per byte) is a
+            # loud error, never a silent acceptance.
+            d = r.work / "load_b4"
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(parents=True)
+            (d / "bad.dump").write_bytes(
+                b"VERSION=4\nformat=bytevalue\n"
+                b"database-len=3\ndatabase=6e75006c\n"
+                b"type=btree\ndb_pagesize=4096\nduplicates=0\nHEADER=END\nDATA=END\n")
+            r.run_case("v4_badlen", 1, [B, "-nf", d / "bad.dump", d / "bad.db"])
+        add("v4_badlen", v4_badlen)
+
+        def v3_no_version():
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291: the header starts with the VERSION
+            # line - a `database=` line arriving before any `VERSION=` is a
+            # loud error, never a silent load into the named table (the
+            # Copilot-review tightening: every real dump starts with VERSION).
+            d = r.work / "load_nv"
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(parents=True)
+            (d / "bad.dump").write_bytes(
+                b"format=bytevalue\ntype=btree\n"
+                b"database=evil\n"
+                b"db_pagesize=4096\nduplicates=0\nVERSION=3\nHEADER=END\nDATA=END\n")
+            r.run_case("v3_no_version", 1, [B, "-nf", d / "bad.dump", d / "bad.db"])
+        add("v3_no_version", v3_no_version)
+
+        def v4_s_badpair():
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291: `-s` overrides the name but not the
+            # grammar - a malformed marked pair (here invalid hex) is a loud
+            # error even under `-s`, which would otherwise purge and
+            # populate from the malformed dump.
+            d = r.work / "load_b4s"
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(parents=True)
+            (d / "bad.dump").write_bytes(
+                b"VERSION=4\nformat=bytevalue\n"
+                b"database-len=3\ndatabase=zzzzzz\n"
+                b"type=btree\ndb_pagesize=4096\nduplicates=0\nHEADER=END\nDATA=END\n")
+            r.run_case("v4_s_badpair", 1, [B, "-s", "target", "-nf", d / "bad.dump", d / "bad.db"])
+        add("v4_s_badpair", v4_s_badpair)
+
+        def v4_empty_len():
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291: an empty `database-len=` value is
+            # not a zero-length name - the generic strtoull() parse would
+            # take it for zero and silently create the empty-named table
+            # instead of refusing the malformed length.
+            d = r.work / "load_b4e"
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(parents=True)
+            (d / "bad.dump").write_bytes(
+                b"VERSION=4\nformat=bytevalue\n"
+                b"database-len=\ndatabase=6162\n"
+                b"type=btree\ndb_pagesize=4096\nduplicates=0\nHEADER=END\nDATA=END\n")
+            r.run_case("v4_empty_len", 1, [B, "-nf", d / "bad.dump", d / "bad.db"])
+        add("v4_empty_len", v4_empty_len)
+
+        def v4_neg_len():
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291: a signed `database-len=` (-0, +N, a
+            # negative) is not a length - strtoull() would fold "-0" into
+            # zero; the parse demands a nonempty unsigned decimal.
+            d = r.work / "load_b4n"
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(parents=True)
+            (d / "bad.dump").write_bytes(
+                b"VERSION=4\nformat=bytevalue\n"
+                b"database-len=-0\ndatabase=6162\n"
+                b"type=btree\ndb_pagesize=4096\nduplicates=0\nHEADER=END\nDATA=END\n")
+            r.run_case("v4_neg_len", 1, [B, "-nf", d / "bad.dump", d / "bad.db"])
+        add("v4_neg_len", v4_neg_len)
+
+        def v4_repeat_version():
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291: the first VERSION line fixes the
+            # section's grammar - a repeated one would re-override it
+            # mid-header (a v4 declaration followed by a v3 one would open
+            # the literal hex name the marker named).
+            d = r.work / "load_b4v"
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(parents=True)
+            (d / "bad.dump").write_bytes(
+                b"VERSION=4\nVERSION=3\nformat=bytevalue\n"
+                b"database=6e75006c6c\n"
+                b"type=btree\ndb_pagesize=4096\nduplicates=0\nHEADER=END\nDATA=END\n")
+            r.run_case("v4_repeat_version", 1, [B, "-nf", d / "bad.dump", d / "bad.db"])
+        add("v4_repeat_version", v4_repeat_version)
+
+        def v3_len_in_v3():
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291: the `database-len` marker is a
+            # VERSION=4 construct - in a v3 file it is a loud error (an
+            # older loader would ignore the marker and create the table
+            # named by the hex text itself).
+            d = r.work / "load_b3l"
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(parents=True)
+            (d / "bad.dump").write_bytes(
+                b"VERSION=3\nformat=bytevalue\n"
+                b"database-len=2\ndatabase=6162\n"
+                b"type=btree\ndb_pagesize=4096\nduplicates=0\nHEADER=END\nDATA=END\n")
+            r.run_case("v3_len_in_v3", 1, [B, "-nf", d / "bad.dump", d / "bad.db"])
+        add("v3_len_in_v3", v3_len_in_v3)
+
+        def len_no_version():
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291: the header starts with the VERSION
+            # line - a `database-len` arriving before any VERSION is a
+            # loud error (the same tightening as the `database=` one).
+            d = r.work / "load_b4v0"
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(parents=True)
+            (d / "bad.dump").write_bytes(
+                b"database-len=2\ndatabase=6162\n"
+                b"VERSION=4\nformat=bytevalue\n"
+                b"type=btree\ndb_pagesize=4096\nduplicates=0\nHEADER=END\nDATA=END\n")
+            r.run_case("len_no_version", 1, [B, "-nf", d / "bad.dump", d / "bad.db"])
+        add("len_no_version", len_no_version)
+
+        def v4_no_marker():
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291: a VERSION=4 section names its table
+            # only through the marked pair - a `database=` without the
+            # adjacent `database-len` is a loud error on the plain path.
+            d = r.work / "load_b4m"
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(parents=True)
+            (d / "bad.dump").write_bytes(
+                b"VERSION=4\nformat=bytevalue\n"
+                b"database=6e75006c6c\n"
+                b"type=btree\ndb_pagesize=4096\nduplicates=0\nHEADER=END\nDATA=END\n")
+            r.run_case("v4_no_marker", 1, [B, "-nf", d / "bad.dump", d / "bad.db"])
+        add("v4_no_marker", v4_no_marker)
+
+        def v4_no_marker_s():
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291: the same grammar under `-s` - the
+            # name is overridden, the missing marker is still a loud
+            # error (a `-p -s` purge-and-populate cannot ride a
+            # malformed dump).
+            d = r.work / "load_b4ms"
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(parents=True)
+            (d / "bad.dump").write_bytes(
+                b"VERSION=4\nformat=bytevalue\n"
+                b"database=6e75006c6c\n"
+                b"type=btree\ndb_pagesize=4096\nduplicates=0\nHEADER=END\nDATA=END\n")
+            r.run_case("v4_no_marker_s", 1, [B, "-s", "target", "-nf", d / "bad.dump", d / "bad.db"])
+        add("v4_no_marker_s", v4_no_marker_s)
+
+        def v4_name_notice():
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291: a v4 marked name probed against a
+            # destination's raw MAIN record (a key equal to the name is read
+            # as the table's descriptor, and this one is not one) answers
+            # MDBX_INCOMPATIBLE - and tbl_fetch() would log the probed name
+            # VERBATIM at NOTICE, an encoded terminal escape reaching
+            # stderr; the open raises the log threshold around itself (the
+            # mdbx_dump scan's raise/restore), so stderr carries the loud
+            # refusal and none of the name-bearing notice.
+            d = r.work / "load_v4n"
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(parents=True)
+            # the destination: a plain v3 MAIN section whose raw record's
+            # key equals the fixture's first exotic name ("c" + 0x01 + "t"
+            # + LF + "l" = 6301740a6c)
+            (d / "dest.dump").write_bytes(
+                b"VERSION=3\nformat=bytevalue\ntype=btree\n"
+                b"db_pagesize=4096\nduplicates=0\nHEADER=END\n"
+                b" 6301740a6c\n 6a756e6b\n"
+                b"DATA=END\n")
+            subprocess.run([B, "-nf", str(d / "dest.dump"), str(d / "named.db")],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            rc, stdout, stderr = r.run_capture([B, "-nf", str(FIXTURES / "v4-named.dump"), str(d / "named.db")])
+            # the stream contract beyond the golden match: the loud
+            # mdbx_dbi_open_ex2/MDBX_INCOMPATIBLE refusal must be present
+            # (a silent exit or a foreign error fails here), and the
+            # name-bearing `refs to` notice must stay suppressed
+            stream_ok = (b"mdbx_dbi_open_ex2" in stderr and b"MDBX_INCOMPATIBLE" in stderr
+                         and b"refs to" not in stderr)
+            golden_ok = r.compare_or_update("v4_name_notice", rc, stdout, stderr)
+            if golden_ok and not stream_ok:
+                r.failed += 1
+                r.failed_cases.append(f"{r.tool}/v4_name_notice")
+                log("FAIL load/v4_name_notice (stream expectations: the refusal present, "
+                    "the name-bearing notice suppressed)")
+        add("v4_name_notice", v4_name_notice)
+
+        def v4_bad_adjacent():
+            # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291: a `database-len=` binds its very
+            # next line; a marker whose `database=` line is missing (here
+            # the next line is `type=`) is a loud error, never a silent
+            # skip (the adjacency guard catches the doubled marker too).
+            d = r.work / "load_b4a"
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(parents=True)
+            (d / "bad.dump").write_bytes(
+                b"VERSION=4\nformat=bytevalue\n"
+                b"database-len=2\ntype=btree\n"
+                b"db_pagesize=4096\nduplicates=0\nHEADER=END\nDATA=END\n")
+            r.run_case("v4_bad_adjacent", 1, [B, "-nf", d / "bad.dump", d / "bad.db"])
+        add("v4_bad_adjacent", v4_bad_adjacent)
 
         def purge():
             d = r.work / "load_p"

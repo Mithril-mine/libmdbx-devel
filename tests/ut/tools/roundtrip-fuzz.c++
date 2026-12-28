@@ -63,21 +63,29 @@
  * main-table section, `mdbx_load -p` through the real pipe (the canonical
  * load-purge-multitable-trailing-main pipeline) and over a pre-populated
  * destination whose junk the purge must actually delete, and the
- * `mdbx_dump -s` / `mdbx_load -s` single-table shape. The raw main-table
- * keys cover both classes: they carry embedded NUL bytes on every seed but
- * 1, their positions rotating leading/middle/trailing across the records and
- * the seeds (the Guard follow-up of issue
+ * `mdbx_dump -s` / `mdbx_load -s` single-table shape. Seeds 2 and 3 carry
+ * exotic table names (a NUL-bearing one, one with the newline and one with
+ * the line-sentinel byte): the whole dump file becomes a VERSION=4 one
+ * (the dump-v4-name-safe-set grammar of
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1291, the marked
+ * `database-len=` + hex `database=` pair per section), and every leg's
+ * round-trip - including the byte-equal re-dumps - verifies the names.
+ * The raw main-table keys cover both classes: they carry embedded NUL
+ * bytes on every seed but 1, their positions rotating
+ * leading/middle/trailing across the records and the seeds (the Guard
+ * follow-up of issue
  * https://github.com/Mithril-mine/libmdbx-devel/issues/1235), while seed 1
  * keeps the ordinary NUL-free keys (the post-merge review of PR
  * https://github.com/Mithril-mine/libmdbx-devel/pull/1293): the old
  * `mdbx_dump -a` enumeration skipped NUL-keyed records before the ACCEDE
- * probe (dump-raw-main-nul-key-silently-dropped) and lost them silently from
- * the trailing MAIN section, and the corpus kept these keys NUL-free to
- * avoid it; since the enumeration's pre-scan fix a raw record rides the
- * trailing section whatever its key carries, and the corpus exercises both
- * classes on the `-a` legs. Named-table content keys and values carry NULs
- * freely, and the main-table-only dump legs of the binary shape cover NUL
- * keys on the non-`-a` path.
+ * probe (dump-raw-main-nul-key-silently-dropped) and lost them silently
+ * from the trailing MAIN section; since the enumeration's pre-scan fix a
+ * raw record rides the trailing section whatever its key carries, and the
+ * corpus exercises both classes on the `-a` legs - while staying clear of
+ * the tables' byte patterns (a key that opens as a table under the ACCEDE
+ * probe would be reclassified into a named section). Named-table content
+ * keys and values carry NULs freely, and the main-table-only dump legs of
+ * the binary shape cover NUL keys on the non-`-a` path.
  *
  * Deterministic: std::mt19937 with fixed per-(shape, seed) seeds, no clocks -
  * any failure reproduces exactly. POSIX-only (pipes and fork), registered
@@ -434,11 +442,13 @@ static rec take_rec(const MDBX_val &k, const MDBX_val &v) {
   return r;
 }
 
-/* Full cursor scan of one table (nullptr = the main table) of an
- * environment, duplicates flattened in the stored order. EXPECT-only:
- * usable from a value-returning helper; a broken scan yields an empty
- * vector and the comparison reports. */
-static std::vector<rec> scan_table(const char *path, const char *name) {
+/* Full cursor scan of one table (name = nullptr for the main table) of an
+ * environment, duplicates flattened in the stored order. The name rides a
+ * length-explicit slice (mdbx_dbi_open2): the exotic table names carry
+ * NUL and control bytes a C-string would truncate. EXPECT-only: usable
+ * from a value-returning helper; a broken scan yields an empty vector and
+ * the comparison reports. */
+static std::vector<rec> scan_table(const char *path, const std::string *name) {
   std::vector<rec> recs;
   MDBX_env *env = nullptr;
   EXPECT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
@@ -449,7 +459,8 @@ static std::vector<rec> scan_table(const char *path, const char *name) {
   MDBX_txn *txn = nullptr;
   EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
   MDBX_dbi dbi = 0;
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, name, MDBX_DB_ACCEDE, &dbi));
+  MDBX_val name_val = name ? MDBX_val{(void *)name->data(), name->size()} : MDBX_val{nullptr, 0};
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_open2(txn, name ? &name_val : nullptr, MDBX_DB_ACCEDE, &dbi));
   unsigned flags = 0;
   EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_flags(txn, dbi, &flags));
   const bool dupsort = (flags & MDBX_DUPSORT) != 0;
@@ -471,6 +482,25 @@ static std::vector<rec> scan_table(const char *path, const char *name) {
 }
 
 static std::vector<rec> scan_db(const char *path) { return scan_table(path, nullptr); }
+
+/* A printable view of a table name for diagnostics: the exotic names carry
+ * NUL and control bytes that would truncate or leak into a failure
+ * message. */
+static std::string name_view(const std::string &name) {
+  static const char digits[] = "0123456789abcdef";
+  std::string out;
+  for (const unsigned char c : name) {
+    if (c >= 0x20 && c != 0x7f)
+      out.push_back(static_cast<char>(c));
+    else {
+      out.push_back('\\');
+      out.push_back('x');
+      out.push_back(digits[c >> 4]);
+      out.push_back(digits[c & 15]);
+    }
+  }
+  return out;
+}
 
 /* The raw main-table records of a multi-table database: the records whose
  * keys do not name one of the named tables. The descriptors are main-table
@@ -766,16 +796,19 @@ struct named_content {
   std::vector<rec> raw;
 };
 
-/* Scratch artifacts of the named-tables cases: seven databases (source,
+/* Scratch artifacts of the named-tables cases: eight databases (source,
  * file reload, pipe purge reload, purge-over-junk destination, both copies,
- * the -s reload) and their dumps, re-dumps and stderr captures. */
+ * the -s reload, the -s v4 reload) and their dumps, re-dumps and stderr
+ * captures. */
 struct named_names {
-  std::string src, rlf, rlp, junk, cpf, cpc, srl;
-  std::string dump, sdump, pipe_stdout;
+  std::string src, rlf, rlp, junk, cpf, cpc, srl, s4rl;
+  std::string dump, sdump, s4dump, pipe_stdout;
   std::string err_dump_a, err_dump_p, err_load_f, err_load_p, err_load_pj, err_dump_s, err_load_s;
+  std::string err_dump_s4, err_load_s4;
   std::string err_copy_f, err_copy_c;
-  std::string redump_rlf, redump_rlp, redump_junk, redump_cpf, redump_cpc, redump_s;
+  std::string redump_rlf, redump_rlp, redump_junk, redump_cpf, redump_cpc, redump_s, redump_s4;
   std::string err_redump_rlf, err_redump_rlp, err_redump_junk, err_redump_cpf, err_redump_cpc, err_redump_s;
+  std::string err_redump_s4;
 
   explicit named_names(const char *prefix) {
     const std::string base(prefix);
@@ -786,8 +819,10 @@ struct named_names {
     cpf = base + "-copy-plain.mdbx";
     cpc = base + "-copy-compact.mdbx";
     srl = base + "-s-reload.mdbx";
+    s4rl = base + "-s4-reload.mdbx";
     dump = base + "-dump-all.raw";
     sdump = base + "-dump-s.raw";
+    s4dump = base + "-dump-s4.raw";
     pipe_stdout = base + "-load.stdout";
     err_dump_a = base + "-dump-all.stderr";
     err_dump_p = base + "-dump-pipe.stderr";
@@ -796,6 +831,8 @@ struct named_names {
     err_load_pj = base + "-load-purge-junk.stderr";
     err_dump_s = base + "-dump-s.stderr";
     err_load_s = base + "-load-s.stderr";
+    err_dump_s4 = base + "-dump-s4.stderr";
+    err_load_s4 = base + "-load-s4.stderr";
     err_copy_f = base + "-copy-plain.stderr";
     err_copy_c = base + "-copy-compact.stderr";
     redump_rlf = base + "-redump-file.raw";
@@ -804,20 +841,24 @@ struct named_names {
     redump_cpf = base + "-redump-copy-plain.raw";
     redump_cpc = base + "-redump-copy-compact.raw";
     redump_s = base + "-redump-s.raw";
+    redump_s4 = base + "-redump-s4.raw";
     err_redump_rlf = base + "-redump-file.stderr";
     err_redump_rlp = base + "-redump-pipe.stderr";
     err_redump_junk = base + "-redump-junk.stderr";
     err_redump_cpf = base + "-redump-copy-plain.stderr";
     err_redump_cpc = base + "-redump-copy-compact.stderr";
     err_redump_s = base + "-redump-s.stderr";
+    err_redump_s4 = base + "-redump-s4.stderr";
   }
 
-  std::vector<const std::string *> env_paths() const { return {&src, &rlf, &rlp, &junk, &cpf, &cpc, &srl}; }
+  std::vector<const std::string *> env_paths() const { return {&src, &rlf, &rlp, &junk, &cpf, &cpc, &srl, &s4rl}; }
   std::vector<const std::string *> file_paths() const {
-    return {&dump,           &sdump,          &pipe_stdout,     &err_dump_a,     &err_dump_p,     &err_load_f,
-            &err_load_p,     &err_load_pj,    &err_dump_s,      &err_load_s,     &err_copy_f,     &err_copy_c,
-            &redump_rlf,     &redump_rlp,     &redump_junk,     &redump_cpf,     &redump_cpc,     &redump_s,
-            &err_redump_rlf, &err_redump_rlp, &err_redump_junk, &err_redump_cpf, &err_redump_cpc, &err_redump_s};
+    return {&dump,           &sdump,          &s4dump,         &pipe_stdout,    &err_dump_a,
+            &err_dump_p,     &err_load_f,     &err_load_p,     &err_load_pj,    &err_dump_s,
+            &err_load_s,     &err_dump_s4,    &err_load_s4,    &err_copy_f,     &err_copy_c,
+            &redump_rlf,     &redump_rlp,     &redump_junk,    &redump_cpf,     &redump_cpc,
+            &redump_s,       &redump_s4,      &err_redump_rlf, &err_redump_rlp, &err_redump_junk,
+            &err_redump_cpf, &err_redump_cpc, &err_redump_s,   &err_redump_s4};
   }
 };
 
@@ -829,14 +870,19 @@ static void wipe_named_scratch(const named_names &names) {
 }
 
 /* The table roster and the raw-record count of a seed. `alpha` (dupsort,
- * printable keys) exists in every seed so the -s legs are uniform; seed 3
- * carries no raw main-table records at all, the `mdbx_dump -a` shape whose
- * output has no trailing main-table section. */
-static void named_roster(unsigned seed, bool &alpha, bool &zebra, bool &fixtbl, bool &emptytbl, unsigned &raw_count) {
+ * printable keys) exists in every seed so the -s legs are uniform; seeds 2
+ * and 3 add the exotic names (a NUL-bearing one, one with the newline, one
+ * with the line-sentinel byte and the 8124-byte bound one at the 16 KiB
+ * page), making their dumps VERSION=4 files;
+ * seed 3 carries no raw main-table records at all, the `mdbx_dump -a`
+ * shape whose output has no trailing main-table section. */
+static void named_roster(unsigned seed, bool &alpha, bool &zebra, bool &fixtbl, bool &emptytbl, bool &exotic,
+                         unsigned &raw_count) {
   alpha = true;
   zebra = (seed == 1u || seed == 2u);
   fixtbl = (seed == 2u || seed == 3u);
   emptytbl = (seed == 1u || seed == 2u);
+  exotic = (seed == 2u || seed == 3u);
   switch (seed) {
   case 0:
     raw_count = 1u;
@@ -852,6 +898,30 @@ static void named_roster(unsigned seed, bool &alpha, bool &zebra, bool &fixtbl, 
     break;
   }
 }
+
+/* The exotic table names of the VERSION=4 legs (seeds 2 and 3): a
+ * NUL-bearing one, one with the newline byte and one with the 0x01 line
+ * sentinel - bytes no plain `database=` line can carry (the
+ * dump-v4-name-safe-set grammar). Stored length-explicitly: a C-string
+ * would truncate at the NUL. */
+static const std::string nul_name("ex\0otic", 7);
+static const std::string newline_name(std::string("ctl\nx", 5));
+static const std::string sentinel_name(std::string("d\x01l", 3));
+/* The over-long exotic name (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1291's test plan): a
+ * table name at the engine's per-page bound, exercised at the 16 KiB page
+ * where the bound is 8124 bytes and the marked `database=` line (~16.3 KB)
+ * crosses the loader's initial 4096-byte header buffer (readhdr's grow
+ * loop). The length derives from the limits API at that page size - the
+ * DUPSORT flavor computes it by the same leaf expression that bounds
+ * dbi_open()'s names - never a constant; the create ASSERT of
+ * create_named_db() checks the premise. */
+static const std::string long_exotic_name([] {
+  const size_t bound = (size_t)mdbx_limits_keysize_max(16384, MDBX_DUPSORT);
+  std::string name("longname-");
+  name.resize(bound, 'l');
+  return name;
+}());
 
 static void append_dupsort_dups(std::vector<rec> &recs, const std::string &key, unsigned dups, unsigned salt) {
   char buf[64];
@@ -875,9 +945,9 @@ static named_content generate_named(unsigned seed) {
   char buf[64];
   static const uint8_t specials[] = {0x00, 0x01, 0x09, 0x1F, 0x7F, 0x80, 0xC0, 0xFE, 0xFF};
   named_content content;
-  bool alpha, zebra, fixtbl, emptytbl;
+  bool alpha, zebra, fixtbl, emptytbl, exotic;
   unsigned raw_count;
-  named_roster(seed, alpha, zebra, fixtbl, emptytbl, raw_count);
+  named_roster(seed, alpha, zebra, fixtbl, emptytbl, exotic, raw_count);
 
   if (alpha) {
     std::vector<rec> recs;
@@ -947,6 +1017,30 @@ static named_content generate_named(unsigned seed) {
     /* a named table with a descriptor and no records: a `mdbx_dump -a`
      * section whose header is followed by DATA=END right away */
     content.tables["emptytbl"] = {MDBX_db_flags_t(0), {}};
+  if (exotic) {
+    /* the exotic-named tables: their names force the whole dump file to
+     * the VERSION=4 format (the marked pair), their records stay plain
+     * printable so the name machinery alone is under test. Placed after
+     * the print-format draws above so the historical seeds keep their
+     * generated records. */
+    for (const std::string &name : {nul_name, newline_name, sentinel_name, long_exotic_name}) {
+      std::vector<rec> recs;
+      for (unsigned i = 0; i < 1u + draw() % 5u; ++i) {
+        rec r;
+        snprintf(buf, sizeof(buf), "x%02u-%08x", i, draw());
+        r.key.assign(buf, buf + strlen(buf));
+        r.val.resize(2u + draw() % 30u);
+        for (auto &b : r.val)
+          b = static_cast<uint8_t>('a' + draw() % 26u);
+        recs.push_back(std::move(r));
+      }
+      std::sort(recs.begin(), recs.end(), [](const rec &a, const rec &b) {
+        const int rc = bytes_lexical_cmp(a.key, b.key);
+        return rc ? rc < 0 : bytes_lexical_cmp(a.val, b.val) < 0;
+      });
+      content.tables[name] = {MDBX_db_flags_t(0), std::move(recs)};
+    }
+  }
 
   /* The raw main-table records: their keys carry an embedded NUL byte on
    * every seed but 1, its position rotating leading/middle/trailing across
@@ -960,9 +1054,9 @@ static named_content generate_named(unsigned seed) {
    * pre-scan fix the records travel the `-a` legs byte-identically, and the
    * corpus exercises both the NUL-bearing and the ordinary NUL-free classes
    * on the `-a` legs. The textual part keeps the keys unique and clear of
-   * the named tables' names (a key that opens as a table under the ACCEDE
-   * probe would be reclassified into a named section); the values carry NUL
-   * and high bytes freely. */
+   * the named tables' names, the exotic ones included (a key that opens as
+   * a table under the ACCEDE probe would be reclassified into a named
+   * section); the values carry NUL and high bytes freely. */
   for (unsigned i = 0; i < raw_count; ++i) {
     rec r;
     snprintf(buf, sizeof(buf), "r%04u", i);
@@ -1028,22 +1122,28 @@ static named_content junk_content(const named_content &spec) {
   return junk;
 }
 
-static void create_named_db(const char *path, const named_content &content) {
+static void create_named_db(const char *path, const named_content &content, intptr_t pagesize = -1) {
   MDBX_env *env = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
   /* the overwrite_live_dest_gh0058/59/71/72 idiom: an explicit modest upper bound, since
    * the default ~8 GiB geometry cannot be mapped by the spawned tools in the
    * ASan/Valgrind cells; the dump carries it to mdbx_load as the geometry
-   * line, so the reloaded databases inherit it and no -G override is needed */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 64 << 20, -1, -1, -1));
+   * line, so the reloaded databases inherit it and no -G override is needed.
+   * The page size follows the roster: the over-long exotic name exists only
+   * at the 16 KiB page (its bound), so the seeds carrying it run there. */
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 64 << 20, -1, -1, pagesize));
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, content.tables.size() + 2));
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644));
   MDBX_txn *txn = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
   for (const auto &it : content.tables) {
     MDBX_dbi dbi = 0;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, it.first.c_str(), it.second.first | MDBX_CREATE, &dbi))
-        << "dbi_open failed for table `" << it.first << "`";
+    /* the length-explicit open: the exotic names carry NUL/control bytes a
+     * C-string would truncate (mdbx_dbi_open2, the dump-v4 grammar's
+     * counterpart) */
+    MDBX_val name_val = {(void *)it.first.data(), it.first.size()};
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open2(txn, &name_val, it.second.first | MDBX_CREATE, &dbi))
+        << "dbi_open failed for table `" << name_view(it.first) << "`";
     for (const rec &r : it.second.second) {
       MDBX_val key = {(void *)r.key.data(), r.key.size()};
       MDBX_val data = {(void *)r.val.data(), r.val.size()};
@@ -1072,8 +1172,8 @@ static void expect_named_content(const char *path, const named_content &expected
   for (const auto &it : expected.tables)
     table_names.push_back(it.first);
   for (const auto &it : expected.tables) {
-    const std::string table_label = std::string(label) + ", table `" + it.first + "`";
-    expect_same_content(table_label.c_str(), it.second.second, scan_table(path, it.first.c_str()));
+    const std::string table_label = std::string(label) + ", table `" + name_view(it.first) + "`";
+    expect_same_content(table_label.c_str(), it.second.second, scan_table(path, &it.first));
   }
   const std::string raw_label = std::string(label) + ", raw main-table records";
   expect_same_content(raw_label.c_str(), expected.raw, scan_raw_main(path, table_names));
@@ -1082,12 +1182,31 @@ static void expect_named_content(const char *path, const named_content &expected
 static void named_roundtrip_case(const named_names &names, unsigned seed) {
   wipe_named_scratch(names);
   const named_content expected = generate_named(seed);
-  create_named_db(names.src.c_str(), expected);
+  /* the exotic seeds' roster carries the over-long name, which exists only
+   * at the 16 KiB page: every env of those seeds runs at that page size */
+  const intptr_t named_pagesize = expected.tables.count(long_exotic_name) ? 16384 : -1;
+  create_named_db(names.src.c_str(), expected, named_pagesize);
   expect_named_content(names.src.c_str(), expected, "generated named content vs source scan");
 
   /* dump -a: the named sections plus, when raw records exist, the trailing
    * main-table section */
   run_tool_quietly("mdbx_dump -a", {dump_tool, "-q", "-n", "-a", "-f", names.dump, names.src}, names.err_dump_a);
+  /* the format decision pins itself: the file is a VERSION=4 one exactly
+   * when the roster carries an unrepresentable name (the
+   * dump-v4-name-safe-set grammar), a VERSION=3 one otherwise */
+  {
+    std::ifstream in(names.dump, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const bool has_exotic = std::any_of(expected.tables.begin(), expected.tables.end(), [](const auto &table) {
+      for (const unsigned char c : table.first)
+        if (c < 0x20 || c == 0x7f)
+          return true;
+      return false;
+    });
+    EXPECT_EQ(has_exotic, text.find("VERSION=3\n") == std::string::npos)
+        << "the dump format version must follow the roster's names: " << has_exotic;
+    EXPECT_EQ(has_exotic, text.find("VERSION=4\n") != std::string::npos) << "a v4 roster must produce a v4 file";
+  }
   run_tool_quietly("mdbx_load", {load_tool, "-q", "-n", "-f", names.dump, names.rlf}, names.err_load_f);
   expect_named_content(names.rlf.c_str(), expected, "reload from the dump -a file");
   expect_redump_byte_equal(names.dump, "re-dump of the file-reloaded database vs the original dump -a", true, names.rlf,
@@ -1105,7 +1224,7 @@ static void named_roundtrip_case(const named_names &names, unsigned seed) {
   /* load -p over a pre-populated destination: the purge must delete the junk
    * (the main-table scan for the raw records, the per-section drop for the
    * named tables), not fail and not leave it behind */
-  create_named_db(names.junk.c_str(), junk_content(expected));
+  create_named_db(names.junk.c_str(), junk_content(expected), named_pagesize);
   run_tool_quietly("mdbx_load -p", {load_tool, "-q", "-n", "-p", "-f", names.dump, names.junk}, names.err_load_pj);
   expect_named_content(names.junk.c_str(), expected, "purged reload over a pre-populated destination");
   expect_redump_byte_equal(names.dump, "re-dump of the purged reload vs the original dump -a", true, names.junk,
@@ -1121,30 +1240,59 @@ static void named_roundtrip_case(const named_names &names, unsigned seed) {
   expect_redump_byte_equal(names.dump, "re-dump of the compacting copy vs the original dump -a", true, names.cpc,
                            names.redump_cpc, names.err_redump_cpc);
 
-  /* the single-table -s shape of both tools (alpha exists in every seed) */
+  /* the single-table -s shape of both tools (alpha exists in every seed);
+   * the -s dump carries alpha's name alone - a representable one - so it
+   * stays a VERSION=3 file even for the exotic seeds */
+  const std::string alpha("alpha");
   run_tool_quietly("mdbx_dump -s", {dump_tool, "-q", "-n", "-s", "alpha", "-f", names.sdump, names.src},
                    names.err_dump_s);
   run_tool_quietly("mdbx_load -s", {load_tool, "-q", "-n", "-s", "alpha", "-f", names.sdump, names.srl},
                    names.err_load_s);
   expect_same_content("the -s reload of `alpha`", expected.tables.at("alpha").second,
-                      scan_table(names.srl.c_str(), "alpha"));
+                      scan_table(names.srl.c_str(), &alpha));
   run_tool_quietly("mdbx_dump -s (re-dump)", {dump_tool, "-q", "-n", "-s", "alpha", "-f", names.redump_s, names.srl},
                    names.err_redump_s);
   expect_file_bytes_equal(names.sdump.c_str(), names.redump_s.c_str(), "re-dump of the -s reload");
+
+  /* the -s shape over an unrepresentable name (the argv cannot carry a
+   * NUL byte, so the leg uses the newline-named table): the single-table
+   * dump must emit the marked v4 pair, `mdbx_load -s` must consume it
+   * and restore the exact table, and the re-dump must be byte-equal */
+  if (expected.tables.count(newline_name)) {
+    run_tool_quietly("mdbx_dump -s (v4)", {dump_tool, "-q", "-n", "-s", newline_name, "-f", names.s4dump, names.src},
+                     names.err_dump_s4);
+    {
+      std::ifstream in(names.s4dump, std::ios::binary);
+      const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      EXPECT_NE(std::string::npos, text.find("VERSION=4\n"))
+          << "the -s dump of a control-byte name must be a VERSION=4 file: " << name_view(newline_name);
+      const std::string pair = "database-len=" + std::to_string(newline_name.size()) +
+                               "\ndatabase=" + hex_view({newline_name.begin(), newline_name.end()}) + "\n";
+      EXPECT_NE(std::string::npos, text.find(pair))
+          << "the marked pair must carry the name " << name_view(newline_name) << ": " << text;
+    }
+    run_tool_quietly("mdbx_load -s (v4)", {load_tool, "-q", "-n", "-s", newline_name, "-f", names.s4dump, names.s4rl},
+                     names.err_load_s4);
+    expect_same_content("the -s v4 reload of the newline-named table", expected.tables.at(newline_name).second,
+                        scan_table(names.s4rl.c_str(), &newline_name));
+    run_tool_quietly("mdbx_dump -s (v4 re-dump)",
+                     {dump_tool, "-q", "-n", "-s", newline_name, "-f", names.redump_s4, names.s4rl},
+                     names.err_redump_s4);
+    expect_file_bytes_equal(names.s4dump.c_str(), names.redump_s4.c_str(), "re-dump of the -s v4 reload");
+  }
 }
 
 static void run_named_roundtrip_test(const char *prefix) {
   const named_names names(prefix);
   const env_files_guard env_guard({names.src.c_str(), names.rlf.c_str(), names.rlp.c_str(), names.junk.c_str(),
-                                   names.cpf.c_str(), names.cpc.c_str(), names.srl.c_str()});
-  const scratch_files_guard files_guard({names.dump,           names.sdump,          names.pipe_stdout,
-                                         names.err_dump_a,     names.err_dump_p,     names.err_load_f,
-                                         names.err_load_p,     names.err_load_pj,    names.err_dump_s,
-                                         names.err_load_s,     names.err_copy_f,     names.err_copy_c,
-                                         names.redump_rlf,     names.redump_rlp,     names.redump_junk,
-                                         names.redump_cpf,     names.redump_cpc,     names.redump_s,
-                                         names.err_redump_rlf, names.err_redump_rlp, names.err_redump_junk,
-                                         names.err_redump_cpf, names.err_redump_cpc, names.err_redump_s});
+                                   names.cpf.c_str(), names.cpc.c_str(), names.srl.c_str(), names.s4rl.c_str()});
+  const scratch_files_guard files_guard(
+      {names.dump,           names.sdump,          names.s4dump,         names.pipe_stdout,    names.err_dump_a,
+       names.err_dump_p,     names.err_load_f,     names.err_load_p,     names.err_load_pj,    names.err_dump_s,
+       names.err_load_s,     names.err_dump_s4,    names.err_load_s4,    names.err_copy_f,     names.err_copy_c,
+       names.redump_rlf,     names.redump_rlp,     names.redump_junk,    names.redump_cpf,     names.redump_cpc,
+       names.redump_s,       names.redump_s4,      names.err_redump_rlf, names.err_redump_rlp, names.err_redump_junk,
+       names.err_redump_cpf, names.err_redump_cpc, names.err_redump_s,   names.err_redump_s4});
   for (unsigned seed = 0; seed < kNamedSeeds; ++seed)
     named_roundtrip_case(names, seed);
 }

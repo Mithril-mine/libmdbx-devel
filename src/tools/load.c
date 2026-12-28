@@ -81,7 +81,6 @@ static bool valbool(char *line, const char *item, bool *value) {
 
 /*----------------------------------------------------------------------------*/
 
-static char *subname = nullptr;
 static const char *forced_subname = nullptr /* `-s`, takes priority over `database=` */;
 static int dbi_flags;
 static uint64_t sequence;
@@ -115,6 +114,13 @@ static int badend(void) {
     fprintf(stderr, "%s: line %" PRIiSIZE ": unexpected end of input\n", prog, lineno);
   return errno ? errno : MDBX_ENODATA;
 }
+
+/* A table name of the dump stream, length-explicit: the VERSION=4 format
+ * (and the marked pair of a v3 section) carries NUL and control bytes a
+ * C-string cannot, so the length is kept beside the bytes (the grammar at
+ * mdbx_dump's dump-v4-name-safe-set anchor). */
+static char *subname = nullptr;
+static size_t subname_len = 0; /* valid while subname is not nullptr */
 
 /* A byte that cannot occur inside a well-formed dump line: the bytevalue
  * format is hex only and the print format escapes everything outside
@@ -156,12 +162,46 @@ badline:
   return MDBX_ENODATA;
 }
 
+/* The marked pair's value must be the lowercase hex of exactly name_bytes
+ * bytes; anything else is a loud error (the house print-and-exit shape).
+ * The decode path and the `-s`-wins path (which overrides the name but not
+ * the grammar) share the check. */
+static void check_marked_hex(uint64_t name_bytes, const char *str) {
+  const size_t hexlen = strlen(str);
+  if (name_bytes > hexlen || hexlen != (size_t)name_bytes * 2) {
+    if (!quiet)
+      fprintf(stderr, "%s: line %" PRIiSIZE ": 'database' value is not %" PRIu64 " bytes of hex digits\n", prog, lineno,
+              name_bytes);
+    exit(EXIT_FAILURE);
+  }
+  for (size_t i = 0; i < (size_t)name_bytes; ++i)
+    if (!isxdigit((unsigned char)str[i * 2]) || !isxdigit((unsigned char)str[i * 2 + 1])) {
+      if (!quiet)
+        fprintf(stderr, "%s: line %" PRIiSIZE ": 'database' value is not %" PRIu64 " bytes of hex digits\n", prog,
+                lineno, name_bytes);
+      exit(EXIT_FAILURE);
+    }
+}
+
+static inline uint8_t unhex(const char *hex) {
+  int8_t hi = hex[0];
+  hi = (hi | 0x20) - 'a';
+  hi += 10 + ((hi >> 7) & 39);
+
+  int8_t lo = hex[1];
+  lo = (lo | 0x20) - 'a';
+  lo += 10 + ((lo >> 7) & 39);
+
+  return (uint8_t)(hi << 4 | lo);
+}
+
 static int readhdr(void) {
   /* reset parameters */
   if (subname) {
     free(subname);
     subname = nullptr;
   }
+  subname_len = 0;
   if (forced_subname) {
     subname = osal_strdup(forced_subname);
     if (!subname) {
@@ -169,10 +209,23 @@ static int readhdr(void) {
         perror("strdup()");
       exit(EXIT_FAILURE);
     }
+    subname_len = strlen(subname);
   }
   dbi_flags = 0;
   sequence = 0;
   const size_t lineno_at_start = lineno;
+  /* The marked-name pair (the grammar at mdbx_dump's dump-v4-name-safe-set
+   * anchor): a `database-len=` line directly before its `database=` line
+   * gives the name's byte length and switches that one value to the
+   * lowercase-hex form; a VERSION=4 section carries the pair for every
+   * named section, and a marker outside v4 is a loud error - an older tool
+   * would ignore the marker and create the table named by the hex text
+   * itself (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291's
+   * prohibition of the silent mis-create). Both are consumed within this
+   * header, never across sections. */
+  bool name_marked = false;
+  uint64_t name_bytes = 0;
+  unsigned version = 0;
 
   while (true) {
     errno = 0;
@@ -220,14 +273,68 @@ static int readhdr(void) {
     }
 
     uint64_t u64;
+    char *str;
+
+    /* A pending `database-len=` binds the very next line: anything but its
+     * `database=` line is a malformed dump, reported loudly - a doubled
+     * `database-len` included, so the `database-len` handler below is
+     * reachable only unmarked. */
+    if (name_marked && strncmp(data_buf.iov_base, "database=", 9) != 0) {
+      if (!quiet)
+        fprintf(stderr, "%s: line %" PRIiSIZE ": 'database-len' without the adjacent 'database' line\n", prog, lineno);
+      exit(EXIT_FAILURE);
+    }
 
     if (valnum(data_buf.iov_base, "VERSION", &u64)) {
-      if (u64 != 3) {
+      /* 3: the classic format; 4: the same lines, but a name may only ride
+       * the marked pair - the version an older tool refuses loudly here. */
+      if (u64 != 3 && u64 != 4) {
         if (!quiet)
           fprintf(stderr, "%s: line %" PRIiSIZE ": unsupported value %" PRIu64 " for %s\n", prog, lineno, u64,
                   "VERSION");
         exit(EXIT_FAILURE);
       }
+      if (version != 0) {
+        /* the first VERSION line fixes the section's grammar; a repeated
+         * one would re-override it mid-header - a v4 declaration followed
+         * by a v3 one would open the literal hex name the marker named */
+        if (!quiet)
+          fprintf(stderr, "%s: line %" PRIiSIZE ": the repeated 'VERSION' line\n", prog, lineno);
+        exit(EXIT_FAILURE);
+      }
+      version = (unsigned)u64;
+      continue;
+    }
+
+    str = valstr(data_buf.iov_base, "database-len");
+    if (str) {
+      if (version == 0) {
+        /* FIX A: the header starts with the VERSION line - a marker
+         * arriving earlier would name a table the version never declared */
+        if (!quiet)
+          fprintf(stderr, "%s: line %" PRIiSIZE ": the dump must start with the 'VERSION' line\n", prog, lineno);
+        exit(EXIT_FAILURE);
+      }
+      /* the length is a plain nonempty unsigned decimal: the generic
+       * valnum() would take an empty value and a "-0"/"+N" sign for zero,
+       * silently naming the empty table instead of refusing the malformed
+       * length */
+      bool bad_len = (!*str || str[0] == '-' || str[0] == '+');
+      for (const char *d = str; !bad_len && *d; ++d)
+        bad_len = !isdigit((unsigned char)*d);
+      if (bad_len) {
+        if (!quiet)
+          fprintf(stderr, "%s: line %" PRIiSIZE ": unexpected number format for 'database-len'\n", prog, lineno);
+        exit(EXIT_FAILURE);
+      }
+      u64 = strtoull(str, nullptr, 10);
+      if (version != 4) {
+        if (!quiet)
+          fprintf(stderr, "%s: line %" PRIiSIZE ": 'database-len' outside a VERSION=4 dump\n", prog, lineno);
+        exit(EXIT_FAILURE);
+      }
+      name_marked = true;
+      name_bytes = u64;
       continue;
     }
 
@@ -245,7 +352,7 @@ static int readhdr(void) {
       continue;
     }
 
-    char *str = valstr(data_buf.iov_base, "format");
+    str = valstr(data_buf.iov_base, "format");
     if (str) {
       if (strcmp(str, "print") == 0) {
         mode |= PLAINTEXT;
@@ -263,20 +370,75 @@ static int readhdr(void) {
     str = valstr(data_buf.iov_base, "database");
     if (str) {
       /* `-s` wins over `database=`; an empty value names the table whose name is the empty string */
+      if (version == 0) {
+        /* FIX A: the header starts with the VERSION line */
+        if (!quiet)
+          fprintf(stderr, "%s: line %" PRIiSIZE ": the dump must start with the 'VERSION' line\n", prog, lineno);
+        exit(EXIT_FAILURE);
+      }
       if (!forced_subname) {
-        if (tool_name_has_control(str)) {
-          if (!quiet)
-            fprintf(stderr, "%s: line %" PRIiSIZE ": invalid database name containing control characters\n", prog,
-                    lineno);
-          exit(EXIT_FAILURE);
-        }
         free(subname);
-        subname = osal_strdup(str);
-        if (!subname) {
-          if (!quiet)
-            perror("strdup()");
-          exit(EXIT_FAILURE);
+        subname = nullptr;
+        subname_len = 0;
+        if (name_marked) {
+          /* the marked pair: the value is the lowercase hex of exactly
+           * name_bytes bytes (the grammar at mdbx_dump's
+           * dump-v4-name-safe-set anchor) - the only way a NUL- or
+           * control-byte name crosses the text format. */
+          check_marked_hex(name_bytes, str);
+          subname = osal_malloc(name_bytes + 1);
+          if (!subname) {
+            if (!quiet)
+              perror("malloc()");
+            exit(EXIT_FAILURE);
+          }
+          for (size_t i = 0; i < (size_t)name_bytes; ++i)
+            subname[i] = (char)unhex(str + i * 2);
+          subname[name_bytes] = '\0'; /* a terminator for the diagnostics only */
+          subname_len = (size_t)name_bytes;
+          name_marked = false;
+        } else {
+          if (version == 4) {
+            /* a VERSION=4 section names its table only through the pair */
+            if (!quiet)
+              fprintf(stderr,
+                      "%s: line %" PRIiSIZE ": 'database' without the adjacent 'database-len' "
+                      "in a VERSION=4 dump\n",
+                      prog, lineno);
+            exit(EXIT_FAILURE);
+          }
+          if (tool_data_has_control(str, strlen(str))) {
+            if (!quiet)
+              fprintf(stderr, "%s: line %" PRIiSIZE ": invalid database name containing control characters\n", prog,
+                      lineno);
+            exit(EXIT_FAILURE);
+          }
+          subname = osal_strdup(str);
+          if (!subname) {
+            if (!quiet)
+              perror("strdup()");
+            exit(EXIT_FAILURE);
+          }
+          subname_len = strlen(str);
         }
+      } else {
+        /* `-s` wins over `database=`, but the dump's own grammar is still
+         * enforced even though the name is overridden: in a VERSION=4
+         * section the name must ride a well-formed marked pair - invalid
+         * hex, a mismatched length or a missing marker would otherwise
+         * pass silently into a `-p -s` purge-and-populate */
+        if (version == 4) {
+          if (!name_marked) {
+            if (!quiet)
+              fprintf(stderr,
+                      "%s: line %" PRIiSIZE ": 'database' without the adjacent 'database-len' "
+                      "in a VERSION=4 dump\n",
+                      prog, lineno);
+            exit(EXIT_FAILURE);
+          }
+          check_marked_hex(name_bytes, str);
+        }
+        name_marked = false;
       }
       continue;
     }
@@ -404,18 +566,6 @@ static int readhdr(void) {
   next:;
   }
   return EOF;
-}
-
-static inline uint8_t unhex(const char *hex) {
-  int8_t hi = hex[0];
-  hi = (hi | 0x20) - 'a';
-  hi += 10 + ((hi >> 7) & 39);
-
-  int8_t lo = hex[1];
-  lo = (lo | 0x20) - 'a';
-  lo += 10 + ((lo >> 7) & 39);
-
-  return (uint8_t)(hi << 4 | lo);
 }
 
 __hot static int readline(MDBX_val *out, MDBX_val *buf, bool *concise) {
@@ -657,6 +807,9 @@ int main(int argc, char *argv[]) {
           perror("strdup()");
         return EXIT_FAILURE;
       }
+      /* the length must be set here as well: with `-T` no readhdr() runs,
+       * and the length-explicit open would see an empty slice */
+      subname_len = strlen(optarg);
       break;
     case 'N':
       putflags |= MDBX_NOOVERWRITE | MDBX_NODUPDATA;
@@ -863,12 +1016,25 @@ int main(int argc, char *argv[]) {
       }
     }
 
-    const char *const dbi_name = subname ? subname : "@MAIN";
-    err = mdbx_dbi_open_ex(txn, subname, dbi_flags | MDBX_CREATE, &dbi,
-                           (putflags & MDBX_APPEND) ? equal_or_greater : nullptr,
-                           (putflags & MDBX_APPEND) ? equal_or_greater : nullptr);
+    /* The length-explicit open: a decoded name may carry NUL and control
+     * bytes, so the C-string mdbx_dbi_open() would truncate it - the name
+     * rides the slice form (mdbx_dbi_open_ex2), nullptr names the main
+     * table as before. The ACCEDE probe of such a name can hit a MAIN raw
+     * record or an incompatible-flags table, and tbl_fetch() logs the
+     * probed name verbatim at NOTICE - an encoded terminal escape would
+     * reach stderr despite the sanitized diagnostics - so the threshold is
+     * raised around the open and restored after (the dump-v4-name-safe-set
+     * anchor's raise/restore pattern in mdbx_dump's scan). */
+    MDBX_val dbi_name = {.iov_base = subname, .iov_len = subname_len};
+    const int saved_log_state =
+        subname ? mdbx_setup_debug(MDBX_LOG_WARN, MDBX_DBG_DONTCHANGE, MDBX_LOGGER_DONTCHANGE) : 0;
+    err = mdbx_dbi_open_ex2(txn, subname ? &dbi_name : nullptr, dbi_flags | MDBX_CREATE, &dbi,
+                            (putflags & MDBX_APPEND) ? equal_or_greater : nullptr,
+                            (putflags & MDBX_APPEND) ? equal_or_greater : nullptr);
+    if (subname)
+      mdbx_setup_debug((MDBX_log_level_t)(saved_log_state >> 16), MDBX_DBG_DONTCHANGE, MDBX_LOGGER_DONTCHANGE);
     if (unlikely(err != MDBX_SUCCESS)) {
-      error("mdbx_dbi_open_ex", err);
+      error("mdbx_dbi_open_ex2", err);
       goto bailout;
     }
 
@@ -949,9 +1115,15 @@ int main(int argc, char *argv[]) {
       goto bailout;
     }
     if (present_sequence > sequence) {
-      if (!quiet)
-        fprintf(stderr, "present sequence for '%s' value (%" PRIu64 ") is greater than loaded (%" PRIu64 ")\n",
-                dbi_name, present_sequence, sequence);
+      if (!quiet) {
+        fprintf(stderr, "present sequence for '");
+        if (subname)
+          /* the name may carry NUL/control bytes: never a raw %s */
+          tool_print_sanitized(stderr, subname, subname_len);
+        else
+          fputs("@MAIN", stderr);
+        fprintf(stderr, "' value (%" PRIu64 ") is greater than loaded (%" PRIu64 ")\n", present_sequence, sequence);
+      }
       err = MDBX_RESULT_TRUE;
       goto bailout;
     }

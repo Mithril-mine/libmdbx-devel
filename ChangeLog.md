@@ -12,6 +12,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
 
 ### Added:
 
+ - Added the dump format VERSION=4: unprintable table names round-trip ([#1291](https://github.com/Mithril-mine/libmdbx-devel/issues/1291)).
  - Added `mdbx::is_pointer_within()`/`addr_diff()`: every C++ buffer pointer check is well-defined ([#1005](https://github.com/Mithril-mine/libmdbx-devel/issues/1005)).
  - Added a bilingual [documentation site](https://libmdbx.dqdkfa.ru) with a ~50-example textbook and a refined API reference.
  - Added the `mdbx::slice`/`mdbx::buffer` read-only `const_*` pointer accessors.
@@ -125,8 +126,10 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed a failed begin of a nested transaction corrupting the parent's geometry with a spurious resize-undo ([#448](https://github.com/Mithril-mine/libmdbx-devel/issues/448)).
     - Fixed `mdbx_env_copy()` destroying a live database when the destination is the database's own file ([#450](https://github.com/Mithril-mine/libmdbx-devel/issues/450)).
     - Fixed `mdbx_dump -a` omitting the main table's records when named tables exist ([#385](https://github.com/Mithril-mine/libmdbx-devel/issues/385)).
-    - Fixed `mdbx_dump -a` silently dropping NUL-keyed main-table records; NUL-named tables now refused ([#1235](https://github.com/Mithril-mine/libmdbx-devel/issues/1235)).
+    - Fixed `mdbx_dump -a` silently dropping NUL-keyed main-table records ([#1235](https://github.com/Mithril-mine/libmdbx-devel/issues/1235)).
+
     - Fixed silent data loss in `mdbx_dump -a` on a memory allocation failure ([#1289](https://github.com/Mithril-mine/libmdbx-devel/issues/1289)).
+
     - Fixed a failed flush in the pre-sync and meta-sync paths leaving the environment usable ([#322](https://github.com/Mithril-mine/libmdbx-devel/issues/322)).
     - Fixed a failed range delete leaving a committable half-cut tree ([#311](https://github.com/Mithril-mine/libmdbx-devel/issues/311)).
     - Fixed `mdbx_drop()` for MAIN_DBI with named tables leaking their pages; now refused ([#311](https://github.com/Mithril-mine/libmdbx-devel/issues/311)).
@@ -307,7 +310,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed `mdbx_load -p -s` deleting every named table; `-s` after a header and `-N`/`-p` misbehaved ([#312](https://github.com/Mithril-mine/libmdbx-devel/issues/312)).
     - Fixed `mdbx_load -b` failing on an unchanged batch; empty and long table names restored wrongly ([#312](https://github.com/Mithril-mine/libmdbx-devel/issues/312)).
     - Fixed `mdbx_stat -f` failing on an empty GC and `mdbx_dump` closing a failed table as complete ([#312](https://github.com/Mithril-mine/libmdbx-devel/issues/312)).
-    - Fixed handling of table names with control characters: rejected in dumps, sanitized in listings ([#72](https://github.com/Mithril-mine/libmdbx-devel/issues/72)).
+    - Fixed handling of table names with control characters: sanitized in listings ([#72](https://github.com/Mithril-mine/libmdbx-devel/issues/72)).
     - Fixed `mdbx_load` silently dropping the rest of a dump line at an embedded NUL byte; now an error ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
     - Fixed `mdbx_load -p` failing on the main-table section of every multi-table dump ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
     - Fixed `mdbx_stat -r`/`-rr` exiting with failure for informational reader-table outcomes ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
