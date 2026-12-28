@@ -158,7 +158,10 @@ load-nul-byte-silent-truncation (fixed on master by 2b4647455), on the dump
 side. The round-trip unit keeps the raw main-table keys of its `-a` legs
 NUL-free with a comment at the generator naming this defect; named-table
 content keys/values and the main-table-only dump legs carry NUL keys freely
-(dump_tbl handles them correctly).
+(dump_tbl handles them correctly). Enabled on the spot by the
+gh1235-corpus-nulkeys lane: the corpus's raw MAIN keys carry embedded
+NULs (positions rotating per seed) since that lane's avoidance removal —
+the class the issue's Guard asks for is exercised by every named_tables leg.
 
 Action requested: file the fix issue (coordinator); the fix is a tools
 change, outside this lane's scope per the brief. Fix candidate: probe before
@@ -198,7 +201,10 @@ landed (`56888de4`) carry it, so the enable path is exactly what the
 issue asks: removing the in-place NUL avoidance in the `named_tables` shape
 so its raw MAIN records travel the `-a` legs. Left to the owner: the new
 unit `tests/ut/issues/dump-a-nul-raw-keys-gh1235.c++` pins the fixed
-behaviour red-before-green meanwhile.
+behaviour red-before-green meanwhile. Enabled on the spot: the corpus's
+raw MAIN keys carry embedded NULs (positions rotating per seed) since
+this lane's avoidance removal — the class the issue's Guard asks for is
+exercised by every named_tables leg.
 
 The owner has since decided the NUL-named-table semantics on the PR review
 (directive folded into this commit): the `-a` walk probes every MAIN key as
