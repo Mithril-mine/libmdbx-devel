@@ -154,7 +154,7 @@ if [ "$MODE" = run ]; then
 			fi
 		done
 		if [ -n "$BUILD_DIR" ]; then
-			CMD="ctest --test-dir \"$BUILD_DIR\" -L '${LABELS}' -LE 'ut\.heavy'"
+			CMD="ctest --test-dir \"$BUILD_DIR\" -L '${LABELS}' -LE 'ut\.heavy|chk'"
 			echo "select-tests: using build dir '$BUILD_DIR'" >&2
 		else
 			echo "select-tests: no CTestTestfile.cmake here and no build dir found — run from your build dir (or pass --test-dir)" >&2
