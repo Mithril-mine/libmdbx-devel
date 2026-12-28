@@ -101,6 +101,43 @@ Important: databases dumped/loaded with custom comparison functions lose them
 on reload — the resulting database uses the default comparison, which most
 likely corrupts the data. Such databases must be loaded with `-a`.
 
+### The dump format
+
+A dump is a sequence of table sections. Every section opens with a
+`VERSION=` line (3 or 4) followed by `format=`, the optional `database=`
+name line, `type=`, `db_pagesize=`, the table flags and `HEADER=END`;
+the records follow as paired key/value lines and close with `DATA=END`.
+A table name is represented in one of two ways:
+
+- **Plain** (`VERSION=3`): `database=NAME` with the name's bytes verbatim.
+  A name can ride this line only when it survives the parsing verbatim,
+  i.e. when it carries no control bytes — no NUL, no newline, no tab and
+  no other byte below 0x20 nor 0x7F. Bytes 0x20–0x7E and 0x80–0xFF are
+  safe (high bytes, UTF-8 included, pass through unchanged).
+- **Marked** (`VERSION=4`): whenever a table name is not representable in
+  the plain form (it carries a NUL or a control byte), the dump is written
+  as `VERSION=4` and every named section carries the pair
+
+  ```text
+  database-len=N
+  database=<N bytes as lowercase hex>
+  ```
+
+  where N is the name's byte length. The pair is uniform: inside a `VERSION=4`
+  file every named section uses it, and a `database=` line without the
+  adjacent `database-len=` is an error. The trailing main-table section has
+  no name and carries no pair.
+
+The format is bottom-up compatible: a `VERSION=3` dump (always byte-identical
+for databases whose table names are all representable) is read as before,
+while `mdbx_load` versions that know only `VERSION=3` refuse a `VERSION=4`
+dump loudly at their `VERSION` check — a v4 file is never misread. The
+`database-len=` marker is accepted in a `VERSION=4` file only: a marker in
+a v3 file (or without its adjacent `database=` line) is a loud error, since
+an older loader would otherwise ignore the marker and create the table
+named by the hex text itself. The `-l` listing prints unrepresentable
+names sanitized (control bytes as `?`).
+
 ### mdbx_dump
 
 | Option | Description |
