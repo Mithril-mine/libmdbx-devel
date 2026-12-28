@@ -1021,7 +1021,9 @@ macro(setup_compile_flags)
     # this ENVIRONMENT assignment replaces the ambient variable for the test
     # processes: a sanitizer failure must abort() instead of exit(1) for the
     # core-dump capture to get the core (the owner's directive, 2026-12-28).
-    set(MDBX_TESTS_ASAN_OPTIONS "ASAN_OPTIONS=detect_odr_violation=0:abort_on_error=1")
+    # disable_coredump=0 likewise: ASan's own default disable_coredump=1
+    # zeroes RLIMIT_CORE and would silence the core even after abort().
+    set(MDBX_TESTS_ASAN_OPTIONS "ASAN_OPTIONS=detect_odr_violation=0:abort_on_error=1:disable_coredump=0")
   endif()
 
   if(ENABLE_UBSAN)
