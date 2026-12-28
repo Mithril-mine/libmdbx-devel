@@ -14,17 +14,22 @@ decision is ever taken from the shared fallback file: a consult under an
 unusable id does not lift another id's deny); the Stop event answers with
 the summary line of the raw counts (consult, denied, unknown); an unknown
 event and malformed inputs fail open (exit 0, no output, an unknown
-line); a path inside the state directory is skipped, a sibling under
-.zcode and a path outside the project obey the same rule; an ApplyPatch
-without an extractable path applies the rule too. The cases, named for
+line); a path inside the state directory is skipped, a sibling under .cache
+and a path outside the state directory obey the same rule; the journal
+follows the session, not the workspace - a consultation made in one
+workspace lifts the deny in another (the false-denial lesson of
+2026-12-28); an ApplyPatch without an extractable path applies the rule
+too. The cases, named for
 the check at the bottom of this file:
 test_edit_denied_before_consultation,
-test_edit_allowed_after_consultation, test_store_tool_line_fields,
+test_edit_allowed_after_consultation,
+test_journal_follows_the_session_not_the_workspace,
+test_store_tool_line_fields,
 test_store_write_also_consults, test_server_membership_is_the_classification,
 test_stop_summary_counts, test_edit_without_session_fails_open,
 test_unusable_session_id_is_no_decision_input,
 test_sibling_state_path_stays_fenced, test_unknown_event_is_logged,
-test_state_dir_path_is_skipped, test_outside_project_path_is_denied,
+test_state_dir_path_is_skipped, test_path_outside_state_dir_is_denied,
 test_applypatch_without_path, test_malformed_inputs_fail_open,
 test_docstring_enumerates_every_case.
 Run: python3 -m pytest skynet/hooks/test_knowledge_gate.py -q"""
@@ -45,12 +50,19 @@ _spec.loader.exec_module(kg)
 HOOK = os.path.abspath(os.path.join(_here, "knowledge_gate.py"))
 
 
-def run_hook(payload, project, raw=None):
-    """One hook invocation as the harness makes it: the JSON on stdin,
-    ZCODE_PROJECT_DIR at the synthetic project. Returns (done, state_dir)."""
-    state = os.path.join(project, ".zcode", "knowledge-gate")
+def run_hook(payload, home, raw=None, workspace=None):
+    """One hook invocation as the harness makes it: the JSON on stdin, the
+    synthetic home; `workspace` sets the canary workspace variable
+    (HARNESS_PROJECT_DIR) to a path the journal must NOT follow - the
+    journal is machine-global, keyed by the session id alone. Returns
+    (done, state_dir)."""
+    state = os.path.join(home, ".cache", "skynet-knowledge-gate")
     env = dict(os.environ)
-    env["ZCODE_PROJECT_DIR"] = project
+    env["HOME"] = home
+    # the canary spelling of the workspace project-dir variable: the
+    # incident's variable class; the script reads no environment
+    env["HARNESS_PROJECT_DIR"] = workspace if workspace is not None \
+        else os.path.join(home, "workspace")
     stdin = raw if raw is not None else json.dumps(payload).encode("utf-8")
     done = subprocess.run([sys.executable, "-I", HOOK], input=stdin,
                           capture_output=True, env=env)
@@ -70,12 +82,12 @@ def kinds(state, session):
 
 
 def test_edit_denied_before_consultation():
-    with tempfile.TemporaryDirectory() as project:
+    with tempfile.TemporaryDirectory() as home:
         payload = {"session_id": "s1", "hook_event_name": "PreToolUse",
                    "tool_name": "Edit",
                    "tool_input": {"file_path": "/tmp/elsewhere/src/x.c"},
                    "tool_use_id": "t1"}
-        done, state = run_hook(payload, project)
+        done, state = run_hook(payload, home)
         # the denial is the JSON decision carrying the reason, exit code 0
         assert done.returncode == 0
         assert done.stdout.strip() != b""
@@ -92,31 +104,53 @@ def test_edit_denied_before_consultation():
 
 
 def test_edit_allowed_after_consultation():
-    with tempfile.TemporaryDirectory() as project:
+    with tempfile.TemporaryDirectory() as home:
         consult = {"session_id": "s1", "hook_event_name": "PreToolUse",
                    "tool_name": "mcp__shared-graph-memory_mdbx__lookup",
                    "tool_input": {"term": "mresize"}, "tool_use_id": "t1"}
-        done, state = run_hook(consult, project)
+        done, state = run_hook(consult, home)
         assert done.returncode == 0 and done.stdout.strip() == b""
         assert kinds(state, "s1") == ["consult"]
         edit = {"session_id": "s1", "hook_event_name": "PreToolUse",
                 "tool_name": "Edit",
                 "tool_input": {"file_path": "/tmp/elsewhere/src/x.c"},
                 "tool_use_id": "t2"}
-        done, state = run_hook(edit, project)
+        done, state = run_hook(edit, home)
         assert done.returncode == 0 and done.stdout.strip() == b""
         assert kinds(state, "s1") == ["consult", "edit"]
+
+
+def test_journal_follows_the_session_not_the_workspace():
+    # the false-denial lesson (2026-12-28): a session that moves between
+    # workspaces keeps one journal - the consultation made in one
+    # workspace lifts the deny in another; the canary workspace variable
+    # names a path the journal must not follow
+    with tempfile.TemporaryDirectory() as home, \
+            tempfile.TemporaryDirectory() as other_workspace:
+        consult = {"session_id": "s9", "hook_event_name": "PreToolUse",
+                   "tool_name": "mcp__shared-graph-memory_mdbx__lookup",
+                   "tool_input": {"term": "mresize"}, "tool_use_id": "t1"}
+        done, state = run_hook(consult, home)
+        assert done.returncode == 0 and done.stdout.strip() == b""
+        assert kinds(state, "s9") == ["consult"]
+        edit = {"session_id": "s9", "hook_event_name": "PreToolUse",
+                "tool_name": "Edit",
+                "tool_input": {"file_path": "/tmp/elsewhere/src/x.c"},
+                "tool_use_id": "t2"}
+        done, state = run_hook(edit, home, workspace=other_workspace)
+        assert done.returncode == 0 and done.stdout.strip() == b""
+        assert kinds(state, "s9") == ["consult", "edit"]
 
 
 def test_store_tool_line_fields():
     # a store tool call - a write like safe_store counted the same as a
     # read - is one consult line carrying the tool name and the fields
-    with tempfile.TemporaryDirectory() as project:
+    with tempfile.TemporaryDirectory() as home:
         store = {"session_id": "s1", "hook_event_name": "PreToolUse",
                  "tool_name": "mcp__shared-graph-memory_mdbx__safe_store",
                  "tool_input": {"key": "fact:osal:mresize"},
                  "tool_use_id": "t1"}
-        done, state = run_hook(store, project)
+        done, state = run_hook(store, home)
         assert done.returncode == 0 and done.stdout.strip() == b""
         lines = journal(state, "s1")
         assert [i.get("kind") for i in lines] == ["consult"]
@@ -128,20 +162,20 @@ def test_store_tool_line_fields():
 def test_store_write_also_consults():
     # the consultation condition is the server membership: a store write
     # lifts the deny the same way a read does
-    with tempfile.TemporaryDirectory() as project:
+    with tempfile.TemporaryDirectory() as home:
         store = {"session_id": "s1", "hook_event_name": "PreToolUse",
                  "tool_name": "mcp__shared-graph-memory_mdbx__link",
                  "tool_input": {"subject_key": "fact:osal:mresize",
                                 "predicate": "related-to",
                                 "object_key": "anchor:dxb-setup-geometry"},
                  "tool_use_id": "t1"}
-        done, state = run_hook(store, project)
+        done, state = run_hook(store, home)
         assert done.returncode == 0 and done.stdout.strip() == b""
         edit = {"session_id": "s1", "hook_event_name": "PreToolUse",
                 "tool_name": "Write",
                 "tool_input": {"file_path": "/tmp/elsewhere/src/y.c"},
                 "tool_use_id": "t2"}
-        done, state = run_hook(edit, project)
+        done, state = run_hook(edit, home)
         assert done.returncode == 0 and done.stdout.strip() == b""
         assert kinds(state, "s1") == ["consult", "edit"]
 
@@ -164,7 +198,7 @@ def test_server_membership_is_the_classification():
 
 
 def test_stop_summary_counts():
-    with tempfile.TemporaryDirectory() as project:
+    with tempfile.TemporaryDirectory() as home:
         seq = [
             {"session_id": "s1", "hook_event_name": "SessionStart"},
             {"session_id": "s1", "hook_event_name": "PreToolUse",
@@ -184,12 +218,12 @@ def test_stop_summary_counts():
             {"session_id": "s1", "hook_event_name": "Stop"},
         ]
         for payload in seq:
-            done, state = run_hook(payload, project)
+            done, state = run_hook(payload, home)
             assert done.returncode == 0, payload
         # a second Stop repeats the summary (the summary line itself is
         # not counted into it); the summary carries the journal's raw
         # kinds - consult, denied, unknown
-        done, state = run_hook(seq[-1], project)
+        done, state = run_hook(seq[-1], home)
         lines = journal(state, "s1")
         assert [i.get("kind") for i in lines] == \
             ["start", "consult", "consult", "edit", "summary", "summary"]
@@ -200,11 +234,11 @@ def test_stop_summary_counts():
 def test_edit_without_session_fails_open():
     # a valid edit call the gate cannot attribute to a session: an unknown
     # line in the shared fallback file, never a deny
-    with tempfile.TemporaryDirectory() as project:
+    with tempfile.TemporaryDirectory() as home:
         payload = {"hook_event_name": "PreToolUse", "tool_name": "Edit",
                    "tool_input": {"file_path": "/tmp/elsewhere/src/x.c"},
                    "tool_use_id": "t1"}
-        done, state = run_hook(payload, project)
+        done, state = run_hook(payload, home)
         assert done.returncode == 0 and done.stdout.strip() == b""
         fallback = os.path.join(state, kg.UNKNOWN_SESSION + ".jsonl")
         with open(fallback, encoding="utf-8") as f:
@@ -220,11 +254,11 @@ def test_unusable_session_id_is_no_decision_input():
     # decision is ever taken from the shared file - an edit under another
     # unusable id stays fail-open (an unknown line, not an attributed
     # edit), and a valid session's deny is never lifted by it
-    with tempfile.TemporaryDirectory() as project:
+    with tempfile.TemporaryDirectory() as home:
         consult = {"session_id": "a/1", "hook_event_name": "PreToolUse",
                    "tool_name": "mcp__shared-graph-memory_mdbx__lookup",
                    "tool_input": {"term": "mresize"}, "tool_use_id": "t1"}
-        done, state = run_hook(consult, project)
+        done, state = run_hook(consult, home)
         assert done.returncode == 0 and done.stdout.strip() == b""
         fallback = os.path.join(state, kg.UNKNOWN_SESSION + ".jsonl")
         with open(fallback, encoding="utf-8") as f:
@@ -234,7 +268,7 @@ def test_unusable_session_id_is_no_decision_input():
                       "tool_name": "Edit",
                       "tool_input": {"file_path": "/tmp/elsewhere/x.c"},
                       "tool_use_id": "t2"}
-        done, state = run_hook(edit_other, project)
+        done, state = run_hook(edit_other, home)
         # fail-open: no deny, and the shared consult did not become this
         # id's consultation - the line is an unknown, not an edit
         assert done.returncode == 0 and done.stdout.strip() == b""
@@ -247,21 +281,21 @@ def test_unusable_session_id_is_no_decision_input():
                       "tool_name": "Edit",
                       "tool_input": {"file_path": "/tmp/elsewhere/y.c"},
                       "tool_use_id": "t3"}
-        done, state = run_hook(edit_valid, project)
+        done, state = run_hook(edit_valid, home)
         decision = json.loads(done.stdout.decode("utf-8"))
         assert decision["hookSpecificOutput"]["permissionDecision"] == "deny"
         assert kinds(state, "s1") == ["denied"]
 
 
 def test_sibling_state_path_stays_fenced():
-    # only the state directory itself is skipped: a sibling under .zcode
-    # (a worktree checkout lives there) stays under the rule
-    with tempfile.TemporaryDirectory() as project:
-        target = os.path.join(project, ".zcode", "wt", "other", "x.c")
+    # only the state directory itself is skipped: a sibling under .cache
+    # stays under the rule
+    with tempfile.TemporaryDirectory() as home:
+        target = os.path.join(home, ".cache", "wt", "other", "x.c")
         payload = {"session_id": "s1", "hook_event_name": "PreToolUse",
                    "tool_name": "Edit",
                    "tool_input": {"file_path": target}, "tool_use_id": "t1"}
-        done, state = run_hook(payload, project)
+        done, state = run_hook(payload, home)
         assert done.returncode == 0
         decision = json.loads(done.stdout.decode("utf-8"))
         assert decision["hookSpecificOutput"]["permissionDecision"] == "deny"
@@ -269,36 +303,38 @@ def test_sibling_state_path_stays_fenced():
 
 
 def test_unknown_event_is_logged():
-    with tempfile.TemporaryDirectory() as project:
+    with tempfile.TemporaryDirectory() as home:
         payload = {"session_id": "s1", "hook_event_name": "Whatever",
                    "tool_name": "Bash"}
-        done, state = run_hook(payload, project)
+        done, state = run_hook(payload, home)
         assert done.returncode == 0 and done.stdout.strip() == b""
         assert kinds(state, "s1") == ["unknown"]
 
 
 def test_state_dir_path_is_skipped():
-    with tempfile.TemporaryDirectory() as project:
-        state = os.path.join(project, ".zcode", "knowledge-gate")
+    with tempfile.TemporaryDirectory() as home:
+        state = os.path.join(home, ".cache", "skynet-knowledge-gate")
         target = os.path.join(state, "s1.jsonl")
         payload = {"session_id": "s1", "hook_event_name": "PreToolUse",
                    "tool_name": "Write",
                    "tool_input": {"file_path": target}, "tool_use_id": "t1"}
-        done, state = run_hook(payload, project)
+        done, state = run_hook(payload, home)
         # no denial (the gate does not fence its own journal) and no edit
         # line: a skipped call is neither a denial nor a counted edit
         assert done.returncode == 0 and done.stdout.strip() == b""
         assert kinds(state, "s1") == []
 
 
-def test_outside_project_path_is_denied():
-    with tempfile.TemporaryDirectory() as project_a, \
-            tempfile.TemporaryDirectory() as project_b:
+def test_path_outside_state_dir_is_denied():
+    # a path under another synthetic home is not inside the state
+    # directory: the rule applies
+    with tempfile.TemporaryDirectory() as home_a, \
+            tempfile.TemporaryDirectory() as home_b:
         payload = {"session_id": "s1", "hook_event_name": "PreToolUse",
                    "tool_name": "Edit",
                    "tool_input": {"file_path": os.path.join(
-                       project_b, "src", "x.c")}}
-        done, state = run_hook(payload, project_a)
+                       home_b, "src", "x.c")}}
+        done, state = run_hook(payload, home_a)
         assert done.returncode == 0
         decision = json.loads(done.stdout.decode("utf-8"))
         assert decision["hookSpecificOutput"]["permissionDecision"] == "deny"
@@ -308,34 +344,34 @@ def test_outside_project_path_is_denied():
 def test_applypatch_without_path():
     # an ApplyPatch (or any edit tool) whose input carries no extractable
     # path: the rule applies - denied while unconsulted, an edit after it
-    with tempfile.TemporaryDirectory() as project:
+    with tempfile.TemporaryDirectory() as home:
         payload = {"session_id": "s1", "hook_event_name": "PreToolUse",
                    "tool_name": "ApplyPatch", "tool_input": {"patch": "..."},
                    "tool_use_id": "t1"}
-        done, state = run_hook(payload, project)
+        done, state = run_hook(payload, home)
         decision = json.loads(done.stdout.decode("utf-8"))
         assert decision["hookSpecificOutput"]["permissionDecision"] == "deny"
         consult = {"session_id": "s1", "hook_event_name": "PreToolUse",
                    "tool_name": "mcp__shared-graph-memory_mdbx__recall",
                    "tool_input": {"pattern": "bug:osal:*"}, "tool_use_id":
                    "t2"}
-        done, state = run_hook(consult, project)
+        done, state = run_hook(consult, home)
         assert done.returncode == 0
-        done, state = run_hook(payload, project)
+        done, state = run_hook(payload, home)
         assert done.returncode == 0 and done.stdout.strip() == b""
         assert kinds(state, "s1") == ["denied", "consult", "edit"]
 
 
 def test_malformed_inputs_fail_open():
-    with tempfile.TemporaryDirectory() as project:
+    with tempfile.TemporaryDirectory() as home:
         # no session id, no event: unknown lines in the shared fallback
         # file, exit 0, no output, nothing denied
         done, state = run_hook({"tool_name": "Edit",
                                 "tool_input": {"file_path": "/tmp/x.c"}},
-                               project, raw=b"{}")
+                               home, raw=b"{}")
         assert done.returncode == 0 and done.stdout.strip() == b""
         # not JSON at all
-        done, state = run_hook({}, project, raw=b"not json")
+        done, state = run_hook({}, home, raw=b"not json")
         assert done.returncode == 0 and done.stdout.strip() == b""
         fallback = os.path.join(state, kg.UNKNOWN_SESSION + ".jsonl")
         with open(fallback, encoding="utf-8") as f:

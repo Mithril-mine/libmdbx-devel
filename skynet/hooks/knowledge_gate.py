@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""The knowledge gate hook of the ZCode experiment (skynet/AGENTS-swarm.md,
+"""The knowledge gate hook of the swarm (skynet/AGENTS-swarm.md,
 `@anchor:agents-swarm-knowledge-gate-hook`; issue
 https://github.com/Mithril-mine/libmdbx-devel/issues/1231).
 
-A ZCode configuration hook: it counts, per session, the calls to the two
+A harness configuration hook: it counts, per session, the calls to the two
 knowledge MCP servers (`shared-graph-memory.mdbx`, `codebase-memory`) and
 denies the session's first edit until one call to either server happened -
 the consultation condition is the server membership alone, not a list of
 tool names: every tool of either server is one kind, `consult`, whatever
 it does in the store, so a tool added to a server tomorrow must never deny
 an edit and no registry here needs maintaining. Every invocation reads one
-JSON document from stdin (the ZCode hook input) and answers per the event:
+JSON document from stdin (the hooks-family input) and answers per the event:
 
 - PreToolUse of a tool of either knowledge server - journaled as
   `consult`; a read or a write of the store counts the same, one
@@ -36,16 +36,20 @@ JSON document from stdin (the ZCode hook input) and answers per the event:
 - anything else (an unknown event, an unparsable input) - an `unknown`
   line, exit 0, no output: the gate fails open.
 
-The journal is `<state-dir>/<session_id>.jsonl`, one JSON object per line:
-{ts, event, kind, tool}. There are no flags: the counters are derived from
-the journal at every invocation (hooks are separate processes; the journal
-is the session's state). The state directory is
-`${ZCODE_PROJECT_DIR}/.zcode/knowledge-gate` - the `CLAUDE_PROJECT_DIR`
-twin is honored when the ZCode spelling is absent - or
-`~/.cache/zcode-knowledge-gate` when neither is set. Appends are locked
-(`fcntl.flock` where the platform has it), so parallel hook calls cannot
-tear a line. No network and no store calls: a run costs journal reads and
-one line append.
+The journal is `<state-dir>/<session_id>.jsonl`, one JSON object per
+line: {ts, event, kind, tool}. There are no flags: the counters are
+derived from the journal at every invocation (hooks are separate
+processes; the journal is the session's state). The state directory is
+the machine-global `~/.cache/skynet-knowledge-gate`, keyed by the
+session id alone: the id names the journal wherever the session works,
+so a consultation survives a move between the root checkout and a
+worktree (the per-project journal restarted in every worktree, denied a
+consulted session's edit and died with the worktree cleanup - two false
+denials measured on 2026-12-28, issue
+https://github.com/Mithril-mine/libmdbx-devel/issues/1231). Appends are
+locked (`fcntl.flock` where the platform has it), so parallel hook
+calls cannot tear a line. No network and no store calls: a run costs
+journal reads and one line append.
 
 This is an experiment with a term and a rollback trigger (the section named
 above): false denials or a cost over the threshold remove the `hooks` block
@@ -90,14 +94,16 @@ UNKNOWN_SESSION = "unknown-session"
 
 
 def state_dir():
-    """`<project>/.zcode/knowledge-gate`, or the user-cache fallback when
-    the project variable is absent (a hook outside a workspace)."""
-    project = os.environ.get("ZCODE_PROJECT_DIR") \
-        or os.environ.get("CLAUDE_PROJECT_DIR")
-    if project:
-        return os.path.join(project, ".zcode", "knowledge-gate")
+    """`~/.cache/skynet-knowledge-gate`, machine-global: the journal is
+    keyed by the session id alone, so one journal follows the session
+    across every workspace it works in - the root checkout, the worktrees
+    - and survives their cleanup (the per-project journal restarted in
+    each worktree and denied a consulted session's edit). The premise is
+    uniqueness of the id among the sessions of one machine - enough for
+    one journal per session; what the subagent sessions carry is still
+    unmeasured (the hook section of skynet/AGENTS-swarm.md)."""
     return os.path.join(os.path.expanduser("~"), ".cache",
-                        "zcode-knowledge-gate")
+                        "skynet-knowledge-gate")
 
 
 def journal_path(session):

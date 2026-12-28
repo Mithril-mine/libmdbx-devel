@@ -190,12 +190,12 @@ The hook is the enforceable half of the consult-before-a-task rule
 knowledge"; the trail of the task in the PR body — the four
 `Knowledge-consulted`/`Knowledge-recorded`/`Analysis`/`Rules` lines,
 [skynet/fix-review-cycle.md](fix-review-cycle.md); issue
-https://github.com/Mithril-mine/libmdbx-devel/issues/1231): a ZCode
-configuration hook (`skynet/hooks/knowledge_gate.py`, pytest-covered)
-counts, per session, the calls to the tools of the two knowledge servers —
-`shared-graph-memory.mdbx` and `codebase-memory` — and denies the
-session's first edit (`Edit`/`Write`/`ApplyPatch`) until one call to
-either server happened. The consultation condition is the server
+https://github.com/Mithril-mine/libmdbx-devel/issues/1231): a harness
+configuration hook (`skynet/hooks/knowledge_gate.py`, pytest-covered;
+the installation below is ZCode's) counts, per session, the calls to
+the tools of the two knowledge servers — `shared-graph-memory.mdbx`
+and `codebase-memory` — and denies the session's first edit
+(`Edit`/`Write`/`ApplyPatch`) until one call to either server happened. The consultation condition is the server
 membership alone, not a list of tool names: every tool of either server
 is one kind, `consult`, whatever it does in the store, so a tool added to
 a server tomorrow cannot deny an edit and the script carries no tool
@@ -204,9 +204,14 @@ where the text rules alone did not hold (AGENTS.md, "Interrelations:
 enumerate, respect, record"). One consult lifts the deny for the rest of
 the session: the gate counts per session, not per task. The matched
 events land in a per-session journal
-(`<project>/.zcode/knowledge-gate/<session_id>.jsonl`, one JSON object per
-line `{ts, event, kind, tool}`; the directory honors the
-`CLAUDE_PROJECT_DIR` twin when the ZCode spelling is absent) - an edit
+(`~/.cache/skynet-knowledge-gate/<session_id>.jsonl`, one JSON object per
+line `{ts, event, kind, tool}`; the directory is machine-global, keyed by
+the session id alone — a session keeps one journal across the worktrees
+it works in, and the journal survives their cleanup: the per-project
+journal restarted in every worktree, denied a consulted session's edit,
+and died
+with the worktree — issue
+https://github.com/Mithril-mine/libmdbx-devel/issues/1231) - an edit
 inside the state directory and tools outside the matchers land nowhere:
 the consultations (`consult`), the denied attempts (`denied` — the
 false-denial rollback trigger is measured, not guessed) and the edits
@@ -273,31 +278,45 @@ is extractable, the rule applies. The session id is taken from the hook
 input, not from a template variable. An edit whose path sits inside the
 state directory is skipped: the gate does not fence its own journal.
 
-Not measured yet — the installation spike owes answers to: whether the
-hook input really carries the `mcp__<server>__<tool>` names (read from the
-harness code, never observed live), what `session_id` the subagent
-sessions carry (their own or the coordinator's — the counters of a task
-may not connect across the session boundary), whether the denial reason
-reaches the model, whether
-`ZCODE_PROJECT_DIR` is exported into the hook process and whether
-`${ZCODE_PROJECT_DIR}` expands in the command string (otherwise the
-script path does not resolve, or the journal lands in `~/.cache`), what
-value `ZCODE_PROJECT_DIR` carries for a session opened in a worktree (a
-journal inside a worktree dies with the worktree cleanup), whether a
-`command` hook runs through a shell (the `|| true` guard above reasons
-from the documentation, not from a measurement), what
-the hook process's working directory is and how a relative
+The hook command names the script through the workspace variable, so a
+session runs the version of its current checkout: a worktree lane trials
+its own branch's script (this is how the machine-global journal change
+was trialed), and a hook edit reaches a session only when its checkout
+carries it.
+
+Measured on the first day (2026-12-28, the issue above): the hook input
+carries the full `mcp__<server>__<tool>` name (e.g.
+`mcp__shared-graph-memory_mdbx__lookup`); the denial reason reaches the
+model; the hook fires in a worktree workspace — whence, read together
+with the per-worktree journals the old script left behind, the workspace
+variable is exported into the hook process carrying the session's
+current workspace, and the `${...}` of the command string expands (the
+literal spelling would not resolve); that the command runs through a
+shell stays with the harness documentation, not a measurement — and the
+per-project journal question is void, the journal being machine-global.
+
+Not measured yet — the installation spike still owes answers to: what
+`session_id` the subagent sessions carry (their own or the coordinator's
+— the counters of a task may not connect across the session boundary),
+what the hook process's working directory is and how a relative
 `tool_input.file_path` resolves against it (the state-directory check
-resolves both), and the
-per-call latency under the real harness (locally the script costs a
-journal read and a locked append, no network; the cost itself - the
-interpreter start included - is unmeasured).
+resolves both), whether the `|| true` guard rescues a dead installation
+(the observed runs were live), and the per-call latency under the real
+harness (locally the script costs a journal read and a locked append, no
+network; the cost itself — the interpreter start included — is
+unmeasured).
 
 Term and rollback (AGENTS.md, "Self-improvement: the rules learn from the
 work" — an experiment with a term and a rollback trigger): the experiment
 runs for 14 days after the hooks block is installed, or until 20 swarm PRs
 have passed under it — whichever comes first. A false denial, or a per-call
-cost over 100 ms, is the rollback trigger. The rollback is the removal of
+cost over 100 ms, is the rollback trigger. The trigger fired on
+2026-12-28 — two false denials of one session whose per-project journal
+restarted in a worktree; the owner's direction of the same day is fix,
+not roll back, so the experiment continues with the machine-global
+journal, and the denials of the transition (a session consulted under
+the per-project scheme, not yet migrated) do not count toward the
+trigger. The rollback is the removal of
 the `hooks` block from the configuration; after the experiment's verdict
 is fixed, the script and its tests leave the tree (a script kept only for
 its documentation is dead code), unless the term is extended by a record
