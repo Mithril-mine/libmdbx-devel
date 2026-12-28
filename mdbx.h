@@ -1272,9 +1272,13 @@ typedef enum MDBX_env_flags {
    * while opening a database/environment which is already used by another
    * process(es) with unknown mode/flags. In such cases, if there is a
    * difference in the specified flags (\ref MDBX_NOMETASYNC,
-   * \ref MDBX_SAFE_NOSYNC, \ref MDBX_UTTERLY_NOSYNC, \ref MDBX_LIFORECLAIM
-   * and \ref MDBX_NORDAHEAD), instead of returning an error,
+   * \ref MDBX_SAFE_NOSYNC, \ref MDBX_UTTERLY_NOSYNC, \ref MDBX_LIFORECLAIM,
+   * \ref MDBX_NORDAHEAD and \ref MDBX_WRITEMAP), instead of returning an error,
    * the database will be opened in a compatibility with the already used mode.
+   * The \ref MDBX_WRITEMAP difference takes part in this compatibility check
+   * only when the already used mode carries one of the no-sync flags
+   * (\ref MDBX_NOMETASYNC, \ref MDBX_SAFE_NOSYNC or \ref MDBX_UTTERLY_NOSYNC),
+   * otherwise such difference is neither refused nor reconciled.
    *
    * `MDBX_ACCEDE` has no effect if the current process is the only one either
    * opening the DB in read-only mode or other process(es) uses the DB in
@@ -2820,7 +2824,9 @@ LIBMDBX_API int mdbx_env_get_option(const MDBX_env *env, const MDBX_option_t opt
  * \note The `MDB_NOLOCK` flag don't supported by MDBX, try use \ref MDBX_EXCLUSIVE as a replacement.
  *
  * \note MDBX don't allow to mix processes with different \ref MDBX_SAFE_NOSYNC or \ref MDBX_UTTERLY_NOSYNC
- *       flags on the same environment. In such case \ref MDBX_INCOMPATIBLE will be returned.
+ *       flags on the same environment, as well as with a different \ref MDBX_WRITEMAP when the already
+ *       used mode carries one of the no-sync flags (\ref MDBX_NOMETASYNC, \ref MDBX_SAFE_NOSYNC or
+ *       \ref MDBX_UTTERLY_NOSYNC). In such case \ref MDBX_INCOMPATIBLE will be returned.
  *       You can try to combine the \ref MDBX_ACCEDE flag to opend a database/environment which is already
  *       used by another process(es) with unknown mode/flags.
  *
