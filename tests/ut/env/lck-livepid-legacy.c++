@@ -15,8 +15,8 @@
 /// The sibling-close restore of the process-liveness byte: a sibling env's
 /// close drops ALL the process's classic locks on the lck-file (the POSIX
 /// per-process rule), so lck_destroy() must restore the live sibling's
-/// operational lock and its byte, otherwise the live sibling would read as
-/// dead and be stealable/reclaimable. The restore acts only under the
+/// operational lock and its byte, otherwise only the byte of the data file
+/// would tell it from a dead one. The restore acts only under the
 /// classic per-process F_SETLK, which MDBX_DBG_LEGACY_MULTIOPEN forces -
 /// and the choice_fcntl() selection is one-shot per process, made at the
 /// process' first open. Hence this unit is a standalone binary (its own
@@ -25,16 +25,26 @@
 /// read transaction had registered no reader pid, held no byte at all,
 /// and the first case below is unrepresentable rather than passing.
 ///
-/// The two tests pin the restore and its order:
+/// The first two tests pin the restore and its order:
 ///  - `byte_survives_sibling_close`: the byte is back after the close;
 ///  - `byte_is_back_before_the_operational_restore_waits`: the byte is taken
 ///    back before the operational byte, whose blocking restore may wait for a
 ///    fresh opener that holds that byte exclusively. Red when the operational
-///    byte is restored first: the whole wait leaves the live process reading
-///    as dead, and the flavors that reclaim a dead owner's lock (FUTEX first
-///    of all) steal its words after two liveness probes.
+///    byte is restored first: the liveness byte is absent for the whole wait.
 ///
-/// The third case belongs here for the same one-shot reason: two environments
+/// `live_reader_is_known_without_the_byte`: until the byte is taken back, or
+/// for longer when the restoring thread is preempted or the process is stopped,
+/// the live process is known by the byte of its pid in the data file
+/// (https://github.com/Mithril-mine/libmdbx-devel/issues/1318). Another process
+/// cleans the table of the readers when one of the two bytes is absent. Red
+/// when the reader is thrown out of the table: writers may reuse its pages.
+///
+/// `dead_reader_is_cleaned_beside_a_lckless_one`: a read-only environment that
+/// could not open the lock file locks the whole data file, so the byte of any
+/// pid is locked there. Red when the readers of a dead process are taken for
+/// live ones because of that, and stay in the table.
+///
+/// The next case belongs here for the same one-shot reason: two environments
 /// of one process exist only under this mode. `heal_leaves_the_live_sibling_alone`
 /// (the FUTEX flavor only): the open of a sibling environment, with the first
 /// one holding the write lock, leaves the live holder's word alone - the heal
@@ -95,6 +105,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <string>
 #include <thread>
 
 namespace {
@@ -338,6 +349,142 @@ TEST(ut_lck_livepid_legacy, byte_is_back_before_the_operational_restore_waits) {
   EXPECT_NO_THROW(env_b.close());
 }
 
+/// The cleaner of the readers: another process that works with the database
+/// and looks for dead readers while the byte of `pid` is absent in one of the
+/// files. The exit code is the number of the dead ones, 9 when the byte is in
+/// its place, or 10+ on a failure.
+static int cleaner_child(const char *const file_without_byte, const pid_t pid, const int report_fd, const int go_fd) {
+  MDBX_env *env = nullptr;
+  if (mdbx_env_create(&env) != MDBX_SUCCESS)
+    return 12;
+  int dead = 0, code = 13;
+  if (mdbx_env_open(env, kDb, MDBX_NOSUBDIR | MDBX_ACCEDE, 0644) == MDBX_SUCCESS &&
+      mdbx_tst::xwrite(report_fd, "r", 1) == 1 && read_byte_within(go_fd, handshake_ms()) == 'g') {
+    code = probe_child(file_without_byte, pid);
+    if (code == 0)
+      code = 9;
+    else if (code == 1) {
+      const int rc = mdbx_reader_check(env, &dead);
+      code = (rc == MDBX_SUCCESS || rc == MDBX_RESULT_TRUE) ? std::min(dead, 8) : 14;
+    }
+  }
+  mdbx_env_close(env);
+  return code;
+}
+
+TEST(ut_lck_livepid_legacy, live_reader_is_known_without_the_byte) {
+  const env_files_guard guard({kDb});
+  const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
+  ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
+
+  const sigpipe_guard sigpipe;
+  ASSERT_TRUE(sigpipe.armed) << "sigaction(SIGPIPE) failed, errno " << errno;
+
+  for (const char *const file : {kLck, kDb}) {
+    SCOPED_TRACE(std::string("the byte is absent in ").append(file));
+    mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                          mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
+    mdbx_tst::pipes_guard<2> pipes;
+    ASSERT_TRUE(pipes.make()) << "pipe() failed, errno " << errno;
+    int (&report)[2] = pipes.ends[0] /* the cleaner has opened the database */;
+    int (&go)[2] = pipes.ends[1] /* the byte is absent, the cleaner may look */;
+
+    const pid_t self = getpid();
+    const pid_t cleaner = fork();
+    ASSERT_GE(cleaner, 0) << "fork() failed";
+    if (cleaner == 0) {
+      mdbx_tst::drop_fd(report[0]);
+      mdbx_tst::drop_fd(go[1]);
+      mdbx_tst_rc_of([&] { env.close(); }) /* the inherited (atfork-drowned) handle: free it */;
+      _exit(cleaner_child(file, self, report[1], go[0]));
+    }
+    mdbx_tst::drop_fd(report[1]);
+    mdbx_tst::drop_fd(go[0]);
+    EXPECT_EQ(read_byte_within(report[0], handshake_ms()), 'r') << "the cleaner has not opened the database";
+
+    mdbx::txn_managed reader;
+    EXPECT_NO_THROW(reader = env.start_read());
+    /* the close drops the locks of the process, as the one of a sibling does until the restore */
+    int raw = open(file, O_RDWR);
+    EXPECT_GE(raw, 0) << "open() failed, errno " << errno;
+    mdbx_tst::drop_fd(raw);
+    EXPECT_EQ(mdbx_tst::xwrite(go[1], "g", 1), 1);
+    EXPECT_EQ(waited_exit_code(cleaner), 0) << "the live reader is thrown out of the table";
+    EXPECT_NO_THROW(reader.abort());
+  }
+}
+
+/// A process that opens the database for reading, begins a transaction and
+/// waits to be killed with it.
+static void doomed_reader(const int report_fd) {
+  MDBX_env *env = nullptr;
+  MDBX_txn *txn = nullptr;
+  if (mdbx_env_create(&env) == MDBX_SUCCESS &&
+      mdbx_env_open(env, kDb, MDBX_NOSUBDIR | MDBX_RDONLY, 0) == MDBX_SUCCESS &&
+      mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn) == MDBX_SUCCESS && mdbx_tst::xwrite(report_fd, "r", 1) == 1)
+    std::this_thread::sleep_for(std::chrono::milliseconds(handshake_ms()));
+  _exit(1);
+}
+
+/// Locks the whole data file for reading, as an environment without a lock file does.
+static void lckless_reader(const int report_fd, const int go_fd) {
+  struct flock lock;
+  memset(&lock, 0, sizeof(lock));
+  lock.l_type = F_RDLCK;
+  lock.l_whence = SEEK_SET;
+  const int fd = open(kDb, O_RDONLY);
+  if (fd >= 0 && fcntl(fd, F_SETLK, &lock) == 0 && mdbx_tst::xwrite(report_fd, "l", 1) == 1)
+    _exit(read_byte_within(go_fd, handshake_ms()) == 'g' ? 0 : 2);
+  _exit(1);
+}
+
+TEST(ut_lck_livepid_legacy, dead_reader_is_cleaned_beside_a_lckless_one) {
+  const env_files_guard guard({kDb});
+  const debug_flags_guard flags_guard(MDBX_DBG_ASSERT | MDBX_DBG_LEGACY_MULTIOPEN);
+  ASSERT_GE(flags_guard.saved, 0) << "mdbx_setup_debug failed";
+  const sigpipe_guard sigpipe;
+  ASSERT_TRUE(sigpipe.armed) << "sigaction(SIGPIPE) failed, errno " << errno;
+  mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                    mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false)
+      .close();
+
+  mdbx_tst::pipes_guard<2> pipes;
+  ASSERT_TRUE(pipes.make()) << "pipe() failed, errno " << errno;
+  int (&report)[2] = pipes.ends[0], (&go)[2] = pipes.ends[1];
+  mdbx::env_managed env(kDb, mdbx::operate_parameters().readonly(), false);
+
+  const pid_t dead = fork();
+  ASSERT_GE(dead, 0) << "fork() failed";
+  if (dead == 0) {
+    mdbx_tst_rc_of([&] { env.close(); }) /* the inherited (atfork-drowned) handle: free it */;
+    doomed_reader(report[1]);
+  }
+  {
+    const mdbx_tst::child_guard killer(dead) /* the end of the scope is the death in the middle of the transaction */;
+    ASSERT_EQ(read_byte_within(report[0], handshake_ms()), 'r') << "the reader has not begun its transaction";
+  }
+
+  const pid_t lckless = fork();
+  ASSERT_GE(lckless, 0) << "fork() failed";
+  if (lckless == 0) {
+    mdbx_tst_rc_of([&] { env.close(); });
+    lckless_reader(report[1], go[0]);
+  }
+  mdbx_tst::child_guard lckless_reaper(lckless);
+  ASSERT_EQ(read_byte_within(report[0], handshake_ms()), 'l') << "the data file is not locked";
+
+  EXPECT_EQ(mdbx_tst_lck_livepid_check(env.handle(), (uint32_t)getpid()), MDBX_RESULT_FALSE)
+      << "the own pid is taken for the one of another process: the FUTEX flavor would leave the leftovers of the dead "
+         "owner of this pid in place at the open";
+  int cleaned = 0;
+  const int rc = mdbx_reader_check(env.handle(), &cleaned);
+  EXPECT_TRUE(rc == MDBX_SUCCESS || rc == MDBX_RESULT_TRUE) << mdbx_strerror(rc);
+  EXPECT_EQ(cleaned, 1) << "the dead reader stays in the table";
+  EXPECT_EQ(mdbx_tst::xwrite(go[1], "g", 1), 1);
+  lckless_reaper.release();
+  EXPECT_EQ(waited_exit_code(lckless), 0);
+}
+
 /* The FUTEX flavor's heal of the leftovers of a crash (src/lck-futex.c) runs
  * at the open and takes the lock words that name the opener's pid with
  * another stamp - what a dead predecessor that had the pid leaves behind. The
@@ -448,8 +595,7 @@ TEST(ut_lck_livepid_legacy, lock_held_by_a_sibling_is_not_taken) {
  * identity query of the just-opened lck descriptor
  * (`@anchor:lck-setup-fileid-failure-restore`) closes the fresh descriptor and,
  * before the fix, leaves the live sibling without its byte - from that moment
- * the live process reads as dead for every other process, with its reader
- * slots reclaimable and its lock words taken over after two liveness probes.
+ * only the byte of the data file tells that the process is alive.
  * The query failure is rare in nature (a fstat on an open descriptor) and is
  * forced by the probe-bus fault site: the case needs the probe-bus compiled in
  * (MDBX_PROBES=ON at configure time, the registration's per-target define for
