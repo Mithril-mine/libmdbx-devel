@@ -41,12 +41,13 @@ shift
 mkdir -p "$STAGE"
 
 WORKSPACE_CORES="${GITHUB_WORKSPACE:-}/@tmp/cores"
-# The flat roots are walked with a glob, portably: no find -maxdepth (a
-# GNU/BSD divergence; with the stderr dropped and || true, a failing find
-# would silently yield zero candidates - on a macOS leg the red run's cores
-# would go unstaged). A non-matching glob just yields the literal pattern
-# for [ -f ] to filter out, so a silent zero-candidate failure of the walk
-# is impossible; the core names carry no newlines (the kernel and WER write
+# The flat roots are walked with a glob - shell primitives only, zero
+# external calls: any failure of an external binary under `2>/dev/null ||
+# true` yields zero candidates silently, so the walk drops the dependency
+# on find and its option support altogether. A non-matching glob just
+# yields the literal pattern for [ -f ] to filter out; an unreadable root
+# does the same - zero candidates again, silently, exactly as the old find
+# would have. The core names carry no newlines (the kernel and WER write
 # them), and the newline-separated list format below is unchanged.
 CANDIDATES=""
 for arg in "$@"; do

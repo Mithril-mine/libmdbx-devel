@@ -69,8 +69,9 @@
  *    unit reads - the harness prints its log, the tolerated-bailout notices
  *    included, to stdout - and the AddressSanitizer report lands on stderr
  *    (the cells set
- *    ASAN_OPTIONS=detect_odr_violation=0 only, no log_path, so the default
- *    stderr report is in force). On the plain cells the freed-memory read
+ *    ASAN_OPTIONS=detect_odr_violation=0:abort_on_error=1:disable_coredump=0,
+ *    no log_path, so the default stderr report is in force). On the plain
+ *    cells the freed-memory read
  *    is not observable and a run may pass - the red leg is the
  *    sanitizer-only one, carried by the AddressSanitizer cell of the
  *    push-quick profile (tests/ci/config.json, run-cell.py fast tier).

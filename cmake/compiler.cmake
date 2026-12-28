@@ -1022,7 +1022,8 @@ macro(setup_compile_flags)
     # processes: a sanitizer failure must abort() instead of exit(1) for the
     # core-dump capture to get the core (the owner's directive, 2026-12-28).
     # disable_coredump=0 likewise: ASan's own default disable_coredump=1
-    # zeroes RLIMIT_CORE and would silence the core even after abort().
+    # lowers RLIMIT_CORE itself (to 1 on Linux, 0 elsewhere) and would
+    # silence the core even after abort().
     set(MDBX_TESTS_ASAN_OPTIONS "ASAN_OPTIONS=detect_odr_violation=0:abort_on_error=1:disable_coredump=0")
   endif()
 

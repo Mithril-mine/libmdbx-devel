@@ -80,8 +80,9 @@ DIST_DIR ?= dist
 # tests/ci/enable-core-dumps.sh) gets the core - the report still goes to
 # its log/stderr, and the run fails either way. The ASan-only
 # disable_coredump=0 fights ASan's own default disable_coredump=1, which
-# zeroes RLIMIT_CORE and would silence the core even after abort() (the
-# standalone UBSan has no such option, so it is not set there).
+# lowers RLIMIT_CORE itself (to 1 on Linux, 0 elsewhere) and would silence
+# the core even after abort() (the standalone UBSan has no such option, so
+# it is not set there).
 ASAN_OPTIONS	?=log_path=asan.log:poison_history_size=42:abort_on_error=1:disable_coredump=0
 UBSAN_OPTIONS	?=log_path=ubsan.log:print_stacktrace=1:abort_on_error=1
 
