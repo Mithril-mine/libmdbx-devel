@@ -108,7 +108,8 @@ jobs:
       # to its log/stderr and the run fails either way. No-op for the builds
       # without the sanitizers. disable_coredump=0 (an ASan-only option, not
       # set for the standalone UBSan) undoes ASan's own disable_coredump=1,
-      # which zeroes RLIMIT_CORE and would silence the core even after abort().
+      # which lowers RLIMIT_CORE itself (to 1 on Linux, 0 elsewhere) and
+      # would silence the core even after abort().
       ASAN_OPTIONS: "abort_on_error=1:disable_coredump=0"
       UBSAN_OPTIONS: "abort_on_error=1"
     steps:
@@ -339,8 +340,10 @@ jobs:
         # ASAN cores can weigh gigabytes - the collector caps the count (5)
         # and the size (256MB per file, 1GB total), newest first, and gzips
         # (tests/ci/collect-core-dumps.sh). The dump directory is the
-        # MDBX_TEST_COREDIR the `enable core dumps` step exported (/cores on
-        # macOS, where the kernel's corefile template rules).
+        # MDBX_TEST_COREDIR the `enable core dumps` step exported - on a live
+        # step the OS is pointed there (core_pattern, kern.corefile, WER);
+        # the fallback dir matters only when that step died before the
+        # export, with the image defaults (on macOS, /cores) still ruling.
         if: ${{ failure() && steps.detect.outputs.emulator != 'true' && steps.detect.outputs.build-only != 'true' }}
         shell: bash
         env:
