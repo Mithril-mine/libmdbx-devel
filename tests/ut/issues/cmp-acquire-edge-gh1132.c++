@@ -44,9 +44,15 @@
 // arm64 cells whose relaxed order the MP litmus probe demonstrated (the memory-order cells are
 // where a red proof of such an edge could come from), the stale dereference is not observed in
 // runs. What the unit pins deterministically is the validity contract around the edge: the slot's
-// sequence moves with every publication (mdbx_tst_dbi_seq(), the writer-side edge), and every
-// settled cmp/dcmp verdict equals the comparator of the currently published incarnation - never
-// a zero for two items that differ in both the lexical and the reverse order.
+// sequence moves with every publication (mdbx_tst_dbi_seq(), the writer-side edge), and the sign of
+// every settled cmp/dcmp verdict follows the comparator of the currently published incarnation -
+// never a zero for two items that differ in both the lexical and the reverse order. The verdicts
+// are pinned by their sign alone, never by libc's magnitude: the public contract (mdbx.h) is
+// `< 0 / 0 / > 0`, and the default ncmp_lexical/ncmp_lenfast return memcmp()'s raw result, whose
+// magnitude POSIX/ISO leaves implementation-defined (glibc 2.39 on AMD EPYC returned -8355839 for
+// the equal-length data near the end of a memory page - issues
+// https://github.com/Mithril-mine/libmdbx-devel/issues/1303 and
+// https://github.com/Mithril-mine/libmdbx-devel/issues/1308).
 //
 // The verdicts on a stale handle (the handle imported before the rebinds and never re-validated)
 // are callable only in the checking-off builds: in the checking builds (MDBX_CHECKING >= 1, the
@@ -131,7 +137,12 @@ void choreography_cycle(MDBX_env *const h, const char *const name, MDBX_dbi dbi,
 }
 
 /* the fresh-reader verdicts: a new RO txn per phase imports the slot through the slowpath
- * (dbi_check()/dbi_import()) and the comparators must serve the currently published incarnation */
+ * (dbi_check()/dbi_import()) and the comparators must serve the currently published incarnation.
+ * The expected verdicts are signs (-1/+1), compared by sign: the default ncmp_lexical/ncmp_lenfast
+ * return memcmp()'s raw result, whose magnitude POSIX/ISO leaves implementation-defined (glibc 2.39
+ * on AMD EPYC returned -8355839 for the equal-length data near the end of a memory page -
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1308). EXPECT (not ASSERT) keeps the txn
+ * abort reachable on a failure, EXPECT_LT/GT keeps the raw verdict in the failure output. */
 void expect_fresh_reader_verdicts(MDBX_env *const h, MDBX_dbi dbi, int expect_kcmp, int expect_vcmp,
                                   const char *const phase) {
   MDBX_txn *rd = nullptr;
@@ -139,10 +150,16 @@ void expect_fresh_reader_verdicts(MDBX_env *const h, MDBX_dbi dbi, int expect_kc
   if (rd) {
     unsigned flags = 0, state = 0;
     EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_flags_ex(rd, dbi, &flags, &state)) << phase;
-    EXPECT_EQ(expect_kcmp, mdbx_cmp(rd, dbi, &kValKeyA, &kValKeyB))
-        << phase << ": the key verdict must follow the published incarnation";
-    EXPECT_EQ(expect_vcmp, mdbx_dcmp(rd, dbi, &kValDataA, &kValDataB))
-        << phase << ": the data verdict must follow the published incarnation";
+    const int kcmp = mdbx_cmp(rd, dbi, &kValKeyA, &kValKeyB);
+    const int vcmp = mdbx_dcmp(rd, dbi, &kValDataA, &kValDataB);
+    if (expect_kcmp < 0)
+      EXPECT_LT(kcmp, 0) << phase << ": the key verdict must follow the published incarnation";
+    else
+      EXPECT_GT(kcmp, 0) << phase << ": the key verdict must follow the published incarnation";
+    if (expect_vcmp < 0)
+      EXPECT_LT(vcmp, 0) << phase << ": the data verdict must follow the published incarnation";
+    else
+      EXPECT_GT(vcmp, 0) << phase << ": the data verdict must follow the published incarnation";
     mdbx_txn_abort(rd);
   }
 }
@@ -218,27 +235,30 @@ TEST(cmp_acquire_edge_gh1132, rebind_publication_verdicts_stale_reader) {
 
   /* the verdicts interleaved with the publications, on the never-re-validated handle: each
    * settled publication must reach the reader - the acquire load orders the comparator's read
-   * after the writer's release-store of the sequence */
+   * after the writer's release-store of the sequence. The verdicts are pinned by their signs,
+   * not libc's magnitude: the default ncmp_lexical/ncmp_lenfast return memcmp()'s raw result,
+   * whose magnitude POSIX/ISO leaves implementation-defined
+   * (https://github.com/Mithril-mine/libmdbx-devel/issues/1308) */
   choreography_window(h, "t", dbi, mdbx_tst_dbi_seq(h, dbi));
-  EXPECT_EQ(-1, mdbx_cmp(rd, dbi, &kValKeyA, &kValKeyB))
+  EXPECT_LT(mdbx_cmp(rd, dbi, &kValKeyA, &kValKeyB), 0)
       << "the restored default incarnation's verdict must reach the stale reader";
-  EXPECT_EQ(-1, mdbx_dcmp(rd, dbi, &kValDataA, &kValDataB));
+  EXPECT_LT(mdbx_dcmp(rd, dbi, &kValDataA, &kValDataB), 0);
 
   choreography_cycle(h, "t", dbi, kIncarnations[1], mdbx_tst_dbi_seq(h, dbi));
-  EXPECT_EQ(1, mdbx_cmp(rd, dbi, &kValKeyA, &kValKeyB))
+  EXPECT_GT(mdbx_cmp(rd, dbi, &kValKeyA, &kValKeyB), 0)
       << "the committed REVERSEKEY incarnation's verdict must reach the stale reader";
-  EXPECT_EQ(-1, mdbx_dcmp(rd, dbi, &kValDataA, &kValDataB))
+  EXPECT_LT(mdbx_dcmp(rd, dbi, &kValDataA, &kValDataB), 0)
       << "the REVERSEKEY incarnation flips the key comparator only";
 
   choreography_cycle(h, "t", dbi, kIncarnations[2], mdbx_tst_dbi_seq(h, dbi));
-  EXPECT_EQ(-1, mdbx_cmp(rd, dbi, &kValKeyA, &kValKeyB))
+  EXPECT_LT(mdbx_cmp(rd, dbi, &kValKeyA, &kValKeyB), 0)
       << "the committed DUPSORT|REVERSEDUP incarnation flips the data comparator only";
-  EXPECT_EQ(1, mdbx_dcmp(rd, dbi, &kValDataA, &kValDataB));
+  EXPECT_GT(mdbx_dcmp(rd, dbi, &kValDataA, &kValDataB), 0);
 
   choreography_cycle(h, "t", dbi, kIncarnations[0], mdbx_tst_dbi_seq(h, dbi));
-  EXPECT_EQ(-1, mdbx_cmp(rd, dbi, &kValKeyA, &kValKeyB))
+  EXPECT_LT(mdbx_cmp(rd, dbi, &kValKeyA, &kValKeyB), 0)
       << "the final default incarnation's verdict must reach the stale reader";
-  EXPECT_EQ(-1, mdbx_dcmp(rd, dbi, &kValDataA, &kValDataB));
+  EXPECT_LT(mdbx_dcmp(rd, dbi, &kValDataA, &kValDataB), 0);
   mdbx_txn_abort(rd);
 }
 
