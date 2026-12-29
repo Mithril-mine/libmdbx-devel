@@ -13,9 +13,10 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../test-env.h++"
 
@@ -49,16 +50,17 @@ const char *const kHolderVar = "MDBX_ISSUE336_HOLDER";
 bool exists(const char *path) { return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES; }
 
 void create_db(const char *path = kDb, MDBX_env_flags_t flags = MDBX_NOSUBDIR) {
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  int rc = mdbx_env_open(env, path, flags, 0644);
-  MDBX_txn *txn = nullptr;
-  if (rc == MDBX_SUCCESS)
-    rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn);
-  if (rc == MDBX_SUCCESS)
-    rc = mdbx_txn_commit(txn);
-  EXPECT_EQ(mdbx_env_close(env), MDBX_SUCCESS);
+  const bool nosubdir = (flags & MDBX_NOSUBDIR) != 0;
+  mdbx::env_managed env;
+  const int rc = mdbx_tst_rc_of([&] {
+    env = mdbx::env_managed(
+        path, mdbx::env_managed::create_parameters().set_use_subdirectory(!nosubdir).set_file_mode_bits(0644),
+        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
+  });
   ASSERT_EQ(rc, MDBX_SUCCESS) << mdbx_strerror(rc);
+  mdbx::txn_managed txn = env.start_write();
+  EXPECT_NO_THROW(txn.commit());
+  EXPECT_NO_THROW(env.close());
   ASSERT_TRUE(exists(path));
 }
 
@@ -209,6 +211,8 @@ TEST(env_delete_unused_gh0336, DISABLED_holder) {
   const HANDLE closing = OpenEventA(EVENT_MODIFY_STATE, FALSE, event_name("closing", parent).c_str());
   ASSERT_TRUE(ready && stop && closing) << "OpenEventA() failed: " << GetLastError();
 
+  /* The holder is this binary run as a separate process: the raw C calls
+   * stay, the reason at the site (tests/AGENTS.md, "Hygiene and handles"). */
   MDBX_env *env = nullptr;
   ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
   ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);

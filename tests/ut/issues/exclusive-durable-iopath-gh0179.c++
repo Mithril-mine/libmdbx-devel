@@ -12,8 +12,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -89,42 +91,49 @@ static void cleanup(const char *path) {
   std::remove(lck.c_str());
 }
 
-static MDBX_env *open_env(const char *path, MDBX_env_flags_t extra_flags) {
-  MDBX_env *env = nullptr;
-  if (mdbx_env_create(&env) != MDBX_SUCCESS)
-    return nullptr;
-  mdbx_env_set_geometry(env, -1, -1, 64 << 20, -1, -1, -1);
-  const int rc = mdbx_env_open(env, path, MDBX_NOSUBDIR | extra_flags, 0644);
-  if (rc != MDBX_SUCCESS) {
+/* The opens are the unit's subject (the exclusive durable i/o path): the
+ * construction mirrors the original flags exactly. Returns an empty (closed)
+ * environment on a failure, so the callers' `handle() != nullptr` checks are
+ * the original's nullptr checks; the failure keeps its report here. */
+static mdbx::env_managed open_env(const char *path, MDBX_env_flags_t extra_flags) {
+  auto op = mdbx::operate_parameters().write_file_io().robust_synchronous();
+  if (extra_flags & MDBX_EXCLUSIVE)
+    op.exclusive();
+  if (extra_flags & MDBX_VALIDATION)
+    op.enable_validation();
+  mdbx::env_managed env;
+  const int rc = mdbx_tst_rc_of([&] {
+    env = mdbx::env_managed(path,
+                            mdbx::env_managed::create_parameters()
+                                .set_geometry(mdbx::geometry(-1, -1, 64 << 20, -1, -1, -1))
+                                .set_file_mode_bits(0644),
+                            op, false);
+  });
+  if (rc != MDBX_SUCCESS)
     fprintf(stderr, "issue179: open(%s, 0x%x) -> %s (%d)\n", path, (unsigned)extra_flags, mdbx_strerror(rc), rc);
-    mdbx_env_close(env);
-    return nullptr;
-  }
   return env;
 }
 
 /* Write a batch of key-value pairs with reasonably large values so the commit
  * path exercises both single-page and overflow writes. */
-static void write_batch(MDBX_env *env, MDBX_dbi dbi, size_t from, size_t to) {
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+static void write_batch(mdbx::env_managed &env, MDBX_dbi dbi, size_t from, size_t to) {
+  mdbx::txn_managed txn = env.start_write();
   std::vector<char> val(3400, 'v');
   char kbuf[32];
   for (size_t i = from; i < to; ++i) {
     int kn = std::snprintf(kbuf, sizeof kbuf, "k%07zu", i);
     MDBX_val k{kbuf, size_t(kn)};
     MDBX_val v{val.data(), val.size()};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT));
   }
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  ASSERT_NO_THROW(txn.commit());
 }
 
-static MDBX_dbi open_dbi(MDBX_env *env) {
-  MDBX_txn *txn = nullptr;
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+static MDBX_dbi open_dbi(mdbx::env_managed &env) {
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_db_flags_t(0), &dbi));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi));
+  EXPECT_NO_THROW(txn.commit());
   return dbi;
 }
 
@@ -133,8 +142,8 @@ TEST(exclusive_durable_iopath_gh0179, exclusive_durable_keeps_the_fast_iopath) {
   MDBX_TST_TIMEOUT_SKIP();
   cleanup(kDbPath);
 
-  MDBX_env *env = open_env(kDbPath, MDBX_EXCLUSIVE | MDBX_SYNC_DURABLE);
-  ASSERT_NE(nullptr, env);
+  mdbx::env_managed env = open_env(kDbPath, MDBX_EXCLUSIVE | MDBX_SYNC_DURABLE);
+  ASSERT_NE(nullptr, env.handle());
 
 #if defined(_WIN32) || defined(_WIN64)
   /* With MDBX_ENABLE_EXCLUSIVE_FASTPATH (default ON for Windows) an exclusive
@@ -143,7 +152,7 @@ TEST(exclusive_durable_iopath_gh0179, exclusive_durable_keeps_the_fast_iopath) {
    * meta. On unfixed code both are skipped in exclusive mode. */
   if (mdbx_tst_config_exclusive_fastpath() && !running_under_wine()) {
     mdbx_filehandle_t overlapped_fd = 0, dsync_fd = 0, fd4meta = 0;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_io_fds(env, &overlapped_fd, &dsync_fd, &fd4meta));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_env_io_fds(env.handle(), &overlapped_fd, &dsync_fd, &fd4meta));
     EXPECT_NE(nullptr, overlapped_fd) << "exclusive durable must keep the overlapped write-through handle";
     EXPECT_NE(INVALID_HANDLE_VALUE, dsync_fd) << "exclusive durable must keep the dsync handle";
     /* fd4meta aliases dsync_fd only while MDBX_NOMETASYNC is off (env_open
@@ -158,28 +167,28 @@ TEST(exclusive_durable_iopath_gh0179, exclusive_durable_keeps_the_fast_iopath) {
   write_batch(env, dbi, 0, 200);
 
   MDBX_envinfo info;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &info, sizeof info));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof info));
   /* Just check that data pages were allocated beyond the meta pages; the exact
    * count is pagesize-dependent, so it must not be compared to a constant. The
    * real integrity is verified by the VALIDATION re-open below. */
   EXPECT_GT(info.mi_last_pgno, uint64_t(MDBX_TST_NUM_METAS - 1)) << "the batch must have allocated data pages";
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  ASSERT_NO_THROW(env.close());
 
   /* Data must survive; re-open cooperatively (non-exclusive) and validate. */
-  MDBX_env *check = open_env(kDbPath, MDBX_VALIDATION);
-  ASSERT_NE(nullptr, check);
-  MDBX_txn *ro = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(check, nullptr, MDBX_TXN_RDONLY, &ro));
+  mdbx::env_managed check = open_env(kDbPath, MDBX_VALIDATION);
+  ASSERT_NE(nullptr, check.handle());
+  mdbx::txn_managed ro = check.start_read();
   char kbuf[32];
   for (size_t i = 0; i < 200; i += 37) {
     int kn = std::snprintf(kbuf, sizeof kbuf, "k%07zu", i);
     MDBX_val k{kbuf, size_t(kn)}, v;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(ro, dbi, &k, &v)) << "key " << kbuf << " must survive exclusive durable writes";
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(ro.handle(), dbi, &k, &v))
+        << "key " << kbuf << " must survive exclusive durable writes";
     ASSERT_EQ(3400u, v.iov_len);
   }
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_abort(ro));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(check));
+  ASSERT_NO_THROW(ro.abort());
+  ASSERT_NO_THROW(check.close());
   cleanup(kDbPath);
 }
 
@@ -188,8 +197,8 @@ TEST(exclusive_durable_iopath_gh0179, second_exclusive_open_returns_busy) {
   MDBX_TST_TIMEOUT_SKIP();
   cleanup(kDbPath);
 
-  MDBX_env *first = open_env(kDbPath, MDBX_EXCLUSIVE | MDBX_SYNC_DURABLE);
-  ASSERT_NE(nullptr, first);
+  mdbx::env_managed first = open_env(kDbPath, MDBX_EXCLUSIVE | MDBX_SYNC_DURABLE);
+  ASSERT_NE(nullptr, first.handle());
   const MDBX_dbi dbi = open_dbi(first);
   write_batch(first, dbi, 0, 50);
 
@@ -198,29 +207,43 @@ TEST(exclusive_durable_iopath_gh0179, second_exclusive_open_returns_busy) {
    * ERROR_SHARING_VIOLATION (32) from the unshareable data file.
    * On POSIX the exact code is platform-dependent (EAGAIN for a contended
    * fcntl lock), so only "must not succeed" is asserted there — the
-   * MDBX_BUSY contract pinned here is the Windows behavior. */
-  MDBX_env *second = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&second));
-  mdbx_env_set_geometry(second, -1, -1, 64 << 20, -1, -1, -1);
-  const int rc2 = mdbx_env_open(second, kDbPath, MDBX_NOSUBDIR | MDBX_EXCLUSIVE | MDBX_SYNC_DURABLE, 0644);
+   * MDBX_BUSY contract pinned here is the Windows behavior. The refusing
+   * construction releases its own environment - the destructor is the
+   * original's mdbx_env_close() of the failed attempt. */
+  int rc2 = MDBX_EBADSIGN;
+  {
+    mdbx::env_managed second;
+    rc2 = mdbx_tst_rc_of([&] {
+      second = mdbx::env_managed(kDbPath,
+                                 mdbx::env_managed::create_parameters()
+                                     .set_geometry(mdbx::geometry(-1, -1, 64 << 20, -1, -1, -1))
+                                     .set_file_mode_bits(0644),
+                                 mdbx::operate_parameters().write_file_io().robust_synchronous().exclusive(), false);
+    });
+  }
 #if defined(_WIN32) || defined(_WIN64)
   EXPECT_EQ((int)MDBX_BUSY, rc2) << "second exclusive open must report MDBX_BUSY, got: " << mdbx_strerror(rc2);
 #else
   EXPECT_NE((int)MDBX_SUCCESS, rc2) << "second exclusive open must fail, got: " << mdbx_strerror(rc2);
 #endif
-  mdbx_env_close(second);
 
   /* A cooperative (non-exclusive) open must be rejected too. */
-  MDBX_env *coop = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&coop));
-  mdbx_env_set_geometry(coop, -1, -1, 64 << 20, -1, -1, -1);
-  const int rc3 = mdbx_env_open(coop, kDbPath, MDBX_NOSUBDIR, 0644);
+  int rc3 = MDBX_EBADSIGN;
+  {
+    mdbx::env_managed coop;
+    rc3 = mdbx_tst_rc_of([&] {
+      coop = mdbx::env_managed(kDbPath,
+                               mdbx::env_managed::create_parameters()
+                                   .set_geometry(mdbx::geometry(-1, -1, 64 << 20, -1, -1, -1))
+                                   .set_file_mode_bits(0644),
+                               mdbx::operate_parameters().write_file_io().robust_synchronous(), false);
+    });
+  }
   EXPECT_NE((int)MDBX_SUCCESS, rc3) << "cooperative open must not succeed while an exclusive env is alive";
-  mdbx_env_close(coop);
 
   /* The first env must remain fully operational after the failed attempts. */
   write_batch(first, dbi, 50, 100);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(first));
+  ASSERT_NO_THROW(first.close());
   cleanup(kDbPath);
 }
 
@@ -236,17 +259,19 @@ TEST(exclusive_durable_iopath_gh0179, weakened_txns_work_under_exclusive_durable
    * very lock owners — so no LOCK_VIOLATION may occur, and the interleaving
    * of weak and durable commits must keep the previous-weak-meta sync logic
    * (need_flush_for_nometasync / meta_sync) working. */
-  MDBX_env *env = open_env(kDbPath, MDBX_EXCLUSIVE | MDBX_SYNC_DURABLE);
-  ASSERT_NE(nullptr, env);
+  mdbx::env_managed env = open_env(kDbPath, MDBX_EXCLUSIVE | MDBX_SYNC_DURABLE);
+  ASSERT_NE(nullptr, env.handle());
   const MDBX_dbi dbi = open_dbi(env);
 
   /* txn 0: durable baseline */
   write_batch(env, dbi, 0, 50);
 
-  /* txn 1: weakened to NOSYNC at begin */
+  /* txn 1: weakened to NOSYNC at begin. The transaction-level flag has no
+   * C++ counterpart - the raw calls stay for the weakened legs (tests/
+   * AGENTS.md, "Hygiene and handles"), the reason at each site. */
   {
     MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_NOSYNC, &txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_NOSYNC, &txn));
     EXPECT_TRUE(mdbx_txn_flags(txn) & MDBX_TXN_NOSYNC);
     std::vector<char> val(3400, 'n');
     MDBX_val v{val.data(), val.size()};
@@ -262,10 +287,10 @@ TEST(exclusive_durable_iopath_gh0179, weakened_txns_work_under_exclusive_durable
   /* txn 2: durable again — must sync the previous weak meta */
   write_batch(env, dbi, 200, 250);
 
-  /* txn 3: weakened to NOMETASYNC at begin */
+  /* txn 3: weakened to NOMETASYNC at begin - the raw calls, as txn 1 above */
   {
     MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_NOMETASYNC, &txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_NOMETASYNC, &txn));
     EXPECT_TRUE(mdbx_txn_flags(txn) & MDBX_TXN_NOMETASYNC);
     std::vector<char> val(3400, 'm');
     MDBX_val v{val.data(), val.size()};
@@ -281,10 +306,11 @@ TEST(exclusive_durable_iopath_gh0179, weakened_txns_work_under_exclusive_durable
   /* txn 4: durable — again syncs the previous weak meta */
   write_batch(env, dbi, 400, 450);
 
-  /* txn 5: weakening mid-flight via mdbx_txn_checkpoint() */
+  /* txn 5: weakening mid-flight via mdbx_txn_checkpoint() - the checkpoint
+   * call is the C API's own, the raw transaction stays */
   {
     MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &txn));
     std::vector<char> val(3400, 'c');
     MDBX_val v{val.data(), val.size()};
     char kbuf[32];
@@ -307,24 +333,23 @@ TEST(exclusive_durable_iopath_gh0179, weakened_txns_work_under_exclusive_durable
 
   /* txn 6: final durable commit, then close (which syncs too) */
   write_batch(env, dbi, 600, 650);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  ASSERT_NO_THROW(env.close());
 
   /* Everything committed — including via the weakened txns — must survive and
    * pass the full validation on reopen. */
-  MDBX_env *check = open_env(kDbPath, MDBX_VALIDATION);
-  ASSERT_NE(nullptr, check);
-  MDBX_txn *ro = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(check, nullptr, MDBX_TXN_RDONLY, &ro));
+  mdbx::env_managed check = open_env(kDbPath, MDBX_VALIDATION);
+  ASSERT_NE(nullptr, check.handle());
+  mdbx::txn_managed ro = check.start_read();
   char kbuf[32];
   const size_t probes[] = {0, 49, 100, 149, 200, 249, 300, 349, 400, 449, 500, 549, 600, 649};
   for (size_t i : probes) {
     int kn = std::snprintf(kbuf, sizeof kbuf, "k%07zu", i);
     MDBX_val k{kbuf, size_t(kn)}, v;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(ro, dbi, &k, &v)) << "key " << kbuf << " lost after weakened commits";
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(ro.handle(), dbi, &k, &v)) << "key " << kbuf << " lost after weakened commits";
     ASSERT_EQ(3400u, v.iov_len);
   }
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_abort(ro));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(check));
+  ASSERT_NO_THROW(ro.abort());
+  ASSERT_NO_THROW(check.close());
   cleanup(kDbPath);
 }
 
@@ -335,27 +360,26 @@ TEST(exclusive_durable_iopath_gh0179, exclusive_geometry_changes_work_under_cons
 
   /* Exercise file growth (resize via SetEndOfFile through lazy_fd) and bulk
    * writes while the constant meta/body locks are held: both must work. */
-  MDBX_env *env = open_env(kDbPath, MDBX_EXCLUSIVE | MDBX_SYNC_DURABLE);
-  ASSERT_NE(nullptr, env);
+  mdbx::env_managed env = open_env(kDbPath, MDBX_EXCLUSIVE | MDBX_SYNC_DURABLE);
+  ASSERT_NE(nullptr, env.handle());
   const MDBX_dbi dbi = open_dbi(env);
   write_batch(env, dbi, 0, 2000); /* grows the file well beyond the initial size */
 
   /* Shrink then grow again through the explicit geometry API. */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 32 << 20, -1, -1, -1));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env.handle(), -1, -1, 32 << 20, -1, -1, -1));
   write_batch(env, dbi, 2000, 2100);
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  ASSERT_NO_THROW(env.close());
 
-  MDBX_env *check = open_env(kDbPath, MDBX_VALIDATION);
-  ASSERT_NE(nullptr, check);
-  MDBX_txn *ro = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(check, nullptr, MDBX_TXN_RDONLY, &ro));
+  mdbx::env_managed check = open_env(kDbPath, MDBX_VALIDATION);
+  ASSERT_NE(nullptr, check.handle());
+  mdbx::txn_managed ro = check.start_read();
   char kbuf[32];
   int kn = std::snprintf(kbuf, sizeof kbuf, "k%07zu", size_t(2099));
   MDBX_val k{kbuf, size_t(kn)}, v;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_get(ro, dbi, &k, &v));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_abort(ro));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(check));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_get(ro.handle(), dbi, &k, &v));
+  ASSERT_NO_THROW(ro.abort());
+  ASSERT_NO_THROW(check.close());
   cleanup(kDbPath);
 }
 
@@ -379,29 +403,35 @@ TEST(exclusive_durable_iopath_gh0179, exclusive_via_hardlink_is_rejected_with_bu
   link_lck += "-lck";
   std::remove(link_lck.c_str());
 
-  MDBX_env *first = open_env(kDbPath, MDBX_EXCLUSIVE | MDBX_SYNC_DURABLE);
-  ASSERT_NE(nullptr, first);
+  mdbx::env_managed first = open_env(kDbPath, MDBX_EXCLUSIVE | MDBX_SYNC_DURABLE);
+  ASSERT_NE(nullptr, first.handle());
   const MDBX_dbi dbi = open_dbi(first);
   write_batch(first, dbi, 0, 50);
 
   /* Create a hard link to the data file. NTFS supports hard links; if the
    * filesystem does not (e.g. some CI scratch volumes), skip rather than fail. */
   if (!CreateHardLinkA(link.c_str(), kDbPath, nullptr)) {
-    mdbx_env_close(first);
+    ASSERT_NO_THROW(first.close());
     cleanup(kDbPath);
     GTEST_SKIP() << "the filesystem does not support hard links";
   }
 
-  MDBX_env *second = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&second));
-  mdbx_env_set_geometry(second, -1, -1, 64 << 20, -1, -1, -1);
-  const int rc = mdbx_env_open(second, link.c_str(), MDBX_NOSUBDIR | MDBX_EXCLUSIVE | MDBX_SYNC_DURABLE, 0644);
+  int rc = MDBX_EBADSIGN;
+  {
+    mdbx::env_managed second;
+    rc = mdbx_tst_rc_of([&] {
+      second = mdbx::env_managed(link.c_str(),
+                                 mdbx::env_managed::create_parameters()
+                                     .set_geometry(mdbx::geometry(-1, -1, 64 << 20, -1, -1, -1))
+                                     .set_file_mode_bits(0644),
+                                 mdbx::operate_parameters().write_file_io().robust_synchronous().exclusive(), false);
+    });
+  }
   EXPECT_EQ((int)MDBX_BUSY, rc) << "exclusive open via a hard link must report MDBX_BUSY, got: " << mdbx_strerror(rc);
-  mdbx_env_close(second);
 
   /* The first env must stay fully operational. */
   write_batch(first, dbi, 50, 100);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(first));
+  ASSERT_NO_THROW(first.close());
 
   std::remove(link.c_str());
   std::remove(link_lck.c_str());

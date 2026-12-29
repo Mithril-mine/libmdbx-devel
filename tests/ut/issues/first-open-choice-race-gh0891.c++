@@ -86,7 +86,7 @@
  * the parent, opening the database in this process, is refused: the step must answer MDBX_BUSY well
  * before the deadline, where the code without the probe burns the whole deadline first.
  */
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/check.h++"
@@ -113,6 +113,12 @@
 #include <sys/wait.h>
 
 namespace {
+
+/* Every environment of the legs lives in a forked or exec'd child process
+ * whose verdict leaves through the exit code - the child bodies and their
+ * thread functions keep the raw C calls for that reason (tests/AGENTS.md,
+ * "Hygiene and handles"; the issue #818 procedure). The parent's own open
+ * below is the one owned through the managed class. */
 
 /* One attempt's child: arms the choice's one-shot delay and races two
  * threads' first opens of the same database. Exits 0 when both opens
@@ -1079,11 +1085,15 @@ TEST(first_open_choice_race_gh0891, a_whole_dxb_holder_open_is_refused_well_befo
   ASSERT_GE(holder, 0);
 
   /* The open of this process: MDBX_BUSY well before the deadline - the
-   * whole-dxb holder never goes away, so waiting cannot help. */
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS) << "the opener's handle";
+   * whole-dxb holder never goes away, so waiting cannot help. The flags
+   * mirror the keeper's durable open: a mode-mixing refusal must not stand
+   * in for the pinned holder refusal. */
+  mdbx::env_managed env;
   const auto open_started = std::chrono::steady_clock::now();
-  const int rc = mdbx_env_open(env, db, MDBX_NOSUBDIR, 0644);
+  const int rc = mdbx_tst_rc_of([&] {
+    env = mdbx::env_managed(db, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                            mdbx::operate_parameters().write_file_io().robust_synchronous(), false);
+  });
   const auto open_elapsed_ms =
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - open_started).count();
   ASSERT_EQ(rc, MDBX_BUSY) << "the open against the whole-dxb holder must be refused MDBX_BUSY "
@@ -1091,8 +1101,9 @@ TEST(first_open_choice_race_gh0891, a_whole_dxb_holder_open_is_refused_well_befo
   EXPECT_LT(open_elapsed_ms, kLckSeizeCollisionDeadlineMs / 2)
       << "the refusal took " << open_elapsed_ms << " ms - the step burned the seize's collision "
       << "deadline instead of refusing the whole-dxb holder at once";
-  /* A failed open's handle is closed too: nothing leaks into the release. */
-  mdbx_env_close(env);
+  /* The refusing construction released its own environment: nothing leaks
+   * into the release. */
+  (void)env;
 
   release_and_reap_child(release, holder);
 }

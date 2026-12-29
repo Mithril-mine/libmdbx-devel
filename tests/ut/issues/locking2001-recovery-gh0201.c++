@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/fd-guard.h++"
 #include "../../support/timeout-skip.h++"
@@ -75,14 +76,16 @@ const char *const kTestPath = "locking2001_recovery_gh0201.mdbx";
 // https://github.com/Mithril-mine/libmdbx-devel/issues/983) - the guard's
 // constructor keeps the next run clean in that case.
 
-static MDBX_env *open_env(const char *path) {
-  MDBX_env *env = nullptr;
-  if (mdbx_env_create(&env) != MDBX_SUCCESS)
-    return nullptr;
-  if (mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return nullptr;
-  }
+/* Returns an empty (closed) environment on any failure, so the `handle()
+ * != nullptr` checks are the original's nullptr checks; it serves the fork
+ * children and the parent legs alike. */
+static mdbx::env_managed open_env(const char *path) {
+  mdbx::env_managed env;
+  mdbx_tst_expect_ok(mdbx_tst_rc_of([&] {
+                       env = mdbx::env_managed(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                                               mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
+                     }),
+                     "open_env");
   return env;
 }
 
@@ -120,12 +123,16 @@ static bool wait_ready(const int fd, const unsigned timeout_ms) {
 
 /* Ребёнок: открывает env, берёт WR-txn и держит её, пока отец не скомандует
  * release через второй pipe. Сообщает «held» через первый pipe. */
+/* A fork child: the environment is owned through the managed class, its
+ * transaction and the lock choreography stay the raw calls (the issue #818
+ * procedure); the explicit close before _exit() is the fork-children
+ * hygiene rule's release. */
 static void child_hold_writelock(const char *path, const int held_fd, const int release_fd) {
-  MDBX_env *env = open_env(path);
-  if (!env)
+  mdbx::env_managed env = open_env(path);
+  if (!env.handle())
     _exit(2);
   MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
+  if (mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
     _exit(3);
   const char held = 'H';
   if (write(held_fd, &held, 1) != 1)
@@ -135,18 +142,18 @@ static void child_hold_writelock(const char *path, const int held_fd, const int 
   while (read(release_fd, &release, 1) != 1)
     /* wait */;
   mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  (void)mdbx_tst_rc_of([&] { env.close(); });
   _exit(0);
 }
 
 /* Ребёнок: держит RO-txn (регистрация в таблице читателей), после release —
  * завершается. */
 static void child_hold_readlock(const char *path, const int held_fd, const int release_fd) {
-  MDBX_env *env = open_env(path);
-  if (!env)
+  mdbx::env_managed env = open_env(path);
+  if (!env.handle())
     _exit(2);
   MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn) != MDBX_SUCCESS)
+  if (mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_RDONLY, &txn) != MDBX_SUCCESS)
     _exit(3);
   const char held = 'H';
   if (write(held_fd, &held, 1) != 1)
@@ -155,22 +162,22 @@ static void child_hold_readlock(const char *path, const int held_fd, const int r
   while (read(release_fd, &release, 1) != 1)
     /* wait */;
   mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  (void)mdbx_tst_rc_of([&] { env.close(); });
   _exit(0);
 }
 
 /* Ребёнок-«рой»: пишет/читает N операций, завершается успехом. */
 static void child_swarm(const char *path, const bool writer, const unsigned nops) {
-  MDBX_env *env = open_env(path);
-  if (!env)
+  mdbx::env_managed env = open_env(path);
+  if (!env.handle())
     _exit(2);
-  MDBX_dbi dbi = open_main_dbi(env);
+  MDBX_dbi dbi = open_main_dbi(env.handle());
   if (!dbi)
     _exit(4);
   char kbuf[32];
   for (unsigned i = 0; i < nops; ++i) {
     MDBX_txn *txn = nullptr;
-    if (mdbx_txn_begin(env, nullptr, writer ? MDBX_TXN_READWRITE : MDBX_TXN_RDONLY, &txn) != MDBX_SUCCESS)
+    if (mdbx_txn_begin(env.handle(), nullptr, writer ? MDBX_TXN_READWRITE : MDBX_TXN_RDONLY, &txn) != MDBX_SUCCESS)
       _exit(5);
     int kn = std::snprintf(kbuf, sizeof kbuf, "k%06u", i % 1000);
     MDBX_val k{kbuf, size_t(kn)}, v{(void *)"v", 1};
@@ -190,7 +197,7 @@ static void child_swarm(const char *path, const bool writer, const unsigned nops
       mdbx_txn_abort(txn);
     }
   }
-  mdbx_env_close(env);
+  (void)mdbx_tst_rc_of([&] { env.close(); });
   _exit(0);
 }
 
@@ -283,14 +290,14 @@ TEST(locking2001_recovery_gh0201, B1_wrt_serializes_writers) {
   ASSERT_TRUE(wait_ready(held_fd[0], 10000)) << "child must take the write lock in time";
   close(held_fd[0]);
 
-  MDBX_env *env = open_env(kTestPath);
-  ASSERT_NE(nullptr, env);
+  mdbx::env_managed env = open_env(kTestPath);
+  ASSERT_NE(nullptr, env.handle());
 
   /* Пока ребёнок держит write-txn, попытка начать ещё одну WR-txn должна
-   * дать MDBX_BUSY (wrt_lock сериализует писателей). */
-  MDBX_txn *txn = nullptr;
-  EXPECT_EQ(MDBX_BUSY, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE | MDBX_TXN_TRY, &txn));
-  EXPECT_EQ(nullptr, txn);
+   * дать MDBX_BUSY (wrt_lock сериализует писателей): the try begin answers
+   * BUSY with an empty transaction, other errors throw. */
+  mdbx::txn_managed txn = env.try_start_write();
+  EXPECT_EQ(nullptr, txn.handle()) << "the child's write transaction must hold the writer lock";
 
   /* Освободить и убедиться, что писатель снова может начать txn. */
   const char release = 'R';
@@ -300,9 +307,8 @@ TEST(locking2001_recovery_gh0201, B1_wrt_serializes_writers) {
   ASSERT_EQ(pid, waitpid(pid, &status, 0));
   ASSERT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << "child must exit cleanly";
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_abort(txn));
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(txn = env.start_write());
+  ASSERT_NO_THROW(txn.abort());
 }
 
 TEST(locking2001_recovery_gh0201, B2_rdt_does_not_block_readers) {
@@ -327,25 +333,21 @@ TEST(locking2001_recovery_gh0201, B2_rdt_does_not_block_readers) {
   ASSERT_TRUE(wait_ready(held_fd[0], 10000)) << "child must register as reader in time";
   close(held_fd[0]);
 
-  MDBX_env *env = open_env(kTestPath);
-  ASSERT_NE(nullptr, env);
+  mdbx::env_managed env = open_env(kTestPath);
+  ASSERT_NE(nullptr, env.handle());
 
   /* Пока ребёнок — активный читатель, ещё один читатель не должен
    * блокироваться rdt_lock: read-only begin не берёт wrt_lock вовсе, и
    * должен пройти сразу (без TRY — флаг TRY применим только к писателям). */
-  MDBX_txn *ro = nullptr;
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &ro));
-  if (ro) {
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_abort(ro));
-  }
+  mdbx::txn_managed ro = env.start_read();
+  EXPECT_NO_THROW(ro.abort());
 
-  /* И писатель на фоне читателя не должен падать в MDBX_BUSY из-за rdt. */
-  MDBX_txn *wr = nullptr;
-  const int wr_rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE | MDBX_TXN_TRY, &wr);
-  EXPECT_TRUE(wr_rc == MDBX_SUCCESS || wr_rc == MDBX_BUSY)
-      << "writer must either succeed (mvcc) or be busy due to the reader, but not fail: " << wr_rc;
-  if (wr) {
-    EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_abort(wr));
+  /* И писатель на фоне читателя не должен падать в MDBX_BUSY из-за rdt:
+   * the try begin either takes the lock (mvcc) or answers BUSY with an
+   * empty transaction - any other failure throws. */
+  mdbx::txn_managed wr = env.try_start_write();
+  if (wr.handle()) {
+    ASSERT_NO_THROW(wr.abort());
   }
 
   const char release = 'R';
@@ -354,18 +356,16 @@ TEST(locking2001_recovery_gh0201, B2_rdt_does_not_block_readers) {
   int status = 0;
   ASSERT_EQ(pid, waitpid(pid, &status, 0));
   ASSERT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << "child must exit cleanly";
-  mdbx_env_close(env);
 }
 
 TEST(locking2001_recovery_gh0201, B3_process_swarm) {
   const env_files_guard guard({kTestPath});
   MDBX_TST_TIMEOUT_SKIP();
-  MDBX_env *env = open_env(kTestPath);
-  ASSERT_NE(nullptr, env);
-  const MDBX_dbi dbi = open_main_dbi(env);
+  mdbx::env_managed env = open_env(kTestPath);
+  ASSERT_NE(nullptr, env.handle());
+  const MDBX_dbi dbi = open_main_dbi(env.handle());
   ASSERT_NE(0u, dbi);
-  mdbx_env_close(env);
-  env = nullptr;
+  ASSERT_NO_THROW(env.close());
 
   const int nprocs = 4; /* 2 writers + 2 readers */
   pid_t pids[nprocs];
@@ -394,14 +394,11 @@ static int kill_owner_and_trylock(const char *path, const bool writer) {
    * tests/AGENTS.md, `@anchor:tests-agents-md-root-cause`), а родительский env открывается ниже, уже после
    * захвата блокировки ребёнком. */
   {
-    MDBX_env *seed = open_env(path);
-    if (!seed)
+    mdbx::env_managed seed = open_env(path);
+    if (!seed.handle())
       return -2;
-    if (!open_main_dbi(seed)) {
-      mdbx_env_close(seed);
+    if (!open_main_dbi(seed.handle()))
       return -3;
-    }
-    mdbx_env_close(seed);
   }
 
   int held_fd[2];
@@ -415,11 +412,11 @@ static int kill_owner_and_trylock(const char *path, const bool writer) {
   }
   if (pid == 0) {
     close(held_fd[0]);
-    MDBX_env *ce = open_env(path);
-    if (!ce)
+    mdbx::env_managed ce = open_env(path);
+    if (!ce.handle())
       _exit(2);
     MDBX_txn *txn = nullptr;
-    if (mdbx_txn_begin(ce, nullptr, writer ? MDBX_TXN_READWRITE : MDBX_TXN_RDONLY, &txn) != MDBX_SUCCESS)
+    if (mdbx_txn_begin(ce.handle(), nullptr, writer ? MDBX_TXN_READWRITE : MDBX_TXN_RDONLY, &txn) != MDBX_SUCCESS)
       _exit(3);
     const char held = 'H';
     if (write(held_fd[1], &held, 1) != 1)
@@ -438,38 +435,36 @@ static int kill_owner_and_trylock(const char *path, const bool writer) {
   }
   close(held_fd[0]);
 
-  MDBX_env *env = open_env(path);
-  if (!env)
+  mdbx::env_managed env = open_env(path);
+  if (!env.handle())
     return -9;
 
   /* Зафиксировать "печать" владельца до kill — для C2 диагностики. */
   const mdbx_pid_t killed_pid = (mdbx_pid_t)pid;
   owner_probe probe_before = owner_probe::no_owner_slot;
   unsigned char mutex_bytes[128];
-  const ptrdiff_t got = mdbx_tst_lck_wrt_lock_bytes(env, mutex_bytes, sizeof(mutex_bytes));
+  const ptrdiff_t got = mdbx_tst_lck_wrt_lock_bytes(env.handle(), mutex_bytes, sizeof(mutex_bytes));
   probe_before = (got > 0) ? probe_opaque_owner(mutex_bytes, (size_t)got, killed_pid) : owner_probe::no_owner_slot;
 
   /* SIGKILL владельца. */
   kill(pid, SIGKILL);
   int status = 0;
-  if (waitpid(pid, &status, 0) != pid) {
-    mdbx_env_close(env);
-    return -7;
-  }
+  if (waitpid(pid, &status, 0) != pid)
+    return -7 /* the environment closes by its destructor */;
 
   /* После гибели владельца попытка получить WR-lock не должна застревать в
    * BUSY: либо сразу проходит (recovery сработал), либо — на non-robust 2001
    * без фикса — навсегда EBUSY, что мы и фиксируем здесь как дефект. */
   int rc = -1;
   for (int attempt = 0; attempt < 40; ++attempt) {
-    MDBX_txn *txn = nullptr;
-    rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE | MDBX_TXN_TRY, &txn);
-    if (rc == MDBX_SUCCESS) {
-      EXPECT_EQ(MDBX_SUCCESS, mdbx_txn_abort(txn));
+    /* the try begin answers BUSY with an empty transaction, other errors
+     * throw and fail the scenario */
+    mdbx::txn_managed txn = env.try_start_write();
+    if (txn.handle()) {
+      EXPECT_NO_THROW(txn.abort());
+      rc = MDBX_SUCCESS;
       break;
     }
-    if (rc != MDBX_BUSY)
-      break;
     /* Без фикса на 2001 здесь будет вечный BUSY; короткая пауза и retry. */
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
@@ -486,8 +481,7 @@ static int kill_owner_and_trylock(const char *path, const bool writer) {
   std::fprintf(stderr, "locking2001_recovery_gh0201 C2 probe: before=%d after=%d killed_pid=%u\n", (int)probe_before,
                (int)probe_after, (unsigned)killed_pid);
 
-  mdbx_env_close(env);
-  return rc;
+  return rc /* the environment closes by its destructor */;
 }
 
 TEST(locking2001_recovery_gh0201, C1_kill_owner_wrt_recovered) {

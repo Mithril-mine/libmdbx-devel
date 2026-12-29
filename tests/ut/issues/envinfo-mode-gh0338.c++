@@ -13,9 +13,10 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 /// \author Andrea Lanfranchi (https://github.com/AndreaLanfranchi)
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../test-env.h++"
 /* The child-opens waits below scale their budgets through the shared
@@ -66,14 +67,24 @@ MDBX_envinfo get_info(MDBX_env *env) {
   return info;
 }
 
-MDBX_env *open_env(MDBX_env_flags_t extra) {
-  MDBX_env *env = nullptr;
-  EXPECT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  EXPECT_NE(env, nullptr);
-  if (env && mdbx_env_open(env, kPath, MDBX_NOSUBDIR | extra, 0640) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return nullptr;
-  }
+/* The open modes are the unit's subject: each construction mirrors the
+ * original flags exactly, the durability naming included. Returns an empty
+ * (closed) environment on a failure, so the callers' `handle() != nullptr`
+ * checks are the original's nullptr checks; the failure is reported here. */
+mdbx::env_managed open_env(MDBX_env_flags_t extra) {
+  const bool writemap = (extra & MDBX_WRITEMAP) != 0;
+  const bool safe_nosync = (extra & MDBX_SAFE_NOSYNC) != 0;
+  mdbx::env::operate_parameters op = mdbx::operate_parameters().write_file_io().robust_synchronous();
+  if (writemap)
+    op = mdbx::operate_parameters().write_mapped_io().robust_synchronous();
+  else if (safe_nosync)
+    op = mdbx::operate_parameters().write_file_io().lazy_weak_tail();
+  op.options.disable_clear_memory = (extra & MDBX_NOMEMINIT) != 0;
+  mdbx::env_managed env;
+  const int rc = mdbx_tst_rc_of([&] {
+    env = mdbx::env_managed(kPath, mdbx::env_managed::create_parameters().set_file_mode_bits(0640), op, false);
+  });
+  EXPECT_EQ(rc, MDBX_SUCCESS);
   return env;
 }
 
@@ -202,34 +213,34 @@ holder_child spawn_holder(const char *tag, MDBX_env_flags_t flags) {
 /* mi_mode must equal mdbx_env_get_flags() right after the open. */
 TEST(envinfo_mode_gh0338, mi_mode_matches_get_flags_on_open) {
   const env_files_guard guard({kPath});
-  MDBX_env *env = open_env(MDBX_WRITEMAP);
-  ASSERT_NE(env, nullptr);
-  EXPECT_EQ(get_info(env).mi_mode, get_flags(env));
-  mdbx_env_close(env);
+  mdbx::env_managed env = open_env(MDBX_WRITEMAP);
+  ASSERT_NE(nullptr, env.handle());
+  EXPECT_EQ(get_info(env.handle()).mi_mode, get_flags(env.handle()));
+  ASSERT_NO_THROW(env.close());
 }
 
 /* Changeable flags set at open must be reported as well. */
 TEST(envinfo_mode_gh0338, mi_mode_includes_changeable_flags) {
   const env_files_guard guard({kPath});
-  MDBX_env *env = open_env(MDBX_NOMEMINIT);
-  ASSERT_NE(env, nullptr);
-  EXPECT_EQ(get_info(env).mi_mode, get_flags(env));
-  mdbx_env_close(env);
+  mdbx::env_managed env = open_env(MDBX_NOMEMINIT);
+  ASSERT_NE(nullptr, env.handle());
+  EXPECT_EQ(get_info(env.handle()).mi_mode, get_flags(env.handle()));
+  ASSERT_NO_THROW(env.close());
 }
 
 /* Runtime flag changes via mdbx_env_set_flags() must be reflected. */
 TEST(envinfo_mode_gh0338, mi_mode_tracks_set_flags) {
   const env_files_guard guard({kPath});
-  MDBX_env *env = open_env(MDBX_WRITEMAP);
-  ASSERT_NE(env, nullptr);
-  EXPECT_EQ(get_info(env).mi_mode, get_flags(env));
-  ASSERT_EQ(mdbx_env_set_flags(env, MDBX_NOMETASYNC, true), MDBX_SUCCESS);
-  EXPECT_EQ(get_info(env).mi_mode, get_flags(env));
-  ASSERT_EQ(mdbx_env_set_flags(env, MDBX_NOMETASYNC, false), MDBX_SUCCESS);
-  EXPECT_EQ(get_info(env).mi_mode, get_flags(env));
-  ASSERT_EQ(mdbx_env_set_flags(env, MDBX_NOMEMINIT, true), MDBX_SUCCESS);
-  EXPECT_EQ(get_info(env).mi_mode, get_flags(env));
-  mdbx_env_close(env);
+  mdbx::env_managed env = open_env(MDBX_WRITEMAP);
+  ASSERT_NE(nullptr, env.handle());
+  EXPECT_EQ(get_info(env.handle()).mi_mode, get_flags(env.handle()));
+  ASSERT_EQ(mdbx_env_set_flags(env.handle(), MDBX_NOMETASYNC, true), MDBX_SUCCESS);
+  EXPECT_EQ(get_info(env.handle()).mi_mode, get_flags(env.handle()));
+  ASSERT_EQ(mdbx_env_set_flags(env.handle(), MDBX_NOMETASYNC, false), MDBX_SUCCESS);
+  EXPECT_EQ(get_info(env.handle()).mi_mode, get_flags(env.handle()));
+  ASSERT_EQ(mdbx_env_set_flags(env.handle(), MDBX_NOMEMINIT, true), MDBX_SUCCESS);
+  EXPECT_EQ(get_info(env.handle()).mi_mode, get_flags(env.handle()));
+  ASSERT_NO_THROW(env.close());
 }
 
 /* A process working alone may switch the sync mode at runtime in both
@@ -244,11 +255,11 @@ TEST(envinfo_mode_gh0338, set_flags_sync_mode_switch_when_alone) {
    * only after the lazy mode is published. */
   holder_child refused = spawn_holder("writemap", MDBX_WRITEMAP);
 #endif
-  MDBX_env *env = open_env(kDurable);
-  ASSERT_NE(env, nullptr);
-  ASSERT_EQ(mdbx_env_set_flags(env, MDBX_SAFE_NOSYNC, true), MDBX_SUCCESS);
-  EXPECT_NE(get_flags(env) & MDBX_SAFE_NOSYNC, 0u);
-  EXPECT_EQ(get_info(env).mi_mode, get_flags(env));
+  mdbx::env_managed env = open_env(kDurable);
+  ASSERT_NE(nullptr, env.handle());
+  ASSERT_EQ(mdbx_env_set_flags(env.handle(), MDBX_SAFE_NOSYNC, true), MDBX_SUCCESS);
+  EXPECT_NE(get_flags(env.handle()) & MDBX_SAFE_NOSYNC, 0u);
+  EXPECT_EQ(get_info(env.handle()).mi_mode, get_flags(env.handle()));
 
 #if !defined(_WIN32)
   /* while the environment is still open, another process with MDBX_WRITEMAP
@@ -259,17 +270,16 @@ TEST(envinfo_mode_gh0338, set_flags_sync_mode_switch_when_alone) {
   refused.release();
 #endif
 
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
   /* the lazy mode must be adopted by the next opener and switchable back */
   env = open_env(MDBX_SAFE_NOSYNC);
-  ASSERT_NE(env, nullptr);
-  ASSERT_EQ(mdbx_env_set_flags(env, MDBX_SAFE_NOSYNC, false), MDBX_SUCCESS);
-  EXPECT_EQ(get_flags(env) & MDBX_SAFE_NOSYNC, 0u);
-  mdbx_env_close(env);
-  MDBX_env *again = open_env(kDurable);
-  EXPECT_NE(again, nullptr);
-  if (again)
-    mdbx_env_close(again);
+  ASSERT_NE(nullptr, env.handle());
+  ASSERT_EQ(mdbx_env_set_flags(env.handle(), MDBX_SAFE_NOSYNC, false), MDBX_SUCCESS);
+  EXPECT_EQ(get_flags(env.handle()) & MDBX_SAFE_NOSYNC, 0u);
+  ASSERT_NO_THROW(env.close());
+  mdbx::env_managed again = open_env(kDurable);
+  EXPECT_NE(nullptr, again.handle());
+  ASSERT_NO_THROW(again.close());
 }
 
 /* While another process is attached, a runtime change that would create the
@@ -283,27 +293,27 @@ TEST(envinfo_mode_gh0338, set_flags_refuses_switch_with_other_process) {
    * hygiene rule); each waits for its arm signal below. */
   holder_child holder = spawn_holder("holder", kDurable);
   holder_child lazy_holder = spawn_holder("lazy-holder", MDBX_SAFE_NOSYNC);
-  MDBX_env *env = open_env(kDurable);
-  ASSERT_NE(env, nullptr);
-  const unsigned before = get_flags(env);
+  mdbx::env_managed env = open_env(kDurable);
+  ASSERT_NE(nullptr, env.handle());
+  const unsigned before = get_flags(env.handle());
 
   holder.arm();
   ASSERT_EQ(holder.open_rc, MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_env_set_flags(env, MDBX_SAFE_NOSYNC, true), MDBX_INCOMPATIBLE);
-  EXPECT_EQ(get_flags(env), before);
-  EXPECT_EQ(mdbx_env_set_flags(env, MDBX_NOMETASYNC, true), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_env_set_flags(env.handle(), MDBX_SAFE_NOSYNC, true), MDBX_INCOMPATIBLE);
+  EXPECT_EQ(get_flags(env.handle()), before);
+  EXPECT_EQ(mdbx_env_set_flags(env.handle(), MDBX_NOMETASYNC, true), MDBX_SUCCESS);
   holder.release();
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
 
   /* the same in the opposite direction: a lazy environment with an attached
    * lazy process must refuse to become durable at runtime */
   env = open_env(MDBX_SAFE_NOSYNC);
-  ASSERT_NE(env, nullptr);
+  ASSERT_NE(nullptr, env.handle());
   lazy_holder.arm();
   ASSERT_EQ(lazy_holder.open_rc, MDBX_SUCCESS);
-  EXPECT_EQ(mdbx_env_set_flags(env, MDBX_SAFE_NOSYNC, false), MDBX_INCOMPATIBLE);
+  EXPECT_EQ(mdbx_env_set_flags(env.handle(), MDBX_SAFE_NOSYNC, false), MDBX_INCOMPATIBLE);
   lazy_holder.release();
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
 #else
   GTEST_SKIP() << "requires fork()";
 #endif
@@ -313,24 +323,28 @@ TEST(envinfo_mode_gh0338, set_flags_refuses_switch_with_other_process) {
  * stay runtime-changeable, with the change published to the lock file. */
 TEST(envinfo_mode_gh0338, set_flags_allows_nometasync_toggle) {
   const env_files_guard guard({kPath});
-  MDBX_env *env = open_env(kDurable);
-  ASSERT_NE(env, nullptr);
-  ASSERT_EQ(mdbx_env_set_flags(env, MDBX_NOMETASYNC, true), MDBX_SUCCESS);
-  EXPECT_NE(get_flags(env) & MDBX_NOMETASYNC, 0u);
-  EXPECT_EQ(get_info(env).mi_mode, get_flags(env));
-  ASSERT_EQ(mdbx_env_set_flags(env, MDBX_NOMETASYNC, false), MDBX_SUCCESS);
-  EXPECT_EQ(get_flags(env) & MDBX_NOMETASYNC, 0u);
-  mdbx_env_close(env);
+  mdbx::env_managed env = open_env(kDurable);
+  ASSERT_NE(nullptr, env.handle());
+  ASSERT_EQ(mdbx_env_set_flags(env.handle(), MDBX_NOMETASYNC, true), MDBX_SUCCESS);
+  EXPECT_NE(get_flags(env.handle()) & MDBX_NOMETASYNC, 0u);
+  EXPECT_EQ(get_info(env.handle()).mi_mode, get_flags(env.handle()));
+  ASSERT_EQ(mdbx_env_set_flags(env.handle(), MDBX_NOMETASYNC, false), MDBX_SUCCESS);
+  EXPECT_EQ(get_flags(env.handle()) & MDBX_NOMETASYNC, 0u);
+  ASSERT_NO_THROW(env.close());
   /* the recorded mode must stay usable for the next opener */
-  MDBX_env *again = open_env(kDurable);
-  EXPECT_NE(again, nullptr);
-  if (again)
-    mdbx_env_close(again);
+  mdbx::env_managed again = open_env(kDurable);
+  EXPECT_NE(nullptr, again.handle());
+  ASSERT_NO_THROW(again.close());
 }
 
 /* The sync mode is freely selectable before mdbx_env_open(). */
 TEST(envinfo_mode_gh0338, set_flags_sync_mode_before_open) {
   const env_files_guard guard({kPath});
+  /* The flag toggles before the open belong to the not-yet-owned handle: an
+   * environment created but not opened has no C++ constructor, and the flags
+   * set on it are the scenario's steps - the raw calls stay for this leg
+   * (tests/AGENTS.md, "Hygiene and handles"), the release is the explicit
+   * close of the opened state below. */
   MDBX_env *env = nullptr;
   ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
   ASSERT_NE(env, nullptr);
@@ -341,5 +355,5 @@ TEST(envinfo_mode_gh0338, set_flags_sync_mode_before_open) {
   EXPECT_NE(get_flags(env) & MDBX_SAFE_NOSYNC, 0u);
   /* working alone, the runtime switch back to the durable mode is allowed */
   EXPECT_EQ(mdbx_env_set_flags(env, MDBX_SAFE_NOSYNC, false), MDBX_SUCCESS);
-  mdbx_env_close(env);
+  ASSERT_EQ(mdbx_env_close(env), MDBX_SUCCESS);
 }

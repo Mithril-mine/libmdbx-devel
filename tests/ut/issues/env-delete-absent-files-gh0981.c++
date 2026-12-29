@@ -58,11 +58,9 @@ bool dxb_exists() { return exists(kDb); }
 bool lck_exists() { return exists(kLck.c_str()); }
 
 void make_db() {
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_NE(env, nullptr);
-  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_close(env), MDBX_SUCCESS);
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
+  ASSERT_NO_THROW(env.close());
 }
 
 /* Removes both files, silently tolerating their absence. */

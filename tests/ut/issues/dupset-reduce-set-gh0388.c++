@@ -12,9 +12,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 
 #include <cstdio>
@@ -61,18 +62,21 @@ void must_put(MDBX_txn *txn, MDBX_dbi dbi, const char *k, const char *v) {
   ASSERT_EQ(mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT), MDBX_SUCCESS);
 }
 
-MDBX_env *open_env() {
-  MDBX_env *env = nullptr;
-  EXPECT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  EXPECT_NE(env, nullptr);
-  if (env) {
-    EXPECT_EQ(mdbx_env_set_maxdbs(env, 2), MDBX_SUCCESS);
-    EXPECT_EQ(mdbx_env_set_geometry(env, -1, 1 << 20, 256 << 20, 1 << 20, -1, 4096), MDBX_SUCCESS);
-    if (mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
-      mdbx_env_close(env);
-      return nullptr;
-    }
-  }
+/* The geometry mirrors the original's set_geometry() exactly (its now/growth
+ * upper and the 4096 pagesize included); returns an empty (closed)
+ * environment on a failure, so the callers' `handle() != nullptr` checks are
+ * the original's nullptr checks. */
+mdbx::env_managed open_env() {
+  mdbx::env_managed env;
+  mdbx_tst_expect_ok(mdbx_tst_rc_of([&] {
+                       env = mdbx::env_managed(
+                           kDb,
+                           mdbx::env_managed::create_parameters()
+                               .set_geometry(mdbx::geometry(-1, 1 << 20, 256 << 20, 1 << 20, -1, 4096))
+                               .set_file_mode_bits(0644),
+                           mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
+                     }),
+                     "open_env");
   return env;
 }
 
@@ -87,53 +91,50 @@ size_t dupcount(MDBX_txn *txn, MDBX_dbi dbi, const char *k) {
 TEST(dupset_reduce_set_gh0388, reduced_single_value) {
   const env_files_guard guard({kDb});
   MDBX_TST_TIMEOUT_SKIP();
-  MDBX_env *env = open_env();
-  ASSERT_NE(env, nullptr);
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env = open_env();
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn, "t", (MDBX_db_flags_t)(MDBX_CREATE | MDBX_DUPSORT), &dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t", (MDBX_db_flags_t)(MDBX_CREATE | MDBX_DUPSORT), &dbi), MDBX_SUCCESS);
   char buf[16];
   for (int i = 0; i < 3; ++i) {
     snprintf(buf, sizeof(buf), "%06d", i);
-    must_put(txn, dbi, "A", buf);
+    must_put(txn.handle(), dbi, "A", buf);
   }
   for (int i = 0; i < 200; ++i) {
     snprintf(buf, sizeof(buf), "%06d", i);
-    must_put(txn, dbi, "B", buf);
+    must_put(txn.handle(), dbi, "B", buf);
   }
   for (int i = 0; i < 3; ++i) {
     snprintf(buf, sizeof(buf), "%06d", i);
-    must_put(txn, dbi, "C", buf);
+    must_put(txn.handle(), dbi, "C", buf);
   }
-  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
 
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), MDBX_SUCCESS);
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(mdbx_cursor_open(txn, dbi, &cursor), MDBX_SUCCESS);
+  mdbx::txn_managed txn2 = env.start_write();
+  mdbx::cursor_managed cursor = txn2.open_cursor(dbi);
   MDBX_val key = val_of("A"), data;
   for (int round = 1; round <= 3; ++round) {
     /* correct usage: the key must be re-filled before every positioning,
      * since the pointers returned by mdbx_cursor_get() point into the
      * database pages and a delete rewrites them */
     key = val_of("A");
-    ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_SET), MDBX_SUCCESS)
+    ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_SET), MDBX_SUCCESS)
         << "round " << round << ": MDBX_SET must succeed while the key exists";
-    ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_LAST_DUP), MDBX_SUCCESS) << "round " << round;
-    ASSERT_EQ(mdbx_cursor_del(cursor, (MDBX_put_flags_t)0), MDBX_SUCCESS) << "round " << round;
+    ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_LAST_DUP), MDBX_SUCCESS) << "round " << round;
+    ASSERT_EQ(mdbx_cursor_del(cursor.handle(), (MDBX_put_flags_t)0), MDBX_SUCCESS) << "round " << round;
   }
-  mdbx_cursor_close(cursor);
-  EXPECT_EQ(dupcount(txn, dbi, "B"), 200u);
-  EXPECT_EQ(dupcount(txn, dbi, "C"), 3u);
-  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+  EXPECT_EQ(dupcount(txn2.handle(), dbi, "B"), 200u);
+  EXPECT_EQ(dupcount(txn2.handle(), dbi, "C"), 3u);
+  ASSERT_NO_THROW(txn2.commit());
 
   /* reopen: the committed state must be intact */
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
-  EXPECT_EQ(dupcount(txn, dbi, "A"), 0u);
-  EXPECT_EQ(dupcount(txn, dbi, "B"), 200u);
-  EXPECT_EQ(dupcount(txn, dbi, "C"), 3u);
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  mdbx::txn_managed txn3 = env.start_read();
+  EXPECT_EQ(dupcount(txn3.handle(), dbi, "A"), 0u);
+  EXPECT_EQ(dupcount(txn3.handle(), dbi, "B"), 200u);
+  EXPECT_EQ(dupcount(txn3.handle(), dbi, "C"), 3u);
+  ASSERT_NO_THROW(txn3.abort());
+  ASSERT_NO_THROW(env.close());
 }
 
 /* The positive half of the issue: after reducing a key to a single value,
@@ -142,42 +143,39 @@ TEST(dupset_reduce_set_gh0388, reduced_single_value) {
 TEST(dupset_reduce_set_gh0388, reduced_to_single_value_set_works) {
   const env_files_guard guard({kDb});
   MDBX_TST_TIMEOUT_SKIP();
-  MDBX_env *env = open_env();
-  ASSERT_NE(env, nullptr);
-  MDBX_txn *txn = nullptr;
+  mdbx::env_managed env = open_env();
+  ASSERT_NE(nullptr, env.handle());
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_dbi_open(txn, "t", (MDBX_db_flags_t)(MDBX_CREATE | MDBX_DUPSORT), &dbi), MDBX_SUCCESS);
-  must_put(txn, dbi, "A", "a000000");
-  must_put(txn, dbi, "A", "a000001");
-  must_put(txn, dbi, "B", "b1");
-  must_put(txn, dbi, "C", "c1");
-  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), "t", (MDBX_db_flags_t)(MDBX_CREATE | MDBX_DUPSORT), &dbi), MDBX_SUCCESS);
+  must_put(txn.handle(), dbi, "A", "a000000");
+  must_put(txn.handle(), dbi, "A", "a000001");
+  must_put(txn.handle(), dbi, "B", "b1");
+  must_put(txn.handle(), dbi, "C", "c1");
+  ASSERT_NO_THROW(txn.commit());
 
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), MDBX_SUCCESS);
-  MDBX_cursor *cursor = nullptr;
-  ASSERT_EQ(mdbx_cursor_open(txn, dbi, &cursor), MDBX_SUCCESS);
+  mdbx::txn_managed txn2 = env.start_write();
+  mdbx::cursor_managed cursor = txn2.open_cursor(dbi);
   MDBX_val key = val_of("A"), data;
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_SET), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_LAST_DUP), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_cursor_del(cursor, (MDBX_put_flags_t)0), MDBX_SUCCESS);
-  EXPECT_EQ(dupcount(txn, dbi, "A"), 1u);
-  mdbx_cursor_close(cursor);
-  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_SET), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_cursor_get(cursor.handle(), &key, &data, MDBX_LAST_DUP), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_cursor_del(cursor.handle(), (MDBX_put_flags_t)0), MDBX_SUCCESS);
+  EXPECT_EQ(dupcount(txn2.handle(), dbi, "A"), 1u);
+  ASSERT_NO_THROW(txn2.commit());
 
   /* a fresh cursor must see and read the reduced key */
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, (MDBX_txn_flags_t)0, &txn), MDBX_SUCCESS);
-  EXPECT_EQ(dupcount(txn, dbi, "A"), 1u);
-  ASSERT_EQ(mdbx_cursor_open(txn, dbi, &cursor), MDBX_SUCCESS);
+  mdbx::txn_managed txn3 = env.start_write();
+  EXPECT_EQ(dupcount(txn3.handle(), dbi, "A"), 1u);
+  mdbx::cursor_managed cursor3 = txn3.open_cursor(dbi);
   key = val_of("A");
   data = val_of("never");
-  EXPECT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_SET), MDBX_SUCCESS) << "MDBX_SET on the existing reduced key";
+  EXPECT_EQ(mdbx_cursor_get(cursor3.handle(), &key, &data, MDBX_SET), MDBX_SUCCESS)
+      << "MDBX_SET on the existing reduced key";
   EXPECT_EQ(data.iov_len, strlen("a000000"));
-  EXPECT_EQ(mdbx_cursor_get(cursor, &key, &data, MDBX_LAST_DUP), MDBX_SUCCESS);
+  EXPECT_EQ(mdbx_cursor_get(cursor3.handle(), &key, &data, MDBX_LAST_DUP), MDBX_SUCCESS);
   EXPECT_EQ(data.iov_len, strlen("a000000"));
-  mdbx_cursor_close(cursor);
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(txn3.abort());
+  ASSERT_NO_THROW(env.close());
 }
 
 } // namespace

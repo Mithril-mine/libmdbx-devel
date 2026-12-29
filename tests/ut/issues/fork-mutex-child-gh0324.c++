@@ -59,6 +59,11 @@ enum step { before_open, in_open, in_close, in_delete, in_exit };
 const char *const step_name[] = {"before mdbx_env_open()", "in mdbx_env_open()", "in mdbx_env_close()",
                                  "in mdbx_env_delete()", "in exit()"};
 
+/* The raw C calls stay at every site of this unit: the churn runs in a
+ * thread function, and every environment open/close/delete lives in a forked
+ * child whose interplay with the fork handlers IS the scenario - the shapes
+ * the managed classes cannot own (tests/AGENTS.md, "Hygiene and handles";
+ * the issue #818 procedure). */
 int open_close(const char *path, volatile int *where) {
   MDBX_env *env = nullptr;
   int rc = mdbx_env_create(&env);
@@ -235,6 +240,8 @@ void joining_logger(MDBX_log_level_t, const char *, int, const char *, va_list) 
 }
 
 /* The scenario, in a child process without other threads; returns its exit status. */
+/* join_scenario() runs in the forked child: the raw calls stay, as the
+ * unit-wide reason above states. */
 int join_scenario() {
   MDBX_env *env = nullptr;
   if (mdbx_env_create(&env) != MDBX_SUCCESS || mdbx_env_open(env, kJoinDb, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS)
