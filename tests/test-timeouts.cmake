@@ -211,6 +211,7 @@ set(MDBX_TEST_TIMEOUTS
   "foliage-dupfix=30"
   "foliage-nav=30"
   "fork-env-locks-gh0329=60"
+  "fork-in-write-gh1351=60"
   "fork-mutex-child-gh0324=30"
   "fork-registration-gh1350=30"
   "futex-busy-ladders-gh0733=30"
