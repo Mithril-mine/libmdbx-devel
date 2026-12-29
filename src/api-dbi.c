@@ -138,6 +138,16 @@ __cold int mdbx_dbi_rename2(MDBX_txn *txn, MDBX_dbi dbi, const MDBX_val *new_nam
   if (unlikely(pseudo == MDBX_CHK_MAIN || pseudo == MDBX_CHK_GC || pseudo == MDBX_CHK_META))
     return LOG_IFERR(MDBX_EINVAL);
 
+  /* Ранний отказ до всякой работы реестра: имя длиннее границы dbi_open() не
+   * может именовать таблицу (узел N_TREE не умещается в лист-страницу, helper
+   * env_namesize_max(), `@anchor:dbi-name-size-bound` из src/cogs.h). Без этой
+   * проверки dbi_rename_locked() пропускает ключ по branch-лимиту MAIN_DBI, и
+   * имя из интервала между двумя границами доходит до node_add_leaf(),
+   * который отвечает внутренним MDBX_PROBLEM. Код отказа согласован
+   * с классификацией длины ключа cursor_put_checklen(): MDBX_BAD_VALSIZE. */
+  if (unlikely(new_name->iov_len > env_namesize_max(txn->env)))
+    return LOG_IFERR(MDBX_BAD_VALSIZE);
+
   if (unlikely(dbi < CORE_DBS))
     return LOG_IFERR(MDBX_EINVAL);
   rc = dbi_check(txn, dbi);

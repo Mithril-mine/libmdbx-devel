@@ -1284,7 +1284,9 @@ int dbi_open(MDBX_txn *txn, const MDBX_val *const name, unsigned user_flags, MDB
   }
   if (unlikely(pseudo == MDBX_CHK_META))
     return MDBX_EINVAL;
-  if (unlikely(name->iov_len > txn->env->leaf_nodemax - NODESIZE - sizeof(tree_t)))
+  /* Гейт размера имени — тот же предел, что проверяет mdbx_dbi_rename2():
+   * helper env_namesize_max(), `@anchor:dbi-name-size-bound` из src/cogs.h. */
+  if (unlikely(name->iov_len > env_namesize_max(txn->env)))
     return MDBX_EINVAL;
 
   cursor_couple_t cx;
