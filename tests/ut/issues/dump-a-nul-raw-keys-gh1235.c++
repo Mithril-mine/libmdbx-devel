@@ -6,6 +6,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
+#include "dump-text.h++"
 #include "mdbx.h++"
 #include "tool_runner.h++"
 #include <gtest/gtest.h>
@@ -55,30 +56,6 @@ static const std::string load_tool = tool_runner::tool_path("mdbx_load");
  * renders it as "72006b". */
 static const char raw_main_key[] = {'r', '\0', 'k'};
 
-std::string read_text(const std::string &path) {
-  std::ifstream in(path, std::ios::binary);
-  std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-  /* The tool opens its output by `freopen(outname, "w", stdout)` - the text
-   * mode translates LF to CRLF on Windows (the "LF, or CRLF on Windows" leg
-   * of dump-truncation-gh0070) - so the LF-shaped matches below strip the
-   * CR bytes first. */
-  text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
-  return text;
-}
-
-/* A record's bytes in the dump's bytevalue form: two lowercase hex digits
- * per byte, the line prefixed with a space. */
-static std::string bytevalue_hex(const char *bytes, size_t size) {
-  static const char digits[] = "0123456789abcdef";
-  std::string hex;
-  hex.reserve(size * 2);
-  for (size_t i = 0; i < size; ++i) {
-    hex.push_back(digits[(bytes[i] >> 4) & 15]);
-    hex.push_back(digits[bytes[i] & 15]);
-  }
-  return hex;
-}
-
 /* The shape under test opens with a modest 16 MiB upper bound (the
  * overwrite_live_dest_gh0058/59/71/72 idiom): the default ~8 GiB geometry
  * cannot be mapped by the spawned tools in the ASan cells (the sanitizer's
@@ -120,7 +97,7 @@ TEST(dump_a_nul_raw_keys_gh1235, dump_a_emits_and_reloads_nul_keyed_main_records
   ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", dumpname, dbname}));
 
   /* the named table's own section is present */
-  const std::string text = read_text(dumpname);
+  const std::string text = dump_text::read(dumpname);
   ASSERT_NE(std::string::npos, text.find("database=named")) << "the named table must keep its own section";
 
   /* the trailing MAIN section must carry the NUL-keyed raw record: the key
@@ -188,7 +165,7 @@ TEST(dump_a_nul_raw_keys_gh1235, dump_a_represents_nul_named_table_as_v4) {
    * unfixed tool's behaviour) and never refuse (the interim behaviour).
    * `na` + NUL + `me` is 5 bytes: 6e61006d65. */
   ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", dumpname, dbname}));
-  const std::string text = read_text(dumpname);
+  const std::string text = dump_text::read(dumpname);
   EXPECT_NE(std::string::npos, text.find("VERSION=4\n")) << "an unrepresentable name makes the file a VERSION=4 one";
   EXPECT_NE(std::string::npos, text.find("database-len=5\ndatabase=6e61006d65\n"))
       << "the marked pair must carry the NUL-named table: " << text;
@@ -212,7 +189,7 @@ TEST(dump_a_nul_raw_keys_gh1235, dump_a_represents_nul_named_table_as_v4) {
   }
   ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", redump, restored}));
   {
-    const std::string again = read_text(redump);
+    const std::string again = dump_text::read(redump);
     ASSERT_EQ(text, again) << "the re-dump of the restored database must be the same v4 text";
   }
 }
@@ -298,11 +275,13 @@ TEST(dump_a_nul_raw_keys_gh1235, dump_a_emits_over_long_raw_keys) {
   create_long_raw_keys_db(dbname, long_nul_key, long_free_key);
 
   ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", dumpname, dbname}));
-  const std::string text = read_text(dumpname);
+  const std::string text = dump_text::read(dumpname);
   ASSERT_NE(std::string::npos, text.find("database=named")) << "the named table must keep its own section";
-  EXPECT_NE(std::string::npos, text.find(" " + bytevalue_hex(long_nul_key.data(), long_nul_key.size()) + "\n 6c76\n"))
+  EXPECT_NE(std::string::npos,
+            text.find(" " + dump_text::bytevalue_hex(long_nul_key.data(), long_nul_key.size()) + "\n 6c76\n"))
       << "the over-long NUL-keyed raw record must ride the trailing section";
-  EXPECT_NE(std::string::npos, text.find(" " + bytevalue_hex(long_free_key.data(), long_free_key.size()) + "\n 6676\n"))
+  EXPECT_NE(std::string::npos,
+            text.find(" " + dump_text::bytevalue_hex(long_free_key.data(), long_free_key.size()) + "\n 6676\n"))
       << "the over-long NUL-free raw record must ride the trailing section";
 
   /* and mdbx_load restores both raw records */
@@ -364,7 +343,7 @@ TEST(dump_a_nul_raw_keys_gh1235, dump_a_v4_covers_every_table_completely) {
    * both tables - neither is lost (the interim refusal's concern, now
    * moot, was a partial dump that silently dropped one table) */
   ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", dumpname, dbname}));
-  const std::string text = read_text(dumpname);
+  const std::string text = dump_text::read(dumpname);
   EXPECT_EQ(std::string::npos, text.find("VERSION=3\n")) << "a v4 file must not mix v3 sections: " << text;
   EXPECT_NE(std::string::npos, text.find("database-len=5\ndatabase=616c706861\n"))
       << "alpha must carry the marked pair too (uniform v4): " << text;
@@ -419,10 +398,10 @@ TEST(dump_a_nul_raw_keys_gh1235, dump_a_q_keeps_stderr_quiet) {
    * mdbx_load purge walk's guard), so a raw-heavy MAIN dumps silently even
    * in a DEBUG build */
   ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", dumpname, dbname}, nullptr, nullptr, errname));
-  const std::string err = read_text(errname);
+  const std::string err = dump_text::read(errname);
   EXPECT_EQ(std::string::npos, err.find("tbl_fetch")) << "-q must keep the engine notices out of stderr: " << err;
   /* sanity: the trailing MAIN section carries the records */
-  const std::string text = read_text(dumpname);
+  const std::string text = dump_text::read(dumpname);
   EXPECT_NE(std::string::npos, text.find(" 726177303030303030\n 7676\n")) << "the first raw record must be dumped";
 }
 

@@ -153,12 +153,19 @@ TEST(dump_truncation_gh0070, dump_reports_write_errors) {
   remove_env(dbname);
 }
 
-/* The failure is reported exactly once: the `-q` single-section dump's
- * stderr carries the one "failed to write dump output" line and the final
- * switch does not re-report the standing error under the generic
- * `mdbx_cursor_get()` label (the already-reported flag, the follow-up of
+/* The write failure is reported exactly once: the `/dev/full` leg drives
+ * the output-error leg of the single-section dump - its stderr carries the
+ * one "failed to write dump output" line and the final switch does not
+ * re-report the standing error under the generic `mdbx_cursor_get()`
+ * label (the follow-up of
  * https://github.com/Mithril-mine/libmdbx-devel/issues/1289 - the
- * unfixed tool printed the second, foreign-labelled line here). */
+ * unfixed tool printed the second, foreign-labelled line here). The
+ * once-report contract of the other legs is their site-report rule: every
+ * failure inside dump_tbl() is reported there and the switch names
+ * nothing (pinned by reading - a real dump_tbl refusal on this path needs
+ * page-level damage, which mdbx_env_open() validates away before the
+ * walk: a truncated file answers MDBX_CORRUPTED/ENODATA at the open, so
+ * no honest fixture drives dump_tbl() itself into a refusal). */
 TEST(dump_truncation_gh0070, dump_reports_write_errors_once) {
   const env_files_guard guard({"issue70c.mdbx", "issue70c.err"});
   MDBX_TST_TIMEOUT_SKIP();

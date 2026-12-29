@@ -268,20 +268,10 @@ int main(int argc, char *argv[]) {
    * keeps dumping what it can, but it does not get to hide the refusal
    * (the https://github.com/Mithril-mine/libmdbx-devel/issues/1268 bypass:
    * the walk's own MDBX_NOTFOUND end is a success, while a refusal may
-   * share the very same code). The single-section dump carries no probe,
-   * so both stay inert there. */
+   * share the very same code). MDBX_SUCCESS is the sentinel of "no
+   * refusal happened" - no error code ever equals it. The single-section
+   * dump carries no probe, so it stays inert there. */
   int probe_refusal = MDBX_SUCCESS;
-  bool probe_refused = false;
-  /* The error now standing in `err` was already reported at its site, so
-   * the final switch below must not re-report it under the generic
-   * `mdbx_cursor_get()` label (the mislabel the ENOMEM legs used to
-   * inherit, the double-report every site-reported leg used to draw -
-   * the follow-up of
-   * https://github.com/Mithril-mine/libmdbx-devel/issues/1289). It is set
-   * only where the reported value is the one that reaches the switch: a
-   * rescue leg that reports and carries on the loop leaves it alone, for
-   * a later cursor error of the walk must still be named. */
-  bool err_reported = false;
   bool warmup = false;
   MDBX_warmup_flags_t warmup_flags = MDBX_warmup_default;
 
@@ -427,8 +417,8 @@ int main(int argc, char *argv[]) {
      * make, and the dump cannot differ between the builds (the owner's
      * decision on the lookalike divergence of
      * https://github.com/Mithril-mine/libmdbx-devel/issues/1268: a
-     * crafted tree_t-lookalike value would be opened as a named section
-     * by the fastpath and classified raw by the slowpath). Without
+     * page-crafted N_TREE record would be opened as a named section by
+     * the fastpath and classified raw by the slowpath). Without
      * DUPSORT the scan probes every MAIN key as a table name - the
      * engine's own answer classifies the record (the silent-loss defect
      * of the same issue lives there). */
@@ -439,18 +429,6 @@ int main(int argc, char *argv[]) {
       goto txn_abort;
     }
     const bool main_dupsort = (main_flags & MDBX_DUPSORT) != 0;
-
-    MDBX_cursor *cursor;
-    err = mdbx_cursor_open(txn, MAIN_DBI, &cursor);
-    if (unlikely(err != MDBX_SUCCESS)) {
-      error("mdbx_cursor_open", err);
-      goto txn_abort;
-    }
-    if (rescue) {
-      err = mdbx_cursor_ignord(cursor);
-      if (unlikely(err != MDBX_SUCCESS))
-        error("mdbx_cursor_ignord", err);
-    }
 
     bool have_raw = false;
     int count = 0;
@@ -463,125 +441,141 @@ int main(int argc, char *argv[]) {
      * VERSION=4 one: the sections are emitted after this scan, so the
      * file's VERSION is uniform from its first line. */
     bool v4_names = false;
-    /* The probes bind a dbi slot per probed key and log a NOTICE for every
-     * raw record that merely looks like a table name; raise the threshold
-     * for the scan so it stays silent, restore after (the mdbx_load purge
-     * walk's guard). Unlike that walk's `if (!quiet)`, the raise here is
-     * unconditional: under `-q` no logger setup runs at all and the
-     * engine's default level is MDBX_LOG_NOTICE, so a guarded raise would
-     * leave the scan flooding stderr with a NOTICE per raw record. */
-    /* The raise returns the previous settings with the level in the bits
-     * 16-31 (mdbx_setup_debug(), per mdbx.h), and the restore brings back
-     * exactly that level: a hard-coded one would assume the caller's own
-     * setup instead of preserving it. Both calls are straight-line
-     * neighbours of the scan loop, so every leg out of the scan - and the
-     * rescue-mode `goto env_close` legs of the section loop below, which
-     * run strictly after the restore - passes through both. */
-    const int saved_log_state = mdbx_setup_debug(MDBX_LOG_WARN, MDBX_DBG_DONTCHANGE, MDBX_LOGGER_DONTCHANGE);
-    while (MDBX_SUCCESS == (err = mdbx_cursor_get(cursor, &key, nullptr, MDBX_NEXT_NODUP))) {
-      if (user_break) {
-        err = MDBX_EINTR;
-        break;
-      }
 
-      if (main_dupsort) {
-        /* No named table can exist beside a DUPSORT main table, so every
-         * record is raw and there is nothing to probe: no attempt to open
-         * the key as a table name is made at all. */
-        have_raw = true;
-        continue;
-      }
-
-      /* Every MAIN key is probed as a table name (the mdbx_dbi_open_ex2()
-       * ACCEDE probe, the mdbx_load purge walk's precedent): the engine's
-       * own answer classifies the record, no key-shape guess. An ordinary
-       * record answers MDBX_INCOMPATIBLE; an over-long key answers
-       * MDBX_EINVAL, for dbi_open() rejects a name longer than the engine's
-       * per-page bound (leaf_nodemax - NODESIZE - sizeof(tree_t)) before it
-       * looks at the record at all - a key the engine refuses to name a
-       * table with cannot be one, and the record is a raw main-table one
-       * riding the trailing main-table section below. A memchr() skip
-       * before the probe silently lost MAINs holding NUL-keyed records; a
-       * NUL-free over-long key failed the dump with a spurious EINVAL
-       * (https://github.com/Mithril-mine/libmdbx-devel/issues/1235). */
-      MDBX_dbi sub_dbi;
-      err = mdbx_dbi_open_ex2(txn, &key, MDBX_DB_ACCEDE, &sub_dbi, rescue ? equal_or_greater : nullptr,
-                              rescue ? equal_or_greater : nullptr);
+    if (main_dupsort) {
+      /* No named table can exist beside a DUPSORT main table, so there is
+       * nothing to classify and nothing to probe: every record is raw
+       * key-value data and the trailing main-table section below takes
+       * them all - an empty main table included, whose dupsort=1 header
+       * would otherwise be lost in the dump→load round-trip. The probe
+       * walk itself would only re-read what dump_tbl() reads again (the
+       * speed point of the external review of the PR). */
+      have_raw = true;
+      err = MDBX_NOTFOUND;
+    } else {
+      MDBX_cursor *cursor;
+      err = mdbx_cursor_open(txn, MAIN_DBI, &cursor);
       if (unlikely(err != MDBX_SUCCESS)) {
-        if (err == MDBX_INCOMPATIBLE || err == MDBX_EINVAL) {
-          have_raw = true;
-          continue;
-        }
-        error("mdbx_dbi_open_ex2", err);
-        if (!probe_refused) {
-          probe_refused = true;
-          probe_refusal = err;
-        }
-        if (!rescue) {
-          err_reported = true;
-          break;
-        }
-      } else {
-        count++;
-        tbl_name_t *resized = osal_realloc(table_names, (n_table_names + 1) * sizeof(tbl_name_t));
-        if (resized)
-          table_names = resized;
-        char *copy = resized ? osal_malloc(key.iov_len + 1) : nullptr;
-        if (!copy) {
-          error(resized ? "osal_malloc" : "osal_realloc", MDBX_ENOMEM);
-          err = MDBX_ENOMEM;
-          err_reported = true;
-          break;
-        }
-        tbl_name_t *const tn = &table_names[n_table_names++];
-        memcpy_checklen(copy, key.iov_base, key.iov_len);
-        copy[key.iov_len] = '\0';
-        tn->bytes = copy;
-        tn->len = key.iov_len;
-        /* The dump/load text format's table names (the grammar, mirrored by
-         * the `database=` handling in mdbx_load's readhdr()):
-         *  - a dump whose every table name is "representable" is written
-         *    exactly as the VERSION=3 format always was: a plain
-         *    `database=NAME` line per section, byte-identical output for
-         *    the clean databases (the golden corpus and the diff-based
-         *    tooling depend on it);
-         *  - a name is representable when it survives mdbx_load's line
-         *    machinery and its `database=` handler verbatim, i.e. every
-         *    byte outside [0x00..0x1F] and 0x7F: load's line_fetched_length()
-         *    refuses an embedded NUL and the LINE_SENTINEL (0x01) mimic,
-         *    valstr() terminates the value at a newline, the Windows
-         *    text-mode reads alter CR (eaten before the line's LF) and
-         *    stop at Ctrl-Z, and load's handler itself refuses the rest of
-         *    the control range (tool_data_has_control over the value). So
-         *    the safe set is
-         *    bytes 0x20..0x7E and 0x80..0xFF, and `tool_data_has_control()`
-         *    is its exact complement check;
-         *  - a dump with at least one unrepresentable name is written as
-         *    VERSION=4, and every section carrying a name emits the marked
-         *    pair `database-len=<N>` + `database=<lowercase hex of N
-         *    bytes>`; an older mdbx_load refuses such a file loudly at its
-         *    VERSION check. The trailing main-table section carries no
-         *    name and no pair (its records are raw, not a name).
-         * The supersession: dump no longer refuses NUL-named (#1276) or
-         * control-char-named (gh0072) tables - it represents them. */
-        /* @anchor: dump-v4-name-safe-set */
-        if (tool_data_has_control(tn->bytes, tn->len))
-          v4_names = true;
+        error("mdbx_cursor_open", err);
+        goto txn_abort;
+      }
+      if (rescue) {
+        err = mdbx_cursor_ignord(cursor);
+        if (unlikely(err != MDBX_SUCCESS))
+          error("mdbx_cursor_ignord", err);
+      }
 
-        /* Release the slot: the sections are dumped after the whole scan
-         * (the mdbx_load purge walk's pattern), so a long MAIN cannot
-         * exhaust maxdbs by the scan's own probes. */
-        err = mdbx_dbi_close(env, sub_dbi);
+      /* The probes bind a dbi slot per probed key and log a NOTICE for every
+       * raw record that merely looks like a table name; raise the threshold
+       * for the scan so it stays silent, restore after (the mdbx_load purge
+       * walk's guard). Unlike that walk's `if (!quiet)`, the raise here is
+       * unconditional: under `-q` no logger setup runs at all and the
+       * engine's default level is MDBX_LOG_NOTICE, so a guarded raise would
+       * leave the scan flooding stderr with a NOTICE per raw record. */
+      /* The raise returns the previous settings with the level in the bits
+       * 16-31 (mdbx_setup_debug(), per mdbx.h), and the restore brings back
+       * exactly that level: a hard-coded one would assume the caller's own
+       * setup instead of preserving it. Both calls are straight-line
+       * neighbours of the scan loop, so every leg out of the scan - and the
+       * rescue-mode `goto env_close` legs of the section loop below, which
+       * run strictly after the restore - passes through both. */
+      const int saved_log_state = mdbx_setup_debug(MDBX_LOG_WARN, MDBX_DBG_DONTCHANGE, MDBX_LOGGER_DONTCHANGE);
+      while (MDBX_SUCCESS == (err = mdbx_cursor_get(cursor, &key, nullptr, MDBX_NEXT_NODUP))) {
+        if (user_break) {
+          err = MDBX_EINTR;
+          goto scan_reported;
+        }
+
+        /* Every MAIN key is probed as a table name (the mdbx_dbi_open_ex2()
+         * ACCEDE probe, the mdbx_load purge walk's precedent): the engine's
+         * own answer classifies the record, no key-shape guess. An ordinary
+         * record answers MDBX_INCOMPATIBLE; an over-long key answers
+         * MDBX_EINVAL, for dbi_open() rejects a name longer than the engine's
+         * per-page bound (leaf_nodemax - NODESIZE - sizeof(tree_t)) before it
+         * looks at the record at all - a key the engine refuses to name a
+         * table with cannot be one, and the record is a raw main-table one
+         * riding the trailing main-table section below. A memchr() skip
+         * before the probe silently lost MAINs holding NUL-keyed records; a
+         * NUL-free over-long key failed the dump with a spurious EINVAL
+         * (https://github.com/Mithril-mine/libmdbx-devel/issues/1235). */
+        MDBX_dbi sub_dbi;
+        err = mdbx_dbi_open_ex2(txn, &key, MDBX_DB_ACCEDE, &sub_dbi, rescue ? equal_or_greater : nullptr,
+                                rescue ? equal_or_greater : nullptr);
         if (unlikely(err != MDBX_SUCCESS)) {
-          error("mdbx_dbi_close", err);
-          err_reported = true;
-          break;
+          if (err == MDBX_INCOMPATIBLE || err == MDBX_EINVAL) {
+            have_raw = true;
+            continue;
+          }
+          error("mdbx_dbi_open_ex2", err);
+          if (probe_refusal == MDBX_SUCCESS)
+            probe_refusal = err;
+          if (!rescue)
+            goto scan_reported;
+        } else {
+          count++;
+          tbl_name_t *resized = osal_realloc(table_names, (n_table_names + 1) * sizeof(tbl_name_t));
+          if (resized)
+            table_names = resized;
+          char *copy = resized ? osal_malloc(key.iov_len + 1) : nullptr;
+          if (!copy) {
+            error(resized ? "osal_malloc" : "osal_realloc", MDBX_ENOMEM);
+            err = MDBX_ENOMEM;
+            goto scan_reported;
+          }
+          tbl_name_t *const tn = &table_names[n_table_names++];
+          memcpy_checklen(copy, key.iov_base, key.iov_len);
+          copy[key.iov_len] = '\0';
+          tn->bytes = copy;
+          tn->len = key.iov_len;
+          /* The dump/load text format's table names (the grammar, mirrored by
+           * the `database=` handling in mdbx_load's readhdr()):
+           *  - a dump whose every table name is "representable" is written
+           *    exactly as the VERSION=3 format always was: a plain
+           *    `database=NAME` line per section, byte-identical output for
+           *    the clean databases (the golden corpus and the diff-based
+           *    tooling depend on it);
+           *  - a name is representable when it survives mdbx_load's line
+           *    machinery and its `database=` handler verbatim, i.e. every
+           *    byte outside [0x00..0x1F] and 0x7F: load's line_fetched_length()
+           *    refuses an embedded NUL and the LINE_SENTINEL (0x01) mimic,
+           *    valstr() terminates the value at a newline, the Windows
+           *    text-mode reads alter CR (eaten before the line's LF) and
+           *    stop at Ctrl-Z, and load's handler itself refuses the rest of
+           *    the control range (tool_data_has_control over the value). So
+           *    the safe set is
+           *    bytes 0x20..0x7E and 0x80..0xFF, and `tool_data_has_control()`
+           *    is its exact complement check;
+           *  - a dump with at least one unrepresentable name is written as
+           *    VERSION=4, and every section carrying a name emits the marked
+           *    pair `database-len=<N>` + `database=<lowercase hex of N
+           *    bytes>`; an older mdbx_load refuses such a file loudly at its
+           *    VERSION check. The trailing main-table section carries no
+           *    name and no pair (its records are raw, not a name).
+           * The supersession: dump no longer refuses NUL-named (#1276) or
+           * control-char-named (gh0072) tables - it represents them. */
+          /* @anchor: dump-v4-name-safe-set */
+          if (tool_data_has_control(tn->bytes, tn->len))
+            v4_names = true;
+
+          /* Release the slot: the sections are dumped after the whole scan
+           * (the mdbx_load purge walk's pattern), so a long MAIN cannot
+           * exhaust maxdbs by the scan's own probes. */
+          err = mdbx_dbi_close(env, sub_dbi);
+          if (unlikely(err != MDBX_SUCCESS)) {
+            error("mdbx_dbi_close", err);
+            goto scan_reported;
+          }
         }
       }
+      /* The walk's own failure is the only one that reaches the final
+       * switch unreported - every other leg named itself at its site, and
+       * the break legs above jump past this report to theirs. */
+      if (unlikely(err != MDBX_SUCCESS) && err != MDBX_EINTR)
+        error("mdbx_cursor_get", err);
+    scan_reported:
+      mdbx_cursor_close(cursor);
+      mdbx_setup_debug((MDBX_log_level_t)(saved_log_state >> 16), MDBX_DBG_DONTCHANGE, MDBX_LOGGER_DONTCHANGE);
     }
-    mdbx_cursor_close(cursor);
-    cursor = nullptr;
-    mdbx_setup_debug((MDBX_log_level_t)(saved_log_state >> 16), MDBX_DBG_DONTCHANGE, MDBX_LOGGER_DONTCHANGE);
 
     /* The named tables' own sections, in the scan order - emitted after the
      * whole scan, so the v4 decision above is known before the first
@@ -601,7 +595,6 @@ int main(int argc, char *argv[]) {
         error("mdbx_dbi_open_ex2", rc);
         if (!rescue) {
           err = rc;
-          err_reported = true;
           break;
         }
         /* the scan bound this name to an openable table, so in the rescue
@@ -613,7 +606,6 @@ int main(int argc, char *argv[]) {
         if (!rescue) {
           /* the failure was reported inside dump_tbl() itself */
           err = rc;
-          err_reported = true;
           break;
         }
         if (!quiet) {
@@ -644,7 +636,6 @@ int main(int argc, char *argv[]) {
       if (unlikely(rc != MDBX_SUCCESS)) {
         error("mdbx_dbi_close", rc);
         err = rc;
-        err_reported = true;
         break;
       }
     }
@@ -659,26 +650,25 @@ int main(int argc, char *argv[]) {
        * name at every section header) restores the records into the main
        * table. */
       err = dump_tbl(txn, MAIN_DBI, nullptr, v4_names, table_names, n_table_names);
-      /* every failure inside dump_tbl() is reported there, so the flag
-       * only marks the standing err as already-reported for the final
-       * switch - no second, foreign-labelled report of it */
-      err_reported = err != MDBX_SUCCESS;
     } else if (!have_raw && !count && err == MDBX_NOTFOUND) {
       /* the claim is made only for a fully classified walk - with a
        * bypassed refusal whether the database carries named tables is
        * unknown, and the refusal surfaces in the exit code below */
-      if (!quiet && !probe_refused)
+      if (!quiet && probe_refusal == MDBX_SUCCESS)
         fprintf(stderr, "%s: %s does not contain multiple databases\n", prog, envname);
       err = MDBX_NOTFOUND;
     }
     /* A bypassed refusal is carried past everything the walk could dump:
      * rescue mode keeps the dump of what it classified, but the exit code
-     * must not turn the refusal into a success. */
-    if (probe_refused && (err == MDBX_SUCCESS || err == MDBX_NOTFOUND)) {
+     * must not turn the refusal into a success (the refusal was reported
+     * at its probe site in the scan). The rescue-mode exit contract: a
+     * failed section dump is damage salvaged in place - the table is
+     * closed with its DATA=END and the walk goes on, the exit stays a
+     * success; a probe refusal is not damage to salvage - the record it
+     * guards never entered the dump, so only the exit code can carry that
+     * gap. */
+    if (probe_refusal != MDBX_SUCCESS && (err == MDBX_SUCCESS || err == MDBX_NOTFOUND))
       err = probe_refusal;
-      /* the refusal was reported at its probe site in the scan */
-      err_reported = true;
-    }
     for (i = 0; i < (int)n_table_names; ++i)
       osal_free(table_names[i].bytes);
     osal_free(table_names);
@@ -689,11 +679,6 @@ int main(int argc, char *argv[]) {
     tbl_name_t name = {.bytes = subname, .len = subname ? strlen(subname) : 0};
     err = dump_tbl(txn, dbi, subname ? &name : nullptr, name.bytes && tool_data_has_control(name.bytes, name.len),
                    nullptr, 0);
-    /* the most frequent invocation's leg: every failure inside dump_tbl()
-     * is reported there, so the standing err is already-reported and the
-     * final switch must not name it under the generic mdbx_cursor_get()
-     * label */
-    err_reported = err != MDBX_SUCCESS;
   }
 
   fflush(stdout);
@@ -704,12 +689,15 @@ int main(int argc, char *argv[]) {
      * there too, or the switch below would turn it into a success. */
     if (!quiet)
       fprintf(stderr, "%s: failed to write dump output\n", prog);
-    if (err == MDBX_SUCCESS || err == MDBX_NOTFOUND) {
+    if (err == MDBX_SUCCESS || err == MDBX_NOTFOUND)
       err = MDBX_EIO;
-      err_reported = true;
-    }
   }
 
+  /* Everything that reaches this switch has been reported at its site:
+   * the walk's own failure at the scan's end, dump_tbl()'s internals, the
+   * probe/dbi legs' own error() calls, the output-error fprintf above.
+   * The switch only decides the exit code's shape - a new leg that sets
+   * `err` must report before it does. */
   switch (err) {
   case MDBX_NOTFOUND:
   case MDBX_SUCCESS:
@@ -717,18 +705,13 @@ int main(int argc, char *argv[]) {
      * databases" shape are successes; a bypassed probe refusal keeps its
      * code and exits the failure - it was reported at its site in the
      * scan. */
-    if (!probe_refused)
+    if (probe_refusal == MDBX_SUCCESS)
       err = MDBX_SUCCESS;
     break;
   case MDBX_EINTR:
     if (!quiet)
       fprintf(stderr, "Interrupted by signal/user\n");
     break;
-  default:
-    /* the label names what reached here unreported; the legs that
-     * reported at their sites carry `err_reported` */
-    if (unlikely(err != MDBX_SUCCESS) && !err_reported)
-      error("mdbx_cursor_get", err);
   }
 
   mdbx_dbi_close(env, dbi);

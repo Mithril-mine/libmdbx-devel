@@ -6,6 +6,7 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
+#include "dump-text.h++"
 #include "mdbx.h++"
 #include "tool_runner.h++"
 #include <gtest/gtest.h>
@@ -74,30 +75,6 @@ mdbx::env_managed open_shape_env(const char *path) {
       path,
       mdbx::env_managed::create_parameters().set_geometry(mdbx::geometry(-1, -1, 16 << 20)).set_file_mode_bits(0644),
       mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
-}
-
-std::string read_text(const std::string &path) {
-  std::ifstream in(path, std::ios::binary);
-  std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-  /* The tool opens its output by `freopen(outname, "w", stdout)` - the text
-   * mode translates LF to CRLF on Windows (the "LF, or CRLF on Windows" leg
-   * of dump-truncation-gh0070) - so the LF-shaped matches below strip the
-   * CR bytes first. */
-  text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
-  return text;
-}
-
-/* A record's bytes in the dump's bytevalue form: two lowercase hex digits
- * per byte, the line prefixed with a space. */
-static std::string bytevalue_hex(const unsigned char *bytes, size_t size) {
-  static const char digits[] = "0123456789abcdef";
-  std::string hex;
-  hex.reserve(size * 2);
-  for (size_t i = 0; i < size; ++i) {
-    hex.push_back(digits[(bytes[i] >> 4) & 15]);
-    hex.push_back(digits[bytes[i] & 15]);
-  }
-  return hex;
 }
 
 /* The issue's reproduction shape: a main table opened DUPSORT, holding raw
@@ -184,7 +161,7 @@ TEST(dupsort_main_dump_gh1268, dump_a_carries_dupsort_main_records) {
 
   ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", dumpname, dbname}))
       << "the dump of a healthy DUPSORT-MAIN database must not fail";
-  expect_dump_carries_all(read_text(dumpname));
+  expect_dump_carries_all(dump_text::read(dumpname));
 
   /* the round-trip: `mdbx_load` of the dump restores the DUPSORT main
    * table with all its records */
@@ -204,12 +181,13 @@ TEST(dupsort_main_dump_gh1268, dump_r_a_carries_dupsort_main_records) {
   /* the issue's exact reproduction: the rescue leg of `-a` */
   ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-r", "-a", "-f", dumpname, dbname}))
       << "the rescue dump of a healthy DUPSORT-MAIN database must not fail";
-  expect_dump_carries_all(read_text(dumpname));
+  expect_dump_carries_all(dump_text::read(dumpname));
 
   /* the rescue leg must not lose what the plain leg dumps: the two texts
    * of the same healthy database match byte for byte */
   ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", redump, dbname}));
-  EXPECT_EQ(read_text(redump), read_text(dumpname)) << "the rescue and plain dumps of a healthy database must match";
+  EXPECT_EQ(dump_text::read(redump), dump_text::read(dumpname))
+      << "the rescue and plain dumps of a healthy database must match";
 
   /* the round-trip of the rescue dump */
   ASSERT_EQ(0, tool_runner::run({load_tool, "-q", "-f", dumpname, restored}));
@@ -246,7 +224,7 @@ TEST(dupsort_main_dump_gh1268, dump_a_dumps_lookalike_value_as_raw) {
   create_lookalike_db(dbname, lookalike_value);
 
   ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", dumpname, dbname}));
-  const std::string text = read_text(dumpname);
+  const std::string text = dump_text::read(dumpname);
   /* no named-table section: a DUPSORT main table's records are raw
    * key-value data, however much a value looks like a descriptor - the
    * same on every MDBX_ENABLE_DBI_LOCKFREE build (the fastpath would
@@ -255,7 +233,8 @@ TEST(dupsort_main_dump_gh1268, dump_a_dumps_lookalike_value_as_raw) {
   EXPECT_EQ(std::string::npos, text.find("database=")) << "a DUPSORT main table must carry no named sections: " << text;
   EXPECT_NE(std::string::npos, text.find("dupsort=1\n")) << "the section must carry the DUPSORT property: " << text;
   EXPECT_NE(std::string::npos,
-            text.find(" 6c6f6f6b616c696b65\n " + bytevalue_hex(lookalike_value.data(), lookalike_value.size()) + "\n"))
+            text.find(" 6c6f6f6b616c696b65\n " +
+                      dump_text::bytevalue_hex(lookalike_value.data(), lookalike_value.size()) + "\n"))
       << "the lookalike record must ride the trailing section with its whole value: " << text;
   EXPECT_NE(std::string::npos, text.find(" 706c61696e\n 7076\n")) << "the plain record must ride there too: " << text;
 
@@ -279,6 +258,55 @@ TEST(dupsort_main_dump_gh1268, dump_a_dumps_lookalike_value_as_raw) {
     ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), dbi, &k2, &value));
     ASSERT_EQ(2u, value.iov_len);
     ASSERT_EQ(0, memcmp(value.iov_base, "pv", 2)) << "the plain record must be restored with its value";
+  }
+}
+
+/* The empty DUPSORT main table: no records at all, yet the section must
+ * be emitted - the `dupsort=1` header is the main table's shape, and a
+ * dump that prints nothing loses it in the dump→load round-trip (the
+ * unfixed walk only set `have_raw` per record, so an empty main table
+ * printed "does not contain multiple databases" and dropped the flag;
+ * the speed point of the external review made the walk itself
+ * unnecessary). */
+void create_empty_dupsort_db(const char *path) {
+  mdbx::env_managed env = open_shape_env(path);
+  mdbx::txn_managed txn = env.start_write();
+  MDBX_dbi main_dbi = 0;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DUPSORT | MDBX_CREATE, &main_dbi));
+  ASSERT_NO_THROW(txn.commit());
+  ASSERT_NO_THROW(env.close());
+}
+
+TEST(dupsort_main_dump_gh1268, dump_a_carries_empty_dupsort_main) {
+  const env_files_guard guard(
+      {"issue1268-empty.mdbx", "issue1268-empty.dump", "issue1268-empty-restored.mdbx", "issue1268-empty.err"});
+  const char *const dbname = "issue1268-empty.mdbx";
+  const char *const dumpname = "issue1268-empty.dump";
+  const char *const restored = "issue1268-empty-restored.mdbx";
+  const char *const errname = "issue1268-empty.err";
+  create_empty_dupsort_db(dbname);
+
+  ASSERT_EQ(0, tool_runner::run({dump_tool, "-a", "-f", dumpname, dbname}, nullptr, nullptr, errname));
+  const std::string text = dump_text::read(dumpname);
+  EXPECT_NE(std::string::npos, text.find("dupsort=1\n"))
+      << "the empty DUPSORT main table must keep its section and flag: " << text;
+  EXPECT_NE(std::string::npos, text.find("DATA=END\n")) << "the section must be complete: " << text;
+  EXPECT_EQ(std::string::npos, dump_text::read(errname).find("does not contain multiple databases"))
+      << "a DUPSORT main table is not the no-tables shape: the flag must not be dropped";
+
+  /* the round-trip: the restored main table is DUPSORT again */
+  ASSERT_EQ(0, tool_runner::run({load_tool, "-q", "-f", dumpname, restored}));
+  {
+    mdbx::env_managed env = open_shape_env(restored);
+    mdbx::txn_managed txn = env.start_read();
+    MDBX_dbi dbi = 0;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_ACCEDE, &dbi));
+    unsigned flags = 0;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_flags(txn.handle(), dbi, &flags));
+    ASSERT_NE(0u, flags & MDBX_DUPSORT) << "the main table must be restored as DUPSORT";
+    MDBX_stat st;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn.handle(), dbi, &st, sizeof(st)));
+    ASSERT_EQ(0u, st.ms_entries) << "the restored main table must be empty";
   }
 }
 
