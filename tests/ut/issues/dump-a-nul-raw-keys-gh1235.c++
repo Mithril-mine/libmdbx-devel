@@ -261,6 +261,22 @@ void create_long_raw_keys_db(const char *path, std::vector<char> &long_nul_key, 
   long_nul_key.assign(long_key_size, 'a');
   long_nul_key[1] = '\0';
   long_free_key.assign(long_key_size, 'b');
+  /* The premise in situ: the derived keys are refused as table names -
+   * the `name->iov_len > leaf_nodemax - NODESIZE - sizeof(tree_t)` gate
+   * of dbi_open() answers MDBX_EINVAL before any lookup - not merely
+   * above the public bound. The MDBX_EINVAL classification leg of the
+   * dump's probe (the over-long-key disjunct of the scan in `dump.c`) is
+   * thereby observed to fire for the very keys this shape derives, and
+   * the check goes red the day the public bound and the engine's actual
+   * gate diverge (the follow-up of
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1289). */
+  MDBX_val probe_key = {long_nul_key.data(), long_nul_key.size()};
+  MDBX_dbi probed = 0;
+  ASSERT_EQ(MDBX_EINVAL, mdbx_dbi_open2(txn.handle(), &probe_key, MDBX_DB_ACCEDE, &probed))
+      << "the derived NUL-keyed key must be refused as a table name in situ";
+  probe_key.iov_base = long_free_key.data();
+  ASSERT_EQ(MDBX_EINVAL, mdbx_dbi_open2(txn.handle(), &probe_key, MDBX_DB_ACCEDE, &probed))
+      << "the derived NUL-free key must be refused as a table name in situ";
   {
     MDBX_val rk = {long_nul_key.data(), long_nul_key.size()}, rv = {(void *)"lv", 2};
     ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main_dbi, &rk, &rv, MDBX_UPSERT));

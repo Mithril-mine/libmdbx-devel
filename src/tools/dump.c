@@ -272,6 +272,16 @@ int main(int argc, char *argv[]) {
    * so both stay inert there. */
   int probe_refusal = MDBX_SUCCESS;
   bool probe_refused = false;
+  /* The error now standing in `err` was already reported at its site, so
+   * the final switch below must not re-report it under the generic
+   * `mdbx_cursor_get()` label (the mislabel the ENOMEM legs used to
+   * inherit, the double-report every site-reported leg used to draw -
+   * the follow-up of
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1289). It is set
+   * only where the reported value is the one that reaches the switch: a
+   * rescue leg that reports and carries on the loop leaves it alone, for
+   * a later cursor error of the walk must still be named. */
+  bool err_reported = false;
   bool warmup = false;
   MDBX_warmup_flags_t warmup_flags = MDBX_warmup_default;
 
@@ -498,8 +508,10 @@ int main(int argc, char *argv[]) {
           probe_refused = true;
           probe_refusal = err;
         }
-        if (!rescue)
+        if (!rescue) {
+          err_reported = true;
           break;
+        }
       } else {
         count++;
         tbl_name_t *resized = osal_realloc(table_names, (n_table_names + 1) * sizeof(tbl_name_t));
@@ -507,7 +519,9 @@ int main(int argc, char *argv[]) {
           table_names = resized;
         char *copy = resized ? osal_malloc(key.iov_len + 1) : nullptr;
         if (!copy) {
+          error(resized ? "osal_malloc" : "osal_realloc", MDBX_ENOMEM);
           err = MDBX_ENOMEM;
+          err_reported = true;
           break;
         }
         tbl_name_t *const tn = &table_names[n_table_names++];
@@ -551,6 +565,7 @@ int main(int argc, char *argv[]) {
         err = mdbx_dbi_close(env, sub_dbi);
         if (unlikely(err != MDBX_SUCCESS)) {
           error("mdbx_dbi_close", err);
+          err_reported = true;
           break;
         }
       }
@@ -577,6 +592,7 @@ int main(int argc, char *argv[]) {
         error("mdbx_dbi_open_ex2", rc);
         if (!rescue) {
           err = rc;
+          err_reported = true;
           break;
         }
         /* the scan bound this name to an openable table, so in the rescue
@@ -586,7 +602,9 @@ int main(int argc, char *argv[]) {
       rc = dump_tbl(txn, sub_dbi, tn, v4_names, nullptr, 0);
       if (unlikely(rc != MDBX_SUCCESS)) {
         if (!rescue) {
+          /* the failure was reported inside dump_tbl() itself */
           err = rc;
+          err_reported = true;
           break;
         }
         if (!quiet) {
@@ -617,6 +635,7 @@ int main(int argc, char *argv[]) {
       if (unlikely(rc != MDBX_SUCCESS)) {
         error("mdbx_dbi_close", rc);
         err = rc;
+        err_reported = true;
         break;
       }
     }
@@ -631,8 +650,10 @@ int main(int argc, char *argv[]) {
        * name at every section header) restores the records into the main
        * table. */
       err = dump_tbl(txn, MAIN_DBI, nullptr, v4_names, table_names, n_table_names);
-      if (unlikely(err != MDBX_SUCCESS))
+      if (unlikely(err != MDBX_SUCCESS)) {
         error("dump_tbl", err);
+        err_reported = true;
+      }
     } else if (!have_raw && !count && err == MDBX_NOTFOUND) {
       /* the claim is made only for a fully classified walk - with a
        * bypassed refusal whether the database carries named tables is
@@ -644,8 +665,11 @@ int main(int argc, char *argv[]) {
     /* A bypassed refusal is carried past everything the walk could dump:
      * rescue mode keeps the dump of what it classified, but the exit code
      * must not turn the refusal into a success. */
-    if (probe_refused && (err == MDBX_SUCCESS || err == MDBX_NOTFOUND))
+    if (probe_refused && (err == MDBX_SUCCESS || err == MDBX_NOTFOUND)) {
       err = probe_refusal;
+      /* the refusal was reported at its probe site in the scan */
+      err_reported = true;
+    }
     for (i = 0; i < (int)n_table_names; ++i)
       osal_free(table_names[i].bytes);
     osal_free(table_names);
@@ -666,8 +690,10 @@ int main(int argc, char *argv[]) {
      * there too, or the switch below would turn it into a success. */
     if (!quiet)
       fprintf(stderr, "%s: failed to write dump output\n", prog);
-    if (err == MDBX_SUCCESS || err == MDBX_NOTFOUND)
+    if (err == MDBX_SUCCESS || err == MDBX_NOTFOUND) {
       err = MDBX_EIO;
+      err_reported = true;
+    }
   }
 
   switch (err) {
@@ -685,7 +711,9 @@ int main(int argc, char *argv[]) {
       fprintf(stderr, "Interrupted by signal/user\n");
     break;
   default:
-    if (unlikely(err != MDBX_SUCCESS))
+    /* the label names what reached here unreported; the legs that
+     * reported at their sites carry `err_reported` */
+    if (unlikely(err != MDBX_SUCCESS) && !err_reported)
       error("mdbx_cursor_get", err);
   }
 
