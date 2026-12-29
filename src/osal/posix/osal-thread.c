@@ -154,6 +154,22 @@ bool osal_safe_peek_int32(const void *ptr, int32_t *dest) {
 
 int osal_fastmutex_release(osal_fastmutex_t *fastmutex) { return pthread_mutex_unlock(fastmutex); }
 
+void **osal_held_mutexes(void) {
+#if defined(__linux__) && !defined(__GLIBC__) && !defined(__BIONIC__)
+  /* musl: all but the normal mutexes are in the list. The one just locked is the first, and refers to the list itself,
+   * which is inside of the structure of the thread: _m_type, _m_prev and _m_next. */
+  pthread_mutex_t probe = {{{PTHREAD_MUTEX_ERRORCHECK}}};
+  ENSURE(pthread_mutex_lock(&probe) == 0);
+  void **const list = (void **)probe.__u.__p[3];
+  const bool known =
+      (uintptr_t)list - (uintptr_t)pthread_self() < 1024 && *(void *volatile *)list == (void *)&probe.__u.__p[4];
+  ENSURE(pthread_mutex_unlock(&probe) == 0);
+  return known ? list : nullptr;
+#else
+  return nullptr;
+#endif /* musl */
+}
+
 /*----------------------------------------------------------------------------*/
 
 int osal_thread_create(osal_thread_t *thread, THREAD_RESULT(THREAD_CALL *start_routine)(void *), void *arg) {

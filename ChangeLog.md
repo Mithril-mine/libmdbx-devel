@@ -295,6 +295,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed the reader table filling up with the places of finished threads on musl with a C++ runtime ([#1342](https://github.com/Mithril-mine/libmdbx-devel/issues/1342)).
     - Fixed a forked child being aborted at its exit on musl without a C++ runtime ([#1339](https://github.com/Mithril-mine/libmdbx-devel/issues/1339)).
     - Fixed a child hanging on musl if forked during the very first read of another thread ([#1350](https://github.com/Mithril-mine/libmdbx-devel/issues/1350)).
+    - Fixed a child crashing on musl if forked inside of a write transaction ([#1351](https://github.com/Mithril-mine/libmdbx-devel/issues/1351)).
     - Fixed `mdbx_env_open()` failing with `EINVAL` on Android f2fs ([#197](https://github.com/Mithril-mine/libmdbx-devel/issues/197)).
     - Fixed OpenBSD defaulting to POSIX-semaphore locking, where `sem_init()` always fails ([#115](https://github.com/Mithril-mine/libmdbx-devel/issues/115)).
     - Fixed a System V IPC key collision destroying another database's semaphores; now refused ([#80](https://github.com/Mithril-mine/libmdbx-devel/issues/80), [#159](https://github.com/Mithril-mine/libmdbx-devel/issues/159)).
