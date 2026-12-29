@@ -547,6 +547,10 @@ def _ensure_worktree(repo, target, wt):
     if r.returncode == 0:
         return ""
     _git(["worktree", "remove", "--force", wt], repo)
+    # снятый с учёта остаток git не убирает: сборка прерванного запуска могла
+    # писать в каталог уже после снятия. Место только наше, а второй скан
+    # исключён блокировкой
+    shutil.rmtree(wt, ignore_errors=True)
     r2 = _git(["worktree", "add", "--detach", wt, target], repo)
     if r2.returncode != 0:
         return ((r2.stderr or "") + "\n" + (r.stderr or "")).strip()
