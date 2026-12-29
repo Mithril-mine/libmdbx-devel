@@ -226,7 +226,7 @@ static bool getenv_bool(const char *name, bool default_value) {
  * default geo.upper is host-derived again (issue
  * https://github.com/Mithril-mine/libmdbx-devel/issues/1258). */
 __cold size_t assume_ram_pages(void) {
-  intptr_t total_ram_pages, avail_ram_pages;
+  intptr_t total_ram_pages = 0, avail_ram_pages = 0;
   int err = osal_sysram_host_pages(&total_ram_pages, &avail_ram_pages);
   if (unlikely(err != MDBX_SUCCESS)) {
     /* the 32-bit limit is good enough for fallback, but a probe failure is

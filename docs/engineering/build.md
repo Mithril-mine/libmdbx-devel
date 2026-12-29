@@ -604,7 +604,12 @@ cross-file includes (`mdbx.h`, `mdbx.h++`, `mdbx-internals.h`).
   such a change by building the tools with LTO (a build directory with
   `-DINTERPROCEDURAL_OPTIMIZATION=ON`, the tools targets) — a bare local
   build shows the warning, with `CI=true` or a manual `-Werror` it is the
-  error the dist cell saw.
+  error the dist cell saw. The house cure: define the caller's figures at
+  their declaration (`= 0` — the values are never observable: the probe
+  overwrites them on success, the caller's fallback branch stands on
+  failure) — never a suppression flag
+  (`assume_ram_pages()` in `src/global.c`,
+  [issue #1324](https://github.com/Mithril-mine/libmdbx-devel/issues/1324)).
 - Units merged into a cluster target carry their per-target settings (compile definitions,
   link options, `if(TARGET ...)` blocks) to the merged target: CMake silently evaluates a
   consumed target's block to false and nothing fails.
