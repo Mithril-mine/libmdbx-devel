@@ -41,6 +41,7 @@ uint64_t defrag_result(dfc_t *dfc, MDBX_defrag_result_t *out, uint64_t now_cache
     out->obstructed_txnid = dfc->gc_obstacle.txnid;
     out->obstructor_tid = dfc->gc_obstacle.tid;
     out->obstructor_pid = dfc->gc_obstacle.pid;
+    out->obstructor_thread = dfc->gc_obstacle.thread;
     out->cycles = dfc->cycle;
     out->stopping_reasons = dfc->stopping_reasons;
     out->spent_time_dot16 =

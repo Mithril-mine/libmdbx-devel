@@ -147,6 +147,7 @@ struct libmdbx_globals {
   uint8_t loglevel;
 #if IS_WINDOWS
   bool running_under_Wine;
+  DWORD thread_serial_key; /* see osal_thread_serial() */
 #elif defined(__linux__) || defined(__gnu_linux__)
   bool running_on_WSL1 /* Windows Subsystem 1 for Linux */;
 #ifdef ENABLE_MEMCHECK

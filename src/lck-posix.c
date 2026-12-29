@@ -687,7 +687,7 @@ static int check_fstat(MDBX_env *env) {
 
   /* Checking file size for detect the situation when we got the shared lock
    * immediately after lck_destroy(). */
-  if (st.st_size < (off_t)(sizeof(lck_t) + sizeof(reader_slot_t))) {
+  if (st.st_size < (off_t)(sizeof(lck_t) + MDBX_READER_BYTES)) {
     VERBOSE("lck-file is too short (%u), exclusive-lock needed", (unsigned)st.st_size);
     rc = MDBX_RESULT_TRUE;
   }
@@ -1882,8 +1882,11 @@ void lck_rdt_unlock(MDBX_env *env) {
 int lck_txn_lock(MDBX_env *env, bool dont_wait) {
   TRACE("%swait %s", dont_wait ? "dont-" : "", ">>");
   jitter4testing(true);
+  int rc = env_wrlock_precheck(env);
+  if (unlikely(rc != MDBX_SUCCESS))
+    return rc;
   const int err = osal_ipclock_lock(env, &env->lck->wrt_lock, dont_wait);
-  int rc = err;
+  rc = err;
   if (likely(env->basal_txn && !MDBX_IS_ERROR(err))) {
     rc = MDBX_SUCCESS;
     if (unlikely(env->basal_txn->owner) && err == MDBX_SUCCESS) {
@@ -1894,7 +1897,7 @@ int lck_txn_lock(MDBX_env *env, bool dont_wait) {
         osal_ipclock_unlock(env, &env->lck->wrt_lock);
     }
     if (likely(rc == MDBX_SUCCESS))
-      env->basal_txn->owner = osal_thread_self();
+      env_wrlock_taken(env);
   }
   TRACE("<< err %d, rc %d", err, rc);
   return rc;
@@ -1903,7 +1906,7 @@ int lck_txn_lock(MDBX_env *env, bool dont_wait) {
 void lck_txn_unlock(MDBX_env *env) {
   TRACE("%s", ">>");
   if (env->basal_txn) {
-    eASSERT1(env, env->basal_txn->owner == osal_thread_self());
+    eASSERT1(env, env_wrlocked_by_me(env));
     env->basal_txn->owner = 0;
   }
   int err = osal_ipclock_unlock(env, &env->lck->wrt_lock);

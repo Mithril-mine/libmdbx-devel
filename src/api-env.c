@@ -793,8 +793,14 @@ __cold int mdbx_env_close_ex(MDBX_env *env, bool dont_sync) {
 #endif /* MDBX_ENV_CHECKPID */
 
   if (env->dxb_mmap.base && (env->flags & (MDBX_RDONLY | ENV_FATAL_ERROR)) == 0 && env->basal_txn) {
-    if (env->basal_txn->owner && env->basal_txn->owner != osal_thread_self())
-      return LOG_IFERR(MDBX_BUSY);
+    if (env->basal_txn->owner && !env_wrlocked_by_me(env)) {
+      /* The lock is held by another thread, or was: a dead one does not release it. */
+      rc = lck_txn_lock(env, true);
+      if (rc == MDBX_BUSY)
+        return LOG_IFERR(rc);
+      dont_sync |= rc != MDBX_SUCCESS;
+      rc = (rc == /* as with any unusable environment */ MDBX_PANIC) ? MDBX_SUCCESS : rc;
+    }
   } else
     dont_sync = true;
 
@@ -820,7 +826,7 @@ __cold int mdbx_env_close_ex(MDBX_env *env, bool dont_sync) {
 #endif /* Windows */
   }
 
-  if (env->basal_txn && (MDBX_TXN_CHECKOWNER ? env->basal_txn->owner == osal_thread_self() : !!env->basal_txn->owner))
+  if (env->basal_txn && (MDBX_TXN_CHECKOWNER ? env_wrlocked_by_me(env) : !!env->basal_txn->owner))
     lck_txn_unlock(env);
 
   eASSERT0(env, env->signature.weak == 0);

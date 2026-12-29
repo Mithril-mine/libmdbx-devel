@@ -1187,7 +1187,10 @@ public:
   struct reader_info {
     int slot;                 ///< The reader lock table slot number.
     mdbx_pid_t pid;           ///< The reader process ID.
-    mdbx_tid_t thread;        ///< The reader thread ID.
+    mdbx_tid_t tid;           ///< The reader thread ID, i.e. the number by which
+                              ///< the system knows the thread.
+    mdbx_thread_t thread;     ///< The reader thread in the terms of the platform's
+                              ///< API, makes sense only within its own process.
     uint64_t transaction_id;  ///< The ID of the transaction being read,
                               ///< i.e. the MVCC-snapshot number.
     uint64_t transaction_lag; ///< The lag from a recent MVCC-snapshot,
@@ -1207,13 +1210,14 @@ public:
     /// \brief Constructs the reader information.
     /// \param slot      The reader lock table slot number.
     /// \param pid       The reader process ID.
-    /// \param thread    The reader thread ID.
+    /// \param tid       The reader thread ID.
+    /// \param thread    The reader thread in the terms of the platform's API.
     /// \param txnid     The ID of the transaction being read.
     /// \param lag       The lag from a recent MVCC-snapshot.
     /// \param used      The number of last used page in the MVCC-snapshot.
     /// \param retained  The total size of retained pages in bytes.
-    MDBX_CXX11_CONSTEXPR reader_info(int slot, mdbx_pid_t pid, mdbx_tid_t thread, uint64_t txnid, uint64_t lag,
-                                     size_t used, size_t retained) noexcept;
+    MDBX_CXX11_CONSTEXPR reader_info(int slot, mdbx_pid_t pid, mdbx_tid_t tid, mdbx_thread_t thread, uint64_t txnid,
+                                     uint64_t lag, size_t used, size_t retained) noexcept;
   };
 
   /// \brief Enumerate readers.

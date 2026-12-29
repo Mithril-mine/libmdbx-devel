@@ -436,7 +436,7 @@ There is intentionally no WAL. Atomicity and recovery are provided by the meta:
 
 When space is exhausted precisely because of readers (the DB is "full", but the cause is frozen GC
 records), the **HSR callback** is invoked with information about the problematic reader (pid, tid,
-snapshot number, lag, the amount of space that would be freed when it finishes, retry counter).
+its `pthread_t`, snapshot number, lag, the amount of space that would be freed when it finishes, retry counter).
 The return value controls what happens next: wait, kill the thread/process, agree to grow the file, or
 return `MDBX_MAP_FULL`. This is the standard way to resolve the "long reader vs writer" conflict.
 
@@ -1291,7 +1291,7 @@ and `structure.md`.*
   (`MDBX_LOCKING`): `MDBX_LCK_SIGN` = `0xF10C` (WIN32FILES), `0xF81D` (SYSV),
   `0x8017` (POSIX2001/2008), `0xFC29` (POSIX1988), `0xF7EE` (FUTEX, macOS
   14.4+) — `src/layout-lck.h`. The LCK
-  checksum includes `sizeof(reader_slot_t)` — `src/layout-lck.h`.
+  checksum includes the size of a reader's record — `src/layout-lck.h`.
 - Flavours are defined in `src/options.h`: `MDBX_LOCKING_WIN32FILES=-1`,
   `MDBX_LOCKING_SYSV=5`, `MDBX_LOCKING_FUTEX=6`, `MDBX_LOCKING_POSIX1988=1988`,
   `MDBX_LOCKING_POSIX2001=2001`, `MDBX_LOCKING_POSIX2008=2008`.
@@ -1348,10 +1348,14 @@ Slot structure (`src/layout-lck.h`):
 | Field | Meaning |
 | --- | --- |
 | `txnid` (atomic) | Snapshot number the reader started at (or `INVALID_TXNID`) |
-| `tid` | Owner thread ID; pseudo-values: `MDBX_TID_TXN_PARKED = UINT64_MAX`, `MDBX_TID_TXN_OUSTED = UINT64_MAX-1` (`layout-lck.h`) |
+| `tid` | Owner thread ID, the one of the system (e.g. of `gettid()`), or 0 with `MDBX_NOSTICKYTHREADS`; pseudo-values: `MDBX_TID_TXN_PARKED = UINT64_MAX`, `MDBX_TID_TXN_OUSTED = UINT64_MAX-1` (`layout-lck.h`) |
 | `pid` | Owner process ID |
 | `snapshot_pages_used` | `first_unallocated` at the snapshot moment (how many pages the reader "pins") |
 | `snapshot_pages_retired` | Number of retired pages at start; `meta.pages_retired − reader.snapshot_pages_retired` = how many pages this reader keeps from reuse |
+
+The table is followed by an array with the `mdbx_thread_t` of each reader, i.e. its
+`pthread_t`. It is only for the user, and a writer that scans the slots does not
+touch it.
 
 The code comment honestly notes: **stale slots are not currently validated** —
 the table is re-initialized as a whole when we know we are the only process
@@ -1363,6 +1367,9 @@ liveness mechanisms (see below).
 - Thread/process liveness is checked by OS means; protection against pid/tid
   reuse prevents falsely "reviving" a dead thread's slot when a new thread gets
   the same identifier.
+- The holder of the write lock is a thread both by its system ID and by its serial
+  number within the process, which is never given again. So a new thread is not
+  taken for a dead one with the same ID.
 - When **parked** (`mdbx_txn_park`) a slot is marked with the pseudo
   `tid = MDBX_TID_TXN_PARKED` — it stops affecting the detention point; when
   **ousted** — `MDBX_TID_TXN_OUSTED` (a CAS transition performed by the parker).
@@ -1377,11 +1384,17 @@ The full callback signature (`mdbx.h`):
 ```c
 typedef int (*MDBX_hsr_func)(const MDBX_env *env, const MDBX_txn *txn,
                              mdbx_pid_t pid, mdbx_tid_t tid,
+                             mdbx_thread_t thread,
                              uint64_t laggard, unsigned gap,
                              size_t space, int retry) MDBX_CXX17_NOEXCEPT;
 ```
 
 Parameters:
+- `pid`, `tid` — the process and the thread of the reader by the numbers of the
+  system: the pair is enough to send a signal to the very thread, e.g. by
+  `tgkill()` on Linux;
+- `thread` — the same thread as a `pthread_t`, makes sense only when `pid` is the
+  current process;
 - `laggard` — how far the problematic reader lags (its snapshot trails the
   fresh commit);
 - `gap` — the number of retries/attempts;

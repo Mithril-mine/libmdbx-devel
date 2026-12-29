@@ -27,8 +27,13 @@
 #endif /* Apple */
 
 #if defined(__FreeBSD__) || defined(__DragonFly__)
+#include <pthread_np.h>
 #include <sys/uuid.h>
 #endif /* FreeBSD */
+
+#if defined(__NetBSD__)
+#include <lwp.h>
+#endif /* NetBSD */
 
 #if defined(__linux__) || defined(__gnu_linux__)
 #include <mntent.h>
@@ -48,6 +53,7 @@
 
 #if defined(__sun) || defined(__SVR4)
 #include <kstat.h>
+#include <sys/lwp.h>
 #include <sys/mnttab.h>
 #endif /* Solaris */
 

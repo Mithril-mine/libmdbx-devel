@@ -105,7 +105,9 @@ static osal_thread_key_t rthc_key;
 static mdbx_atomic_uint32_t rthc_pending;
 
 static inline uint64_t rthc_signature(const void *addr, uint8_t kind) {
-  uint64_t salt = osal_thread_self() * UINT64_C(0xA2F0EEC059629A17) ^ UINT64_C(0x01E07C6FDB596497) * (uintptr_t)(addr);
+  /* Not by the id of the thread: a forked child gets another one, and its thread would register itself again. */
+  uint64_t salt =
+      osal_thread_handle() * UINT64_C(0xA2F0EEC059629A17) ^ UINT64_C(0x01E07C6FDB596497) * (uintptr_t)(addr);
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
   return salt << 8 | kind;
 #elif __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
@@ -117,11 +119,7 @@ static inline uint64_t rthc_signature(const void *addr, uint8_t kind) {
 
 #define MDBX_THREAD_RTHC_REGISTERED(addr) rthc_signature(addr, 0x0D)
 #define MDBX_THREAD_RTHC_COUNTED(addr) rthc_signature(addr, 0xC0)
-static __thread uint64_t rthc_thread_state
-#if __has_attribute(tls_model) && (defined(__PIC__) || defined(__pic__) || MDBX_BUILD_SHARED_LIBRARY)
-    __attribute__((tls_model("local-dynamic")))
-#endif
-    ;
+static MDBX_THREAD_LOCAL uint64_t rthc_thread_state;
 
 #if defined(__APPLE__)
 /* Avoid ASAN-trap due the target TLS-variable feed by Darwin's tlv_free() */
@@ -615,6 +613,7 @@ __cold static void rthc_afterfork_parent(void) {
 }
 
 __cold void rthc_afterfork(void) {
+  osal_thread_afterfork();
   /* The child is a new process for the locking flavor as well: what it keeps
    * per process (the FUTEX flavor's stamp) is dropped here, before any
    * environment of the child can run. */
@@ -634,8 +633,11 @@ __cold void rthc_afterfork(void) {
      * a write txn of another thread is handed to this thread, so that mdbx_env_resurrect_after_fork() can abort it. */
     ENSURE(osal_fastmutex_init(&env->dbi_lock) == 0);
     ENSURE(osal_fastmutex_init(&env->remap_lock) == 0);
-    if (env->basal_txn)
-      env->basal_txn->owner = env->txn ? osal_thread_self() : 0;
+    if (env->basal_txn) {
+      env->basal_txn->owner = 0;
+      if (env->txn)
+        env_wrlock_taken(env);
+    }
     if (env->lck_mmap.lck)
       osal_munmap(&env->lck_mmap);
     /* the alias view, as the main mapping below: on the MADV_DONTFORK platforms it is already

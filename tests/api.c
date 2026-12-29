@@ -758,6 +758,12 @@ __cold int mdbx_tst_lck_inject_wait_err(const MDBX_env *env, const int err, cons
  * `#if MDBX_LOCKING` arms), and no cut is left here - see the entry
  * points' contract in src/lck.h. */
 
+__cold void mdbx_tst_env_forget_writer(MDBX_env *env) {
+  env_set_fatal_error(env);
+  env->basal_txn->owner = 0;
+  env->txn = nullptr;
+}
+
 __cold int mdbx_tst_lck_poke_wrt_owner(const MDBX_env *env, uint32_t pid, const bool waiters) {
   /* A thin forward, see lck_poke_wrt_owner() in src/lck.h. */
   return lck_poke_wrt_owner((MDBX_env *)env, pid, waiters);

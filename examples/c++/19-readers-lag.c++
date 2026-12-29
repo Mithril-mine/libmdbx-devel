@@ -97,7 +97,7 @@ int main() {
     // RU: Перечислить читателей: слот читателя имеет lag > 0.
     struct visitor {
       int operator()(const mdbx::env::reader_info &ri, int) {
-        std::cout << "reader slot: pid=" << ri.pid << " tid=" << ri.thread << " txnid=" << ri.transaction_id
+        std::cout << "reader slot: pid=" << ri.pid << " tid=" << ri.tid << " txnid=" << ri.transaction_id
                   << " lag=" << ri.transaction_lag << "\n";
         return mdbx::continue_loop;
       }

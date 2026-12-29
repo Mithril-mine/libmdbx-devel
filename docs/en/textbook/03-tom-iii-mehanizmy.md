@@ -212,7 +212,7 @@ slots with txnid and lag:
     // Enumerate the readers: a reader slot has lag > 0.
     struct visitor {
       int operator()(const mdbx::env::reader_info &ri, int) {
-        std::cout << "reader slot: pid=" << ri.pid << " tid=" << ri.thread << " txnid=" << ri.transaction_id
+        std::cout << "reader slot: pid=" << ri.pid << " tid=" << ri.tid << " txnid=" << ri.transaction_id
                   << " lag=" << ri.transaction_lag << "\n";
         return mdbx::continue_loop;
       }
@@ -802,7 +802,7 @@ Build option `MDBX_LOCKING`:
 > `MDBX_ENOSYS` instead of hanging.
 
 The actual compatibility check at open time uses not the raw signature but the derived
-`MDBX_LOCK_FORMAT` hash — it mixes the flavor's signature with `sizeof(reader_slot_t)` and the
+`MDBX_LOCK_FORMAT` hash — it mixes the flavor's signature with the size of a reader's record and the
 offsets of the key `lck_t` fields, so the constants above are just the per-primitive-format
 "base", while the full identity also accounts for the layout of the remaining fields.
 
@@ -837,11 +837,13 @@ behind LMDB (acquiring/releasing a file lock — hundreds of microseconds).
 
 ```
 txnid (atomic)          snapshot number (INVALID_TXNID = free)
-tid                     owner; PARKED = UINT64_MAX, OUSTED = UINT64_MAX-1
+tid                     owner, by the ID of the system; PARKED = UINT64_MAX, OUSTED = UINT64_MAX-1
 pid                     owner process
 snapshot_pages_used     first_unallocated at snapshot time
 snapshot_pages_retired  how many pages it holds back from reuse
 ```
+
+The table is followed by an array with the `pthread_t` of each reader. It is only for the user.
 
 Slot liveness is checked using OS facilities (protection against pid/tid reuse). Stale slots are
 not scanned one by one — the whole table is reinitialized when the LCK is opened by a single

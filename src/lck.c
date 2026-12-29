@@ -57,7 +57,11 @@ __cold static int lck_setup_locked(MDBX_env *env, int lck_seize_rc) {
     return err;
 
   if (lck_seize_rc == MDBX_RESULT_TRUE) {
-    size = ceil_powerof2(env->max_readers * sizeof(reader_slot_t) + sizeof(lck_t), globals.sys_pagesize);
+    /* As many readers as the slots alone would fill the pages with: an application
+     * may rely on this rounding up, i.e. ask for less readers than it has. */
+    const size_t slots_bytes =
+        ceil_powerof2(env->max_readers * sizeof(reader_slot_t) + sizeof(lck_t), globals.sys_pagesize) - sizeof(lck_t);
+    size = ceil_powerof2(slots_bytes / sizeof(reader_slot_t) * MDBX_READER_BYTES + sizeof(lck_t), globals.sys_pagesize);
     jitter4testing(false);
   } else {
     if (env->flags & MDBX_EXCLUSIVE)
@@ -68,7 +72,7 @@ __cold static int lck_setup_locked(MDBX_env *env, int lck_seize_rc) {
     }
   }
 
-  const size_t maxreaders = ((size_t)size - sizeof(lck_t)) / sizeof(reader_slot_t);
+  const size_t maxreaders = ((size_t)size - sizeof(lck_t)) / MDBX_READER_BYTES;
   if (maxreaders < 4) {
     ERROR("lck-size too small (up to %" PRIuPTR " readers)", maxreaders);
     return MDBX_PROBLEM;

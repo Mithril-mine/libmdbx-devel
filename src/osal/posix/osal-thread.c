@@ -156,6 +156,58 @@ int osal_fastmutex_release(osal_fastmutex_t *fastmutex) { return pthread_mutex_u
 
 /*----------------------------------------------------------------------------*/
 
+uint32_t osal_thread_serial(void) {
+  static mdbx_atomic_uint32_t last;
+  static MDBX_THREAD_LOCAL uint32_t mine;
+  while (unlikely(mine == 0))
+    mine = atomic_add32(&last, 1) + 1;
+  return mine;
+}
+
+static uintptr_t self_tid_ask(void) {
+  int forced = 0;
+  /* testing: the system gives the id of a finished thread to a new one */
+  MPROBE_FAULT(thread_id, forced);
+  if (unlikely(forced))
+    return (uintptr_t)forced;
+
+#if defined(__APPLE__) || defined(__MACH__)
+  uint64_t id = 0;
+  ENSURE(pthread_threadid_np(nullptr, &id) == 0);
+  return (uintptr_t)id /* these are counted from the boot, so fit into 32 bits too */;
+#elif defined(__BIONIC__)
+  return (uintptr_t)gettid();
+#elif defined(__linux__) || defined(__gnu_linux__)
+  return (uintptr_t)syscall(SYS_gettid);
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
+  return (uintptr_t)pthread_getthreadid_np();
+#elif defined(__OpenBSD__)
+  return (uintptr_t)getthrid();
+#elif defined(__NetBSD__) || defined(__sun) || defined(__SVR4)
+  return (uintptr_t)_lwp_self();
+#else
+  return osal_thread_serial();
+#endif
+}
+
+#if defined(__BIONIC__)
+/* The C library remembers the id by itself, while the thread-local variables are mostly emulated there. */
+uintptr_t osal_thread_self(void) { return self_tid_ask(); }
+
+void osal_thread_afterfork(void) {}
+#else
+/* Each thread remembers its id, for mostly it takes a system call to get it. */
+static MDBX_THREAD_LOCAL uintptr_t self_tid;
+
+uintptr_t osal_thread_self(void) {
+  if (unlikely(self_tid == 0))
+    self_tid = self_tid_ask();
+  return self_tid;
+}
+
+void osal_thread_afterfork(void) { self_tid = 0; }
+#endif /* __BIONIC__ */
+
 int osal_thread_create(osal_thread_t *thread, THREAD_RESULT(THREAD_CALL *start_routine)(void *), void *arg) {
   return pthread_create(thread, nullptr, start_routine, arg);
 }

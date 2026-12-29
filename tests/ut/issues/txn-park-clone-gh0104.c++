@@ -99,14 +99,10 @@ TEST(txn_park_clone_gh0104, clone_bailout_after_publishing_the_snapshot) {
   remove(dbname);
 }
 
-static int count_parked_idle_slot(void *ctx, int, int, mdbx_pid_t, mdbx_tid_t thread, uint64_t txnid, uint64_t, size_t,
-                                  size_t) noexcept {
-  /* a slot without a snapshot whose thread id is still the parking mark (all ones) */
-  const unsigned char *const tid = reinterpret_cast<const unsigned char *>(&thread);
-  bool all_ones = true;
-  for (size_t i = 0; i < sizeof(thread); ++i)
-    all_ones &= tid[i] == 0xFF;
-  if (txnid == 0 && all_ones)
+static int count_parked_idle_slot(void *ctx, int, int, mdbx_pid_t, mdbx_tid_t tid, mdbx_thread_t, uint64_t txnid,
+                                  uint64_t, size_t, size_t) noexcept {
+  /* a slot without a snapshot whose thread id is still the parking mark */
+  if (txnid == 0 && tid == static_cast<mdbx_tid_t>(-1))
     ++*static_cast<int *>(ctx);
   return 0;
 }

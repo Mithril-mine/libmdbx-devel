@@ -3,8 +3,32 @@
 
 #include "internals.h"
 
+void env_wrlock_taken(MDBX_env *env) {
+  env->wrt_serial = osal_thread_serial();
+  env->basal_txn->owner = osal_thread_self();
+}
+
+bool env_wrlocked_by_me(const MDBX_env *env) {
+  /* By the id alone a new thread would take itself for the holder of the lock
+   * which a dead one with the same id has left, the lemma
+   * `@anchor:thread-identity`
+   * (docs/engineering/libmdbx-invariants/lemma-thread-identity.md). */
+  return env->basal_txn->owner == osal_thread_self() && env->wrt_serial == osal_thread_serial();
+}
+
+int env_wrlock_precheck(MDBX_env *env) {
+  if (likely(!env->basal_txn || env->basal_txn->owner != osal_thread_self()) || env_wrlocked_by_me(env))
+    return MDBX_SUCCESS;
+
+  ERROR("%s", "the thread has finished holding the write lock, this process' env is hosed");
+  env_set_fatal_error(env);
+  env->basal_txn->owner = 0;
+  env->txn = nullptr;
+  return MDBX_PANIC;
+}
+
 MDBX_txn *env_owned_wrtxn(const MDBX_env *env) {
-  if (likely(env->basal_txn) && env->basal_txn->owner == osal_thread_self())
+  if (likely(env->basal_txn) && env_wrlocked_by_me(env))
     return env->txn ? env->txn : env->basal_txn;
   return nullptr;
 }

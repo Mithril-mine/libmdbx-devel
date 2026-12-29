@@ -47,7 +47,8 @@ static void write_u32_le(uint8_t *p, uint32_t v) {
   p[3] = uint8_t(v >> 24);
 }
 
-static int reader_list_cb(void *, int, int, mdbx_pid_t, mdbx_tid_t, uint64_t, uint64_t, size_t, size_t) noexcept {
+static int reader_list_cb(void *, int, int, mdbx_pid_t, mdbx_tid_t, mdbx_thread_t, uint64_t, uint64_t, size_t,
+                          size_t) noexcept {
   return 0;
 }
 

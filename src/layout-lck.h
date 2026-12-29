@@ -9,8 +9,8 @@
 /* The version number for a database's lockfile format. */
 /* The lockfile format version. Bumped to 8: the bait_uniqueness field was removed from
  * the region layout after the bait/poke neighbors-check was replaced by the fileid-based
- * one. */
-#define MDBX_LOCK_VERSION 8
+ * one. Bumped to 9: the reader table is followed by the mdbx_thread_t of the readers. */
+#define MDBX_LOCK_VERSION 9
 
 /* The waiters flag of the FUTEX flavor's 64-bit lock word (the flavor's arm
  * below): the top bit, raised by a waiter that stops waiting without a wake
@@ -209,7 +209,7 @@ typedef struct reader_slot {
   /* Псевдо thread_id для пометки припаркованных читающих транзакций. */
 #define MDBX_TID_TXN_PARKED UINT64_MAX
 
-  /* The thread ID of the thread owning this txn. */
+  /* The system ID (mdbx_tid_t) of the thread owning this txn, zero with MDBX_NOSTICKYTHREADS. */
   mdbx_atomic_uint64_t tid;
 
   /* The process ID of the process owning this reader txn. */
@@ -225,6 +225,11 @@ typedef struct reader_slot {
    * reader restraining from reuse. */
   mdbx_atomic_uint64_t snapshot_pages_retired;
 } reader_slot_t;
+
+/* What a reader takes of the lock file: its slot, and its mdbx_thread_t in the
+ * array right after the whole table, see rdt_thread(). These are for the user
+ * only, so they are kept away from the slots, which each writer scans. */
+#define MDBX_READER_BYTES (sizeof(reader_slot_t) + sizeof(mdbx_atomic_uint64_t))
 
 /* The header for the reader table (a memory-mapped lock file). */
 typedef struct shared_lck {
@@ -372,7 +377,7 @@ typedef struct shared_lck {
 
 /* Lockfile format signature: version, features and field layout */
 #define MDBX_LOCK_FORMAT                                                                                               \
-  (MDBX_LCK_SIGN * 27733 + (unsigned)sizeof(reader_slot_t) * 13 +                                                      \
+  (MDBX_LCK_SIGN * 27733 + (unsigned)MDBX_READER_BYTES * 13 +                                                          \
    (unsigned)offsetof(reader_slot_t, snapshot_pages_used) * 251 +                                                      \
    (unsigned)offsetof(lck_t, cached_oldest_txnid) * 83 + (unsigned)offsetof(lck_t, rdt_length) * 37 +                  \
    (unsigned)offsetof(lck_t, rdt) * 29)

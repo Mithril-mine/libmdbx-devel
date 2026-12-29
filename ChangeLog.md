@@ -41,6 +41,8 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
    ([#1146](https://github.com/Mithril-mine/libmdbx-devel/issues/1146)).
  - Changed stale-reader reclamation: a reused process id now keeps its slot until that opener closes.
  - **Breaking:** Changed macOS 14.4+ default locking to `FUTEX`; an older build's concurrent open is refused ([#565](https://github.com/Mithril-mine/libmdbx-devel/issues/565)).
+ - **Breaking:** Changed `mdbx_tid_t` to the system thread ID; callbacks get `mdbx_thread_t` as well ([#1320](https://github.com/Mithril-mine/libmdbx-devel/issues/1320)).
+ - **Breaking:** Changed the lock-file format: a concurrent open by an older build is refused ([#1320](https://github.com/Mithril-mine/libmdbx-devel/issues/1320)).
  - **Breaking:** Changed the C++ `env::mode`/`env::durability` enums to scoped; old names stay deprecated aliases.
  - **Breaking:** Changed the locking auto-selection to fallback to System V semaphores instead of the POSIX-2001
    mutexes; Android keeps the latter
@@ -85,6 +87,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed a database corruption by parallel writers after a writer's crash with `MDBX_LOCKING=2001` ([#562](https://github.com/Mithril-mine/libmdbx-devel/issues/562)).
     - Fixed an endless wait for the lock of a dead process with `MDBX_LOCKING=2001` on Linux and Android ([#982](https://github.com/Mithril-mine/libmdbx-devel/issues/982)).
     - Fixed going on after a thread died inside a write transaction if another process recovered first ([#1312](https://github.com/Mithril-mine/libmdbx-devel/issues/1312)).
+    - Fixed a new thread being taken for a dead one that had not finished its write transaction ([#1320](https://github.com/Mithril-mine/libmdbx-devel/issues/1320)).
     - Fixed losing the fatal-error state on concurrent updates, which left a failed environment running ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).
     - Fixed a use-after-free of a table name when a renaming transaction aborted ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).
     - Fixed a table serving stale flags when its re-open races a concurrent scan ([#1129](https://github.com/Mithril-mine/libmdbx-devel/issues/1129)).

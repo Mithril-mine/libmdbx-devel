@@ -273,7 +273,7 @@ void dxb_sanitize_tail(MDBX_env *env, MDBX_txn *txn) {
     } else if ((env->flags & MDBX_RDONLY) != 0) {
       /* read-only mode, no write-txn, no wlock mutex */
       last = NUM_METAS;
-    } else if (env->basal_txn && env->basal_txn->owner == osal_thread_self()) {
+    } else if (env->basal_txn && env_wrlocked_by_me(env)) {
       /* this thread owns the write lock (its own write txn or a manual
        * mdbx_txn_lock()), so no writer can be mid-commit concurrently: a
        * fresh tap is race-free here and current even when no txn is live and

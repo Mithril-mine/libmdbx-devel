@@ -151,6 +151,15 @@ MDBX_INTERNAL MDBX_env_flags_t env_rigorous_envmode_diff(const MDBX_env_flags_t 
 MDBX_INTERNAL int env_info(const MDBX_env *env, const MDBX_txn *txn, MDBX_envinfo *out, troika_t *troika);
 MDBX_INTERNAL int env_sync(MDBX_env *env, bool force, bool nonblock);
 MDBX_INTERNAL int env_close(MDBX_env *env, bool resurrect_after_fork);
+/// \brief Whether the calling thread holds the write lock.
+MDBX_INTERNAL bool env_wrlocked_by_me(const MDBX_env *env);
+/// \brief Records the calling thread as the holder of the write lock, just taken.
+MDBX_INTERNAL void env_wrlock_taken(MDBX_env *env);
+/// \brief Whether the calling thread may take the write lock, for lck_txn_lock().
+/// \return MDBX_SUCCESS, or MDBX_PANIC when the holder is dead, for its id is
+///   given to the calling thread: then the state of its transaction is lost, and
+///   the environment is unusable.
+MDBX_INTERNAL int env_wrlock_precheck(MDBX_env *env);
 MDBX_INTERNAL MDBX_txn *env_owned_wrtxn(const MDBX_env *env);
 MDBX_INTERNAL int __must_check_result env_page_auxbuffer(MDBX_env *env);
 MDBX_INTERNAL unsigned env_setup_pagesize(MDBX_env *env, const size_t pagesize);

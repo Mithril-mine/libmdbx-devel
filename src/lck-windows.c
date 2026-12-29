@@ -95,6 +95,10 @@ static int funlock(mdbx_filehandle_t fd, size_t offset, size_t bytes) {
 #define DXB_WHOLE 0, DXB_MAXLEN
 
 int lck_txn_lock(MDBX_env *env, bool dontwait) {
+  /* The critical section knows its owner by the id only, and would let the namesake of a dead one in. */
+  int rc = env_wrlock_precheck(env);
+  if (unlikely(rc != MDBX_SUCCESS))
+    return rc;
   if (dontwait) {
     if (!TryEnterCriticalSection(&env->dxb_event_cs))
       return MDBX_BUSY;
@@ -108,12 +112,12 @@ int lck_txn_lock(MDBX_env *env, bool dontwait) {
   if (env->flags & MDBX_EXCLUSIVE)
     goto done;
 
-  int rc = flock_dxb(env, dontwait ? (LCK_EXCLUSIVE | LCK_DONTWAIT) : (LCK_EXCLUSIVE | LCK_WAITFOR), DXB_BODY);
+  rc = flock_dxb(env, dontwait ? (LCK_EXCLUSIVE | LCK_DONTWAIT) : (LCK_EXCLUSIVE | LCK_WAITFOR), DXB_BODY);
 
   if (rc == MDBX_SUCCESS) {
   done:
     if (env->basal_txn)
-      env->basal_txn->owner = osal_thread_self();
+      env_wrlock_taken(env);
     /* Zap: Failing to release lock 'env->dxb_event_cs'
      *      in function 'mdbx_txn_lock' */
     MDBX_SUPPRESS_GOOFY_MSVC_ANALYZER(26115);
@@ -125,7 +129,7 @@ int lck_txn_lock(MDBX_env *env, bool dontwait) {
 }
 
 void lck_txn_unlock(MDBX_env *env) {
-  eASSERT1(env, !env->basal_txn || env->basal_txn->owner == osal_thread_self());
+  eASSERT1(env, !env->basal_txn || env_wrlocked_by_me(env));
   if ((env->flags & MDBX_EXCLUSIVE) == 0) {
     int err = funlock(env->ioring.overlapped_fd ? env->ioring.overlapped_fd : env->lazy_fd, DXB_BODY);
     if (err != MDBX_SUCCESS)

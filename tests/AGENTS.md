@@ -73,6 +73,12 @@
   file back, `mdbx_tst::child_log_excerpt()` bounds that read-back to the
   head and tail windows for a failure message, and the
   `mdbx_tst::child_log_guard` RAII removes the file on the completed paths.
+- `tests/support/forced-fault.h++` — the `mdbx_tst::forced_fault` RAII owner of
+  a forced answer of a probe-bus FAULT site, for a unit that has no compile
+  definition of its own for the bus: it goes through the testing API, and
+  `forced_fault::available()` tells whether the bus is built in and switched on
+  by the environment (the counterpart of `faults_guard` of
+  [tests/ut/probe-ctl.h++](ut/probe-ctl.h++)).
 - `tests/support/sigpipe-guard.h++` — the `sigpipe_guard` RAII helper of a test
   that commands a child through a pipe (POSIX only): a child gone before its
   command fails the write instead of killing the test binary.

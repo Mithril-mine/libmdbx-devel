@@ -561,20 +561,20 @@ inline bool env::sync_to_disk(bool force, bool nonblock) {
 inline void env::close_map(const map_handle &handle) { error::success_or_throw(::mdbx_dbi_close(*this, handle.dbi)); }
 
 MDBX_CXX11_CONSTEXPR
-env::reader_info::reader_info(int slot, mdbx_pid_t pid, mdbx_tid_t thread, uint64_t txnid, uint64_t lag, size_t used,
-                              size_t retained) noexcept
-    : slot(slot), pid(pid), thread(thread), transaction_id(txnid), transaction_lag(lag), bytes_used(used),
+env::reader_info::reader_info(int slot, mdbx_pid_t pid, mdbx_tid_t tid, mdbx_thread_t thread, uint64_t txnid,
+                              uint64_t lag, size_t used, size_t retained) noexcept
+    : slot(slot), pid(pid), tid(tid), thread(thread), transaction_id(txnid), transaction_lag(lag), bytes_used(used),
       bytes_retained(retained) {}
 
 template <typename VISITOR> inline int env::enumerate_readers(VISITOR &visitor) {
   struct reader_visitor_thunk : public exception_thunk {
     VISITOR &visitor_;
-    static int cb(void *ctx, int number, int slot, mdbx_pid_t pid, mdbx_tid_t thread, uint64_t txnid, uint64_t lag,
-                  size_t used, size_t retained) noexcept {
+    static int cb(void *ctx, int number, int slot, mdbx_pid_t pid, mdbx_tid_t tid, mdbx_thread_t thread, uint64_t txnid,
+                  uint64_t lag, size_t used, size_t retained) noexcept {
       reader_visitor_thunk *thunk = static_cast<reader_visitor_thunk *>(ctx);
       assert(thunk->is_clean());
       try {
-        const reader_info info(slot, pid, thread, txnid, lag, used, retained);
+        const reader_info info(slot, pid, tid, thread, txnid, lag, used, retained);
         return loop_control(thunk->visitor_(info, number));
       } catch (... /* capture any exception to rethrow it over C code */) {
         thunk->capture();

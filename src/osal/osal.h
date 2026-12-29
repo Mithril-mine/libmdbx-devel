@@ -282,15 +282,14 @@ MDBX_MAYBE_UNUSED static inline mdbx_pid_t osal_getpid(void) {
 #endif
 }
 
-MDBX_MAYBE_UNUSED static inline uintptr_t osal_thread_self(void) {
-  mdbx_tid_t thunk;
-  STATIC_ASSERT(sizeof(uintptr_t) >= sizeof(thunk));
+/* The calling thread in the terms of the platform's API, only to be told to the user (mdbx_thread_t). */
+MDBX_MAYBE_UNUSED static inline uintptr_t osal_thread_handle(void) {
+  STATIC_ASSERT(sizeof(uintptr_t) >= sizeof(mdbx_thread_t));
 #if IS_WINDOWS
-  thunk = GetCurrentThreadId();
+  return GetCurrentThreadId();
 #else
-  thunk = pthread_self();
+  return (uintptr_t)pthread_self();
 #endif
-  return (uintptr_t)thunk;
 }
 
 /*----------------------------------------------------------------------------*/
@@ -521,6 +520,19 @@ MDBX_INTERNAL int osal_dxb_write_stubv(const MDBX_env *env, struct iovec *iov, s
 MDBX_INTERNAL int osal_pwrite_ev(mdbx_filehandle_t fd, HANDLE ev, const void *buf, size_t bytes, uint64_t offset);
 MDBX_INTERNAL int osal_pread_ev(mdbx_filehandle_t fd, HANDLE ev, void *buf, size_t bytes, uint64_t offset);
 #endif
+
+/* The system's own id of the calling thread, i.e. the value of mdbx_tid_t: who is who both within the process and in
+ * the lck-file. The lemma `@anchor:thread-identity` (docs/engineering/libmdbx-invariants/lemma-thread-identity.md). */
+#if IS_WINDOWS
+static inline uintptr_t osal_thread_self(void) { return GetCurrentThreadId(); }
+#else
+MDBX_INTERNAL uintptr_t osal_thread_self(void);
+/* The only thread of a forked child has got another id. */
+MDBX_INTERNAL void osal_thread_afterfork(void);
+#endif
+/* The ordinal number of the calling thread within the process, from 1. The system gives an id of a finished thread to
+ * a new one sooner or later, while this number is not given again, unless there have been 2^32 threads. */
+MDBX_INTERNAL uint32_t osal_thread_serial(void);
 
 MDBX_INTERNAL int osal_thread_create(osal_thread_t *thread, THREAD_RESULT(THREAD_CALL *start_routine)(void *),
                                      void *arg);

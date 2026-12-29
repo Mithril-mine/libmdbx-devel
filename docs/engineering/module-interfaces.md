@@ -39,7 +39,7 @@ internals.h ◄── каждый модуль src/*.c
 | txn-nested.c | `txn_nested_create/abort/commit/checkpoint/rollback`, `txn_nested_fakero_begin/end` |
 | txn-basal.c | `txn_basal_create/destroy/start/commit/end/checkpoint/rollback`, `txn_basal_update_tbl_roots` |
 | txn-ro.c | `txn_ro_start/park/unpark/clone/reset/free` |
-| env.c | `env_open/info/sync/close`, `env_owned_wrtxn`, `env_page_auxbuffer`, `env_setup_pagesize`, `env_is_page_incore`, `env_clear_incore_cache` |
+| env.c | `env_open/info/sync/close`, `env_owned_wrtxn`, `env_wrlock_precheck/wrlock_taken/wrlocked_by_me` (владелец блокировки писателя, лемма `@anchor:thread-identity`), `env_page_auxbuffer`, `env_setup_pagesize`, `env_is_page_incore`, `env_clear_incore_cache` |
 | env_options (api-opts.c/global) | `env_options_init`, `env_options_adjust_defaults`, `env_options_adjust_dp_limit`, `lck_options_init_defaults`, `default_dp_limit` |
 | tree-*.c | `tree_deepen_edge`, `tree_deepen_lowest`, `tree_diff_level`, `tree_search`, `tree_cutoff_twig`, `tree_cutoff_range`, `tree_drop`, `tree_rebalance`, `tree_propagate_key`, `recalculate_merge_thresholds`, `recalculate_subpage_thresholds` |
 | table.c | `tbl_fetch`, `tbl_create`, `tbl_rebind`, `tbl_setup`, `tbl_refresh`, `tbl_purge`, `tbl_stat_summary`, `tbl_root_txnid` |

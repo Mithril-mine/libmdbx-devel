@@ -175,11 +175,10 @@ struct pair_ctx_t {
   unsigned rows;
 };
 
-int pair_row_visitor(void *ctx, int number, int slot, mdbx_pid_t pid, mdbx_tid_t thread, uint64_t txnid, uint64_t lag,
-                     size_t bytes_used, size_t bytes_retained) noexcept {
+int pair_row_visitor(void *ctx, int number, int slot, mdbx_pid_t pid, mdbx_tid_t, mdbx_thread_t, uint64_t txnid,
+                     uint64_t lag, size_t bytes_used, size_t bytes_retained) noexcept {
   (void)number;
   (void)slot;
-  (void)thread;
   (void)lag;
   (void)bytes_used;
   pair_ctx_t *const p = static_cast<pair_ctx_t *>(ctx);
@@ -197,10 +196,9 @@ int pair_row_visitor(void *ctx, int number, int slot, mdbx_pid_t pid, mdbx_tid_t
  * the round's reader with the loop-continuing answer. The engine's own
  * ousting/park branches never reach the callback, so a positive pid is the
  * only legitimate real-event shape here. */
-int hsr_pair_probe(const MDBX_env *env, const MDBX_txn *txn, mdbx_pid_t pid, mdbx_tid_t tid, uint64_t laggard,
-                   unsigned gap, size_t space, int retry) noexcept {
+int hsr_pair_probe(const MDBX_env *env, const MDBX_txn *txn, mdbx_pid_t pid, mdbx_tid_t, mdbx_thread_t,
+                   uint64_t laggard, unsigned gap, size_t space, int retry) noexcept {
   (void)txn;
-  (void)tid;
   (void)gap;
   kick_state_t *const st = g_state;
   if (!st)

@@ -209,11 +209,14 @@ void osal_ctor(void) {
 
   QueryPerformanceFrequency(&performance_frequency);
 
+  globals.thread_serial_key = TlsAlloc();
+  ENSURE(globals.thread_serial_key != TLS_OUT_OF_INDEXES);
+
   check_monotime_scale();
   globals.bootid = osal_bootid();
 }
 
-void osal_dtor(void) {}
+void osal_dtor(void) { TlsFree(globals.thread_serial_key); }
 
 /* > dist-cutoff-begin */
 #endif /* IS_WINDOWS/platform-gate */

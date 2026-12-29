@@ -85,8 +85,8 @@ const char *keygencase2str(const keygen_case keycase) {
 
 //-----------------------------------------------------------------------------
 
-int testcase::hsr_callback(const MDBX_env *env, const MDBX_txn *txn, mdbx_pid_t pid, mdbx_tid_t tid, uint64_t laggard,
-                           unsigned gap, size_t space, int retry) MDBX_CXX17_NOEXCEPT {
+int testcase::hsr_callback(const MDBX_env *env, const MDBX_txn *txn, mdbx_pid_t pid, mdbx_tid_t tid, mdbx_thread_t,
+                           uint64_t laggard, unsigned gap, size_t space, int retry) MDBX_CXX17_NOEXCEPT {
   (void)txn;
   testcase *self = (testcase *)mdbx_env_get_userctx(env);
 
