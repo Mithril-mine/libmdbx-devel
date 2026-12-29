@@ -567,9 +567,10 @@ int main(int argc, char *argv[]) {
           }
         }
       }
-      /* The walk's own failure is the only one that reaches the final
-       * switch unreported - every other leg named itself at its site, and
-       * the break legs above jump past this report to theirs. */
+      /* The walk's own failure is the only one that reaches the switch
+       * without a report anywhere else - named here before the switch,
+       * while every other leg named itself at its site, and the break legs
+       * above jump past this report to theirs. */
       if (unlikely(err != MDBX_SUCCESS) && err != MDBX_EINTR)
         error("mdbx_cursor_get", err);
     scan_reported:
