@@ -381,8 +381,8 @@ unsigned testcase::txn_underutilization_x256(MDBX_txn *txn) const {
     int err = mdbx_txn_info(txn, &info, false);
     if (unlikely(err != MDBX_SUCCESS))
       failure_perror("mdbx_txn_info()", err);
-    const size_t left = size_t(info.txn_space_leftover);
-    const size_t total = size_t(info.txn_space_leftover) + size_t(info.txn_space_dirty);
+    const uint64_t left = info.txn_space_leftover;
+    const uint64_t total = left + info.txn_space_dirty /* wraps to zero in a 32-bit size_t */;
     return (unsigned)(left / (total >> 8));
   }
   return 0;
