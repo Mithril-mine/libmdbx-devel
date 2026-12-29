@@ -595,7 +595,15 @@ public:
   }
   /* The file-tap's header line: the identity of the descriptor it pinned (st_ino of
    * the fd, on POSIX) - the base every later name-identity check compares against */
-  void tap_header(const uint64_t ino_fd) noexcept { fprintf(file, "# tap: lck-fd st_ino %" PRIu64 "\n", ino_fd); }
+  void tap_header(const uint64_t ino_fd) noexcept {
+    /* the record is lost: the one-shot latch has reported it, the destructor
+     * will fail the unit - nothing to dereference here (the mingw-32
+     * nightlies' SEGFAULT was exactly this call on a null stream, issue
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/1336) */
+    if (!file || failed)
+      return;
+    fprintf(file, "# tap: lck-fd st_ino %" PRIu64 "\n", ino_fd);
+  }
   /* The file-tap's row of a changed file word: the word in the txnid column, the
    * tapping process in the pid column (the merged multi-copy analysis reads the
    * rows by role), zeros for the fields the file word alone does not carry */
