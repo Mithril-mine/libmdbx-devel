@@ -28,29 +28,39 @@ namespace {
  * main table is DUPSORT lost all of its data silently with exit 0. A
  * DUPSORT main table cannot carry named tables (the engine's own mixing
  * rule - `dbi_open_locked()` refuses such opens), so every MAIN record is
- * raw data; but the scan's probe-every-key classification depended on
- * which refusal leg the engine took: the ACCEDE probe of a raw record
- * answers MDBX_INCOMPATIBLE (classified as raw) unless the
- * MDBX_ENABLE_DBI_LOCKFREE fastpath is compiled out - then the slowpath's
- * DUPSORT-mixing refusal answers MDBX_NOTFOUND for every key, which was
- * classified as nothing: the walk found count=0/have_raw=false, reported
- * "does not contain multiple databases" and exited 0 with a dump carrying
- * no table sections at all. The fix classifies the answer by the engine's
- * own rule instead of by the error code alone: with a DUPSORT main table
- * every "cannot open as a named table" answer (MDBX_NOTFOUND included)
- * means a raw record, so the trailing main-table section carries all the
- * records and the dump format takes them (the `dupsort=1` header line and
- * the duplicate pairs - `mdbx_load` restores a DUPSORT main table from it,
- * pinned by the round-trip legs below).
+ * raw data; but the scan classified the records by the ACCEDE probe's
+ * error code alone, and the probe's answer depended on the
+ * MDBX_ENABLE_DBI_LOCKFREE build option: the fastpath goes through
+ * `tbl_fetch()` and answers MDBX_INCOMPATIBLE for a raw record, while the
+ * slowpath's DUPSORT-mixing refusal answers MDBX_NOTFOUND for every key -
+ * which was classified as nothing: the walk found count=0/have_raw=false,
+ * reported "does not contain multiple databases" and exited 0 with a dump
+ * carrying no table sections at all. The cure is the engine's own rule,
+ * by the main table's persisted flags (the same on every build): with a
+ * DUPSORT main table the scan probes nothing at all - no key is tried as
+ * a table name, so no record can ride a named-table section however
+ * crafted its value looks like a table descriptor - and the trailing
+ * main-table section carries all the records; the dump format takes them
+ * (the `dupsort=1` header line and the duplicate pairs - `mdbx_load`
+ * restores a DUPSORT main table from it, pinned by the round-trip legs
+ * below). Without DUPSORT the probe walk stays as it was.
  *
- * The defect is reachable in the MDBX_ENABLE_DBI_LOCKFREE=OFF build alone:
- * with the fastpath on, the classification goes through `tbl_fetch()` and
- * answers MDBX_INCOMPATIBLE for the very same records, so these legs stay
- * green there both before and after the fix - they pin the contract across
- * the build option (an option changes cost, never semantics), and the red
- * leg of the proof is taken on a LOCKFREE=OFF build of the same tree (the
- * configuration named per the coverage-honesty rule of tests/AGENTS.md,
- * which no CI cell carries today). */
+ * The silent loss was reachable in the MDBX_ENABLE_DBI_LOCKFREE=OFF build
+ * alone: with the fastpath on, the classification answered
+ * MDBX_INCOMPATIBLE for the very same records, so the first two legs stay
+ * green there before the fix - they pin the contract across the build
+ * option (an option changes cost, never semantics). The option-off leg is
+ * carried by CI: the push-quick gate cell
+ * `linux-gcc-ubuntu-latest-relwithdebinfo-cxx-on-alt-options` runs this
+ * unit with MDBX_ENABLE_DBI_LOCKFREE=OFF (the win-nightly
+ * `win-msvc-v145-x64-release-shared-off-mscrt-on-alt-options` and the
+ * `win-cxx-v143-win2022-arm64-debug-std17-nodbifr` cells carry the option
+ * too), where these legs went red on the unfixed tree (the red leg was
+ * proven on a local LOCKFREE=OFF build of it: the dump exited 0 with an
+ * empty output and `mdbx_load` refused the dump). The lookalike leg
+ * below is the owner-decided uniformity pin: a raw record whose value is
+ * shaped like a table descriptor rides the trailing section as key-value
+ * data on every build. */
 
 static const std::string dump_tool = tool_runner::tool_path("mdbx_dump");
 static const std::string load_tool = tool_runner::tool_path("mdbx_load");
@@ -75,6 +85,19 @@ std::string read_text(const std::string &path) {
    * CR bytes first. */
   text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
   return text;
+}
+
+/* A record's bytes in the dump's bytevalue form: two lowercase hex digits
+ * per byte, the line prefixed with a space. */
+static std::string bytevalue_hex(const unsigned char *bytes, size_t size) {
+  static const char digits[] = "0123456789abcdef";
+  std::string hex;
+  hex.reserve(size * 2);
+  for (size_t i = 0; i < size; ++i) {
+    hex.push_back(digits[(bytes[i] >> 4) & 15]);
+    hex.push_back(digits[bytes[i] & 15]);
+  }
+  return hex;
 }
 
 /* The issue's reproduction shape: a main table opened DUPSORT, holding raw
@@ -191,6 +214,72 @@ TEST(dupsort_main_dump_gh1268, dump_r_a_carries_dupsort_main_records) {
   /* the round-trip of the rescue dump */
   ASSERT_EQ(0, tool_runner::run({load_tool, "-q", "-f", dumpname, restored}));
   expect_restored_matches(restored);
+}
+
+/* The lookalike shape (the owner-decided uniformity pin): a raw record
+ * whose value is shaped like a table descriptor - 48 bytes, the layout a
+ * tree_t registry entry carries - beside a plain record. No named-table
+ * section may exist for it on any build: a DUPSORT main table's records
+ * are key-value data, however much a value looks like a descriptor. */
+void create_lookalike_db(const char *path, std::vector<unsigned char> &lookalike_value) {
+  mdbx::env_managed env = open_shape_env(path);
+  mdbx::txn_managed txn = env.start_write();
+  MDBX_dbi main_dbi = 0;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DUPSORT | MDBX_CREATE, &main_dbi));
+  lookalike_value.assign(48, 0);
+  const unsigned root = 7; /* a plausible tree_t root */
+  memcpy(lookalike_value.data() + 8, &root, sizeof root);
+  MDBX_val k = {(void *)"lookalike", 9}, v = {lookalike_value.data(), lookalike_value.size()};
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main_dbi, &k, &v, MDBX_UPSERT));
+  MDBX_val k2 = {(void *)"plain", 5}, v2 = {(void *)"pv", 2};
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main_dbi, &k2, &v2, MDBX_UPSERT));
+  ASSERT_NO_THROW(txn.commit());
+  ASSERT_NO_THROW(env.close());
+}
+
+TEST(dupsort_main_dump_gh1268, dump_a_dumps_lookalike_value_as_raw) {
+  const env_files_guard guard({"issue1268-look.mdbx", "issue1268-look.dump", "issue1268-look-restored.mdbx"});
+  const char *const dbname = "issue1268-look.mdbx";
+  const char *const dumpname = "issue1268-look.dump";
+  const char *const restored = "issue1268-look-restored.mdbx";
+  std::vector<unsigned char> lookalike_value;
+  create_lookalike_db(dbname, lookalike_value);
+
+  ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", dumpname, dbname}));
+  const std::string text = read_text(dumpname);
+  /* no named-table section: a DUPSORT main table's records are raw
+   * key-value data, however much a value looks like a descriptor - the
+   * same on every MDBX_ENABLE_DBI_LOCKFREE build (the fastpath would
+   * have opened a crafted N_TREE node as a section, the slowpath
+   * classified it raw; the scan probes nothing now) */
+  EXPECT_EQ(std::string::npos, text.find("database=")) << "a DUPSORT main table must carry no named sections: " << text;
+  EXPECT_NE(std::string::npos, text.find("dupsort=1\n")) << "the section must carry the DUPSORT property: " << text;
+  EXPECT_NE(std::string::npos,
+            text.find(" 6c6f6f6b616c696b65\n " + bytevalue_hex(lookalike_value.data(), lookalike_value.size()) + "\n"))
+      << "the lookalike record must ride the trailing section with its whole value: " << text;
+  EXPECT_NE(std::string::npos, text.find(" 706c61696e\n 7076\n")) << "the plain record must ride there too: " << text;
+
+  /* the round-trip: the lookalike value is restored byte-exact into the
+   * DUPSORT main table */
+  ASSERT_EQ(0, tool_runner::run({load_tool, "-q", "-f", dumpname, restored}));
+  {
+    mdbx::env_managed env = open_shape_env(restored);
+    mdbx::txn_managed txn = env.start_read();
+    MDBX_dbi dbi = 0;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_ACCEDE, &dbi));
+    unsigned flags = 0;
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_flags(txn.handle(), dbi, &flags));
+    ASSERT_NE(0u, flags & MDBX_DUPSORT) << "the main table must be restored as DUPSORT";
+    MDBX_val k = {(void *)"lookalike", 9}, value = {nullptr, 0};
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), dbi, &k, &value));
+    ASSERT_EQ(lookalike_value.size(), value.iov_len);
+    ASSERT_EQ(0, memcmp(value.iov_base, lookalike_value.data(), lookalike_value.size()))
+        << "the lookalike value must be restored byte-exact";
+    MDBX_val k2 = {(void *)"plain", 5};
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), dbi, &k2, &value));
+    ASSERT_EQ(2u, value.iov_len);
+    ASSERT_EQ(0, memcmp(value.iov_base, "pv", 2)) << "the plain record must be restored with its value";
+  }
 }
 
 } // namespace

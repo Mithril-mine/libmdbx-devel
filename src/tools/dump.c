@@ -419,18 +419,19 @@ int main(int argc, char *argv[]) {
   if (alldbs) {
     ASSERT(dbi == MAIN_DBI);
 
-    /* The probe's answer classes below are decided by the engine's own
-     * rule, not by the error code alone: a DUPSORT main table cannot
-     * carry named tables (the mixing refusal of dbi_open_locked()), so
-     * with a DUPSORT MAIN every MAIN record is raw data and every
-     * "cannot open as a named table" answer classifies it as such. Which
-     * answer arrives is a build-option matter: the MDBX_ENABLE_DBI_LOCKFREE
-     * fastpath answers MDBX_INCOMPATIBLE through tbl_fetch() (a MAIN
-     * record is never a N_TREE registry entry) before the mixing rule
-     * fires, while without the fastpath dbi_open_locked() refuses with
-     * MDBX_NOTFOUND - an option changes cost, never semantics, so both
-     * classify the record as raw (the silent-loss defect of
-     * https://github.com/Mithril-mine/libmdbx-devel/issues/1268). */
+    /* The persisted flags of the main table decide the scan's shape, and
+     * they are the same on every MDBX_ENABLE_DBI_LOCKFREE build: a
+     * DUPSORT main table cannot carry named tables (the mixing refusal of
+     * dbi_open_locked()), so with one every record is raw key-value data
+     * and the scan below probes nothing - there is no classification to
+     * make, and the dump cannot differ between the builds (the owner's
+     * decision on the lookalike divergence of
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/1268: a
+     * crafted tree_t-lookalike value would be opened as a named section
+     * by the fastpath and classified raw by the slowpath). Without
+     * DUPSORT the scan probes every MAIN key as a table name - the
+     * engine's own answer classifies the record (the silent-loss defect
+     * of the same issue lives there). */
     unsigned main_flags = 0;
     err = mdbx_dbi_flags(txn, MAIN_DBI, &main_flags);
     if (unlikely(err != MDBX_SUCCESS)) {
@@ -483,6 +484,14 @@ int main(int argc, char *argv[]) {
         break;
       }
 
+      if (main_dupsort) {
+        /* No named table can exist beside a DUPSORT main table, so every
+         * record is raw and there is nothing to probe: no attempt to open
+         * the key as a table name is made at all. */
+        have_raw = true;
+        continue;
+      }
+
       /* Every MAIN key is probed as a table name (the mdbx_dbi_open_ex2()
        * ACCEDE probe, the mdbx_load purge walk's precedent): the engine's
        * own answer classifies the record, no key-shape guess. An ordinary
@@ -499,7 +508,7 @@ int main(int argc, char *argv[]) {
       err = mdbx_dbi_open_ex2(txn, &key, MDBX_DB_ACCEDE, &sub_dbi, rescue ? equal_or_greater : nullptr,
                               rescue ? equal_or_greater : nullptr);
       if (unlikely(err != MDBX_SUCCESS)) {
-        if (err == MDBX_INCOMPATIBLE || err == MDBX_EINVAL || (err == MDBX_NOTFOUND && main_dupsort)) {
+        if (err == MDBX_INCOMPATIBLE || err == MDBX_EINVAL) {
           have_raw = true;
           continue;
         }
@@ -650,10 +659,10 @@ int main(int argc, char *argv[]) {
        * name at every section header) restores the records into the main
        * table. */
       err = dump_tbl(txn, MAIN_DBI, nullptr, v4_names, table_names, n_table_names);
-      if (unlikely(err != MDBX_SUCCESS)) {
-        error("dump_tbl", err);
-        err_reported = true;
-      }
+      /* every failure inside dump_tbl() is reported there, so the flag
+       * only marks the standing err as already-reported for the final
+       * switch - no second, foreign-labelled report of it */
+      err_reported = err != MDBX_SUCCESS;
     } else if (!have_raw && !count && err == MDBX_NOTFOUND) {
       /* the claim is made only for a fully classified walk - with a
        * bypassed refusal whether the database carries named tables is
@@ -680,6 +689,11 @@ int main(int argc, char *argv[]) {
     tbl_name_t name = {.bytes = subname, .len = subname ? strlen(subname) : 0};
     err = dump_tbl(txn, dbi, subname ? &name : nullptr, name.bytes && tool_data_has_control(name.bytes, name.len),
                    nullptr, 0);
+    /* the most frequent invocation's leg: every failure inside dump_tbl()
+     * is reported there, so the standing err is already-reported and the
+     * final switch must not name it under the generic mdbx_cursor_get()
+     * label */
+    err_reported = err != MDBX_SUCCESS;
   }
 
   fflush(stdout);
