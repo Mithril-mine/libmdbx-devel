@@ -589,6 +589,9 @@ __cold int rthc_remove(MDBX_env *const env) {
 }
 
 #if !defined(_WIN32) && !defined(_WIN64)
+/* The list of the mutexes held by the forking thread, see osal_held_mutexes(). */
+static void **rthc_fork_held;
+
 /* Hold the mutexes over fork(), so that the child neither sees a half-updated
  * rthc table nor inherits a mutex locked by a thread that does not exist there. */
 static bool rthc_fork_trylock(pthread_mutex_t *mutex) {
@@ -624,8 +627,10 @@ __cold static void rthc_beforefork(void) {
     }
     bool debug_lock_busy = false;
     if (locked == rthc_count) {
-      if (rthc_fork_trylock(&globals.debug_lock))
+      if (rthc_fork_trylock(&globals.debug_lock)) {
+        rthc_fork_held = osal_held_mutexes();
         return;
+      }
       debug_lock_busy = true;
     }
     while (locked > 0) {
@@ -660,6 +665,11 @@ __cold static void rthc_afterfork_parent(void) {
 }
 
 __cold void rthc_afterfork(void) {
+  /* The child holds none of the mutexes of the forking thread: they are recorded under the parent's thread id. But musl
+   * lets it inherit the list of them, and the next lock would go by the list to where they were: the ones below are
+   * reinitialized, and the write lock is unmapped. */
+  if (rthc_fork_held)
+    *rthc_fork_held = rthc_fork_held /* an empty list refers to itself */;
   /* The child is a new process for the locking flavor as well: what it keeps
    * per process (the FUTEX flavor's stamp) is dropped here, before any
    * environment of the child can run. */

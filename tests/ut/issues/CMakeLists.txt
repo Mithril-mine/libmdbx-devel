@@ -441,7 +441,8 @@ else()
       "fork-mutex-child-gh0324.c++"
       "killed-writer-recovery-gh0328.c++"
       "fork-env-locks-gh0329.c++"
-      "first-open-choice-race-gh0891.c++")
+      "first-open-choice-race-gh0891.c++"
+      "fork-in-write-gh1351.c++")
   add_gtest_unit(t_issues-posix-fork second-open-locks-gh0059 SUITE second_open_locks_gh0059 LABELS "ut;ut.issues")
   # On Windows the environment keeps the lower region of the lock file (up to rdt_length) byte-range locked while open,
   # so no second handle in the process can write there and cached_oldest_txnid is not externally tamper-able.
@@ -460,6 +461,7 @@ else()
   # at runtime with a stated reason where the fcntl op-codes' choice (and so
   # the testing API's mdbx_tst_lck_choice_delay()) does not exist.
   add_gtest_unit(t_issues-posix-fork first-open-choice-race-gh0891 SUITE first_open_choice_race_gh0891 LABELS "ut;ut.issues")
+  add_gtest_unit(t_issues-posix-fork fork-in-write-gh1351 SUITE fork_in_write_gh1351 LABELS "ut;ut.issues")
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT MDBX_DISABLE_GNU_SOURCE)
     # mounts a ramfs in an unprivileged user namespace; without _GNU_SOURCE glibc
     # hides FALLOC_FL_KEEP_SIZE, so libmdbx keeps the posix_fallocate() path there

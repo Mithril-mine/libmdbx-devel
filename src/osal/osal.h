@@ -515,6 +515,10 @@ MDBX_INTERNAL int osal_fastmutex_init(osal_fastmutex_t *fastmutex);
 MDBX_INTERNAL int osal_fastmutex_acquire(osal_fastmutex_t *fastmutex);
 MDBX_INTERNAL int osal_fastmutex_release(osal_fastmutex_t *fastmutex);
 MDBX_INTERNAL int osal_fastmutex_destroy(osal_fastmutex_t *fastmutex);
+#if !IS_WINDOWS
+/* The list of the mutexes held by the calling thread, if the C library keeps such one (musl), otherwise nullptr. */
+MDBX_INTERNAL void **osal_held_mutexes(void);
+#endif
 
 MDBX_INTERNAL int osal_pwritev(mdbx_filehandle_t fd, struct iovec *iov, size_t sgvcnt, uint64_t offset);
 MDBX_INTERNAL int osal_pread(mdbx_filehandle_t fd, void *buf, size_t bytes, uint64_t offset);
