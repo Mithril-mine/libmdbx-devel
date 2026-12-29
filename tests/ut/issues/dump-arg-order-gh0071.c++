@@ -16,6 +16,7 @@
 #include "tool_runner.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -55,25 +56,24 @@ static void remove_file(const char *path) {
 }
 
 static void create_dumpable_db(const char *path, size_t count) {
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 8));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 16 << 20, -1, -1, -1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(path,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, 16 << 20, -1, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
 
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_db_flags_t(0), &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi));
   for (size_t i = 0; i < count; ++i) {
     char kbuf[32], vbuf[32];
     int kn = snprintf(kbuf, sizeof kbuf, "k%07zu", i);
     int vn = snprintf(vbuf, sizeof vbuf, "v%07zu", i);
     MDBX_val key = {kbuf, size_t(kn)}, data = {vbuf, size_t(vn)};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT));
   }
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(txn.commit());
+  ASSERT_NO_THROW(env.close());
 }
 
 static int run_tool(const std::vector<std::string> &args) { return tool_runner::run(args); }

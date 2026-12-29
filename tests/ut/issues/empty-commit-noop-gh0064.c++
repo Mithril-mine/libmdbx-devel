@@ -15,6 +15,7 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -59,31 +60,59 @@ static void remove_db(const char *path) {
   }
 }
 
-static bool put_key(MDBX_env *env, const char *key, const char *value, unsigned txn_flags) {
-  MDBX_txn *txn = nullptr;
+/* A nonzero txn_flags (MDBX_TXN_NOSYNC) has no counterpart in the C++
+ * start_write(), so that leg keeps the raw C calls on the environment
+ * handle - the reason at the site (tests/AGENTS.md, "Hygiene and
+ * handles"); the zero-flag leg owns the transaction through the managed
+ * class. */
+static bool put_key(mdbx::env_managed &env, const char *key, const char *value, unsigned txn_flags) {
   MDBX_dbi dbi = 0;
-  if (mdbx_txn_begin(env, nullptr, MDBX_txn_flags_t(txn_flags), &txn) != MDBX_SUCCESS)
-    return false;
-  if (mdbx_dbi_open(txn, nullptr, MDBX_db_flags_t(0), &dbi) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
-    return false;
-  }
   MDBX_val k = {const_cast<char *>(key), std::strlen(key)};
   MDBX_val v = {const_cast<char *>(value), std::strlen(value)};
-  int rc = mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT);
-  if (rc != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
+  if (txn_flags != 0) {
+    MDBX_txn *txn = nullptr;
+    if (mdbx_txn_begin(env.handle(), nullptr, MDBX_txn_flags_t(txn_flags), &txn) != MDBX_SUCCESS)
+      return false;
+    if (mdbx_dbi_open(txn, nullptr, MDBX_db_flags_t(0), &dbi) != MDBX_SUCCESS) {
+      mdbx_txn_abort(txn);
+      return false;
+    }
+    int rc = mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT);
+    if (rc != MDBX_SUCCESS) {
+      mdbx_txn_abort(txn);
+      return false;
+    }
+    rc = mdbx_txn_commit(txn);
+    return rc == MDBX_SUCCESS || rc == MDBX_RESULT_TRUE;
+  }
+  mdbx::txn_managed txn;
+  if (mdbx_tst_rc_of([&] { txn = env.start_write(); }) != MDBX_SUCCESS)
+    return false;
+  if (mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi) != MDBX_SUCCESS) {
+    txn.abort();
     return false;
   }
-  rc = mdbx_txn_commit(txn);
+  int rc = mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT);
+  if (rc != MDBX_SUCCESS) {
+    txn.abort();
+    return false;
+  }
+  rc = mdbx_tst_rc_of([&] { txn.commit(); });
   return rc == MDBX_SUCCESS || rc == MDBX_RESULT_TRUE;
 }
 
-static bool commit_empty(MDBX_env *env, unsigned txn_flags) {
-  MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env, nullptr, MDBX_txn_flags_t(txn_flags), &txn) != MDBX_SUCCESS)
+static bool commit_empty(mdbx::env_managed &env, unsigned txn_flags) {
+  if (txn_flags != 0) {
+    MDBX_txn *txn = nullptr;
+    if (mdbx_txn_begin(env.handle(), nullptr, MDBX_txn_flags_t(txn_flags), &txn) != MDBX_SUCCESS)
+      return false;
+    const int rc = mdbx_txn_commit(txn);
+    return rc == MDBX_SUCCESS || rc == MDBX_RESULT_TRUE;
+  }
+  mdbx::txn_managed txn;
+  if (mdbx_tst_rc_of([&] { txn = env.start_write(); }) != MDBX_SUCCESS)
     return false;
-  int rc = mdbx_txn_commit(txn);
+  const int rc = mdbx_tst_rc_of([&] { txn.commit(); });
   return rc == MDBX_SUCCESS || rc == MDBX_RESULT_TRUE;
 }
 
@@ -93,26 +122,29 @@ TEST(empty_commit_noop_gh0064, empty_durable_commits_do_not_advance_txnid) {
   MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue64-durable.mdbx";
   remove_db(testdb);
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 16 << 20, -1, -1, -1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR, 0644));
+  /* the durability modes are the unit's subject: every open mirrors the
+   * original flags exactly (the robust open is the durable leg) */
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, 16 << 20, -1, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().robust_synchronous(), false);
 
   /* a real durable commit establishes a steady head */
   ASSERT_TRUE(put_key(env, "seed", "value", /* MDBX_SYNC_DURABLE = */ 0));
-  const uint64_t before = recent_txnid(env);
+  const uint64_t before = recent_txnid(env.handle());
   ASSERT_GT(before, 0);
 
   for (int i = 0; i < 100; i++)
     ASSERT_TRUE(commit_empty(env, /* MDBX_SYNC_DURABLE = */ 0));
   /* empty durable commits must not write a meta page nor advance the txnid */
-  EXPECT_EQ(before, recent_txnid(env));
+  EXPECT_EQ(before, recent_txnid(env.handle()));
 
   /* sanity: a non-empty durable commit still persists and advances the txnid */
   ASSERT_TRUE(put_key(env, "after", "value", /* MDBX_SYNC_DURABLE = */ 0));
-  EXPECT_GT(recent_txnid(env), before);
+  EXPECT_GT(recent_txnid(env.handle()), before);
 
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
   remove_db(testdb);
 }
 
@@ -122,37 +154,37 @@ TEST(empty_commit_noop_gh0064, empty_durable_commit_after_nometasync_keeps_meta_
   MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue64-nometa.mdbx";
   remove_db(testdb);
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 16 << 20, -1, -1, -1));
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, 16 << 20, -1, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().half_synchronous_weak_last(), false);
   /* open in MDBX_NOMETASYNC and write data: the meta page is written lazily,
    * so switching back to the durable mode leaves a pending meta flush */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR | MDBX_NOMETASYNC, 0644));
   ASSERT_TRUE(put_key(env, "lazy-1", "value", /* MDBX_SYNC_DURABLE = */ 0));
-  const uint64_t before = recent_txnid(env);
+  const uint64_t before = recent_txnid(env.handle());
   ASSERT_GT(before, 0);
 
   /* switch to the durable mode and commit an empty transaction: the pending
    * nometasync meta flush must still be performed (the empty commit falls
    * through to the full path), and the lazy-written data must become durable */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_flags(env, MDBX_NOMETASYNC, false));
+  /* the runtime flag change has no C++ counterpart - the C call on the handle */
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_flags(env.handle(), MDBX_NOMETASYNC, false));
   ASSERT_TRUE(commit_empty(env, /* MDBX_SYNC_DURABLE = */ 0));
-  EXPECT_GT(recent_txnid(env), before);
+  EXPECT_GT(recent_txnid(env.handle()), before);
 
   /* the data must survive a close + read-only reopen */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
-  env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR | MDBX_RDONLY, 0644));
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
+  ASSERT_NO_THROW(env.close());
+  ASSERT_NO_THROW(env = mdbx::env_managed(testdb, mdbx::env_managed::create_parameters(),
+                                          mdbx::operate_parameters().readonly(), false));
+  mdbx::txn_managed txn = env.start_read();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, nullptr, MDBX_db_flags_t(0), &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi));
   MDBX_val k1 = {const_cast<char *>("lazy-1"), 6};
   MDBX_val data = {};
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_get(txn, dbi, &k1, &data));
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), dbi, &k1, &data));
+  EXPECT_NO_THROW(txn.abort());
+  ASSERT_NO_THROW(env.close());
   remove_db(testdb);
 }
 
@@ -162,23 +194,24 @@ TEST(empty_commit_noop_gh0064, empty_commits_in_safe_nosync_env_do_not_advance_t
   MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue64-nosync.mdbx";
   remove_db(testdb);
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 16 << 20, -1, -1, -1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR | MDBX_SAFE_NOSYNC, 0644));
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, 16 << 20, -1, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
   /* a non-empty commit in the lazy mode writes a weak meta, so the head is weak */
   ASSERT_TRUE(put_key(env, "seed", "value", /* MDBX_SYNC_DURABLE = */ 0));
-  const uint64_t before = recent_txnid(env);
+  const uint64_t before = recent_txnid(env.handle());
   ASSERT_GT(before, 0);
 
   /* empty commits in the lazy mode must stay on the fast path: nothing to
    * persist and no durability promise, so no meta write and no txnid advance */
   for (int i = 0; i < 50; i++)
     ASSERT_TRUE(commit_empty(env, /* MDBX_SYNC_DURABLE = */ 0));
-  EXPECT_EQ(before, recent_txnid(env));
+  EXPECT_EQ(before, recent_txnid(env.handle()));
 
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
   remove_db(testdb);
 }
 
@@ -188,22 +221,24 @@ TEST(empty_commit_noop_gh0064, empty_nosync_commits_do_not_advance_txnid) {
   MDBX_TST_TIMEOUT_SKIP();
   const char *const testdb = "issue64-txn-nosync.mdbx";
   remove_db(testdb);
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 16 << 20, -1, -1, -1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, 16 << 20, -1, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().robust_synchronous(), false);
 
   ASSERT_TRUE(put_key(env, "seed", "value", /* MDBX_SYNC_DURABLE = */ 0));
-  const uint64_t before = recent_txnid(env);
+  const uint64_t before = recent_txnid(env.handle());
   ASSERT_GT(before, 0);
 
   /* empty transactions begun with MDBX_TXN_NOSYNC are pure too: no data to
-   * write, no durability promised, so the meta write must be skipped */
+   * write, no durability promised, so the meta write must be skipped (the
+   * transaction-level flag has no C++ counterpart - the raw calls above) */
   for (int i = 0; i < 100; i++)
     ASSERT_TRUE(commit_empty(env, MDBX_TXN_NOSYNC));
-  EXPECT_EQ(before, recent_txnid(env));
+  EXPECT_EQ(before, recent_txnid(env.handle()));
 
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
   remove_db(testdb);
 }
 

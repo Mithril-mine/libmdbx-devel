@@ -15,6 +15,7 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -73,32 +74,29 @@ static bool create_base_db(const std::string &testdb, size_t item_count) {
   }
 
   constexpr uint32_t pagesize = 4096;
-  MDBX_env *env = nullptr;
-  MDBX_txn *txn = nullptr;
+  /* the 4096 pagesize is load-bearing: patch_main_field() checks the file's
+   * recorded pagesize against it */
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, -1, -1, -1, pagesize))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail(), false);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi = 0;
-  bool ok = mdbx_env_create(&env) == MDBX_SUCCESS && mdbx_env_set_maxdbs(env, 1) == MDBX_SUCCESS &&
-            mdbx_env_set_geometry(env, -1, -1, -1, -1, -1, pagesize) == MDBX_SUCCESS &&
-            mdbx_env_open(env, testdb.c_str(), MDBX_NOSUBDIR, 0644) == MDBX_SUCCESS &&
-            mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) == MDBX_SUCCESS &&
-            mdbx_dbi_open(txn, nullptr, MDBX_db_flags_t(0), &dbi) == MDBX_SUCCESS;
-  if (!ok) {
-    if (env)
-      mdbx_env_close(env);
-    return false;
-  }
+  bool ok = mdbx_dbi_open(txn.handle(), nullptr, MDBX_db_flags_t(0), &dbi) == MDBX_SUCCESS;
   char keybuf[32], databuf[64];
   for (size_t i = 0; i < item_count && ok; i++) {
     std::snprintf(keybuf, sizeof keybuf, "bulk-%03zu", i);
     std::memset(databuf, 'x', sizeof databuf);
     MDBX_val key = {keybuf, std::strlen(keybuf)};
     MDBX_val data = {databuf, sizeof databuf};
-    ok = mdbx_put(txn, dbi, &key, &data, MDBX_UPSERT) == MDBX_SUCCESS;
+    ok = mdbx_put(txn.handle(), dbi, &key, &data, MDBX_UPSERT) == MDBX_SUCCESS;
   }
   if (ok)
-    ok = mdbx_txn_commit(txn) == MDBX_SUCCESS;
+    ok = mdbx_tst_rc_of([&] { txn.commit(); }) == MDBX_SUCCESS;
   else
-    mdbx_txn_abort(txn);
-  mdbx_env_close(env);
+    EXPECT_NO_THROW(txn.abort());
+  EXPECT_NO_THROW(env.close());
   return ok;
 }
 
@@ -146,11 +144,14 @@ static bool patch_main_field(const std::string &testdb, size_t field_off_in_tree
 }
 
 static void open_expect_corrupted(const std::string &testdb, const char *what) {
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 1));
-  EXPECT_EQ(MDBX_CORRUPTED, mdbx_env_open(env, testdb.c_str(), MDBX_NOSUBDIR | MDBX_VALIDATION, 0)) << what;
-  mdbx_env_close(env);
+  mdbx::env_managed env;
+  EXPECT_EQ(MDBX_CORRUPTED, mdbx_tst_rc_of([&] {
+              env = mdbx::env_managed(
+                  testdb, mdbx::env_managed::create_parameters(),
+                  mdbx::operate_parameters().set_max_maps(1).write_file_io().lazy_weak_tail().enable_validation(),
+                  false);
+            }))
+      << what;
 }
 
 /* 200 64-byte items produce a two-level tree: height == 2, branch_pages == 1,
