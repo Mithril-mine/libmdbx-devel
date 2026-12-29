@@ -16,6 +16,7 @@
 #include "tool_runner.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -64,53 +65,49 @@ static bool create_gc_db(const std::string &testdb) {
     /* the test database is not required to exist beforehand */
   }
 
-  MDBX_env *env = nullptr;
-  MDBX_txn *txn = nullptr;
-  MDBX_dbi dbi = 0;
   /* The test crafts a 4096-byte-page file and hardcodes that page size while
    * locating pages, so pin the geometry to 4096-byte pages instead of relying
    * on the (platform-dependent) system page size. */
-  bool ok = mdbx_env_create(&env) == MDBX_SUCCESS && mdbx_env_set_maxdbs(env, 8) == MDBX_SUCCESS &&
-            mdbx_env_set_geometry(env, -1, -1, -1, -1, -1, 4096) == MDBX_SUCCESS &&
-            mdbx_env_open(env, testdb.c_str(), MDBX_NOSUBDIR, 0644) == MDBX_SUCCESS;
-  if (!ok) {
-    if (env)
-      mdbx_env_close(env);
-    return false;
-  }
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, -1, -1, -1, 4096))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
+  MDBX_dbi dbi = 0;
   /* Insert in one write transaction, delete in a separate one, so that the
    * discarded pages are tracked by the GC tree. */
-  ok = mdbx_txn_begin(env, nullptr, MDBX_txn_flags_t(0), &txn) == MDBX_SUCCESS &&
-       mdbx_dbi_open(txn, "main", MDBX_CREATE, &dbi) == MDBX_SUCCESS;
+  mdbx::txn_managed txn;
+  bool ok = mdbx_tst_rc_of([&] { txn = env.start_write(); }) == MDBX_SUCCESS;
+  if (ok)
+    ok = mdbx_dbi_open(txn.handle(), "main", MDBX_CREATE, &dbi) == MDBX_SUCCESS;
   for (int i = 0; ok && i < 20000; ++i) {
     char kb[24], vb[24];
     const int kn = snprintf(kb, sizeof kb, "key%08d", i);
     const int vn = snprintf(vb, sizeof vb, "val%08d", i);
     MDBX_val key = {kb, (size_t)kn};
     MDBX_val val = {vb, (size_t)vn};
-    ok = mdbx_put(txn, dbi, &key, &val, MDBX_UPSERT) == MDBX_SUCCESS;
+    ok = mdbx_put(txn.handle(), dbi, &key, &val, MDBX_UPSERT) == MDBX_SUCCESS;
   }
   if (ok)
-    ok = mdbx_txn_commit(txn) == MDBX_SUCCESS;
+    ok = mdbx_tst_rc_of([&] { txn.commit(); }) == MDBX_SUCCESS;
   else
-    mdbx_txn_abort(txn);
+    EXPECT_NO_THROW(txn.abort());
 
   if (ok) {
-    ok = mdbx_txn_begin(env, nullptr, MDBX_txn_flags_t(0), &txn) == MDBX_SUCCESS;
-    MDBX_cursor *mc = nullptr;
+    ok = mdbx_tst_rc_of([&] { txn = env.start_write(); }) == MDBX_SUCCESS;
+    mdbx::cursor_managed mc;
     MDBX_val key = {}, data = {};
-    if (ok)
-      ok = mdbx_cursor_open(txn, dbi, &mc) == MDBX_SUCCESS;
-    while (ok && mdbx_cursor_get(mc, &key, &data, MDBX_NEXT) == MDBX_SUCCESS)
-      ok = mdbx_cursor_del(mc, MDBX_put_flags_t(0)) == MDBX_SUCCESS;
+    ok = mdbx_tst_rc_of([&] { mc = txn.open_cursor(dbi); }) == MDBX_SUCCESS;
+    while (ok && mdbx_cursor_get(mc.handle(), &key, &data, MDBX_NEXT) == MDBX_SUCCESS)
+      ok = mdbx_cursor_del(mc.handle(), MDBX_put_flags_t(0)) == MDBX_SUCCESS;
     if (mc)
-      mdbx_cursor_close(mc);
+      mc.close();
     if (ok)
-      ok = mdbx_txn_commit(txn) == MDBX_SUCCESS;
+      ok = mdbx_tst_rc_of([&] { txn.commit(); }) == MDBX_SUCCESS;
     else
-      mdbx_txn_abort(txn);
+      EXPECT_NO_THROW(txn.abort());
   }
-  mdbx_env_close(env);
+  EXPECT_NO_THROW(env.close());
   return ok;
 }
 

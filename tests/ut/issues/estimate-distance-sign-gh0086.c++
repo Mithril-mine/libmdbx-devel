@@ -15,6 +15,7 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -46,45 +47,43 @@ static void remove_db(const char *path) {
   }
 }
 
-static MDBX_env *open_dupsort_env(const char *path, MDBX_dbi *dbi_out) {
-  MDBX_env *env = nullptr;
-  if (mdbx_env_create(&env) != MDBX_SUCCESS)
-    return nullptr;
-  if (mdbx_env_set_maxdbs(env, 8) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return nullptr;
-  }
-  if (mdbx_env_open(env, path, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return nullptr;
-  }
-
-  MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env, nullptr, MDBX_txn_flags_t(0), &txn) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return nullptr;
+/* Returns an empty (closed) environment on any failure, so the caller's
+ * `handle() != nullptr` check is the original's nullptr check. */
+static mdbx::env_managed open_dupsort_env(const char *path, MDBX_dbi *dbi_out) {
+  mdbx::env_managed env;
+  if (mdbx_tst_rc_of([&] {
+        env = mdbx::env_managed(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                                mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
+      }) != MDBX_SUCCESS)
+    return env;
+  mdbx::txn_managed txn;
+  if (mdbx_tst_rc_of([&] { txn = env.start_write(); }) != MDBX_SUCCESS) {
+    EXPECT_NO_THROW(env.close());
+    return env;
   }
   MDBX_dbi dbi = 0;
-  if (mdbx_dbi_open(txn, "multi", MDBX_DUPSORT | MDBX_CREATE, &dbi) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
-    mdbx_env_close(env);
-    return nullptr;
+  if (mdbx_dbi_open(txn.handle(), "multi", MDBX_DUPSORT | MDBX_CREATE, &dbi) != MDBX_SUCCESS) {
+    EXPECT_NO_THROW(txn.abort());
+    EXPECT_NO_THROW(env.close());
+    return env;
   }
   /* items: k1:a | k2:a k2:b k2:c k2:d k2:e | k3:a | k4:a */
   const char *const data[] = {"k1", "a", "k2", "a", "k2", "b", "k2", "c", "k2", "d", "k2", "e", "k3", "a", "k4", "a"};
   for (size_t i = 0; i < sizeof(data) / sizeof(data[0]); i += 2) {
     MDBX_val key = {const_cast<char *>(data[i]), (size_t)strlen(data[i])};
     MDBX_val val = {const_cast<char *>(data[i + 1]), (size_t)strlen(data[i + 1])};
-    if (mdbx_put(txn, dbi, &key, &val, MDBX_UPSERT) != MDBX_SUCCESS) {
-      mdbx_txn_abort(txn);
-      mdbx_env_close(env);
-      return nullptr;
+    if (mdbx_put(txn.handle(), dbi, &key, &val, MDBX_UPSERT) != MDBX_SUCCESS) {
+      EXPECT_NO_THROW(txn.abort());
+      EXPECT_NO_THROW(env.close());
+      return env;
     }
   }
-  if (mdbx_txn_commit(txn) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
-    mdbx_env_close(env);
-    return nullptr;
+  /* a failed commit has ended the transaction itself: no abort here (the
+   * original's mdbx_txn_abort() after the failed mdbx_txn_commit() was a
+   * use-after-free of the freed handle) */
+  if (mdbx_tst_rc_of([&] { txn.commit(); }) != MDBX_SUCCESS) {
+    EXPECT_NO_THROW(env.close());
+    return env;
   }
   *dbi_out = dbi;
   return env;
@@ -103,29 +102,21 @@ TEST(estimate_distance_sign_gh0086, same_key_duplicates_distance_is_positive) {
   const char *const testdb = "issue86.mdbx";
   remove_db(testdb);
   MDBX_dbi dbi = 0;
-  MDBX_env *env = open_dupsort_env(testdb, &dbi);
-  ASSERT_NE(env, nullptr);
+  mdbx::env_managed env = open_dupsort_env(testdb, &dbi);
+  ASSERT_NE(nullptr, env.handle());
 
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn));
-  MDBX_cursor *first = nullptr, *last = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &first));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_cursor_open(txn, dbi, &last));
+  mdbx::txn_managed txn = env.start_read();
+  mdbx::cursor_managed first = txn.open_cursor(dbi);
+  mdbx::cursor_managed last = txn.open_cursor(dbi);
 
   const char *const pairs[][2] = {{"a", "b"}, {"a", "e"}, {"c", "e"}, {"b", "e"}};
   for (const auto &pair : pairs) {
-    ASSERT_TRUE(at(first, "k2", pair[0]));
-    ASSERT_TRUE(at(last, "k2", pair[1]));
+    ASSERT_TRUE(at(first.handle(), "k2", pair[0]));
+    ASSERT_TRUE(at(last.handle(), "k2", pair[1]));
     ptrdiff_t distance = 0;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_distance(first, last, &distance));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_estimate_distance(first.handle(), last.handle(), &distance));
     EXPECT_GT(distance, 0) << "distance(first=" << pair[0] << ", last=" << pair[1] << ") must be positive";
   }
-
-  mdbx_cursor_close(first);
-  mdbx_cursor_close(last);
-  mdbx_txn_abort(txn);
-  mdbx_env_close(env);
-  remove_db(testdb);
 }
 
 } // namespace

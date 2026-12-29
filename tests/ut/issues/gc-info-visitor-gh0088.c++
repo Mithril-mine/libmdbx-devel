@@ -12,9 +12,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
@@ -65,52 +66,47 @@ TEST(gc_info_visitor_gh0088, gc_info_stops_on_visitor_return) {
   struct stat st;
   (void)st;
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 2));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io().lazy_weak_tail(), false);
 
   /* Create a few GC records so the scan has something to iterate. */
   MDBX_dbi dbi;
   {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "kv", MDBX_CREATE, &dbi));
+    mdbx::txn_managed txn = env.start_write();
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "kv", MDBX_CREATE, &dbi));
     for (unsigned i = 0; i < 50; ++i) {
       char key[16], val[128];
       snprintf(key, sizeof(key), "k%u", i);
       memset(val, 'a' + (i % 26), sizeof(val));
       MDBX_val k{key, strlen(key)}, v{val, sizeof(val)};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT));
     }
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    ASSERT_NO_THROW(txn.commit());
   }
   /* 3 more commit cycles, each retiring a chunk of pages into GC. */
   for (unsigned round = 0; round < 3; ++round) {
-    MDBX_txn *txn = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     for (unsigned i = 0; i < 15; ++i) {
       char key[16], val[128];
       snprintf(key, sizeof(key), "k2_%u_%u", round, i);
       memset(val, 'x' + round, sizeof(val));
       MDBX_val k{key, strlen(key)}, v{val, sizeof(val)};
-      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
+      ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT));
     }
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
+    ASSERT_NO_THROW(txn.commit());
   }
 
   stop_ctx ctx = {0};
   MDBX_gc_info_t info;
   memset(&info, 0, sizeof(info));
-  MDBX_txn *rotxn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &rotxn));
-  int rc = mdbx_gc_info(rotxn, &info, sizeof(info), stop_visitor, &ctx);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_abort(rotxn));
+  mdbx::txn_managed rotxn = env.start_read();
+  const int rc = mdbx_gc_info(rotxn.handle(), &info, sizeof(info), stop_visitor, &ctx);
+  ASSERT_NO_THROW(rotxn.abort());
 
   EXPECT_EQ(1, ctx.calls) << "the visitor stop must end the enumeration immediately";
   EXPECT_EQ(MDBX_RESULT_TRUE, rc) << "the visitor's non-zero result must be returned";
 
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
   remove(testdb);
 }
 
