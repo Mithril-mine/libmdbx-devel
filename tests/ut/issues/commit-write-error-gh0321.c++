@@ -26,6 +26,7 @@
 #include <gtest/gtest.h>
 
 #include <cerrno>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -47,8 +48,9 @@ ssize_t __wrap_pwrite(int fd, const void *buf, size_t count, off_t offset) {
   return __real_pwrite(fd, buf, count, offset);
 }
 
-ssize_t __real_pwrite64(int fd, const void *buf, size_t count, off_t offset);
-ssize_t __wrap_pwrite64(int fd, const void *buf, size_t count, off_t offset) {
+/* off_t of this unit has 32 bits on the 32-bit targets, unlike the one of the library */
+ssize_t __real_pwrite64(int fd, const void *buf, size_t count, int64_t offset);
+ssize_t __wrap_pwrite64(int fd, const void *buf, size_t count, int64_t offset) {
   if (mdbx_test_io_fail) {
     errno = EIO;
     return -1;
@@ -66,8 +68,8 @@ ssize_t __wrap_pwritev(int fd, const struct iovec *iov, int count, off_t offset)
   return __real_pwritev(fd, iov, count, offset);
 }
 
-ssize_t __real_pwritev64(int fd, const struct iovec *iov, int count, off_t offset);
-ssize_t __wrap_pwritev64(int fd, const struct iovec *iov, int count, off_t offset) {
+ssize_t __real_pwritev64(int fd, const struct iovec *iov, int count, int64_t offset);
+ssize_t __wrap_pwritev64(int fd, const struct iovec *iov, int count, int64_t offset) {
   if (mdbx_test_io_fail) {
     errno = EIO;
     return -1;
