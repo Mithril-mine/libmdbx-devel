@@ -13,13 +13,18 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
 /// What a thread which has read leaves behind when it finishes. The library learns about its end from the C or
-/// the C++ library, and these do it in different ways. The defect is of musl, and is played on the other systems
-/// through the probe bus.
+/// the C++ library, and these do it in different ways. Both defects are of musl, and are played on the other
+/// systems through the probe bus.
 ///
 /// `finished_thread_frees_its_place`: the place in the reader table is free again. Red when the C library has
 /// cleared the value of the key of the environment before the destructor of the thread was called: then the
 /// places run out, and a new thread is refused with MDBX_READERS_FULL
 /// (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1342).
+///
+/// `forked_child_exits_in_the_ordinary_way`: a child forked by such a thread leaves by exit(). Red when the
+/// library counts the threads with a destructor by itself, for there is no __cxa_thread_atexit(), and has
+/// forgotten in the child that its only thread is counted: the child is aborted at the end
+/// (issue https://github.com/Mithril-mine/libmdbx-devel/issues/1339).
 ///
 /// POSIX only: on Windows the library is told about the end of a thread by the system itself.
 
@@ -27,9 +32,14 @@
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
+#include "../../support/exit-code.h++"
 #include "../../support/timeout-skip.h++"
 #include "../probe-ctl.h++"
 
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cstdlib>
 #include <thread>
 
 namespace {
@@ -74,6 +84,42 @@ TEST(thread_exit_gh1342, finished_thread_frees_its_place) {
     }
     EXPECT_EQ(places_in_use(env), 0u);
   }
+}
+
+/* The main thread of a process of its own, for the library asks about the end of a thread at its first read only.
+ * Reads, and forks a child which leaves with the destructors, i.e. by exit(). Returns zero when all of it is well. */
+int read_and_fork(const bool revived) {
+  mdbx::env_managed env = open_db();
+  if (read_once(env.handle()) != MDBX_SUCCESS)
+    return 2;
+  const pid_t child = fork();
+  if (child == 0) {
+    int rc = revived ? mdbx_env_resurrect_after_fork(env.handle()) : MDBX_SUCCESS;
+    if (rc == MDBX_SUCCESS && revived)
+      rc = read_once(env.handle());
+    if (rc == MDBX_SUCCESS)
+      rc = mdbx_env_close(env.handle());
+    exit(rc == MDBX_SUCCESS ? 0 : 3);
+  }
+  const int code = (child > 0) ? waited_exit_code(child) : -2;
+  return (code < 0) ? 4 : code;
+}
+
+TEST(thread_exit_gh1342, forked_child_exits_in_the_ordinary_way) {
+  const env_files_guard guard({kDb});
+  MDBX_TST_TIMEOUT_SKIP();
+  const mdbx_tst::faults_guard faults({"rthc_atexit_absent"});
+  for (const bool absent : {false, true})
+    for (const bool revived : {false, true}) {
+      SCOPED_TRACE(absent ? "there is no __cxa_thread_atexit()" : "as the C library does it");
+      SCOPED_TRACE(revived ? "the child reads" : "the child only closes");
+      mdbx_tst::arm_fault("rthc_atexit_absent", absent);
+      const pid_t reader = fork();
+      ASSERT_GE(reader, 0);
+      if (reader == 0)
+        _exit(read_and_fork(revived));
+      EXPECT_EQ(waited_exit_code(reader), 0) << "2 - the read has failed, 3 - the child has, 4 - it was aborted";
+    }
 }
 
 } /* namespace */

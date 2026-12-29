@@ -165,6 +165,11 @@ static inline int rthc_atexit(void (*dtor)(void *), void *obj, void *dso_symbol)
 #endif /* MDBX_HAVE_CXA_THREAD_ATEXIT */
 
   int rc = MDBX_ENOSYS;
+  /* testing: the C library has no such function */
+  int absent = 0;
+  MPROBE_FAULT(rthc_atexit_absent, absent);
+  if (unlikely(absent))
+    return rc;
 #if MDBX_HAVE_CXA_THREAD_ATEXIT_IMPL && !MDBX_HAVE_CXA_THREAD_ATEXIT
 #define __cxa_thread_atexit __cxa_thread_atexit_impl
 #endif
@@ -686,7 +691,8 @@ __cold void rthc_afterfork(void) {
   rthc_count = 0;
   rthc_table = rthc_table_static;
   rthc_limit = RTHC_INITIAL_LIMIT;
-  rthc_pending.weak = 0;
+  /* the only thread of the child is still counted, if it was */
+  rthc_pending.weak = rthc_thread_state == MDBX_THREAD_RTHC_COUNTED(&rthc_thread_state);
 }
 #endif /* ! Windows */
 
