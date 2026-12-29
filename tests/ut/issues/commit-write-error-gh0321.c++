@@ -22,10 +22,27 @@
 /// The pwrite family is wrapped at link time (--wrap), so every write fails with EIO while the test
 /// flag is set. Requires the static libmdbx link, skipped for other configurations.
 
+/* The --wrap interposition catches every pwrite64/pwritev64 reference of the
+ * binary, the engine's included, and the engine's TUs pass the 64-bit off_t
+ * of _FILE_OFFSET_BITS=64 (src/preface.h). This TU cannot mirror that width
+ * by its own off_t: the precompiled header of the test suite freezes the
+ * headers before this file's definitions, so on the 32-bit legs the TU's
+ * off_t stays the 32-bit long whatever this file defines. Therefore the
+ * 64-suffixed interposers below take the offset as int64_t - the same
+ * 8-bytes-in-a-pair-of-words representation the i386 pwrite64 ABI passes -
+ * where an off_t declaration would narrow the argument and leave the high
+ * word with stack garbage: the engine's writes landed at a ~2^54 offset and
+ * failed with EFBIG (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1335). The plain
+ * pwrite/pwritev symbols have no LFS callers here (the engine's are
+ * redirected to the 64-suffixed ones), their off_t stays as is. On the
+ * 64-bit legs int64_t and off_t are the same type, the ABI is unchanged. */
+
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
 #include <cerrno>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -47,8 +64,8 @@ ssize_t __wrap_pwrite(int fd, const void *buf, size_t count, off_t offset) {
   return __real_pwrite(fd, buf, count, offset);
 }
 
-ssize_t __real_pwrite64(int fd, const void *buf, size_t count, off_t offset);
-ssize_t __wrap_pwrite64(int fd, const void *buf, size_t count, off_t offset) {
+ssize_t __real_pwrite64(int fd, const void *buf, size_t count, int64_t offset);
+ssize_t __wrap_pwrite64(int fd, const void *buf, size_t count, int64_t offset) {
   if (mdbx_test_io_fail) {
     errno = EIO;
     return -1;
@@ -66,8 +83,8 @@ ssize_t __wrap_pwritev(int fd, const struct iovec *iov, int count, off_t offset)
   return __real_pwritev(fd, iov, count, offset);
 }
 
-ssize_t __real_pwritev64(int fd, const struct iovec *iov, int count, off_t offset);
-ssize_t __wrap_pwritev64(int fd, const struct iovec *iov, int count, off_t offset) {
+ssize_t __real_pwritev64(int fd, const struct iovec *iov, int count, int64_t offset);
+ssize_t __wrap_pwritev64(int fd, const struct iovec *iov, int count, int64_t offset) {
   if (mdbx_test_io_fail) {
     errno = EIO;
     return -1;
