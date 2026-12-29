@@ -197,49 +197,60 @@ typedef int (*MDBX_hsr_func)(const MDBX_env *env, const MDBX_txn *txn,
                              size_t space, int retry);
 ```
 
-- `laggard` — the lag of the problematic reader;
-- `gap` — the number of attempts;
+- `laggard` — the number of the snapshot which the reader holds;
+- `gap` — by how many commits this snapshot is behind the last one;
 - `space` — the volume that will be freed after the reader finishes;
-- `retry` — the counter of repeated invocations.
+- `retry` — the number of the attempt, from zero; a negative one tells that the waiting is over.
 
 ### 29.3. Return values
 
-| Value | Action                                                              |
-| ----- | -------------------------------------------------------------------- |
-| `0`   | Callback waited/decided; libmdbx re-scans RLT and retries            |
-| `1`   | Reader transaction aborted asynchronously; clear the slot immediately |
-| `2+`  | Reader process killed; libmdbx clears its registration               |
+| Value          | What the callback has already done, and what libmdbx will do                                |
+| -------------- | ------------------------------------------------------------------------------------------- |
+| `0`            | Waited or asked the reader to finish; libmdbx re-scans RLT and retries                      |
+| `1`            | Has aborted the reader's transaction, it will not go on; libmdbx clears its slot at once    |
+| `2+`           | Has killed the reader process; libmdbx clears its registration                              |
+| `-1`           | Agrees to grow the database, and to `MDBX_MAP_FULL` when there is no room to grow           |
+| `-2` and below | An error, the reader is untouched; then the same as with `-1`                               |
 
-Called only when the database is full because of readers.
+Called only when the space within the current size of the database has run out because of readers, i.e.
+before each growth of it as well.
+
+**libmdbx itself neither aborts nor kills anybody.** The answers `1` and `2+` only tell it what has been
+done already. If the reader is in fact alive, the writer starts to reuse the pages of its snapshot, and
+the reader gets somebody else's data or crashes.
 
 ### 29.4. Typical implementations
 
 - **Logging** + return 0 (wait).
-- **Graceful shutdown**: set a flag for the reader, return 1.
-- **Forced**: kill the reader process, return 2.
-- **Agreement to grow**: if geometry allows — increase `upper` and return 0.
+- **Graceful shutdown**: set a flag for the reader and return 0; the callback will be called again if
+  the reader has not finished yet.
+- **Forced**: kill the reader process and return 0; libmdbx will notice its death by itself and free
+  the slot.
+- **Agreement to grow** or to `MDBX_MAP_FULL`: return `-1`.
 
 ### 29.5. HSR and SAFE_NOSYNC
 
 In `SAFE_NOSYNC` a "quasi-long reader" is a steady-commit, not a live slot: HSR does not
 affect it. Growth must be managed via auto-sync (`syncbytes`/`syncperiod`).
 
-**Fragment from [`examples/c++/36-hsr.c++`](examples/c++/36-hsr.c++)** — the HSR callback: reports the problematic reader (pid/lag/space), asks it to release the snapshot and waits for the actual release, then returns `MDBX_RESULT_TRUE`. Registration — `env.set_HandleSlowReaders(hsr_callback)`; together with `SAFE_NOSYNC` the callback remains the main tool against long readers:
+**Fragment from [`examples/c++/36-hsr.c++`](examples/c++/36-hsr.c++)** — the HSR callback: reports the problematic reader (pid/lag/space), asks it to release the snapshot and waits for the actual release, then returns `MDBX_SUCCESS`, i.e. zero. Registration — `env.set_HandleSlowReaders(hsr_callback)`; together with `SAFE_NOSYNC` the callback remains the main tool against long readers:
 
 ```cpp
 // The callback is invoked when the DB "hits" the limit because of readers
 // holding old snapshots. Here: report the event, ask the reader to
-// release the snapshot and wait for it, then return MDBX_RESULT_TRUE
-// ("problem resolved" — the writer will continue).
-int hsr_callback(const MDBX_env *, const MDBX_txn *, mdbx_pid_t pid, mdbx_tid_t tid, uint64_t laggard,
-                 unsigned gap, size_t space, int retry) noexcept {
-  std::cout << "hsr invoked: laggard pid=" << pid << " tid=" << tid << " lag=" << laggard << " gap=" << gap
+// release the snapshot and wait for it, then return MDBX_SUCCESS, i.e. zero:
+// the library looks at the readers once again, and the writer continues.
+int hsr_callback(const MDBX_env *, const MDBX_txn *, mdbx_pid_t pid, mdbx_tid_t tid, uint64_t laggard, unsigned gap,
+                 size_t space, int retry) noexcept {
+  if (retry < 0)
+    return MDBX_SUCCESS; // the waiting is over
+  std::cout << "hsr invoked: reader pid=" << pid << " tid=" << tid << " snapshot=" << laggard << " lag=" << gap
             << " space=" << space << " retry=" << retry << "\n";
   hsr_called = true;
   hsr_release_reader = true;
   while (!reader_released.load())
     std::this_thread::yield(); // wait for the actual release
-  return MDBX_RESULT_TRUE;
+  return MDBX_SUCCESS;
 }
 ```
 
@@ -255,11 +266,14 @@ static int my_hsr(const MDBX_env *env, const MDBX_txn *txn,
                   mdbx_pid_t pid, mdbx_tid_t tid,
                   uint64_t laggard, unsigned gap,
                   size_t space, int retry) {
-    fprintf(stderr, "HSR: reader pid=%d lag=%llu space=%zu retry=%d\n",
-            (int)pid, (unsigned long long)laggard, space, retry);
-    if (retry > 3)
-        return 2; /* kill the problematic reader */
-    return 0;     /* wait more */
+    if (retry < 0)
+        return 0; /* the waiting is over */
+    fprintf(stderr, "HSR: reader pid=%d snapshot=%llu lag=%u space=%zu retry=%d\n",
+            (int)pid, (unsigned long long)laggard, gap, space, retry);
+    if (retry > 3 && pid != getpid())
+        kill(pid, SIGKILL); /* libmdbx will notice the death of the process */
+    usleep(100000);
+    return 0; /* look at the readers again */
 }
 /* setup */
 mdbx_env_set_hsr(env, my_hsr);
@@ -271,7 +285,9 @@ mdbx_env_set_hsr(env, my_hsr);
 ### 29.7. Summary of chapter 29
 
 - HSR — a callback for resolving conflicts with long readers.
-- Parameters: laggard/gap/space/retry; returns 0/1/2+.
+- Parameters: laggard/gap/space/retry.
+- Returns: `0` — look at the readers again, `1` and `2+` — the reader has been stopped already, `-1` —
+  agree to grow or to `MDBX_MAP_FULL`.
 - Typical strategies: wait/kill/grow.
 - With SAFE_NOSYNC manage growth via auto-sync.
 
@@ -280,7 +296,7 @@ mdbx_env_set_hsr(env, my_hsr);
 - [ ] Install the HSR callback (`mdbx_env_set_hsr` / `set_HandleSlowReaders`).
 - [ ] Define the policy per `retry`: logging, graceful shutdown, forced kill, agreement to grow.
 - [ ] Use the `laggard`/`gap`/`space`/`retry` parameters to make the decision in the callback.
-- [ ] Remember the return semantics: 0 — wait, 1 — abort the reader, 2+ — kill the reader process.
+- [ ] Return 1 and 2+ only when the reader has really been stopped: libmdbx itself aborts nobody.
 - [ ] Under `SAFE_NOSYNC` configure auto-sync (`syncbytes`/`syncperiod`) — HSR does not affect a steady-commit.
 
 ---

@@ -8442,8 +8442,9 @@ typedef int (*MDBX_hsr_func)(const MDBX_env *env, const MDBX_txn *txn, mdbx_pid_
  * issue due to a reader(s) which prevents the old data from being recycled.
  * \ingroup c_err
  *
- * The callback will only be triggered when the database is full due to a
- * reader(s) prevents the old data from being recycled.
+ * The callback will only be triggered when a reader(s) prevents the old data
+ * from being recycled and there is no other free space within the current size
+ * of the database, i.e. before increasing it as well.
  *
  * \see MDBX_hsr_func
  * \see mdbx_env_get_hsr()

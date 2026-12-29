@@ -437,8 +437,9 @@ There is intentionally no WAL. Atomicity and recovery are provided by the meta:
 When space is exhausted precisely because of readers (the DB is "full", but the cause is frozen GC
 records), the **HSR callback** is invoked with information about the problematic reader (pid, tid,
 snapshot number, lag, the amount of space that would be freed when it finishes, retry counter).
-The return value controls what happens next: wait, kill the thread/process, agree to grow the file, or
-return `MDBX_MAP_FULL`. This is the standard way to resolve the "long reader vs writer" conflict.
+The return value tells what to do next: look at the readers again, clear the place of the reader which
+the callback has already stopped, or agree to grow the file or to `MDBX_MAP_FULL` (section 21). This is
+the standard way to resolve the "long reader vs writer" conflict.
 
 ### 9.3. The lock file and locking flavors
 
@@ -1382,11 +1383,11 @@ typedef int (*MDBX_hsr_func)(const MDBX_env *env, const MDBX_txn *txn,
 ```
 
 Parameters:
-- `laggard` — how far the problematic reader lags (its snapshot trails the
-  fresh commit);
-- `gap` — the number of retries/attempts;
+- `laggard` — the number of the snapshot which the problematic reader holds;
+- `gap` — by how many commits this snapshot is behind the last one;
 - `space` — the amount of space that would be freed once the reader finishes;
-- `retry` — the repeat-call counter.
+- `retry` — the number of the attempt, from zero; a negative one tells that the
+  waiting is over.
 
 Return values (per the doxygen reference, `mdbx.h`):
 - `0` — the callback resolved the problem or just waited; libmdbx rescans the
@@ -1398,10 +1399,16 @@ Return values (per the doxygen reference, `mdbx.h`):
   be called).
 - `2+` — the reader process finished/killed: libmdbx fully resets its
   registration.
+- `-1` — the callback agrees to grow the file, and to `MDBX_MAP_FULL` when there
+  is no room to grow; `-2` and below — an error, then the same happens.
+
+libmdbx itself neither aborts nor kills anybody: `1` and `2+` only tell it what
+the callback has done already. With a live reader such an answer gives the writer
+the pages which are still being read.
 
 Installation: `mdbx_env_set_hsr()` (`mdbx.h`); getter — `mdbx_env_get_hsr()`.
-It is invoked **only** when the database is full because readers block page
-reuse.
+It is invoked **only** when readers block page reuse and there is no other space
+within the current size of the database, i.e. before each growth of it as well.
 
 ## 22. Behavior after fork()
 
