@@ -325,7 +325,9 @@ struct shared_state {
  * errno and keeps the tick, the fd is never re-opened.
  *
  * The file: append-only, never rewritten. The process opens its own
- * ".slot-journal.<pid>.<body>.log" exclusively (fopen "wbx"); a name that already
+ * ".slot-journal.<pid>.<body>.log" exclusively (mdbx_tst_fopen_exclusive(),
+ * the C11 'x' create the classic msvcrt lacks - the mingw-32 legs included);
+ * a name that already
  * exists - a previous run's leftover, the pid reuse included - is never touched, the
  * body suffix just bumps to the next free name. Each element is one fwrite of a
  * fully formatted line on the unbuffered stream - the write syscall itself - so the
@@ -502,7 +504,7 @@ public:
      * rewritten - the body suffix bumps to the next free name */
     for (unsigned body = 0;; ++body) {
       path = slot_journal_path(body);
-      file = fopen(path.c_str(), "wbx");
+      file = mdbx_tst_fopen_exclusive(path.c_str());
       if (file)
         break;
       if (errno != EEXIST) {

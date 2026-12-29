@@ -37,6 +37,7 @@
 #include "../test-env.h++"
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace {
@@ -259,4 +260,28 @@ TEST(log_file_selftest, engine_logger_routing) {
   ASSERT_NE(row_end, std::string::npos);
   const std::string row = text.substr(row_start_fixed, row_end - row_start_fixed);
   EXPECT_NE(row.find("env_open:"), std::string::npos) << "the prefix and the message must share one row: " << row;
+}
+
+/* The record-file exclusive-create primitive of the journals
+ * (mdbx_tst_fopen_exclusive(), tests/support/tst-getenv.h++): a free name is
+ * created and writable, an existing one is refused with EEXIST and left
+ * untouched - the record contract of the slot-journal section of
+ * tests/AGENTS.md, on every CRT (the classic msvcrt of the mingw cells
+ * carries no C11 'x' mode in its fopen(), issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1336). */
+TEST(log_file_selftest, fopen_exclusive_create_contract) {
+  /* a unique path per invocation: --gtest_repeat must re-pin the contract on
+   * every iteration (the same idiom as truncate_once_append_within_process) */
+  const std::string path = "log-file-selftest-exclusive-" +
+                           std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".log";
+  const file_remover remover(path.c_str());
+  FILE *const first = mdbx_tst_fopen_exclusive(path.c_str());
+  ASSERT_NE(first, nullptr) << "a free name must be created: " << std::strerror(errno);
+  EXPECT_EQ(4u, fwrite("abc\n", 1, 4, first));
+  EXPECT_EQ(0, fclose(first));
+  errno = 0;
+  EXPECT_EQ(mdbx_tst_fopen_exclusive(path.c_str()), nullptr) << "an existing name must be refused";
+  EXPECT_EQ(EEXIST, errno);
+  /* the refusal is not a rewrite: the first record survives whole */
+  EXPECT_EQ(read_all(path.c_str()), "abc\n");
 }

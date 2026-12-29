@@ -27,8 +27,9 @@
  * process tree, where the captured stdout dies with it.
  *
  * The tier discipline follows the gh1048 slot journal (the owner's scheme):
- * append-only per-process files ("wbx" + _IONBF, a row is its own write
- * syscall, so it survives SIGKILL and is never torn), the row's stamp taken
+ * append-only per-process files (mdbx_tst_fopen_exclusive() + _IONBF, a row
+ * is its own write syscall, so it survives SIGKILL and is never torn), the
+ * row's stamp taken
  * at the emit's entry, the one-shot latch of a failed record, static site
  * literals for the phases. The deviation is deliberate: the gate is runtime
  * (the MDBX_TEST_HANDSHAKE_JOURNAL variable, any non-empty value, inherited
@@ -116,7 +117,7 @@ inline void emit(const char *phase, const char *detail) {
      * never opened, let alone rewritten */
     for (unsigned body = 0;; ++body) {
       snprintf(s.path, sizeof(s.path), "handshake-journal.%lu.%u.log", (unsigned long)mdbx_tst_osal_getpid(), body);
-      s.file = mdbx_tst_fopen(s.path, "wbx");
+      s.file = mdbx_tst_fopen_exclusive(s.path);
       if (s.file)
         break;
       const int err = errno;
