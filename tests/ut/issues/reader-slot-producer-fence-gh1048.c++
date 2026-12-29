@@ -16,11 +16,14 @@
 #include <gtest/gtest.h>
 
 #include "../../support/engine-log-file.h++"
-#include "../../support/env-guard.h++" /* the debug_flags_guard of the jitter leg */
+#include "../../support/env-guard.h++"     /* the debug_flags_guard of the jitter leg */
+#include "../../support/env-var-guard.h++" /* the lost-record pin's registration-export guard */
 #include "../../support/isolated-db-guard.h++"
 #include "../../support/thread-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
+
+#include <gtest/gtest-spi.h> /* the lost-record pin's EXPECT_NONFATAL_FAILURE below */
 
 #include <atomic>
 #include <cerrno>
@@ -595,7 +598,15 @@ public:
   }
   /* The file-tap's header line: the identity of the descriptor it pinned (st_ino of
    * the fd, on POSIX) - the base every later name-identity check compares against */
-  void tap_header(const uint64_t ino_fd) noexcept { fprintf(file, "# tap: lck-fd st_ino %" PRIu64 "\n", ino_fd); }
+  void tap_header(const uint64_t ino_fd) noexcept {
+    /* the record is lost: the one-shot latch has reported it, the destructor
+     * will fail the unit - nothing to dereference here (the mingw-32
+     * nightlies' SEGFAULT was exactly this call on a null stream, issue
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/1336) */
+    if (!file || failed)
+      return;
+    fprintf(file, "# tap: lck-fd st_ino %" PRIu64 "\n", ino_fd);
+  }
   /* The file-tap's row of a changed file word: the word in the txnid column, the
    * tapping process in the pid column (the merged multi-copy analysis reads the
    * rows by role), zeros for the fields the file word alone does not carry */
@@ -1170,4 +1181,34 @@ TEST(reader_slot_producer_fence_gh1048, reader_list_pairs_stay_coherent) {
   EXPECT_EQ(st.failures.load(), 0u) << "first failure (of " << st.failures.load() << "): kind " << st.note.kind.load()
                                     << ", txnid " << st.note.txnid.load() << ", expected used "
                                     << st.note.expected.load() << ", got " << st.note.got.load();
+}
+
+/* The lost-record contract of the journal itself (the record contract of
+ * tests/AGENTS.md: a unit does not pass with a lost record): a refusal of
+ * the journal file's creation is reported once by the one-shot latch and
+ * turns into the destructor's ADD_FAILURE - never into a dereference of
+ * the absent stream (the mingw-32 nightlies' SEGFAULT was exactly the
+ * file-tap's header on the null stream, issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1336). The
+ * injection is the journal's own naming input: the registration export is
+ * pointed at a name inside a non-existent directory, so the exclusive
+ * create refuses with ENOENT - not EEXIST, no body-suffix bumping, the
+ * latch fires at once - and every append/mark/tap path of the lost
+ * journal is a no-op. The export is restored on every exit path; the
+ * failed journal creates no file, so nothing is left to clean up. */
+TEST(reader_slot_producer_fence_gh1048, journal_lost_record_reported_never_dereferenced) {
+  const env_var_guard unit_name_guard(unit_log_file::kUnitNameEnv);
+  mdbx_tst_setenv(unit_log_file::kUnitNameEnv, "gh1048-slot-journal-lost-record/nodir");
+  EXPECT_NONFATAL_FAILURE(
+      {
+        slot_journal journal;
+        /* every path of the lost journal: a role's row, the leg marker,
+         * the file-tap's header (the SEGFAULT shape), the teardown's
+         * summary - all no-ops on the absent stream, one failure total */
+        journal.role(je_begin, jr_writer, 0, 0, "lost-record:role");
+        journal.mark_engine_leg();
+        journal.tap_header(42);
+        journal.summary(0, 0, 0, 0);
+      },
+      "the record was lost");
 }
