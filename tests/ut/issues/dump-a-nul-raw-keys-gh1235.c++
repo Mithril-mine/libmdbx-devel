@@ -7,21 +7,20 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
 #include "mdbx.h++"
+#include "tool-shapes.h++"
 #include "tool_runner.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
 
-#include <algorithm>
-#include <cstddef>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <vector>
 
 namespace {
+
+using namespace tool_shapes;
 
 /* Regression for https://github.com/Mithril-mine/libmdbx-devel/issues/1235:
  * in the `mdbx_dump -a` enumeration of MAIN a record whose key contains an
@@ -54,41 +53,6 @@ static const std::string load_tool = tool_runner::tool_path("mdbx_load");
 /* The MAIN raw record under test: the key embeds a NUL, the bytevalue dump
  * renders it as "72006b". */
 static const char raw_main_key[] = {'r', '\0', 'k'};
-
-std::string read_text(const std::string &path) {
-  std::ifstream in(path, std::ios::binary);
-  std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-  /* The tool opens its output by `freopen(outname, "w", stdout)` - the text
-   * mode translates LF to CRLF on Windows (the "LF, or CRLF on Windows" leg
-   * of dump-truncation-gh0070) - so the LF-shaped matches below strip the
-   * CR bytes first. */
-  text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
-  return text;
-}
-
-/* A record's bytes in the dump's bytevalue form: two lowercase hex digits
- * per byte, the line prefixed with a space. */
-static std::string bytevalue_hex(const char *bytes, size_t size) {
-  static const char digits[] = "0123456789abcdef";
-  std::string hex;
-  hex.reserve(size * 2);
-  for (size_t i = 0; i < size; ++i) {
-    hex.push_back(digits[(bytes[i] >> 4) & 15]);
-    hex.push_back(digits[bytes[i] & 15]);
-  }
-  return hex;
-}
-
-/* The shape under test opens with a modest 16 MiB upper bound (the
- * overwrite_live_dest_gh0058/59/71/72 idiom): the default ~8 GiB geometry
- * cannot be mapped by the spawned tools in the ASan cells (the sanitizer's
- * shadow accounting), and every shape here holds tiny records. */
-mdbx::env_managed open_shape_env(const char *path) {
-  return mdbx::env_managed(
-      path,
-      mdbx::env_managed::create_parameters().set_geometry(mdbx::geometry(-1, -1, 16 << 20)).set_file_mode_bits(0644),
-      mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
-}
 
 /* The issue's reproduction shape: a named table plus one MAIN raw record
  * whose key embeds a NUL - no NUL-free raw record in MAIN. */
@@ -222,56 +186,8 @@ TEST(dump_a_nul_raw_keys_gh1235, dump_a_represents_nul_named_table_as_v4) {
  * looking at the record) - one with a NUL at offset 1, one NUL-free - plus
  * the named table. Both raw records must ride the trailing section, not
  * break the dump: the base lost the NUL-keyed one silently and failed the
- * dump with a spurious EINVAL on the NUL-free one.
- *
- * The length is derived from the opened env's own geometry, never
- * hard-coded (the page-size independence rule of tests/AGENTS.md): the
- * public mdbx_env_get_maxkeysize_ex(_, MDBX_DUPSORT) is computed by
- * the engine as the very `leaf_nodemax - NODESIZE - sizeof(tree_t)`
- * expression that dbi_open() bounds a table name with (the TABLE_NAME_MAX
- * note in src/cogs.h), so it tracks the page size: a 1990-byte key was
- * over-long only for the 4 KiB pages, on the 16 KiB ones (macOS arm64) the
- * bound is ~8 KiB and the MDBX_EINVAL leg was never exercised. The margin
- * is the half of the gap to MAIN's own key limit - the
- * mdbx_env_get_maxkeysize_ex(_, MDBX_DB_DEFAULTS) flavour, the bound a
- * plain record key must stay within to be insertable - so the derived key
- * rides strictly above the name bound with the other half of the window in
- * reserve. Both ends of the window are asserted, making the leg's premise
- * checked, not assumed; no numeric floor is applied, as it could only fire
- * where it would break the insertability premise (a sub-4KiB default page
- * size, which no supported host has). */
-void create_long_raw_keys_db(const char *path, std::vector<char> &long_nul_key, std::vector<char> &long_free_key) {
-  mdbx::env_managed env = open_shape_env(path);
-
-  const int name_bound = mdbx_env_get_maxkeysize_ex(env.handle(), MDBX_DUPSORT);
-  const int put_bound = mdbx_env_get_maxkeysize_ex(env.handle(), MDBX_DB_DEFAULTS);
-  ASSERT_GT(name_bound, 0) << "the public table-name bound must be available";
-  ASSERT_GE(put_bound, name_bound) << "MAIN's own key limit must leave room above the name bound";
-  const size_t long_key_size = (size_t)name_bound + ((size_t)(put_bound - name_bound) + 2) / 2;
-  ASSERT_GT(long_key_size, (size_t)name_bound) << "the derived key must exceed the table-name bound";
-  ASSERT_LE(long_key_size, (size_t)put_bound) << "the derived key must stay insertable into MAIN";
-
-  mdbx::txn_managed txn = env.start_write();
-  MDBX_dbi named = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "named", MDBX_CREATE, &named));
-  MDBX_val k = {(void *)"nk", 2}, v = {(void *)"nv", 2};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), named, &k, &v, MDBX_UPSERT));
-  MDBX_dbi main_dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &main_dbi));
-  long_nul_key.assign(long_key_size, 'a');
-  long_nul_key[1] = '\0';
-  long_free_key.assign(long_key_size, 'b');
-  {
-    MDBX_val rk = {long_nul_key.data(), long_nul_key.size()}, rv = {(void *)"lv", 2};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main_dbi, &rk, &rv, MDBX_UPSERT));
-  }
-  {
-    MDBX_val rk = {long_free_key.data(), long_free_key.size()}, rv = {(void *)"fv", 2};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main_dbi, &rk, &rv, MDBX_UPSERT));
-  }
-  ASSERT_NO_THROW(txn.commit());
-  ASSERT_NO_THROW(env.close());
-}
+ * dump with a spurious EINVAL on the NUL-free one. The keys come from the
+ * shared create_long_raw_keys_db() shape (tool-shapes.h++). */
 
 TEST(dump_a_nul_raw_keys_gh1235, dump_a_emits_over_long_raw_keys) {
   const env_files_guard guard({"issue1235-long.mdbx", "issue1235-long.dump", "issue1235-long-restored.mdbx"});
@@ -291,28 +207,7 @@ TEST(dump_a_nul_raw_keys_gh1235, dump_a_emits_over_long_raw_keys) {
 
   /* and mdbx_load restores both raw records */
   ASSERT_EQ(0, tool_runner::run({load_tool, "-q", "-f", dumpname, restored}));
-  {
-    mdbx::env_managed env = open_shape_env(restored);
-    mdbx::txn_managed txn = env.start_read();
-    MDBX_dbi dbi = 0;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_ACCEDE, &dbi));
-    MDBX_val rk = {long_nul_key.data(), long_nul_key.size()}, value = {nullptr, 0};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), dbi, &rk, &value));
-    ASSERT_EQ(2u, value.iov_len);
-    ASSERT_EQ(0, memcmp(value.iov_base, "lv", 2)) << "the over-long NUL-keyed record must be restored with its value";
-    MDBX_val fk = {long_free_key.data(), long_free_key.size()};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), dbi, &fk, &value));
-    ASSERT_EQ(2u, value.iov_len);
-    ASSERT_EQ(0, memcmp(value.iov_base, "fv", 2)) << "the over-long NUL-free record must be restored with its value";
-    MDBX_stat st;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn.handle(), dbi, &st, sizeof(st)));
-    ASSERT_EQ(3u, st.ms_entries)
-        << "MAIN must hold exactly the named-table registry record and the two restored raw ones";
-    MDBX_dbi named = 0;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "named", MDBX_DB_ACCEDE, &named));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn.handle(), named, &st, sizeof(st)));
-    ASSERT_EQ(1u, st.ms_entries) << "the named table must be restored in its own section";
-  }
+  verify_over_long_keys_env(restored, long_nul_key, long_free_key);
 }
 
 /* The atomic refusal shape: the dumpable named table `alpha` (its section

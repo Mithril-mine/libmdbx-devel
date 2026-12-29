@@ -7,21 +7,20 @@
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
 #include "mdbx.h++"
+#include "tool-shapes.h++"
 #include "tool_runner.h++"
 #include <gtest/gtest.h>
 
 #include "../../support/env-guard.h++"
 
-#include <algorithm>
 #include <cstddef>
-#include <cstdio>
 #include <cstring>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <vector>
 
 namespace {
+
+using namespace tool_shapes;
 
 /* Regression for https://github.com/Mithril-mine/libmdbx-devel/issues/1280:
  * the `mdbx_load -p` purge walk of MAIN classified only MDBX_INCOMPATIBLE as
@@ -39,112 +38,6 @@ namespace {
 
 static const std::string dump_tool = tool_runner::tool_path("mdbx_dump");
 static const std::string load_tool = tool_runner::tool_path("mdbx_load");
-
-std::string read_text(const std::string &path) {
-  std::ifstream in(path, std::ios::binary);
-  std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-  /* The tool opens its output by `freopen(outname, "w", stdout)` - the text
-   * mode translates LF to CRLF on Windows (the "LF, or CRLF on Windows" leg
-   * of dump-truncation-gh0070) - so the LF-shaped matches below strip the
-   * CR bytes first. */
-  text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
-  return text;
-}
-
-/* A record's bytes in the dump's bytevalue form: two lowercase hex digits
- * per byte, the line prefixed with a space. */
-static std::string bytevalue_hex(const char *bytes, size_t size) {
-  static const char digits[] = "0123456789abcdef";
-  std::string hex;
-  hex.reserve(size * 2);
-  for (size_t i = 0; i < size; ++i) {
-    hex.push_back(digits[(bytes[i] >> 4) & 15]);
-    hex.push_back(digits[bytes[i] & 15]);
-  }
-  return hex;
-}
-
-/* The shape under test opens with a modest 16 MiB upper bound (the
- * overwrite_live_dest_gh0058/59/71/72 idiom): the default ~8 GiB geometry
- * cannot be mapped by the spawned tools in the ASan cells (the sanitizer's
- * shadow accounting), and every shape here holds tiny records. */
-mdbx::env_managed open_shape_env(const char *path) {
-  return mdbx::env_managed(
-      path,
-      mdbx::env_managed::create_parameters().set_geometry(mdbx::geometry(-1, -1, 16 << 20)).set_file_mode_bits(0644),
-      mdbx::operate_parameters().set_max_maps(8).write_file_io().lazy_weak_tail(), false);
-}
-
-/* The issue's reproduction shape: a named table plus two MAIN raw records
- * whose keys exceed the engine's table-name bound - one NUL-bearing, one
- * NUL-free. The length is derived from the opened env's own geometry, never
- * hard-coded (the page-size independence rule of tests/AGENTS.md), the
- * dump-a-nul-raw-keys-gh1235 derivation: the public
- * mdbx_env_get_maxkeysize_ex(_, MDBX_DUPSORT) is computed by the engine as
- * the very `leaf_nodemax - NODESIZE - sizeof(tree_t)` expression that
- * dbi_open() bounds a table name with, so it tracks the page size, and the
- * key rides strictly above the name bound while staying within MAIN's own
- * insertable-key limit, with both ends of the window asserted. */
-void create_long_raw_keys_db(const char *path, std::vector<char> &long_nul_key, std::vector<char> &long_free_key) {
-  mdbx::env_managed env = open_shape_env(path);
-
-  const int name_bound = mdbx_env_get_maxkeysize_ex(env.handle(), MDBX_DUPSORT);
-  const int put_bound = mdbx_env_get_maxkeysize_ex(env.handle(), MDBX_DB_DEFAULTS);
-  ASSERT_GT(name_bound, 0) << "the public table-name bound must be available";
-  ASSERT_GE(put_bound, name_bound) << "MAIN's own key limit must leave room above the name bound";
-  const size_t long_key_size = (size_t)name_bound + ((size_t)(put_bound - name_bound) + 2) / 2;
-  ASSERT_GT(long_key_size, (size_t)name_bound) << "the derived key must exceed the table-name bound";
-  ASSERT_LE(long_key_size, (size_t)put_bound) << "the derived key must stay insertable into MAIN";
-
-  mdbx::txn_managed txn = env.start_write();
-  MDBX_dbi named = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "named", MDBX_CREATE, &named));
-  MDBX_val k = {(void *)"nk", 2}, v = {(void *)"nv", 2};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), named, &k, &v, MDBX_UPSERT));
-  MDBX_dbi main_dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &main_dbi));
-  long_nul_key.assign(long_key_size, 'a');
-  long_nul_key[1] = '\0';
-  long_free_key.assign(long_key_size, 'b');
-  {
-    MDBX_val rk = {long_nul_key.data(), long_nul_key.size()}, rv = {(void *)"lv", 2};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main_dbi, &rk, &rv, MDBX_UPSERT));
-  }
-  {
-    MDBX_val rk = {long_free_key.data(), long_free_key.size()}, rv = {(void *)"fv", 2};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), main_dbi, &rk, &rv, MDBX_UPSERT));
-  }
-  ASSERT_NO_THROW(txn.commit());
-  ASSERT_NO_THROW(env.close());
-}
-
-/* The restored database must hold exactly what the source's dump restores:
- * the named table with its record, and MAIN holding the named-table
- * registry record plus both raw ones with their values. */
-void verify_restored_env(const char *path, const std::vector<char> &long_nul_key,
-                         const std::vector<char> &long_free_key) {
-  mdbx::env_managed env = open_shape_env(path);
-  mdbx::txn_managed txn = env.start_read();
-  MDBX_dbi dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_ACCEDE, &dbi));
-  MDBX_val value = {nullptr, 0};
-  MDBX_val rk = {(void *)long_nul_key.data(), long_nul_key.size()};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), dbi, &rk, &value));
-  ASSERT_EQ(2u, value.iov_len);
-  ASSERT_EQ(0, memcmp(value.iov_base, "lv", 2)) << "the over-long NUL-keyed record must be restored with its value";
-  MDBX_val fk = {(void *)long_free_key.data(), long_free_key.size()};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_get(txn.handle(), dbi, &fk, &value));
-  ASSERT_EQ(2u, value.iov_len);
-  ASSERT_EQ(0, memcmp(value.iov_base, "fv", 2)) << "the over-long NUL-free record must be restored with its value";
-  MDBX_stat st;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn.handle(), dbi, &st, sizeof(st)));
-  ASSERT_EQ(3u, st.ms_entries)
-      << "MAIN must hold exactly the named-table registry record and the two restored raw ones";
-  MDBX_dbi named = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "named", MDBX_DB_ACCEDE, &named));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn.handle(), named, &st, sizeof(st)));
-  ASSERT_EQ(1u, st.ms_entries) << "the named table must keep its record";
-}
 
 TEST(load_purge_longkey_gh1280, load_p_purges_over_long_keyed_raw_records) {
   const env_files_guard guard({"issue1280.mdbx", "issue1280.dump", "issue1280-restored.mdbx", "issue1280-redump.dump"});
@@ -171,7 +64,7 @@ TEST(load_purge_longkey_gh1280, load_p_purges_over_long_keyed_raw_records) {
    * dump and the same destination the `-p` run below gets) */
   ASSERT_EQ(0, tool_runner::run({load_tool, "-q", "-f", dumpname, restored}))
       << "a plain load must restore the dump with the over-long-keyed raw records";
-  verify_restored_env(restored, long_nul_key, long_free_key);
+  verify_over_long_keys_env(restored, long_nul_key, long_free_key);
   ASSERT_EQ(0, tool_runner::run({load_tool, "-q", "-f", dumpname, restored}))
       << "a plain load over the existing database must accept the same dump";
 
@@ -183,7 +76,7 @@ TEST(load_purge_longkey_gh1280, load_p_purges_over_long_keyed_raw_records) {
       << "`mdbx_load -p` must purge the over-long-keyed raw records the dump emits and the plain load restores";
 
   /* the purge must leave exactly what the plain load leaves */
-  verify_restored_env(restored, long_nul_key, long_free_key);
+  verify_over_long_keys_env(restored, long_nul_key, long_free_key);
   ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", redumpname, restored}));
   EXPECT_EQ(text, read_text(redumpname)) << "the purged load must reproduce the source dump";
 }
@@ -295,19 +188,19 @@ TEST(load_purge_longkey_gh1280, load_append_mode_keeps_main_section) {
    * exit 1 with mdbx_dbi_open_ex2() error 22 at the trailing MAIN section */
   ASSERT_EQ(0, tool_runner::run({load_tool, "-q", "-a", "-f", dumpname, restored}))
       << "`mdbx_load -a` must load a dump carrying a main-table section";
-  verify_restored_env(restored, long_nul_key, long_free_key);
+  verify_over_long_keys_env(restored, long_nul_key, long_free_key);
 
   /* re-append over the existing destination: the named section reopens and
    * the MAIN section's records append over their existing copies */
   ASSERT_EQ(0, tool_runner::run({load_tool, "-q", "-a", "-f", dumpname, restored}))
       << "`mdbx_load -a` over the existing destination must re-append the same records";
-  verify_restored_env(restored, long_nul_key, long_free_key);
+  verify_over_long_keys_env(restored, long_nul_key, long_free_key);
 
   /* the purge load in the append mode: the walk purges the destination's
    * over-long raw records and the sections load with the append puts */
   ASSERT_EQ(0, tool_runner::run({load_tool, "-q", "-p", "-a", "-f", dumpname, purged}))
       << "`mdbx_load -p -a` must load a dump carrying a main-table section";
-  verify_restored_env(purged, long_nul_key, long_free_key);
+  verify_over_long_keys_env(purged, long_nul_key, long_free_key);
 }
 
 } // namespace

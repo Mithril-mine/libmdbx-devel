@@ -1091,7 +1091,7 @@ int main(int argc, char *argv[]) {
           }
           MDBX_dbi named_dbi;
           const int probe_rc = mdbx_dbi_open_ex2(txn, &purge_key, MDBX_DB_ACCEDE, &named_dbi, nullptr, nullptr);
-          if (probe_rc != MDBX_INCOMPATIBLE && probe_rc != MDBX_EINVAL) {
+          if (!tool_probe_is_raw_record(probe_rc)) {
             /* a table descriptor (or a probe error): never a raw record */
             if (unlikely(probe_rc != MDBX_SUCCESS)) {
               err = probe_rc;
