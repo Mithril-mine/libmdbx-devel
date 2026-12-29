@@ -85,6 +85,7 @@
 #include "../../support/env-guard.h++"
 #include "../../support/exit-code.h++"
 #include "../../support/fd-guard.h++"
+#include "../../support/forced-fault.h++"
 #include "../../support/sigpipe-guard.h++"
 #include "../../support/thread-guard.h++"
 #include "../test-env.h++"
@@ -112,6 +113,8 @@
 #include <vector>
 
 namespace {
+
+using mdbx_tst::forced_fault;
 
 const char *const kDb = "posix2001-owner.mdbx";
 const char *const kLck = "posix2001-owner.mdbx" MDBX_LOCK_SUFFIX;
@@ -162,26 +165,6 @@ lock_image held_by_me() {
   EXPECT_EQ(pthread_mutexattr_destroy(&ma), 0);
   return image;
 }
-
-/* The probe bus: forces the code of the site while the scope lasts. */
-class forced_fault {
-  const std::string request_;
-
-public:
-  /* the bus is built in and is switched on by the environment, as the CTest entry does */
-  static bool available() { return mdbx_tst_probes_active() && mdbx_tst_getenv("MDBX_PROBES"); }
-  forced_fault(const char *const site, const int code) : request_(std::string("fault ").append(site)) {
-    char reply[256];
-    const std::string arm = std::string(request_).append(" ").append(std::to_string(code));
-    EXPECT_EQ(mdbx_tst_probe_ctl(arm.c_str(), reply, sizeof(reply)), 0) << reply;
-  }
-  forced_fault(const forced_fault &) = delete;
-  ~forced_fault() {
-    char reply[256];
-    const std::string disarm = std::string(request_).append(" none");
-    EXPECT_EQ(mdbx_tst_probe_ctl(disarm.c_str(), reply, sizeof(reply)), 0) << reply;
-  }
-};
 
 /* How many times the site of the probe bus has been passed. */
 size_t seen(const char *const site) {

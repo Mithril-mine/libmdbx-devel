@@ -224,6 +224,20 @@ int osal_fastmutex_release(osal_fastmutex_t *fastmutex) {
 
 /*----------------------------------------------------------------------------*/
 
+/* By the API of the system: because of a thread-local variable of the compiler a
+ * DLL made by MinGW would depend on the one of libgcc. */
+uint32_t osal_thread_serial(void) {
+  static mdbx_atomic_uint32_t last;
+  uint32_t mine = (uint32_t)(uintptr_t)TlsGetValue(globals.thread_serial_key);
+  if (unlikely(mine == 0)) {
+    do
+      mine = atomic_add32(&last, 1) + 1;
+    while (unlikely(mine == 0));
+    ENSURE(TlsSetValue(globals.thread_serial_key, (void *)(uintptr_t)mine));
+  }
+  return mine;
+}
+
 int osal_thread_create(osal_thread_t *thread, THREAD_RESULT(THREAD_CALL *start_routine)(void *), void *arg) {
   *thread = CreateThread(nullptr, 0, start_routine, arg, 0, nullptr);
   return *thread ? MDBX_SUCCESS : (int)GetLastError();

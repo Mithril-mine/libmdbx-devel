@@ -824,6 +824,17 @@ LIBMDBX_API ptrdiff_t mdbx_tst_lck_wrt_lock_bytes(const MDBX_env *env, void *buf
  * \ingroup c_testing */
 LIBMDBX_API int mdbx_tst_lck_poke_lock_bytes(const MDBX_env *env, bool reader_table, const void *buf, size_t bytes);
 
+/** \brief Forgets the write transaction left by a dead thread, for the
+ * environment to be closed.
+ *
+ * Unless the lock is recovered after the death of its owner, the close is
+ * refused with MDBX_BUSY for ever, so the memory is leaked, and on Windows the
+ * files can not be deleted. For the thread-id-gh1320 unit.
+ *
+ * \param env  The environment, it is good for the close only afterwards.
+ * \ingroup c_testing */
+LIBMDBX_API void mdbx_tst_env_forget_writer(MDBX_env *env);
+
 /** \brief Probes the process-liveness byte of the lock file for the given
  * pid (the internal \ref lck_livepid_check wrapper for testing).
  * \param env  The environment whose lock file to probe.

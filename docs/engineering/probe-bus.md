@@ -247,6 +247,9 @@ CI: `.github/workflows/ci-probes.yml` (ubuntu/windows/macos). Явные спи�
   `lck_rescue_begin()` и `lck_rescue_end_err` в `lck_rescue_end()`
   (`src/lck-posix.c`) — отказ файлового замка спасателя и отказ его снятия.
   Тест `posix2001-owner` опирается на все, кроме `ipclock_nameless`.
+- `src/osal/posix/osal-thread.c` — FAULT-точка `thread_id` задаёт номер, который система
+  «выдала» потоку при первом вопросе о нём: так разыгрывается повтор номера
+  завершившегося потока. Использует тест `thread-id-gh1320`.
 - `src/osal/osal.h` — redirect аллокаций под `MDBX_PROBES` + `osal_*_raw`, в cutoff.
 - `src/atomics-types.h` / `src/atomics-ops.h` — `mdbx_atomic_size_t` и helpers.
 - `CMakeLists.txt` — option `MDBX_PROBES` (OFF, dist-cutoff);

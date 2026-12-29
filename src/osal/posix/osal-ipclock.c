@@ -133,24 +133,8 @@ static inline uint32_t mutex_owner(const osal_ipclock_t *ipc) {
   return mutex_owner_of(atomic_load32(mutex_word(ipc, mutex_layout.owner_word), mo_AcquireRelease));
 }
 
-/* The id of the calling thread: the one which the C library writes into a mutex. */
-static uint32_t mutex_self(void) {
-#if defined(__BIONIC__)
-  return (uint32_t)gettid();
-#elif defined(PTHREAD_ERRORCHECK_MUTEX_INITIALIZER_NP)
-  /* glibc knows the id, but gettid() is a system call there. A mutex on the
-   * stack shows it several times faster, and is right in a forked child too. */
-  osal_ipclock_t probe = PTHREAD_ERRORCHECK_MUTEX_INITIALIZER_NP;
-  pthread_mutex_trylock(&probe);
-  const uint32_t self = mutex_owner(&probe);
-  pthread_mutex_unlock(&probe);
-  return self;
-#elif defined(SYS_gettid)
-  return (uint32_t)syscall(SYS_gettid);
-#else
-  return 0;
-#endif
-}
+/* The id of the calling thread: the C libraries of Linux write the same one into a mutex. */
+static inline uint32_t mutex_self(void) { return (uint32_t)osal_thread_self(); }
 
 /* Asks the kernel about a thread of the process: MDBX_SUCCESS when there is such
  * a thread, ESRCH when there is none, otherwise there is no answer. */
@@ -294,8 +278,8 @@ __cold static int mutex_rescue(MDBX_env *env, osal_ipclock_t *ipc) {
   if (owner == 0)
     return MDBX_BUSY;
   const bool own_id = owner == mutex_self();
-  if (own_id && (mutex_layout.owner_is_lock ||
-                 (env->basal_txn && env->basal_txn->owner == osal_thread_self() && ipc == &env->lck->wrt_lock)))
+  if (own_id &&
+      (mutex_layout.owner_is_lock || (env->basal_txn && env_wrlocked_by_me(env) && ipc == &env->lck->wrt_lock)))
     return EDEADLK;
   if (!owner_is_dead(env, owner))
     return MDBX_BUSY;

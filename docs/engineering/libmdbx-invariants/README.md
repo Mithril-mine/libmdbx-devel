@@ -37,6 +37,7 @@
 | [lemma-lck-region-wipe-guard.md](lemma-lck-region-wipe-guard.md) | Сторож второй инициализации lock-региона |
 | [lemma-nonrobust-mutex-never-prio-inherit.md](lemma-nonrobust-mutex-never-prio-inherit.md) | Межпроцессный не-robust мьютекс создаётся без наследования приоритета |
 | [lemma-nonrobust-mutex-takeover.md](lemma-nonrobust-mutex-takeover.md) | Не-robust мьютекс забирает у мёртвого владельца ровно один, у живого — никто |
+| [lemma-thread-identity.md](lemma-thread-identity.md) | Библиотека различает потоки по номеру системы, `pthread_t` нужен только пользователю |
 | [windows-reader-mapping-never-moved-until-per-txn-base.md](windows-reader-mapping-never-moved-until-per-txn-base.md) | Отображение читателя не перемещается — RDONLY-выборка роста не получает MAY_MOVE до per-transaction базового указателя (2026-12-27); Windows-выборка same-address-only |
 
 Леммы и инварианты цитируются по слагу тега `<!-- @anchor: slug -->` (тег
@@ -48,7 +49,7 @@
 Что этим документом ещё не описано — ведётся по [AGENTS.md](../../../AGENTS.md), `@anchor:agents-md-doc-map`:
 отсутствие леммы здесь — не свидетельство отсутствия требования. По состоянию
 на 2026-12-28 документ не называет — в тексте каталога до этого раздела
-(19 файлов, включая этот README без самого раздела), —
+(20 файлов, включая этот README без самого раздела), —
 ни именем файла без расширения (регистр не важен, дефис и подчёркивание
 опускаются, достаточно подстрочного вхождения), ни именем функции,
 определённой в этом файле (достаточно вхождения имени с границами слова), —

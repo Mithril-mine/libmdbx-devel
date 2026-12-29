@@ -8,6 +8,7 @@
 struct gc_reclaiming_obstacle {
   mdbx_pid_t pid;
   mdbx_tid_t tid;
+  mdbx_thread_t thread;
   txnid_t txnid;
 };
 

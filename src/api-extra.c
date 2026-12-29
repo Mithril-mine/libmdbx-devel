@@ -131,10 +131,12 @@ __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, voi
       const mdbx_pid_t pid = atomic_load_pid(&slot->pid, mo_AcquireRelease);
       if (!pid)
         continue;
+      jitter4testing(true);
       txnid_t txnid = safe64_read(&slot->txnid);
-      const uint64_t tid = atomic_load64(&slot->tid, mo_Relaxed);
+      const uint64_t tid = atomic_load64(&slot->tid, mo_AcquireRelease);
       const pgno_t pages_used = atomic_load32(&slot->snapshot_pages_used, mo_Relaxed);
       const uint64_t reader_pages_retired = atomic_load64(&slot->snapshot_pages_retired, mo_Relaxed);
+      jitter4testing(true);
       /* The acquire re-reads of the data fields precede the final acquire re-read of the
        * txnid - the `mvcc_snapshot_oldest_rw()` shape: an acquire read of the fresh data
        * synchronizes with the publication's release-stores of the data fields (C11
@@ -143,8 +145,13 @@ __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, voi
        * checks then force the re-read of the slot instead of passing a torn pair to the
        * user's callback; the lemma `@anchor:reader-slot-double-read-validation-fence`
        * (docs/engineering/libmdbx-invariants/lemma-reader-slot-double-read-validation-fence.md) states the rule. */
-      if (unlikely(pid != atomic_load_pid(&slot->pid, mo_AcquireRelease) ||
-                   tid != atomic_load64(&slot->tid, mo_AcquireRelease) ||
+      if (unlikely(pid != atomic_load_pid(&slot->pid, mo_AcquireRelease)))
+        goto retry_reader;
+      jitter4testing(true);
+      /* right here, between the pid and the tid: see rdt_thread_read() */
+      const mdbx_thread_t thread = rdt_thread_read(env, slot);
+      jitter4testing(true);
+      if (unlikely(tid != atomic_load64(&slot->tid, mo_AcquireRelease) ||
                    pages_used != atomic_load32(&slot->snapshot_pages_used, mo_AcquireRelease) ||
                    reader_pages_retired != atomic_load64(&slot->snapshot_pages_retired, mo_AcquireRelease) ||
                    txnid != safe64_read(&slot->txnid)))
@@ -256,7 +263,7 @@ __cold int mdbx_reader_list(const MDBX_env *env, MDBX_reader_list_func func, voi
         MPROBE_WATCH(reader_list_zeroed_row, (unsigned)txnid);
         continue;
       }
-      rc = func(ctx, ++serial, (unsigned)i, pid, (mdbx_tid_t)((intptr_t)tid), txnid, lag, bytes_used, bytes_retained);
+      rc = func(ctx, ++serial, (unsigned)i, pid, (mdbx_tid_t)tid, thread, txnid, lag, bytes_used, bytes_retained);
       if (unlikely(rc != MDBX_SUCCESS))
         break;
     }
@@ -349,7 +356,7 @@ int mdbx_txn_lock(MDBX_env *env, bool dont_wait) {
 
   if (unlikely(env->flags & MDBX_RDONLY))
     return LOG_IFERR(MDBX_EACCESS);
-  if (dont_wait && unlikely(env->basal_txn->owner || (env->basal_txn->flags & MDBX_TXN_FINISHED) == 0))
+  if (dont_wait && unlikely(env_wrlocked_by_me(env)))
     return LOG_IFERR(MDBX_BUSY);
 
   return LOG_IFERR(lck_txn_lock(env, dont_wait));
@@ -363,7 +370,7 @@ int mdbx_txn_unlock(MDBX_env *env) {
   if (unlikely(env->flags & MDBX_RDONLY))
     return LOG_IFERR(MDBX_EACCESS);
 #if MDBX_TXN_CHECKOWNER
-  if (unlikely(env->basal_txn->owner != osal_thread_self()))
+  if (unlikely(!env_wrlocked_by_me(env)))
     return LOG_IFERR(MDBX_THREAD_MISMATCH);
 #endif /* MDBX_TXN_CHECKOWNER */
   if (unlikely((env->basal_txn->flags & MDBX_TXN_FINISHED) == 0))

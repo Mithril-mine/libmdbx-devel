@@ -158,13 +158,12 @@ struct foreign_slot_probe {
   bool foreign_found = false;
 };
 
-static int foreign_slot_probe_fn(void *ctx, int num, int slot, mdbx_pid_t pid, mdbx_tid_t thread, uint64_t txnid,
-                                 uint64_t lag, size_t bytes_used, size_t bytes_retained) noexcept {
+static int foreign_slot_probe_fn(void *ctx, int num, int slot, mdbx_pid_t pid, mdbx_tid_t, mdbx_thread_t,
+                                 uint64_t txnid, uint64_t lag, size_t bytes_used, size_t bytes_retained) noexcept {
   (void)num;
   (void)slot;
   (void)txnid;
   (void)lag;
-  (void)thread;
   (void)bytes_used;
   (void)bytes_retained;
   foreign_slot_probe *probe = static_cast<foreign_slot_probe *>(ctx);

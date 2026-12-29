@@ -793,7 +793,7 @@ int mdbx_txn_amend(MDBX_txn *rtxn, MDBX_txn **ptxn, MDBX_txn_flags_t flags, void
     return LOG_IFERR(MDBX_BAD_TXN);
 
   /* avoid recursive deadlock */
-  if (env->txn && env->basal_txn->owner == osal_thread_self())
+  if (env->txn && env_wrlocked_by_me(env))
     return LOG_IFERR(MDBX_TXN_OVERLAPPING);
 
   /* first check that there were no new commits */

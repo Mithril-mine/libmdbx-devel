@@ -209,8 +209,8 @@ TEST(api_contract_gh0319, pp6_dp_initial_not_truncated) {
 #ifndef _WIN32
 /* Item 7: mvcc_bind_slot() must not return MDBX_READERS_FULL after it has
    just freed dead slots. The reader table's effective capacity is rounded
-   up by the lock file setup (src/lck.c), so enough children are spawned to
-   occupy every slot; the parent verifies MDBX_READERS_FULL while the
+   up by the lock file setup (src/lck.c), so the children occupy as many
+   slots as there are in fact; the parent verifies MDBX_READERS_FULL while the
    children are alive and holds its environment open across the kills.
    POSIX-only (fork + kill). */
 
@@ -225,21 +225,24 @@ static bool wait_byte(int fd, char *out) {
 TEST(api_contract_gh0319, pp7_readers_full_after_dead_cleanup) {
   const env_files_guard guard({kDb});
   unit_engine_logger engine_record;
+  size_t places = 0;
   {
     /* the bootstrap environment is closed before the fork loop below; it
      * stays robust-synchronous (no .lazy_weak_tail()) because the unit's
      * contract is the multi-process coherence of the open mode flags: the
-     * 512 children below open the database with plain C flags, and a
+     * children below open the database with plain C flags, and a
      * durability mixing is refused with MDBX_INCOMPATIBLE */
     mdbx::env_managed parent(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
                              mdbx::operate_parameters().set_max_readers(2).write_file_io(), false);
+    places = parent.get_info().mi_maxreaders;
     ASSERT_NO_THROW(parent.close());
   }
 
   /* The lock file rounds its size up to the system page, so the effective
-   * slot capacity may be well above maxreaders; 512 children are enough to
-   * occupy the whole table at any plausible rounding. */
-  constexpr int kChildren = 512;
+   * slot capacity may be well above maxreaders, from about two hundred to
+   * several thousand by the size of the page. With MDBX_NOSTICKYTHREADS each
+   * transaction takes a slot of its own, so a few children occupy them all. */
+  constexpr int kChildren = 8;
   int ready[2], done[2];
   ASSERT_NE(pipe(ready), -1);
   ASSERT_NE(pipe(done), -1);
@@ -280,16 +283,19 @@ TEST(api_contract_gh0319, pp7_readers_full_after_dead_cleanup) {
       char c = 0;
       const bool opened = mdbx_env_create(&child) == MDBX_SUCCESS && child != nullptr &&
                           mdbx_env_set_maxreaders(child, 2) == MDBX_SUCCESS &&
-                          mdbx_env_open(child, kDb, MDBX_NOSUBDIR, 0644) == MDBX_SUCCESS;
-      MDBX_txn *txn = nullptr;
-      if (opened && mdbx_txn_begin(child, nullptr, (MDBX_txn_flags_t)MDBX_TXN_RDONLY, &txn) == MDBX_SUCCESS) {
+                          mdbx_env_open(child, kDb, MDBX_NOSUBDIR | MDBX_NOSTICKYTHREADS, 0644) == MDBX_SUCCESS;
+      size_t taken = 0;
+      for (MDBX_txn *txn = nullptr; opened && taken < places / kChildren + 1 &&
+                                    mdbx_txn_begin(child, nullptr, MDBX_TXN_RDONLY, &txn) == MDBX_SUCCESS;)
+        ++taken;
+      if (taken) {
         c = 1;
         if (write(ready[1], &c, 1) != 1)
           _exit(3);
-        /* the parent kills us while we hold the reader slot; do not exit */
+        /* the parent kills us while we hold the reader slots; do not exit */
         if (read(done[0], &c, 1) < 0)
           _exit(3);
-        mdbx_txn_abort(txn);
+        _exit(4);
       } else {
         c = 0;
         if (write(ready[1], &c, 1) != 1)
@@ -307,7 +313,7 @@ TEST(api_contract_gh0319, pp7_readers_full_after_dead_cleanup) {
 
   /* the parent's environment must be opened while the children are alive
      and hold the reader slots */
-  ASSERT_GT(started, 4) << "not enough children started their read transactions";
+  ASSERT_EQ(started, kChildren) << "not all of the children started their read transactions";
   /* robust-synchronous, like the children's plain opens above: the
    * open-time rigorous check refuses a durability mixing among the
    * processes working with one database (MDBX_INCOMPATIBLE) */

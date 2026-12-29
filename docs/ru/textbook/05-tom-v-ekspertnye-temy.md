@@ -193,10 +193,14 @@
 ```c
 typedef int (*MDBX_hsr_func)(const MDBX_env *env, const MDBX_txn *txn,
                              mdbx_pid_t pid, mdbx_tid_t tid,
+                             mdbx_thread_t thread,
                              uint64_t laggard, unsigned gap,
                              size_t space, int retry);
 ```
 
+- `pid`, `tid` — процесс и поток читателя в номерах системы; этой пары достаточно, чтобы
+  отправить сигнал именно этому потоку;
+- `thread` — тот же поток в виде `pthread_t`, имеет смысл только внутри своего процесса;
 - `laggard` — отставание проблемного читателя;
 - `gap` — число попыток;
 - `space` — объём, который освободится после завершения читателя;
@@ -231,7 +235,7 @@ typedef int (*MDBX_hsr_func)(const MDBX_env *env, const MDBX_txn *txn,
 // удерживающих старые снапшоты. Здесь: сообщаем о событии, просим читателя
 // освободить снапшот и ждём его, после чего возвращаем MDBX_RESULT_TRUE
 // («проблема устранена» — писатель продолжит).
-int hsr_callback(const MDBX_env *, const MDBX_txn *, mdbx_pid_t pid, mdbx_tid_t tid, uint64_t laggard,
+int hsr_callback(const MDBX_env *, const MDBX_txn *, mdbx_pid_t pid, mdbx_tid_t tid, mdbx_thread_t, uint64_t laggard,
                  unsigned gap, size_t space, int retry) noexcept {
   std::cout << "hsr invoked: laggard pid=" << pid << " tid=" << tid << " lag=" << laggard << " gap=" << gap
             << " space=" << space << " retry=" << retry << "\n";
@@ -253,6 +257,7 @@ int hsr_callback(const MDBX_env *, const MDBX_txn *, mdbx_pid_t pid, mdbx_tid_t 
 ```c
 static int my_hsr(const MDBX_env *env, const MDBX_txn *txn,
                   mdbx_pid_t pid, mdbx_tid_t tid,
+                  mdbx_thread_t thread,
                   uint64_t laggard, unsigned gap,
                   size_t space, int retry) {
     fprintf(stderr, "HSR: reader pid=%d lag=%llu space=%zu retry=%d\n",
@@ -271,7 +276,7 @@ mdbx_env_set_hsr(env, my_hsr);
 ### 29.7. Резюме главы 29
 
 - HSR — колбэк разрешения конфликта с долгими читателями.
-- Параметры: laggard/gap/space/retry; возвраты 0/1/2+.
+- Параметры: pid/tid/thread, laggard/gap/space/retry; возвраты 0/1/2+.
 - Типовые стратегии: ждать/убить/расти.
 - С SAFE_NOSYNC управляйте ростом через авто-sync.
 
@@ -330,7 +335,7 @@ Exit-код: `0` = ошибок нет.
     // Список читателей (RLT).
     struct visitor {
       int operator()(const mdbx::env::reader_info &ri, int) {
-        std::cout << "reader slot=" << ri.slot << " pid=" << ri.pid << " tid=" << ri.thread
+        std::cout << "reader slot=" << ri.slot << " pid=" << ri.pid << " tid=" << ri.tid
                   << " txnid=" << ri.transaction_id << " lag=" << ri.transaction_lag << "\n";
         return mdbx::continue_loop;
       }

@@ -232,8 +232,9 @@ protected:
               MDBX_put_flags_t flags, bool hush_keygen_mistakes = true);
   int remove(const keygen::buffer &akey, const keygen::buffer &adata);
 
-  static int hsr_callback(const MDBX_env *env, const MDBX_txn *txn, mdbx_pid_t pid, mdbx_tid_t tid, uint64_t laggard,
-                          unsigned gap, size_t space, int retry) MDBX_CXX17_NOEXCEPT;
+  static int hsr_callback(const MDBX_env *env, const MDBX_txn *txn, mdbx_pid_t pid, mdbx_tid_t tid,
+                          mdbx_thread_t thread, uint64_t laggard, unsigned gap, size_t space,
+                          int retry) MDBX_CXX17_NOEXCEPT;
 
   MDBX_env_flags_t actual_env_mode{MDBX_ENV_DEFAULTS};
   bool is_nested_txn_available() const { return (actual_env_mode & MDBX_WRITEMAP) == 0; }

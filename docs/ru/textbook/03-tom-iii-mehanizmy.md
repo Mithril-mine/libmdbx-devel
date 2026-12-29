@@ -209,7 +209,7 @@ CoW и MVCC.
     // Перечислить читателей: слот читателя имеет lag > 0.
     struct visitor {
       int operator()(const mdbx::env::reader_info &ri, int) {
-        std::cout << "reader slot: pid=" << ri.pid << " tid=" << ri.thread << " txnid=" << ri.transaction_id
+        std::cout << "reader slot: pid=" << ri.pid << " tid=" << ri.tid << " txnid=" << ri.transaction_id
                   << " lag=" << ri.transaction_lag << "\n";
         return mdbx::continue_loop;
       }
@@ -798,7 +798,7 @@ dump+load (`-a`).
 > `MDBX_ENOSYS`, а не зависанием.
 
 При этом фактическая проверка совместимости при открытии использует не сырую сигнатуру, а
-производный хеш `MDBX_LOCK_FORMAT` — он смешивает сигнатуру флавора с `sizeof(reader_slot_t)`
+производный хеш `MDBX_LOCK_FORMAT` — он смешивает сигнатуру флавора с размером записи читателя
 и офсетами ключевых полей структуры `lck_t`, так что приведённые константы — лишь «база»,
 уникальная для формата примитива, а полный паспорт учитывает и раскладку остальных полей.
 
@@ -834,11 +834,13 @@ dump+load (`-a`).
 
 ```
 txnid (atomic)          номер снапшота (INVALID_TXNID = свободен)
-tid                     владелец; PARKED = UINT64_MAX, OUSTED = UINT64_MAX-1
+tid                     владелец, системный номер потока; PARKED = UINT64_MAX, OUSTED = UINT64_MAX-1
 pid                     процесс-владелец
 snapshot_pages_used     first_unallocated на момент снапшота
 snapshot_pages_retired  сколько страниц удерживает от переиспользования
 ```
+
+За таблицей следует массив с `pthread_t` каждого читателя. Он нужен только пользователю.
 
 Живость слотов проверяется средствами ОС (защита от повторного использования pid/tid). stale-слоты
 не сканируются поштучно — таблица целиком реинициализируется, когда LCK открывает единственный

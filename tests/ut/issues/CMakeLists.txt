@@ -232,7 +232,8 @@ add_gtest_unit(t_issues-cxx-api options-flags-roundtrip-gh0318 SUITE options_fla
 add_gtest_merged(t_issues-fork SOURCES
         "api-contract-gh0319.c++"
         "envinfo-mode-gh0338.c++"
-        "env-delete-orphan-gh0345.c++")
+        "env-delete-orphan-gh0345.c++"
+        "thread-id-gh1320.c++")
 add_gtest_unit(t_issues-fork api-contract-gh0319 SUITE api_contract_gh0319 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-cursor-tree dupsort-seek-value-gh0378 SUITE dupsort_seek_value_gh0378 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-env-io ro-txn-corrupted-under-commit-gh0380 SUITE ro_txn_corrupted_under_commit_gh0380 LABELS "ut;ut.issues")
@@ -366,6 +367,10 @@ add_ut(env-delete-absent-files-gh0981 SOURCE "env-delete-absent-files-gh0981.c++
 
 add_gtest_unit(t_issues-txn absent-open-anomaly-gh0987 SUITE absent_open_anomaly_gh0987 LABELS "ut;ut.issues")
 add_gtest_unit(t_issues-txn open-by-name-not-stale-gh0995 SUITE open_by_name_not_stale_gh0995 LABELS "ut;ut.issues")
+# The repeated id of a thread is played through the probe bus on POSIX: the environment below switches it on in the
+# probes builds, it is inert elsewhere, and the case skips with the reason there.
+add_gtest_unit(t_issues-fork thread-id-gh1320 SUITE thread_id_gh1320 LABELS "ut;ut.issues")
+set_property(TEST thread-id-gh1320 APPEND PROPERTY ENVIRONMENT "MDBX_PROBES=1")
 
 # load-nul-byte-silent-truncation/load-purge-multitable-trailing-main of https://github.com/Mithril-mine/libmdbx-devel/issues/485 need the dump/load tool binaries (the gh0070 pattern).
 if(MDBX_BUILD_TOOLS)

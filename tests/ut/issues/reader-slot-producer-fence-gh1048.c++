@@ -810,14 +810,13 @@ struct observe_ctx_t {
   int own_rows_ok;
 };
 
-int observe_row(void *ctx, int num, int slot, mdbx_pid_t pid, mdbx_tid_t thread, uint64_t txnid, uint64_t lag,
+int observe_row(void *ctx, int num, int slot, mdbx_pid_t pid, mdbx_tid_t, mdbx_thread_t, uint64_t txnid, uint64_t lag,
                 size_t bytes_used, size_t bytes_retained) noexcept {
   observe_ctx_t *const c = static_cast<observe_ctx_t *>(ctx);
   shared_state *const st = c->st;
   (void)num;
   (void)slot;
   (void)pid;
-  (void)thread;
   (void)lag;
   (void)bytes_retained;
   if (txnid == 0)

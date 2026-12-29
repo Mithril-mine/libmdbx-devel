@@ -193,10 +193,14 @@ writer" conflict.
 ```c
 typedef int (*MDBX_hsr_func)(const MDBX_env *env, const MDBX_txn *txn,
                              mdbx_pid_t pid, mdbx_tid_t tid,
+                             mdbx_thread_t thread,
                              uint64_t laggard, unsigned gap,
                              size_t space, int retry);
 ```
 
+- `pid`, `tid` — the process and the thread of the reader by the numbers of the system;
+  the pair is enough to send a signal to the very thread;
+- `thread` — the same thread as a `pthread_t`, makes sense only within its own process;
 - `laggard` — the lag of the problematic reader;
 - `gap` — the number of attempts;
 - `space` — the volume that will be freed after the reader finishes;
@@ -231,7 +235,7 @@ affect it. Growth must be managed via auto-sync (`syncbytes`/`syncperiod`).
 // holding old snapshots. Here: report the event, ask the reader to
 // release the snapshot and wait for it, then return MDBX_RESULT_TRUE
 // ("problem resolved" — the writer will continue).
-int hsr_callback(const MDBX_env *, const MDBX_txn *, mdbx_pid_t pid, mdbx_tid_t tid, uint64_t laggard,
+int hsr_callback(const MDBX_env *, const MDBX_txn *, mdbx_pid_t pid, mdbx_tid_t tid, mdbx_thread_t, uint64_t laggard,
                  unsigned gap, size_t space, int retry) noexcept {
   std::cout << "hsr invoked: laggard pid=" << pid << " tid=" << tid << " lag=" << laggard << " gap=" << gap
             << " space=" << space << " retry=" << retry << "\n";
@@ -253,6 +257,7 @@ Full code: [36-hsr.c++](examples/c++/36-hsr.c++).
 ```c
 static int my_hsr(const MDBX_env *env, const MDBX_txn *txn,
                   mdbx_pid_t pid, mdbx_tid_t tid,
+                  mdbx_thread_t thread,
                   uint64_t laggard, unsigned gap,
                   size_t space, int retry) {
     fprintf(stderr, "HSR: reader pid=%d lag=%llu space=%zu retry=%d\n",
@@ -271,7 +276,7 @@ mdbx_env_set_hsr(env, my_hsr);
 ### 29.7. Summary of chapter 29
 
 - HSR — a callback for resolving conflicts with long readers.
-- Parameters: laggard/gap/space/retry; returns 0/1/2+.
+- Parameters: pid/tid/thread, laggard/gap/space/retry; returns 0/1/2+.
 - Typical strategies: wait/kill/grow.
 - With SAFE_NOSYNC manage growth via auto-sync.
 
@@ -330,7 +335,7 @@ Sanitizers: `ENABLE_ASAN`/`ENABLE_UBSAN`/`ENABLE_MEMCHECK`; TSAN is not in CMake
     // List of readers (RLT).
     struct visitor {
       int operator()(const mdbx::env::reader_info &ri, int) {
-        std::cout << "reader slot=" << ri.slot << " pid=" << ri.pid << " tid=" << ri.thread
+        std::cout << "reader slot=" << ri.slot << " pid=" << ri.pid << " tid=" << ri.tid
                   << " txnid=" << ri.transaction_id << " lag=" << ri.transaction_lag << "\n";
         return mdbx::continue_loop;
       }

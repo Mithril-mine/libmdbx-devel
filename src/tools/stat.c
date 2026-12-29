@@ -58,23 +58,24 @@ static void help(void) {
   exit(EXIT_SUCCESS);
 }
 
-static int reader_list_func(void *ctx, int num, int slot, mdbx_pid_t pid, mdbx_tid_t thread, uint64_t txnid,
-                            uint64_t lag, size_t bytes_used, size_t bytes_retained) {
+static int reader_list_func(void *ctx, int num, int slot, mdbx_pid_t pid, mdbx_tid_t tid, mdbx_thread_t thread,
+                            uint64_t txnid, uint64_t lag, size_t bytes_used, size_t bytes_retained) {
   (void)ctx;
   if (num == 1)
     printf("Reader Table\n"
-           "   #\tslot\t%10s %*s %20s %10s %13s %13s\n",
-           "pid", (int)sizeof(size_t) * 2, "thread", "txnid", "lag", "used", "retained");
+           "   #\tslot\t%10s %10s %*s %20s %10s %13s %13s\n",
+           "pid", "tid", (int)sizeof(size_t) * 2, "thread", "txnid", "lag", "used", "retained");
 
-  char thread_buf[32], *thread_str;
-  if (thread == (mdbx_tid_t)((uintptr_t)MDBX_TID_TXN_OUSTED))
-    thread_str = "ousted";
-  else if (thread == (mdbx_tid_t)((uintptr_t)MDBX_TID_TXN_PARKED))
-    thread_str = "parked";
+  char tid_buf[32], *tid_str;
+  if (tid == (mdbx_tid_t)MDBX_TID_TXN_OUSTED)
+    tid_str = "ousted";
+  else if (tid == (mdbx_tid_t)MDBX_TID_TXN_PARKED)
+    tid_str = "parked";
   else
-    snprintf(thread_str = thread_buf, sizeof(thread_buf), "%" PRIxPTR, (uintptr_t)thread);
+    snprintf(tid_str = tid_buf, sizeof(tid_buf), "%" PRIu64, (uint64_t)tid);
 
-  printf(" %3d)\t[%d]\t%10" PRIdSIZE " %*s", num, slot, (size_t)pid, (int)sizeof(size_t) * 2, thread_str);
+  printf(" %3d)\t[%d]\t%10" PRIdSIZE " %10s %*" PRIxPTR, num, slot, (size_t)pid, tid_str, (int)sizeof(size_t) * 2,
+         (uintptr_t)thread);
 
   if (txnid) {
     char buf_bytes_used[42], buf_bytes_retained[42];

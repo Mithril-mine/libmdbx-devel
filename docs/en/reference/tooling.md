@@ -197,7 +197,7 @@ mdbx_stat -a -e database.mdb     # env info + all tables
 | `-a` | Display the status of all tables. |
 | `-s table` | Display the status of a specific table. |
 | `-f` | Display GC/freelist info. `-ff` — summarize each GC entry, `-fff` — full list of page IDs. |
-| `-r` | Display the reader table (pid, thread, txn id). `-rr` — additionally check and clear stale reader entries. |
+| `-r` | Display the reader table (pid, tid, `pthread_t`, txn id). `-rr` — additionally check and clear stale reader entries. |
 | `-n` | Legacy option; single-file environments are detected automatically. |
 | `-h`/`--help` | Print a usage message and exit. |
 

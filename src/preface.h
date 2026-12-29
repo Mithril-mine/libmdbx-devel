@@ -814,6 +814,13 @@ __extern_C key_t ftok(const char *, int);
 #define __thread __declspec(thread)
 #endif /* __thread */
 
+/* The model of a thread-local variable is given explicitly as a workaround for a CLANG bug. */
+#if __has_attribute(tls_model) && (defined(__PIC__) || defined(__pic__) || MDBX_BUILD_SHARED_LIBRARY)
+#define MDBX_THREAD_LOCAL __thread __attribute__((tls_model("local-dynamic")))
+#else
+#define MDBX_THREAD_LOCAL __thread
+#endif /* MDBX_THREAD_LOCAL */
+
 #ifndef MDBX_EXCLUDE_FOR_GPROF
 #ifdef ENABLE_GPROF
 #define MDBX_EXCLUDE_FOR_GPROF __attribute__((__no_instrument_function__, __no_profile_instrument_function__))

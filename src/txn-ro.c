@@ -293,7 +293,7 @@ static int ro_start_continue(MDBX_txn *txn) {
   txn->owner =
       likely(slot) ? (uintptr_t)ro_slot_tid(slot) : ((env->flags & MDBX_NOSTICKYTHREADS) ? 0 : osal_thread_self());
 
-  if ((env->flags & MDBX_NOSTICKYTHREADS) == 0 && env->txn && unlikely(env->basal_txn->owner == txn->owner) &&
+  if ((env->flags & MDBX_NOSTICKYTHREADS) == 0 && env->txn && unlikely(env_wrlocked_by_me(env)) &&
       (globals.runtime_flags & MDBX_DBG_LEGACY_OVERLAP) == 0)
     return MDBX_TXN_OVERLAPPING;
 
@@ -524,7 +524,7 @@ int txn_ro_clone(const MDBX_txn *const origin, MDBX_txn *const clone) {
 
   MDBX_env *const env = origin->env;
   if (origin->flags & txn_ro_flat) {
-    if ((clone->flags & MDBX_NOSTICKYTHREADS) == 0 && env->txn && unlikely(env->basal_txn->owner == clone->owner) &&
+    if ((clone->flags & MDBX_NOSTICKYTHREADS) == 0 && env->txn && unlikely(env_wrlocked_by_me(env)) &&
         (globals.runtime_flags & MDBX_DBG_LEGACY_OVERLAP) == 0)
       return MDBX_TXN_OVERLAPPING;
 

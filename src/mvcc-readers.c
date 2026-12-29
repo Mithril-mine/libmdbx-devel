@@ -58,7 +58,14 @@ bsr_t mvcc_bind_slot(MDBX_env *env) {
   safe64_reset(&result.slot->txnid, true);
   if (slot == nreaders)
     env->lck->rdt_length.weak = (uint32_t)++nreaders;
-  result.slot->tid.weak = (env->flags & MDBX_NOSTICKYTHREADS) ? 0 : osal_thread_self();
+  const bool nosticky = (env->flags & MDBX_NOSTICKYTHREADS) != 0;
+  atomic_store64(&result.slot->tid, nosticky ? 0 : osal_thread_self(), mo_AcquireRelease);
+  jitter4testing(true);
+  /* With MDBX_NOSTICKYTHREADS each transaction takes a slot, but zero is there already: the cache line stays shared. */
+  const uint64_t handle = nosticky ? 0 : osal_thread_handle();
+  mdbx_atomic_uint64_t *const thread = rdt_thread(env, result.slot);
+  if (unlikely(thread->weak != handle))
+    atomic_store64(thread, handle, mo_AcquireRelease);
   atomic_store32(&result.slot->pid, env->pid, mo_AcquireRelease);
   TST_RDT_JOURNAL("mvcc_bind_slot:seize", slot, seize_prior, seize_begin);
   lck_rdt_unlock(env);
@@ -400,6 +407,7 @@ __cold bool mvcc_kick_laggards(MDBX_txn *txn, const txnid_t straggler,
   if (optional_obstacle) {
     optional_obstacle->pid = 0;
     optional_obstacle->tid = 0;
+    optional_obstacle->thread = (mdbx_thread_t)0;
     optional_obstacle->txnid = 0;
   }
 
@@ -475,6 +483,8 @@ __cold bool mvcc_kick_laggards(MDBX_txn *txn, const txnid_t straggler,
       break;
 
     mdbx_pid_t pid = atomic_load_pid(&stucked->pid, mo_AcquireRelease);
+    /* right here, between the pid and the tid: see rdt_thread_read() */
+    const mdbx_thread_t thread = rdt_thread_read(env, stucked);
     /* The pid comes from the externally-writable reader table; a non-positive
      * value is forged/corrupt and must never reach the (potentially
      * kill-capable) HSR callback, where POSIX kill() with pid<0 would target
@@ -492,7 +502,8 @@ __cold bool mvcc_kick_laggards(MDBX_txn *txn, const txnid_t straggler,
 
     if (optional_obstacle) {
       optional_obstacle->pid = pid;
-      optional_obstacle->tid = (mdbx_tid_t)((intptr_t)stucked_tid);
+      optional_obstacle->tid = (mdbx_tid_t)stucked_tid;
+      optional_obstacle->thread = thread;
       optional_obstacle->txnid = straggler;
     }
 
@@ -504,7 +515,7 @@ __cold bool mvcc_kick_laggards(MDBX_txn *txn, const txnid_t straggler,
     const uint64_t recent_retired = unaligned_peek_u64(4, recent.ptr_c->pages_retired);
     const size_t space =
         (recent_retired > stucked_retired) ? pgno2bytes(env, (pgno_t)(recent_retired - stucked_retired)) : 0;
-    int rc = callback(env, env->txn, pid, (mdbx_tid_t)((intptr_t)stucked_tid), straggler,
+    int rc = callback(env, env->txn, pid, (mdbx_tid_t)stucked_tid, thread, straggler,
                       (lag < UINT_MAX) ? (unsigned)lag : UINT_MAX, space, retry);
     if (rc < 0) {
       /* hsr returned error and/or agree MDBX_MAP_FULL error */
@@ -541,7 +552,8 @@ __cold bool mvcc_kick_laggards(MDBX_txn *txn, const txnid_t straggler,
     const txnid_t turn = orsi.oldest_txnid - straggler;
     if (turn)
       NOTICE("hsr-kick: done turn %" PRIaTXN " -> %" PRIaTXN " +%" PRIaTXN, straggler, orsi.oldest_txnid, turn);
-    callback(env, env->txn, 0, 0, straggler, (turn < UINT_MAX) ? (unsigned)turn : UINT_MAX, 0, -retry);
+    callback(env, env->txn, 0, 0, (mdbx_thread_t)0, straggler, (turn < UINT_MAX) ? (unsigned)turn : UINT_MAX, 0,
+             -retry);
   }
   return orsi.oldest_txnid > straggler;
 }

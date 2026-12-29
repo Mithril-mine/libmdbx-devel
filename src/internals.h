@@ -609,6 +609,7 @@ struct MDBX_env {
   } pathname;
   void *page_auxbuf;              /* scratch area for DUPSORT put() */
   MDBX_txn *basal_txn;            /* preallocated write transaction */
+  uint32_t wrt_serial;            /* osal_thread_serial() of the one who has taken the write lock */
   kvx_t *kvs;                     /* array of auxiliary key-value properties */
   uint8_t *__restrict dbs_flags;  /* array of flags from tree_t.flags */
   mdbx_atomic_uint32_t *dbi_seqs; /* array of dbi sequence numbers */
@@ -889,6 +890,19 @@ MDBX_INTERNAL cdr_t cursor_backward_at(MDBX_cursor *iter, size_t amount, int lev
 static inline size_t rdt_count(const MDBX_env *env, const lck_t *lck) {
   const size_t n = atomic_load32(&lck->rdt_length, mo_AcquireRelease);
   return (n < env->max_readers) ? n : env->max_readers;
+}
+
+/* The place of the mdbx_thread_t of a reader: the array of them follows the whole table. */
+static inline mdbx_atomic_uint64_t *rdt_thread(const MDBX_env *env, const reader_slot_t *slot) {
+  lck_t *const lck = env->lck_mmap.lck;
+  return (mdbx_atomic_uint64_t *)(lck->rdt + env->max_readers) + (slot - lck->rdt);
+}
+
+/* It changes together with the owner of the slot, by a release-store between those of the tid and of the pid. To get it
+ * of the same thread as the tid, read the tid, the pid, then this, and the tid again: the lemma
+ * `@anchor:thread-identity` (docs/engineering/libmdbx-invariants/lemma-thread-identity.md). */
+static inline mdbx_thread_t rdt_thread_read(const MDBX_env *env, const reader_slot_t *slot) {
+  return (mdbx_thread_t)(uintptr_t)atomic_load64(rdt_thread(env, slot), mo_AcquireRelease);
 }
 
 /* Decision point for a failed auxiliary (stub) page write, i.e. the writes that

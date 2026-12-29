@@ -35,6 +35,10 @@ RISC-V RVWMO: Sometimes → Never с `fence r,rw`); якорная композ�
 та же, что у существующих в дереве задолго до этого PR
 `mvcc_snapshot_largest()`/`mvcc_largest_this()` (src/mvcc-readers.c).
 
+Пара «номер потока и его `pthread_t`» в той же строке `mdbx_reader_list()`
+держится на отдельном доводе, поскольку у слота без транзакции txnid от владельца
+к владельцу не меняется: лемма `@anchor:thread-identity`.
+
 Отдельно `ro_seize()` (src/txn-ro.c): выборка данных meta-страницы для
 публикации слота — acquire-загрузки аксессоров meta.h
 (`meta_first_unallocated()`/`meta_pages_retired()`, форма `fetch_txnid()`),

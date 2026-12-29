@@ -222,14 +222,13 @@ int txn_basal_start(MDBX_txn *txn, unsigned flags) {
   flags |= env->flags & (MDBX_NOSTICKYTHREADS | MDBX_WRITEMAP | ENV_DURABILITY_FLAGS);
   flags |= txn_shrink_allowed;
   if ((flags & txn_rw_already_locked) == 0) {
-    const uintptr_t tid = osal_thread_self();
-    if (unlikely(txn->owner == tid ||
+    if (unlikely(env_wrlocked_by_me(env) ||
                  /* not recovery mode */ env->stuck_meta >= 0))
       return MDBX_BUSY;
 
     lck_t *const lck = env->lck_mmap.lck;
     if (lck && !(flags & MDBX_NOSTICKYTHREADS) && !(globals.runtime_flags & MDBX_DBG_LEGACY_OVERLAP) &&
-        basal_check_overlapped(env, env->pid, tid))
+        basal_check_overlapped(env, env->pid, osal_thread_self()))
       return MDBX_TXN_OVERLAPPING;
 
     /* Not yet touching txn == env->basal_txn, it may be active */

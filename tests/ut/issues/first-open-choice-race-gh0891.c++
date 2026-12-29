@@ -377,8 +377,8 @@ struct slot_listed_ctx {
 
 /* The mdbx_reader_list() callback of the probe leg: marks the context when
  * the sought pid passes by. */
-static int slot_listed_cb(void *const ctx, int, int, const mdbx_pid_t pid, mdbx_tid_t, uint64_t, uint64_t, size_t,
-                          size_t) noexcept {
+static int slot_listed_cb(void *const ctx, int, int, const mdbx_pid_t pid, mdbx_tid_t, mdbx_thread_t, uint64_t,
+                          uint64_t, size_t, size_t) noexcept {
   slot_listed_ctx *const state = (slot_listed_ctx *)ctx;
   if (pid == state->pid)
     state->listed = true;

@@ -194,9 +194,17 @@ typedef HANDLE mdbx_filehandle_t;
 /** \brief The platform-dependent process ID type.
  * \ingroup c_extra */
 typedef DWORD mdbx_pid_t;
-/** \brief The platform-dependent thread ID type.
+/** \brief The platform-dependent thread ID type: the number by which the system
+ * itself knows a thread, see `GetCurrentThreadId()`.
+ * \see mdbx_thread_t
  * \ingroup c_extra */
 typedef DWORD mdbx_tid_t;
+/** \brief The type of a thread in the terms of the platform's API for threads.
+ *
+ * On Windows it is the same number as \ref mdbx_tid_t, since a `HANDLE` makes
+ * sense only for the one who has opened it.
+ * \ingroup c_extra */
+typedef DWORD mdbx_thread_t;
 #else                  /* Windows */
 #include <errno.h>     /* for error codes */
 #include <pthread.h>   /* for pthread_t */
@@ -209,9 +217,34 @@ typedef int mdbx_filehandle_t;
 /** \brief The platform-dependent process ID type.
  * \ingroup c_extra */
 typedef pid_t mdbx_pid_t;
-/** \brief The platform-dependent thread ID type.
+/** \brief The platform-dependent thread ID type: the number by which the system
+ * itself knows a thread.
+ *
+ * Together with the process ID it names a thread of any process, unlike
+ * \ref mdbx_thread_t, e.g. to send a signal to the very thread. That is:
+ *  - on Linux and Android the value of `gettid()`, see `tgkill()`;
+ *  - on macOS and iOS the value of `pthread_threadid_np()`;
+ *  - on FreeBSD and DragonFly BSD the value of `pthread_getthreadid_np()`;
+ *  - on OpenBSD the value of `getthrid()`;
+ *  - on NetBSD and Solaris the value of `_lwp_self()`;
+ *  - on other systems the ordinal number of the thread within its process.
+ *
+ * \see mdbx_thread_t
  * \ingroup c_extra */
-typedef pthread_t mdbx_tid_t;
+#if defined(__APPLE__)
+typedef uint64_t mdbx_tid_t;
+#else
+typedef pid_t mdbx_tid_t;
+#endif
+/** \brief The type of a thread in the terms of the platform's API for threads,
+ * i.e. `pthread_t`.
+ *
+ * A `pthread_t` makes sense only within the process of the thread and only until
+ * the thread has finished, any use of it otherwise is undefined behavior. The
+ * system mostly gives the value of a finished thread to the very next one.
+ * \see mdbx_tid_t
+ * \ingroup c_extra */
+typedef pthread_t mdbx_thread_t;
 /** \brief The platform-dependent type for file permissions,
  * i.e. the `mode_t` counterpart.
  * \ingroup c_opening */
@@ -2425,7 +2458,7 @@ typedef enum MDBX_option {
    * for all processes interacting with the database.
    *
    * \details This defines the number of slots in the lock table that is used to
-   * track readers in the environment. The default is about 100 for 4K
+   * track readers in the environment. The default is about 190 for 4K
    * system page size. Starting a read-only transaction normally ties a lock
    * table slot to the current thread until the environment closes or the thread
    * exits. If \ref MDBX_NOSTICKYTHREADS is in use, \ref mdbx_txn_begin()
@@ -4267,7 +4300,7 @@ MDBX_NOTHROW_CONST_FUNCTION LIBMDBX_API intptr_t mdbx_limits_txnsize_max(intptr_
  * \ingroup c_settings
  *
  * \details This defines the number of slots in the lock table that is used to
- * track readers in the environment. The default is about 100 for 4K system
+ * track readers in the environment. The default is about 190 for 4K system
  * page size. Starting a read-only transaction normally ties a lock table slot
  * to the current thread until the environment closes or the thread exits. If
  * \ref MDBX_NOSTICKYTHREADS is in use, \ref mdbx_txn_begin() instead ties the
@@ -8241,7 +8274,16 @@ MDBX_NOTHROW_CONST_FUNCTION LIBMDBX_API MDBX_cmp_func mdbx_get_datacmp(MDBX_db_f
  *                            i.e. the number of committed write transactions
  *                            since the current read transaction started.
  * \param [in] pid            The reader process ID.
- * \param [in] thread         The reader thread ID.
+ * \param [in] tid            The reader thread ID, i.e. the number by which the
+ *                            system knows the thread, see \ref mdbx_tid_t.
+ *                            It is `(mdbx_tid_t)-1` while the transaction is
+ *                            parked by \ref mdbx_txn_park(), `(mdbx_tid_t)-2`
+ *                            when a parked one has been ousted, and otherwise
+ *                            zero in the \ref MDBX_NOSTICKYTHREADS mode.
+ * \param [in] thread         The same thread in the terms of the platform's API,
+ *                            see \ref mdbx_thread_t. It makes sense only when
+ *                            the `pid` is the one of the current process, and
+ *                            is zero in the \ref MDBX_NOSTICKYTHREADS mode.
  * \param [in] bytes_used     The number of last used page
  *                            in the MVCC-snapshot which being read,
  *                            i.e. database file can't be shrunk beyond this.
@@ -8253,8 +8295,9 @@ MDBX_NOTHROW_CONST_FUNCTION LIBMDBX_API MDBX_cmp_func mdbx_get_datacmp(MDBX_db_f
  *                            for reuse by completion read transaction.
  *
  * \returns < 0 on failure, >= 0 on success. \see mdbx_reader_list() */
-typedef int (*MDBX_reader_list_func)(void *ctx, int num, int slot, mdbx_pid_t pid, mdbx_tid_t thread, uint64_t txnid,
-                                     uint64_t lag, size_t bytes_used, size_t bytes_retained) MDBX_CXX17_NOEXCEPT;
+typedef int (*MDBX_reader_list_func)(void *ctx, int num, int slot, mdbx_pid_t pid, mdbx_tid_t tid, mdbx_thread_t thread,
+                                     uint64_t txnid, uint64_t lag, size_t bytes_used,
+                                     size_t bytes_retained) MDBX_CXX17_NOEXCEPT;
 
 /** \brief Enumerate the entries in the reader lock table.
  *
@@ -8394,7 +8437,14 @@ LIBMDBX_API int mdbx_thread_unregister(const MDBX_env *env);
  * \param [in] txn     The current write transaction which internally at
  *                     the \ref MDBX_MAP_FULL condition.
  * \param [in] pid     A pid of the reader process.
- * \param [in] tid     A thread_id of the reader thread.
+ * \param [in] tid     An ID of the reader thread, i.e. the number by which the
+ *                     system knows the thread, see \ref mdbx_tid_t. With the
+ *                     `pid` it is enough to send a signal to the very thread.
+ *                     It is zero in the \ref MDBX_NOSTICKYTHREADS mode.
+ * \param [in] thread  The same thread in the terms of the platform's API, see
+ *                     \ref mdbx_thread_t. It makes sense only when the `pid`
+ *                     is the one of the current process, and is zero in the
+ *                     \ref MDBX_NOSTICKYTHREADS mode.
  * \param [in] laggard An oldest read transaction number on which stalled.
  * \param [in] gap     A lag from the last committed txn.
  * \param [in] space   A space that actually become available for reuse after
@@ -8435,8 +8485,9 @@ LIBMDBX_API int mdbx_thread_unregister(const MDBX_env *env);
  * \retval 2 or great  The reader process was terminated or killed,
  *                     and libmdbx should entirely reset reader registration.
  */
-typedef int (*MDBX_hsr_func)(const MDBX_env *env, const MDBX_txn *txn, mdbx_pid_t pid, mdbx_tid_t tid, uint64_t laggard,
-                             unsigned gap, size_t space, int retry) MDBX_CXX17_NOEXCEPT;
+typedef int (*MDBX_hsr_func)(const MDBX_env *env, const MDBX_txn *txn, mdbx_pid_t pid, mdbx_tid_t tid,
+                             mdbx_thread_t thread, uint64_t laggard, unsigned gap, size_t space,
+                             int retry) MDBX_CXX17_NOEXCEPT;
 
 /** \brief Sets a Handle-Slow-Readers callback to resolve database full/overflow
  * issue due to a reader(s) which prevents the old data from being recycled.
@@ -9189,6 +9240,9 @@ typedef struct MDBX_defrag_result {
   /** The system/native Process ID of one of a readers holding the MVCC snapshot
    *  that prevents defragmentation. */
   mdbx_pid_t obstructor_pid;
+  /** The same thread as the `obstructor_tid` in the terms of the platform's API,
+   *  it makes sense only when the `obstructor_pid` is the one of the current process. */
+  mdbx_thread_t obstructor_thread;
 
   /** Rough estimation a progress of the current defragmentation cycle
    * in permilles (the 1000 means 100%). */

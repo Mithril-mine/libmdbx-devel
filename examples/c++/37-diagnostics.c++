@@ -51,7 +51,7 @@ int main() {
     // RU: Список читателей (RLT).
     struct visitor {
       int operator()(const mdbx::env::reader_info &ri, int) {
-        std::cout << "reader slot=" << ri.slot << " pid=" << ri.pid << " tid=" << ri.thread
+        std::cout << "reader slot=" << ri.slot << " pid=" << ri.pid << " tid=" << ri.tid
                   << " txnid=" << ri.transaction_id << " lag=" << ri.transaction_lag << "\n";
         return mdbx::continue_loop;
       }
