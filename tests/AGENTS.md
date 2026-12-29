@@ -55,8 +55,11 @@
   hygiene-scan settles such families by the same claim verdicts (§4,
   "Enforcement") instead of stumbling over bare fixed-path files.
 - `tests/support/tst-getenv.h++` — the shared CRT-deprecation-silencing
-  `mdbx_tst_getenv()` lookup: the single copy of the pragma ladder;
-  `tests/ut/test-env.h++` includes the leaf instead of carrying its own.
+  `mdbx_tst_getenv()` lookup and the record files' exclusive-create
+  `mdbx_tst_fopen_exclusive()` (the cross-platform section,
+  `@anchor:tests-agents-md-cross-platform`): the single copy of the pragma
+  ladder; `tests/ut/test-env.h++` includes the leaf instead of carrying
+  its own.
 - `tests/support/env-var-guard.h++` — the `env_var_guard` RAII owner of a
   process-environment variable: the constructor saves the value, the
   destructor restores it on every exit path (a failed `ASSERT_*`
@@ -664,6 +667,7 @@ cell's.
   (scaled or shrunk under Valgrind, or split — the issue's item 2), never
   re-budgeted by a higher manifest value.
 
+<!-- @anchor: tests-agents-md-cross-platform -->
 ## 7. Cross-platform correctness
 
 - Never compare page-size or derived values against constants — the
@@ -726,6 +730,19 @@ cell's.
   equal string literals, so the case runs as written on Linux and macOS,
   while the debug cells of MSVC keep the literals apart and the case
   misfires there; compare by content.
+- **`fopen()`'s C11 `'x'` exclusive mode does not exist for the classic
+  msvcrt** — the runtime of the msys2 `mingw32` toolchain behind the
+  win-mingw-32 cells: its `fopen()` refuses the whole mode string with
+  `EINVAL` (the UCRT and the POSIX legs implement it). Every exclusive
+  create of a record file goes through
+  `mdbx_tst_fopen_exclusive()`
+  (`tests/support/tst-getenv.h++`): the `_O_EXCL` descriptor open
+  (`_open()` + `_fdopen()`) on every Windows CRT — one shape of the create
+  and of the handle, non-inheritable — and the native
+  `fopen(path, "…x…")` on the POSIX legs; the bare `fopen(path, "…x…")` is
+  how the gh1048 slot journal lost every creation on the mingw-32 cells
+  and its lost-record path SEGFAULTed (issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/1336).
 
 <!-- @anchor: tests-agents-md-testing-api -->
 ## 8. The testing API (`tests/api.{h,c}`)
