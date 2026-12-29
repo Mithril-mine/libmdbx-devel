@@ -379,7 +379,8 @@ int osal_fsync(mdbx_filehandle_t fd, enum osal_syncmode_bits mode_bits) {
     case MDBX_SYNC_NONE:
     case MDBX_SYNC_KICK:
       return MDBX_SUCCESS /* nothing to do */;
-#if defined(_POSIX_SYNCHRONIZED_IO) && _POSIX_SYNCHRONIZED_IO > 0
+#if (defined(_POSIX_SYNCHRONIZED_IO) && _POSIX_SYNCHRONIZED_IO > 0) || defined(__linux__) || defined(__gnu_linux__)
+    /* musl has the function too, but does not define the macro */
     case MDBX_SYNC_DATA:
       MPROBE_COLLECT(osal_fsync_fdatasync, mode_bits);
       if (likely(fdatasync(fd) == 0))
@@ -390,7 +391,7 @@ int osal_fsync(mdbx_filehandle_t fd, enum osal_syncmode_bits mode_bits) {
       ASSERT(globals.linux_kernel_version >= 0x03060000);
       return MDBX_SUCCESS /* no syscall: the size sync rides the kernel's writeback */;
 #endif /* Linux */
-#endif /* _POSIX_SYNCHRONIZED_IO > 0 */
+#endif /* fdatasync() */
     default:
       MPROBE_COLLECT(osal_fsync_fsync, mode_bits);
       if (likely(fsync(fd) == 0))
