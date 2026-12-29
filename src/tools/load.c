@@ -1028,6 +1028,18 @@ int main(int argc, char *argv[]) {
     MDBX_val dbi_name = {.iov_base = subname, .iov_len = subname_len};
     const int saved_log_state =
         subname ? mdbx_setup_debug(MDBX_LOG_WARN, MDBX_DBG_DONTCHANGE, MDBX_LOGGER_DONTCHANGE) : 0;
+    /* The append mode cannot apply to the MAIN section: MAIN is bound with
+     * the builtin comparator, so the append mode's lenient
+     * equal_or_greater refused its open - that of every multi-table dump
+     * loaded with `-a` - with mdbx_dbi_open_ex2() error 22; and the strict
+     * append ordering does not hold either, for the named sections'
+     * registry records sort among the raw ones and the puts answer
+     * MDBX_EKEYMISMATCH. MAIN carries no custom comparator and rides last,
+     * so its section loads without the append mode: the sorted section
+     * lands identically through the upsert puts (like the APPENDDUP
+     * adjustment below, the flags are section-local in spirit). */
+    if (!subname)
+      putflags &= ~MDBX_APPEND;
     err = mdbx_dbi_open_ex2(txn, subname ? &dbi_name : nullptr, dbi_flags | MDBX_CREATE, &dbi,
                             (putflags & MDBX_APPEND) ? equal_or_greater : nullptr,
                             (putflags & MDBX_APPEND) ? equal_or_greater : nullptr);

@@ -270,4 +270,44 @@ TEST(load_purge_longkey_gh1280, load_p_keeps_table_named_at_the_api_limit) {
   EXPECT_EQ(text, read_text(redumpname)) << "the purged load must reproduce the source dump";
 }
 
+/* The append mode (`-a`, MDBX_APPEND) passes the lenient ordering
+ * comparator (equal_or_greater) through the section's open: MAIN is bound
+ * with the builtin comparator, so its section - the trailing one of every
+ * multi-table dump - refused the open with mdbx_dbi_open_ex2() error 22,
+ * and `mdbx_load -a` failed on any dump carrying a main-table section,
+ * even into a fresh database. The cure passes the comparator for named
+ * sections only: MAIN carries no custom comparator, so its append-mode
+ * puts check the ordering with the builtin one, which the dump's sorted
+ * section satisfies. */
+TEST(load_purge_longkey_gh1280, load_append_mode_keeps_main_section) {
+  const env_files_guard guard({"issue1280-append.mdbx", "issue1280-append.dump", "issue1280-append-restored.mdbx",
+                               "issue1280-append-purged.mdbx"});
+  const char *const dbname = "issue1280-append.mdbx";
+  const char *const dumpname = "issue1280-append.dump";
+  const char *const restored = "issue1280-append-restored.mdbx";
+  const char *const purged = "issue1280-append-purged.mdbx";
+  std::vector<char> long_nul_key, long_free_key;
+  create_long_raw_keys_db(dbname, long_nul_key, long_free_key);
+
+  ASSERT_EQ(0, tool_runner::run({dump_tool, "-q", "-a", "-f", dumpname, dbname}));
+
+  /* the append load of the multi-table dump into a fresh database: was -
+   * exit 1 with mdbx_dbi_open_ex2() error 22 at the trailing MAIN section */
+  ASSERT_EQ(0, tool_runner::run({load_tool, "-q", "-a", "-f", dumpname, restored}))
+      << "`mdbx_load -a` must load a dump carrying a main-table section";
+  verify_restored_env(restored, long_nul_key, long_free_key);
+
+  /* re-append over the existing destination: the named section reopens and
+   * the MAIN section's records append over their existing copies */
+  ASSERT_EQ(0, tool_runner::run({load_tool, "-q", "-a", "-f", dumpname, restored}))
+      << "`mdbx_load -a` over the existing destination must re-append the same records";
+  verify_restored_env(restored, long_nul_key, long_free_key);
+
+  /* the purge load in the append mode: the walk purges the destination's
+   * over-long raw records and the sections load with the append puts */
+  ASSERT_EQ(0, tool_runner::run({load_tool, "-q", "-p", "-a", "-f", dumpname, purged}))
+      << "`mdbx_load -p -a` must load a dump carrying a main-table section";
+  verify_restored_env(purged, long_nul_key, long_free_key);
+}
+
 } // namespace
