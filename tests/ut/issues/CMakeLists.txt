@@ -471,6 +471,11 @@ else()
     # behavior: the unit drives the real kernel path (no wrapping) and is registered
     # on the Linux cells alone (tests/AGENTS.md, "Coverage honesty")
     add_ut(pwritev-short-write SOURCE "pwritev-short-write.c++" LABELS "ut;ut.issues")
+    # Standalone: it replaces a function of the C or the C++ library for the whole binary.
+    add_ut(fork-registration-gh1350 SOURCE "fork-registration-gh1350.c++" LABELS "ut;ut.issues")
+    if(TARGET t_fork-registration-gh1350)
+      target_link_libraries(t_fork-registration-gh1350 ${CMAKE_DL_LIBS})
+    endif()
   endif()
   add_gtest_unit(t_issues-posix-env copy-create-mode-gh0331 SUITE copy_create_mode_gh0331 LABELS "ut;ut.issues")
   add_gtest_unit(t_issues-posix-env sysraminfo-memunit-gh0339 SUITE sysraminfo_memunit_gh0339 LABELS "ut;ut.issues")
