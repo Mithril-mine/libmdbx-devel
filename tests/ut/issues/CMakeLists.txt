@@ -378,7 +378,8 @@ if(MDBX_BUILD_TOOLS)
       "load-flags-restore-gh0312.c++"
       "load-nul-line-gh0485.c++"
       "load-purge-multitable-gh0485.c++"
-      "dump-a-nul-raw-keys-gh1235.c++")
+      "dump-a-nul-raw-keys-gh1235.c++"
+      "dupsort-main-dump-gh1268.c++")
   add_gtest_unit(t_issues-tools load-nul-line-gh0485 SUITE load_nul_line_gh0485 LABELS "ut;ut.issues")
   set_property(TEST load-nul-line-gh0485 APPEND PROPERTY
     ENVIRONMENT "MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>")
@@ -656,6 +657,11 @@ if(MDBX_BUILD_TOOLS)
   # APPEND, never a replacement: the ENVIRONMENT chain of the registration
   # (the ASAN options, the scale, MDBX_TST_UNIT_NAME) must survive
   set_property(TEST dump-a-nul-raw-keys-gh1235 APPEND PROPERTY
+      ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>")
+  add_gtest_unit(t_issues-tools dupsort-main-dump-gh1268 SUITE dupsort_main_dump_gh1268 LABELS "ut;ut.issues")
+  # APPEND, never a replacement: the ENVIRONMENT chain of the registration
+  # (the ASAN options, the scale, MDBX_TST_UNIT_NAME) must survive
+  set_property(TEST dupsort-main-dump-gh1268 APPEND PROPERTY
       ENVIRONMENT "MDBX_TOOL_DUMP=$<TARGET_FILE:mdbx_dump>;MDBX_TOOL_LOAD=$<TARGET_FILE:mdbx_load>")
 endif()
 

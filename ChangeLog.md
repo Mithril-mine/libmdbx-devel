@@ -127,6 +127,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed `mdbx_env_copy()` destroying a live database when the destination is the database's own file ([#450](https://github.com/Mithril-mine/libmdbx-devel/issues/450)).
     - Fixed `mdbx_dump -a` omitting the main table's records when named tables exist ([#385](https://github.com/Mithril-mine/libmdbx-devel/issues/385)).
     - Fixed `mdbx_dump -a` silently dropping NUL-keyed main-table records ([#1235](https://github.com/Mithril-mine/libmdbx-devel/issues/1235)).
+    - Fixed `mdbx_dump -a`/`-r -a` losing all data of a DUPSORT main table silently with exit 0 ([#1268](https://github.com/Mithril-mine/libmdbx-devel/issues/1268)).
 
     - Fixed silent data loss in `mdbx_dump -a` on a memory allocation failure ([#1289](https://github.com/Mithril-mine/libmdbx-devel/issues/1289)).
 

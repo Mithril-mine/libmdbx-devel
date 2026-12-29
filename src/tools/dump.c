@@ -262,6 +262,16 @@ int main(int argc, char *argv[]) {
   const char *outname = nullptr;
   unsigned envflags = 0;
   bool alldbs = false, list = false;
+  /* The first probe refusal the `-a` scan cannot classify (neither a raw
+   * record's answer nor a named table's success): reported at its site in
+   * the scan, and never turned into a success afterwards - rescue mode
+   * keeps dumping what it can, but it does not get to hide the refusal
+   * (the https://github.com/Mithril-mine/libmdbx-devel/issues/1268 bypass:
+   * the walk's own MDBX_NOTFOUND end is a success, while a refusal may
+   * share the very same code). The single-section dump carries no probe,
+   * so both stay inert there. */
+  int probe_refusal = MDBX_SUCCESS;
+  bool probe_refused = false;
   bool warmup = false;
   MDBX_warmup_flags_t warmup_flags = MDBX_warmup_default;
 
@@ -399,6 +409,26 @@ int main(int argc, char *argv[]) {
   if (alldbs) {
     ASSERT(dbi == MAIN_DBI);
 
+    /* The probe's answer classes below are decided by the engine's own
+     * rule, not by the error code alone: a DUPSORT main table cannot
+     * carry named tables (the mixing refusal of dbi_open_locked()), so
+     * with a DUPSORT MAIN every MAIN record is raw data and every
+     * "cannot open as a named table" answer classifies it as such. Which
+     * answer arrives is a build-option matter: the MDBX_ENABLE_DBI_LOCKFREE
+     * fastpath answers MDBX_INCOMPATIBLE through tbl_fetch() (a MAIN
+     * record is never a N_TREE registry entry) before the mixing rule
+     * fires, while without the fastpath dbi_open_locked() refuses with
+     * MDBX_NOTFOUND - an option changes cost, never semantics, so both
+     * classify the record as raw (the silent-loss defect of
+     * https://github.com/Mithril-mine/libmdbx-devel/issues/1268). */
+    unsigned main_flags = 0;
+    err = mdbx_dbi_flags(txn, MAIN_DBI, &main_flags);
+    if (unlikely(err != MDBX_SUCCESS)) {
+      error("mdbx_dbi_flags", err);
+      goto txn_abort;
+    }
+    const bool main_dupsort = (main_flags & MDBX_DUPSORT) != 0;
+
     MDBX_cursor *cursor;
     err = mdbx_cursor_open(txn, MAIN_DBI, &cursor);
     if (unlikely(err != MDBX_SUCCESS)) {
@@ -459,11 +489,15 @@ int main(int argc, char *argv[]) {
       err = mdbx_dbi_open_ex2(txn, &key, MDBX_DB_ACCEDE, &sub_dbi, rescue ? equal_or_greater : nullptr,
                               rescue ? equal_or_greater : nullptr);
       if (unlikely(err != MDBX_SUCCESS)) {
-        if (err == MDBX_INCOMPATIBLE || err == MDBX_EINVAL) {
+        if (err == MDBX_INCOMPATIBLE || err == MDBX_EINVAL || (err == MDBX_NOTFOUND && main_dupsort)) {
           have_raw = true;
           continue;
         }
         error("mdbx_dbi_open_ex2", err);
+        if (!probe_refused) {
+          probe_refused = true;
+          probe_refusal = err;
+        }
         if (!rescue)
           break;
       } else {
@@ -600,10 +634,18 @@ int main(int argc, char *argv[]) {
       if (unlikely(err != MDBX_SUCCESS))
         error("dump_tbl", err);
     } else if (!have_raw && !count && err == MDBX_NOTFOUND) {
-      if (!quiet)
+      /* the claim is made only for a fully classified walk - with a
+       * bypassed refusal whether the database carries named tables is
+       * unknown, and the refusal surfaces in the exit code below */
+      if (!quiet && !probe_refused)
         fprintf(stderr, "%s: %s does not contain multiple databases\n", prog, envname);
       err = MDBX_NOTFOUND;
     }
+    /* A bypassed refusal is carried past everything the walk could dump:
+     * rescue mode keeps the dump of what it classified, but the exit code
+     * must not turn the refusal into a success. */
+    if (probe_refused && (err == MDBX_SUCCESS || err == MDBX_NOTFOUND))
+      err = probe_refusal;
     for (i = 0; i < (int)n_table_names; ++i)
       osal_free(table_names[i].bytes);
     osal_free(table_names);
@@ -630,9 +672,13 @@ int main(int argc, char *argv[]) {
 
   switch (err) {
   case MDBX_NOTFOUND:
-    err = MDBX_SUCCESS;
-    __fallthrough;
   case MDBX_SUCCESS:
+    /* The walk's natural end and the "does not contain multiple
+     * databases" shape are successes; a bypassed probe refusal keeps its
+     * code and exits the failure - it was reported at its site in the
+     * scan. */
+    if (!probe_refused)
+      err = MDBX_SUCCESS;
     break;
   case MDBX_EINTR:
     if (!quiet)
