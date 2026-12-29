@@ -38,6 +38,10 @@ TEST(dbi_nested_txn, all) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
   }
+  /* The raw C API stays: the unit is registered above the MDBX_BUILD_CXX gate
+   * (tests/CMakeLists.txt, the standalone if(UNIX) block) and builds/links in
+   * the cxx-off cells - a mdbx.h++ conversion would trade that coverage away
+   * (tests/AGENTS.md, "Hygiene and handles", "Coverage honesty"). */
   const char *db_filename = "./test-dbi-nested-txn";
   int err = mdbx_env_delete(db_filename, MDBX_ENV_JUST_DELETE);
   if (err)

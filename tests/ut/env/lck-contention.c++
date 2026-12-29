@@ -17,10 +17,12 @@
 /// координация через MDBX_NOSTICKYTHREADS + fork-дети. Цели: error-ветви
 /// захвата (lck-posix 63.9%, 362 блока), osal_lockfile-fallback.
 
+#include "mdbx.h++"
+#include <gtest/gtest.h>
+
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/fd-guard.h++"
-#include "mdbx.h"
-#include <gtest/gtest.h>
 
 #include "../test-env.h++"
 
@@ -44,6 +46,8 @@
 namespace {
 
 /// Записывает `count` значений с базой `base` в общую таблицу (без CREATE).
+/// A fork child with an exit() ladder - the raw C calls stay, the reason at
+/// the site (tests/AGENTS.md, "Hygiene and handles").
 void child_writer(const char *path, uint32_t base, uint32_t count, int seed) {
   MDBX_env *env = NULL;
   CHK(mdbx_env_create(&env));
@@ -95,19 +99,19 @@ TEST(ut_lck_contention, multi_process_writers) {
   mdbx_env_delete(testdb, MDBX_ENV_JUST_DELETE);
 
   // 1. Родитель создаёт БД и таблицу
-  MDBX_env *env = NULL;
-  CHK(mdbx_env_create(&env));
-  CHK(mdbx_env_set_maxdbs(env, 4));
-  mdbx_env_set_geometry(env, -1, -1, 64 << 20, -1, -1, -1);
-  CHK(mdbx_env_open(env, testdb, MDBX_NOSTICKYTHREADS, 0644));
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, 64 << 20, -1, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail().no_sticky_threads(),
+                        false);
   {
-    MDBX_txn *txn = NULL;
-    CHK(mdbx_txn_begin(env, NULL, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi;
-    CHK(mdbx_dbi_open(txn, "shared", MDBX_CREATE, &dbi));
-    CHK(mdbx_txn_commit(txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "shared", MDBX_CREATE, &dbi));
+    ASSERT_NO_THROW(txn.commit());
   }
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
 
   // 2. 4 fork-дети пишут конкурентно в разные диапазоны
   enum { WRITERS = 4, PER_WRITER = 400 };
@@ -131,36 +135,35 @@ TEST(ut_lck_contention, multi_process_writers) {
   // 3. Родитель после детей: подсчёт записей (каждый writer внёс свой
   //    диапазон — total может быть меньше из-за конкурентных retries,
   //    но каждый диапазон представлен хотя бы частично).
-  CHK(mdbx_env_create(&env));
-  CHK(mdbx_env_set_maxdbs(env, 4));
-  CHK(mdbx_env_open(env, testdb, MDBX_NOSTICKYTHREADS, 0644));
+  ASSERT_NO_THROW(env = mdbx::env_managed(
+                      testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                      mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail().no_sticky_threads(),
+                      false));
   {
-    MDBX_txn *txn = NULL;
-    CHK(mdbx_txn_begin(env, NULL, MDBX_TXN_RDONLY, &txn));
+    mdbx::txn_managed txn = env.start_read();
     MDBX_dbi dbi;
-    CHK(mdbx_dbi_open(txn, "shared", MDBX_DB_DEFAULTS, &dbi));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "shared", MDBX_DB_DEFAULTS, &dbi));
     MDBX_stat stat;
-    CHK(mdbx_dbi_stat(txn, dbi, &stat, sizeof(stat)));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_stat(txn.handle(), dbi, &stat, sizeof(stat)));
     EXPECT_GE(stat.ms_entries, WRITERS * PER_WRITER / 4u);
     EXPECT_LE(stat.ms_entries, WRITERS * PER_WRITER);
-    mdbx_txn_abort(txn);
+    EXPECT_NO_THROW(txn.abort());
   }
   // 4. Родительская запись после детей — захват lock-файла после
   //    освобождения всеми детьми (error-ветви при переходе владения).
   {
-    MDBX_txn *txn = NULL;
-    CHK(mdbx_txn_begin(env, NULL, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi;
-    CHK(mdbx_dbi_open(txn, "shared", MDBX_DB_DEFAULTS, &dbi));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "shared", MDBX_DB_DEFAULTS, &dbi));
     uint32_t k = 999999;
     char vbuf[32];
     memset(vbuf, 'z', sizeof(vbuf));
     MDBX_val key = {(void *)&k, sizeof(k)};
     MDBX_val val = {vbuf, sizeof(vbuf)};
-    CHK(mdbx_put(txn, dbi, &key, &val, MDBX_UPSERT));
-    CHK(mdbx_txn_commit(txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &key, &val, MDBX_UPSERT));
+    ASSERT_NO_THROW(txn.commit());
   }
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
   mdbx_env_delete(testdb, MDBX_ENV_JUST_DELETE);
 }
 
@@ -209,15 +212,13 @@ TEST(ut_lck_contention, exclusive_rejected_while_open) {
     exit(rc == MDBX_BUSY ? 0 : 7);
   }
   close(attached_fd[0]);
-  MDBX_env *env = NULL;
-  CHK(mdbx_env_create(&env));
-  CHK(mdbx_env_open(env, testdb, MDBX_NOSTICKYTHREADS, 0644));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail().no_sticky_threads(), false);
   {
-    MDBX_txn *txn = NULL;
-    CHK(mdbx_txn_begin(env, NULL, MDBX_TXN_READWRITE, &txn));
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi;
-    CHK(mdbx_dbi_open(txn, NULL, MDBX_CREATE, &dbi));
-    CHK(mdbx_txn_commit(txn));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), NULL, MDBX_CREATE, &dbi));
+    ASSERT_NO_THROW(txn.commit());
   }
   ASSERT_EQ(1, (int)write(attached_fd[1], "a", 1));
   close(attached_fd[1]);
@@ -225,7 +226,7 @@ TEST(ut_lck_contention, exclusive_rejected_while_open) {
   ASSERT_EQ(waitpid(pid, &status, 0), pid);
   EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0)
       << "child exit=" << (WIFEXITED(status) ? WEXITSTATUS(status) : -1);
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
   mdbx_env_delete(testdb, MDBX_ENV_JUST_DELETE);
 }
 /// System V IPC locking: an open that fails after it created the semaphore set
@@ -243,19 +244,23 @@ TEST(ut_lck_contention, sysv_failed_open_removes_semaphores) {
     GTEST_SKIP() << "root bypasses the semaphore permissions, so the induced open does not fail";
   const char *testdb = "test-lck-sysv-failed-open";
 
-  const auto open_close = [testdb](MDBX_env_flags_t flags) {
-    MDBX_env *env = NULL;
-    int rc = mdbx_env_create(&env);
-    if (rc == MDBX_SUCCESS) {
-      rc = mdbx_env_open(env, testdb, flags | MDBX_NOSUBDIR, 0644);
-      mdbx_env_close(env);
-    }
-    return rc;
+  /* The open's code is the lambda's result: the refusing open (EACCES) is the
+   * scenario's subject, the construction throws it through mdbx_tst_rc_of().
+   * The environment of a failed construction releases itself - the managed
+   * destructor is the original's mdbx_env_close() after the failed open. */
+  const auto open_close = [testdb](bool readonly) {
+    mdbx::env_managed env;
+    return mdbx_tst_rc_of([&] {
+      env = mdbx::env_managed(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                              readonly ? mdbx::operate_parameters().readonly()
+                                       : mdbx::operate_parameters().write_file_io().lazy_weak_tail(),
+                              false);
+    });
   };
 
-  ASSERT_EQ(MDBX_SUCCESS, open_close(MDBX_ENV_DEFAULTS));
+  ASSERT_EQ(MDBX_SUCCESS, open_close(false));
   ASSERT_EQ(0, chmod(testdb, 0400));
-  EXPECT_EQ(EACCES, open_close(MDBX_RDONLY));
+  EXPECT_EQ(EACCES, open_close(true));
   ASSERT_EQ(0, chmod(testdb, 0600));
-  EXPECT_EQ(MDBX_SUCCESS, open_close(MDBX_RDONLY));
+  EXPECT_EQ(MDBX_SUCCESS, open_close(true));
 }

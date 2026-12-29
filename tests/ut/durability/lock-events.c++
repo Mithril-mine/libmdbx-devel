@@ -39,9 +39,10 @@
 /// outcome (the https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation, see dead-owner.c++). The value
 /// here is the instrumentation plumbing itself, exercised nightly on the lock-2001 cell too.
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../test-env.h++"
 
@@ -226,7 +227,12 @@ void log_lock_events(const char *role, const char *phase, bool *recovered_seen) 
  * the probes into the event log after every operation. The stop flag appears
  * only after the victim's death, so the closing transaction below is
  * post-mortem by construction. The summary goes through the status file
- * "writer-status|<role>|<txns>|<recovered>". */
+ * "writer-status|<role>|<txns>|<recovered>".
+ *
+ * The writers and the victim are forked children with _exit ladders whose
+ * subject is the lock lifecycle of the raw C calls - the managed classes
+ * cannot own here, the raw handles stay (tests/AGENTS.md, "Hygiene and
+ * handles"). */
 void run_writer(const char *role, const char *ready_flag, const char *status_flag) {
   alarm(mdbx_tst_scaled_wait_seconds(kWatchdogSeconds));
   if (mdbx_tst_probes_active())
@@ -458,19 +464,25 @@ TEST(lock_events, contention_capture) {
   /* The parent's verification: the recovered state is usable for reading and
    * writing, and the parent's own lock-lifecycle ops land in the event log
    * through the same polls. */
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644), MDBX_SUCCESS) << "the fresh opener must recover";
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
+  mdbx::env_managed env;
+  /* the verification open is not load-bearing (the writers' commits are
+   * already on disk, nobody contends here) - the light mode of the
+   * convention; the children keep their own durable opens */
+  ASSERT_EQ(mdbx_tst_rc_of([&] {
+              env = mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                                      mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
+            }),
+            MDBX_SUCCESS)
+      << "the fresh opener must recover";
+  mdbx::txn_managed txn = env.start_read();
   log_lock_events("parent", "read-begin", nullptr);
-  ASSERT_EQ(mdbx_txn_abort(txn), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.abort());
   log_lock_events("parent", "read-end", nullptr);
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn = env.start_write());
   log_lock_events("parent", "write-begin", nullptr);
-  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
   log_lock_events("parent", "write-end", nullptr);
-  ASSERT_EQ(mdbx_env_close(env), MDBX_SUCCESS);
+  ASSERT_NO_THROW(env.close());
   log_lock_events("parent", "verified", nullptr);
 
   if (mdbx_tst_probes_active()) {

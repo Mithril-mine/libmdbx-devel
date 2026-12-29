@@ -46,9 +46,10 @@
 /// for non-Windows targets only (the multi-actor Windows coverage stays with
 /// the mdbx_test framework's --inject-writefault smoke scenarios).
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../../support/exit-code.h++"
 #include "../../support/fs-type.h++"
@@ -104,7 +105,12 @@ struct child_summary {
  * explicit sync always take the pre-sync leg (the recipe of the
  * flush-error-fatal-gh0322 unit). The threshold is an option of the opened
  * environment: before the open the lck does not exist yet and the setter
- * refuses with MDBX_EPERM. */
+ * refuses with MDBX_EPERM.
+ *
+ * The victim bodies run in the forked child and die by SIGKILL inside these
+ * very C calls (the kill sites are the C API's own steps, the exit ladder is
+ * _exit), so the managed classes cannot own here - the raw handles stay,
+ * the reason at the site (tests/AGENTS.md, "Hygiene and handles"). */
 MDBX_env *victim_open(MDBX_env_flags_t flags, bool zero_presync_threshold) {
   mdbx_tst_setenv("MDBX_PROBES", "1"); /* per-process probe activation, must precede the first site hit */
 
@@ -352,12 +358,16 @@ std::string crash_window_skip_reason(bool dead_owner_at_death, bool writemap) {
  * contract (the MDBX_ACCEDE description in mdbx.h), so the ACCEDE reopen
  * asserts the data presence after the recovery, not the mode acceptance. */
 void expect_recovery_state(victim_fate fate, bool accede) {
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  MDBX_env_flags_t open_flags = MDBX_NOSUBDIR;
-  if (accede)
-    open_flags |= MDBX_ACCEDE;
-  ASSERT_EQ(mdbx_env_open(env, kDb, open_flags, 0644), MDBX_SUCCESS) << "the recovery must succeed";
+  /* The plain durable reopen is the asserted subject of the durable-default
+   * windows - the robust_synchronous naming is that plainness (the C++
+   * construction's accede flag is the original's conditional MDBX_ACCEDE). */
+  mdbx::env_managed env;
+  ASSERT_EQ(mdbx_tst_rc_of([&] {
+              env = mdbx::env_managed(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                                      mdbx::operate_parameters().write_file_io().robust_synchronous(), accede);
+            }),
+            MDBX_SUCCESS)
+      << "the recovery must succeed";
 
   /* The structural check of the recovered file (the mdbx_chk level of the
    * crash-window matrix): the recovery must leave the file structurally clean, not
@@ -369,14 +379,13 @@ void expect_recovery_state(victim_fate fate, bool accede) {
   std::memset(&cb, 0, sizeof cb);
   MDBX_chk_context_t ctx;
   std::memset(&ctx, 0, sizeof ctx);
-  ASSERT_EQ(mdbx_env_chk(env, &cb, &ctx, MDBX_CHK_DEFAULTS, MDBX_chk_result, 0), MDBX_SUCCESS)
+  ASSERT_EQ(mdbx_env_chk(env.handle(), &cb, &ctx, MDBX_CHK_DEFAULTS, MDBX_chk_result, 0), MDBX_SUCCESS)
       << "the recovered file must be structurally clean";
   ASSERT_EQ(ctx.result.total_problems, 0u) << "the recovered file must be structurally clean";
 
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
+  mdbx::txn_managed txn = env.start_read();
   MDBX_dbi dbi = 0;
-  ASSERT_EQ(mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
+  ASSERT_EQ(mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
 
   char key[32];
   MDBX_val k, v;
@@ -385,7 +394,7 @@ void expect_recovery_state(victim_fate fate, bool accede) {
     std::snprintf(key, sizeof key, "base%u", i);
     std::snprintf(expect, sizeof expect, "baseline-%u", i);
     k = {key, std::strlen(key)};
-    ASSERT_EQ(mdbx_get(txn, dbi, &k, &v), MDBX_SUCCESS) << "baseline key " << key << " must survive";
+    ASSERT_EQ(mdbx_get(txn.handle(), dbi, &k, &v), MDBX_SUCCESS) << "baseline key " << key << " must survive";
     ASSERT_EQ(v.iov_len, std::strlen(expect)) << "baseline value corrupted";
     ASSERT_EQ(std::memcmp(v.iov_base, expect, v.iov_len), 0) << "baseline value corrupted";
   }
@@ -406,25 +415,25 @@ void expect_recovery_state(victim_fate fate, bool accede) {
       std::snprintf(key, sizeof key, "victim%u-%02u", i, j);
       k = {key, std::strlen(key)};
       if (i < present_txns) {
-        ASSERT_EQ(mdbx_get(txn, dbi, &k, &v), MDBX_SUCCESS)
+        ASSERT_EQ(mdbx_get(txn.handle(), dbi, &k, &v), MDBX_SUCCESS)
             << "the victim txn " << i << " must be fully present, key " << key;
         ASSERT_EQ(v.iov_len, big.size()) << "the victim txn " << i << " is torn, key " << key;
         ASSERT_EQ(std::memcmp(v.iov_base, big.data(), v.iov_len), 0)
             << "the victim txn " << i << " is torn, key " << key;
       } else {
-        EXPECT_EQ(mdbx_get(txn, dbi, &k, &v), MDBX_NOTFOUND)
+        EXPECT_EQ(mdbx_get(txn.handle(), dbi, &k, &v), MDBX_NOTFOUND)
             << "the victim txn " << i << " must be absent (never committed), key " << key;
       }
     }
-  ASSERT_EQ(mdbx_txn_abort(txn), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.abort());
 
   /* The recovered tree must stay usable. */
-  ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn = env.start_write());
   char postkey[] = "post-crash", postval[] = "writable";
   MDBX_val pk{postkey, 10}, pv{postval, 8};
-  ASSERT_EQ(mdbx_put(txn, dbi, &pk, &pv, MDBX_UPSERT), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_close(env), MDBX_SUCCESS) << "the close must succeed after the recovery";
+  ASSERT_EQ(mdbx_put(txn.handle(), dbi, &pk, &pv, MDBX_UPSERT), MDBX_SUCCESS);
+  ASSERT_NO_THROW(txn.commit());
+  ASSERT_NO_THROW(env.close()) << "the close must succeed after the recovery";
 }
 
 /* One commit-window crash scenario end-to-end. The accumulating mode runs
