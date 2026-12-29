@@ -153,8 +153,8 @@ def test_real_tree_is_in_sync():
 
 def test_real_workflow_lists_parse():
     """The parser answers the real workflow's lists: six all-OS build
-    targets, the one posix-only target behind its runner.os condition, and
-    the thirteen anchored ctest -R names."""
+    targets, the two posix-only targets behind their runner.os condition, and
+    the fourteen anchored ctest -R names."""
     with open(os.path.join(_here, "..", "..", vc.PROBES_WORKFLOW),
               encoding="utf-8") as f:
         lists = vc._probes_workflow_lists(f.read(), [])
@@ -162,14 +162,16 @@ def test_real_workflow_lists_parse():
         "t_details-probes", "t_issues-probes", "t_issues-probes-defs",
         "t_issues-env-io", "t_reader-lock-failure-gh0332",
         "t_remap-suspend-failure-gh0333"]
-    assert lists["build_posix"] == ["t_sibling-dxb-locks-gh0869"]
+    assert lists["build_posix"] == ["t_sibling-dxb-locks-gh0869",
+                                    "t_thread-exit-gh1342"]
     assert lists["ctest_alts"] == [
         "^probes$", "^probes-ipc$", "^nested-rollback-restart-gh0103$",
         "^txn-park-clone-gh0104$", "^copy-range-fallback-gh0327$",
         "^reader-lock-failure-gh0332$", "^remap-suspend-failure-gh0333$",
         "^copy-renew-ousted-gh0337$", "^copy-create-direct-gh0331$",
         "^mapsize-fail-remap-gh0334$", "^meta-undo-fault-injection-gh0882$",
-        "^sibling-dxb-locks-gh0869$", "^ntflush-granularity-gh0847$"]
+        "^sibling-dxb-locks-gh0869$", "^thread-exit-gh1342$",
+        "^ntflush-granularity-gh0847$"]
 
 
 def test_real_registrations_flags():

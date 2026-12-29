@@ -122,7 +122,7 @@
         "-DMDBX_DEBUG=1"
       ],
       "ctest": {
-        "regex": "^probes$|^probes-ipc$|^cut-txn-error$|^stat-readers-lckless-gh0485$|^nested-loose-count-gh0067$|^nested-rollback-restart-gh0103$|^txn-park-clone-gh0104$|^stub-write-errors-gh0203$|^copy-range-fallback-gh0327$|^copy-create-direct-gh0331$|^copy-renew-ousted-gh0337$|^flush-error-fatal-gh0322$|^oldest-reader-scan-gh0325$|^nested-fail-cursors-gh0326$|^mapsize-fail-remap-gh0334$|^nested-begin-geo-undo-gh0448$|^del-put-error-poisons-txn-gh0757$|^reader-lock-failure-gh0332$|^remap-suspend-failure-gh0333$|^sibling-dxb-locks-gh0869$|^nested-commit-dbfull-gh0875$|^reader-slot-producer-fence-gh1048$"
+        "regex": "^probes$|^probes-ipc$|^cut-txn-error$|^stat-readers-lckless-gh0485$|^nested-loose-count-gh0067$|^nested-rollback-restart-gh0103$|^txn-park-clone-gh0104$|^stub-write-errors-gh0203$|^copy-range-fallback-gh0327$|^copy-create-direct-gh0331$|^copy-renew-ousted-gh0337$|^flush-error-fatal-gh0322$|^oldest-reader-scan-gh0325$|^nested-fail-cursors-gh0326$|^mapsize-fail-remap-gh0334$|^nested-begin-geo-undo-gh0448$|^del-put-error-poisons-txn-gh0757$|^reader-lock-failure-gh0332$|^remap-suspend-failure-gh0333$|^sibling-dxb-locks-gh0869$|^thread-exit-gh1342$|^nested-commit-dbfull-gh0875$|^reader-slot-producer-fence-gh1048$"
       },
       "note": "linux-nightly ubuntu-latest Debug cxx=ON checking=2: the MDBX_PROBES=ON carrier - the probe-gated units (t_details-probes, t_cursor-probes, t_issues-probes/-defs) register only in the probes builds, and the gh1048 zeroed-row pin moves its counter only there; the ctest regex pins exactly that set, --no-tests=error fails the cell when a rename empties it"
     },
