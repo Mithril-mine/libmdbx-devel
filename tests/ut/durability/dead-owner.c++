@@ -95,6 +95,44 @@
 /// the first on it. Red when the own generation is taken over: a second writer
 /// gets in; when a waiter is answered MDBX_BUSY; or when the release leaves a
 /// waiter to sleep out a second wait of its own.
+///
+/// `readers_continue_after_writer_death`: a writer dies holding the write
+/// lock, and the readers continue wait-free - a read transaction never touches
+/// the write lock (mvcc_bind_slot() takes the reader-table lock alone): the
+/// pre-death snapshot of the deathbed reader stays alive across the death and
+/// its new ones begin at once, a fresh reader opener attaches and reads behind
+/// the dead writer's lock, and on the flavors with the dead-owner recovery the
+/// recovering writer's commit is seen by the new snapshots while the
+/// recovery-spanning one stays fixed. The flavors whose writers strand
+/// (POSIX-1988, the documented
+/// https://github.com/Mithril-mine/libmdbx-devel/issues/565 limitation) strand
+/// the writers only, the recovery row there is the existing writers matrix's:
+/// the readers continue all the same. POSIX-2001 is skipped while its
+/// dead-owner recovery rework is in flight
+/// (https://github.com/Mithril-mine/libmdbx-devel/pull/1314, the continuation
+/// of the 2001 rework expected as PR 1394): remove the skip and cover the
+/// flavor when the rework lands. Red
+/// when a read transaction waits for the dead writer's lock, when a fresh
+/// opener wedges, or when a live snapshot leaks another transaction's commit.
+///
+/// `forked_child_aborts_inherited_write_txn`: a child forking an environment
+/// with an active write transaction resurrects it - the inheritance is aborted
+/// by mdbx_env_resurrect_after_fork(), whose unlock of the lock it does not
+/// own is swallowed (the forked child's unlock: the lock belongs to the
+/// parent, the `ipclock_unlock_forkswallow` probe site) - and takes the write
+/// lock only after the parent's own abort releases it. Red when the resurrect
+/// wedges or answers an error, when the child takes the lock beside the
+/// parent's live hold, or when the parent's abort or the data state betray a
+/// disturbed inheritance. POSIX-2001 is skipped for the same rework-in-flight
+/// reason as above.
+///
+/// `resurrect_leaves_the_live_write_hold`: the resurrect alone, with the child
+/// taking no lock of its own, leaves the parent's held write transaction
+/// untouched - the parent commits normally after the child's exit, and the
+/// next acquisition is healthy. Red when the resurrect releases or steals the
+/// live hold (the parent's commit then dies on the double release), or wedges
+/// the next acquisition. POSIX-2001 is skipped for the same rework-in-flight
+/// reason as above.
 
 /// POSIX-only at the fork level, like the crash-windows corpus.
 
@@ -198,8 +236,10 @@ void run_lock_attempt() {
   MDBX_env *env = nullptr;
   if (mdbx_env_create(&env) != MDBX_SUCCESS)
     _exit(111);
-  if (mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS)
+  if (mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
+    mdbx_env_close(env);
     _exit(112);
+  }
   MDBX_txn *txn = nullptr;
   const int rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn);
   fprintf(stderr, "dead-owner: the lock attempt returned %d\n", rc);
@@ -253,8 +293,10 @@ void run_exclusion_writer(exclusion_page *page, const bool queued) {
   MDBX_env *env = nullptr;
   if (mdbx_env_create(&env) != MDBX_SUCCESS)
     _exit(111);
-  if (mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS)
+  if (mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
+    mdbx_env_close(env);
     _exit(112);
+  }
   page->ready.fetch_add(1);
   while (!queued && !page->arrive.load())
     /* a busy wait: the arrival has to fall into the short time after the death */;
@@ -365,6 +407,233 @@ std::vector<int64_t> acquisition_latencies_micros(mdbx::env_managed &env, const 
   return samples;
 }
 
+/*----------------------------------------------------------------------------*/
+/* The data probes of the readers-continue and the fork-inheritance scenarios:
+ * the keys are put and read back through the raw C calls, in the children
+ * included - a forked child before _exit() must not throw, so nothing below
+ * leaves the C error funnel. */
+
+constexpr char kBaselineKey[] = "baseline";
+constexpr char kUncommittedKey[] = "uncommitted";
+constexpr char kChildKey[] = "child";
+constexpr char kAfterDeathKey[] = "after-death";
+constexpr char kHeldKey[] = "held";
+constexpr char kBaselineValue[] = "the baseline of the scenario";
+constexpr char kAfterDeathValue[] = "the recovering writer's commit";
+
+/* The verdict of a data probe. */
+enum probe_verdict { probe_ok = 0, probe_missing, probe_mismatch, probe_error };
+
+/* Whether the key holds exactly the expected value, within the given
+ * transaction (`expected` nullptr: the key must be absent). */
+probe_verdict probe_in_txn(MDBX_txn *txn, const MDBX_dbi dbi, const char *const key, const char *const expected) {
+  const MDBX_val k = {const_cast<char *>(key), strlen(key)};
+  MDBX_val v = {};
+  const int rc = mdbx_get(txn, dbi, &k, &v);
+  if (rc == MDBX_NOTFOUND)
+    return expected ? probe_missing : probe_ok;
+  if (rc != MDBX_SUCCESS)
+    return probe_error;
+  if (!expected)
+    return probe_mismatch;
+  return (v.iov_len == strlen(expected) && memcmp(v.iov_base, expected, v.iov_len) == 0) ? probe_ok : probe_mismatch;
+}
+
+/* The same, in the probe's own read transaction of the main table. */
+probe_verdict probe_key(MDBX_env *env, const char *const key, const char *const expected) {
+  MDBX_txn *txn = nullptr;
+  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn) != MDBX_SUCCESS)
+    return probe_error;
+  MDBX_dbi dbi = 0;
+  if (mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS) {
+    mdbx_txn_abort(txn);
+    return probe_error;
+  }
+  const probe_verdict verdict = probe_in_txn(txn, dbi, key, expected);
+  mdbx_txn_abort(txn);
+  return verdict;
+}
+
+/* The put of a key with its value, into the given write transaction. */
+bool put_in_txn(MDBX_txn *txn, const char *const key, const char *const value) {
+  MDBX_dbi dbi = 0;
+  if (mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS)
+    return false;
+  const MDBX_val k = {const_cast<char *>(key), strlen(key)};
+  MDBX_val v = {const_cast<char *>(value), strlen(value)};
+  return mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT) == MDBX_SUCCESS;
+}
+
+/* The put of a key with its value, in the put's own write transaction. */
+bool put_key(MDBX_env *env, const char *const key, const char *const value) {
+  MDBX_txn *txn = nullptr;
+  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
+    return false;
+  if (!put_in_txn(txn, key, value) || mdbx_txn_commit(txn) != MDBX_SUCCESS)
+    return false;
+  return true;
+}
+
+/*----------------------------------------------------------------------------*/
+/* The readers-continue scenario (the reader side of the dead-writer matrix):
+ * the forked participants and the legs they run on the parent's commands. */
+
+/* How long a reader's acquisition may take to count as wait-free: a read
+ * transaction takes the reader-table lock alone, so a healthy begin costs the
+ * mutex round-trips; a begin that waits for the dead writer's lock runs into
+ * the child's watchdog instead. The bound scales as every wall-clock bound of
+ * the suite. */
+int64_t reader_begin_limit_micros() { return int64_t{mdbx_tst_scaled_wait_seconds(2)} * 1000000; }
+
+/* The forked reader of the death: its legs run on the parent's commands, one
+ * read transaction at a time (the reader slot is the thread's own - a second
+ * concurrent one answers MDBX_BAD_RSLOT). First the pre-death snapshot: taken
+ * while the victim holds the write lock, alive across the death. Then the
+ * wait-free leg ('d', the death done): the held one is released, a new read
+ * transaction begins while the dead writer's lock is unrecovered, and a third
+ * one is taken to span the recovery. On 'r' (the recovery done) the new
+ * snapshots see the recovering commit while the recovery-spanning one stays
+ * fixed; on 'x' (the writers strand here) it proves the recovery-spanning
+ * snapshot alive and leaves. */
+void run_deathbed_reader(exclusion_page *page, const int to_parent, const int from_parent) {
+  arm_child_watchdog();
+  MDBX_env *env = nullptr;
+  /* the exit funnel: the held transactions are aborted and the environment
+   * closed on every failure leg, as tests/AGENTS.md's fork hygiene requires -
+   * the nulling keeps a double abort out of the funnel */
+  MDBX_txn *held = nullptr, *txn = nullptr, *spanning = nullptr;
+  const auto bail = [env, &held, &spanning](const int code) {
+    if (held)
+      mdbx_txn_abort(held);
+    if (spanning)
+      mdbx_txn_abort(spanning);
+    mdbx_env_close(env);
+    _exit(code);
+  };
+  if (mdbx_env_create(&env) != MDBX_SUCCESS)
+    bail(2);
+  if (mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS)
+    bail(3);
+  /* the pre-death snapshot: taken while the victim still holds the write
+   * lock; the main table's handle rides in it */
+  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &held) != MDBX_SUCCESS)
+    bail(4);
+  MDBX_dbi dbi = 0;
+  if (mdbx_dbi_open(held, nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS)
+    bail(5);
+  if (probe_in_txn(held, dbi, kBaselineKey, kBaselineValue) != probe_ok)
+    bail(6);
+  page->ready.fetch_add(1);
+
+  char command = 0;
+  if (xread(from_parent, &command, 1) != 1 || command != 'd')
+    bail(7);
+  /* the pre-death snapshot is alive across the death */
+  if (probe_in_txn(held, dbi, kBaselineKey, kBaselineValue) != probe_ok)
+    bail(8);
+  mdbx_txn_abort(held);
+  held = nullptr;
+
+  /* the wait-free leg: a new read transaction while the dead writer's lock is
+   * still unrecovered (or stranded) */
+  const int64_t begun = now_micros();
+  const int rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn);
+  if (rc != MDBX_SUCCESS) {
+    fprintf(stderr, "dead-owner: the deathbed reader's begin returned %d\n", rc);
+    bail(9);
+  }
+  const int64_t acquired = now_micros() - begun;
+  const probe_verdict probe = probe_in_txn(txn, dbi, kBaselineKey, kBaselineValue);
+  if (probe != probe_ok) {
+    fprintf(stderr, "dead-owner: the deathbed reader's probe verdict %d\n", probe);
+    bail(10);
+  }
+  mdbx_txn_abort(txn);
+  /* the recovery-spanning snapshot: taken after the death, before the
+   * recovery, kept across the recovering commit */
+  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &spanning) != MDBX_SUCCESS)
+    bail(11);
+  char status = 'a';
+  if (xwrite(to_parent, &status, 1) != 1 || xwrite(to_parent, &acquired, sizeof(acquired)) != (ssize_t)sizeof(acquired))
+    bail(12);
+
+  if (xread(from_parent, &command, 1) != 1)
+    bail(13);
+  if (command == 'x') {
+    /* the writers strand on this flavor: the recovery row is the existing
+     * writers matrix's, this reader proves its spanning snapshot is alive */
+    const probe_verdict alive = probe_in_txn(spanning, dbi, kBaselineKey, kBaselineValue);
+    mdbx_txn_abort(spanning);
+    spanning = nullptr;
+    if (alive != probe_ok)
+      bail(14);
+    mdbx_env_close(env);
+    _exit(0);
+  }
+  if (command != 'r')
+    bail(15);
+  /* the recovery leg: the spanning snapshot - held across the recovering
+   * commit - stays fixed, and the next one sees the recovering commit */
+  if (probe_in_txn(spanning, dbi, kAfterDeathKey, nullptr) != probe_ok) {
+    /* the spanning snapshot saw another transaction's commit: the reader
+     * table or the oldest computation was disturbed by the death/recovery */
+    bail(16);
+  }
+  mdbx_txn_abort(spanning);
+  spanning = nullptr;
+  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn) != MDBX_SUCCESS)
+    bail(17);
+  const probe_verdict fresh = probe_in_txn(txn, dbi, kAfterDeathKey, kAfterDeathValue);
+  mdbx_txn_abort(txn);
+  if (fresh != probe_ok)
+    bail(18);
+  mdbx_env_close(env);
+  _exit(0);
+}
+
+/* The forked fresh reader: opens the environment behind the dead writer's
+ * unrecovered lock - the attach must not wedge - and re-checks the baseline. */
+void run_fresh_reader() {
+  arm_child_watchdog();
+  MDBX_env *env = nullptr;
+  if (mdbx_env_create(&env) != MDBX_SUCCESS)
+    _exit(21);
+  if (mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
+    mdbx_env_close(env);
+    _exit(22);
+  }
+  const probe_verdict verdict = probe_key(env, kBaselineKey, kBaselineValue);
+  mdbx_env_close(env);
+  _exit(verdict == probe_ok ? 0 : 23);
+}
+
+/* The forked writer of the recovery leg: begins a write transaction - the
+ * dead-owner recovery, or the strand of the flavors without it - and on
+ * success commits the after-death key. A strand dies by its own watchdog
+ * (attempt_stranded, the outcome_of() mapping). */
+void run_recovering_writer() {
+  alarm(mdbx_tst_scaled_wait_seconds(kAttemptWatchdogSeconds));
+  MDBX_env *env = nullptr;
+  if (mdbx_env_create(&env) != MDBX_SUCCESS)
+    _exit(111);
+  if (mdbx_env_open(env, kDb, MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
+    mdbx_env_close(env);
+    _exit(112);
+  }
+  MDBX_txn *txn = nullptr;
+  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS) {
+    mdbx_env_close(env);
+    _exit(113); /* attempt_failed, the code is not transported */
+  }
+  if (!put_in_txn(txn, kAfterDeathKey, kAfterDeathValue) || mdbx_txn_commit(txn) != MDBX_SUCCESS) {
+    mdbx_txn_abort(txn);
+    mdbx_env_close(env);
+    _exit(114);
+  }
+  mdbx_env_close(env);
+  _exit(0); /* attempt_succeeded */
+}
+
 } // namespace
 
 TEST(dead_owner, fresh_opener_recovers_after_writer_death) {
@@ -472,6 +741,323 @@ TEST(dead_owner, writers_exclude_each_other_after_writer_death) {
         << (i < kQueuedWriters ? "queued" : "arriving") << " writer #" << i;
   }
   EXPECT_LE(page->max_inside.load(), 1) << "several writers were inside a write transaction at once";
+}
+
+TEST(dead_owner, readers_continue_after_writer_death) {
+  const env_files_guard files({kDb});
+  if (mdbx_tst_config_locking_scheme() == MDBX_TST_LOCKING_POSIX2001)
+    GTEST_SKIP() << "SKIPPED: the 2001 dead-owner recovery is being reworked"
+                 << " (https://github.com/Mithril-mine/libmdbx-devel/pull/1314, the continuation of the 2001"
+                 << " rework expected as PR 1394): remove this skip and cover the flavor when the rework lands";
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+
+  /* SIGPIPE ignored: a reader gone before its report fails the read below, not this binary. */
+  const sigpipe_guard sigpipe;
+  ASSERT_TRUE(sigpipe.armed) << "sigaction(SIGPIPE) failed, errno " << errno;
+
+  void *const shared = mmap(nullptr, sizeof(exclusion_page), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  ASSERT_NE(shared, MAP_FAILED) << "mmap() failed, errno " << errno;
+  exclusion_page *const page = new (shared) exclusion_page; /* unmapped by the exit of the process */
+
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
+  ASSERT_TRUE(put_key(env.handle(), kBaselineKey, kBaselineValue)) << "the baseline put failed";
+
+  const auto everyone_ready = [page](const int count) {
+    const auto deadline = monotonic_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(3));
+    while (page->ready.load() < count && monotonic_clock::now() < deadline)
+      usleep(1000);
+    return page->ready.load() == count;
+  };
+
+  /* The victim: holds the write transaction when it dies. */
+  const pid_t victim = fork();
+  ASSERT_GE(victim, 0);
+  if (victim == 0)
+    run_victim_writer(page); /* never returns */
+  mdbx_tst::child_guard victim_reaper(victim);
+  ASSERT_TRUE(everyone_ready(1)) << "the victim has not taken the write lock";
+
+  /* The deathbed reader: its long-lived snapshot is taken while the victim
+   * still holds the lock - a read transaction must not wait for a writer
+   * either - and stays held across the death. */
+  mdbx_tst::pipes_guard<2> pipes;
+  ASSERT_TRUE(pipes.make()) << "pipe() failed: " << errno;
+  int (&to_parent)[2] = pipes.ends[0], (&to_reader)[2] = pipes.ends[1];
+  const pid_t reader = fork();
+  ASSERT_GE(reader, 0);
+  if (reader == 0) {
+    close(to_parent[0]);
+    close(to_reader[1]);
+    run_deathbed_reader(page, to_parent[1], to_reader[0]); /* never returns */
+  }
+  mdbx_tst::drop_fd(to_parent[1]);
+  mdbx_tst::drop_fd(to_reader[0]);
+  mdbx_tst::child_guard reader_reaper(reader);
+  ASSERT_TRUE(everyone_ready(2)) << "the deathbed reader has not taken its snapshot";
+
+  /* The death: the reader's snapshot and the readers below must not notice it
+   * beyond the recovery's own duties. */
+  ASSERT_EQ(kill(victim, SIGKILL), 0);
+  int status = 0;
+  ASSERT_TRUE(mdbx_tst::waited_status(victim, &status))
+      << "the victim " << victim << " could not be waited for, errno " << errno;
+  ASSERT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL) << "the victim must die by SIGKILL";
+  victim_reaper.release();
+
+  /* The wait-free leg: a new read transaction of the deathbed reader, begun
+   * while the dead writer's lock is still unrecovered. */
+  const char death_done = 'd';
+  ASSERT_EQ(xwrite(to_reader[1], &death_done, 1), 1) << "the deathbed reader is gone before the death command";
+  char status_byte = 0;
+  ASSERT_EQ(xread(to_parent[0], &status_byte, 1), 1) << "the deathbed reader died in the wait-free leg";
+  int64_t acquired = 0;
+  ASSERT_EQ(xread(to_parent[0], &acquired, sizeof(acquired)), (ssize_t)sizeof(acquired))
+      << "the deathbed reader did not report its begin latency";
+  ASSERT_EQ(status_byte, 'a') << "the deathbed reader reported an unexpected status";
+  EXPECT_LT(acquired, reader_begin_limit_micros())
+      << "the read transaction waited for the dead writer's lock instead of beginning wait-free";
+
+  /* The fresh opener: attaches and reads behind the dead writer's lock. */
+  const pid_t fresh = fork();
+  ASSERT_GE(fresh, 0);
+  if (fresh == 0)
+    run_fresh_reader(); /* never returns */
+  EXPECT_EQ(waited_exit_code(fresh), 0) << "the fresh reader opener wedged behind the dead writer's lock";
+
+  if (flavor_strands()) {
+    /* The writers strand here (the documented issue 565 limitation): the
+     * recovery row is the existing writers matrix's. This reader proves its
+     * snapshot is still alive, and the readers-continue contract holds without
+     * the recovery all the same. */
+    const char leave = 'x';
+    ASSERT_EQ(xwrite(to_reader[1], &leave, 1), 1) << "the deathbed reader is gone before the leave command";
+    reader_reaper.release();
+    EXPECT_EQ(waited_exit_code(reader), 0) << "the deathbed reader failed in its leave leg";
+    return;
+  }
+
+  /* The recovery: a fresh writer takes the dead writer's lock and commits. */
+  const pid_t writer = fork();
+  ASSERT_GE(writer, 0);
+  if (writer == 0)
+    run_recovering_writer(); /* never returns */
+  EXPECT_EQ(outcome_of(writer), attempt_succeeded) << "the recovering writer did not take the dead writer's lock";
+  /* The parent process is a reader too: its own new snapshot sees the commit. */
+  EXPECT_EQ(probe_key(env.handle(), kAfterDeathKey, kAfterDeathValue), probe_ok)
+      << "the parent's reader does not see the recovering commit";
+
+  /* The snapshot leg: the new snapshots see the recovering commit, the
+   * long-lived one stays fixed. */
+  const char recovery_done = 'r';
+  ASSERT_EQ(xwrite(to_reader[1], &recovery_done, 1), 1) << "the deathbed reader is gone before the recovery command";
+  reader_reaper.release();
+  EXPECT_EQ(waited_exit_code(reader), 0) << "the deathbed reader failed in its recovery leg";
+}
+
+TEST(dead_owner, forked_child_aborts_inherited_write_txn) {
+  const env_files_guard files({kDb});
+  if (mdbx_tst_config_locking_scheme() == MDBX_TST_LOCKING_POSIX2001)
+    GTEST_SKIP() << "SKIPPED: the 2001 dead-owner recovery is being reworked"
+                 << " (https://github.com/Mithril-mine/libmdbx-devel/pull/1314, the continuation of the 2001"
+                 << " rework expected as PR 1394): remove this skip and cover the flavor when the rework lands";
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+
+  /* SIGPIPE ignored: a child gone before its report fails the read below, not this binary. */
+  const sigpipe_guard sigpipe;
+  ASSERT_TRUE(sigpipe.armed) << "sigaction(SIGPIPE) failed, errno " << errno;
+
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
+  ASSERT_TRUE(put_key(env.handle(), kBaselineKey, kBaselineValue)) << "the baseline put failed";
+
+  /* The parent's write transaction: held across the fork, aborted after the
+   * child's resurrect - the child's inheritance is aborted inside the child,
+   * whose unlock of the lock it does not own is swallowed (the lock belongs to
+   * the parent). The swallow itself is not observable on POSIX-2008: there the
+   * child's lck is the zeroed stub left by rthc_afterfork(), whose unlock
+   * succeeds silently - the swallow carries the System V, FUTEX and 2001
+   * legs, where the stub's unlock answers EPERM. */
+  MDBX_txn *held = nullptr;
+  ASSERT_EQ(mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &held), MDBX_SUCCESS);
+  ASSERT_TRUE(put_in_txn(held, kUncommittedKey, "never committed")) << "the held transaction's put failed";
+
+  mdbx_tst::pipes_guard<1> pipes;
+  ASSERT_TRUE(pipes.make()) << "pipe() failed: " << errno;
+  int (&to_parent)[2] = pipes.ends[0];
+
+  const pid_t child = fork();
+  ASSERT_GE(child, 0) << "fork() failed";
+  if (child == 0) {
+    arm_child_watchdog();
+    close(to_parent[0]);
+    /* a forked child before _exit(): the resurrect and its transactions stay
+     * raw over the inherited handle, an exception would not exit with the code */
+    int exit_code = 2;
+    MDBX_txn *txn = nullptr;
+    if (mdbx_env_resurrect_after_fork(env.handle()) == MDBX_SUCCESS) {
+      exit_code = 3;
+      const char resurrected = 1;
+      if (xwrite(to_parent[1], &resurrected, 1) == 1) {
+        /* the write lock belongs to the parent until its abort: this begin
+         * waits for it, and must never answer MDBX_BUSY or take the live hold */
+        if (mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &txn) == MDBX_SUCCESS) {
+          exit_code = 4;
+          const int64_t acquired_at = now_micros();
+          if (put_in_txn(txn, kChildKey, "the child's own commit")) {
+            exit_code = 5;
+            if (mdbx_txn_commit(txn) == MDBX_SUCCESS) {
+              txn = nullptr;
+              exit_code = 6;
+              if (probe_key(env.handle(), kBaselineKey, kBaselineValue) == probe_ok &&
+                  probe_key(env.handle(), kUncommittedKey, nullptr) == probe_ok &&
+                  probe_key(env.handle(), kChildKey, "the child's own commit") == probe_ok &&
+                  xwrite(to_parent[1], &acquired_at, sizeof(acquired_at)) == (ssize_t)sizeof(acquired_at))
+                exit_code = 0;
+            }
+          }
+        }
+      }
+    }
+    if (txn)
+      mdbx_txn_abort(txn);
+    mdbx_tst_rc_of([&] { env.close(); });
+    close(to_parent[1]);
+    _exit(exit_code);
+  }
+  mdbx_tst::drop_fd(to_parent[1]);
+  mdbx_tst::child_guard child_lifetime(child);
+
+  char resurrected = 0;
+  ASSERT_EQ(xread(to_parent[0], &resurrected, 1), 1) << "the child died before its resurrect";
+
+  /* The parent's abort: healthy across the child's resurrect, and the release
+   * the child's begin waits for. */
+  const int64_t released_at = now_micros();
+  ASSERT_EQ(mdbx_txn_abort(held), MDBX_SUCCESS) << "the parent's abort died across the child's resurrect";
+
+  int64_t acquired_at = 0;
+  ASSERT_EQ(xread(to_parent[0], &acquired_at, sizeof(acquired_at)), (ssize_t)sizeof(acquired_at))
+      << "the child died in its own write transaction";
+  child_lifetime.release();
+  EXPECT_EQ(waited_exit_code(child), 0) << "the child must complete its resurrect-begin-commit-verify flow";
+  /* The strict ordering: a steal from the parent's live hold lets the child in
+   * before the parent's abort. */
+  EXPECT_GE(acquired_at, released_at) << "the child took the write lock beside the parent's live hold";
+
+  /* The data: the parent's aborted put is absent, the child's commit is
+   * present, the baseline is intact. */
+  EXPECT_EQ(probe_key(env.handle(), kBaselineKey, kBaselineValue), probe_ok) << "the baseline was disturbed";
+  EXPECT_EQ(probe_key(env.handle(), kUncommittedKey, nullptr), probe_ok)
+      << "the aborted parent's put leaked into the database";
+  EXPECT_EQ(probe_key(env.handle(), kChildKey, "the child's own commit"), probe_ok) << "the child's commit is absent";
+
+  /* The sibling-thread variant: the inherited transaction belongs to another
+   * thread of the parent, not to the forking one. The fork hands it to the
+   * child's own thread (the atfork owner handoff of rthc_afterfork), the
+   * resurrect aborts it there, and the holder's abort on the parent side stays
+   * healthy. Red when the handoff misses the foreign thread's ownership: the
+   * resurrect then aborts the inheritance under the holder's thread identity. */
+  {
+    std::atomic<bool> held_flag{false}, release_flag{false};
+    std::atomic<int> begin_rc{INT32_MAX}, abort_rc{INT32_MAX};
+    std::thread holder([&] {
+      /* a thread function must not throw: the transaction stays raw over the
+       * owner's handle, its codes go to the atomics */
+      MDBX_txn *sibling = nullptr;
+      begin_rc.store(mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &sibling), std::memory_order_release);
+      if (!sibling)
+        return;
+      if (!put_in_txn(sibling, kHeldKey, "the sibling's hold")) {
+        mdbx_txn_abort(sibling);
+        return;
+      }
+      held_flag.store(true, std::memory_order_release);
+      const auto deadline = monotonic_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(30));
+      while (!release_flag.load(std::memory_order_acquire) && monotonic_clock::now() < deadline)
+        std::this_thread::sleep_for(kLatencyGap);
+      abort_rc.store(mdbx_txn_abort(sibling), std::memory_order_release);
+    });
+    mdbx_tst::thread_releaser holder_releaser(holder, release_flag);
+
+    const auto held_deadline = monotonic_clock::now() + std::chrono::seconds(mdbx_tst_scaled_wait_seconds(30));
+    while (!held_flag.load(std::memory_order_acquire) && begin_rc.load(std::memory_order_acquire) == INT32_MAX &&
+           monotonic_clock::now() < held_deadline)
+      std::this_thread::sleep_for(kLatencyGap);
+    ASSERT_TRUE(held_flag.load(std::memory_order_acquire))
+        << "the sibling thread did not take the write lock, rc " << begin_rc.load(std::memory_order_acquire);
+
+    const pid_t child2 = fork();
+    ASSERT_GE(child2, 0) << "fork() failed";
+    if (child2 == 0) {
+      arm_child_watchdog();
+      const int resurrect_rc = mdbx_env_resurrect_after_fork(env.handle());
+      mdbx_tst_rc_of([&] { env.close(); });
+      _exit(resurrect_rc == MDBX_SUCCESS ? 0 : 3);
+    }
+    EXPECT_EQ(waited_exit_code(child2), 0) << "the child's resurrect failed to abort the sibling thread's inheritance";
+
+    holder_releaser.release_and_join();
+    EXPECT_EQ(abort_rc.load(std::memory_order_acquire), MDBX_SUCCESS) << "the sibling thread's abort failed";
+
+    /* The write lock is free after the sibling's abort, and nothing leaked. */
+    MDBX_txn *next = nullptr;
+    ASSERT_EQ(mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &next), MDBX_SUCCESS)
+        << "the write lock wedged after the sibling-thread inheritance";
+    ASSERT_EQ(mdbx_txn_abort(next), MDBX_SUCCESS);
+    EXPECT_EQ(probe_key(env.handle(), kHeldKey, nullptr), probe_ok)
+        << "the sibling thread's uncommitted put leaked into the database";
+  }
+}
+
+TEST(dead_owner, resurrect_leaves_the_live_write_hold) {
+  const env_files_guard files({kDb});
+  if (mdbx_tst_config_locking_scheme() == MDBX_TST_LOCKING_POSIX2001)
+    GTEST_SKIP() << "SKIPPED: the 2001 dead-owner recovery is being reworked"
+                 << " (https://github.com/Mithril-mine/libmdbx-devel/pull/1314, the continuation of the 2001"
+                 << " rework expected as PR 1394): remove this skip and cover the flavor when the rework lands";
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+  }
+
+  mdbx::env_managed env(kDb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io(), false);
+  ASSERT_TRUE(put_key(env.handle(), kBaselineKey, kBaselineValue)) << "the baseline put failed";
+
+  /* The parent's write transaction held across the fork; the child resurrects
+   * and takes no lock of its own - the inheritance's abort inside the child
+   * must release nothing of the parent's live hold. */
+  MDBX_txn *held = nullptr;
+  ASSERT_EQ(mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &held), MDBX_SUCCESS);
+  ASSERT_TRUE(put_in_txn(held, kHeldKey, "the parent's hold")) << "the held transaction's put failed";
+
+  const pid_t child = fork();
+  ASSERT_GE(child, 0) << "fork() failed";
+  if (child == 0) {
+    arm_child_watchdog();
+    /* a forked child before _exit(): the resurrect stays raw over the
+     * inherited handle, an exception would not exit with the code */
+    const int resurrect_rc = mdbx_env_resurrect_after_fork(env.handle());
+    mdbx_tst_rc_of([&] { env.close(); });
+    _exit(resurrect_rc == MDBX_SUCCESS ? 0 : 2);
+  }
+  EXPECT_EQ(waited_exit_code(child), 0) << "the child's resurrect failed or wedged";
+
+  /* The parent's commit: the live hold survived the child's resurrect. A
+   * released or stolen hold dies here on the double release. */
+  ASSERT_EQ(mdbx_txn_commit(held), MDBX_SUCCESS) << "the parent's hold did not survive the child's resurrect";
+  EXPECT_EQ(probe_key(env.handle(), kBaselineKey, kBaselineValue), probe_ok) << "the baseline was disturbed";
+  EXPECT_EQ(probe_key(env.handle(), kHeldKey, "the parent's hold"), probe_ok) << "the parent's committed put is absent";
+
+  /* The next acquisition is healthy after the resurrect. */
+  MDBX_txn *next = nullptr;
+  ASSERT_EQ(mdbx_txn_begin(env.handle(), nullptr, MDBX_TXN_READWRITE, &next), MDBX_SUCCESS)
+      << "the next write transaction wedged after the child's resurrect";
+  ASSERT_EQ(mdbx_txn_abort(next), MDBX_SUCCESS);
 }
 
 TEST(dead_owner, resurrected_child_holds_the_write_lock) {
