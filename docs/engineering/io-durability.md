@@ -97,13 +97,15 @@ timestamp change does not require a flush, while "a change to the file size
 (st_size, as made by say ftruncate(2)), would require a metadata flush"
 ([fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html)). The
 availability of `fdatasync()` is signalled by `_POSIX_SYNCHRONIZED_IO`; the
-libmdbx POSIX `osal_fsync()` uses it for `MDBX_SYNC_DATA` exactly under that
-guard, and treats `MDBX_SYNC_SIZE` on Linux as satisfied by `fdatasync()` only
+libmdbx POSIX `osal_fsync()` uses it for `MDBX_SYNC_DATA` under that guard, and
+on Linux without it: musl has the function, but does not define the macro
+([issue 1353](https://github.com/Mithril-mine/libmdbx-devel/issues/1353)). It
+treats `MDBX_SYNC_SIZE` on Linux as satisfied by `fdatasync()` only
 since kernel 3.6 — that kernel-version claim comes from the source comment and
 `ASSERT` in `src/osal/posix/osal-file.c`, not from the man page, which carries
 no kernel version (see [Known gaps](#known-gaps)). This is the documented
 medium boundary on Linux: `fdatasync()` is as much of a device-barrier as the
-portable API offers, which is why the issue argues against moving Linux to
+portable API offers, which is why issue 1015 argues against moving Linux to
 `sync_file_range()`.
 
 <!-- @anchor: io-primitives-linux-msync -->
@@ -752,7 +754,7 @@ them.
 | Request (`osal_syncmode_bits`) | Linux (`posix/osal-file.c`) | Windows (`windows/osal-file.c`) | What reaches the medium |
 |---|---|---|---|
 | `SYNC_NONE`, `SYNC_KICK` | nothing (return success) | nothing (`mode_bits < MDBX_SYNC_DATA`) | nothing is requested |
-| `SYNC_DATA` (no `SIZE`, no `IODQ`) | `fdatasync()` (under `_POSIX_SYNCHRONIZED_IO`) | `FLUSH_FLAGS_FILE_DATA_ONLY` | Linux: documented storage flush; Windows: file-cache drain only, "the underlying storage is not synchronized" |
+| `SYNC_DATA` (no `SIZE`, no `IODQ`) | `fdatasync()` | `FLUSH_FLAGS_FILE_DATA_ONLY` | Linux: documented storage flush; Windows: file-cache drain only, "the underlying storage is not synchronized" |
 | `SYNC_SIZE` (no `IODQ`) | on Linux ≥ 3.6: nothing (source `ASSERT`); otherwise `fsync()` | `FLUSH_FLAGS_NO_SYNC` | Linux: storage flush via `fdatasync` history, per the source comment; Windows: data+metadata drain, no storage flush |
 | `SYNC_DATA \| SYNC_IODQ` (steps 1–2 of a small durable commit) | `fdatasync()` — the POSIX switch is over `SYNC_DATA \| SYNC_SIZE` only, the `IODQ` bit is masked out (`src/osal/posix/osal-file.c`); Apple with the default build option replaces the whole switch with `fcntl(F_FULLFSYNC)` | `FLUSH_FLAGS_FILE_DATA_SYNC_ONLY` | Linux and Windows: documented storage flush |
 | `SYNC_DATA \| SYNC_SIZE \| SYNC_IODQ` (step 1 of a growing durable commit) | `fsync()` (the `SIZE` bit selects the `fsync` leg of the same switch) | `FlushFileBuffers()` (the full-set gate, `@anchor:windows-msync-fsync-granularity`) | documented storage flush |
