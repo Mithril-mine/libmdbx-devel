@@ -464,6 +464,30 @@ def test_inherited_mdbx_so_path_dropped_from_pipeline_env(monkeypatch, tmp_path)
     assert _meta(db)["revision"] == TARGET, "скан завершён как обычно"
 
 
+def test_leftover_forgotten_by_git_gives_way(tmp_path):
+    """Остаток прерванного запуска: git уже снял worktree с учёта, а ещё
+    живой cmake успел создать в нём файлы. Настоящий git, без подмены."""
+    repo = str(tmp_path / "repo")
+
+    def git(*args):
+        return subprocess.run(
+            ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t",
+             *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    git("commit", "-q", "--allow-empty", "-m", "head")
+    head = git("rev-parse", "HEAD")
+    wt = os.path.join(repo, cus.WORKTREE_REL)
+    leftover = os.path.join(wt, "_build-scan", "CMakeFiles")
+    os.makedirs(leftover)
+    assert cus._ensure_worktree(repo, head, wt) == ""
+    assert not os.path.exists(leftover), "остаток убран"
+    # и рабочая копия, которую git помнит, по-прежнему уступает место
+    os.makedirs(leftover)
+    assert cus._ensure_worktree(repo, head, wt) == ""
+    assert not os.path.exists(leftover)
+
+
 def test_schema_mismatch_refuses_without_pipeline(monkeypatch, tmp_path):
     repo = str(tmp_path / "repo")
     os.makedirs(repo)
