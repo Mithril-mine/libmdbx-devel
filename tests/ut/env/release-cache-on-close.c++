@@ -35,10 +35,11 @@
 /// shared machine is unnamed but nonzero, while the engine's own effect is a
 /// full drop of the clean pages.
 
-#include "../../support/env-guard.h++"
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
+#include "../../support/env-guard.h++"
 #include "../test-env.h++"
 
 #ifndef _WIN32
@@ -88,17 +89,22 @@ constexpr size_t kValueSize = 1024;
 
 /* The whole-file advise needs the data file unmapped and the pages clean:
  * both hold after a durable close, which is why the measurement always goes
- * after mdbx_env_close()/mdbx_env_close_ex(). This unit drives the close
- * through the raw C API (mdbx_env_close_ex() with `dont_sync` has no C++
- * wrapper, and the residency must be measured between the close and the
- * handle's destruction). */
-bool fill_env(MDBX_env *env) {
-  MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
+ * after mdbx_env_close()/mdbx_env_close_ex(). The unit drives the close
+ * through the managed env (env_managed::close(dont_sync) is the
+ * mdbx_env_close_ex() call), the residency measured between the close and
+ * the handle's destruction - after an explicit close the destructor holds
+ * nothing. The durability mode is the scenario's subject: the close's
+ * durability gates the advise, so the writable constructions whose close
+ * must be durable name robust_synchronous, while the no_drop_on_dont_sync
+ * leg names lazy_weak_tail - its weak commits are what leave the close
+ * non-durable there (tests/AGENTS.md, "Hygiene and handles"). */
+bool fill_env(mdbx::env_managed &env) {
+  mdbx::txn_managed txn;
+  if (mdbx_tst_rc_of([&] { txn = env.start_write(); }) != MDBX_SUCCESS)
     return false;
   MDBX_dbi dbi;
-  if (mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
+  if (mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS) {
+    EXPECT_NO_THROW(txn.abort());
     return false;
   }
   char value[kValueSize];
@@ -108,25 +114,25 @@ bool fill_env(MDBX_env *env) {
       value[j] = static_cast<char>('a' + (i + j) % 26);
     MDBX_val key_val = {&key, sizeof(key)};
     MDBX_val value_val = {value, kValueSize};
-    if (mdbx_put(txn, dbi, &key_val, &value_val, MDBX_UPSERT) != MDBX_SUCCESS) {
-      mdbx_txn_abort(txn);
+    if (mdbx_put(txn.handle(), dbi, &key_val, &value_val, MDBX_UPSERT) != MDBX_SUCCESS) {
+      EXPECT_NO_THROW(txn.abort());
       return false;
     }
   }
-  return mdbx_txn_commit(txn) == MDBX_SUCCESS;
+  return mdbx_tst_rc_of([&] { txn.commit(); }) == MDBX_SUCCESS;
 }
 
 /* Rewrites every record in place: a transaction that does not grow the file.
  * With MDBX_SAFE_NOSYNC such a commit leaves its pages unsynced without a
  * steady-commit point in the way (a steady one is forced by a file-size
  * increase), so the `dont_sync` close has really something unsynced. */
-bool update_env(MDBX_env *env) {
-  MDBX_txn *txn = nullptr;
-  if (mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) != MDBX_SUCCESS)
+bool update_env(mdbx::env_managed &env) {
+  mdbx::txn_managed txn;
+  if (mdbx_tst_rc_of([&] { txn = env.start_write(); }) != MDBX_SUCCESS)
     return false;
   MDBX_dbi dbi;
-  if (mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS) {
-    mdbx_txn_abort(txn);
+  if (mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi) != MDBX_SUCCESS) {
+    EXPECT_NO_THROW(txn.abort());
     return false;
   }
   char value[kValueSize];
@@ -136,12 +142,12 @@ bool update_env(MDBX_env *env) {
       value[j] = static_cast<char>('A' + (i + j) % 26);
     MDBX_val key_val = {&key, sizeof(key)};
     MDBX_val value_val = {value, kValueSize};
-    if (mdbx_put(txn, dbi, &key_val, &value_val, MDBX_UPSERT) != MDBX_SUCCESS) {
-      mdbx_txn_abort(txn);
+    if (mdbx_put(txn.handle(), dbi, &key_val, &value_val, MDBX_UPSERT) != MDBX_SUCCESS) {
+      EXPECT_NO_THROW(txn.abort());
       return false;
     }
   }
-  return mdbx_txn_commit(txn) == MDBX_SUCCESS;
+  return mdbx_tst_rc_of([&] { txn.commit(); }) == MDBX_SUCCESS;
 }
 
 struct file_residency {
@@ -244,27 +250,27 @@ void child_reader_holder(MDBX_env *inherited, const char *path, const int ready_
 TEST(release_cache_on_close, option_contract) {
   const env_files_guard guard({"test-release-cache-opt"});
   const char *const testdb = "test-release-cache-opt";
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().robust_synchronous(), false);
   uint64_t value = 42;
 #if defined(POSIX_FADV_DONTNEED)
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_get_option(env, MDBX_opt_release_cache_on_close, &value));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_get_option(env.handle(), MDBX_opt_release_cache_on_close, &value));
   EXPECT_EQ(0u, value);
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_release_cache_on_close, 1));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_get_option(env, MDBX_opt_release_cache_on_close, &value));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env.handle(), MDBX_opt_release_cache_on_close, 1));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_get_option(env.handle(), MDBX_opt_release_cache_on_close, &value));
   EXPECT_EQ(1u, value);
-  EXPECT_EQ(MDBX_EINVAL, mdbx_env_set_option(env, MDBX_opt_release_cache_on_close, 2)) << "boolean, so >1 is EINVAL";
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_release_cache_on_close, UINT64_MAX));
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_get_option(env, MDBX_opt_release_cache_on_close, &value));
+  EXPECT_EQ(MDBX_EINVAL, mdbx_env_set_option(env.handle(), MDBX_opt_release_cache_on_close, 2))
+      << "boolean, so >1 is EINVAL";
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env.handle(), MDBX_opt_release_cache_on_close, UINT64_MAX));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_get_option(env.handle(), MDBX_opt_release_cache_on_close, &value));
   EXPECT_EQ(0u, value) << "UINT64_MAX resets to the default";
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_release_cache_on_close, 0));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env.handle(), MDBX_opt_release_cache_on_close, 0));
 #else
-  EXPECT_EQ(MDBX_ENOSYS, mdbx_env_set_option(env, MDBX_opt_release_cache_on_close, 1));
-  EXPECT_EQ(MDBX_ENOSYS, mdbx_env_get_option(env, MDBX_opt_release_cache_on_close, &value));
-  EXPECT_EQ(MDBX_ENOSYS, mdbx_env_set_option(env, MDBX_opt_release_cache_on_close, 2));
+  EXPECT_EQ(MDBX_ENOSYS, mdbx_env_set_option(env.handle(), MDBX_opt_release_cache_on_close, 1));
+  EXPECT_EQ(MDBX_ENOSYS, mdbx_env_get_option(env.handle(), MDBX_opt_release_cache_on_close, &value));
+  EXPECT_EQ(MDBX_ENOSYS, mdbx_env_set_option(env.handle(), MDBX_opt_release_cache_on_close, 2));
 #endif /* POSIX_FADV_DONTNEED */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  ASSERT_NO_THROW(env.close());
 }
 
 #if defined(POSIX_FADV_DONTNEED)
@@ -277,14 +283,15 @@ TEST(release_cache_on_close, drop_at_last_user_close) {
   if (filesystem_in_core("."))
     GTEST_SKIP() << "the working filesystem holds the files in-core (tmpfs), residency is not reclaimable there";
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
   /* cap the file: the data is ~4 MiB, the default upper is much larger */
-  mdbx_env_set_geometry(env, -1, -1, 16 << 20, -1, -1, -1);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR, 0644));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_release_cache_on_close, 1));
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, 16 << 20, -1, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().robust_synchronous(), false);
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env.handle(), MDBX_opt_release_cache_on_close, 1));
   uint64_t value = 0;
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_get_option(env, MDBX_opt_release_cache_on_close, &value));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_get_option(env.handle(), MDBX_opt_release_cache_on_close, &value));
   EXPECT_EQ(1u, value);
   ASSERT_TRUE(fill_env(env));
 
@@ -299,7 +306,7 @@ TEST(release_cache_on_close, drop_at_last_user_close) {
   ASSERT_GT(before.resident_bytes, kRecords * kValueSize / 4)
       << "resident " << before.resident_bytes << " of " << before.file_bytes << " bytes";
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  ASSERT_NO_THROW(env.close());
 
   const file_residency after = measure_file_residency(testdb);
   EXPECT_LT(after.resident_bytes, before.resident_bytes) << "the advise must drop the pages";
@@ -325,14 +332,15 @@ TEST(release_cache_on_close, drop_at_read_only_last_user_close) {
   if (filesystem_in_core("."))
     GTEST_SKIP() << "the working filesystem holds the files in-core (tmpfs), residency is not reclaimable there";
 
-  MDBX_env *writer = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&writer));
   /* cap the file: the data is ~4 MiB, the default upper is much larger */
-  mdbx_env_set_geometry(writer, -1, -1, 16 << 20, -1, -1, -1);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(writer, testdb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed writer(testdb,
+                           mdbx::env_managed::create_parameters()
+                               .set_geometry(mdbx::geometry(-1, -1, 16 << 20, -1, -1, -1))
+                               .set_file_mode_bits(0644),
+                           mdbx::operate_parameters().write_file_io().robust_synchronous(), false);
   ASSERT_TRUE(fill_env(writer));
   /* no option: the plain durable close leaves the pages resident */
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(writer));
+  ASSERT_NO_THROW(writer.close());
 
   const file_residency before = measure_file_residency(testdb);
   ASSERT_GT(before.resident_bytes, 0u);
@@ -347,11 +355,10 @@ TEST(release_cache_on_close, drop_at_read_only_last_user_close) {
 
   /* the read-only closer: the option is on, its pages are clean, its close
    * is durable by construction */
-  MDBX_env *reader = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&reader));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(reader, testdb, MDBX_RDONLY | MDBX_NOSUBDIR, 0644));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(reader, MDBX_opt_release_cache_on_close, 1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(reader));
+  mdbx::env_managed reader(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                           mdbx::operate_parameters().readonly(), false);
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(reader.handle(), MDBX_opt_release_cache_on_close, 1));
+  ASSERT_NO_THROW(reader.close());
 
   const file_residency after = measure_file_residency(testdb);
   EXPECT_LT(after.resident_bytes, before.resident_bytes) << "the advise must drop the pages";
@@ -371,19 +378,20 @@ TEST(release_cache_on_close, pages_remain_without_option) {
   if (filesystem_in_core("."))
     GTEST_SKIP() << "the working filesystem holds the files in-core (tmpfs), residency is not reclaimable there";
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
   /* cap the file: the data is ~4 MiB, the default upper is much larger */
-  mdbx_env_set_geometry(env, -1, -1, 16 << 20, -1, -1, -1);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, 16 << 20, -1, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().robust_synchronous(), false);
   uint64_t value = 1;
-  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_get_option(env, MDBX_opt_release_cache_on_close, &value));
+  EXPECT_EQ(MDBX_SUCCESS, mdbx_env_get_option(env.handle(), MDBX_opt_release_cache_on_close, &value));
   EXPECT_EQ(0u, value) << "the default is off";
   ASSERT_TRUE(fill_env(env));
 
   const file_residency before = measure_file_residency(testdb);
   ASSERT_GT(before.resident_bytes, 0u);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  ASSERT_NO_THROW(env.close());
 
   const file_residency after = measure_file_residency(testdb);
   /* No advise was taken, so the pages remain; the kernel may reclaim a clean
@@ -408,13 +416,14 @@ TEST(release_cache_on_close, no_drop_when_not_last_user) {
   /* ends[0]: the child's `ready` byte to the parent; ends[1]: the parent's
    * release byte to the child. */
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
   /* cap the file: the data is ~4 MiB, the default upper is much larger */
-  mdbx_env_set_geometry(env, -1, -1, 16 << 20, -1, -1, -1);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR | MDBX_NOSTICKYTHREADS, 0644));
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, 16 << 20, -1, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().robust_synchronous().no_sticky_threads(), false);
   ASSERT_TRUE(fill_env(env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_release_cache_on_close, 1));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env.handle(), MDBX_opt_release_cache_on_close, 1));
 
   const file_residency before = measure_file_residency(testdb);
   ASSERT_GT(before.resident_bytes, 0u);
@@ -428,7 +437,7 @@ TEST(release_cache_on_close, no_drop_when_not_last_user) {
      * its inherited copy before its own open (child_reader_holder(), above). */
     close(pipes.ends[0][0]);
     close(pipes.ends[1][1]);
-    child_reader_holder(env, testdb, pipes.ends[0][1], pipes.ends[1][0]);
+    child_reader_holder(env.handle(), testdb, pipes.ends[0][1], pipes.ends[1][0]);
   }
   mdbx_tst::child_guard child(pid);
   close(pipes.ends[0][1]);
@@ -436,7 +445,7 @@ TEST(release_cache_on_close, no_drop_when_not_last_user) {
 
   char byte = 0;
   ASSERT_EQ(1, (int)mdbx_tst::xread(pipes.ends[0][0], &byte, 1)) << "the child's ready byte";
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env)) << "the non-last-user close";
+  ASSERT_NO_THROW(env.close()) << "the non-last-user close";
 
   const file_residency after = measure_file_residency(testdb);
   EXPECT_GE(after.resident_bytes, before.resident_bytes / 2)
@@ -475,13 +484,14 @@ TEST(release_cache_on_close, no_drop_without_lck_file) {
     GTEST_SKIP() << "the lck-less mode cannot be induced via file permissions under root";
 
   /* The writer phase leaves the pages resident and creates the lck file. */
-  MDBX_env *writer = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&writer));
   /* cap the file: the data is ~4 MiB, the default upper is much larger */
-  mdbx_env_set_geometry(writer, -1, -1, 16 << 20, -1, -1, -1);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(writer, testdb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed writer(testdb,
+                           mdbx::env_managed::create_parameters()
+                               .set_geometry(mdbx::geometry(-1, -1, 16 << 20, -1, -1, -1))
+                               .set_file_mode_bits(0644),
+                           mdbx::operate_parameters().write_file_io().robust_synchronous(), false);
   ASSERT_TRUE(fill_env(writer));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(writer));
+  ASSERT_NO_THROW(writer.close());
 
   const file_residency before = measure_file_residency(testdb);
   ASSERT_GT(before.resident_bytes, 0u);
@@ -490,20 +500,23 @@ TEST(release_cache_on_close, no_drop_without_lck_file) {
    * no cross-process coordination, so no "last user" is knowable and the
    * close must not take the advise path (the act lives inside the
    * lck-bearing branch of lck_destroy()) */
-  MDBX_env *reader = nullptr;
+  mdbx::env_managed reader;
   {
     const mdbx_tst::lck_unwritable induction(lck_path);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&reader));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(reader, testdb, MDBX_EXCLUSIVE | MDBX_RDONLY | MDBX_NOSUBDIR, 0))
+    ASSERT_EQ(mdbx_tst_rc_of([&] {
+                reader = mdbx::env_managed(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                                           mdbx::operate_parameters().readonly().exclusive(), false);
+              }),
+              MDBX_SUCCESS)
         << "the exclusive open did not survive the induced lck-open failure (the without-lck entry)";
   }
   /* the engagement check of the without-lck mode: without it the leg would
    * prove nothing, for a locked-mode reader would take the advise path */
   MDBX_envinfo info = {};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(reader, nullptr, &info, sizeof(info)));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(reader.handle(), nullptr, &info, sizeof(info)));
   ASSERT_EQ(static_cast<uint32_t>(INT32_MAX), info.mi_numreaders) << "the lck-less mode was not reached";
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(reader, MDBX_opt_release_cache_on_close, 1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(reader));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(reader.handle(), MDBX_opt_release_cache_on_close, 1));
+  ASSERT_NO_THROW(reader.close());
 
   const file_residency after = measure_file_residency(testdb);
   EXPECT_GE(after.resident_bytes, before.resident_bytes / 2)
@@ -522,28 +535,31 @@ TEST(release_cache_on_close, no_drop_on_dont_sync_close) {
   if (filesystem_in_core("."))
     GTEST_SKIP() << "the working filesystem holds the files in-core (tmpfs), residency is not reclaimable there";
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
   /* The whole file is preallocated at the open, so no transaction grows it:
    * with MDBX_SAFE_NOSYNC a file-size increase (or running out of space)
    * forces a steady commit, which syncs everything - and the leg needs the
    * last commit to stay unsynced. Both the fill and the update fit into the
    * preallocated space, so no steady point passes in the way. */
-  mdbx_env_set_geometry(env, -1, 32 << 20, 32 << 20, -1, -1, -1);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR | MDBX_WRITEMAP | MDBX_SAFE_NOSYNC, 0644));
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, 32 << 20, 32 << 20, -1, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_mapped_io().lazy_weak_tail(), false);
   ASSERT_TRUE(fill_env(env));
   /* The update leaves the last commit's pages unsynced: a no-growth commit
    * with MDBX_SAFE_NOSYNC passes no steady point (the update_env() comment). */
   const bool updated = update_env(env);
-  if (!updated)
-    mdbx_env_close_ex(env, true); /* the failure path: close before the guard deletes the files */
+  if (!updated) {
+    /* the failure path: close before the guard deletes the files */
+    ASSERT_NO_THROW(env.close(true));
+  }
   ASSERT_TRUE(updated) << "the update transaction failed";
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_release_cache_on_close, 1));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env.handle(), MDBX_opt_release_cache_on_close, 1));
 
   const file_residency before = measure_file_residency(testdb);
   ASSERT_GT(before.resident_bytes, 0u) << "the written pages of the write-map are resident";
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close_ex(env, true /* dont_sync: nothing is synced at the close */))
+  ASSERT_NO_THROW(env.close(true /* dont_sync: nothing is synced at the close */))
       << "the last commit stayed unsynced, so this close is not durable";
 
   const file_residency after = measure_file_residency(testdb);
@@ -564,15 +580,16 @@ TEST(release_cache_on_close, drop_on_dont_sync_close_of_synced_env) {
   if (filesystem_in_core("."))
     GTEST_SKIP() << "the working filesystem holds the files in-core (tmpfs), residency is not reclaimable there";
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
   /* cap the file: the data is ~4 MiB, the default upper is much larger */
-  mdbx_env_set_geometry(env, -1, -1, 16 << 20, -1, -1, -1);
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb, MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(testdb,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, 16 << 20, -1, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().robust_synchronous(), false);
   /* A plain commit syncs as it goes: after it nothing is unsynced, so the
    * `dont_sync` close below has nothing to skip and stays durable. */
   ASSERT_TRUE(fill_env(env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env, MDBX_opt_release_cache_on_close, 1));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_option(env.handle(), MDBX_opt_release_cache_on_close, 1));
 
   const file_residency before = measure_file_residency(testdb);
   ASSERT_GT(before.resident_bytes, 0u) << "the just-written pages must be resident";
@@ -581,7 +598,7 @@ TEST(release_cache_on_close, drop_on_dont_sync_close_of_synced_env) {
   ASSERT_GT(before.resident_bytes, kRecords * kValueSize / 4)
       << "resident " << before.resident_bytes << " of " << before.file_bytes << " bytes";
 
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close_ex(env, true /* dont_sync: nothing is unsynced, nothing to sync */))
+  ASSERT_NO_THROW(env.close(true /* dont_sync: nothing is unsynced, nothing to sync */))
       << "the close of a fully synced environment is durable in effect";
 
   const file_residency after = measure_file_residency(testdb);

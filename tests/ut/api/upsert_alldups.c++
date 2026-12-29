@@ -7,8 +7,8 @@
 /// The software is provided "AS IS", without warranty of any kind, express or implied, including but not
 /// limited to the warranties of merchantability, fitness for a particular purpose and non infringement.
 /// In no event shall the authors or copyright holders be liable for any claim, damages or other liability,
-/// whether in an action of contract, tort or otherwise, arising from, out of or in connection with the
-/// software or the use or other dealings in the software.
+/// whether in an action of contract, tort or otherwise, arising from, out of or in connection with the software
+/// or the use or other dealings in the software.
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
@@ -19,9 +19,10 @@
 //  on 2023-01-31.
 //
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
 #include "../test-env.h++"
 
@@ -63,59 +64,32 @@ static int put(MDBX_txn *txn, MDBX_dbi dbi, const char *k, const char *v, MDBX_p
   return mdbx_put(txn, dbi, &key, &data, flags);
 }
 
-TEST(upsert_alldups, all) {
-  /* the environment is a directory one at "." (./mdbx.dat + ./mdbx.lck),
-   * mdbx_env_delete(".") removes exactly those two files */
-  const env_files_guard guard({"."});
-  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
-    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
-    return;
-  }
-  const char *errmsg = NULL;
-  MDBX_env *env = NULL;
-  MDBX_txn *txn = NULL;
-  MDBX_cursor *cur = NULL;
-  MDBX_dbi dbi = 0;
-
-  unlink("." MDBX_DATANAME);
-  unlink("." MDBX_LOCKNAME);
-
-  int rc = 0;
-  if ((rc = mdbx_env_create(&env))) {
-    errmsg = "failed to mdbx_env_create: %s\n";
-    goto Fail;
-  }
-  if ((rc = mdbx_env_open(env, ".", MDBX_NOSUBDIR | MDBX_LIFORECLAIM, 0644))) {
-    errmsg = "failed to mdbx_env_open: %s\n";
-    goto Fail;
-  }
-  if ((rc = mdbx_txn_begin(env, NULL, (MDBX_txn_flags_t)0, &txn))) {
-    errmsg = "failed to mdbx_txn_begin: %s\n";
-    goto Fail;
-  }
-  if ((rc = mdbx_dbi_open(txn, NULL, MDBX_DUPSORT | MDBX_CREATE, &dbi))) {
-    errmsg = "failed to mdbx_dbi_open: %s\n";
-    goto Fail;
-  }
-  if ((rc = mdbx_cursor_open(txn, dbi, &cur))) {
-    errmsg = "failed to mdbx_cursor_open: %s\n";
-    goto Fail;
+/* The scenario of the original in its original order; the former goto-ladder
+ * reports each step and returns false (a goto cannot cross the C++ objects'
+ * scope, tests/AGENTS.md, "Hygiene and handles"). The data operations stay
+ * the C calls on the handles. */
+static bool scenario(mdbx::txn_managed &txn, MDBX_dbi dbi) {
+  mdbx::cursor_managed cur;
+  int rc = mdbx_tst_rc_of([&] { cur = txn.open_cursor(dbi); });
+  if (rc != MDBX_SUCCESS) {
+    ADD_FAILURE() << "failed to open the cursor: " << rc << " " << mdbx_strerror(rc);
+    return false;
   }
 
 #define DUMP()                                                                                                         \
   do {                                                                                                                 \
-    if ((rc = dump(cur)) && rc != MDBX_NOTFOUND) {                                                                     \
-      errmsg = "failed to mdbx_cursor_get(FIRST): %s\n";                                                               \
-      goto Fail;                                                                                                       \
+    if ((rc = dump(cur.handle())) && rc != MDBX_NOTFOUND) {                                                            \
+      ADD_FAILURE() << "failed to mdbx_cursor_get(FIRST): " << rc << " " << mdbx_strerror(rc);                         \
+      return false;                                                                                                    \
     }                                                                                                                  \
     puts("");                                                                                                          \
   } while (0)
 
 #define PUTVAL(k, v, flags)                                                                                            \
   do {                                                                                                                 \
-    if ((rc = put(txn, dbi, k, v, flags))) {                                                                           \
-      errmsg = "failed to mdbx_put: %s\n";                                                                             \
-      goto Fail;                                                                                                       \
+    if ((rc = put(txn.handle(), dbi, k, v, flags))) {                                                                  \
+      ADD_FAILURE() << "failed to mdbx_put: " << rc << " " << mdbx_strerror(rc);                                       \
+      return false;                                                                                                    \
     }                                                                                                                  \
   } while (0)
 
@@ -161,9 +135,10 @@ TEST(upsert_alldups, all) {
   //   }
   //   (foo) = (baa)
   //   (hello) = (world)
-  if ((rc = clear(cur))) {
-    errmsg = "failed to clear: %s\n";
-    goto Fail;
+  //
+  if ((rc = clear(cur.handle()))) {
+    ADD_FAILURE() << "failed to clear: " << rc << " " << mdbx_strerror(rc);
+    return false;
   }
   DUMP();
 
@@ -200,18 +175,30 @@ TEST(upsert_alldups, all) {
   // values of the key with the new one, as it does for a key that holds a
   // single value (https://github.com/Mithril-mine/libmdbx-devel/issues/688).
 
-  if ((rc = mdbx_txn_commit(txn))) {
-    errmsg = "failed to mdbx_txn_commit: %s\n";
-    goto Fail;
-  }
-  mdbx_cursor_close(cur);
-  if ((rc = mdbx_env_close(env))) {
-    errmsg = "failed to mdbx_env_close: %s\n";
-    goto Fail;
-  }
-  return;
+#undef DUMP
+#undef PUTVAL
+  return true;
+}
 
-Fail:
-  printf(errmsg, mdbx_strerror(rc));
-  FAIL();
+TEST(upsert_alldups, all) {
+  /* the environment is a directory one at "." (./mdbx.dat + ./mdbx.lck),
+   * mdbx_env_delete(".") removes exactly those two files */
+  const env_files_guard guard({"."});
+  if (MDBX_GTEST_IS_EXECUTION_TIMEOUT()) {
+    GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
+    return;
+  }
+
+  unlink("." MDBX_DATANAME);
+  unlink("." MDBX_LOCKNAME);
+
+  mdbx::env_managed env(".", mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail().lifo(), false);
+  mdbx::txn_managed txn;
+  ASSERT_NO_THROW(txn = env.start_write());
+  MDBX_dbi dbi = 0;
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), NULL, MDBX_DUPSORT | MDBX_CREATE, &dbi));
+  ASSERT_TRUE(scenario(txn, dbi));
+  ASSERT_NO_THROW(txn.commit());
+  ASSERT_NO_THROW(env.close());
 }

@@ -15,7 +15,9 @@
 #include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
+#include "../../support/thread-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../test-env.h++"
 
@@ -80,6 +82,8 @@ struct reader_ctx {
   int rc;
 };
 
+/* A thread function: keeps the C calls on the raw handles, the reason at the
+ * site (tests/AGENTS.md, "Hygiene and handles"; the issue #818 procedure). */
 static void reader_thread(reader_ctx *ctx) {
   ctx->txn = nullptr;
   ctx->rc = mdbx_txn_begin(ctx->env, nullptr, MDBX_TXN_RDONLY, &ctx->txn);
@@ -97,58 +101,60 @@ static void reader_thread(reader_ctx *ctx) {
 static bool create_gc_db(const std::string &testdb) {
   env_remove(testdb.c_str());
 
-  MDBX_env *env = nullptr;
+  /* The durable commits are load-bearing (the
+   * chk-verdicts-durable-crafting-premise class, issue #818): the crafted
+   * shape - two GC records with one page listed twice - materializes only
+   * from the durable commits' retirement bookkeeping, under a weak-tail
+   * durability the walk finds no such pair (proven red with lazy_weak_tail,
+   * green with robust_synchronous; the raw open took the C API's durable
+   * default; the chk open after the crafting carries the same robust
+   * naming for the defrag's layout premise). */
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io().robust_synchronous(), false);
   MDBX_dbi dbi = 0;
-  bool ok = mdbx_env_create(&env) == MDBX_SUCCESS && mdbx_env_set_maxdbs(env, 2) == MDBX_SUCCESS &&
-            mdbx_env_open(env, testdb.c_str(), MDBX_NOSUBDIR, 0644) == MDBX_SUCCESS;
-  if (!ok) {
-    if (env)
-      mdbx_env_close(env);
-    return false;
-  }
 
-  MDBX_txn *txn = nullptr;
-  ok = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) == MDBX_SUCCESS;
-  if (ok)
-    ok = mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi) == MDBX_SUCCESS;
+  mdbx::txn_managed txn = env.start_write();
+  bool ok = mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi) == MDBX_SUCCESS;
   for (int i = 0; ok && i < 50; ++i) {
     char key[16], val[128];
     std::snprintf(key, sizeof key, "k%02d", i);
     std::memset(val, 'a' + (char)(i % 26), sizeof val);
     MDBX_val k = {key, std::strlen(key)};
     MDBX_val v = {val, sizeof val};
-    ok = mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT) == MDBX_SUCCESS;
+    ok = mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT) == MDBX_SUCCESS;
   }
   if (ok)
-    ok = mdbx_txn_commit(txn) == MDBX_SUCCESS;
+    ok = mdbx_tst_rc_of([&] { txn.commit(); }) == MDBX_SUCCESS;
   else
-    mdbx_txn_abort(txn);
+    EXPECT_NO_THROW(txn.abort());
 
-  reader_ctx reader = {env, nullptr, {false}, {false}, 0};
+  reader_ctx reader = {env.handle(), nullptr, {false}, {false}, 0};
   std::thread thr(reader_thread, &reader);
+  /* the abort path below may throw: the joiner leaves no joinable thread
+   * behind on any exit (a throwing abort would else hit std::terminate) */
+  mdbx_tst::thread_releaser thr_releaser(thr, reader.stop);
   while (!reader.started.load(std::memory_order_acquire))
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
   for (unsigned round = 0; ok && round < 3; ++round) {
-    txn = nullptr;
-    ok = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) == MDBX_SUCCESS;
+    ok = mdbx_tst_rc_of([&] { txn = env.start_write(); }) == MDBX_SUCCESS;
     for (int i = 0; ok && i < 15; ++i) {
       char key[16], val[128];
       std::snprintf(key, sizeof key, "k%u_%u", round, i);
       std::memset(val, 'x' + (char)round, sizeof val);
       MDBX_val k = {key, std::strlen(key)};
       MDBX_val v = {val, sizeof val};
-      ok = mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT) == MDBX_SUCCESS;
+      ok = mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT) == MDBX_SUCCESS;
     }
     if (ok)
-      ok = mdbx_txn_commit(txn) == MDBX_SUCCESS;
-    else
-      mdbx_txn_abort(txn);
+      ok = mdbx_tst_rc_of([&] { txn.commit(); }) == MDBX_SUCCESS;
+    else if (txn)
+      txn.abort();
   }
 
   reader.stop.store(true, std::memory_order_release);
   thr.join();
-  mdbx_env_close(env);
+  EXPECT_NO_THROW(env.close());
   return ok;
 }
 
@@ -266,15 +272,13 @@ TEST(gc_duplicate_page_gh0083, duplicated_page_across_gc_records_rejected) {
    * platform-dependent constant. */
   uint32_t pagesize = 0;
   {
-    MDBX_env *env = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 2));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb.c_str(), MDBX_RDONLY | MDBX_NOSUBDIR, 0644));
+    mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters(),
+                          mdbx::operate_parameters().set_max_maps(2).readonly(), false);
     MDBX_envinfo info;
     std::memset(&info, 0, sizeof info);
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env, nullptr, &info, sizeof info));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof info));
     pagesize = info.mi_dxb_pagesize;
-    mdbx_env_close(env);
+    ASSERT_NO_THROW(env.close());
     ASSERT_GE(pagesize, 256u);
   }
 
@@ -287,10 +291,8 @@ TEST(gc_duplicate_page_gh0083, duplicated_page_across_gc_records_rejected) {
   }
   ASSERT_GT(crafted, 0) << "must be able to craft two records sharing a page";
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 2));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, testdb.c_str(), MDBX_NOSUBDIR, 0644));
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(2).write_file_io().robust_synchronous(), false);
 
   /* Defragmentation assembles the whole retired-pages list from the untrusted
    * GC records in one go (defrag_load_gc), so a page shared by two records
@@ -300,8 +302,8 @@ TEST(gc_duplicate_page_gh0083, duplicated_page_across_gc_records_rejected) {
    * a corrupted page walk (a different error code, hence the red/green split). */
   MDBX_defrag_result_t result;
   std::memset(&result, 0, sizeof result);
-  const int rc = mdbx_env_defrag(env, 1, 0, 16, 0, 0, 4096, nullptr, nullptr, &result);
-  mdbx_env_close(env);
+  const int rc = mdbx_env_defrag(env.handle(), 1, 0, 16, 0, 0, 4096, nullptr, nullptr, &result);
+  ASSERT_NO_THROW(env.close());
   env_remove(testdb.c_str());
 
   EXPECT_EQ(MDBX_PROBLEM, rc) << "a page listed by two GC records must be rejected, not double-allocated";

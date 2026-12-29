@@ -12,8 +12,10 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/isolated-db-guard.h++"
 #include "../../support/timeout-skip.h++"
 #include "../probe-ctl.h++"
@@ -74,32 +76,33 @@ TEST(nested_loose_count_gh0067, loose_count_stays_consistent_on_alloc_failure) {
   MDBX_TST_TIMEOUT_SKIP();
   const char *const dbname = guard.path().c_str();
 
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_geometry(env, -1, -1, 64 << 20, -1, -1, -1));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, dbname, MDBX_NOSUBDIR, 0644));
+  /* the 64 MiB upper is load-bearing: the overflow pages of the big values
+   * must fill a bounded file for the loose-list shape */
+  mdbx::env_managed env(dbname,
+                        mdbx::env_managed::create_parameters()
+                            .set_geometry(mdbx::geometry(-1, -1, 64 << 20, -1, -1, -1))
+                            .set_file_mode_bits(0644),
+                        mdbx::operate_parameters().write_file_io().lazy_weak_tail(), false);
 
-  MDBX_txn *parent = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &parent));
+  mdbx::txn_managed parent = env.start_write();
   MDBX_dbi main_dbi = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(parent, nullptr, MDBX_db_flags_t(0), &main_dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(parent.handle(), nullptr, MDBX_db_flags_t(0), &main_dbi));
 
   /* Warm-up: let the probe site fire once (it is registered lazily on first
    * fire), so the FAULT rule can be armed below. The successful nested begin
    * moves the parent's loose pages into its reclaim list. */
   const size_t batch = 2000;
-  accumulate_loose(parent, main_dbi, 0, batch);
+  accumulate_loose(parent.handle(), main_dbi, 0, batch);
   {
-    MDBX_txn *warm = nullptr;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, parent, MDBX_TXN_READWRITE, &warm));
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(warm));
+    mdbx::txn_managed warm = parent.start_nested();
+    ASSERT_NO_THROW(warm.commit());
   }
 
   /* Accumulate loose pages in the parent again. */
-  accumulate_loose(parent, main_dbi, batch, batch);
+  accumulate_loose(parent.handle(), main_dbi, batch, batch);
 
   size_t loose = 0, prelinked = 0;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_txn_loose_pages(parent, &loose, &prelinked));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_txn_loose_pages(parent.handle(), &loose, &prelinked));
   if (loose < size_t(2)) {
     /* The scenario's premise: the released overflow pages reach the parent's
      * loose list, so a nested begin moves at least one of them before the
@@ -111,8 +114,6 @@ TEST(nested_loose_count_gh0067, loose_count_stays_consistent_on_alloc_failure) {
      * coverage (tests/AGENTS.md, `@anchor:tests-agents-md-coverage-honesty`).
      * A carry-cell skip may also mask an engine regression that empties the
      * loose list - a known gap (AGENTS.md, `@anchor:agents-md-doc-map`). */
-    mdbx_txn_abort(parent);
-    mdbx_env_close(env);
     GTEST_SKIP() << "the GC shape of this platform absorbs the loose pages: the "
                     "accumulation gave "
                  << loose << ", the scenario needs 2";
@@ -129,17 +130,17 @@ TEST(nested_loose_count_gh0067, loose_count_stays_consistent_on_alloc_failure) {
     const mdbx_tst::faults_guard disarm({"txn_nested_loose_move"});
 
     /* Begin a nested transaction: the injected error is consumed after the
-     * first loose page has been unlinked and washed (K=1). */
-    MDBX_txn *nested = nullptr;
-    const int rc = mdbx_txn_begin(env, parent, MDBX_TXN_READWRITE, &nested);
+     * first loose page has been unlinked and washed (K=1). The begin throws
+     * the injected code through the managed wrapper and frees the failed
+     * transaction itself - the parent's handle is untouched. */
+    mdbx::txn_managed nested;
+    const int rc = mdbx_tst_rc_of([&] { nested = parent.start_nested(); });
     if (rc == (int)MDBX_SUCCESS) {
       /* The charged site was not consumed: the nested begin must fail after
        * moving one loose page - the engine no longer runs this path, a
        * regression of the pinned fix. One report and one resource-release
-       * path, the return keeps the spurious assert out of the branch. */
-      mdbx_txn_abort(nested);
-      mdbx_txn_abort(parent);
-      mdbx_env_close(env);
+       * path, the return keeps the spurious assert out of the branch (the
+       * destructors release the handles). */
       ADD_FAILURE() << "the charged fault site txn_nested_loose_move was not consumed: "
                        "the nested begin succeeded (https://github.com/Mithril-mine/"
                        "libmdbx-devel/issues/67)";
@@ -150,7 +151,7 @@ TEST(nested_loose_count_gh0067, loose_count_stays_consistent_on_alloc_failure) {
     /* The parent is not aborted on this failure: its loose accounting must stay
      * consistent — loose_count equal to the number of pages still linked. */
     size_t counter = 0, linked = 0;
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_txn_loose_pages(parent, &counter, &linked));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_tst_txn_loose_pages(parent.handle(), &counter, &linked));
     EXPECT_EQ(loose - 1, linked) << "one page was already moved into repnl";
     EXPECT_EQ(linked, counter);
   }
@@ -160,16 +161,15 @@ TEST(nested_loose_count_gh0067, loose_count_stays_consistent_on_alloc_failure) {
   int vn = std::snprintf(vbuf, sizeof vbuf, "v%07zu", 2 * batch);
   MDBX_val key = {kbuf, size_t(kn)};
   MDBX_val data = {vbuf, size_t(vn)};
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(parent, main_dbi, &key, &data, MDBX_UPSERT));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(parent.handle(), main_dbi, &key, &data, MDBX_UPSERT));
 
   /* A fresh nested transaction works afterwards. */
-  MDBX_txn *child = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, parent, MDBX_TXN_READWRITE, &child));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(child, main_dbi, &key, &data, MDBX_UPSERT));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(child));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(parent));
+  mdbx::txn_managed child = parent.start_nested();
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_put(child.handle(), main_dbi, &key, &data, MDBX_UPSERT));
+  ASSERT_NO_THROW(child.commit());
+  ASSERT_NO_THROW(parent.commit());
 
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
 }
 
 } // namespace
