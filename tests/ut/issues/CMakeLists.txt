@@ -625,7 +625,8 @@ if(MDBX_PROBES)
     endif()
     set_property(TEST sibling-dxb-locks-gh0869 APPEND PROPERTY
       ENVIRONMENT "MDBX_PROBES=1")
-    # Standalone: it arms its fault site through probe-ctl.h++ (the per-target define).
+    # Standalone: it forks a child which leaves by exit(), and arms its fault sites through probe-ctl.h++ (the
+    # per-target define).
     add_ut(thread-exit-gh1342 SOURCE "thread-exit-gh1342.c++" LABELS "ut;ut.issues")
     if(TARGET t_thread-exit-gh1342)
       target_compile_definitions(t_thread-exit-gh1342 PRIVATE MDBX_PROBES)

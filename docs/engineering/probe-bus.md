@@ -247,9 +247,10 @@ CI: `.github/workflows/ci-probes.yml` (ubuntu/windows/macos). Явные спи�
   `lck_rescue_begin()` и `lck_rescue_end_err` в `lck_rescue_end()`
   (`src/lck-posix.c`) — отказ файлового замка спасателя и отказ его снятия.
   Тест `posix2001-owner` опирается на все, кроме `ipclock_nameless`.
-- `src/rthc.c` — FAULT-точка завершения потока `rthc_value_cleared` изображает
+- `src/rthc.c` — FAULT-точки завершения потока: `rthc_value_cleared` изображает
   C-библиотеку, которая обнулила значение ключа окружения раньше, чем вызвала
-  деструктор потока (musl с библиотекой времени выполнения C++). Использует тест
+  деструктор потока (musl с библиотекой времени выполнения C++), `rthc_atexit_absent` —
+  отсутствие `__cxa_thread_atexit()` (musl без неё). Использует тест
   `thread-exit-gh1342`.
 - `src/osal/osal.h` — redirect аллокаций под `MDBX_PROBES` + `osal_*_raw`, в cutoff.
 - `src/atomics-types.h` / `src/atomics-ops.h` — `mdbx_atomic_size_t` и helpers.
