@@ -212,6 +212,7 @@ set(MDBX_TEST_TIMEOUTS
   "foliage-nav=30"
   "fork-env-locks-gh0329=60"
   "fork-mutex-child-gh0324=30"
+  "fork-registration-gh1350=30"
   "futex-busy-ladders-gh0733=30"
   "gc-count-clamp-gh0076=30"
   "gc-dense-packing=1320"

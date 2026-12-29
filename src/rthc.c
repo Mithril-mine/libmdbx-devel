@@ -289,7 +289,13 @@ void thread_rthc_set(osal_thread_key_t key, const void *value) {
   if (value && unlikely(rthc_thread_state != sign_registered && rthc_thread_state != sign_counted)) {
     rthc_thread_state = sign_registered;
     TRACE("thread registered 0x%" PRIxPTR, osal_thread_self());
-    if (rthc_atexit(rthc_thread_dtor, &rthc_thread_state, (void *)&mdbx_version /* dso_anchor */)) {
+    /* A fork waits for this lock, see rthc_beforefork(). Otherwise it could catch the C or the C++ library in the
+     * middle of the request, and there would be nobody in the child to finish it: e.g. the pthread_once() of libstdc++
+     * on musl, which the child then waits for at its first read. */
+    rthc_lock();
+    const int rc = rthc_atexit(rthc_thread_dtor, &rthc_thread_state, (void *)&mdbx_version /* dso_anchor */);
+    rthc_unlock();
+    if (rc) {
       ENSURE(pthread_setspecific(rthc_key, &rthc_thread_state) == 0);
       rthc_thread_state = sign_counted;
       const unsigned count_before = atomic_add32(&rthc_pending, 1);
