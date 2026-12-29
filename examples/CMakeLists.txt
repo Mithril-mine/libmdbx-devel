@@ -211,6 +211,10 @@ if(MDBX_TEXTBOOK_CXX_AVAILABLE)
   # precompile pch.h++ (<mdbx.h++> via common/common.h++).
   if(TARGET mdbx_examples_pch)
     target_include_directories(mdbx_examples_pch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+    # What the examples get from the library (LIBMDBX_IMPORTS with the shared one):
+    # with other definitions GCC refuses to use the header, -Winvalid-pch.
+    target_compile_definitions(mdbx_examples_pch
+                               PRIVATE $<TARGET_PROPERTY:${MDBX_LIBRARY},INTERFACE_COMPILE_DEFINITIONS>)
   endif()
 
   foreach(source IN LISTS MDBX_TEXTBOOK_EXAMPLES_CXX)
