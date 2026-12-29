@@ -219,13 +219,57 @@ void rthc_unlock(void) {
 #endif
 }
 
+static bool rthc_slot_within(const MDBX_env *env, const reader_slot_t *slot, const mdbx_pid_t current_pid) {
+  if (env->pid != current_pid || !env->lck_mmap.lck || !(env->flags & ENV_TXKEY))
+    return false;
+  const reader_slot_t *const begin = &env->lck_mmap.lck->rdt[0];
+  const reader_slot_t *const end = &env->lck_mmap.lck->rdt[env->max_readers];
+  TRACE("== thread 0x%" PRIxPTR ", rthc %p, %p ... %p (%+i), current-pid %zi", osal_thread_self(),
+        __Wpedantic_format_voidptr(slot), __Wpedantic_format_voidptr(begin), __Wpedantic_format_voidptr(end),
+        (int)(slot - begin), (size_t)current_pid);
+  return slot >= begin && slot < end;
+}
+
+/* Gives back the slot of the finishing thread. */
+static void rthc_slot_release(MDBX_env *env, reader_slot_t *slot, const mdbx_pid_t current_pid) {
+  if (atomic_load_pid(&slot->pid, mo_Relaxed) == current_pid) {
+    TRACE("==== thread 0x%" PRIxPTR ", rthc %p, cleanup", osal_thread_self(), __Wpedantic_format_voidptr(slot));
+    (void)atomic_cas32(&slot->pid, current_pid, 0);
+    atomic_store32(&env->lck->rdt_refresh_flag, true, mo_Relaxed);
+  }
+}
+
+#if !IS_WINDOWS
+/* The destructor of the keys of the environments. Mostly there is nothing left for it, since rthc_thread_dtor() goes
+ * first. But where the C++ runtime calls the latter by a key of its own (musl), the C library may come to the key of an
+ * environment before that: it clears the value then, and rthc_thread_dtor() does not see the slot. */
+__cold static void rthc_slot_dtor(void *value) {
+  reader_slot_t *const slot = value;
+  rthc_lock();
+  const mdbx_pid_t current_pid = osal_getpid();
+  for (size_t i = 0; i < rthc_count; ++i) {
+    MDBX_env *const env = rthc_table[i].env;
+    if (rthc_slot_within(env, slot, current_pid)) {
+      /* The value was taken without the lock: the environment might have been closed since then, and the same place
+       * given to another thread by the next one. If the thread has left a parked transaction behind, its slot stays
+       * taken: there is a mark in place of the tid, so it is not known whose the slot is. */
+      if (atomic_load64(&slot->tid, mo_Relaxed) == osal_thread_self())
+        rthc_slot_release(env, slot, current_pid);
+      break;
+    }
+  }
+  /* the tail call, see rthc_thread_dtor() */
+  pthread_mutex_unlock(&rthc_mutex);
+}
+#endif /* !Windows */
+
 static inline int thread_key_create(osal_thread_key_t *key) {
   int rc;
 #if IS_WINDOWS
   *key = TlsAlloc();
   rc = (*key != TLS_OUT_OF_INDEXES) ? MDBX_SUCCESS : GetLastError();
 #else
-  rc = pthread_key_create(key, nullptr);
+  rc = pthread_key_create(key, rthc_slot_dtor);
 #endif
   TRACE("&key = %p, value %" PRIuPTR ", rc %d", __Wpedantic_format_voidptr(key), (uintptr_t)*key, rc);
   return rc;
@@ -265,16 +309,15 @@ __cold void rthc_thread_dtor(void *rthc) {
 
   for (size_t i = 0; i < rthc_count; ++i) {
     MDBX_env *const env = rthc_table[i].env;
-    if (env->pid != current_pid)
-      continue;
-    if (!env->lck_mmap.lck)
-      continue;
     if (!(env->flags & ENV_TXKEY))
       continue;
     reader_slot_t *const slot = thread_rthc_get(env->me_txkey);
-    reader_slot_t *const begin = &env->lck_mmap.lck->rdt[0];
-    reader_slot_t *const end = &env->lck_mmap.lck->rdt[env->max_readers];
-    if (slot < begin || slot >= end)
+    if (!slot || !rthc_slot_within(env, slot, current_pid))
+      continue;
+    /* testing: the C library has cleared the value already */
+    int cleared = 0;
+    MPROBE_FAULT(rthc_value_cleared, cleared);
+    if (unlikely(cleared))
       continue;
 #if !defined(_WIN32) && !defined(_WIN64)
     if (pthread_setspecific(env->me_txkey, nullptr) != 0) {
@@ -283,16 +326,7 @@ __cold void rthc_thread_dtor(void *rthc) {
       continue /* ignore race with tsd-key deletion by mdbx_env_close() */;
     }
 #endif
-
-    TRACE("== thread 0x%" PRIxPTR ", rthc %p, [%zi], %p ... %p (%+i), rtch-pid %zi, "
-          "current-pid %zi",
-          osal_thread_self(), __Wpedantic_format_voidptr(slot), i, __Wpedantic_format_voidptr(begin),
-          __Wpedantic_format_voidptr(end), (int)(slot - begin), (size_t)slot->pid.weak, (size_t)current_pid);
-    if (atomic_load_pid(&slot->pid, mo_Relaxed) == current_pid) {
-      TRACE("==== thread 0x%" PRIxPTR ", rthc %p, cleanup", osal_thread_self(), __Wpedantic_format_voidptr(slot));
-      (void)atomic_cas32(&slot->pid, current_pid, 0);
-      atomic_store32(&env->lck->rdt_refresh_flag, true, mo_Relaxed);
-    }
+    rthc_slot_release(env, slot, current_pid);
   }
 
 #if IS_WINDOWS

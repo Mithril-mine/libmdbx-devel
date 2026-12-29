@@ -409,6 +409,7 @@ set(MDBX_TEST_TIMEOUTS
   "tables-and-chk=30"
   "templates-compile-gh0100=30"
   "test-env-selftest=30"
+  "thread-exit-gh1342=30"
   "tool-runner-win32-failures-gh0970=30"
   "transcoders-matrix=30"
   "transforms=30"
