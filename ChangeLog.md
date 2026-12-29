@@ -293,6 +293,7 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed a rare Windows resize failure closing an unrelated application handle ([#333](https://github.com/Mithril-mine/libmdbx-devel/issues/333)).
     - Fixed `mdbx_env_delete()` with `ENSURE_UNUSED`/`WAIT_FOR_UNUSED` never deleting anything ([#336](https://github.com/Mithril-mine/libmdbx-devel/issues/336)).
     - Fixed a signal during a POSIX/SysV lock wait making the environment fatal with `MDBX_PANIC` ([#323](https://github.com/Mithril-mine/libmdbx-devel/issues/323)).
+    - Fixed the reader table filling up with the places of finished threads on musl with a C++ runtime ([#1342](https://github.com/Mithril-mine/libmdbx-devel/issues/1342)).
     - Fixed `mdbx_env_open()` failing with `EINVAL` on Android f2fs ([#197](https://github.com/Mithril-mine/libmdbx-devel/issues/197)).
     - Fixed OpenBSD defaulting to POSIX-semaphore locking, where `sem_init()` always fails ([#115](https://github.com/Mithril-mine/libmdbx-devel/issues/115)).
     - Fixed a System V IPC key collision destroying another database's semaphores; now refused ([#80](https://github.com/Mithril-mine/libmdbx-devel/issues/80), [#159](https://github.com/Mithril-mine/libmdbx-devel/issues/159)).
