@@ -66,6 +66,10 @@ int put_batch(MDBX_txn *txn, MDBX_dbi dbi, const char *key, const uint32_t *data
 
 TEST(multiple_iovlen, all) {
   const env_files_guard guard({"multiple-iovlen"});
+  /* The raw C API stays: the unit is registered above the MDBX_BUILD_CXX gate
+   * (see the header comment) and builds/links in the cxx-off cells - a
+   * mdbx.h++ conversion would trade that coverage away (tests/AGENTS.md,
+   * "Hygiene and handles", "Coverage honesty"). */
   MDBX_env *env = nullptr;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 8));

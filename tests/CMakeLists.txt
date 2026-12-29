@@ -595,8 +595,6 @@ else()
     #   |- ut.tools         - src/tools CLI utilities (golden characterization)
     #   Attribute labels (orthogonal): ut.heavy for slow/stress tests.
     if(UNIX)
-      add_ut(upsert-alldups SOURCE ut/api/upsert_alldups.c++)
-      set_tests_properties(upsert-alldups PROPERTIES LABELS "ut;ut.api;ut.dbi")
       add_ut(dbi-nested-txn SOURCE ut/dbi/dbi_nested_txn.c++)
       set_tests_properties(dbi-nested-txn PROPERTIES LABELS "ut;ut.dbi;ut.txn")
     endif()
@@ -728,6 +726,13 @@ else()
     # with MDBX_BUILD_CXX=OFF (the Linux cxx-off and the Windows mscrt-off ones) build and link
     # everything registered above this line without the C++ API.
     if(MDBX_BUILD_CXX)
+      # upsert-alldups owns its handles through the C++ API now (issue #818): inside the
+      # MDBX_BUILD_CXX gate, keeping its if(UNIX) condition, before the standard gate - the
+      # dupfix-addodd precedent below.
+      if(UNIX)
+        add_ut(upsert-alldups SOURCE ut/api/upsert_alldups.c++)
+        set_tests_properties(upsert-alldups PROPERTIES LABELS "ut;ut.api;ut.dbi")
+      endif()
       # The meta-corpus merged binary (the t_details-engines scheme above). Its four units own
       # their handles through the C++ API: inside the MDBX_BUILD_CXX gate and before the standard
       # gate, so the pre-std17 Windows cell keeps compiling them; the cxx-off cells build

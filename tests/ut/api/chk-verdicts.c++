@@ -12,10 +12,12 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2026
 
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
 #include "../../support/env-guard.h++"
+#include "../../support/thread-guard.h++"
 #include "../../support/timeout-skip.h++"
 
 #include <atomic>
@@ -97,6 +99,8 @@ struct reader_ctx {
   std::atomic<bool> started, stop;
 };
 
+/* A thread function: keeps the C calls on the raw handles, the reason at the
+ * site (tests/AGENTS.md, "Hygiene and handles"; the issue #818 procedure). */
 void reader_thread(reader_ctx *ctx) {
   MDBX_txn *txn = nullptr;
   mdbx_txn_begin(ctx->env, nullptr, MDBX_TXN_RDONLY, &txn);
@@ -107,54 +111,63 @@ void reader_thread(reader_ctx *ctx) {
     mdbx_txn_abort(txn);
 }
 
+/* The durable commits are load-bearing: the crafted shape - two GC records
+ * listing one page - materializes only from the durable commits' retirement
+ * bookkeeping, under a weak-tail durability the records the walk finds carry
+ * no shared page and the chk verdict stays clean (the conversion of
+ * issue #818: the leg passes with robust_synchronous and fails with
+ * lazy_weak_tail; the raw open took the C API's durable default). */
+/* @anchor: chk-verdicts-durable-crafting-premise */
 bool create_gc_db(const std::string &path) {
-  MDBX_env *env = nullptr;
-  MDBX_dbi dbi = 0;
-  bool ok = mdbx_env_create(&env) == MDBX_SUCCESS && mdbx_env_set_maxdbs(env, 2) == MDBX_SUCCESS &&
-            mdbx_env_open(env, path.c_str(), MDBX_NOSUBDIR, 0644) == MDBX_SUCCESS;
-  if (!ok) {
-    if (env)
-      mdbx_env_close(env);
+  mdbx::env_managed env;
+  bool ok =
+      mdbx_tst_rc_of([&] {
+        env = mdbx::env_managed(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                                mdbx::operate_parameters().set_max_maps(2).write_file_io().robust_synchronous(), false);
+      }) == MDBX_SUCCESS;
+  if (!ok)
     return false;
-  }
-  MDBX_txn *txn = nullptr;
-  ok = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) == MDBX_SUCCESS;
+  MDBX_dbi dbi = 0;
+  mdbx::txn_managed txn;
+  ok = mdbx_tst_rc_of([&] { txn = env.start_write(); }) == MDBX_SUCCESS;
   if (ok)
-    ok = mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi) == MDBX_SUCCESS;
+    ok = mdbx_dbi_open(txn.handle(), nullptr, MDBX_DB_DEFAULTS, &dbi) == MDBX_SUCCESS;
   for (int i = 0; ok && i < 50; ++i) {
     char key[16], val[128];
     std::snprintf(key, sizeof key, "k%02d", i);
     std::memset(val, 'a' + (char)(i % 26), sizeof val);
     MDBX_val k = {key, std::strlen(key)}, v = {val, sizeof val};
-    ok = mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT) == MDBX_SUCCESS;
+    ok = mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT) == MDBX_SUCCESS;
   }
   if (ok)
-    ok = mdbx_txn_commit(txn) == MDBX_SUCCESS;
-  else
-    mdbx_txn_abort(txn);
+    ok = mdbx_tst_rc_of([&] { txn.commit(); }) == MDBX_SUCCESS;
+  else if (txn)
+    txn.abort();
 
-  reader_ctx reader = {env, {false}, {false}};
+  reader_ctx reader = {env.handle(), {false}, {false}};
   std::thread thr(reader_thread, &reader);
+  /* the abort path below may throw: the joiner leaves no joinable thread
+   * behind on any exit (a throwing abort would else hit std::terminate) */
+  mdbx_tst::thread_releaser thr_releaser(thr, reader.stop);
   while (!reader.started.load(std::memory_order_acquire))
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   for (unsigned round = 0; ok && round < 3; ++round) {
-    txn = nullptr;
-    ok = mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn) == MDBX_SUCCESS;
+    ok = mdbx_tst_rc_of([&] { txn = env.start_write(); }) == MDBX_SUCCESS;
     for (int i = 0; ok && i < 15; ++i) {
       char key[16], val[128];
       std::snprintf(key, sizeof key, "k%u_%u", round, i);
       std::memset(val, 'x' + (char)round, sizeof val);
       MDBX_val k = {key, std::strlen(key)}, v = {val, sizeof val};
-      ok = mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT) == MDBX_SUCCESS;
+      ok = mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT) == MDBX_SUCCESS;
     }
     if (ok)
-      ok = mdbx_txn_commit(txn) == MDBX_SUCCESS;
-    else
-      mdbx_txn_abort(txn);
+      ok = mdbx_tst_rc_of([&] { txn.commit(); }) == MDBX_SUCCESS;
+    else if (txn)
+      txn.abort();
   }
   reader.stop.store(true, std::memory_order_release);
   thr.join();
-  mdbx_env_close(env);
+  EXPECT_NO_THROW(env.close());
   return ok;
 }
 
@@ -304,49 +317,48 @@ bool patch_subtable_field(const std::string &path, uint32_t pagesize, const char
 
 /* A database with a named table holding enough items for a real tree. */
 void create_subtable_db(const std::string &path) {
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_set_maxdbs(env, 4));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_open(env, path.c_str(), MDBX_NOSUBDIR, 0644));
-  MDBX_txn *txn = nullptr;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn));
+  mdbx::env_managed env(path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
+  mdbx::txn_managed txn = env.start_write();
   MDBX_dbi dbi;
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn, "sub", MDBX_CREATE, &dbi));
+  ASSERT_EQ(MDBX_SUCCESS, mdbx_dbi_open(txn.handle(), "sub", MDBX_CREATE, &dbi));
   for (unsigned i = 0; i < 500; ++i) {
     char key[16], val[64];
     std::snprintf(key, sizeof key, "key-%04u", i);
     std::memset(val, 'a' + (char)(i % 26), sizeof val);
     MDBX_val k = {key, std::strlen(key)}, v = {val, sizeof val};
-    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn, dbi, &k, &v, MDBX_UPSERT));
+    ASSERT_EQ(MDBX_SUCCESS, mdbx_put(txn.handle(), dbi, &k, &v, MDBX_UPSERT));
   }
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_txn_commit(txn));
-  ASSERT_EQ(MDBX_SUCCESS, mdbx_env_close(env));
+  ASSERT_NO_THROW(txn.commit());
+  ASSERT_NO_THROW(env.close());
 }
 
 uint32_t probe_pagesize(const std::string &path) {
-  MDBX_env *env = nullptr;
-  if (mdbx_env_create(&env) != MDBX_SUCCESS)
+  mdbx::env_managed env;
+  if (mdbx_tst_rc_of([&] {
+        env = mdbx::env_managed(path, mdbx::env_managed::create_parameters(), mdbx::operate_parameters().readonly(),
+                                false);
+      }) != MDBX_SUCCESS)
     return 0;
-  if (mdbx_env_open(env, path.c_str(), MDBX_NOSUBDIR | MDBX_RDONLY, 0644) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return 0;
-  }
   MDBX_envinfo info;
   std::memset(&info, 0, sizeof info);
-  const uint32_t ps = mdbx_env_info_ex(env, nullptr, &info, sizeof info) == MDBX_SUCCESS ? info.mi_dxb_pagesize : 0;
-  mdbx_env_close(env);
+  const uint32_t ps =
+      mdbx_env_info_ex(env.handle(), nullptr, &info, sizeof info) == MDBX_SUCCESS ? info.mi_dxb_pagesize : 0;
+  EXPECT_NO_THROW(env.close());
   return ps;
 }
 
-MDBX_env *open_chk_env(const std::string &path) {
-  MDBX_env *env = nullptr;
-  if (mdbx_env_create(&env) != MDBX_SUCCESS)
-    return nullptr;
-  if (mdbx_env_set_maxdbs(env, 4) != MDBX_SUCCESS ||
-      mdbx_env_open(env, path.c_str(), MDBX_NOSUBDIR, 0644) != MDBX_SUCCESS) {
-    mdbx_env_close(env);
-    return nullptr;
-  }
+/* Returns an empty (closed) environment on any failure, so the caller's
+ * `handle() != nullptr` check is the original's nullptr check; the failure
+ * itself is reported where it happened. */
+mdbx::env_managed open_chk_env(const std::string &path) {
+  mdbx::env_managed env;
+  mdbx_tst_expect_ok(mdbx_tst_rc_of([&] {
+                       env = mdbx::env_managed(
+                           path, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                           mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail(), false);
+                     }),
+                     "open_chk_env");
   return env;
 }
 
@@ -360,15 +372,14 @@ TEST(chk_verdicts, clean_database_has_no_problems) {
   const std::string path = "chk-verdicts-clean.mdbx";
   create_subtable_db(path);
 
-  MDBX_env *env = open_chk_env(path);
-  ASSERT_NE(nullptr, env);
+  mdbx::env_managed env = open_chk_env(path);
   MDBX_chk_context_t ctx;
   std::memset(&ctx, 0, sizeof ctx);
   /* the C API requires a callbacks instance; a zeroed one is silent */
   MDBX_chk_callbacks_t cb;
   std::memset(&cb, 0, sizeof cb);
-  const int rc = mdbx_env_chk(env, &cb, &ctx, MDBX_CHK_DEFAULTS, MDBX_chk_result, 0);
-  mdbx_env_close(env);
+  const int rc = mdbx_env_chk(env.handle(), &cb, &ctx, MDBX_CHK_DEFAULTS, MDBX_chk_result, 0);
+  ASSERT_NO_THROW(env.close());
   ASSERT_EQ(MDBX_SUCCESS, rc);
   EXPECT_EQ(0u, ctx.result.total_problems);
   EXPECT_EQ(0u, ctx.result.problems_meta);
@@ -390,8 +401,7 @@ TEST(chk_verdicts, page_listed_in_two_gc_records) {
     GTEST_SKIP() << "GC holds fewer than two records; crafted scenario not applicable";
   ASSERT_EQ(1, crafted);
 
-  MDBX_env *env = open_chk_env(path);
-  ASSERT_NE(nullptr, env);
+  mdbx::env_managed env = open_chk_env(path);
   MDBX_chk_context_t ctx;
   std::memset(&ctx, 0, sizeof ctx);
   issue_log log;
@@ -399,9 +409,9 @@ TEST(chk_verdicts, page_listed_in_two_gc_records) {
   MDBX_chk_callbacks_t cb;
   std::memset(&cb, 0, sizeof cb);
   cb.issue = &issue_log::on_issue;
-  const int rc = mdbx_env_chk(env, &cb, &ctx, MDBX_CHK_DEFAULTS, MDBX_chk_result, 0);
+  const int rc = mdbx_env_chk(env.handle(), &cb, &ctx, MDBX_CHK_DEFAULTS, MDBX_chk_result, 0);
   issue_log::s_current = nullptr;
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
 
   ASSERT_EQ(MDBX_PROBLEM, rc) << "a counted problem must surface as MDBX_PROBLEM";
   EXPECT_GE(ctx.result.problems_gc, 1u);
@@ -423,8 +433,7 @@ TEST(chk_verdicts, subtable_root_beyond_geometry) {
   /* a root far beyond the allocated space, but a legal page number */
   ASSERT_TRUE(patch_subtable_field(path, pagesize, "sub", 8 /* tree_t.root */, 0x30000000u, false));
 
-  MDBX_env *env = open_chk_env(path);
-  ASSERT_NE(nullptr, env);
+  mdbx::env_managed env = open_chk_env(path);
   MDBX_chk_context_t ctx;
   std::memset(&ctx, 0, sizeof ctx);
   issue_log log;
@@ -432,9 +441,9 @@ TEST(chk_verdicts, subtable_root_beyond_geometry) {
   MDBX_chk_callbacks_t cb;
   std::memset(&cb, 0, sizeof cb);
   cb.issue = &issue_log::on_issue;
-  const int rc = mdbx_env_chk(env, &cb, &ctx, MDBX_CHK_DEFAULTS, MDBX_chk_result, 0);
+  const int rc = mdbx_env_chk(env.handle(), &cb, &ctx, MDBX_CHK_DEFAULTS, MDBX_chk_result, 0);
   issue_log::s_current = nullptr;
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
 
   ASSERT_EQ(MDBX_PROBLEM, rc);
   EXPECT_GE(ctx.result.total_problems, 1u);
@@ -456,8 +465,7 @@ TEST(chk_verdicts, subtable_height_mismatch) {
    * and the stored height cannot match */
   ASSERT_TRUE(patch_subtable_field(path, pagesize, "sub", 2 /* tree_t.height */, 9, true));
 
-  MDBX_env *env = open_chk_env(path);
-  ASSERT_NE(nullptr, env);
+  mdbx::env_managed env = open_chk_env(path);
   MDBX_chk_context_t ctx;
   std::memset(&ctx, 0, sizeof ctx);
   issue_log log;
@@ -465,9 +473,9 @@ TEST(chk_verdicts, subtable_height_mismatch) {
   MDBX_chk_callbacks_t cb;
   std::memset(&cb, 0, sizeof cb);
   cb.issue = &issue_log::on_issue;
-  const int rc = mdbx_env_chk(env, &cb, &ctx, MDBX_CHK_DEFAULTS, MDBX_chk_result, 0);
+  const int rc = mdbx_env_chk(env.handle(), &cb, &ctx, MDBX_CHK_DEFAULTS, MDBX_chk_result, 0);
   issue_log::s_current = nullptr;
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
 
   ASSERT_EQ(MDBX_PROBLEM, rc);
   EXPECT_GE(ctx.result.total_problems, 1u);

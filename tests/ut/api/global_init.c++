@@ -26,6 +26,12 @@ TEST(global_init, all) {
     GTEST_SKIP() << "SKIPPED by RUNTIME_LIMIT";
     return;
   }
+  /* The unit's subject is the global initialization by the handle creation
+   * itself: the environment is created but never opened, and the C++ layer
+   * has no constructor for a created-but-not-opened handle (the default
+   * env_managed() is empty) - the raw C calls stay, the reason at the site
+   * (tests/AGENTS.md, "Hygiene and handles"). The unit is registered above
+   * the MDBX_BUILD_CXX gate, so mdbx.h++ is not available to it either. */
   MDBX_env *env = NULL;
   ASSERT_EQ(MDBX_SUCCESS, mdbx_env_create(&env));
 

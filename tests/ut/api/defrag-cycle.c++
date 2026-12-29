@@ -12,10 +12,11 @@
 ///
 /// \author Леонид Юрьев aka Leonid Yuriev <leo@yuriev.ru> \date 2015-2026
 
-#include "../../support/env-guard.h++"
-#include "mdbx.h"
+#include "mdbx.h++"
 #include <gtest/gtest.h>
 
+#include "../../support/check.h++"
+#include "../../support/env-guard.h++"
 #include "../test-env.h++"
 
 #include <random>
@@ -50,19 +51,17 @@ TEST(ut_defrag_cycle, full_cycle_with_metrics) {
   }
   const std::string testdb = "test-gap-defrag";
   mdbx_env_delete(testdb.c_str(), MDBX_ENV_JUST_DELETE);
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env, 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env, testdb.c_str(), MDBX_NOSTICKYTHREADS, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail().no_sticky_threads(),
+                        false);
 
   // 1. Фрагментация: чередующиеся вставка/удаление "каждой второй"
   //    записи крупными значениями → дыры в середине файла.
   std::mt19937 rng(2024);
   {
-    MDBX_txn *txn;
-    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi;
-    ASSERT_EQ(mdbx_dbi_open(txn, "main", MDBX_CREATE, &dbi), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_dbi_open(txn.handle(), "main", MDBX_CREATE, &dbi), MDBX_SUCCESS);
     char keybuf[16], valbuf[192];
     for (uint32_t i = 0; i < 6000; ++i) {
       memset(keybuf, 0, sizeof(keybuf));
@@ -71,30 +70,28 @@ TEST(ut_defrag_cycle, full_cycle_with_metrics) {
       MDBX_val val{valbuf, sizeof(valbuf)};
       for (size_t j = 0; j < sizeof(valbuf); ++j)
         valbuf[j] = static_cast<char>('a' + (i + j) % 26);
-      ASSERT_EQ(mdbx_put(txn, dbi, &key, &val, MDBX_UPSERT), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_put(txn.handle(), dbi, &key, &val, MDBX_UPSERT), MDBX_SUCCESS);
     }
-    ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+    ASSERT_NO_THROW(txn.commit());
   }
   {
-    MDBX_txn *txn;
-    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi;
-    ASSERT_EQ(mdbx_dbi_open(txn, "main", MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_dbi_open(txn.handle(), "main", MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
     char keybuf[16];
     for (uint32_t i = 0; i < 6000; i += 2) {
       memset(keybuf, 0, sizeof(keybuf));
       memcpy(keybuf, &i, sizeof(i));
       MDBX_val key{keybuf, sizeof(keybuf)};
-      ASSERT_EQ(mdbx_del(txn, dbi, &key, nullptr), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_del(txn.handle(), dbi, &key, nullptr), MDBX_SUCCESS);
     }
-    ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+    ASSERT_NO_THROW(txn.commit());
   }
   // второй цикл вставки поверх дыр (усиление фрагментации)
   {
-    MDBX_txn *txn;
-    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi;
-    ASSERT_EQ(mdbx_dbi_open(txn, "main", MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_dbi_open(txn.handle(), "main", MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
     char keybuf[16], valbuf[160];
     for (uint32_t i = 0; i < 4000; ++i) {
       const uint32_t k = i + 0x10000u; // непересекающийся диапазон ключей
@@ -104,9 +101,9 @@ TEST(ut_defrag_cycle, full_cycle_with_metrics) {
       MDBX_val val{valbuf, sizeof(valbuf)};
       for (size_t j = 0; j < sizeof(valbuf); ++j)
         valbuf[j] = static_cast<char>('A' + (i + j) % 26);
-      ASSERT_EQ(mdbx_put(txn, dbi, &key, &val, MDBX_UPSERT), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_put(txn.handle(), dbi, &key, &val, MDBX_UPSERT), MDBX_SUCCESS);
     }
-    ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+    ASSERT_NO_THROW(txn.commit());
   }
 
   // 2. mdbx_env_defrag: запрашиваем перенос достаточного объёма;
@@ -114,7 +111,7 @@ TEST(ut_defrag_cycle, full_cycle_with_metrics) {
   progress_probe probe;
   MDBX_defrag_result_t result;
   memset(&result, 0, sizeof(result));
-  const int rc = mdbx_env_defrag(env, /*defrag_atleast*/ 1, /*time_atleast_dot16*/ 0,
+  const int rc = mdbx_env_defrag(env.handle(), /*defrag_atleast*/ 1, /*time_atleast_dot16*/ 0,
                                  /*defrag_enough*/ 16, /*time_limit_dot16*/ 0,
                                  /*acceptable_backlash*/ 0, /*preferred_batch*/ 4096, progress_probe::on_progress,
                                  &probe, &result);
@@ -130,12 +127,11 @@ TEST(ut_defrag_cycle, full_cycle_with_metrics) {
 
   // 3. Данные целы: все 3000 чётных + 4000 0x80-ключей на месте.
   {
-    MDBX_txn *txn;
-    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &txn), MDBX_SUCCESS);
+    mdbx::txn_managed txn = env.start_read();
     MDBX_dbi dbi;
-    ASSERT_EQ(mdbx_dbi_open(txn, "main", MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_dbi_open(txn.handle(), "main", MDBX_DB_DEFAULTS, &dbi), MDBX_SUCCESS);
     MDBX_stat stat;
-    ASSERT_EQ(mdbx_dbi_stat(txn, dbi, &stat, sizeof(stat)), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_dbi_stat(txn.handle(), dbi, &stat, sizeof(stat)), MDBX_SUCCESS);
     EXPECT_EQ(stat.ms_entries, 3000u + 4000u);
     // выборочный get
     char keybuf[16];
@@ -146,19 +142,19 @@ TEST(ut_defrag_cycle, full_cycle_with_metrics) {
       memset(keybuf, 0, sizeof(keybuf));
       memcpy(keybuf, &i, sizeof(i));
       MDBX_val key{keybuf, sizeof(keybuf)};
-      ASSERT_EQ(mdbx_get(txn, dbi, &key, &val), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_get(txn.handle(), dbi, &key, &val), MDBX_SUCCESS);
     }
     for (uint32_t i = 0; i < 4000; i += 999) {
       const uint32_t k = i + 0x10000u;
       memset(keybuf, 0, sizeof(keybuf));
       memcpy(keybuf, &k, sizeof(k));
       MDBX_val key{keybuf, sizeof(keybuf)};
-      ASSERT_EQ(mdbx_get(txn, dbi, &key, &val), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_get(txn.handle(), dbi, &key, &val), MDBX_SUCCESS);
     }
-    mdbx_txn_abort(txn);
+    ASSERT_NO_THROW(txn.abort());
   }
 
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
   (void)rng;
 }
 
@@ -172,31 +168,29 @@ TEST(ut_defrag_cycle, stopping_reasons_reported) {
   }
   const std::string testdb = "test-gap-defrag2";
   mdbx_env_delete(testdb.c_str(), MDBX_ENV_JUST_DELETE);
-  MDBX_env *env = nullptr;
-  ASSERT_EQ(mdbx_env_create(&env), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_set_maxdbs(env, 4), MDBX_SUCCESS);
-  ASSERT_EQ(mdbx_env_open(env, testdb.c_str(), MDBX_NOSTICKYTHREADS, 0644), MDBX_SUCCESS);
+  mdbx::env_managed env(testdb, mdbx::env_managed::create_parameters().set_file_mode_bits(0644),
+                        mdbx::operate_parameters().set_max_maps(4).write_file_io().lazy_weak_tail().no_sticky_threads(),
+                        false);
   {
-    MDBX_txn *txn;
-    ASSERT_EQ(mdbx_txn_begin(env, nullptr, MDBX_TXN_READWRITE, &txn), MDBX_SUCCESS);
+    mdbx::txn_managed txn = env.start_write();
     MDBX_dbi dbi;
-    ASSERT_EQ(mdbx_dbi_open(txn, "main", MDBX_CREATE, &dbi), MDBX_SUCCESS);
+    ASSERT_EQ(mdbx_dbi_open(txn.handle(), "main", MDBX_CREATE, &dbi), MDBX_SUCCESS);
     char keybuf[16], valbuf[128];
     for (uint32_t i = 0; i < 2000; ++i) {
       memset(keybuf, 0, sizeof(keybuf));
       memcpy(keybuf, &i, sizeof(i));
       MDBX_val key{keybuf, sizeof(keybuf)};
       MDBX_val val{valbuf, sizeof(valbuf)};
-      ASSERT_EQ(mdbx_put(txn, dbi, &key, &val, MDBX_UPSERT), MDBX_SUCCESS);
+      ASSERT_EQ(mdbx_put(txn.handle(), dbi, &key, &val, MDBX_UPSERT), MDBX_SUCCESS);
     }
-    ASSERT_EQ(mdbx_txn_commit(txn), MDBX_SUCCESS);
+    ASSERT_NO_THROW(txn.commit());
   }
   MDBX_defrag_result_t result;
   memset(&result, 0, sizeof(result));
-  const int rc = mdbx_env_defrag(env, 0, 0, 0, 0, 0, 1024, nullptr, nullptr, &result);
+  const int rc = mdbx_env_defrag(env.handle(), 0, 0, 0, 0, 0, 1024, nullptr, nullptr, &result);
   EXPECT_EQ(rc, MDBX_SUCCESS);
   // stopping_reasons заполняется, когда defrag-проход остановился по
   // причине; на маленькой чистой базе допустим immediate-done с 0.
   (void)result;
-  mdbx_env_close(env);
+  ASSERT_NO_THROW(env.close());
 }
