@@ -728,6 +728,17 @@ cell's.
   equal string literals, so the case runs as written on Linux and macOS,
   while the debug cells of MSVC keep the literals apart and the case
   misfires there; compare by content.
+- **`fopen()`'s C11 `'x'` exclusive mode does not exist for the classic
+  msvcrt** — the runtime of the msys2 `mingw32` toolchain behind the
+  win-mingw-32 cells: its `fopen()` refuses the whole mode string with
+  `EINVAL` (the UCRT and the POSIX legs implement it). Every exclusive
+  create of a record file goes through
+  `mdbx_tst_fopen_exclusive()`
+  (`tests/support/tst-getenv.h++`), which falls back to the `_O_EXCL`
+  descriptor open there; the bare `fopen(path, "…x…")` is how the gh1048
+  slot journal lost every creation on those cells and its lost-record path
+  SEGFAULTed (issue
+  https://github.com/Mithril-mine/libmdbx-devel/issues/1336).
 
 <!-- @anchor: tests-agents-md-testing-api -->
 ## 8. The testing API (`tests/api.{h,c}`)
