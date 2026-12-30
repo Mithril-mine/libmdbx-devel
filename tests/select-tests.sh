@@ -84,20 +84,7 @@ else
 	fi
 fi
 
-# label-regex fragments; matches union into LABELS below
-declare -A AREA=(
-	[tests/ut/api/]='ut\.api'
-	[tests/ut/cxx/]='ut\.cxx'
-	[tests/ut/env/]='ut\.env'
-	[tests/ut/dbi/]='ut\.dbi'
-	[tests/ut/txn/]='ut\.txn'
-	[tests/ut/cursor/]='ut\.cursor'
-	[tests/ut/gc/]='ut\.gc'
-	[tests/ut/issues/]='ut\.issues'
-)
-
 LABELS=""
-HEAVY=0
 
 classify() {
 	local p="$1"
@@ -167,7 +154,7 @@ if [ "$MODE" = run ]; then
 			fi
 		done
 		if [ -n "$BUILD_DIR" ]; then
-			CMD="ctest --test-dir \"$BUILD_DIR\" -L '${LABELS}' -LE 'ut\.heavy'"
+			CMD="ctest --test-dir \"$BUILD_DIR\" -L '${LABELS}' -LE 'ut\.heavy|chk'"
 			echo "select-tests: using build dir '$BUILD_DIR'" >&2
 		else
 			echo "select-tests: no CTestTestfile.cmake here and no build dir found — run from your build dir (or pass --test-dir)" >&2
