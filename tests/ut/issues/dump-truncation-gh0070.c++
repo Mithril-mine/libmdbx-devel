@@ -153,4 +153,45 @@ TEST(dump_truncation_gh0070, dump_reports_write_errors) {
   remove_env(dbname);
 }
 
+/* The write failure is reported exactly once: the `/dev/full` leg drives
+ * the output-error leg of the single-section dump - its stderr carries the
+ * one "failed to write dump output" line and the final switch does not
+ * re-report the standing error under the generic `mdbx_cursor_get()`
+ * label (the follow-up of
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1289 - the
+ * unfixed tool printed the second, foreign-labelled line here). The
+ * once-report contract of the other legs is their site-report rule: every
+ * failure inside dump_tbl() is reported there and the switch names
+ * nothing (pinned by reading - a real dump_tbl refusal on this path needs
+ * page-level damage, which mdbx_env_open() validates away before the
+ * walk: a truncated file answers MDBX_CORRUPTED/ENODATA at the open, so
+ * no honest fixture drives dump_tbl() itself into a refusal). */
+TEST(dump_truncation_gh0070, dump_reports_write_errors_once) {
+  const env_files_guard guard({"issue70c.mdbx", "issue70c.err"});
+  MDBX_TST_TIMEOUT_SKIP();
+  std::ifstream probe("/dev/full");
+  if (!probe.good())
+    GTEST_SKIP() << "no /dev/full (non-POSIX host)";
+
+  const char *const dbname = "issue70c.mdbx";
+  const char *const errname = "issue70c.err";
+  remove_env(dbname);
+  remove(errname);
+  create_dumpable_db(dbname, 8);
+
+  EXPECT_NE(tool_runner::run({dump_tool, dbname}, nullptr, "/dev/full", errname), 0)
+      << "a dump that fails to write must report an error";
+  std::ifstream in(errname, std::ios::binary);
+  const std::string err((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const std::string line = "failed to write dump output";
+  const size_t at = err.find(line);
+  ASSERT_NE(std::string::npos, at) << "the write failure must be reported: " << err;
+  ASSERT_EQ(std::string::npos, err.find(line, at + 1)) << "the write failure must be reported exactly once: " << err;
+  ASSERT_EQ(std::string::npos, err.find("mdbx_cursor_get() error"))
+      << "the standing error must not be re-reported under a foreign label: " << err;
+
+  remove(errname);
+  remove_env(dbname);
+}
+
 } // namespace
