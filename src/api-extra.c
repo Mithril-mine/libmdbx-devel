@@ -329,8 +329,8 @@ __cold int mdbx_thread_unregister(const MDBX_env *env) {
                slot->tid.weak != osal_thread_self()))
     return LOG_IFERR(MDBX_BAD_RSLOT);
 
-  eASSERT0(env, !safe64_is_valid_ptr(&slot->txnid));
-  if (unlikely(safe64_is_valid_ptr(&slot->txnid)))
+  eASSERT0(env, !safe64_is_valid(&slot->txnid));
+  if (unlikely(safe64_is_valid(&slot->txnid)))
     return LOG_IFERR(MDBX_BUSY) /* transaction is still active */;
 
   atomic_store32(&slot->pid, 0, mo_Relaxed);

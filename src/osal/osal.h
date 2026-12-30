@@ -71,7 +71,7 @@ MDBX_MAYBE_UNUSED static inline void osal_fence_consumer(void) {
 #else
   __atomic_thread_fence(__ATOMIC_ACQUIRE);
 #endif
-#elif defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
+#elif defined(_MSC_VER) && MDBX_ARCH_TSO
   /* TSO: acquire ordering only requires the compiler barrier */
   _ReadWriteBarrier();
 #else
@@ -93,7 +93,7 @@ MDBX_MAYBE_UNUSED static inline void osal_fence_producer(void) {
 #else
   __atomic_thread_fence(__ATOMIC_RELEASE);
 #endif
-#elif defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
+#elif defined(_MSC_VER) && MDBX_ARCH_TSO
   /* TSO: release ordering only requires the compiler barrier */
   _ReadWriteBarrier();
 #else

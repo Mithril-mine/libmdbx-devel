@@ -182,8 +182,7 @@ MDBX_MAYBE_UNUSED static __always_inline uint64_t atomic_store64(volatile mdbx_a
   osal_memory_fence(order, true);
   p->weak = value;
 #else  /* !MDBX_64BIT_ATOMIC */
-  osal_fence_producer();
-  atomic_store32(&p->low, (uint32_t)value, mo_Relaxed);
+  atomic_store32(&p->low, (uint32_t)value, order);
   jitter4testing(true);
   atomic_store32(&p->high, (uint32_t)(value >> 32), order);
   jitter4testing(true);
@@ -227,11 +226,6 @@ MDBX_MAYBE_UNUSED static
   value |= atomic_load32(&p->low, (order == mo_Relaxed) ? mo_Relaxed : mo_AcquireRelease);
   jitter4testing(true);
   for (;;) {
-    /* the consumer fence follows the first pair (the ladder's rule): it
-     * orders that pair before the re-read and pairs with the writer's
-     * release-store of the high half; ahead of the very first pair there is
-     * nothing to order, so there is no fence */
-    osal_fence_consumer();
     uint64_t again = (uint64_t)atomic_load32(&p->high, order) << 32;
     jitter4testing(true);
     again |= atomic_load32(&p->low, (order == mo_Relaxed) ? mo_Relaxed : mo_AcquireRelease);
@@ -504,6 +498,18 @@ MDBX_MAYBE_UNUSED static __always_inline bool safe64_reset_compare(mdbx_atomic_u
   return rc;
 }
 
+/* The valid-pointer form of the threshold check: a single word-width load
+ * (the high half only on the 32-bit legs), unlike a plain split read of the
+ * whole value. Used for the parked/liveness thresholds of the reader slots,
+ * next to the safe64_read() of the same words. */
+MDBX_MAYBE_UNUSED static __always_inline bool safe64_is_valid(const mdbx_atomic_uint64_t *p) {
+#if MDBX_64BIT_ATOMIC
+  return atomic_load64(p, mo_AcquireRelease) < SAFE64_INVALID_THRESHOLD;
+#else
+  return atomic_load32(&p->high, mo_AcquireRelease) < (uint32_t)(SAFE64_INVALID_THRESHOLD >> 32);
+#endif /* MDBX_64BIT_ATOMIC */
+}
+
 MDBX_MAYBE_UNUSED static __always_inline void safe64_write(mdbx_atomic_uint64_t *p, const uint64_t v) {
   /* The checking reads of this word are atomic (relaxed), never the plain
    * p->weak: the stores of the safe64 family above are type-punned atomic
@@ -525,16 +531,15 @@ MDBX_MAYBE_UNUSED static __always_inline void safe64_write(mdbx_atomic_uint64_t 
    * reuse out, the same way ro_slot_clean()'s snap reads the word
    * (src/txn-ro.c, "the atomic read rules out a torn assert"). */
   /* @anchor: safe64-assert-atomic-read */
-  ASSERT(atomic_load64(p, mo_Relaxed) >= SAFE64_INVALID_THRESHOLD);
+  ASSERT(!safe64_is_valid(p));
 #if MDBX_64BIT_ATOMIC && MDBX_64BIT_CAS
   atomic_store64(p, v, mo_AcquireRelease);
 #else  /* MDBX_64BIT_ATOMIC */
-  osal_fence_producer();
   /* update low-part but still value >= SAFE64_INVALID_THRESHOLD */
-  atomic_store32(&p->low, (uint32_t)v, mo_Relaxed);
-  ASSERT(atomic_load64(p, mo_Relaxed) >= SAFE64_INVALID_THRESHOLD);
+  atomic_store32(&p->low, (uint32_t)v, mo_AcquireRelease);
+  ASSERT(!safe64_is_valid(p));
   jitter4testing(true);
-  ASSERT(atomic_load64(p, mo_Relaxed) >= SAFE64_INVALID_THRESHOLD);
+  ASSERT(!safe64_is_valid(p));
   /* update high-part from SAFE64_INVALID_THRESHOLD to actual value */
   atomic_store32(&p->high, (uint32_t)(v >> 32), mo_AcquireRelease);
 #endif /* MDBX_64BIT_ATOMIC */
@@ -556,18 +561,6 @@ MDBX_MAYBE_UNUSED static __always_inline uint64_t safe64_read(const mdbx_atomic_
     v = atomic_load64(p, mo_AcquireRelease);
   }
   return v;
-}
-
-/* The valid-pointer form of the threshold check: a single word-width load
- * (the high half only on the 32-bit legs), unlike a plain split read of the
- * whole value. Used for the parked/liveness thresholds of the reader slots,
- * next to the safe64_read() of the same words. */
-MDBX_MAYBE_UNUSED static __always_inline bool safe64_is_valid_ptr(const mdbx_atomic_uint64_t *p) {
-#if MDBX_64BIT_ATOMIC
-  return atomic_load64(p, mo_AcquireRelease) < SAFE64_INVALID_THRESHOLD;
-#else
-  return atomic_load32(&p->high, mo_AcquireRelease) != UINT32_MAX;
-#endif /* MDBX_64BIT_ATOMIC */
 }
 
 #endif /* !__cplusplus */

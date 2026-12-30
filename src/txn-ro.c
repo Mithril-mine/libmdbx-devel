@@ -49,7 +49,7 @@ static int ro_slot_alloc(MDBX_txn *txn) {
     if (likely(slot)) {
       const mdbx_pid_t snap_slot_pid = ro_slot_pid(slot);
       tASSERT1(txn, env->registered_livepid == osal_getpid());
-      if (likely(snap_slot_pid == env->registered_livepid && !safe64_is_valid_ptr(&slot->txnid))) {
+      if (likely(snap_slot_pid == env->registered_livepid && !safe64_is_valid(&slot->txnid))) {
         tASSERT1(txn, ro_slot_tid(slot) == ((env->flags & MDBX_NOSTICKYTHREADS) ? 0 : osal_thread_self()));
         txn->ro.slot = slot;
         return MDBX_SUCCESS;
@@ -77,7 +77,7 @@ static void ro_slot_release(MDBX_txn *txn) {
   reader_slot_t *slot = txn->ro.slot;
   MDBX_env *const env = txn->env;
   eASSERT0(env, ro_slot_pid(slot) == osal_getpid());
-  eASSERT0(env, !safe64_is_valid_ptr(&slot->txnid));
+  eASSERT0(env, !safe64_is_valid(&slot->txnid));
   /* the cached pid is enough unless a child process inherits the reader table after fork();
    * in a child env->pid is zero (see rthc_afterfork), which must not match a free slot */
   const mdbx_pid_t own_pid = MDBX_ENV_CHECKPID ? osal_getpid() : env->pid;
@@ -236,7 +236,7 @@ static int ro_seize(MDBX_txn *txn) {
        * this kick may target is handled by the loop itself: the snapshot-oldest re-check below
        * retries it, and the closing slot-txnid re-check rejects the kicked state. */
       /* @anchor: ro-seize-publish-kick-admission */
-      eASSERT0(env, atomic_load64(&slot->txnid, mo_Relaxed) == head.txnid || !safe64_is_valid_ptr(&slot->txnid));
+      eASSERT0(env, atomic_load64(&slot->txnid, mo_Relaxed) == head.txnid || !safe64_is_valid(&slot->txnid));
       atomic_store32(&env->lck->rdt_refresh_flag, true, mo_Relaxed);
     } else {
       /* exclusive mode without lck */
@@ -317,7 +317,7 @@ int txn_ro_start(MDBX_txn *txn, bool prepare_only) {
        * carries the stale non-zero value here (mvcc_cleanup_dead() zeroes only the pid), so
        * asserting zero would be a false shot; the store below zeroes it for the prepared txn */
       /* only the owner writes a valid txnid, the marker repels a kick - no concurrent txnid writer is reachable */
-      eASSERT0(env, slot->txnid.weak >= SAFE64_INVALID_THRESHOLD);
+      eASSERT0(env, !safe64_is_valid(&slot->txnid));
       atomic_store32(&slot->snapshot_pages_used, 0, mo_Relaxed);
     }
     txn->flags = txn_ro_flat | MDBX_TXN_FINISHED;

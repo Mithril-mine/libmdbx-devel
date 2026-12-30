@@ -400,9 +400,6 @@ __cold int __must_check_result meta_override(MDBX_env *env, size_t target, txnid
      * lock of a DB file. So meta-page could be updated directly without
      * clearing consistency flag by mdbx_meta_update_begin() */
     memcpy(pgno2page(env, target), page, env->ps);
-    /* The parity page copy: the fence insures the kernel-side writer (the writeback carries the
-     * copy), reader-invisible. */
-    osal_fence_producer();
     rc = dxb_msync(env, target + 1, MDBX_SYNC_DATA | MDBX_SYNC_IODQ);
   } else {
     /* The master's one-shot shape, both transports: no L6 walk, no alias leg - the two-phase
