@@ -462,15 +462,29 @@ MDBX_MAYBE_UNUSED static __always_inline uint64_t safe64_txnid_next(uint64_t txn
  * from before the thread's own stores. No schedule can put a foreign real
  * txnid into the slot there (the lemma
  * `@anchor:reader-slot-txnid-writer-set`), so in both cases the checking
- * load itself was served stale, not the word's true content. The premise -
- * the word carries the marker - is checked, not weakened; the logged value
- * below tells a residual misfire's shape (the slot's own stale-but-real
- * txnid vs a foreign one) without reproducing the platform locally.
+ * load itself was served stale, not the word's true content. The pinned
+ * opaque read mis-served once more, on the same cell and the
+ * ro-txn-corrupted-under-commit-gh0380 unit (issue
+ * https://github.com/Mithril-mine/libmdbx-devel/issues/1334), with a value
+ * that no writer of the slot produces and no conforming single-copy read
+ * may serve: the torn hybrid 0x00000000_FFFFFFFF - the marker's low half
+ * over the stale high half of the pre-marker real txnid - i.e. the reading
+ * crossed a whole-word marker update at half-granularity. Pinning the
+ * program point left the access's width to the toolchain, and that was the
+ * remaining degree of freedom.
  *
  * A caller asserts the marker premise - the word must carry the marker
  * (>= SAFE64_INVALID_THRESHOLD) at the check, and the diagnostic below
  * presumes exactly that; a caller expecting a real value must not reuse
- * the helper as-is.
+ * the helper as-is. The check keeps its full power against a genuine
+ * violation while absorbing the mis-servings: a below-threshold reading is
+ * re-read (with a yield) until it repeats or turns valid - both observed
+ * mis-serving shapes are transient while the writers hold a still word; the
+ * loop has no cap, it ends when the word repeats, turns valid, or the writers
+ * stop changing it. So only a stable below-threshold reading is the word's
+ * true content; that stable value alone is logged, and the caller's assert
+ * fires on it exactly as before. The common in-premise case (the
+ * first read is valid) stays the single load it was.
  *
  * The footprint: every call site is CHECK0-gated, so the zero footprint holds
  * at MDBX_CHECKING < 1 and the gated expressions are eliminated there, not
@@ -520,10 +534,25 @@ MDBX_MAYBE_UNUSED static __always_inline uint64_t safe64_txnid_next(uint64_t txn
  *    BUSY check next to it, at CHECKING >= 1). */
 /* @anchor: safe64-checking-read-opaque */
 MDBX_MAYBE_UNUSED static __noinline uint64_t safe64_checking_load(const mdbx_atomic_uint64_t *p) {
-  const uint64_t snap = atomic_load64(p, mo_Relaxed);
-  if (unlikely(snap < SAFE64_INVALID_THRESHOLD))
+  uint64_t snap = atomic_load64(p, mo_Relaxed);
+  while (unlikely(snap < SAFE64_INVALID_THRESHOLD)) {
+    /* the stability filter: the mis-served readings (a stale whole value or
+     * a torn hybrid) are transient while the writers hold a still word - the
+     * concurrent writers leave the marker only, and the owner cannot publish
+     * concurrently with itself. The loop has no cap, on purpose: it ends when
+     * the word repeats, turns valid, or the writers stop changing it, and a
+     * cap's surrender would fire the old misfire with a log indistinguishable
+     * from a genuine violation. */
+    atomic_yield();
+    const uint64_t again = atomic_load64(p, mo_Relaxed);
+    if (likely(again != snap)) {
+      snap = again;
+      continue;
+    }
     ERROR("safe64-checking: the word at %p carries %" PRIaTXN " below the invalid-threshold",
           __Wpedantic_format_voidptr(p), snap);
+    break;
+  }
   return snap;
 }
 
@@ -588,16 +617,19 @@ MDBX_MAYBE_UNUSED static __always_inline void safe64_write(mdbx_atomic_uint64_t 
    * its `@anchor:safe64-checking-read-opaque`: the premise holds in every
    * schedule (the lemma `@anchor:reader-slot-txnid-writer-set` holds the
    * word's writer-set and the publishing thread owns the slot), while the
-   * checking read itself misfired twice on the weakly-ordered Windows-ARM64
-   * legs, in the ro_seize() publish-retry schedule (src/txn-ro.c) - first as
-   * the plain volatile-view read, then as the same-view atomic_load64() under
+   * checking read itself misfired thrice on the weakly-ordered Windows-ARM64
+   * legs, in the ro_seize() publish-retry schedule (src/txn-ro.c) - as the
+   * plain volatile-view read, then as the same-view atomic_load64() under
    * the /experimental:c11atomics codegen (issue
    * https://github.com/Mithril-mine/libmdbx-devel/issues/1257, the
-   * win-cxx-v145-winlatest-arm64 cell). On the whole-width legs the relaxed
-   * load costs the same single read as the plain one (the split-read legs
-   * take the half-load stability ladder instead), and this CHECK0-gated site
-   * keeps the zero footprint at MDBX_CHECKING < 1 (every call site of the
-   * helper is gated likewise, see the footprint note there). */
+   * win-cxx-v145-winlatest-arm64 cell), and after the opaque pinning as the
+   * torn hybrid that the helper's stability re-read absorbs (issue
+   * https://github.com/Mithril-mine/libmdbx-devel/issues/1334). On the
+   * whole-width legs the relaxed load costs the same single read as the
+   * plain one (the split-read legs take the half-load stability ladder
+   * instead), and this CHECK0-gated site keeps the zero footprint at
+   * MDBX_CHECKING < 1 (every call site of the helper is gated likewise,
+   * see the footprint note there). */
   ASSERT(safe64_checking_load(p) >= SAFE64_INVALID_THRESHOLD);
 #if MDBX_64BIT_ATOMIC && MDBX_64BIT_CAS
   atomic_store64(p, v, mo_AcquireRelease);
