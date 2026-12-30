@@ -322,6 +322,8 @@ A hardening and refinement release: data-safety and corruption-resistance fixes 
     - Fixed handling of table names with control characters: sanitized in listings ([#72](https://github.com/Mithril-mine/libmdbx-devel/issues/72)).
     - Fixed `mdbx_load` silently dropping the rest of a dump line at an embedded NUL byte; now an error ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
     - Fixed `mdbx_load -p` failing on the main-table section of every multi-table dump ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
+    - Fixed `mdbx_load -p` refusing over-long-keyed main-table records ([#1280](https://github.com/Mithril-mine/libmdbx-devel/issues/1280)).
+    - Fixed `mdbx_load -a` failing on dumps carrying a main-table section.
     - Fixed `mdbx_stat -r`/`-rr` exiting with failure for informational reader-table outcomes ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
     - Fixed tool loggers crashing on a null format and `mdbx_load` ctype calls on high-bit bytes ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).
     - Fixed `mdbx_copy` options not clustering and SIGINT/SIGTERM being silently swallowed ([#485](https://github.com/Mithril-mine/libmdbx-devel/issues/485)).

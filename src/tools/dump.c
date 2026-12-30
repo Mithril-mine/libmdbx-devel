@@ -459,7 +459,7 @@ int main(int argc, char *argv[]) {
       err = mdbx_dbi_open_ex2(txn, &key, MDBX_DB_ACCEDE, &sub_dbi, rescue ? equal_or_greater : nullptr,
                               rescue ? equal_or_greater : nullptr);
       if (unlikely(err != MDBX_SUCCESS)) {
-        if (err == MDBX_INCOMPATIBLE || err == MDBX_EINVAL) {
+        if (tool_probe_is_raw_record(err)) {
           have_raw = true;
           continue;
         }

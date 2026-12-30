@@ -114,6 +114,19 @@ MDBX_MAYBE_UNUSED static inline void tool_print_sanitized(FILE *out, const void 
     putc((p[i] < 0x20 || p[i] == 0x7f) ? '?' : p[i], out);
 }
 
+/* The ACCEDE probe's raw-record answers shared by the dump and load tools:
+ * an ordinary MAIN record answers MDBX_INCOMPATIBLE, a key longer than the
+ * API's table-name limit - mdbx_env_get_maxkeysize_ex(_, MDBX_DUPSORT),
+ * the public expression of leaf_nodemax - NODESIZE - sizeof(tree_t) -
+ * answers MDBX_EINVAL, which dbi_open() rejects before it looks at the
+ * record at all. Either way the record is a raw main-table one, for a key
+ * beyond the API limit cannot name a table. Both tools must classify
+ * alike or a dump/load round-trip loses records: the drifted hand-copies
+ * of this predicate caused #1235 and #1280. */
+MDBX_MAYBE_UNUSED static inline bool tool_probe_is_raw_record(int rc) {
+  return rc == MDBX_INCOMPATIBLE || rc == MDBX_EINVAL;
+}
+
 /* Uniform version banner (as printed by the `-V` option of each tool). */
 static inline void tool_version_print(const char *tool) {
   printf("mdbx_%s version %d.%d.%d.%d\n"
