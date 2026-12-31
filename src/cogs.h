@@ -143,6 +143,16 @@ MDBX_NOTHROW_PURE_FUNCTION static inline size_t env_valsize_max(const MDBX_env *
   return size_max;
 }
 
+/* Граница размера имени именованной таблицы (TABLE_NAME_MAX из шапки файла):
+ * имя — ключ N_TREE-записи MAIN_DBI с телом sizeof(tree_t), и такой узел
+ * обязан уместиться в лист-страницу, на large/overflow N_TREE-узел уйти не
+ * может. Единственный источник предела: его проверяют гейт dbi_open()
+ * (src/dbi.c) и ранний отказ mdbx_dbi_rename2() (src/api-dbi.c). */
+/* @anchor: dbi-name-size-bound */
+MDBX_NOTHROW_PURE_FUNCTION static inline size_t env_namesize_max(const MDBX_env *env) {
+  return env->leaf_nodemax - NODESIZE - sizeof(tree_t);
+}
+
 /*----------------------------------------------------------------------------*/
 
 MDBX_NOTHROW_PURE_FUNCTION static inline size_t leaf_size(const MDBX_env *env, const MDBX_val *key,

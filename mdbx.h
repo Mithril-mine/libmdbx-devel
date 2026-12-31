@@ -5724,6 +5724,8 @@ MDBX_DEPRECATED LIBMDBX_API int mdbx_dbi_open_ex2(MDBX_txn *txn, const MDBX_val 
  *
  * \returns A non-zero error value on failure and 0 on success,
  *          some possible errors are:
+ * \retval MDBX_BAD_VALSIZE The new name is longer than the limit enforced
+ *                         by \ref mdbx_dbi_open() (the table-name bound).
  * \retval MDBX_BAD_DBI    The table is absent from the snapshot of the
  *                         transaction, \see mdbx_dbi_stat(). */
 LIBMDBX_API int mdbx_dbi_rename(MDBX_txn *txn, MDBX_dbi dbi, const char *name);

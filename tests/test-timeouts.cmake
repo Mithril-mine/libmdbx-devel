@@ -343,6 +343,7 @@ set(MDBX_TEST_TIMEOUTS
   "remap-suspend-failure-gh0333=30"
   "rename-abort-restore-gh0307=150"
   "rename-dbi=30"
+  "rename-longname-gh1330=30"
   "repeated-delete-tail-gh0301=60"
   "replace-alias-cursor-gh0056=30"
   "resize-with-reader-gh0154=120"
