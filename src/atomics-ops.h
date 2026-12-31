@@ -42,9 +42,9 @@ MDBX_MAYBE_UNUSED static __always_inline void atomic_yield(void) {
 #endif
 }
 
-#if !defined(MDBX_HAVE_C11ATOMICS) && defined(_MSC_VER) && !__ia32__
+#if !MDBX_USE_C11ATOMICS && defined(_MSC_VER) && !__ia32__
 #error "Something wrong: C11 atomics are required with MSVC for non-x86 platform/target. Please use CMake with Ninja."
-#endif /* MDBX_HAVE_C11ATOMICS */
+#endif /* MDBX_USE_C11ATOMICS */
 
 /* The compiler-only barrier is needed only for the non-C11 atomic fallback
  * below: with C11 atomics the compiler itself handles the ordering at the
@@ -69,9 +69,9 @@ MDBX_MAYBE_UNUSED static inline void osal_compiler_barrier(void) {
 #endif
 }
 
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
 #define osal_memory_fence(order, write) atomic_thread_fence((write) ? mo_c11_store(order) : mo_c11_load(order))
-#else /* MDBX_HAVE_C11ATOMICS */
+#else /* MDBX_USE_C11ATOMICS */
 /* Without C11 atomics nothing is known about the target memory model,
  * so a weakly-ordered CPU must be assumed and only the compiler/platform
  * primitives may lower the cost of the ordering. On the load side the fence
@@ -87,13 +87,13 @@ MDBX_MAYBE_UNUSED static inline void osal_compiler_barrier(void) {
         osal_fence_consumer();                                                                                         \
     }                                                                                                                  \
   } while (0)
-#endif /* MDBX_HAVE_C11ATOMICS */
+#endif /* MDBX_USE_C11ATOMICS */
 
 /* The whole-word 64-bit macros must follow the same whole-width gate as the
  * atomic_load64()/atomic_store64() functions they replace below: the 32-bit
  * macros are width-safe always, so only the width of both sides gates the
  * 64-bit ones. */
-#if defined(MDBX_HAVE_C11ATOMICS) && defined(__LCC__) && MDBX_64BIT_ATOMIC && MDBX_64BIT_CAS
+#if MDBX_USE_C11ATOMICS && defined(__LCC__) && MDBX_64BIT_ATOMIC && MDBX_64BIT_CAS
 #define atomic_store32(p, value, order)                                                                                \
   ({                                                                                                                   \
     const uint32_t value_to_store = (value);                                                                           \
@@ -114,12 +114,12 @@ MDBX_MAYBE_UNUSED static inline void osal_compiler_barrier(void) {
 MDBX_MAYBE_UNUSED static __always_inline uint32_t atomic_store32(volatile mdbx_atomic_uint32_t *p, const uint32_t value,
                                                                  enum mdbx_memory_order order) {
   STATIC_ASSERT(sizeof(mdbx_atomic_uint32_t) == 4);
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   atomic_store_explicit(MDBX_c11a_rw(uint32_t, p), value, mo_c11_store(order));
-#else  /* MDBX_HAVE_C11ATOMICS */
+#else  /* MDBX_USE_C11ATOMICS */
   osal_memory_fence(order, true);
   p->weak = value;
-#endif /* MDBX_HAVE_C11ATOMICS */
+#endif /* MDBX_USE_C11ATOMICS */
   return value;
 }
 #endif /* atomic_store32 */
@@ -128,13 +128,13 @@ MDBX_MAYBE_UNUSED static __always_inline uint32_t atomic_store32(volatile mdbx_a
 MDBX_MAYBE_UNUSED static __always_inline uint32_t atomic_load32(const volatile mdbx_atomic_uint32_t *p,
                                                                 enum mdbx_memory_order order) {
   STATIC_ASSERT(sizeof(mdbx_atomic_uint32_t) == 4);
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   return atomic_load_explicit(MDBX_c11a_ro(uint32_t, p), mo_c11_load(order));
-#else  /* MDBX_HAVE_C11ATOMICS */
+#else  /* MDBX_USE_C11ATOMICS */
   const uint32_t value = p->weak;
   osal_memory_fence(order, false);
   return value;
-#endif /* MDBX_HAVE_C11ATOMICS */
+#endif /* MDBX_USE_C11ATOMICS */
 }
 #endif /* atomic_load32 */
 
@@ -176,7 +176,7 @@ MDBX_MAYBE_UNUSED static __always_inline uint64_t atomic_store64(volatile mdbx_a
 #if __GNUC_PREREQ(11, 0)
   STATIC_ASSERT(__alignof__(mdbx_atomic_uint64_t) >= __alignof__(uint64_t));
 #endif /* GNU C >= 11 */
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   atomic_store_explicit(MDBX_c11a_rw(uint64_t, p), value, mo_c11_store(order));
 #elif MDBX_64BIT_ATOMIC
   osal_memory_fence(order, true);
@@ -197,7 +197,7 @@ MDBX_MAYBE_UNUSED static
     __always_inline
 #endif /* MDBX_64BIT_ATOMIC */
         uint64_t atomic_load64(const volatile mdbx_atomic_uint64_t *p, enum mdbx_memory_order order) {
-#if defined(MDBX_HAVE_C11ATOMICS) && MDBX_64BIT_ATOMIC && MDBX_64BIT_CAS
+#if MDBX_USE_C11ATOMICS && MDBX_64BIT_ATOMIC && MDBX_64BIT_CAS
   /* The whole-word C11 load is legal only when both sides of the word are
    * lock-free whole-width - here and in the writers. C11 atomics, or even a
    * lock-free `long long` (MDBX_64BIT_CAS), alone are not enough: at
@@ -213,7 +213,7 @@ MDBX_MAYBE_UNUSED static
    * The lemma `@anchor:atomic64-whole-width-gate`
    * (docs/engineering/libmdbx-invariants/lemma-atomic64-whole-width-gate.md) states the rule. */
   return atomic_load_explicit(MDBX_c11a_ro(uint64_t, p), mo_c11_load(order));
-#elif !defined(MDBX_HAVE_C11ATOMICS) && MDBX_64BIT_ATOMIC && MDBX_64BIT_CAS
+#elif !MDBX_USE_C11ATOMICS && MDBX_64BIT_ATOMIC && MDBX_64BIT_CAS
   /* the same width rule without C11 atomics: the plain whole-word read is
    * legal only where the writers do not publish by halves (the lemma
    * `@anchor:atomic64-whole-width-gate` states the rule) */
@@ -241,7 +241,7 @@ MDBX_MAYBE_UNUSED static
 
 #if MDBX_64BIT_CAS
 MDBX_MAYBE_UNUSED static __always_inline bool atomic_cas64(mdbx_atomic_uint64_t *p, uint64_t c, uint64_t v) {
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   STATIC_ASSERT(sizeof(long long) >= sizeof(uint64_t));
   return atomic_compare_exchange_strong(MDBX_c11a_rw(uint64_t, p), &c, v);
 #elif defined(__GNUC__) || defined(__clang__)
@@ -257,7 +257,7 @@ MDBX_MAYBE_UNUSED static __always_inline bool atomic_cas64(mdbx_atomic_uint64_t 
 #endif /* MDBX_64BIT_CAS */
 
 MDBX_MAYBE_UNUSED static __always_inline bool atomic_cas32(mdbx_atomic_uint32_t *p, uint32_t c, uint32_t v) {
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   STATIC_ASSERT(sizeof(int) >= sizeof(uint32_t));
   return atomic_compare_exchange_strong(MDBX_c11a_rw(uint32_t, p), &c, v);
 #elif defined(__GNUC__) || defined(__clang__)
@@ -273,7 +273,7 @@ MDBX_MAYBE_UNUSED static __always_inline bool atomic_cas32(mdbx_atomic_uint32_t 
 }
 
 MDBX_MAYBE_UNUSED static __always_inline uint32_t atomic_add32(mdbx_atomic_uint32_t *p, uint32_t v) {
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   STATIC_ASSERT(sizeof(int) >= sizeof(uint32_t));
   return atomic_fetch_add(MDBX_c11a_rw(uint32_t, p), v);
 #elif defined(__GNUC__) || defined(__clang__)
@@ -298,7 +298,7 @@ MDBX_MAYBE_UNUSED static __always_inline uint32_t atomic_add32(mdbx_atomic_uint3
  * formally UB, practically every compiler lowers the fetch-or to the same
  * lock-free RMW instruction as for an _Atomic-qualified object. */
 MDBX_MAYBE_UNUSED static __always_inline uint32_t atomic_or32(volatile uint32_t *p, uint32_t v) {
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   STATIC_ASSERT(sizeof(int) >= sizeof(uint32_t));
   return atomic_fetch_or((volatile _Atomic uint32_t *)p, v);
 #elif defined(__GNUC__) || defined(__clang__)
@@ -318,24 +318,24 @@ MDBX_MAYBE_UNUSED static __always_inline uint32_t atomic_or32(volatile uint32_t 
  * shared clc slot length constraints. */
 MDBX_MAYBE_UNUSED static __always_inline size_t atomic_store_size(volatile mdbx_atomic_size_t *p, const size_t value,
                                                                   enum mdbx_memory_order order) {
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   atomic_store_explicit(MDBX_c11a_rw(size_t, p), value, mo_c11_store(order));
-#else  /* MDBX_HAVE_C11ATOMICS */
+#else  /* MDBX_USE_C11ATOMICS */
   osal_memory_fence(order, true);
   p->weak = value;
-#endif /* MDBX_HAVE_C11ATOMICS */
+#endif /* MDBX_USE_C11ATOMICS */
   return value;
 }
 
 MDBX_MAYBE_UNUSED static __always_inline size_t atomic_load_size(const volatile mdbx_atomic_size_t *p,
                                                                  enum mdbx_memory_order order) {
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   return atomic_load_explicit(MDBX_c11a_ro(size_t, p), mo_c11_load(order));
-#else  /* MDBX_HAVE_C11ATOMICS */
+#else  /* MDBX_USE_C11ATOMICS */
   const size_t value = p->weak;
   osal_memory_fence(order, false);
   return value;
-#endif /* MDBX_HAVE_C11ATOMICS */
+#endif /* MDBX_USE_C11ATOMICS */
 }
 
 /* Pointer-width atomic helpers (mdbx_atomic_uintptr_t), the mirrors of the
@@ -345,29 +345,29 @@ MDBX_MAYBE_UNUSED static __always_inline uintptr_t atomic_store_uintptr(volatile
                                                                         const uintptr_t value,
                                                                         enum mdbx_memory_order order) {
   STATIC_ASSERT(sizeof(mdbx_atomic_uintptr_t) == sizeof(void *));
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   atomic_store_explicit(MDBX_c11a_rw(uintptr_t, p), value, mo_c11_store(order));
-#else  /* MDBX_HAVE_C11ATOMICS */
+#else  /* MDBX_USE_C11ATOMICS */
   osal_memory_fence(order, true);
   p->weak = value;
-#endif /* MDBX_HAVE_C11ATOMICS */
+#endif /* MDBX_USE_C11ATOMICS */
   return value;
 }
 
 MDBX_MAYBE_UNUSED static __always_inline uintptr_t atomic_load_uintptr(const volatile mdbx_atomic_uintptr_t *p,
                                                                        enum mdbx_memory_order order) {
   STATIC_ASSERT(sizeof(mdbx_atomic_uintptr_t) == sizeof(void *));
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   return atomic_load_explicit(MDBX_c11a_ro(uintptr_t, p), mo_c11_load(order));
-#else  /* MDBX_HAVE_C11ATOMICS */
+#else  /* MDBX_USE_C11ATOMICS */
   const uintptr_t value = p->weak;
   osal_memory_fence(order, false);
   return value;
-#endif /* MDBX_HAVE_C11ATOMICS */
+#endif /* MDBX_USE_C11ATOMICS */
 }
 
 MDBX_MAYBE_UNUSED static __always_inline bool atomic_cas_size(mdbx_atomic_size_t *p, size_t c, size_t v) {
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   return atomic_compare_exchange_strong(MDBX_c11a_rw(size_t, p), &c, v);
 #elif defined(__GNUC__) || defined(__clang__)
   return __sync_bool_compare_and_swap(&p->weak, c, v);
@@ -399,7 +399,7 @@ MDBX_MAYBE_UNUSED static __always_inline bool atomic_cas_size(mdbx_atomic_size_t
  * keep the full barrier as before. */
 MDBX_MAYBE_UNUSED static __always_inline size_t atomic_add_size(mdbx_atomic_size_t *p, size_t v,
                                                                 enum mdbx_memory_order order) {
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   return atomic_fetch_add_explicit(MDBX_c11a_rw(size_t, p), v, mo_c11_rmw(order));
 #elif defined(__GNUC__) || defined(__clang__)
   /* __atomic_fetch_add() exists only where C11 atomics are available, and

@@ -161,7 +161,7 @@ __cold int mdbx_env_create(MDBX_env **penv) {
   }
 #endif /* IS_WINDOWS */
 
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   if (unlikely(!atomic_is_lock_free((const volatile uint32_t *)penv))) {
     ERROR("lock-free atomic ops for %u-bit types is required", 32);
     return LOG_IFERR(MDBX_INCOMPATIBLE);
@@ -172,7 +172,7 @@ __cold int mdbx_env_create(MDBX_env **penv) {
     return LOG_IFERR(MDBX_INCOMPATIBLE);
   }
 #endif /* MDBX_64BIT_ATOMIC */
-#endif /* MDBX_HAVE_C11ATOMICS */
+#endif /* MDBX_USE_C11ATOMICS */
 
   if (unlikely(!is_powerof2(globals.sys_pagesize) || globals.sys_pagesize < MDBX_MIN_PAGESIZE ||
                globals.sys_pagesize > 16 * MEGABYTE)) {
