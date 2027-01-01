@@ -82,15 +82,22 @@ TOTAL=0
 while IFS= read -r CORE; do
   [ -n "$CORE" ] || continue
   SIZE="$(stat -c '%s' "$CORE" 2>/dev/null || stat -f '%z' "$CORE" 2>/dev/null || echo 0)"
-  # The cumulative bound counts the candidate itself: checked against the
-  # already-staged total alone, the cap would spill over onto one file's
-  # size (five 230MiB cores would pass a 1GiB cap before the fifth).
-  if [ "$COUNT" -ge "$MAX_FILES" ] || [ $((TOTAL + SIZE)) -gt $(( MAX_TOTAL_MB * 1024 * 1024 )) ]; then
-    break
-  fi
+  # The per-file bound is checked first: a newest core over MAX_FILE_MB
+  # (an ASan core weighs gigabytes) is skipped with a note, and the walk
+  # reaches the smaller older dumps - stopped at the total cap below, it
+  # would leave them unstaged behind a file that is past diagnosing.
   if [ "$SIZE" -gt $(( MAX_FILE_MB * 1024 * 1024 )) ]; then
     say "skipped (over ${MAX_FILE_MB}MB): $CORE ($SIZE bytes)"
     continue
+  fi
+  # The cumulative bound counts the candidate itself: checked against the
+  # already-staged total alone, the cap would spill over onto one file's
+  # size (five 230MiB cores would pass a 1GiB cap before the fifth). The
+  # walk stops at the first file the remaining total can't hold: the
+  # staged set stays the newest-first prefix, the oldest ones left behind
+  # first (the header above).
+  if [ "$COUNT" -ge "$MAX_FILES" ] || [ $((TOTAL + SIZE)) -gt $(( MAX_TOTAL_MB * 1024 * 1024 )) ]; then
+    break
   fi
   # printf '%s' keeps the trailing newline of basename out of tr, or the
   # translation would end every staged name with a stray underscore.

@@ -1235,14 +1235,17 @@ else()
           # The recovery merged binary (the t_durability-crash scheme
           # above): the fork-based dead-writer matrix, the corners of the
           # POSIX-2001 mutexes' owners and the lck
-          # deprivation - no probe arming, kept out of the crash family.
+          # deprivation - no compile-time probe arming (its posix2001-owner
+          # cases read the probe bus at runtime, the ENVIRONMENT below),
+          # kept out of the crash family.
           add_gtest_merged(t_durability-recovery SOURCES
               ut/durability/dead-owner.c++ ut/durability/lck-less.c++
               ut/durability/posix2001-owner.c++)
           # The whole-binary run of the cluster (the add_gtest_full() helper,
           # issue https://github.com/Mithril-mine/libmdbx-devel/issues/798); the
           # TIMEOUT is the sum of the cluster's per-unit manifest bases.
-          add_gtest_full(t_durability-recovery durability-recovery-full TIMEOUT 180 LABELS "ut;ut.durability;ut.heavy")
+          add_gtest_full(t_durability-recovery durability-recovery-full
+              TIMEOUT 210 PROBES LABELS "ut;ut.durability;ut.heavy")
           add_gtest_unit(t_durability-recovery dead-owner SUITE dead_owner LABELS "ut;ut.durability")
           # The path of the binary for the release-wake case, which starts a
           # second copy of it as the holder of the write lock (the way
