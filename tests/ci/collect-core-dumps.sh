@@ -17,9 +17,13 @@
 #   - at most 5 newest cores (by mtime), the oldest ones left behind first;
 #   - a single core over MAX_FILE_MB is skipped with a note (a core that
 #     large is past diagnosing by upload anyway - the logs carry the
-#     sanitizer report);
-#   - the total of the staged cores is bounded by MAX_TOTAL_MB;
-#   - every core is gzipped (an order of magnitude on typical cores).
+#     sanitizer report), and the walk goes on to the smaller ones;
+#   - the total of the staged cores is bounded by MAX_TOTAL_MB: a candidate
+#     that would overshoot it is skipped with a note, and smaller cores
+#     further down the list are still staged;
+#   - the walk stops only when the file-count cap is reached;
+#   - every core is gzipped (an order of magnitude on typical cores), and a
+#     failed gzip leaves no partial file behind.
 # The step exits 0 whatever it found: it runs on a failed job and must not
 # mask the test failure with a collection hiccup - what it found is reported.
 
@@ -82,14 +86,22 @@ TOTAL=0
 while IFS= read -r CORE; do
   [ -n "$CORE" ] || continue
   SIZE="$(stat -c '%s' "$CORE" 2>/dev/null || stat -f '%z' "$CORE" 2>/dev/null || echo 0)"
+  # The count cap is the only walk-stop: an oversized or over-budget file
+  # is skipped, and the smaller ones further down the newest-first list are
+  # still staged (a fresh multi-GiB core must not shadow the smaller older
+  # ones by ending the walk at its own budget check).
+  if [ "$COUNT" -ge "$MAX_FILES" ]; then
+    break
+  fi
   # The cumulative bound counts the candidate itself: checked against the
   # already-staged total alone, the cap would spill over onto one file's
   # size (five 230MiB cores would pass a 1GiB cap before the fifth).
-  if [ "$COUNT" -ge "$MAX_FILES" ] || [ $((TOTAL + SIZE)) -gt $(( MAX_TOTAL_MB * 1024 * 1024 )) ]; then
-    break
-  fi
   if [ "$SIZE" -gt $(( MAX_FILE_MB * 1024 * 1024 )) ]; then
     say "skipped (over ${MAX_FILE_MB}MB): $CORE ($SIZE bytes)"
+    continue
+  fi
+  if [ $((TOTAL + SIZE)) -gt $(( MAX_TOTAL_MB * 1024 * 1024 )) ]; then
+    say "skipped (total over ${MAX_TOTAL_MB}MB): $CORE ($SIZE bytes)"
     continue
   fi
   # printf '%s' keeps the trailing newline of basename out of tr, or the
@@ -104,6 +116,10 @@ while IFS= read -r CORE; do
     TOTAL=$((TOTAL + SIZE))
     say "staged: $CORE ($SIZE bytes)"
   else
+    # The redirection above has already created the file: a failed gzip
+    # leaves an empty or truncated archive that upload-artifact would
+    # publish as a core dump - remove it before walking on.
+    rm -f "$STAGE/$NAME.gz"
     say "gzip failed, skipped: $CORE"
   fi
 done <<< "$CANDIDATES"
