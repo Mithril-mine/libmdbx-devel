@@ -700,6 +700,8 @@ typedef mode_t mdbx_mode_t;
 #elif defined(__cplusplus) && (defined(_MSC_VER) || __cplusplus >= 201103L)
 #include <atomic>
 #define MDBX_ATOMIC_C11A 1
+#else
+#define MDBX_ATOMIC_C11A 0
 #endif /* MDBX_ATOMIC_C11A */
 
 /*----------------------------------------------------------------------------*/
@@ -6199,7 +6201,7 @@ typedef union MDBX_atomic_uint32 {
   MDBX_atomic_uint32() noexcept {}
 #endif                    /* __cplusplus */
   volatile uint32_t weak; /**< The plain volatile view, the same width and alignment as `uint32_t`. */
-#if defined(MDBX_ATOMIC_C11A)
+#if MDBX_ATOMIC_C11A
 #if defined(__cplusplus)
   std::atomic<uint32_t> c11a; /**< The standard-atomic view for the library's own use. */
 #else
@@ -6245,7 +6247,7 @@ typedef union MDBX_atomic_uint64 {
    * the header, where the union keeps the plain uint64_t alignment. */
   volatile uint64_t weak; /**< The plain volatile view, the same width as `uint64_t`. */
 #endif /* alignment */
-#if defined(MDBX_ATOMIC_C11A)
+#if MDBX_ATOMIC_C11A
 #if defined(__cplusplus)
   std::atomic<uint64_t> c11a; /**< The standard-atomic view for the library's own use. */
 #else
@@ -6288,7 +6290,7 @@ typedef union MDBX_atomic_size {
   MDBX_atomic_size() noexcept {}
 #endif                  /* __cplusplus */
   volatile size_t weak; /**< The plain volatile view, the same width and alignment as `size_t`. */
-#if defined(MDBX_ATOMIC_C11A)
+#if MDBX_ATOMIC_C11A
 #if defined(__cplusplus)
   std::atomic<size_t> c11a; /**< The standard-atomic view for the library's own use. */
 #else

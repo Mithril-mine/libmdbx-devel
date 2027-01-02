@@ -350,8 +350,17 @@
 
 /** If defined then enables use C11 atomics,
  *  otherwise detects ones availability automatically. */
-#ifndef MDBX_HAVE_C11ATOMICS
-#endif /* MDBX_HAVE_C11ATOMICS */
+#ifndef MDBX_USE_C11ATOMICS
+#if !defined(MDBX_ATOMIC_C11A) || !(MDBX_ATOMIC_C11A == 0 || MDBX_ATOMIC_C11A == 1)
+#error MDBX_USE_C11ATOMICS must be defined as 0 or 1
+#endif
+#define MDBX_USE_C11ATOMICS MDBX_ATOMIC_C11A
+#define MDBX_USE_C11ATOMICS_CONFIG "AUTO=" MDBX_STRINGIFY(MDBX_USE_C11ATOMICS)
+#elif !(MDBX_USE_C11ATOMICS == 0 || MDBX_USE_C11ATOMICS == 1)
+#error MDBX_USE_C11ATOMICS must be defined as 0 or 1
+#else
+#define MDBX_USE_C11ATOMICS_CONFIG MDBX_STRINGIFY(MDBX_USE_C11ATOMICS)
+#endif /* MDBX_USE_C11ATOMICS */
 
 /** MDBX_CHECK_MEMZEROLEN controls guards for mem(...)-family calls with a
  * possibly-zero length: ASAN/UBSAN/MEMCHECK tools treat such calls as UB,
@@ -709,7 +718,27 @@
 /** Indicates availability of 64-bit atomic operations; the reasonable default
  * depends on the target architecture. */
 #ifndef MDBX_64BIT_ATOMIC
-#if MDBX_WORDBITS >= 64 || defined(DOXYGEN)
+#if MDBX_USE_C11ATOMICS && defined(__GCC_ATOMIC_LLONG_LOCK_FREE)
+#if (__SIZEOF_LONG__ == 8 && __GCC_ATOMIC_LONG_LOCK_FREE > 1) ||                                                       \
+    (__SIZEOF_LONG_LONG__ == 8 && __GCC_ATOMIC_LLONG_LOCK_FREE > 1)
+#define MDBX_64BIT_ATOMIC 1
+#else
+#define MDBX_64BIT_ATOMIC 0
+#endif
+#elif MDBX_USE_C11ATOMICS && defined(__CLANG_ATOMIC_LLONG_LOCK_FREE)
+#if (__SIZEOF_LONG__ == 8 && __CLANG_ATOMIC_LONG_LOCK_FREE > 1) ||                                                     \
+    (__SIZEOF_LONG_LONG__ == 8 && __CLANG_ATOMIC_LLONG_LOCK_FREE > 1)
+#define MDBX_64BIT_ATOMIC 1
+#else
+#define MDBX_64BIT_ATOMIC 0
+#endif
+#elif defined(ATOMIC_LLONG_LOCK_FREE)
+#if ATOMIC_LLONG_LOCK_FREE > 1
+#define MDBX_64BIT_ATOMIC 1
+#else
+#define MDBX_64BIT_ATOMIC 0
+#endif
+#elif MDBX_WORDBITS >= 64 || defined(DOXYGEN)
 #define MDBX_64BIT_ATOMIC 1
 #else
 #define MDBX_64BIT_ATOMIC 0
@@ -724,32 +753,16 @@
 /** Indicates availability of the 64-bit compare-and-swap operation; the
  * reasonable default depends on the target toolchain. */
 #ifndef MDBX_64BIT_CAS
-#if defined(__GCC_ATOMIC_LLONG_LOCK_FREE)
-#if __GCC_ATOMIC_LLONG_LOCK_FREE > 1
+#if MDBX_USE_C11ATOMICS && MDBX_64BIT_ATOMIC
+#define MDBX_64BIT_CAS 1
+#elif defined(_MSC_VER) || defined(__APPLE__) || (defined(__GNUC__) && __GNUC__ >= 4) || defined(DOXYGEN)
 #define MDBX_64BIT_CAS 1
 #else
 #define MDBX_64BIT_CAS 0
-#endif
-#elif defined(__CLANG_ATOMIC_LLONG_LOCK_FREE)
-#if __CLANG_ATOMIC_LLONG_LOCK_FREE > 1
-#define MDBX_64BIT_CAS 1
-#else
-#define MDBX_64BIT_CAS 0
-#endif
-#elif defined(ATOMIC_LLONG_LOCK_FREE)
-#if ATOMIC_LLONG_LOCK_FREE > 1
-#define MDBX_64BIT_CAS 1
-#else
-#define MDBX_64BIT_CAS 0
-#endif
-#elif defined(_MSC_VER) || defined(__APPLE__) || defined(DOXYGEN)
-#define MDBX_64BIT_CAS 1
-#elif !(MDBX_64BIT_CAS == 0 || MDBX_64BIT_CAS == 1)
-#error MDBX_64BIT_CAS must be defined as 0 or 1
-#else
-#define MDBX_64BIT_CAS MDBX_64BIT_ATOMIC
 #endif
 #define MDBX_64BIT_CAS_CONFIG "AUTO=" MDBX_STRINGIFY(MDBX_64BIT_CAS)
+#elif !(MDBX_64BIT_CAS == 0 || MDBX_64BIT_CAS == 1)
+#error MDBX_64BIT_CAS must be defined as 0 or 1
 #else
 #define MDBX_64BIT_CAS_CONFIG MDBX_STRINGIFY(MDBX_64BIT_CAS)
 #endif /* MDBX_64BIT_CAS */

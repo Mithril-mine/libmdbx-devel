@@ -35,7 +35,7 @@
 
 #include "atomics-ops.h"
 
-#if defined(MDBX_HAVE_C11ATOMICS)
+#if MDBX_USE_C11ATOMICS
 #error "This test must be built without C11 atomics (the emulated fallback path)."
 #endif
 

@@ -82,15 +82,6 @@
 
 #endif /* !__cplusplus */
 
-/* The availability of the standard-atomics and the presence of the `c11a`
- * members are decided by the public header (mdbx.h, MDBX_ATOMIC_C11A): the
- * atomic-capable union types are defined there, in one copy for both the
- * public structures (MDBX_cache_entry_t) and the internal ones, and only
- * aliased below. */
-#if defined(MDBX_ATOMIC_C11A)
-#define MDBX_HAVE_C11ATOMICS
-#endif /* MDBX_ATOMIC_C11A */
-
 typedef enum mdbx_memory_order {
   mo_Relaxed,
   mo_AcquireRelease
@@ -115,12 +106,12 @@ typedef union {
   volatile uintptr_t weak;
 #if defined(__cplusplus)
   std::atomic<uintptr_t> c11a;
-#elif defined(MDBX_HAVE_C11ATOMICS)
+#elif MDBX_USE_C11ATOMICS
   volatile _Atomic uintptr_t c11a;
-#endif /* MDBX_HAVE_C11ATOMICS */
+#endif /* MDBX_USE_C11ATOMICS */
 } mdbx_atomic_uintptr_t;
 
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
 
 /* Crutches for C11 atomic compiler's bugs */
 #if defined(__e2k__) && defined(__LCC__) && __LCC__ < /* FIXME */ 127
@@ -151,6 +142,6 @@ typedef union {
    : ((fence) == mo_AcquireRelease) ? memory_order_acq_rel                                                             \
                                     : memory_order_seq_cst)
 
-#endif /* MDBX_HAVE_C11ATOMICS */
+#endif /* MDBX_USE_C11ATOMICS */
 
 #define SAFE64_INVALID_THRESHOLD UINT64_C(0xffffFFFF00000000)

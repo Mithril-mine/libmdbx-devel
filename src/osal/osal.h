@@ -25,7 +25,7 @@
 #endif
 
 MDBX_MAYBE_UNUSED static inline void osal_fence_full(void) {
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   atomic_thread_fence(memory_order_seq_cst);
 #elif defined(__ATOMIC_SEQ_CST)
 #ifdef __clang__
@@ -63,7 +63,7 @@ MDBX_MAYBE_UNUSED static inline void osal_fence_full(void) {
  * the MSC x86 legs a compiler barrier, but the generic fallback calls
  * osal_fence_full(), i.e. a full barrier. */
 MDBX_MAYBE_UNUSED static inline void osal_fence_consumer(void) {
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   atomic_thread_fence(memory_order_acquire);
 #elif defined(__ATOMIC_ACQUIRE) && (defined(__clang__) || defined(__GNUC__))
 #ifdef __clang__
@@ -71,7 +71,7 @@ MDBX_MAYBE_UNUSED static inline void osal_fence_consumer(void) {
 #else
   __atomic_thread_fence(__ATOMIC_ACQUIRE);
 #endif
-#elif defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
+#elif defined(_MSC_VER) && MDBX_ARCH_TSO
   /* TSO: acquire ordering only requires the compiler barrier */
   _ReadWriteBarrier();
 #else
@@ -85,7 +85,7 @@ MDBX_MAYBE_UNUSED static inline void osal_fence_consumer(void) {
  * fence and the MSC x86 legs a compiler barrier, but the generic fallback
  * calls osal_fence_full(), i.e. a full barrier. */
 MDBX_MAYBE_UNUSED static inline void osal_fence_producer(void) {
-#ifdef MDBX_HAVE_C11ATOMICS
+#if MDBX_USE_C11ATOMICS
   atomic_thread_fence(memory_order_release);
 #elif defined(__ATOMIC_RELEASE) && (defined(__clang__) || defined(__GNUC__))
 #ifdef __clang__
@@ -93,7 +93,7 @@ MDBX_MAYBE_UNUSED static inline void osal_fence_producer(void) {
 #else
   __atomic_thread_fence(__ATOMIC_RELEASE);
 #endif
-#elif defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
+#elif defined(_MSC_VER) && MDBX_ARCH_TSO
   /* TSO: release ordering only requires the compiler barrier */
   _ReadWriteBarrier();
 #else

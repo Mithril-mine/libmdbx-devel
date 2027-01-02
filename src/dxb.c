@@ -1579,13 +1579,6 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
       /* LY: 'invalidate' the meta. */
       MPROBE_COLLECT(commit_meta_update_begin, 0);
       meta_update_begin(env, target, pending->unsafe_txnid);
-      unaligned_poke_u64(4, target->sign, DATASIGN_WEAK);
-      /* The erase-to-image edge: the release-stores above order only what precedes them, so the
-       * plain image stores below need this producer fence - the carve-out of
-       * `@anchor:explicit-fence-last-resort` (docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md).
-       */
-      /* @anchor: meta-commit-erase-image-fence */
-      osal_fence_producer();
 #if MDBX_CHECKING > 0 || MDBX_DEBUG > 0
       /* debug: provoke failure to catch a violators, but don't touch pagesize
        * to allow readers catch actual pagesize. */
@@ -1617,9 +1610,6 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
       MPROBE_COLLECT(commit_meta_update_begin, 0);
     }
     memcpy(target->sign, pending->sign, 8);
-    /* The idempotent parity durability write: the fence insures the kernel-side writer,
-     * reader-invisible. */
-    osal_fence_producer();
     MPROBE_COLLECT(commit_meta_update_done, 0);
     jitter4testing(true);
     if (!env->incore) {
@@ -1686,11 +1676,6 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
          * order, TSO included; issues https://github.com/Mithril-mine/libmdbx-devel/issues/710
          * and https://github.com/Mithril-mine/libmdbx/issues/380). */
         meta_alias_update_begin(env, alias, pending->unsafe_txnid);
-        /* The erase-to-image edge: the release-stores above order only what precedes them, so
-         * the plain image stores below need this producer fence - the carve-out of
-         * `@anchor:explicit-fence-last-resort`
-         * (docs/engineering/libmdbx-invariants/lemma-explicit-fence-last-resort.md). */
-        osal_fence_producer();
         /* the immutable header fields, which the L6 stores don't carry: copied here, while the
          * meta is unselectable, so the view holds the complete image and the idempotent pwrite
          * below carries no correction, only the write parity (meta_alias_header_stores()) */
@@ -1706,9 +1691,6 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
         /* the publication stage: the release-store of the identity commits the image for the
          * readers */
         meta_alias_update_end(env, alias, unaligned_peek_u64(4, pending->txnid_b));
-        /* The idempotent parity pwrite of the durability stage: the fence insures the
-         * kernel-side writer, reader-invisible. */
-        osal_fence_producer();
       } else {
         /* The pwrite arm, the master's two-write protocol - the lemma
          * `@anchor:meta-two-pwrite-update` (docs/engineering/libmdbx-invariants/lemma-meta-two-pwrite-update.md): the
@@ -1744,7 +1726,6 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
         meta_t draft = *pending;
         memset(draft.txnid_a, 0, sizeof(draft.txnid_a));
         memset(draft.txnid_b, 0, sizeof(draft.txnid_b));
-        unaligned_poke_u64(4, draft.sign, DATASIGN_WEAK);
         /* write 1: the new data under the zeroed pair - unselectable or invalid in every
          * mid-copy state */
         rc = osal_pwrite(env_exclusive_fastpath(env) ? env->fd4meta : env->lazy_fd, &draft, sizeof(draft),
@@ -1788,12 +1769,8 @@ int dxb_sync_locked(MDBX_env *env, unsigned flags, meta_t *const pending, troika
        * data reads as the steady-sync-needed state), there is nothing to undo - and a failed
        * fsync after the write likewise leaves the page the complete meta with either sign, so
        * the fsync-failure site has nothing to undo either. */
-      if (alias) {
+      if (alias)
         memcpy(alias->sign, pending->sign, 8);
-        /* The idempotent parity pwrite of the sign: the fence insures the kernel-side writer,
-         * reader-invisible. */
-        osal_fence_producer();
-      }
       rc = osal_pwrite(env->fd4meta, pending->sign, sizeof(pending->sign), ptr_dist(target->sign, env->dxb_mmap.base));
       MPROBE_FAULT(meta_commit_sign_fault, rc);
       if (unlikely(rc != MDBX_SUCCESS))
