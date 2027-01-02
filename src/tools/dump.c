@@ -570,8 +570,12 @@ int main(int argc, char *argv[]) {
       /* The walk's own failure is the only one that reaches the switch
        * without a report anywhere else - named here before the switch,
        * while every other leg named itself at its site, and the break legs
-       * above jump past this report to theirs. */
-      if (unlikely(err != MDBX_SUCCESS) && err != MDBX_EINTR)
+       * above jump past this report to theirs. MDBX_NOTFOUND stays out of
+       * the report: it is the enumeration's normal end, the outcome the
+       * legs below (and the switch) treat as a success - reporting it here
+       * printed a spurious error line for every healthy -a/-l dump of a
+       * non-DUPSORT main table. */
+      if (unlikely(err != MDBX_SUCCESS) && err != MDBX_EINTR && err != MDBX_NOTFOUND)
         error("mdbx_cursor_get", err);
     scan_reported:
       mdbx_cursor_close(cursor);

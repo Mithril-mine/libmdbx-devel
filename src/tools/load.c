@@ -1041,7 +1041,16 @@ int main(int argc, char *argv[]) {
     /* Purge before the sequence is restored: a purge resets it. With `-s` every section loads into the same table,
      * so it is purged only once. */
     if (purge) {
-      if (subname) {
+      if (subname || (dbi_flags & MDBX_DUPSORT)) {
+        /* mdbx_drop() clears a named table whole; a DUPSORT main table
+         * cannot carry named tables (the engine refuses such opens), so it
+         * is safe and complete there too. The ACCEDE-classification walk
+         * below must not run on a DUPSORT main: every named probe answers
+         * MDBX_NOTFOUND there (dbi_open_locked()'s DUPSORT-main early
+         * return), which the walk cannot tell from its own end - with
+         * MDBX_ENABLE_DBI_LOCKFREE=OFF it stops at the first record,
+         * deleting nothing yet reporting success (the
+         * load-purge-dupsort-main leg of the tools round-trip). */
         err = mdbx_drop(txn, dbi, false);
         if (unlikely(err != MDBX_SUCCESS)) {
           error("mdbx_drop", err);

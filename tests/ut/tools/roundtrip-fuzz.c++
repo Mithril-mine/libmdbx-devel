@@ -44,7 +44,10 @@
  *     where load-nul-byte-silent-truncation and its silent-swallow siblings
  *     lived);
  *   - mdbx_load -p (purge) of the same dump into a fresh database, the
- *     purge-scan path of load-purge-multitable-trailing-main;
+ *     purge-scan path of load-purge-multitable-trailing-main, and into a
+ *     junk-seeded destination the purge must clean out (for the dupsort
+ *     shapes that destination's main table is a DUPSORT one, whose purge
+ *     rides mdbx_drop - the ACCEDE probes cannot classify there);
  *   - mdbx_copy -f (plain) and mdbx_copy -c (compacting);
  *   - byte-exact full cursor scans comparing the source content against every
  *     reloaded/copied database (exact comparison, not a checksum);
@@ -130,11 +133,11 @@ static const std::string copy_tool = tool_from_env_or_sibling("MDBX_TOOL_COPY", 
 /* scratch artifacts: NOSUBDIR databases and the plain pipeline files       */
 
 struct roundtrip_names {
-  std::string src, rlf, rlp, rlp2, cpf, cpc;
+  std::string src, rlf, rlp, rlp2, junk, cpf, cpc;
   std::string dump, pipe_stdout;
-  std::string err_dump_f, err_dump_p, err_load_f, err_load_p, err_load_p2, err_copy_f, err_copy_c;
-  std::string redump_rlf, redump_rlp, redump_rlp2, redump_cpf, redump_cpc;
-  std::string err_redump_rlf, err_redump_rlp, err_redump_rlp2, err_redump_cpf, err_redump_cpc;
+  std::string err_dump_f, err_dump_p, err_load_f, err_load_p, err_load_p2, err_load_pj, err_copy_f, err_copy_c;
+  std::string redump_rlf, redump_rlp, redump_rlp2, redump_junk, redump_cpf, redump_cpc;
+  std::string err_redump_rlf, err_redump_rlp, err_redump_rlp2, err_redump_junk, err_redump_cpf, err_redump_cpc;
 
   explicit roundtrip_names(const char *prefix) {
     const std::string base(prefix);
@@ -142,6 +145,7 @@ struct roundtrip_names {
     rlf = base + "-reload-file.mdbx";
     rlp = base + "-reload-pipe.mdbx";
     rlp2 = base + "-reload-purge.mdbx";
+    junk = base + "-junk.mdbx";
     cpf = base + "-copy-plain.mdbx";
     cpc = base + "-copy-compact.mdbx";
     dump = base + "-dump.raw";
@@ -151,26 +155,30 @@ struct roundtrip_names {
     err_load_f = base + "-load-file.stderr";
     err_load_p = base + "-load-pipe.stderr";
     err_load_p2 = base + "-load-purge.stderr";
+    err_load_pj = base + "-load-purge-junk.stderr";
     err_copy_f = base + "-copy-plain.stderr";
     err_copy_c = base + "-copy-compact.stderr";
     redump_rlf = base + "-redump-file.raw";
     redump_rlp = base + "-redump-pipe.raw";
     redump_rlp2 = base + "-redump-purge.raw";
+    redump_junk = base + "-redump-junk.raw";
     redump_cpf = base + "-redump-copy-plain.raw";
     redump_cpc = base + "-redump-copy-compact.raw";
     err_redump_rlf = base + "-redump-file.stderr";
     err_redump_rlp = base + "-redump-pipe.stderr";
     err_redump_rlp2 = base + "-redump-purge.stderr";
+    err_redump_junk = base + "-redump-junk.stderr";
     err_redump_cpf = base + "-redump-copy-plain.stderr";
     err_redump_cpc = base + "-redump-copy-compact.stderr";
   }
 
-  std::vector<const std::string *> env_paths() const { return {&src, &rlf, &rlp, &rlp2, &cpf, &cpc}; }
+  std::vector<const std::string *> env_paths() const { return {&src, &rlf, &rlp, &rlp2, &junk, &cpf, &cpc}; }
   std::vector<const std::string *> file_paths() const {
-    return {&dump,           &pipe_stdout,     &err_dump_f,     &err_dump_p,    &err_load_f,
-            &err_load_p,     &err_load_p2,     &err_copy_f,     &err_copy_c,    &redump_rlf,
-            &redump_rlp,     &redump_rlp2,     &redump_cpf,     &redump_cpc,    &err_redump_rlf,
-            &err_redump_rlp, &err_redump_rlp2, &err_redump_cpf, &err_redump_cpc};
+    return {&dump,           &pipe_stdout,    &err_dump_f,     &err_dump_p,      &err_load_f,
+            &err_load_p,     &err_load_p2,    &err_load_pj,    &err_copy_f,      &err_copy_c,
+            &redump_rlf,     &redump_rlp,     &redump_rlp2,    &redump_junk,     &redump_cpf,
+            &redump_cpc,     &err_redump_rlf, &err_redump_rlp, &err_redump_rlp2, &err_redump_junk,
+            &err_redump_cpf, &err_redump_cpc};
   }
 };
 
@@ -401,6 +409,35 @@ static std::vector<rec> generate_records(shape_id shape, unsigned seed) {
     }
   }
   sort_records(shape, recs);
+  return recs;
+}
+
+/* Two junk records the destination of the purge-over-junk leg is seeded
+ * with: shape-compatible, and their keys cannot collide the generated set
+ * (the ints keys stay around 0x40000000, the others carry their shape's
+ * letter prefix), so a leftover junk record is always a detectable
+ * difference. The dupfixed shape's value size stays 16: DUPFIXED pins one
+ * duplicate size per table (dupfix_size), and a junk seed of another width
+ * would make the load itself refuse the destination with MDBX_BAD_VALSIZE. */
+static std::vector<rec> junk_records(shape_id shape) {
+  std::vector<rec> recs;
+  char buf[16];
+  const size_t value_size = (shape == shape_id::dupfixed) ? 16u : 7u;
+  for (unsigned j = 0; j < 2u; ++j) {
+    rec r;
+    if (shape == shape_id::ints) {
+      uint32_t k;
+      static_assert(sizeof(k) == 4, "the junk ints key rides the native uint32 width");
+      k = UINT32_C(0xfffffff0) + j;
+      r.key.assign(reinterpret_cast<const uint8_t *>(&k), reinterpret_cast<const uint8_t *>(&k) + sizeof(k));
+      r.val.assign(4u, static_cast<uint8_t>('J' + j));
+    } else {
+      snprintf(buf, sizeof(buf), "junk-%02u", j);
+      r.key.assign(buf, buf + strlen(buf));
+      r.val.assign(value_size, static_cast<uint8_t>('J' + j));
+    }
+    recs.push_back(std::move(r));
+  }
   return recs;
 }
 
@@ -745,6 +782,18 @@ static void roundtrip_case(shape_id shape, const roundtrip_names &names) {
      * table that carries no named tables */
     run_tool_quietly("mdbx_load -p", {load_tool, "-q", "-n", "-p", "-f", names.dump, names.rlp2}, names.err_load_p2);
 
+    /* load -p over a pre-populated destination: the purge must delete the
+     * junk, not fail and not leave it behind (the named family's junk leg
+     * over the plain shapes). For the dupsort shapes the destination's main
+     * table is a DUPSORT one, whose purge rides mdbx_drop(): every ACCEDE
+     * probe of a DUPSORT main answers MDBX_NOTFOUND (dbi_open_locked()'s
+     * DUPSORT-main early return), indistinguishable from the walk's own
+     * end, so the LOCKFREE=OFF builds stopped the classification walk at
+     * its first record, deleting nothing yet reporting success. */
+    create_db(names.junk.c_str(), shape, junk_records(shape));
+    run_tool_quietly("mdbx_load -p (junk)", {load_tool, "-q", "-n", "-p", "-f", names.dump, names.junk},
+                     names.err_load_pj);
+
     /* copies: forced plain and compacting */
     run_tool_quietly("mdbx_copy", {copy_tool, "-q", "-n", "-f", names.src, names.cpf}, names.err_copy_f);
     run_tool_quietly("mdbx_copy", {copy_tool, "-q", "-n", "-c", names.src, names.cpc}, names.err_copy_c);
@@ -763,6 +812,9 @@ static void roundtrip_case(shape_id shape, const roundtrip_names &names) {
                              names.redump_rlp, names.err_redump_rlp);
     expect_redump_byte_equal(names.dump, "re-dump of the purged reload vs the original dump", false, names.rlp2,
                              names.redump_rlp2, names.err_redump_rlp2);
+    expect_same_content("purged reload over junk vs source", origin, scan_db(names.junk.c_str()));
+    expect_redump_byte_equal(names.dump, "re-dump of the junk-purged reload vs the original dump", false, names.junk,
+                             names.redump_junk, names.err_redump_junk);
     expect_redump_byte_equal(names.dump, "re-dump of the plain copy vs the original dump", false, names.cpf,
                              names.redump_cpf, names.err_redump_cpf);
     expect_redump_byte_equal(names.dump, "re-dump of the compacting copy vs the original dump", false, names.cpc,
@@ -773,12 +825,13 @@ static void roundtrip_case(shape_id shape, const roundtrip_names &names) {
 static void run_roundtrip_test(shape_id shape, const char *prefix) {
   const roundtrip_names names(prefix);
   const env_files_guard env_guard({names.src.c_str(), names.rlf.c_str(), names.rlp.c_str(), names.rlp2.c_str(),
-                                   names.cpf.c_str(), names.cpc.c_str()});
-  const scratch_files_guard files_guard({names.dump, names.pipe_stdout, names.err_dump_f, names.err_dump_p,
-                                         names.err_load_f, names.err_load_p, names.err_load_p2, names.err_copy_f,
-                                         names.err_copy_c, names.redump_rlf, names.redump_rlp, names.redump_rlp2,
-                                         names.redump_cpf, names.redump_cpc, names.err_redump_rlf, names.err_redump_rlp,
-                                         names.err_redump_rlp2, names.err_redump_cpf, names.err_redump_cpc});
+                                   names.junk.c_str(), names.cpf.c_str(), names.cpc.c_str()});
+  const scratch_files_guard files_guard(
+      {names.dump,           names.pipe_stdout,    names.err_dump_f,     names.err_dump_p,      names.err_load_f,
+       names.err_load_p,     names.err_load_p2,    names.err_load_pj,    names.err_copy_f,      names.err_copy_c,
+       names.redump_rlf,     names.redump_rlp,     names.redump_rlp2,    names.redump_junk,     names.redump_cpf,
+       names.redump_cpc,     names.err_redump_rlf, names.err_redump_rlp, names.err_redump_rlp2, names.err_redump_junk,
+       names.err_redump_cpf, names.err_redump_cpc});
   roundtrip_case(shape, names);
 }
 
@@ -792,7 +845,8 @@ constexpr unsigned kNamedSeeds = 4;
  * std::map keeps them in the main table's key order, which is the order the
  * `mdbx_dump -a` sections follow) and the raw main-table records. */
 struct named_content {
-  std::map<std::string, std::pair<MDBX_db_flags_t, std::vector<rec>>> tables;
+  using tables_t = std::map<std::string, std::pair<MDBX_db_flags_t, std::vector<rec>>>;
+  tables_t tables;
   std::vector<rec> raw;
 };
 
@@ -1197,12 +1251,16 @@ static void named_roundtrip_case(const named_names &names, unsigned seed) {
   {
     std::ifstream in(names.dump, std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    const bool has_exotic = std::any_of(expected.tables.begin(), expected.tables.end(), [](const auto &table) {
-      for (const unsigned char c : table.first)
-        if (c < 0x20 || c == 0x7f)
-          return true;
-      return false;
-    });
+    /* the element type is spelled out: a generic (auto-parameter) lambda
+     * needs C++14, the supported MDBX_CXX_STANDARD=11 cells build this
+     * unit too */
+    const bool has_exotic = std::any_of(expected.tables.begin(), expected.tables.end(),
+                                        [](const named_content::tables_t::value_type &table) {
+                                          for (const unsigned char c : table.first)
+                                            if (c < 0x20 || c == 0x7f)
+                                              return true;
+                                          return false;
+                                        });
     EXPECT_EQ(has_exotic, text.find("VERSION=3\n") == std::string::npos)
         << "the dump format version must follow the roster's names: " << has_exotic;
     EXPECT_EQ(has_exotic, text.find("VERSION=4\n") != std::string::npos) << "a v4 roster must produce a v4 file";
