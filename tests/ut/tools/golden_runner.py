@@ -938,6 +938,13 @@ def build_cases(r: Runner):
         add("v4_no_marker_s", v4_no_marker_s)
 
         def v4_name_notice():
+            # This case drives its own fixture, capture and golden write
+            # instead of r.run_case()'s wanted() check, so the case filter
+            # must be honoured here: without it, selecting any other case
+            # still builds this fixture, runs both load invocations and -
+            # with --update - rewrites this case's golden files.
+            if not r.wanted("v4_name_notice"):
+                return
             # Issue https://github.com/Mithril-mine/libmdbx-devel/issues/1291: a v4 marked name probed against a
             # destination's raw MAIN record (a key equal to the name is read
             # as the table's descriptor, and this one is not one) answers
