@@ -119,6 +119,7 @@ Author: Leonid Yuriev \<leo@yuriev.ru\>. Home site: <https://libmdbx.dqdkfa.ru>.
 | [`../../skynet/background-round.md`](../../skynet/background-round.md) | The background round rules: the order, bounds and rights of the scheduled maintenance round |
 | [`../../skynet/self-improvement.md`](../../skynet/self-improvement.md) | Self-improvement: how the rules learn from the work — the two loops, rule changes with their incidents, the metrics |
 | [`../../skynet/git-history-policy.md`](../../skynet/git-history-policy.md) | Git history policy: folding, rewriting bounds, publication |
+| `../../skynet/tools/peak_hours.py` | Agent-infrastructure tool of the swarm (usage in the script's docstring) |
 
 ## 5. Agent quick start
 
