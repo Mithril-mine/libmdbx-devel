@@ -1,6 +1,7 @@
 ---
 name: executing-plans
 description: Use when a plan exists, to execute it task-by-task in batches with human checkpoints, keeping the codebase green at each step
+when_to_use: Use when an approved plan exists — execute it task-by-task in batches, keeping the tree green and verifying each task.
 ---
 
 # Executing Plans
@@ -46,7 +47,9 @@ Pause for approval before the next batch. Do not plow through the whole plan sil
 
 ## Rules
 
-1. **One concern per commit** (the root `AGENTS.md`, "Change discipline"); commit messages
+1. **One concern per commit**
+   ([code-style-codex.md](../../../docs/engineering/code-style-codex.md),
+   "Change discipline"); commit messages
    describe the task, referencing the plan.
 2. **Never skip verification** — a task without a passing check is unfinished.
 3. **Update the plan** as reality diverges; note deviations in the checkpoint message.

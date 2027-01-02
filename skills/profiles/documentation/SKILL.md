@@ -1,6 +1,7 @@
 ---
 name: documentation
 description: Profile for maintaining libmdbx documentation — the background round of the retrospective and the documentation shift, recording interrelations and algorithms in comments, engineering docs and the knowledge store, translating decisions into ADRs.
+when_to_use: Используй для поддержки документации libmdbx — фоновый раунд ретроспективы, запись взаимосвязей и алгоритмов, ADR, экспорт знаний.
 ---
 
 # Documentation profile — документация libmdbx и фоновый раунд

@@ -2,8 +2,7 @@
 
 > Part of the [Skynet project index](README.md).
 > Status: **implemented on `master`** (ci-dispatch/ci-run + `tests/ci/*`). This document
-> describes the shipped design; the v2 background lives in
-> [testing-infra-design.md](testing-infra-design.md), the operational rules (C0–C6,
+> describes the shipped design; the operational rules (C0–C6,
 > budgets, flaky policy) in [testing-codex.md](testing-codex.md). The runner-level
 > supersede/preservation semantics are described in
 > [workflows.md §4a](workflows.md).
@@ -252,6 +251,97 @@ scheduled runs — the weekly `ci-dispatch` coverage export and the daily
 `ci-codegraph` scan (flag `codegraph-scan-python`) — and the dispatches that
 explicitly set the `codecov` flag upload. The PR and push gates never upload,
 even when a run happens to select a coverage cell.
+
+<!-- @anchor: testing-infra-option-census -->
+### The option census and the coverage lattice (coverage honesty: the CI scope)
+
+The mandatory coverage-honesty rules stay in tests/AGENTS.md ("Coverage
+honesty: skips, gates and the CI scope"); this section carries the census
+of what the cell sets actually cover. A gate is a coverage hole by design:
+`if(WIN32)`, `if(MDBX_PROBES)`, `if(MDBX_ENABLE_BIGFOOT)`, a build-option
+gate (the units of the read-write meta alias run in every C++17+ cell, the
+option being ON by default, and skip in the explicit option-off cells,
+which the registry names), a `DISABLED` property — the covering
+configuration is named for each (e.g. the probes units are `DISABLED` on
+Windows and covered by the Linux cells), otherwise the branch is simply
+untested.
+
+- **The cell sets are designed, not linted** (the option accounting is —
+  see the census below): the nightly set covers the meaningful
+  option-matrix legs — every `MDBX_*` value that appears in the registry
+  has at least one carrier in the nightly union (`win-nightly` ∪
+  `win-gate` ∪ `linux-nightly` ∪ `mac-nightly` ∪ `android-nightly`). The
+  deliberate exclusions are the states that cannot or need not be carried:
+  `MDBX_META_RW_GUARD=ON` over ALIAS=OFF is impossible by the dependent
+  option and the reverse (`MDBX_META_RW_GUARD=OFF` over ALIAS=ON) has no
+  carrier; `MDBX_PROBES=OFF` is the dist/amalgamated builds' shape (the
+  `make dist` guard of `ci-linux` and the amalgamated job of `ci-windows`
+  compile it); and the zero-carrier knobs (TRUST_RTC, ENV_CHECKPID,
+  ARCH_TSO, MMAP_NEEDS_JOLT, TXN_CHECKOWNER=OFF, USE_MINCORE=OFF,
+  USE_OFDLOCKS, AVOID_FTOK=ON, USE_FALLOCATE,
+  FAKE_NESTED_READONLY_TRANSACTIONS=ON, DISABLE_VALIDATION=ON,
+  DISABLE_GNU_SOURCE=ON, APPLE_SPEED_INSTEADOF_DURABILITY=ON,
+  DEBUG_SPILLING, DEBUG_SEARCH_*, DEBUG_GCU, BUILD_TOOLS=OFF,
+  INSTALL_STATIC, INSTALL_MANPAGES=OFF, LINK_TOOLS_NONSTATIC) — a registry
+  census accounts for every option state by this list.
+- **The push/PR set (`push-quick` ∪ `win-gate`) is rationally minimal**;
+  the registry still carries cells outside every profile — the win-cxx
+  standard-matrix mass and the android build-only compile checks — the
+  on-demand compatibility capacity: the nightly covers the meaningful
+  legs, the profile-less mass stays dispatchable per cell (the linux
+  cxx-off twin joined linux-nightly), and it runs in full as the weekly
+  compat-audit night (the owner's decision, 2026-12-25) — the
+  `compat-audit-windows` and `compat-audit-android` profiles hold exactly
+  the cells of no other profile and ride the `ci-windows` and `ci-android`
+  schedules each Thursday night, two hours before that workflow's nightly
+  leg, the audit's reds triaging like any red. The equality of the
+  `compat-audit-*` profiles to the profile-less mass is pinned by
+  validate-config check-structure: a cell joining or leaving the mass
+  moves the audit's lists, or the check fails.
+- **The push-quick cells that never get a nightly full-scope run** —
+  `win-cxx-v145-winlatest-win32-release-std20` (all-default; its v142
+  toolset twin rides beside it in the profile as a build-only leg),
+  `win-msvc-v145-x64-debug-shared-on-mscrt-off-avoid-msync-off`,
+  `linux-gcc-ubuntu-latest-relwithdebinfo-cxx-on-alt-options` and
+  `linux-gcc-ubuntu-latest-relwithdebinfo-cxx-off` — the fast-only
+  instance legs; their value-level deviations carry nightly carriers
+  elsewhere: AVOID_MSYNC=OFF in the win-nightly v143-x64-release CRT+DLL
+  cell, BIGFOOT=OFF in the mingw-64 Release cell (also win-nightly), the
+  six-way alt-options inversion in the win-nightly Windows alt-options
+  cell (the same set incl. PROFGC=ON), and CXX=OFF in the ARM cxx-off twin
+  of linux-nightly.
+- **The static link-type leg** is covered by one static cell per platform
+  family where a static consumption shape exists in CI — android carries
+  none (the export surface exists only in shared builds — the
+  `LIBMDBX_API` guard of `mdbx.h` defines the exports under
+  `LIBMDBX_EXPORTS`); the android-nightly selection is the Release build
+  across the r26d/r27d ABI legs, one Debug gate (r27d arm64) and the
+  emulator pilot. The CRT-cut cells of the Windows nightly force
+  `MDBX_BUILD_CXX=FALSE` and compile C only — the C++-API coverage does
+  not extend to them. An engine-testing cell carries `MDBX_CHECKING≥1`
+  (an explicit `=1` or a Debug build type deriving 2); CHECKING=0 builds
+  are the deliberate minority in two shapes: the designated
+  Release/warnings gates run the full suite as a user would see the
+  flavor (their notes say so), and the android build-only cells are
+  compile-ability checks. Known lattice asymmetries: the
+  Debug×DLL×with-CRT shape of the win-msvc family is carried on ARM64
+  only (unscheduled), and the macOS static build is compounded with
+  ALLOY=OFF (the non-alloy static link untested).
+- **The mingw-32 and linux-m32 word-width legs ride the nightlies**: the
+  mingw-32 cells ride win-nightly — their word width goes through the
+  compiler-flag pairs (`-DCMAKE_C_FLAGS=-m32`/`-DCMAKE_CXX_FLAGS=-m32`; a
+  bare `-m32` cmake element fails the configure as an unknown argument)
+  and their i686 toolchain through the registry `install` step (the
+  x86_64-w64-mingw32 toolchain of the earlier registry had failed them at
+  link stage, run 49458454605, issue
+  [#923](https://github.com/Mithril-mine/libmdbx-devel/issues/923)). The
+  linux-m32 cell rides linux-nightly the same way (issue
+  [#1109](https://github.com/Mithril-mine/libmdbx-devel/issues/1109)): the
+  `-m32` word width through the compiler-flag pair, the multilib
+  toolchain through the registry `install` step. The runtime gather-write
+  layer the mingw-32 cells exercise is the one fixed in
+  [PR #947](https://github.com/Mithril-mine/libmdbx-devel/pull/947)
+  (issue [#944](https://github.com/Mithril-mine/libmdbx-devel/issues/944)).
 
 ## 3. Validation gates
 

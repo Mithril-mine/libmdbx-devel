@@ -882,6 +882,86 @@ def test_section_ref_entries_are_alive():
         assert os.path.isfile(path), "нет сгенерированного файла: %s" % rel
 
 
+def test_generated_skill_copies_inherit_on_real_tree():
+    """Инвариант наследования на реальном дереве: маркер каждой
+    сгенерированной копии скилла называет существующий канонический
+    файл; копия судится в режиме канона (guideline_only, если канон в
+    EXCLUDE_SECTION_REF) и живой формы «документ.md §N» не несёт —
+    гейт реального дерева остаётся зелёным без записей копий в списке.
+    Копией считается лишь файл, распознанный штатным
+    `_generated_copy_source()` (маркер в шапке, сразу после
+    фронтматтера): генератор сохраняет и локальные несгенерированные
+    скиллы, инвариант копии на них не распространяется."""
+    for tree in sa.GENERATED_COPY_ROOTS:
+        base = os.path.join(sa.REPO_ROOT, tree.rstrip("/"))
+        if not os.path.isdir(base):
+            continue
+        for entry in sorted(os.listdir(base)):
+            copy_dir = os.path.join(base, entry)
+            skill = os.path.join(copy_dir, "SKILL.md")
+            if not os.path.isfile(skill):
+                continue
+            with open(skill, encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+            rel = os.path.relpath(skill, sa.REPO_ROOT).replace(os.sep, "/")
+            source = sa._generated_copy_source(rel, list(enumerate(lines, 1)))
+            if source is None:
+                continue  # локальный несгенерированный скилл — он сохраняется
+            canonical = os.path.join(sa.REPO_ROOT,
+                                     source.replace("/", os.sep))
+            assert os.path.isfile(canonical), \
+                "маркер называет отсутствующий канон: %s" % source
+            guideline_only = source in sa.EXCLUDE_SECTION_REF
+            live = [sa._is_section_ref(t, guideline_only) for t in lines]
+            assert not any(live), \
+                "копия несёт живую форму «документ.md §N»: %s" % skill
+
+
+def test_generated_copy_carries_no_tag(tmp_path):
+    """Сгенерированная копия скилла тегов не несёт: тот же слаг в каноне
+    и в двух деревьях копий не даивает якорь и не краснеет E_DUP —
+    тег собирается один раз, из канона; файл в дереве копий без маркера
+    тегом остаётся (пропуск — по маркеру, не по пути)."""
+    marker = ("<!-- generated from skills/profiles/coordinator/SKILL.md "
+              "by tests/ci/sync_skills.py; do not edit -->")
+    _write(tmp_path, "skills/profiles/coordinator/SKILL.md",
+           "<!-- " + _MARK + " coord-peak-hours -->", "place")
+    for tree in (".agents/skills/coordinator", ".opencode/skills/coordinator"):
+        _write(tmp_path, tree + "/SKILL.md",
+               "---", "name: coordinator", "---", "", marker, "",
+               "<!-- " + _MARK + " coord-peak-hours -->", "place")
+    _write(tmp_path, ".agents/skills/stranger/SKILL.md",
+           "---", "name: stranger", "---", "",
+           "<!-- " + _MARK + " coord-stranger-tag -->", "place")
+    anchors, errors = sa.scan_documents([str(tmp_path)], str(tmp_path))
+    assert _slugs(anchors) == ["coord-stranger-tag", "coord-peak-hours"]
+    assert errors == []
+
+
+def test_marker_quote_is_not_a_generated_copy(tmp_path):
+    """Файл с цитатой маркера — не сгенерированная копия: README дерева
+    копий (.opencode/skills/README.md) приводит маркер как пример текста,
+    и распознавание копии требует SKILL.md с маркером в шапке, сразу
+    после фронтматтера (render() генератора tests/ci/sync_skills.py).
+    Цитата в глубине файла копией не считается: тег README собирается,
+    SKILL.md с маркером в теле — тоже."""
+    marker = ("<!-- generated from skills/profiles/x/SKILL.md "
+              "by tests/ci/sync_skills.py; do not edit -->")
+    _write(tmp_path, ".opencode/skills/README.md",
+           "# Active skills",
+           "",
+           "после него маркер",
+           "  `" + marker + "`,",
+           "<!-- " + _MARK + " readme-quote-tag -->", "place")
+    _write(tmp_path, ".opencode/skills/x/SKILL.md",
+           "---", "name: x", "---", "",
+           "Тело цитирует маркер: `" + marker + "`.",
+           "<!-- " + _MARK + " body-quote-tag -->", "place")
+    anchors, errors = sa.scan_documents([str(tmp_path)], str(tmp_path))
+    assert sorted(_slugs(anchors)) == ["body-quote-tag", "readme-quote-tag"]
+    assert errors == []
+
+
 def test_md_symlink_skipped(tmp_path):
     """Обход документов берёт только обычные файлы: символическая ссылка
     на файл с тегами не задаивает якорь и не даёт ложный E_DUP; обход
@@ -938,6 +1018,46 @@ def test_section_ref_exemption_is_per_target(tmp_path, capsys, monkeypatch):
     assert "docs/listed2.md:1: E_SECTION_REF:" in out
     assert "docs/listed.md" not in out
     assert "docs/gen.md" not in out
+
+
+def test_section_ref_generated_copy_inherits_exclusion(tmp_path, capsys,
+                                                       monkeypatch):
+    """Сгенерированная копия скилла (маркер tests/ci/sync_skills.py)
+    наследует исключение канонического источника: ссылка копии на другой
+    документ не ловится, когда канон в списке; ссылка на руководство
+    проверяется и в копии (наследование — тот же режим guideline_only,
+    что и у канона); без маркера или с каноном вне списка копия
+    ловится целиком."""
+    marker = ("<!-- generated from skills/superpowers/x/SKILL.md "
+              "by tests/ci/sync_skills.py; do not edit -->")
+    _write(tmp_path, ".agents/skills/x/SKILL.md",
+           "---", "name: x", "---", "", marker, "",
+           "другой build.md §6.4.")
+    _write(tmp_path, ".agents/skills/g/SKILL.md",
+           "---", "name: g", "---", "", marker, "",
+           "новая AGENTS.md §8.")
+    _write(tmp_path, ".opencode/skills/y/SKILL.md",
+           "---", "name: y", "---", "",
+           "другой build.md §6.4.")
+    _write(tmp_path, ".agents/skills/z/SKILL.md",
+           "---", "name: z", "---", "",
+           "<!-- generated from docs/plain.md "
+           "by tests/ci/sync_skills.py; do not edit -->",
+           "", "другой build.md §6.4.")
+    monkeypatch.setattr(sa, "EXCLUDE_SECTION_REF",
+                        frozenset({"skills/superpowers/x/SKILL.md"}))
+    monkeypatch.setattr(sa, "GENERATED_SECTION_REF", frozenset())
+    rc = sa.main(["--root", str(tmp_path), "--no-out", "--quiet",
+                  "--check", str(tmp_path)])
+    assert rc == 1
+    out = capsys.readouterr().out
+    # канон в списке: ссылка копии на другой документ не ловится
+    assert ".agents/skills/x/SKILL.md" not in out
+    # ссылка на руководство проверяется и в копии
+    assert ".agents/skills/g/SKILL.md:7: E_SECTION_REF:" in out
+    # без маркера и с каноном вне списка — ловится
+    assert ".opencode/skills/y/SKILL.md:5: E_SECTION_REF:" in out
+    assert ".agents/skills/z/SKILL.md:7: E_SECTION_REF:" in out
 
 
 def test_section_ref_separators(tmp_path, capsys):

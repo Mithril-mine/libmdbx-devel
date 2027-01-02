@@ -212,6 +212,269 @@ linkage; in amalgamated build (`xMDBX_ALLOY`) = `static`.
 | `tests/ci/` | **CI infrastructure v3**: `config.json` (cell registry + profiles), `run-cell.py`/`select-cells.py`/`resolve-cells.py` (three-tier change addressing: an inert docs-only diff selects no build cell, a common-prefix hit selects the gate, otherwise push-quick; orchestrator supersede/preservation), `ci.sh` (legacy make-based entry), `validate-config.py` (registry consistency, gate axes, the selection-default spellings, the `install` field shape) and the `test_*` self-tests of these modules (`test_orchestrate.py`, `test_resolve_cells.py`, `test_run_cell.py`, `test_validate_config.py`, `test_check_testing_api.py`, `test_lcov_to_cobertura.py`). See `testing-infra-v3.md`. |
 | `tests/.gdbinit`, `tests/with.gdb` | Debugging helpers. |
 
+<!-- @anchor: structure-tests-support-catalog -->
+### The `tests/support/` primitives and the suite's own files (catalog)
+
+The mandatory layout rules stay in [tests/AGENTS.md](../../tests/AGENTS.md)
+(the `ut.<area>` areas, the `ut.api`/`ut.details` split, the selftests); this
+catalog describes the ready-made machinery a unit reaches for instead of
+hand-rolling its own setup, cleanup or handle management:
+
+- `tests/support/log-file.h++` — the `unit_log_file` RAII owner of a unit's
+  per-operation log file (the per-unit record file rule of tests/AGENTS.md,
+  "Per-operation logging goes to a file, never to the captured stdout —
+  MANDATORY");
+- `tests/support/engine-log-file.h++` — the `unit_engine_logger` RAII owner
+  of the unit's engine-record file (the spill and slowpath NOTICE lines
+  route through it);
+- `tests/support/env-guard.h++` — the `env_files_guard` RAII helper: the
+  first statement of a `TEST()` body that opens an environment. Its cleanup
+  is the bare unlink of `MDBX_ENV_JUST_DELETE` — the substrate of the
+  parallel-copies storm (issue
+  [#1117](https://github.com/Mithril-mine/libmdbx-devel/issues/1117)): a
+  scenario with several concurrently running copies of one test on this
+  guard's shared fixed paths is inadmissible, such copies take the
+  `isolated_db_guard` below instead.
+- `tests/support/isolated-db-guard.h++` — the `isolated_db_guard` RAII
+  helper of a test that owns its database exclusively: a per-process
+  instance path ("<base>.<pid>.<stamp>", unique beyond pid reuse) claimed by
+  a marker environment held for the guard's lifetime, the orphan sweep of
+  the same base's claim-verified instances on construction, and the
+  own-instance removal on every exit path. Every deletion goes through
+  `mdbx_env_delete(MDBX_ENV_ENSURE_UNUSED)`: a live holder the claim verdict
+  missed is refused (`MDBX_BUSY`) and its files are left in place — never
+  unlinked under a live environment (the bare-unlink cleanup was the
+  substrate of the parallel-copies storm, issue
+  [#1117](https://github.com/Mithril-mine/libmdbx-devel/issues/1117)) — so
+  the concurrent copies (parallel ctest workers, multi-copy runs) neither
+  collide nor interfere. A copy killed by its timeout leaves the
+  claim-marked family behind; the hygiene-scan settles such families by the
+  same claim verdicts (the `Enforcement` bullet of tests/AGENTS.md, "Test
+  hygiene & cleanup") instead of stumbling over bare fixed-path files.
+- `tests/support/tst-getenv.h++` — the shared CRT-deprecation-silencing
+  `mdbx_tst_getenv()` lookup: the single copy of the pragma ladder;
+  `tests/ut/test-env.h++` includes the leaf instead of carrying its own.
+- `tests/support/env-var-guard.h++` — the `env_var_guard` RAII owner of a
+  process-environment variable: the constructor saves the value, the
+  destructor restores it on every exit path (a failed `ASSERT_*` included),
+  so a TEST that sets a variable inside the window cannot leak it into the
+  next unit of a merged binary.
+- `tests/support/legacy-mode-guard.h++` — the `legacy_mode_guard` RAII owner
+  of the process-wide `MDBX_SYSRAM_LEGACY` reporting-mode toggle
+  (`mdbx_tst_sysram_report_legacy()` of the testing API): the constructor
+  installs the mode, the destructor restores the previous one on every exit
+  path (a failed `ASSERT_*` included).
+- `tests/support/child-log.h++` — the captured-output bundle of a test that
+  spawns a child through `tool_runner::run()`: `mdbx_tst::child_log_path()`
+  derives the `<unit>-child.log` name, `mdbx_tst::slurp()` reads the whole
+  file back, `mdbx_tst::child_log_excerpt()` bounds that read-back to the
+  head and tail windows for a failure message, and the
+  `mdbx_tst::child_log_guard` RAII removes the file on the completed paths.
+- `tests/support/sigpipe-guard.h++` — the `sigpipe_guard` RAII helper of a
+  test that commands a child through a pipe (POSIX only): a child gone
+  before its command fails the write instead of killing the test binary.
+- `tests/support/exit-code.h++` — the `waited_exit_code()` helper of a test
+  that forks a child (POSIX only): the child's `_exit()` code, or -1 on a
+  wait error or an abnormal termination; `mdbx_tst::waited_status()` for a
+  test that asks how the child died; `mdbx_tst::waited_status_within()`, the
+  budgeted form of the same wait for a watchdog that kills a hung child; and
+  `mdbx_tst::child_guard`, which kills and reaps the child on an exit path
+  that did not wait for it.
+- `tests/support/reaped-pid.h++` — the `mdbx_tst::reaped_foreign_pid()`
+  helper of a test that plants a dead holder's word (POSIX only): a reaped
+  child that has never opened the database, whose pid no liveness byte
+  holds; the inherited (atfork-drowned) environment handle is freed in the
+  child when the fork follows an open.
+- `tests/support/parent-death.h++` — the
+  `arm_parent_death_signal(expected_parent)` arming primitive shared by the
+  framework (fork.c++, osal-unix.c++) and the units (POSIX only; nothing on
+  Windows, where the framework's cascade is the actors' job of
+  osal-windows.c++): the invariant is the parent-death cascade of
+  `@anchor:framework-parent-death-cascade` in tests/AGENTS.md.
+- `tests/support/fd-guard.h++` — the `mdbx_tst::fd_guard` and
+  `mdbx_tst::pipes_guard<N>` RAII owners of a test's own descriptor and
+  pipes, and the `mdbx_tst::xwrite()`/`mdbx_tst::xread()` I/O through them
+  and `mdbx_tst::xdup2()`, the child-side rewiring, all restarted on EINTR
+  (POSIX only).
+- `tests/support/fs-type.h++` — `mdbx_tst::filesystem_type_of()`: the
+  filesystem type of a path, best effort (safe to include anywhere; a no-op
+  on Windows) — the Linux statfs magic mapped to a name (the in-core family
+  mirrors the engine's `osal_check_fs_incore()`, overlayfs included), the
+  BSD/macOS `f_fstypename`, an empty string on the other POSIX targets and
+  when the query fails. The disk-backed-cwd skips and the I/O-cost samplers
+  use it.
+- `tests/support/mapping-layout.h++` — `dump_mapping_layout()`: the regions
+  of a mapping's neighborhood (the Windows-only body, with each `MEM_MAPPED`
+  region's backing-file name; no-op elsewhere) for the units pinning the
+  mapping placements and diagnosing a refused geometry raise.
+- `tests/support/meta-alias-skip.h++` — the
+  `MDBX_TST_META_ALIAS_OPTION_SKIP()` /
+  `MDBX_TST_META_ALIAS_OPTION_PRESENT()` availability preamble of the units
+  pinned to the read-write meta alias (the option's value read from
+  `mdbx_build.options`): the SKIP form at the top of a `TEST()` body, the
+  PRESENT form to gate only the alias-pinned assertions of a unit that
+  must run in both transports.
+- `tests/support/check.h++` — the check helpers: `MDBX_TST_CHECK()` in the
+  `TEST()` body only — it expands into an `ASSERT_*`, which aborts the
+  `TEST()` (in a helper it would only leave the helper, and in a
+  bool-returning helper it does not compile); `mdbx_tst_expect_ok()` is
+  its bool-returning form for the helper functions — it reports the
+  failure and returns false, and the caller propagates the result to its
+  own assertion; `mdbx_tst_rc_of()` takes the code of a throwing call
+  only where it carries information.
+- `tests/support/timeout-skip.h++` — the `MDBX_TST_TIMEOUT_SKIP()`
+  preamble (the soft runtime limit, tests/AGENTS.md "Test timeouts").
+- `tests/ut/probe-ctl.h++` — the armed-fault helpers:
+  `mdbx_tst::arm_fault()` arms a FAULT site with a code (a zero code arms
+  without injecting — the fires count as hits), `mdbx_tst::site_hits()`
+  reads a site's hits counter, `mdbx_tst::reset_counters()` zeroes them,
+  `mdbx_tst::faults_guard` disarms the sites when the scope ends, a
+  failed assertion included — an armed site that outlives its `TEST()`
+  fires in the next unit of the merged binary.
+- `tests/ut/test-env.h++` — the shared test-environment utilities:
+  `mdbx_tst_setenv()`/`mdbx_tst_unsetenv()` (process-environment state),
+  `mdbx_tst_timeout_scale()` and `mdbx_tst_scaled_wait_seconds()` (the
+  in-test budgets and waits, the scale factors of "Test timeouts"),
+  `mdbx_tst_recovers_dead_owner()` (the list of the locking flavors
+  without the dead-owner recovery), the `runtime_limiter::for_testing`
+  pattern.
+- `mdbx_tst::lck_unwritable` (lck-unwritable.h++) — the chmod-induction
+  of the lck-less mode (saves and restores the lck file's mode; pair it
+  with the behavioral engagement check
+  `mdbx_env_info_ex().mi_numreaders == INT32_MAX`, for root bypasses the
+  file permissions).
+- **Data containers** (`mdbx::slice`, `mdbx::buffer<>`) — minimize
+  `std::string` and raw `MDBX_val` juggling in test code; a dangling
+  `MDBX_val` off a temporary `std::string` is the live shape of the
+  caller-owned-storage trap (tests/AGENTS.md, "Word width, alignment and
+  crafted fixtures"); every rework of a test refactors the sites it
+  touches to these types.
+- `tests/support/thread-guard.h++` — the two thread-owner RAII helpers:
+  `mdbx_tst::thread_releaser` joins a test's own thread on every exit path
+  and on request (`release_and_join()`) when the test reads the threads'
+  final state before leaving the scope; `mdbx_tst::thread_joiner` joins a
+  thread that ends by itself, unconditionally at scope end — for threads
+  that need no stop flag.
+- `tests/support/cursor-probe.h++` — the shared helpers of the issue units
+  that drive a cursor through the readable end-of-data park (the state `E`
+  of [cursor-mechanics.md](cursor-mechanics.md)): the `cursor_probe`
+  namespace with the MDBX_val/string bridges, a checked put, the local-env
+  opener and the park's premises helper.
+- `tests/support/stats.h++` — the `mdbx_tst::samples` header-only
+  accumulator (count/avg/rms/min/max over `uint64` samples) of the units
+  that print per-scenario cost tables.
+- `tests/test-timeouts.cmake` — the per-test CTest `TIMEOUT` registry (the
+  calibration scheme in tests/AGENTS.md, "Test timeouts").
+- **Build machinery** (the helpers of
+  [cmake/testing.cmake](../../cmake/testing.cmake)):
+  `add_gtest()`/`add_ut()`, `add_gtest_merged()`/`add_gtest_unit()` (the
+  merged clusters and the per-suite CTest entries), `mdbx_add_pch_anchor()`
+  (the precompiled-header anchors; the anchor carries no link libraries —
+  its consumers link the library themselves). A new test never hand-writes
+  its own CTest registration, timeout or PCH plumbing.
+- **A new `tests/support/*.h++` leaf compiles standalone**: the shared
+  test PCH masks an unlisted include, and the leaf included first by
+  another TU breaks the build
+  ([PR #912](https://github.com/Mithril-mine/libmdbx-devel/pull/912)).
+  The test PCH anchored at the repository root does not inherit the `-D`
+  of the tests directory: Clang repeats the command-line `-D` on top of
+  the PCH — a definition that matters for the PCH's own headers is given
+  to the PCH anchor as well (`cmake/testing.cmake`).
+- `tests/ut/tools/cleanup-tool.c++` — the `t_cleanup-tool` binary:
+  FIXTURES_CLEANUP driver for the chained smoke scenarios and the `--scan`
+  enforcement mode.
+- `tests/ut/tools/golden_runner.py` — the `golden-*` golden characterization
+  runner. Golden files may carry line markers for environment-dependent log
+  lines: a line `...` matches zero or more consecutive actual lines, a line
+  `~ TEXT` matches exactly one actual line where each `...` in TEXT stands
+  for any run of characters; everything else is byte-exact. Mark the
+  variance at its observed position (e.g. the tmpfs-only `in-core database`
+  NOTICE), never strip such lines globally — see the runner's header.
+
+<!-- @anchor: structure-tests-registration-clusters -->
+### Unit naming, registration and merged clusters — the details
+
+The mandatory naming and registration rules stay in tests/AGENTS.md ("Naming
+and structure"); the mechanics:
+
+- **The naming scheme of the accounting units** (the ctest test name and the
+  GoogleTest suite): the ctest name is the kebab-case slug of the scenario
+  (`dead-owner`, `pnl`, `weak-checkpoint-open-gh0182`); the suite is the
+  same slug in snake_case (a mechanical `-`→`_` mapping); issue regressions
+  append the issue number at the end (`<slug>-ghNNNN`, legs
+  `<base>-<leg>-ghNNNN`). No area prefixes in the names — the directory and
+  the `ut.<area>` label carry the placement. The CMake target/executable is
+  `t_` + the suite for a standalone unit (`t_rkl`,
+  `t_open-stderr-quiet-gh0535`); a unit merged into a cluster (issue
+  [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656)) shares
+  the cluster's `t_<area>-*` target while its CTest entry keeps the slug.
+- **Keep the registration lists ordered and flat**: unconditional tests go
+  into the primary section in strict numeric order; gated tests go into the
+  few dedicated `if()` blocks (`if(WIN32)/else()`, `if(MDBX_PROBES)`,
+  `if(MDBX_BUILD_TOOLS)`), preserving numeric order within each. A test
+  needing a compound gate nests as an inner `if()` in the most suitable
+  existing block instead of opening a new top-level one. Every test file
+  must have exactly one registration — after merges, check for orphans in
+  both directions (files without registration and vice versa).
+- **Merged clusters** (issue
+  [#656](https://github.com/Mithril-mine/libmdbx-devel/issues/656)) run each
+  unit in its own process through the per-suite `--gtest_filter`, so a unit
+  may not rely on process-global state surviving from a previous unit, and
+  must restore any process-global state it changes on all exit paths
+  (ASSERT failures included — an RAII guard, not a trailing restore): a
+  dangling logger buffer, an unset debug flag or an armed probe leaks into
+  the next unit of the same binary (the gh0116 stack-smash class). Note
+  what is actually enforced: the per-entry runs do not catch such leaks, and
+  the whole-binary coverage exists where a whole-binary entry exists — and
+  every merged cluster carries one now (the owner's decision of issue
+  [#798](https://github.com/Mithril-mine/libmdbx-devel/issues/798)): each
+  `t_<area>-*` binary has a `<slug>-full` ctest entry (the
+  `add_gtest_full()` helper of
+  [cmake/testing.cmake](../../cmake/testing.cmake) — the binary unfiltered
+  under `--gtest_shuffle`, all its units in the one process; the entry is
+  absent where the target is not built, with no skip stub standing in for it
+  — unlike the per-unit entries' named skips of the old-standard cells),
+  labelled `ut.heavy` so it runs in the full-scope nightly runs alone: the
+  fast scope keeps its label tier plain
+  (`-L "smoke-t1|ut\.|hygiene" -LE ut\.heavy`) and applies the cell's own
+  `ctest.exclude` where the cell carries one as the name exclude `-E` beside
+  it (tests/ci/run-cell.py), each filter in its own domain — on such cells
+  the heavy entries stay out by the label exclusion and the excluded names
+  by the name filter, never by an exclude-only flip. The Windows full-scope
+  cells — win-gate and win-nightly — exclude the `-full$` names by their
+  `ctest.exclude` besides, the wall-time protection their durable-commit
+  cost dictates. The `TIMEOUT` is set to the sum of the cluster's per-unit
+  manifest bases. The run's working directory is the per-name
+  `ctest-scratch/<name>` of the build tree: two concurrent registrations of
+  the one binary in the shared default working directory would wipe each
+  other's fixed-name scratch files (issue
+  [#1278](https://github.com/Mithril-mine/libmdbx-devel/issues/1278)). The
+  standalone binaries keep their bespoke full runs (`rkl-full`,
+  `get-cached-full`, with their own env profiles); a new standalone unit
+  that leaks process-global state needs the same treatment. The process
+  environment variables are such state too: their set/restore goes through
+  `mdbx_tst_setenv()`/`mdbx_tst_unsetenv()` of
+  [tests/ut/test-env.h++](../../tests/ut/test-env.h++).
+- **A binary merge keeps an explicit isolation list** — the fork scenarios,
+  the probe-fault families, the linkage specials (`--wrap`, static/dlsym),
+  the compile-flag units (`MDBX_PROBES`) and the self-exec children stay out
+  of the general clusters — in their own dedicated binaries (the fork/probes
+  clusters or standalone units), and the list of what stays standalone is
+  stated in the merge PR.
+- The per-unit record file of a merged cluster's units is named by the unit
+  registration (the ctest entry exports `MDBX_TST_UNIT_NAME`,
+  cmake/testing.cmake); a whole-binary `<cluster>-full` entry exports the
+  entry's own name — its units share that one record file. The manual
+  (`rkl-full`, `get-cached-full`) entries bypass the chain and have no
+  record owner today. The same APPEND-only `ENVIRONMENT` chain carries the
+  soft runtime budget of a heavy unit:
+  `set_property(TEST <name> APPEND PROPERTY ENVIRONMENT
+  "GTEST_RUNTIME_LIMIT=<seconds>")` with the seconds being a fraction of
+  the scaled ctest `TIMEOUT` (for example, 3/4); `add_ut()` does not
+  export a runtime limit — the scheme and its dead-letter failure mode are
+  stated in tests/AGENTS.md ("Test timeouts", "Runtime budget and
+  timeouts").
+
 ---
 
 ## 5. `examples/`

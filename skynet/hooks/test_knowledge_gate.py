@@ -1,5 +1,5 @@
 """Tests of the knowledge gate hook (skynet/hooks/knowledge_gate.py -
-skynet/AGENTS-swarm.md, `@anchor:agents-swarm-knowledge-gate-hook`, issue
+skynet/knowledge-gate.md, `@anchor:agents-swarm-knowledge-gate-hook`, issue
 https://github.com/Mithril-mine/libmdbx-devel/issues/1231): the first edit
 of a session is denied until one call to either knowledge server happened
 (the denial is the JSON decision with the reason, the exit code stays 0,

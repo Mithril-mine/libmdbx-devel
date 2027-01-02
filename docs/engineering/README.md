@@ -1,18 +1,17 @@
-# Skynet — Project Index for libmdbx (devel)
+# Engineering Documentation — Project Index for libmdbx (devel)
 
-> **RU:** Это индекс и отправная точка по репозиторию `libmdbx-devel` (org `dqdkfa`, платформа SourceCraft).
-> Здесь собрано: карта репозитория, системы сборки, внутренняя архитектура, рабочие процессы,
-> интегрированные агентные практики (Superpowers) и специфика платформы SourceCraft.
-> Общие материалы лежат в этом каталоге, специфика SourceCraft — в `skynet/sourcecraft/README.md` (нет в этом дереве; живёт в корне невлитой ветки skynet).
+> **RU:** Это индекс и отправная точка по документации разработки `libmdbx-devel`.
+> Здесь собрано: карта репозитория, системы сборки, внутренняя архитектура, рабочие
+> процессы, тестирование и агентные практики — роевые правила и процесс знания
+> живут в `skynet/`, методология навыков — в `skills/`.
 
 This directory is the **starting point and index** for agents working in the
-[`libmdbx-devel`](https://sourcecraft.dev/dqdkfa/libmdbx) repository.
-It was produced by scanning and classifying the repository contents, and it is meant to be
-maintained as the codebase evolves.
+[`libmdbx-devel`](https://github.com/Mithril-mine/libmdbx-devel) repository.
+It is maintained as the codebase evolves.
 
-- General-purpose documentation (useful for any agent or contributor): `skynet/*`
-- SourceCraft-platform specifics (CI config, MCP, PR flow): `skynet/sourcecraft/*`
-- Integrated agent methodology (adapted from [`obra/superpowers`](https://github.com/obra/superpowers), MIT): `skynet/skills/superpowers/*`
+- Engineering documentation (architecture, build, tests, workflows): this directory, `docs/engineering/*`
+- Agent-infrastructure material (the swarm rules, the knowledge process, MCP tools): `skynet/*`
+- Integrated agent methodology (adapted from [`obra/superpowers`](https://github.com/obra/superpowers), MIT): `skills/superpowers/*` — canonical sources, with generated active copies in `.agents/skills/` and `.opencode/skills/`
 
 ---
 
@@ -58,12 +57,12 @@ Author: Leonid Yuriev \<leo@yuriev.ru\>. Home site: <https://libmdbx.dqdkfa.ru>.
 | [`examples/`](../../examples) | C and C++ usage examples, PCRF simulator |
 | [`docs/`](../../docs) | Doxygen configuration and custom HTML/CSS for generated docs |
 | [`cmake/`](../../cmake) | CMake helper modules (`compiler.cmake`, `profile.cmake`, `utils.cmake`) |
-| [`CMakeLists.txt`](../../CMakeLists.txt) | Main CMake build (1619 lines); detects amalgamated vs non-amalgamated layout |
-| [`GNUmakefile`](../../GNUmakefile) | Legacy GNU Make build (1105 lines) with many targets (`check`, `smoke`, `dist`, `doxygen`, ...) |
+| [`CMakeLists.txt`](../../CMakeLists.txt) | Main CMake build; detects amalgamated vs non-amalgamated layout |
+| [`GNUmakefile`](../../GNUmakefile) | Legacy GNU Make build with many targets (`check`, `smoke`, `dist`, `doxygen`, ...) |
 | [`Makefile`](../../Makefile) | Thin thunk that forwards to `GNUmakefile` |
 | [`conanfile.py`](../../conanfile.py) | Conan recipe with dozens of `mdbx.*` options |
 | `.sourcecraft/` | SourceCraft CI config (`ci.yaml`) |
-| `.github/workflows/` | GitHub Actions CI (android, linux, macos, windows-msvc/mingw/mscl, cxx-msvc) |
+| `.github/workflows/` | GitHub Actions CI (`.github/workflows/ci-*.yml`: per-platform and per-area cells) |
 | [`AGENTS.md`](../../AGENTS.md) | Agent rules: CMake+CTest for build/test, Linux+Windows required, LLVM style |
 | `ChangeLog*.md` | Versioned changelogs (0.09 .. 0.13, Old) |
 | `COPYRIGHT`, `LICENSE`, `NOTICE` | Legal files |
@@ -75,7 +74,7 @@ Author: Leonid Yuriev \<leo@yuriev.ru\>. Home site: <https://libmdbx.dqdkfa.ru>.
 | [`roadmap.md`](roadmap.md) | Development roadmap: the four stages of the work, the near-term sequence, and what the roadmap does not decide (as of 2026-12-08) |
 | [`backlog.md`](backlog.md) | Operational backlog to the roadmap: the work toward v0.15.1 (the fixes in flight, the mandatory and the simple ones, the release checklist); then the test-environment transition, the stage-1 continuation, what the agents wait for from the owner, tracker hygiene (as of 2026-12-08) |
 | [`structure.md`](structure.md) | Full file-by-file map of the repository, classification of `src/` modules into subsystems |
-| [`../ru/deep-dive/internals.md`](../ru/deep-dive/internals.md) | **How libmdbx works** (RU, published): functional architecture — subsystems, mechanisms, API entities and their interplay, top-down, without file/module binding; includes a reader Q&A section (big values vs GC, long readers vs DB growth, lazy-search cache, WAF) and a deep-dive part (LIFO, BigFoot, dupsort, DBI handles, bunch delete, range estimation, cursor tracking, nested txns, parking, on-the-fly resize, auto-compaction, defrag) |
+| [`../ru/deep-dive/internals.md`](../ru/deep-dive/internals.md) | **How libmdbx works** (RU, published): functional architecture — subsystems, mechanisms, API entities and their interplay, top-down, without file/module binding; includes a reader Q&A section (big values vs GC, long readers vs DB growth, lazy-search cache, WAF) and a deep-dive part (LIFO, BigFoot, dupsort, DBI handles, bunch delete, range estimation, cursor tracking, nested txns, parking, on-the-fly resize, auto-compaction, defrag; LCK layout/versions, RLT slots, HSR protocol, fork(), WRITEMAP/auto-sync and recovery modes) |
 | [`../en/deep-dive/internals.md`](../en/deep-dive/internals.md) | The same document in English (EN translation of the RU original) |
 | [`../ru/deep-dive/improvements.md`](../ru/deep-dive/improvements.md) | Catalog of libmdbx improvements over LMDB (RU): features, API extensions, engine mechanisms, bug fixes and optimizations down to micro-details (SIMD, branchless search, atomics), with version timeline — compiled from README history and ChangeLog 0.09–0.14 |
 | [`../en/deep-dive/improvements.md`](../en/deep-dive/improvements.md) | The same catalog in English (fresh EN text based on the RU original, 16 sections) |
@@ -87,7 +86,6 @@ Author: Leonid Yuriev \<leo@yuriev.ru\>. Home site: <https://libmdbx.dqdkfa.ru>.
 | [`commit-durability-mechanics.md`](commit-durability-mechanics.md) | **Commit fixation mechanics** ([issue 564](https://github.com/Mithril-mine/libmdbx-devel/issues/564)): build parameters (write transports, durability modes, the write-through handle), work modes (commit/checkpoint/close, the weak commit), the API fixation path with its code points and probe sites, the crash-window registry and the recovery responsibilities per durability configuration, known gaps |
 | [`../ru/deep-dive/architecture.md`](../ru/deep-dive/architecture.md) | Internal architecture (RU, published): layers, module relationships, data flow, amalgamation; compact cross-mechanism overview for external experts: MVCC, durability/flush path, GC, file growth/geometry, mmap/memory, single-writer |
 | [`debugging-methodology.md`](debugging-methodology.md) | Debugging methodology: tools (`mdbx_chk`, PROFGC, `commit_latency`, sanitizers), step-by-step scenarios (growth, slow commit, MAP_FULL, corruption, long readers, fork, Windows, containers), internal debugging |
-| [`../ru/deep-dive/internals.md`](../ru/deep-dive/internals.md) | Deep dive on LCK layout/versions, RLT slots, HSR protocol, fork(), WRITEMAP/auto-sync and recovery modes |
 | [`glossary-compact.md`](glossary-compact.md) | Compact glossary of terms used in discussions/reformulations (writemap, WAF, overflow, subpage, stragglers, presync, etc.) |
 | [`libmdbx-invariants/`](libmdbx-invariants/) | **Invariants checklist (RU)**: subsystems S1–S14, 7 critical invariants incl. cursor positioning determinism, C/C++ ABI boundary, module-risk matrix, the verification-proven catalog and its lemmas — used in every review/test |
 | [`cursor-mechanics.md`](cursor-mechanics.md) (RU, canonical) / [`cursor-mechanics.en.md`](cursor-mechanics.en.md) | **Cursor mechanics (RU+EN)**: state carriers, the 9 laws, exhaustive per-family transition tables verified by the `mechanics-measure` harness (22k scenarios), cross-cursor tracking at split/merge/rebalance, the user contract — the basis for cursor verification tests |
@@ -103,16 +101,24 @@ Author: Leonid Yuriev \<leo@yuriev.ru\>. Home site: <https://libmdbx.dqdkfa.ru>.
 | [`probe-bus.md`](probe-bus.md) | Probe-инструментарий: probe-bus (mdbx-probes) — in-process registry, `MPROBE_COLLECT/WATCH/FAULT` macros, `mdbx_probe_ctl()`, file-IPC transport, fault injection, self-tests; и каталог USDT/DTrace-маркеров (naming, enable, per-marker table, SystemTap fault injection, platform validation status) |
 | [`systemtap-reference.md`](systemtap-reference.md) | SystemTap reference: user-space/kernel domains, session architecture, statement-probe syntax, target variables, observation vs injection, examples, error checklist |
 | `coverage-pilot-inventory.md` (deleted 2026-10-23, no successor) | Coverage-pilot inventory: per-test → module/function mapping, reachable-target accounting, success metric |
-| [`testing-infra-design.md`](testing-infra-design.md) | Testing Infrastructure v2 design (background): registry (`tests/ci/config.json`), orchestrator/runner workflows, request→cell mapping, flaky policy, rollout |
 | [`testing-infra-v3.md`](testing-infra-v3.md) | Testing Infrastructure v3 (implemented): three-tier change addressing (an inert docs-only diff selects no build cell), orchestrator supersede/preservation, runner, profiles, validation gates |
 | `techdebt.md` (deleted 2026-11-02, no successor) | Tech-debt inventory from source scan: TODO/FIXME/workaround markers by category |
 | [`workflows.md`](workflows.md) | Git branching, PR/review flow, CI triggers, release & amalgamation process |
-| [`skills/README.md`](../../skills/README.md) | SKILLS-иерархия L0–L4: superpowers/shared/roles/orchestrator, references (subsystem-map, module-lock-matrix) |
+| [`code-style-codex.md`](code-style-codex.md) | Code style codex: the style, correctness and performance rules in one place (AGENTS.md cites it, does not restate it) |
+| [`interrelations-codex.md`](interrelations-codex.md) | Interrelations codex: enumerate before designing, respect what is enumerated, record what was discovered |
+| [`pre-publish-checklist.md`](pre-publish-checklist.md) | Pre-publish self-review checklist: correctness, tests and process items to run before requesting review |
+| [`skills/README.md`](../../skills/README.md) | Skills catalog (canonical sources): profiles per task type, shared skills, superpowers methodology; generated active copies live in `.agents/skills/` and `.opencode/skills/` |
 | [`skills/superpowers/README.md`](../../skills/superpowers/README.md) | Integrated agent methodology (Superpowers): what was taken, why, and how to use it |
-| `skynet/skynet-protocol.md` (not in this tree; lives in the root of the unmerged `skynet` branch) | **Agent coordination protocol v1**: ranks/roles/specialization, registry + heartbeat + session-id reconciliation in MCP-memory, mailboxes (message format, TASK/REPORT/ACK flow), recovery procedure, protocol evolution |
-| `skynet/sourcecraft/README.md` (not in this tree; lives in the root of the unmerged `skynet` branch) | SourceCraft-specific: CI cubes/workflows, MCP tooling, PR automation |
 | [`skills/refactor/`](../../skills/refactor/SKILL.md) | Agent skill: safe, behavior-preserving refactoring (Fowler catalog, smells, safety, test-gated steps); adapted from [`MuhiminOsim/code-refactoring-skill`](https://github.com/MuhiminOsim/code-refactoring-skill) (MIT) |
 | [`skills/cpp/modern-cpp-en/`](../../skills/cpp/modern-cpp-en/SKILL.md) | Agent skill: Modern C++ (C++20/23/26) engineering guide (API design, error handling, concurrency, build acceleration, clang-tidy); adapted from [`huxint/cpp-standing-skill`](https://github.com/huxint/cpp-standing-skill) (MIT) |
+| [`../../skynet/AGENTS-swarm.md`](../../skynet/AGENTS-swarm.md) | The swarm's own rules: how the file is loaded, object ownership and the registry, the MCP servers and the store's write policy, skills mapping and update |
+| [`../../skynet/knowledge-codex.md`](../../skynet/knowledge-codex.md) | The knowledge process codex: what knowledge is, its layers and lifecycle, the delivery card, the two loops, the metrics — the single source of those rules |
+| [`../../skynet/knowledge-gate.md`](../../skynet/knowledge-gate.md) | The knowledge gate: the consult-before-first-edit hook, its journal and counters, the experiment's term and rollback trigger |
+| [`../../skynet/fix-review-cycle.md`](../../skynet/fix-review-cycle.md) | The fix-and-review cycle of subagents: the roles, the steps, the reviewer's brief, the knowledge card and the task trail |
+| [`../../skynet/background-round-task.md`](../../skynet/background-round-task.md) | The background round — the task the `skynet-schedule` automation executes (the start prompt: [`../../skynet/background-round-start-prompt.md`](../../skynet/background-round-start-prompt.md)) |
+| [`../../skynet/background-round.md`](../../skynet/background-round.md) | The background round rules: the order, bounds and rights of the scheduled maintenance round |
+| [`../../skynet/self-improvement.md`](../../skynet/self-improvement.md) | Self-improvement: how the rules learn from the work — the two loops, rule changes with their incidents, the metrics |
+| [`../../skynet/git-history-policy.md`](../../skynet/git-history-policy.md) | Git history policy: folding, rewriting bounds, publication |
 
 ## 5. Agent quick start
 
@@ -139,6 +145,13 @@ Depending on the task, start from:
 - **Writing or reviewing C++ (API layer)** → [`skills/cpp/modern-cpp-en/`](../../skills/cpp/modern-cpp-en/SKILL.md)
 - **How to contribute / open PR / run CI** → [`workflows.md`](workflows.md)
 - **Feature design, planning, TDD, debugging** → [`skills/superpowers/README.md`](../../skills/superpowers/README.md)
+- **The knowledge process: what to consult and record** → [`../../skynet/knowledge-codex.md`](../../skynet/knowledge-codex.md)
+- **The fix-and-review cycle, the reviewer's brief, the task trail** → [`../../skynet/fix-review-cycle.md`](../../skynet/fix-review-cycle.md)
+- **Code style / correctness / performance rules** → [`code-style-codex.md`](code-style-codex.md)
+- **What to enumerate before a change (interrelations)** → [`interrelations-codex.md`](interrelations-codex.md)
+- **Self-check before requesting review** → [`pre-publish-checklist.md`](pre-publish-checklist.md)
+- **How the rules learn (self-improvement)** → [`../../skynet/self-improvement.md`](../../skynet/self-improvement.md)
+- **The background round (scheduled maintenance)** → [`../../skynet/background-round-task.md`](../../skynet/background-round-task.md), [`../../skynet/background-round.md`](../../skynet/background-round.md)
 
 Common entry points in the code:
 
@@ -158,6 +171,6 @@ Each mandatory-context document also lists its *known gaps*
 ([AGENTS.md](../../AGENTS.md), `@anchor:agents-md-doc-map`): a gap is closed
 by the work that met it (AGENTS.md, `@anchor:agents-md-interrelations`) and
 by the background round
-([skynet/AGENTS-swarm.md](../../skynet/AGENTS-swarm.md),
-"The background round"), which follows the `documentation` profile
+([skynet/background-round.md](../../skynet/background-round.md)),
+which follows the `documentation` profile
 ([skills/profiles/documentation/SKILL.md](../../skills/profiles/documentation/SKILL.md)).

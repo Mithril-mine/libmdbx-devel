@@ -75,7 +75,7 @@ internals.h ◄── каждый модуль src/*.c
 | Вызывающий | Вызываемые | Комментарий |
 | --- | --- | --- |
 | api-*.c | env.c / txn.c / cursor.c / dbi.c / gc / meta | тонкие обёртки публичного API |
-| txn.c (commit) | `gc_update`, `txn_refund`, `txn_spill`, `txn_dpl_*`, `meta_update_begin/end`, `dxb_sync_locked`, `mvcc_*`, `audit_ex` | конвейер коммита (см. architecture.md §4.2) |
+| txn.c (commit) | `gc_update`, `txn_refund`, `txn_spill`, `txn_dpl_*`, `meta_update_begin/end`, `dxb_sync_locked`, `mvcc_*`, `audit_ex` | конвейер коммита (см. [../ru/deep-dive/architecture.md](../ru/deep-dive/architecture.md), раздел «Запись») |
 | txn-basal.c | `coherency_fetch_head` (loop [#269](https://github.com/Mithril-mine/libmdbx/issues/269)), `dxb_*` | базовая транзакция |
 | env.c | `meta_tap/meta_ptr/meta_sync`, `dxb_*`, `lck_*`, `osal_*` | open/close/sync |
 | lck-futex.c | `osal_ipclock_lock/unlock/failed`, `lck_init_flavor`, `lck_ipclock_stubinit/destroy`, `lck_futex_afterfork` (из `rthc_afterfork`), `lck_futex_heal_leftovers` (file-local static: из `lck_init_flavor` и `lck_heal_raced_by_waiter`; проба живости — параметр), `lck_poke_wrt_owner/poke_rdt_owner/heal_raced_by_waiter` (из testing API; dist-cutoff) (только `MDBX_LOCKING_FUTEX`) | механика futex-мьютекса: слово = поколение держателя (штамп процесса + pid; ребёнок после fork минтует свой штамп), классификация при захвате, лечение остатков при открытии |
@@ -219,7 +219,7 @@ close закрывается повторными проверками, а не 
 ли модуль без строки что-либо внутри ядра — показывает граф кода
 (codebase-memory); отсутствие строки — не свидетельство отсутствия
 зависимости. Очередной фоновый раунд
-([skynet/AGENTS-swarm.md](../../skynet/AGENTS-swarm.md), «The background round»)
+([skynet/background-round.md](../../skynet/background-round.md))
 вносит в карту один срез списка; список сокращает и работа, которая заглянула в
 вызовы модуля ([AGENTS.md](../../AGENTS.md),
 `@anchor:agents-md-interrelations`). Гипотеза без доказательства

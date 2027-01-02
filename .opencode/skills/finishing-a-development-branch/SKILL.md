@@ -1,7 +1,10 @@
 ---
 name: finishing-a-development-branch
 description: Use when a development branch/worktree has completed its work, to decide merge vs keep vs discard and clean up
+when_to_use: Use when a development branch has completed its work — verify green state, decide merge vs keep vs discard, and clean up.
 ---
+
+<!-- generated from skills/superpowers/finishing-a-development-branch/SKILL.md by tests/ci/sync_skills.py; do not edit -->
 
 # Finishing a Development Branch
 

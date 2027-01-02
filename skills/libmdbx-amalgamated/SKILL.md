@@ -5,6 +5,7 @@ description: >
   build it, embed it into a C/C++ project, use the C or C++ API, diagnose
   failures, and answer user questions about libmdbx behavior.
 license: MIT
+when_to_use: Use when building or embedding the amalgamated single-file libmdbx, or answering questions about the C/C++ API and behavior of the shipped mdbx sources.
 ---
 
 # libmdbx — Amalgamated Version Guide
@@ -21,9 +22,11 @@ single-file form intended for embedding and packaging. The dev repository
 - Amalgamated source: <https://sourcecraft.dev/dqdkfa/libmdbx>, mirror
   <https://github.com/Mithril-mine/libmdbx>
 - Release tarball contains only the files listed under "Distribution layout"
-  below. In-repo files like `tests/`, `skynet/`, `AGENTS.md` are **not** part
-  of the amalgamated version.
-- **`AGENTS-GUIDE.md`** (ships in the tarball): architecture summary, correct
+  below. In-repo files like `tests/`, `skynet/` and the dev tree's own root
+  `AGENTS.md` are **not** part of the amalgamated version.
+- **`AGENTS.md`** (ships in the tarball; `GNUmakefile` generates it from
+  `AGENTS-for-amalgama.md` — it is the archive's own guide, not the dev
+  tree's `AGENTS.md`): architecture summary, correct
   usage patterns, safe-work rules (risks/anti-patterns) and a self-contained
   checklist for external agents — read it before doing any work on the DB.
 
@@ -68,7 +71,10 @@ defaults follow debug/release).
 ## Embedding (SQLite-style)
 
 Copy `mdbx.c` + `mdbx.h` (C11) into the project; for C++ add `mdbx.h++`
-(`mdbx.c++` is optional — most of the C++ API is header-only). Compile
+**and** `mdbx.c++` (or link a library built with the C++ API): the C++ API
+is mostly header-only, but the constructors and the destructor of
+`mdbx::env_managed` are defined out of the header (in `mdbx.c++`), so a
+plain C++ application without them fails at link time. Compile
 `mdbx.c` with a C11 compiler (`-std=gnu11`), define `MDBX_CONFIG_H` only if
 you generate your own config (otherwise compile-time defaults apply).
 
@@ -98,8 +104,9 @@ you generate your own config (otherwise compile-time defaults apply).
   meta pages. A corrupted DB is usually detected by `mdbx_chk`, not at open.
 - `MDBX_MAP_FULL`/ENOSPC: DB size limit hit — grow via geometry
   (`mdbx_env_set_geometry()`), don't confuse with disk-full.
-- Long-lived read transactions block GC and grow the DB file; use
-  `MDBX_handle_slow_readers` callback or short-lived readers.
+- Long-lived read transactions block GC and grow the DB file; register a
+  Handle-Slow-Readers callback (the `MDBX_hsr_func` type, set with
+  `mdbx_env_set_hsr()`) or keep readers short-lived.
 - Error codes are negative mdbx-specific (`MDBX_*`, see `mdbx.h`); some
   platform values map oddly (e.g. `MDBX_ENOSYS` = `ENOTSUP` = 45 on macOS —
   see `mdbx_get_sysraminfo()`). Read the *mdbx* meaning, not the errno name.
@@ -110,10 +117,13 @@ you generate your own config (otherwise compile-time defaults apply).
 
 ## C++ API notes
 
-- Header-only mostly: include `mdbx.h++`; classes `mdbx::env_managed`,
-  `mdbx::txn_managed`, `mdbx::map_handle`, `mdbx::cursor`,
+- Mostly header-only, one exception: include `mdbx.h++`; classes
+  `mdbx::env_managed`, `mdbx::txn_managed`, `mdbx::map_handle`, `mdbx::cursor`,
   `mdbx::slice`, `mdbx::buffer`. Exceptions derive from `mdbx::exception`;
   `mdbx::error::success_or_throw()` wraps C return codes.
+- The constructors and the destructor of `mdbx::env_managed` are defined
+  out of the header — in `mdbx.c++`: compile it or link a library that
+  contains the C++ API, a header-only use fails to link.
 - Keep public C++ API compatible with **C++11** even though the library
   builds with newer standards.
 

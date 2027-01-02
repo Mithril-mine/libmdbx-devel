@@ -51,7 +51,7 @@ A round is assessed by:
 The steps in a fixed order; the content of each is the `documentation`
 profile's DOC-ROUND
 ([skills/profiles/documentation/SKILL.md](../skills/profiles/documentation/SKILL.md))
-and [skynet/AGENTS-swarm.md](AGENTS-swarm.md), "The background round":
+and [skynet/background-round.md](background-round.md):
 
 1. **Read the context.** [AGENTS.md](../AGENTS.md),
    [skynet/AGENTS-swarm.md](AGENTS-swarm.md) and the

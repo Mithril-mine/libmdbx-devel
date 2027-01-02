@@ -1,7 +1,10 @@
 ---
 name: writing-plans
 description: Use after design approval, to turn a design into a detailed implementation plan with small, verifiable tasks
+when_to_use: Use after a design is approved — turn it into an implementation plan of small, verifiable tasks with exact file paths and verification steps.
 ---
+
+<!-- generated from skills/superpowers/writing-plans/SKILL.md by tests/ci/sync_skills.py; do not edit -->
 
 # Writing Plans
 

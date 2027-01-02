@@ -1,6 +1,7 @@
 ---
 name: requesting-code-review
 description: Use after implementing a change, before submitting it for review, to self-check the work and prepare a reviewable PR
+when_to_use: Use after implementing a change — self-check against the pre-publish checklist and prepare a reviewable draft PR.
 ---
 
 # Requesting Code Review
@@ -24,7 +25,8 @@ On SourceCraft (see [`SourceCraft platform notes`](../../../docs/engineering/REA
 - Title: imperative, concise; describe what and why.
 - Description: problem → approach → tests/verification (with commands) → any trade-offs; the
   body carries the verification evidence and the interrelations enumeration
-  ([AGENTS.md](../../../AGENTS.md), "Change discipline",
+  ([code-style-codex.md](../../../docs/engineering/code-style-codex.md),
+  "Change discipline"; the root `AGENTS.md`,
   `@anchor:agents-md-interrelations`).
 - Link the issue(s): `AddLinkedPRs`; a PR that fully fixes an issue says
   `Closes <the issue's full URL>` (the root `AGENTS.md`, "General workflow").
@@ -46,5 +48,5 @@ On SourceCraft (see [`SourceCraft platform notes`](../../../docs/engineering/REA
 - Decision tool `SetDecision`: `approve` / `block` / `trust` / `abstain` — `block` signals
   must-fix issues.
 - Typical review focus: `src/proto.h`-declared interfaces, `MDBX_txn`-layout touches, GC/MVCC
-  invariants ([`architecture.md`](../../../docs/engineering/architecture.md) §8), test quality and
+  invariants ([`architecture.md`](../../../docs/en/deep-dive/architecture.md), `@anchor:architecture-refactoring-invariants`), test quality and
   placement (`tests/ut/` vs `tests/ut/issues/`).

@@ -12,5 +12,5 @@ notes) are not part of the repository.
 The start prompt, verbatim:
 
 ```
-In the worktree `skynet-schedule` of this repository: `git checkout master && git pull`, then read and execute the task described in `skynet/background-round-task.md` (`@anchor:background-round-task`); follow `AGENTS.md` and `skynet/AGENTS-swarm.md`. Environment specifics (host access, local notes) come from this automation's configuration.
+In the worktree `skynet-schedule` of this repository: `git checkout master && git pull`, then read and execute the task described in `skynet/background-round-task.md` (`@anchor:background-round-task`); follow `AGENTS.md`, `skynet/AGENTS-swarm.md` and `skynet/background-round.md`. Environment specifics (host access, local notes) come from this automation's configuration.
 ```

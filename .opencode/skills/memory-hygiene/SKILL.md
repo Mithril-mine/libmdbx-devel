@@ -1,7 +1,10 @@
 ---
 name: memory-hygiene
 description: Principles for using the shared graph memory — store pointers not content, keep documentation in the repo as the source of truth, write observations only through the MCP server.
+when_to_use: Используй при любой работе с общей памятью агентов — хранить указатели, а не содержание; документация в репозитории остаётся источником истины.
 ---
+
+<!-- generated from skills/shared/memory-hygiene/SKILL.md by tests/ci/sync_skills.py; do not edit -->
 
 # memory-hygiene — гигиена общей памяти
 
@@ -40,4 +43,4 @@ description: Principles for using the shared graph memory — store pointers not
 затем три уровня записи — якорь у места, лемма/документ, запись store со
 связями ([AGENTS.md](../../../AGENTS.md), `@anchor:agents-md-interrelations`).
 Инварианты и ловушки именования — кандидатами в
-[`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants/).
+[`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants).

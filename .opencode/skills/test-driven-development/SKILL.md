@@ -1,7 +1,10 @@
 ---
 name: test-driven-development
 description: Use when implementing any feature or bugfix in libmdbx, before writing implementation code
+when_to_use: Use when implementing any feature or bugfix — write the failing test first, watch it fail, then add the minimal implementation.
 ---
+
+<!-- generated from skills/superpowers/test-driven-development/SKILL.md by tests/ci/sync_skills.py; do not edit -->
 
 # Test-Driven Development (TDD)
 
@@ -60,7 +63,7 @@ Test quality rules (adapted):
   structures use the white-box seam of the testing API (`tests/api.{h,c}`) — e.g. the
   `rkl` and `pnl` units drive the internal rkl/txl/pnl engines through its mirror, and
   `subtree-root-corrupt-gh0017` reads internal layout offsets the same way.
-  See `../../../docs/engineering/test-coverage.md` for the coverage map.
+  See `../../../docs/engineering/testing-codex.md` for the testing rules (C0–C6).
 
 ### Verify RED — watch it fail
 

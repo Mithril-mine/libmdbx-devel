@@ -382,6 +382,38 @@ Two build-time optimisations keep the ~120 single-TU gtest binaries cheap to bui
 - Build with CMake, test with CTest.
 - Build and test at least on **Linux and Windows**.
 
+The working commands of `AGENTS.md` (`@anchor:agents-md-build-ci`; §9.1
+points here):
+
+```sh
+cmake -G Ninja -S . -B @cmake-ninja-build -DMDBX_ENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Debug \
+  -DINTERPROCEDURAL_OPTIMIZATION=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+cmake --build @cmake-ninja-build
+B=@cmake-ninja-build
+```
+
+**Segmented test execution** — select a scope (`ctest -N -L '<label>'` lists
+it) instead of running the whole corpus for a routine change:
+
+```sh
+ctest --test-dir $B -j 4 --output-on-failure -L 'ut\.' -LE 'ut\.heavy|chk'   # the fast unit scope
+ctest --test-dir $B -j 4 -L 'ut\.cxx'                                         # one area: api cxx dbi txn cursor gc env details issues tools durability
+ctest --test-dir $B -R '^txn-dataops$'                                        # one unit; an issue regression is <slug>-ghNNNN, a tool's golden run golden-<tool>
+tests/select-tests.sh --base <remote>/<branch>                                # changed paths -> the ctest -L line (printed; the default base is the repository default branch)
+ctest --test-dir $B -L hygiene                                                # leftovers scan and testing-API lint: after the corpus, never alongside it
+```
+
+```sh
+tests/ci/check-clang-format.sh                       # tracked C/C++ vs .clang-format (`make reformat` applies it)
+tests/ci/check-testing-api.py                        # testing-API pins, the sanctioned src/ inclusions and the unit-name export check
+tests/ci/check-internal-static.py                    # no static definition behind an MDBX_INTERNAL declaration (src/**)
+python3 skynet/MCP-shared-graph-memory/tools/scan_anchors.py --check . --no-out   # anchor tags and references (§8.7)
+python3 tests/ci/validate-config.py check-structure  # CI cell registry; then with check-coverage
+make test-doxygen                                    # strict audit of the public-header Doxygen comments (doxygen >= 1.18)
+make check                                           # clean, smoke+assertions, dist, install, test, ctest, doxygen
+make test-asan && make test-ubsan                    # sanitizers; make test-memcheck for Valgrind
+```
+
 ### 6.8 Test-time budget rules (owner strategy, Kaizen 2026-09-21/22)
 
 Tests and CI dominate the schedule (>90% of wall time); every check must be as
@@ -412,7 +444,7 @@ fast and as targeted as possible.
   T3 long — milestone/nightly only.
 - **Addressability** — run only the subset intersecting the change:
   `tests/select-tests.sh` maps changed paths → CTest labels
-  (see `AGENTS.md` "Segmented test execution"); do NOT blindly run everything.
+  (see "Segmented test execution"); do NOT blindly run everything.
 - **Disk hygiene is part of the build/test process** (owner, 2026-09-24):
   heavy intermediates (`golden-*`, `repro-*`, `<task>-build`, `fixNN-*`) MUST be
   created in the scanned temp area (`.skynet/tmp`, idempotently recreated) and
