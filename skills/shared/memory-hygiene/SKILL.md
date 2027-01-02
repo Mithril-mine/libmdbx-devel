@@ -1,6 +1,7 @@
 ---
 name: memory-hygiene
 description: Principles for using the shared graph memory — store pointers not content, keep documentation in the repo as the source of truth, write observations only through the MCP server.
+when_to_use: Используй при любой работе с общей памятью агентов — хранить указатели, а не содержание; документация в репозитории остаётся источником истины.
 ---
 
 # memory-hygiene — гигиена общей памяти

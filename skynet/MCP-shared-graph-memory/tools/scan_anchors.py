@@ -225,7 +225,8 @@ _RAW_STR_RE = re.compile(r'(?:u8|[uUL])?R"([^()\\\s]*)\(')
 _LINE_REF_EXTS = sorted(set(C_EXTS) | set(HASH_EXTS) | {".md"},
                         key=len, reverse=True)
 # расширения единым чередованием — один источник для _LINE_REF_RE и
-# _DOC_PATH_RE (AGENTS.md, "Correctness: units, word width, alignment");
+# _DOC_PATH_RE (code-style-codex.md, "Correctness: units, word width,
+# alignment");
 # длинные раньше коротких, чтобы `.c++` не съедался как `.c` — даёт
 # sorted() выше
 _EXTS_ALT = "|".join(re.escape(ext[1:]) for ext in _LINE_REF_EXTS)
@@ -234,10 +235,11 @@ _LINE_REF_NAMES = tuple(re.escape(n) for n in HASH_NAMES)
 # (`//хост:порт` отсечён слешем), не хвост идентификатора с точкой/долларом
 _REF_LEFT_GUARD = "(?<![\\w@.$/])"
 # тело сегмента пути — один источник для _LINE_REF_RE, _SECTION_PATH_PAT и
-# _DOC_PATH_RE (AGENTS.md, "Compactness and clarity": ни одной второй копии)
+# _DOC_PATH_RE (code-style-codex.md, "Compactness and clarity": ни одной
+# второй копии)
 _PATH_BODY = "[A-Za-z0-9_][A-Za-z0-9_.+\\-/]*"
 # единая грамматика числа/диапазона/списка после двоеточия — у всех форм
-# ссылок «файл:строка», чтобы ветки не расходились (AGENTS.md,
+# ссылок «файл:строка», чтобы ветки не расходились (code-style-codex.md,
 # "Correctness: units, word width, alignment")
 _NUMS_PAT = ("\\d+(?:\\s*,\\s*\\d+(?:\\s*(?:-|–|—|\\.\\.)\\s*\\d+)?"
              "|\\s*(?:-|–|—|\\.\\.)\\s*\\d+)*")
@@ -327,7 +329,6 @@ _SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]+:")
 # генерируемый экспорт хранилища): список только сокращается, мёртвая
 # запись удаляется тестом-инвариантом
 EXCLUDE_LINE_REF = frozenset((
-    "docs/engineering/structure-review.md",
     "skynet/knowledge-map.md",
     "skynet/knowledge-records.yaml",
     "skynet/knowledge-adr.yaml",
@@ -339,12 +340,6 @@ EXCLUDE_LINE_REF = frozenset((
 # ловится тестом-инвариантом; список только сокращается
 EXCLUDE_SECTION_REF = frozenset((
     ".github/workflows/ci-run.yml",
-    ".opencode/skills/brainstorming/SKILL.md",
-    ".opencode/skills/executing-plans/SKILL.md",
-    ".opencode/skills/requesting-code-review/SKILL.md",
-    ".opencode/skills/systematic-debugging/SKILL.md",
-    ".opencode/skills/verification-before-completion/SKILL.md",
-    ".opencode/skills/writing-plans/SKILL.md",
     "AGENTS.md",
     "docs/docsite/base.yml",
     "docs/engineering/backlog.md",
@@ -356,7 +351,6 @@ EXCLUDE_SECTION_REF = frozenset((
     "docs/engineering/module-lock-matrix.md",
     "docs/engineering/probe-bus.md",
     "docs/engineering/roadmap.md",
-    "docs/engineering/structure-review.md",
     "docs/engineering/subsystem-map.md",
     "docs/engineering/systemtap-reference.md",
     "docs/engineering/test-durability-strategy.md",
@@ -373,10 +367,7 @@ EXCLUDE_SECTION_REF = frozenset((
     "skills/refactor/references/catalog-simplifying.md",
     "skills/refactor/references/process.md",
     "skills/refactor/references/smells.md",
-    "skills/superpowers/brainstorming/SKILL.md",
     "skills/superpowers/executing-plans/SKILL.md",
-    "skills/superpowers/requesting-code-review/SKILL.md",
-    "skills/superpowers/systematic-debugging/SKILL.md",
     "skills/superpowers/verification-before-completion/SKILL.md",
     "skills/superpowers/writing-plans/SKILL.md",
     "skynet/MCP-shared-graph-memory/docs/CODEGRAPH.md",
@@ -696,15 +687,81 @@ def _is_section_ref(text: str, guideline_only: bool = False) -> bool:
     return False
 
 
+# маркер сгенерированной копии скилла: путь канонического источника внутри
+# него (tests/ci/sync_skills.py, «Синхронизация» в skills/README.md);
+# совпадение по всей строке, но ищется только в шапке файла
+# (_generated_copy_marker)
+_GENERATED_COPY_RE = re.compile(
+    r"<!-- generated from (\S+) by tests/ci/sync_skills\.py")
+
+# деревья сгенерированных копий скиллов: в них маркер ищется; второй конец —
+# OUTPUT_ROOTS генератора tests/ci/sync_skills.py
+GENERATED_COPY_ROOTS = (".agents/skills/", ".opencode/skills/")
+
+# граница шапки файла при поиске маркера: фронтматтер копии короток, и
+# render() генератора ставит маркер сразу за ним; достаточно заведомо
+# большей границы
+_MARKER_HEAD_LIMIT = 100
+
+
+def _generated_copy_marker(lines: list):
+    """Путь канонического источника из маркера в шапке файла; None —
+    шапка маркера не несёт. render() генератора пишет копию как
+    «фронтматтер, пустая строка, маркер, пустая строка, тело», поэтому
+    маркер ищется на первых строках сразу за закрывающим `---`
+    фронтматтера — цитата маркера в глубине файла (README дерева копий
+    приводит его как пример текста) копией не считается."""
+    if not lines or lines[0].strip() != "---":
+        return None
+    for i in range(1, min(len(lines), _MARKER_HEAD_LIMIT)):
+        if lines[i].strip() != "---":
+            continue
+        for text in (t.strip() for t in lines[i + 1:i + 3]):
+            if not text:
+                continue
+            m = _GENERATED_COPY_RE.match(text)
+            return m.group(1) if m else None
+        return None
+    return None
+
+
+def _generated_copy_source(rel: str, pairs: list):
+    """Канонический источник сгенерированной копии скилла — путь из
+    маркера tests/ci/sync_skills.py; None — файл не сгенерированная
+    копия. Копия — SKILL.md под деревом копий (GENERATED_COPY_ROOTS),
+    маркер — в шапке, сразу после фронтматтера (_generated_copy_marker):
+    цитата маркера в глубине файла копией не считается."""
+    if not rel.startswith(GENERATED_COPY_ROOTS) or not rel.endswith("/SKILL.md"):
+        return None
+    return _generated_copy_marker([text for _, text in pairs])
+
+
+def _is_generated_copy(rel: str, lines: list) -> bool:
+    """Файл — сгенерированная копия скилла: SKILL.md под деревом копий
+    (GENERATED_COPY_ROOTS), маркер tests/ci/sync_skills.py — в шапке,
+    сразу после фронтматтера. Копия тегов не несёт — якорь принадлежит
+    её каноническому источнику."""
+    if not rel.startswith(GENERATED_COPY_ROOTS) or not rel.endswith("/SKILL.md"):
+        return False
+    return _generated_copy_marker(lines) is not None
+
+
 def _section_ref_errors(rel: str, pairs: list) -> list:
     """Ошибки E_SECTION_REF по парам (номер строки, текст). Файл из
     EXCLUDE_SECTION_REF освобождён только от ссылок на другие документы:
-    новая ссылка на руководство проверяется и в нём. Сгенерированные
-    экспорты GENERATED_SECTION_REF не проверяются вовсе (список только
-    сокращается; инвариант записей — тест)."""
+    новая ссылка на руководство проверяется и в нём. Сгенерированная
+    копия скилла (маркер tests/ci/sync_skills.py) наследует исключение
+    своего канонического источника — правится канон, копия
+    перегенерируется, отдельные записи копий в списке не нужны.
+    Сгенерированные экспорты GENERATED_SECTION_REF не проверяются вовсе
+    (список только сокращается; инвариант записей — тест)."""
     if rel in GENERATED_SECTION_REF:
         return []
     guideline_only = rel in EXCLUDE_SECTION_REF
+    if not guideline_only:
+        source = _generated_copy_source(rel, pairs)
+        if source is not None and source in EXCLUDE_SECTION_REF:
+            guideline_only = True
     return [_err(rel, i, "E_SECTION_REF",
                  "ссылка на раздел по номеру — назовите место якорем или "
                  "именем (AGENTS.md, `@anchor:agents-md-interrelations`)")
@@ -1047,7 +1104,9 @@ def scan_documents(doc_roots: list, root: str,
                    excludes: list = None) -> tuple:
     """Обход документов (каждый запуск, не только `--check`) → (anchors,
     errors): теги `<!-- @anchor: slug -->` из _scan_md; E_DUP у повторных
-    слагов внутри документов. `--exclude` действует и здесь — путь,
+    слагов внутри документов; сгенерированная копия скилла (маркер
+    tests/ci/sync_skills.py) тегов не несёт — якорь принадлежит её
+    каноническому источнику. `--exclude` действует и здесь — путь,
     попавший в него, тегов не несёт. Проверка ссылок здесь не выполняется —
     она остаётся при `--check` (check_references)."""
     excluded = _excluded_by(excludes or [])
@@ -1060,6 +1119,14 @@ def scan_documents(doc_roots: list, root: str,
             rel = os.path.relpath(fpath, root).replace(os.sep, "/")
             lines = _read_lines(fpath, rel, errors)
             if lines is None:
+                continue
+            if _is_generated_copy(rel, lines):
+                # сгенерированная копия скилла тегов не несёт: якорь
+                # принадлежит каноническому источнику (маркер
+                # tests/ci/sync_skills.py называет его), копия
+                # перегенерируется — иначе один слаг собирается трижды
+                # (канон и два дерева копий) и гейт краснеет на E_DUP;
+                # ссылки копии проверяет check_references по-прежнему
                 continue
             file_anchors, file_errors = _scan_md(lines, rel)
             errors.extend(file_errors)

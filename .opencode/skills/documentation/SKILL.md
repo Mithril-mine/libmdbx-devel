@@ -1,7 +1,10 @@
 ---
 name: documentation
 description: Profile for maintaining libmdbx documentation — the background round of the retrospective and the documentation shift, recording interrelations and algorithms in comments, engineering docs and the knowledge store, translating decisions into ADRs.
+when_to_use: Используй для поддержки документации libmdbx — фоновый раунд ретроспективы, запись взаимосвязей и алгоритмов, ADR, экспорт знаний.
 ---
+
+<!-- generated from skills/profiles/documentation/SKILL.md by tests/ci/sync_skills.py; do not edit -->
 
 # Documentation profile — документация libmdbx и фоновый раунд
 
@@ -10,7 +13,7 @@ description: Profile for maintaining libmdbx documentation — the background ro
 > перечислить — соблюсти — записать),
 > `@anchor:agents-md-doc-map` (состояние документации),
 > [skynet/AGENTS-swarm.md](../../../skynet/AGENTS-swarm.md) (фоновый раунд);
-> [`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants/),
+> [`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants),
 > [`docs/engineering/module-interfaces.md`](../../../docs/engineering/module-interfaces.md)
 > (известные пробелы — в конце каждого);
 > [`docs/ru/deep-dive/internals.md`](../../../docs/ru/deep-dive/internals.md)

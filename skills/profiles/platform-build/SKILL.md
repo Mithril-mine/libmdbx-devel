@@ -1,6 +1,7 @@
 ---
 name: platform-build
 description: Profile for building libmdbx and running CI on all platforms — CI-gate setup, amalgamation-gate, Android NDK, LTO policy, fast test transports.
+when_to_use: Используй для сборки libmdbx на всех платформах, настройки CI-gate и amalgamation-gate, Android NDK, политики LTO и быстрых транспортов тестов.
 ---
 
 # Platform/build profile — сборка и CI libmdbx
@@ -28,7 +29,8 @@ NDK), transport (TMPDIR=/dev/shm, ImDisk RAM-диск/fallback-уменьшен�
 неприменимо), CTest Quick/Full + таймауты; amalgamation-gate; reporting; mirror.
 
 ### Amalgamation-gate
-Запустить amalgamate.py → собрать amalgamated → тесты → PASS? нет REJECT.
+Запустить `make dist` (dist-гейт собирает amalgamated и проверяет
+самодостаточность) → тесты на amalgamated → PASS? нет REJECT.
 Если структурных изменений нет → SKIP с отметкой.
 
 ### Android NDK

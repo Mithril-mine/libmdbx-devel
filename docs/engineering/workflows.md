@@ -101,9 +101,8 @@ CI check for fixable doxygen warnings is welcome; it must NOT be added to GitHub
 
 ## 4a. Testing-infra-v3 (addressable cells, orchestrator)
 
-Implemented on `master` (design: [testing-infra-v3.md](testing-infra-v3.md); the v2
-background: [testing-infra-design.md](testing-infra-design.md)). `tests/ci/ci.sh`
-remains only as the SourceCraft cube runner.
+Implemented on `master` (design: [testing-infra-v3.md](testing-infra-v3.md)).
+`tests/ci/ci.sh` remains only as the SourceCraft cube runner.
 
 - **Registry** — `tests/ci/config.json`: single source of truth for every build configuration
   ("cell"). Cell fields: `id`, `runs-on`, `env` (toolchain: `CC`/`CXX`/`PATH`/coverage

@@ -249,6 +249,7 @@ per-module objects. Details — in the installation and building guide
 (the "Getting started" section).
 
 <!-- dist-cutoff-begin -->
+<!-- @anchor: architecture-refactoring-invariants -->
 ## 13. Refactoring invariants (dev)
 
 1. `MDBX_INTERNAL` functions stay module-internal unless exported by the

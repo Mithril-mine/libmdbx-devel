@@ -7,6 +7,7 @@ description: >
   build acceleration, clang-tidy, and common pitfalls.
   Consult this guide whenever writing C++ code, including the libmdbx C++ API layer.
 license: MIT
+when_to_use: Use when writing, reviewing or refactoring C++ (C++20/23/26) code, including the libmdbx C++ API layer (mdbx.h++, mdbx++).
 ---
 
 # Modern C++ Engineering Guide
@@ -20,35 +21,35 @@ Principles: **Confine complexity to boundaries; keep internals simple.** Priorit
 
 **Correct → concise + efficient**: Correctness is non-negotiable. Beyond that, pursue conciseness and efficiency equally — neither is sacrificed for the other. Prefer newer standard facilities over legacy — they are typically safer, cleaner, and faster.
 
-**Complexity is a signal**: When implementation grows complex (deep nesting, many conditionals, excessive boilerplate), stop and consider whether a better design pattern or abstraction exists before writing more code. See `references/design-patterns.md`.
+**Complexity is a signal**: When implementation grows complex (deep nesting, many conditionals, excessive boilerplate), stop and consider whether a better design pattern or abstraction exists before writing more code. See [`references/design-patterns.md`](references/design-patterns.md).
 
 **Don't optimize blindly**: The compiler is already smart (inlining, constant folding, loop unrolling, RVO/NRVO) — most "manual optimizations" are redundant or even harmful. Before every optimization, ask three questions: **What** (where is the bottleneck?), **Why** (do you have profiling data?), **How** (can you measure the improvement after the change?). Optimization without profiling data is guessing, not engineering.
 
 > See the "Modern Replacements" table below.
 
-## references/
+## [references/](references/)
 
 | File | Contents |
 |------|----------|
-| `api-design.md` | Parameter passing, Rule of 0/5, deducing this, type aliases, `std::` prefix |
-| `architecture.md` | Directory layout, layer diagram, dependency inversion, target splitting |
-| `code-review.md` | 25+ review checklist items, clang-tidy config & noise filtering |
-| `concurrency.md` | Locks, coroutines, stdexec sender/receiver full examples |
-| `design-patterns.md` | 7 GoF → modern replacements with complete code |
-| `naming-style.md` | Naming table, explicit comparisons, C++ casts, `std::` prefix |
-| `pitfalls.md` | 17 common pitfalls (move semantics, lifetime, init, concurrency, const) |
-| `build.md` | PCH/Unity/ccache multi-build-system config, project config templates |
-| `tips.md` | Unsigned-safe comparisons, exchange, IILE, erase_if, fold expressions & more |
-| `testing.md` | TDD loop, test layers, isolation/determinism, Mock vs Fake, flaky prevention, sanitizers |
-| `modules.md` | C++20 module syntax, partitions, build system config, compiler status, migration strategy |
-| `package-management.md` | vcpkg / Conan / FetchContent / xmake package management comparison |
-| `smart-pointers.md` | Custom deleters, enable_shared_from_this, weak_ptr cache, Type Erasure |
-| `memory.md` | PMR, arena allocator, SSO, memory alignment, false sharing |
-| `coroutines.md` | promise_type, custom task/generator, co_await mechanism, HALO optimization |
-| `debugging.md` | GDB/LLDB commands, sanitizer output reading, perf flame graphs, Valgrind |
-| `abi.md` | Pimpl ABI firewall, inline namespace versioning, symbol visibility |
-| `serialization.md` | bit_cast, byte order, binary protocols, cross-platform serialization |
-| `documentation.md` | Comment principles, Doxygen style, TODO/FIXME conventions |
+| [`references/api-design.md`](references/api-design.md) | Parameter passing, Rule of 0/5, deducing this, type aliases, `std::` prefix |
+| [`references/architecture.md`](references/architecture.md) | Directory layout, layer diagram, dependency inversion, target splitting |
+| [`references/code-review.md`](references/code-review.md) | 25+ review checklist items, clang-tidy config & noise filtering |
+| [`references/concurrency.md`](references/concurrency.md) | Locks, coroutines, stdexec sender/receiver full examples |
+| [`references/design-patterns.md`](references/design-patterns.md) | 7 GoF → modern replacements with complete code |
+| [`references/naming-style.md`](references/naming-style.md) | Naming table, explicit comparisons, C++ casts, `std::` prefix |
+| [`references/pitfalls.md`](references/pitfalls.md) | 17 common pitfalls (move semantics, lifetime, init, concurrency, const) |
+| [`references/build.md`](references/build.md) | PCH/Unity/ccache multi-build-system config, project config templates |
+| [`references/tips.md`](references/tips.md) | Unsigned-safe comparisons, exchange, IILE, erase_if, fold expressions & more |
+| [`references/testing.md`](references/testing.md) | TDD loop, test layers, isolation/determinism, Mock vs Fake, flaky prevention, sanitizers |
+| [`references/modules.md`](references/modules.md) | C++20 module syntax, partitions, build system config, compiler status, migration strategy |
+| [`references/package-management.md`](references/package-management.md) | vcpkg / Conan / FetchContent / xmake package management comparison |
+| [`references/smart-pointers.md`](references/smart-pointers.md) | Custom deleters, enable_shared_from_this, weak_ptr cache, Type Erasure |
+| [`references/memory.md`](references/memory.md) | PMR, arena allocator, SSO, memory alignment, false sharing |
+| [`references/coroutines.md`](references/coroutines.md) | promise_type, custom task/generator, co_await mechanism, HALO optimization |
+| [`references/debugging.md`](references/debugging.md) | GDB/LLDB commands, sanitizer output reading, perf flame graphs, Valgrind |
+| [`references/abi.md`](references/abi.md) | Pimpl ABI firewall, inline namespace versioning, symbol visibility |
+| [`references/serialization.md`](references/serialization.md) | bit_cast, byte order, binary protocols, cross-platform serialization |
+| [`references/documentation.md`](references/documentation.md) | Comment principles, Doxygen style, TODO/FIXME conventions |
 
 ---
 
@@ -76,7 +77,7 @@ find_user(id)
 
 ## 2. API Design
 
-> See `references/api-design.md`
+> See [`references/api-design.md`](references/api-design.md)
 
 - Small types by value; large types `const&`; sink parameters by value + move
 - Interfaces use `span` / `string_view`, not `const vector&` / `const string&`
@@ -175,7 +176,7 @@ void f(int* __restrict a, int* __restrict b, int n) noexcept;
 
 ## 7. Concurrency
 
-> See `references/concurrency.md`
+> See [`references/concurrency.md`](references/concurrency.md)
 
 - RAII locks: `lock_guard` (single) / `scoped_lock` (multiple) / `unique_lock` (condition wait)
 - Lightweight signaling: `atomic::wait/notify`
@@ -186,7 +187,7 @@ void f(int* __restrict a, int* __restrict b, int n) noexcept;
 
 ## 8. Architecture
 
-> See `references/architecture.md`
+> See [`references/architecture.md`](references/architecture.md)
 
 - IO/logic separation: core logic as pure functions; IO at boundaries
 - Pimpl compilation firewall: changes to Impl don't trigger project-wide rebuilds
@@ -197,7 +198,7 @@ void f(int* __restrict a, int* __restrict b, int n) noexcept;
 
 ## 9. Naming & Style
 
-> See `references/naming-style.md`
+> See [`references/naming-style.md`](references/naming-style.md)
 
 - Types `PascalCase`; variables/functions `snake_case`; members `name_`
 - **Explicit comparisons**: `ptr != nullptr`, `opt.has_value()` — no `!` or implicit bool
@@ -209,7 +210,7 @@ void f(int* __restrict a, int* __restrict b, int n) noexcept;
 
 ## 10. Project Architecture
 
-> See `references/architecture.md`
+> See [`references/architecture.md`](references/architecture.md)
 
 Layers: `api → service → core ← infra ← common`. Dependencies flow downward; core inverts via concepts. Each layer is an independent build target; public headers expose only interfaces + forward declarations.
 
@@ -217,7 +218,7 @@ Layers: `api → service → core ← infra ← common`. Dependencies flow downw
 
 ## 11. Design Patterns
 
-> See `references/design-patterns.md`
+> See [`references/design-patterns.md`](references/design-patterns.md)
 
 | Need | Modern Alternative |
 |------|--------------------|
@@ -233,17 +234,17 @@ Layers: `api → service → core ← infra ← common`. Dependencies flow downw
 
 ## 12. Build Acceleration
 
-> See `references/build.md`
+> See [`references/build.md`](references/build.md)
 
 Essential: **PCH** (STL/third-party) + **Ninja** + **ccache** + parallel builds.
 High-impact: **Unity Build** (2-5x), reduce includes (forward declarations + IWYU).
-Architectural: split targets, pimpl isolation, Modules (see `references/modules.md`).
+Architectural: split targets, pimpl isolation, Modules (see [`references/modules.md`](references/modules.md)).
 
 ---
 
 ## 13. Code Review & clang-tidy
 
-> See `references/code-review.md`
+> See [`references/code-review.md`](references/code-review.md)
 
 Review: initialization / const / explicit / enum class / explicit comparisons / Rule of 0|5 / `[[nodiscard]]` / span / no raw new / noexcept moves / RAII locks.
 
@@ -259,7 +260,7 @@ clang-tidy: **`HeaderFilterRegex: '^(src|include)/.*'`** — only check project 
 
 ## 15. Project Configuration
 
-> See `references/build.md`
+> See [`references/build.md`](references/build.md)
 
 Defaults: Debug enables ASan+UBSan; Release uses `-O2`; always `-Wall -Wextra -Werror`; CI adds `-Wconversion -Wshadow`.
 
@@ -267,7 +268,7 @@ Defaults: Debug enables ASan+UBSan; Release uses `-O2`; always `-Wall -Wextra -W
 
 ## 16. Testing
 
-> See `references/testing.md`
+> See [`references/testing.md`](references/testing.md)
 
 - TDD: **always write a reproduction test before fixing a bug**
 - Isolation: dependency injection, no global state, each test independent
@@ -279,7 +280,7 @@ Defaults: Debug enables ASan+UBSan; Release uses `-O2`; always `-Wall -Wextra -W
 
 ## 17. Pitfalls
 
-> See `references/pitfalls.md`
+> See [`references/pitfalls.md`](references/pitfalls.md)
 
 - **Use after move** / **move const** (silent copy) / **missing noexcept on move** (vector falls back to copy)
 - **Dangling view/span** / **lambda reference escape** / **range-for temporaries**
@@ -356,4 +357,4 @@ Apply this guide to the C++ API layer (`mdbx.h++`, `mdbx++/`, `src/mdbx.c++`) wi
 5. **Core is C11, not C++**: The engine (`src/*.c`) is C11. Do not apply C++-only guidance (STL, exceptions, `std::` replacements) to the C core. Logging uses the project's own macros (`NOTICE`/`WARNING`/`ERROR` in `src/logging_and_debug.h`), not `std::print`/spdlog.
 6. **ABI stability**: The C++ API is stable across releases; public class layout must not change. The wrappers hold `MDBX_env`/`MDBX_txn`/cursor handles (no Pimpl firewall in the classic sense) — changing public members is a breaking change requiring explicit user opt-in.
 7. **`std::filesystem` caveat**: The project probes `std::filesystem` availability (`LIB_STDCXXFS`); do not assume it links unconditionally on all toolchains.
-8. **Testing discipline**: Follow the repo's verification levels (L1 specific test → L7 human-controlled battery; see `AGENTS.md` and [`test-coverage.md`](../../../docs/engineering/test-coverage.md)). Sanitizer builds (ASan/UBSan/TSan) are part of the standard pipeline, matching the guide's [testing rules](#16-testing).
+8. **Testing discipline**: Follow the repo's verification levels (L1 specific test → L7 human-controlled battery; see `AGENTS.md` and [`testing-codex.md`](../../../docs/engineering/testing-codex.md)). Sanitizer builds (ASan/UBSan/TSan) are part of the standard pipeline, matching the guide's [testing rules](#16-testing).

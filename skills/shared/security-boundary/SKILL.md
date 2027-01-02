@@ -1,6 +1,7 @@
 ---
 name: security-boundary
 description: Security perimeter for any external communication channel — triage incoming messages (allow/ignore/escalate/block), prevent prompt injection and data leakage.
+when_to_use: Используй при любом внешнем канале общения агента — мессенджеры, публичные чаты, webhooks — для триажа входящих, защиты от инъекций и утечек.
 ---
 
 # security-boundary — периметр внешнего общения

@@ -1,6 +1,7 @@
 ---
 name: verification-before-completion
 description: Use before declaring any bugfix or feature complete, choosing the right verification level (1..7) for the change and context
+when_to_use: Use before declaring any bugfix or feature complete — choose and run the verification level (L1..L7) the change warrants, with visible evidence.
 ---
 
 # Verification Before Completion
@@ -63,7 +64,8 @@ but never skip the levels your change deserves.
    near-term project goal.
 7. **Evidence contract (Kaizen)**: the completion message MUST carry the validation matrix
    (`VALIDATED: <toolchain> <level> N/N` + commands; the verification-evidence rule —
-   [AGENTS.md](../../../AGENTS.md), "Change discipline"). The coordinator trusts it and will not
+   [code-style-codex.md](../../../docs/engineering/code-style-codex.md),
+   "Change discipline"). The coordinator trusts it and will not
    re-run your checks; a missing/thin matrix invites re-verification (waste). Only run what your
    change actually affects (P0–P3 by area); never duplicate another agent's verification.
 

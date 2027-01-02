@@ -1,6 +1,7 @@
 ---
 name: developer
 description: Profile for developing libmdbx features — new API functions and write-amplification (WAF) optimizations, test-gated and amalgamation-checked.
+when_to_use: Используй, когда задача — новая функция libmdbx, расширение C/C++ API или оптимизация WAF — от реализации через тесты до amalgamation и документации.
 ---
 
 # Developer profile — развитие libmdbx
@@ -24,13 +25,13 @@ description: Profile for developing libmdbx features — new API functions and w
 Определить подсистемы (S-таблица) → реализовать в C API (ABI-совместимо,
 инварианты) → если get-cached: все 7 статусов + ABA (UNABLE) + race (RACE) тесты →
 C++ API обёртка → unit/integration (safe_nosync) + durable (если применимо) →
-amalgamate.py PASS → документация.
+amalgamation (`make dist`, dist-cutoff) PASS → документация.
 
 ### WAF-оптимизация (WAF-OPTIMIZATION)
 Измерить текущий WAF (счётчики страниц, gc_info/txn_info) → реализовать
 (merge_threshold/prefer_waf_insteadof_balance, spill-тюнинг, LIFO-тюнинг,
 bunch delete) → измерить после → characterisation (поведение не изменилось) +
-performance (WAF снизился) → amalgamate.py PASS → ADR.
+performance (WAF снизился) → amalgamation (`make dist`) PASS → ADR.
 
 ## Output Format
 

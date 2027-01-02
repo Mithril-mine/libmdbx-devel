@@ -13,11 +13,9 @@
 | [`profiles/`](profiles/) | **Профили** — набор навыков под конкретный тип задачи (выбирай под задачу): `developer`, `refactoring`, `testing`, `code-review`, `platform-build`, `documentation` |
 | [`shared/`](shared/) | Общие навыки (для всех профилей): `memory-hygiene`, `security-boundary`, `kaizen-principles`, `references/approach-bank.md` |
 | [`superpowers/`](superpowers/) | Интегрированная методология разработки (адаптация obra/superpowers, MIT): brainstorming, writing-plans, TDD, systematic-debugging и др. |
-| [`research/`](research/) | Исследования и материалы: `swarm-coordination-research.md` |
 | [`cpp/`](cpp/) | Навык Modern C++ (C++20/23/26) для libmdbx (MIT) |
 | [`refactor/`](refactor/) | Навык безопасного рефакторинга (Fowler-каталог, MIT) |
 | [`libmdbx-amalgamated/`](libmdbx-amalgamated/) | Навык работы с амальгамированной (single-file) версией libmdbx: сборка, встраивание, API, диагностика (MIT) |
-| [`rules-skill-writer/`](rules-skill-writer/) | Методология написания собственных навыков |
 
 Справочники об устройстве libmdbx (инварианты, подсистемы S1–S14, матрицы,
 режимы тестов) — в [`docs/engineering/`](../docs/engineering/):
@@ -40,6 +38,28 @@
 Общий поток любой разработки — методология
 [`superpowers/README.md`](superpowers/README.md): brainstorm → plan → worktree →
 TDD → review → finish.
+
+## Синхронизация: канонические источники и активные копии
+
+Канонические исходники навыков живут только здесь, в `skills/`; активные
+копии для обнаружения рабочими средами — [`../.agents/skills/`](../.agents/skills/)
+(ZCode) и [`../.opencode/skills/`](../.opencode/skills/) (opencode) — **генерируются**,
+их не редактируют:
+
+- канонические навыки: `skills/profiles/*/SKILL.md`, `skills/shared/*/SKILL.md`,
+  `skills/superpowers/*/SKILL.md`, `skills/cpp/modern-cpp-en/SKILL.md`,
+  `skills/refactor/SKILL.md`, `skills/libmdbx-amalgamated/SKILL.md`;
+- из каждого генерируется ровно один файл — `SKILL.md` — в
+  `.agents/skills/<имя>/SKILL.md` и `.opencode/skills/<имя>/SKILL.md`;
+  фронтматтер переносится как есть, после него идёт маркер
+  `<!-- generated from skills/... by tests/ci/sync_skills.py; do not edit -->`;
+- относительные ссылки переписываются на те же цели канонического дерева
+  (копия навыка `skills/<область>/<имя>/` лежит на той же глубине, копия
+  одиночного `skills/<имя>/` — на уровень глубже; справочники `references/`
+  остаются в `skills/`);
+- регенерация: `python3 tests/ci/sync_skills.py`; контроль рассинхрона:
+  `python3 tests/ci/sync_skills.py --check` (CI-гейт в `ci-dispatch.yml`,
+  job `validate-config`) — правка копии или забытая регенерация делают его красным.
 
 ## Правила активации
 

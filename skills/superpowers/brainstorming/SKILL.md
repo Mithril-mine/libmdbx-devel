@@ -1,6 +1,7 @@
 ---
 name: brainstorming
 description: Use before writing code or making design decisions, to refine rough ideas into a validated design through questions and incremental presentation
+when_to_use: Use when a task is vague, large, or has design trade-offs — before writing any code, to reach a validated design document.
 ---
 
 # Brainstorming
@@ -44,7 +45,7 @@ Useful prompts:
 - "What could go wrong, and what does failure look like?"
 
 For libmdbx, always consider the hard constraints first — see
-[`architecture.md`](../../../docs/engineering/architecture.md) §8 invariants (disk format is frozen, readers must
+[`architecture.md`](../../../docs/en/deep-dive/architecture.md) invariants (`@anchor:architecture-refactoring-invariants`; disk format is frozen, readers must
 stay wait-free, TLS destructor contract, page-state machine).
 
 ### 2. Explore alternatives

@@ -1,7 +1,10 @@
 ---
 name: receiving-code-review
 description: Use when review feedback arrives on your PR or change, to process it constructively and land better code
+when_to_use: Use when review feedback arrives on your PR or change — process comments as hypotheses, verify each, and land the improvements.
 ---
+
+<!-- generated from skills/superpowers/receiving-code-review/SKILL.md by tests/ci/sync_skills.py; do not edit -->
 
 # Receiving Code Review
 

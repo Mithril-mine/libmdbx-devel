@@ -1,6 +1,7 @@
 ---
 name: refactoring
 description: Profile for deep refactoring of libmdbx (B+tree/CoW/GC/API) under characterisation-test protection, honoring subsystem conflict matrix and invariants.
+when_to_use: Используй, когда нужен глубокий рефакторинг libmdbx (B+tree/CoW/GC, миграция C→C++, API) под защитой characterisation-тестов и module-lock матрицы.
 ---
 
 # Refactoring profile — глубокий рефакторинг libmdbx
@@ -23,14 +24,14 @@ Edge cases GC, meta-тройки, cursor tracking.
 ### Рефакторинг B+tree / CoW (REFACTOR-CORE)
 MODULE-LOCK + characterisation → определить инварианты → рефакторить (CoW frozen
 не модифицируется; repoint при CoW; path-to-root сохранён) → characterisation PASS
-→ unit (safe_nosync, /dev/shm) PASS → amalgamate.py PASS → отчёт.
+→ unit (safe_nosync, /dev/shm) PASS → `make dist` PASS → отчёт.
 
 ### Рефакторинг GC (REFACTOR-GC)
 MODULE-LOCK S4 → понять GC-логику (дерево ключ=txnid знач=PNL; детент; LIFO/FIFO;
 bigfoot; rp_augment_limit/gc_time_limit) → рефакторить (инвариант детента,
 достижимости; LIFO/FIFO не менять без ADR) → characterisation → stress:
 долгий читатель+запись, bigfoot-цепочка, исчерпание GC → MAP_FULL/рост корректен
-→ amalgamate.py PASS.
+→ `make dist` PASS.
 
 ### C→C++ migration (MIGRATE-C-TO-CPP)
 MODULE-LOCK S1 → ABI test suite PASS, signal safety, TLS/setjmp →

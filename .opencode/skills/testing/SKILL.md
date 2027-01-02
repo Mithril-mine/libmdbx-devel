@@ -1,11 +1,14 @@
 ---
 name: testing
 description: Profile for testing libmdbx — monolithic test decomposition, characterisation (Golden Master) tests, CI pipeline setup, fault injection and platform-specific tests.
+when_to_use: Используй, когда задача — декомпозиция монолитных тестов, characterisation-тесты, покрытие, CI-конвейер тестов, fault injection или платформенные тесты.
 ---
+
+<!-- generated from skills/profiles/testing/SKILL.md by tests/ci/sync_skills.py; do not edit -->
 
 # Testing profile — тестирование libmdbx
 
-> Обязательный контекст: [`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants/),
+> Обязательный контекст: [`docs/engineering/libmdbx-invariants/`](../../../docs/engineering/libmdbx-invariants),
 > [`docs/engineering/test-durability-strategy.md`](../../../docs/engineering/test-durability-strategy.md),
 > [`skynet/knowledge-codex.md`](../../../skynet/knowledge-codex.md) (процесс
 > знания — обязателен для всех профилей),
@@ -16,11 +19,11 @@ description: Profile for testing libmdbx — monolithic test decomposition, char
 > [`docs/engineering/testing-codex.md`](../../../docs/engineering/testing-codex.md)
 > (операционные правила C0–C6: тайеры, флаки, бюджеты),
 > [`docs/engineering/test-scenarios.md`](../../../docs/engineering/test-scenarios.md)
-> (ТЗ сценариев SC-*), [`docs/engineering/test-coverage.md`](../../../docs/engineering/test-coverage.md)
-> (карта «тесты → модули», дыры), [`docs/engineering/probe-bus.md`](../../../docs/engineering/probe-bus.md)
+> (ТЗ сценариев SC-*), [`docs/engineering/probe-bus.md`](../../../docs/engineering/probe-bus.md)
 > (движок инъекций mdbx-probes и каталог USDT/DTrace-маркеров),
-> [`docs/engineering/testing-infra-design.md`](../../../docs/engineering/testing-infra-design.md)
-> (дизайн CI v2), [`docs/engineering/debugging-methodology.md`](../../../docs/engineering/debugging-methodology.md)
+> [`docs/engineering/testing-infra-v3.md`](../../../docs/engineering/testing-infra-v3.md)
+> (дизайн тестовой инфраструктуры, реализован),
+> [`docs/engineering/debugging-methodology.md`](../../../docs/engineering/debugging-methodology.md)
 > (инструменты отладки и сценарии).
 
 ## Область

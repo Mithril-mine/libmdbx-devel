@@ -162,7 +162,7 @@ jobs:
         # target-lists agreement of validate-config.py);
         # tests/ci/test_lcov_to_cobertura.py (the coverage converter); and
         # skynet/hooks/test_knowledge_gate.py (the knowledge gate hook of
-        # skynet/AGENTS-swarm.md). The orchestrator tests read the git
+        # skynet/knowledge-gate.md). The orchestrator tests read the git
         # history of this checkout: the full fetch above is what they need.
         shell: bash
         run: |
@@ -170,6 +170,16 @@ jobs:
           python3 -m venv .ci-py-venv
           .ci-py-venv/bin/pip install --quiet pytest
           .ci-py-venv/bin/python -m pytest tests/ci skynet/hooks -q
+      - name: the generated copies of the skills
+        # The workspace copies under .agents/skills/ and .opencode/skills/
+        # must equal what tests/ci/sync_skills.py derives from the
+        # canonical skills/** (skills/README.md): an edit made in a copy
+        # or a forgotten regeneration fails this gate. Pure Python: no
+        # build, no database.
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tests/ci/sync_skills.py --check
 
   clang-format:
     # Enforce the AGENTS.md `@anchor:agents-md-code-style` "run

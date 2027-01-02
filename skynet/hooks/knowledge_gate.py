@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The knowledge gate hook of the swarm (skynet/AGENTS-swarm.md,
+"""The knowledge gate hook of the swarm (skynet/knowledge-gate.md,
 `@anchor:agents-swarm-knowledge-gate-hook`; issue
 https://github.com/Mithril-mine/libmdbx-devel/issues/1231).
 
@@ -74,7 +74,7 @@ except ImportError:  # a platform without flock: the append is small and
 # consultation condition is this membership alone: whatever follows the
 # separator - a read, a write, a tool added tomorrow - is one kind,
 # `consult`. This regex is spelled character-for-character identical to
-# the matcher in the installation snippet of skynet/AGENTS-swarm.md - the
+# the matcher in the installation snippet of skynet/knowledge-gate.md - the
 # one classification of what counts as a consultation.
 _SERVER_PREFIX_RE = re.compile(
     r"^mcp__(shared-graph-memory[A-Za-z0-9_.-]*"
@@ -101,7 +101,7 @@ def state_dir():
     each worktree and denied a consulted session's edit). The premise is
     uniqueness of the id among the sessions of one machine - enough for
     one journal per session; what the subagent sessions carry is still
-    unmeasured (the hook section of skynet/AGENTS-swarm.md)."""
+    unmeasured (the hook section of skynet/knowledge-gate.md)."""
     return os.path.join(os.path.expanduser("~"), ".cache",
                         "skynet-knowledge-gate")
 

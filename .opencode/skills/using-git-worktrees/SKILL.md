@@ -1,7 +1,10 @@
 ---
 name: using-git-worktrees
 description: Use when starting implementation work, to isolate changes in a separate worktree/branch and keep the main checkout clean
+when_to_use: Use when starting implementation work — isolate it in a worktree/branch inside the session's main directory.
 ---
+
+<!-- generated from skills/superpowers/using-git-worktrees/SKILL.md by tests/ci/sync_skills.py; do not edit -->
 
 # Using Git Worktrees
 
@@ -33,7 +36,9 @@ make smoke && ctest --output-on-failure   # level 1-2 pulse
 
 1. One task per worktree; branch name = task name.
 2. Commit small, verifiable steps — one cause per commit, every commit working and green
-   (the root `AGENTS.md`, "Git history" and "Change discipline"); see `writing-plans` /
+   (the root `AGENTS.md`, "Git history";
+   [code-style-codex.md](../../../docs/engineering/code-style-codex.md),
+   "Change discipline"); see `writing-plans` /
    `executing-plans`; the commit message references the plan/issue.
 3. Keep the worktree synced with `master` (`git fetch && git rebase` — merging prefers
    rebase/fast-forward, the root `AGENTS.md`, "General workflow") to avoid stale-base

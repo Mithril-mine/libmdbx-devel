@@ -1,6 +1,7 @@
 ---
 name: writing-plans
 description: Use after design approval, to turn a design into a detailed implementation plan with small, verifiable tasks
+when_to_use: Use after a design is approved — turn it into an implementation plan of small, verifiable tasks with exact file paths and verification steps.
 ---
 
 # Writing Plans

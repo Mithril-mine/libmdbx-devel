@@ -52,7 +52,7 @@
 `dbi.c`, `dxb-resize.c`, `env.c`, `logging_and_debug.c`, `pnl.c`,
 `refund.c`, `table.c`, `utils.c`. Отсутствие модуля в карте — не свидетельство
 того, что он вне рисков рефакторинга. Очередной фоновый раунд
-([skynet/AGENTS-swarm.md](../../skynet/AGENTS-swarm.md), «The background round»)
+([skynet/background-round.md](../../skynet/background-round.md))
 относит к подсистеме один срез списка;
 список сокращает и работа, которая определила подсистему модуля
 ([AGENTS.md](../../AGENTS.md), `@anchor:agents-md-interrelations`). Гипотеза без доказательства (например, о

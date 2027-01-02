@@ -1,7 +1,10 @@
 ---
 name: systematic-debugging
 description: Use when something is broken or behaves unexpectedly in libmdbx, to find and fix the root cause through a 4-phase process instead of guessing
+when_to_use: Use when something is broken or behaves unexpectedly — reproduce, hypothesize from invariants, prove, and fix the root cause instead of guessing.
 ---
+
+<!-- generated from skills/superpowers/systematic-debugging/SKILL.md by tests/ci/sync_skills.py; do not edit -->
 
 # Systematic Debugging
 
@@ -24,7 +27,7 @@ locking, TLS); guessing wastes hours. Follow the four phases.*
 
 ## Phase 2 — Hypothesize the root cause
 
-Form hypotheses from the invariants in [`architecture.md`](../../../docs/engineering/architecture.md) §8, e.g.:
+Form hypotheses from the invariants in [`architecture.md`](../../../docs/en/deep-dive/architecture.md) (`@anchor:architecture-refactoring-invariants`), e.g.:
 
 - Page state machine (`frozen/spilled/shadowed/modifiable/tmp`) violated?
 - Two-phase meta update reordered?

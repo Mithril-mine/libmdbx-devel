@@ -5,6 +5,7 @@ description: >
   applies Fowler & MVVM/Clean Architecture patterns, and runs tests per step.
   Triggers: refactor, clean up, extract, rename, simplify, decompose, god class, MVVM, Clean Architecture.
 license: MIT
+when_to_use: Use when asked to refactor, clean up, extract, rename, simplify or decompose code — behavior-preserving Fowler-pattern steps, tests gating every step.
 ---
 
 # Refactoring Specialist

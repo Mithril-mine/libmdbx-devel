@@ -1,7 +1,10 @@
 ---
 name: kaizen-principles
 description: Principles of continuous improvement — one measurable, reversible improvement per retrospective; observations as the key signal source.
+when_to_use: Используй в ретроспективах и при выборе предложений по улучшению процессов — одно измеримое и обратимое улучшение за ретроспективу.
 ---
+
+<!-- generated from skills/shared/kaizen-principles/SKILL.md by tests/ci/sync_skills.py; do not edit -->
 
 # kaizen-principles — принципы улучшения
 
@@ -20,7 +23,7 @@ description: Principles of continuous improvement — one measurable, reversible
 ## Копилка подходов
 
 Проверенные паттерны мышления (дивергенция, baseline-reset, асимметрия доступа,
-dogfooding, декомпозиция потока) — [`references/approach-bank.md`](references/approach-bank.md)
+dogfooding, декомпозиция потока) — [`../references/approach-bank.md`](../../../skills/shared/references/approach-bank.md)
 (A1–A13). Использовать в brainstorming и при выборе решения.
 
 ## Источники данных
