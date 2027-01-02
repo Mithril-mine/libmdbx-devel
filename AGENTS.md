@@ -90,7 +90,10 @@ Canonical policy: [skynet/git-history-policy.md](skynet/git-history-policy.md).
 - Fix-and-review cycle: coordinator → coder subagent → two reviewers in
   turn, remarks back until none is left → CI and the first reviewer once
   more → ready for review (§5); the brief and the cycle of the roles:
-  [skynet/fix-review-cycle.md](skynet/fix-review-cycle.md).
+  [skynet/fix-review-cycle.md](skynet/fix-review-cycle.md). The coordinator
+  is a dedicated agent — its role, the brief/report contract, the
+  registry/HANDOFF rules and the peak-hours regulation are the
+  [coordinator profile](skills/profiles/coordinator/SKILL.md).
 - Knowledge: before a task the coordinator hands the knowledge card; the
   knowledge-process rules: [skynet/knowledge-codex.md](skynet/knowledge-codex.md).
 - Work by git-flow: branch → PR → review/CI. Before merging: history clean
@@ -114,6 +117,11 @@ Canonical policy: [skynet/git-history-policy.md](skynet/git-history-policy.md).
   **ready-for-review** only when the work is complete and its CI is green.
 - A `ready-for-review` PR that violates any rule of this file may be deleted
   by the bot together with its branch.
+- The coordinating agent keeps the registry of its objects and the HANDOFF
+  file (`<worktree>/.zcode/plans/<slug>/HANDOFF.md`), updating it after every
+  stage; after a context compaction or a restart the registry is reconciled
+  against reality first (see "Object ownership" in
+  [skynet/AGENTS-swarm.md](skynet/AGENTS-swarm.md)).
 
 <!-- @anchor: agents-md-issues -->
 ## 6. Issues workflow

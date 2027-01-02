@@ -10,7 +10,7 @@
 
 | Каталог | Назначение |
 |---|---|
-| [`profiles/`](profiles/) | **Профили** — набор навыков под конкретный тип задачи (выбирай под задачу): `developer`, `refactoring`, `testing`, `code-review`, `platform-build`, `documentation` |
+| [`profiles/`](profiles/) | **Профили** — набор навыков под конкретный тип задачи (выбирай под задачу): `developer`, `refactoring`, `testing`, `code-review`, `platform-build`, `documentation`, `coordinator` |
 | [`shared/`](shared/) | Общие навыки (для всех профилей): `memory-hygiene`, `security-boundary`, `kaizen-principles`, `references/approach-bank.md` |
 | [`superpowers/`](superpowers/) | Интегрированная методология разработки (адаптация obra/superpowers, MIT): brainstorming, writing-plans, TDD, systematic-debugging и др. |
 | [`cpp/`](cpp/) | Навык Modern C++ (C++20/23/26) для libmdbx (MIT) |
@@ -34,6 +34,7 @@
 | Ревью изменений (C/CXX/ARCH) | [`code-review`](profiles/code-review/SKILL.md) |
 | Сборка, CI, amalgamation, NDK, LTO | [`platform-build`](profiles/platform-build/SKILL.md) |
 | Поддержка документации, фоновый раунд, ADR | [`documentation`](profiles/documentation/SKILL.md) |
+| Координация мульти-агентного цикла «правка — ревью» (план, брифы, реестр/HANDOFF, CI/PR/gh) | [`coordinator`](profiles/coordinator/SKILL.md) |
 
 Общий поток любой разработки — методология
 [`superpowers/README.md`](superpowers/README.md): brainstorm → plan → worktree →

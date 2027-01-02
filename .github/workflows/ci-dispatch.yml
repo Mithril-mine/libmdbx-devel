@@ -98,7 +98,8 @@ jobs:
     # the full axis matrix and the change-selection default base spellings
     # agree, and the ci-probes target lists match the registered probes
     # targets (CI v3.5, see tests/ci/validate-config.py), and that the Python
-    # tests of tests/ci and skynet/hooks pass: the orchestrator, the matrix
+    # tests of tests/ci, skynet/hooks and skynet/tools pass: the orchestrator,
+    # the matrix
     # resolver, the single-cell runner's install step
     # (tests/ci/test_run_cell.py), the testing-API pins, the
     # selection-default consistency, the ci-probes target-lists agreement,
@@ -148,7 +149,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 skynet/MCP-shared-graph-memory/tools/scan_anchors.py --check . --no-out --quiet
-      - name: the Python tests of tests/ci and skynet/hooks
+      - name: the Python tests of tests/ci, skynet/hooks and skynet/tools
         # tests/ci/test_orchestrate.py - the anchor, the selection of the cells,
         # the supersession and the fail-safe of the orchestrator;
         # tests/ci/test_resolve_cells.py (the matrix resolver);
@@ -162,14 +163,16 @@ jobs:
         # target-lists agreement of validate-config.py);
         # tests/ci/test_lcov_to_cobertura.py (the coverage converter); and
         # skynet/hooks/test_knowledge_gate.py (the knowledge gate hook of
-        # skynet/knowledge-gate.md). The orchestrator tests read the git
+        # skynet/knowledge-gate.md); skynet/tools/test_peak_hours.py (the
+        # provider peak-hours calculator of the coordinator profile). The
+        # orchestrator tests read the git
         # history of this checkout: the full fetch above is what they need.
         shell: bash
         run: |
           set -euo pipefail
           python3 -m venv .ci-py-venv
           .ci-py-venv/bin/pip install --quiet pytest
-          .ci-py-venv/bin/python -m pytest tests/ci skynet/hooks -q
+          .ci-py-venv/bin/python -m pytest tests/ci skynet/hooks skynet/tools -q
       - name: the generated copies of the skills
         # The workspace copies under .agents/skills/ and .opencode/skills/
         # must equal what tests/ci/sync_skills.py derives from the

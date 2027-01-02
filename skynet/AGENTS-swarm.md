@@ -49,6 +49,13 @@ requests, branches, worktrees and CI runs — tied to its session/task.
   working memory, which is exactly what a context compaction wipes;
   after a compaction or restart the active objects are reconciled
   against the registry first.
+- **The coordinator keeps the session's registry**: the coordinating agent
+  (skills/profiles/coordinator/SKILL.md) maintains the registry of the
+  session's issues, pull requests, branches, worktrees, CI runs and SHAs, and
+  the HANDOFF file `.zcode/plans/<slug>/HANDOFF.md` (the goals, the stage
+  status, the objects, the next step, the open questions), updating it after
+  every stage; the reconciliation against the registry precedes any work
+  after a compaction or a restart.
 - **An object enters the registry when its task is received** (from the
   owner or the coordinating session). Ownership is checked before work:
   the issue assignee, the coordinator's assignment, the task-named
